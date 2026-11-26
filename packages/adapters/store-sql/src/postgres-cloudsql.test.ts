@@ -2,6 +2,7 @@ import { validateStack, variable } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
 import { create } from "./postgres.js";
 import {
+  ADMIN_OWNED_OBJECTS,
   ensureIamUser,
   ensureIamUsers,
   memberPrivilegeStatements,
@@ -348,6 +349,7 @@ describe("Cloud SQL administration", () => {
     const client = (exists: boolean) => ({
       query: async (text: string) => {
         statements.push(text);
+        if (text === ADMIN_OWNED_OBJECTS) return { rows: [] };
         return { rows: exists ? [{}] : [] };
       },
     });

@@ -44,8 +44,8 @@ export function parseAdminSecret(raw: string): AdminCredentials {
 }
 /**
  * Privileges the runtime user needs. It owns what it creates, so it runs migrations itself
- * and later migrations need no further grants; the grants on existing tables cover tables an
- * administrator created earlier (for example by a direct migration run).
+ * and later migrations need no further grants. Tables an administrator created earlier (for
+ * example by a direct migration run) are granted per object by {@link adminOwnedGrants}.
  */
 export function privilegeStatements(
   user: string,
@@ -58,9 +58,25 @@ export function privilegeStatements(
     ...(flavor === "rds" ? [`grant rds_iam to ${role}`] : []),
     `grant connect on database ${quoteIdentifier(database)} to ${role}`,
     `grant usage, create on schema ${SCHEMA} to ${role}`,
-    `grant all on all tables in schema ${SCHEMA} to ${role}`,
-    `grant all on all sequences in schema ${SCHEMA} to ${role}`,
   ];
+}
+/** Tables and sequences in the schema owned by the connected administrator. */
+export const ADMIN_OWNED_OBJECTS = `select c.relname as name, c.relkind as kind from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = '${SCHEMA}' and c.relkind in ('r', 'p', 'S') and c.relowner = (select oid from pg_roles where rolname = current_user) order by c.relname`;
+/**
+ * Grants on the objects the administrator owns. Not `grant ... on all tables in schema`: Cloud
+ * SQL's `cloudsqlsuperuser` and RDS's `rds_superuser` are not superusers and cannot grant on
+ * tables another user owns, and after the first migration the runtime user owns every table, so
+ * that form failed every bootstrap after the first with SQLSTATE 42501 (G8 run 2).
+ */
+export function adminOwnedGrants(
+  user: string,
+  objects: readonly { name: string; kind: string }[],
+): string[] {
+  const role = quoteIdentifier(user);
+  return objects.map(
+    ({ name, kind }) =>
+      `grant all on ${kind === "S" ? "sequence" : "table"} ${SCHEMA}.${quoteIdentifier(name)} to ${role}`,
+  );
 }
 /**
  * What a user that does not own the schema needs before the owner grants table privileges:
@@ -128,6 +144,12 @@ export async function ensureIamUser(
       if ((error as { code?: unknown }).code !== DUPLICATE_OBJECT) throw error;
     }
   for (const statement of privilegeStatements(user, database, flavor))
+    await client.query(statement);
+  const owned = await client.query(ADMIN_OWNED_OBJECTS);
+  for (const statement of adminOwnedGrants(
+    user,
+    owned.rows as { name: string; kind: string }[],
+  ))
     await client.query(statement);
 }
 /**

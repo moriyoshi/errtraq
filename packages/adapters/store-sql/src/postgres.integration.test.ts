@@ -460,6 +460,58 @@ suite("Postgres", () => {
       );
     }
   }, 30000);
+  it("re-provisions after the migration as an administrator that is not a superuser", async () => {
+    // Cloud SQL's cloudsqlsuperuser and RDS's rds_superuser can create roles but cannot grant on
+    // tables another user owns; after the first migration the runtime user owns every table, so
+    // the next bootstrap's provisioning must not grant on them (G8 run 2: SQLSTATE 42501).
+    const database = `reprovision_${process.pid}`;
+    const limited = `limited_admin_${process.pid}`;
+    const user = `iam_user2_${process.pid}`;
+    const hadRdsIam =
+      (await admin.query("select 1 from pg_roles where rolname = 'rds_iam'"))
+        .rowCount === 1;
+    if (!hadRdsIam) await admin.query("create role rds_iam");
+    await admin.query(
+      `create role "${limited}" login createrole password 'limited-pw'`,
+    );
+    await admin.query(`grant rds_iam to "${limited}" with admin option`);
+    await admin.query(`create database "${database}" owner "${limited}"`);
+    if (!connection) throw new Error("Postgres test connection missing");
+    const url = new URL(connection);
+    url.pathname = `/${database}`;
+    const asLimited = new URL(url);
+    asLimited.username = limited;
+    asLimited.password = "limited-pw";
+    const adminClient = new pg.Client({
+      connectionString: asLimited.toString(),
+    });
+    await adminClient.connect();
+    let db: SqlDatabase | undefined;
+    try {
+      // A table the administrator created earlier still gets granted to the runtime user.
+      await adminClient.query("create table legacy (id int)");
+      await ensureIamUser(adminClient, user, database);
+      await adminClient.query(`alter role "${user}" password 'iam-user-pw'`);
+      const asUser = new URL(url);
+      asUser.username = user;
+      asUser.password = "iam-user-pw";
+      db = new Kysely({ dialect: postgresDialect(asUser.toString()) });
+      await createSqlStore({ db, dialect: postgresStoreDialect }).migrate();
+      await ensureIamUser(adminClient, user, database);
+      const legacy = await adminClient.query(
+        "select has_table_privilege($1, 'public.legacy', 'insert') as ok",
+        [user],
+      );
+      expect(legacy.rows).toEqual([{ ok: true }]);
+    } finally {
+      await db?.destroy();
+      await adminClient.end();
+      await admin.query(`drop database "${database}" with (force)`);
+      await admin.query(`drop role if exists "${user}"`);
+      await admin.query(`drop role if exists "${limited}"`);
+      if (!hadRdsIam) await admin.query("drop role if exists rds_iam");
+    }
+  }, 60000);
   it("creates the IAM user as an administrator, then migrates and bootstraps as that user", async () => {
     const database = `bootstrap_${process.pid}`;
     const user = `iam_user_${process.pid}`;

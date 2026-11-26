@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ADMIN_OWNED_OBJECTS,
+  adminOwnedGrants,
   ensureIamUser,
   PostgresProvisionError,
   parseAdminSecret,
@@ -11,7 +13,11 @@ import {
   quoteIdentifier,
 } from "./postgres-admin.js";
 
-function client(exists: boolean, failCreate?: { code: string }) {
+function client(
+  exists: boolean,
+  failCreate?: { code: string },
+  owned: { name: string; kind: string }[] = [],
+) {
   const statements: { text: string; values?: unknown[] }[] = [];
   return {
     statements,
@@ -19,6 +25,7 @@ function client(exists: boolean, failCreate?: { code: string }) {
       statements.push({ text, values });
       if (text.startsWith("select 1 from pg_roles"))
         return { rows: exists ? [{}] : [] };
+      if (text === ADMIN_OWNED_OBJECTS) return { rows: owned };
       if (text.startsWith("create role") && failCreate)
         throw Object.assign(new Error("duplicate"), failCreate);
       return { rows: [] };
@@ -40,9 +47,28 @@ describe("Postgres IAM user provisioning", () => {
       'grant rds_iam to "app_user"',
       'grant connect on database "errtraq" to "app_user"',
       'grant usage, create on schema public to "app_user"',
-      'grant all on all tables in schema public to "app_user"',
-      'grant all on all sequences in schema public to "app_user"',
     ]);
+  });
+  it("grants only on the tables and sequences the administrator owns, never schema-wide", async () => {
+    // The runtime user owns what it migrated; a non-superuser administrator cannot grant on
+    // those (SQLSTATE 42501), so only the administrator's own objects are granted, one by one.
+    const c = client(true, undefined, [
+      { name: "legacy", kind: "r" },
+      { name: "legacy_id_seq", kind: "S" },
+    ]);
+    await ensureIamUser(c, "app_user", "errtraq", "cloudsql");
+    const texts = c.statements.map((s) => s.text);
+    expect(texts).not.toContainEqual(expect.stringContaining("on all tables"));
+    expect(texts).not.toContainEqual(
+      expect.stringContaining("on all sequences"),
+    );
+    expect(texts.slice(-2)).toEqual([
+      'grant all on table public."legacy" to "app_user"',
+      'grant all on sequence public."legacy_id_seq" to "app_user"',
+    ]);
+    expect(
+      adminOwnedGrants("u", [{ name: 'x"; drop table y; --', kind: "p" }]),
+    ).toEqual(['grant all on table public."x""; drop table y; --" to "u"']);
   });
   it("creates a missing role once, binds the name as a value, and grants", async () => {
     const c = client(false);
@@ -52,9 +78,10 @@ describe("Postgres IAM user provisioning", () => {
       values: ["app_user"],
     });
     expect(c.statements[1]?.text).toBe('create role "app_user" login');
-    expect(c.statements.slice(2).map((s) => s.text)).toEqual(
+    expect(c.statements.slice(2, -1).map((s) => s.text)).toEqual(
       privilegeStatements("app_user", "errtraq"),
     );
+    expect(c.statements.at(-1)?.text).toBe(ADMIN_OWNED_OBJECTS);
   });
   it("is idempotent: an existing role is not recreated, a lost race is tolerated", async () => {
     const existing = client(true);
@@ -64,7 +91,7 @@ describe("Postgres IAM user provisioning", () => {
     );
     const raced = client(false, { code: "42710" });
     await ensureIamUser(raced, "app_user", "errtraq");
-    expect(raced.statements.at(-1)?.text).toContain("sequences");
+    expect(raced.statements.at(-1)?.text).toBe(ADMIN_OWNED_OBJECTS);
     await expect(
       ensureIamUser(client(false, { code: "42501" }), "app_user", "errtraq"),
     ).rejects.toMatchObject({ code: "42501" });
@@ -72,8 +99,10 @@ describe("Postgres IAM user provisioning", () => {
   it("never interpolates a hostile user name as SQL", async () => {
     const c = client(false);
     await ensureIamUser(c, 'x" login superuser; --', "db");
-    for (const { text } of c.statements.slice(1))
+    for (const { text } of c.statements.slice(1, -1))
       expect(text).toContain('"x"" login superuser; --"');
+    // The ownership query takes no user input at all.
+    expect(c.statements.at(-1)?.text).toBe(ADMIN_OWNED_OBJECTS);
   });
   it("parses the RDS-managed secret and rejects anything else without echoing it", () => {
     expect(parseAdminSecret('{"username":"postgres","password":"pw"}')).toEqual(
