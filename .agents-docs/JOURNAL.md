@@ -2403,3 +2403,7 @@ Generated Cloud Run entries accept validated `ERRTRAQ_HOST`, with the production
 ## 2026-11-27 — Firestore status reload follow-up
 
 The UI-i status-on-reload browser case failed again in local Firestore emulation, this time after unresolve; a prior independent run passed. The cause remains unknown. The direct GCP UI emulation subset omits this intermittent case until it is investigated; the IAP browser case continues to exercise status writes.
+
+## 2026-11-27 — API Gateway front-door evaluation
+
+Deferred an API Gateway front door pending measured latency and a long-running request contract; see [API_GATEWAY_EVALUATION.md](./API_GATEWAY_EVALUATION.md). HTTP API has a non-adjustable 30-second integration timeout and its native JWT authorizer is RSA-only with one issuer per authorizer. The current AWS REST JWT documentation separately describes ES256 and multiple issuers, although provider and API-reference support must be checked in a real deployment. Existing CloudFront also has a default 30-second origin response timeout. Proxy identity is an additional supported authentication path, so the evaluation brief's assumption that every API request presents a Bearer JWT is too broad.
