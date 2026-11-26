@@ -425,18 +425,25 @@ export function addReleaseRoutes(
     route("project", h);
 
   // `auth` and `user` stay as sentry-cli reads them; `errtraq` tells the UI what the store can serve.
-  const whoami = (c: C) =>
-    c.json({
-      auth: { scopes: c.get("token").scopes },
+  const whoami = async (c: C) => {
+    const principal = c.get("token");
+    // The organization is omitted, not an error, when the lookup finds nothing.
+    const org = await store.projects.getOrg(principal.orgId);
+    return c.json({
+      auth: { scopes: principal.scopes },
       user:
-        c.get("token").kind === "token"
+        principal.kind === "token"
           ? null
           : {
-              id: c.get("token").subject ?? null,
-              ...(c.get("token").email ? { email: c.get("token").email } : {}),
+              id: principal.subject ?? null,
+              ...(principal.email ? { email: principal.email } : {}),
+              ...(principal.displayName ? { name: principal.displayName } : {}),
             },
       errtraq: {
-        principal: { kind: c.get("token").kind },
+        principal: {
+          kind: principal.kind,
+          ...(org ? { organization: { id: org.id, slug: org.slug } } : {}),
+        },
         capabilities: {
           textSearch: store.capabilities.textSearch,
           lastSeenRangeOnOtherSort: store.capabilities.lastSeenRangeOnOtherSort,
@@ -446,6 +453,7 @@ export function addReleaseRoutes(
         },
       },
     });
+  };
   app.get("/api/0", whoami);
   app.get("/api/0/", whoami);
   app.post("/api/0/organizations/:org/releases", org(createRelease));

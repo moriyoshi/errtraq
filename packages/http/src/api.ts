@@ -305,6 +305,11 @@ export function createApiApp(options: {
     ...(options.logger ? { logger: options.logger } : {}),
   });
   app.use("/api/0/*", async (c, next) => {
+    // Responses here are per-identity (and may carry the identity itself): never cached by a
+    // shared cache, whatever the CDN behavior says. Set again after `next()` so error and
+    // not-found responses built by handlers carry it too.
+    const noStore = () => c.header("Cache-Control", "private, no-store");
+    noStore();
     const result = await authenticate(c.req.raw);
     if (!result.ok) return c.json({ detail: result.detail }, result.status);
     const principal = result.principal;
@@ -319,6 +324,7 @@ export function createApiApp(options: {
       return c.json({ detail: "CSRF check failed" }, 403);
     c.set("token", principal);
     await next();
+    noStore();
   });
   async function project(
     orgSlug: string,

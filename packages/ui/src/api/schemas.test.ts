@@ -70,13 +70,33 @@ describe("schemas against the testing fixtures", () => {
   });
 
   it("treats the errtraq extension and scopes as optional (Sentry, GlitchTip)", () => {
-    expect(whoamiSchema.parse({ user: null })).toEqual({});
+    expect(whoamiSchema.parse({})).toEqual({});
+    expect(whoamiSchema.parse({ user: null }).user).toBeNull();
     expect(
       whoamiSchema.parse({
         auth: { scopes: ["event:read"] },
         errtraq: { capabilities: { textSearch: true } },
       }).errtraq?.capabilities?.textSearch,
     ).toBe(true);
+  });
+});
+
+describe("whoami identity", () => {
+  it("parses the display name and the organization, and ignores unknown fields", () => {
+    const parsed = whoamiSchema.parse({
+      user: { id: "u", email: "a@x", name: "Ann", groups: ["g"] },
+      errtraq: {
+        principal: {
+          kind: "oidc",
+          organization: { id: "o1", slug: "org" },
+        },
+      },
+    });
+    expect(parsed.user?.name).toBe("Ann");
+    expect(parsed.errtraq?.principal?.organization).toEqual({
+      id: "o1",
+      slug: "org",
+    });
   });
 });
 

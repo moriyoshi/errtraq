@@ -139,6 +139,12 @@ async function withConsumer(
 }
 
 describe("in-process ingest pipeline", () => {
+  it("does not set the API's Cache-Control on ingest responses", async () => {
+    const c = await setup({ recordMode: "direct" });
+    const res = await c.send(body(id(730), "no-cache-header"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBeNull();
+  });
   it("does not require consumer KV for a grouped stack with only the new-issue cap", async () => {
     const c = await setup({ recordMode: "grouped" });
     const consumer = new ConsumerService({

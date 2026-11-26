@@ -130,7 +130,8 @@ or grid role was not used because rows hold links and checkboxes, which those ro
 
 - `src/api/`: typed client (`client.ts`, errors, `Link` cursor parsing), zod schemas, TanStack
   Query hooks. Every request goes through `createApiClient`.
-- `src/auth/`: token session.
+- `src/auth/`: token session, OIDC and proxy sign-in; `src/components/Identity.tsx`: the header
+  identity and sign-out.
 - `src/routes/`: code-based TanStack routes (no route generator).
 - `src/components/`, `src/lib/`: stack trace, event view, frame collapsing, time formatting.
 
@@ -211,6 +212,15 @@ token. The app calls `whoami` on start and sends the proxy's session cookie with
 serves, so the browser sends it, and it never goes to another origin). Writes carry
 `X-Errtraq-Csrf: 1`. On a 401 the page reloads once so the proxy can run its own sign-in; a
 second 401 within a minute shows an error instead of looping.
+
+**Who is signed in.** The header's identity element (`src/components/Identity.tsx`) reads
+`whoami`: `user.name` (a sanitised `name` / `preferred_username` / `nickname` claim), else
+`user.email`, else `user.id`, else "API token"; a badge for the kind (token, SSO, proxy); and
+the organization slug. It is rendered as text, truncated by CSS with the full value in `title`
+and in the accessible name. The "Sign out" button lives in the same element: it clears the token
+(and, with OIDC, follows the provider's end-session endpoint when discovery names one); in proxy
+mode it goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when none is set. For
+oauth2-proxy the API reads `X-Forwarded-Preferred-Username` as the `preferred_username` claim.
 
 The CSP is built into `index.html` at build time; the issuer and extra origins above are added to
 `connect-src`.

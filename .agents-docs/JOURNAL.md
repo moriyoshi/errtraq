@@ -2350,3 +2350,9 @@ Implemented by a Sonnet subagent for Claude Opus review (uncommitted, in paralle
 - **Cloud Run environment limits** (https://docs.cloud.google.com/run/quotas): 1000 variables and 32 KB per variable, no total limit, so the Lambda 4 KB total check became a per-variable check.
 - **Firebase Hosting in front** was not added: only the `__session` cookie passes through, and the documentation does not say whether `Authorization` is forwarded. TODO has the findings.
 - The generated-root validation test whitelists the platform-delivered variables in `scripts/infra-gcp-roots.mjs`; new ones must be added there.
+
+## 2026-11-26 — UI-g: identity in the header
+
+- The header identity element must not call `whoami` while signed out: the root layout also renders on `/login`, and an unauthenticated call hits the 401 handler (reload loop), which made every e2e test time out at 60 s. `Identity` renders its query-using child only when a token exists or the mode is proxy.
+- `Cache-Control: private, no-store` is set before authentication and again after `next()` in the `/api/0/*` middleware, so 401, 403 and handler or not-found 404 responses all carry it; the ingest app is separate and never sets it. oauth2-proxy already mapped `X-Forwarded-Preferred-Username` in `identity-proxy.ts`.
+- The vitest default glob also picks up `.claude/worktrees/*` (another session's worktree), whose failures are not ours; run with `--exclude ".claude/**"` to get this repo's count.

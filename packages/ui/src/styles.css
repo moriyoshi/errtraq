@@ -877,6 +877,33 @@ select {
   border: 1px solid var(--line);
 }
 
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  max-width: 28rem;
+}
+
+.identity-name,
+.identity-org {
+  min-width: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  font-size: 0.75rem;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--code-bg);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
 kbd {
   font-family: var(--mono);
   font-size: 0.82rem;

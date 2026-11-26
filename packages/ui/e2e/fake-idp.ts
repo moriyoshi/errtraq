@@ -120,6 +120,9 @@ export async function startFakeIdp(port: number): Promise<FakeIdp> {
             aud: "errtraq",
             email: "e2e@example.test",
             email_verified: true,
+            name: "E2E Tester",
+            // Not on the display allow-list: must never reach the page.
+            hd: "leak-check.example.test",
             groups: ["errtraq-admins"],
           }),
           id_token: sign({ ...common, aud: "errtraq-ui", nonce: entry.nonce }),

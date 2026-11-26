@@ -9,7 +9,7 @@ import {
   type UnsignedProxySettings,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp, type FetchLike } from "@moriyoshi/errtraq-http";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   fakeFetch,
   generateKey,
@@ -792,5 +792,235 @@ describe("unsigned identity headers", () => {
       "x-errtraq-proxy-secret": secret,
     });
     expect(res.status).toBe(200);
+  });
+});
+
+describe("whoami identity and caching", () => {
+  const NO_STORE = "private, no-store";
+  const SECRET = "s3cret-shared-value-123";
+  type Who = {
+    auth: { scopes: string[] };
+    user: Record<string, unknown> | null;
+    errtraq: {
+      principal: {
+        kind: string;
+        organization?: { id: string; slug: string };
+      };
+    };
+  };
+  const who = async (res: Response) => (await res.json()) as Who;
+  const unsigned = (
+    extra: Partial<UnsignedProxySettings> = {},
+  ): AuthSettings => ({
+    proxy: {
+      kind: "unsigned",
+      trustUnsignedHeaders: true,
+      preset: "oauth2-proxy",
+      secretHeader: "x-errtraq-proxy-secret",
+      secret: SECRET,
+      grants: [
+        { claim: "groups", value: "ops", org: "org", scopes: [...read] },
+      ],
+      ...extra,
+    },
+  });
+  const forwarded = (extra: Record<string, string> = {}) => ({
+    "x-forwarded-user": "alice",
+    "x-forwarded-email": "alice@example.test",
+    "x-forwarded-groups": "ops",
+    "x-errtraq-proxy-secret": SECRET,
+    ...extra,
+  });
+
+  it("API token: user is null, no display name, the organization is resolved", async () => {
+    const { call, boot } = await setup();
+    const res = await call("/api/0/", bearer("errtraq_secret"));
+    const body = await who(res);
+    expect(body.user).toBeNull();
+    expect(body.errtraq.principal).toEqual({
+      kind: "token",
+      organization: { id: boot.org.id, slug: "org" },
+    });
+    expect(body.auth.scopes).toEqual(["event:read", "event:write"]);
+  });
+
+  it("OIDC: name, email and id under user, organization beside the kind", async () => {
+    const { call, boot } = await setup(oidc());
+    const res = await call(
+      "/api/0/",
+      bearer(await mint(rsa, claims({ name: "  Ann\u0007 Lee  " }))),
+    );
+    const body = await who(res);
+    expect(body.user).toEqual({
+      id: "user-1",
+      email: "a@example.test",
+      name: "Ann Lee",
+    });
+    expect(body.errtraq.principal).toEqual({
+      kind: "oidc",
+      organization: { id: boot.org.id, slug: "org" },
+    });
+  });
+
+  it("signed proxy: the same shape with kind proxy", async () => {
+    const { call } = await setup({
+      proxy: {
+        kind: "signed",
+        preset: "generic",
+        header: "x-assertion",
+        jwks: { keys: [rsa.publicJwk] },
+        issuer: ISS,
+        audience: "errtraq",
+        grants: [
+          {
+            claim: "email",
+            value: "a@example.test",
+            org: "org",
+            scopes: [...read],
+          },
+        ],
+      } as unknown as SignedProxySettings,
+    });
+    const res = await call("/api/0/", {
+      "x-assertion": await mint(
+        rsa,
+        claims({ preferred_username: "ann", nickname: "annie" }),
+      ),
+    });
+    expect(res.status).toBe(200);
+    const body = await who(res);
+    expect(body.user).toEqual({
+      id: "user-1",
+      email: "a@example.test",
+      name: "ann",
+    });
+    expect(body.errtraq.principal.kind).toBe("proxy");
+    expect(body.errtraq.principal.organization?.slug).toBe("org");
+  });
+
+  it("unsigned proxy: X-Forwarded-Preferred-Username becomes the display name", async () => {
+    const { call } = await setup(unsigned());
+    const withName = await who(
+      await call(
+        "/api/0/",
+        forwarded({ "x-forwarded-preferred-username": "alice.p" }),
+      ),
+    );
+    expect(withName.user).toEqual({
+      id: "alice",
+      email: "alice@example.test",
+      name: "alice.p",
+    });
+    expect(withName.errtraq.principal.kind).toBe("proxy");
+    const without = await who(await call("/api/0/", forwarded()));
+    expect(without.user).toEqual({ id: "alice", email: "alice@example.test" });
+  });
+
+  it("display name: allow-list order, strings only, trimmed, no control characters, 256 cap", async () => {
+    const { call } = await setup(oidc());
+    const name = async (extra: Record<string, unknown>) =>
+      (await who(await call("/api/0/", bearer(await mint(rsa, claims(extra))))))
+        .user?.name;
+    expect(
+      await name({ name: "N", preferred_username: "P", nickname: "K" }),
+    ).toBe("N");
+    expect(await name({ preferred_username: "P", nickname: "K" })).toBe("P");
+    expect(await name({ nickname: "K" })).toBe("K");
+    // A non-string or empty value is dropped and the next claim is used.
+    expect(await name({ name: 42, preferred_username: "P" })).toBe("P");
+    expect(await name({ name: ["A"], nickname: "K" })).toBe("K");
+    expect(await name({ name: "   ", nickname: "K" })).toBe("K");
+    expect(await name({ name: "\u0000\u001f\u007f", nickname: "K" })).toBe("K");
+    expect(await name({ name: "a\nb\tc\u0085d" })).toBe("abcd");
+    expect(await name({ given_name: "G", family_name: "F" })).toBeUndefined();
+    const long = await name({ name: "x".repeat(1000) });
+    expect(long).toBe("x".repeat(256));
+  });
+
+  it("never returns claims outside the allow-list, the raw assertion or groups", async () => {
+    const { call } = await setup(oidc());
+    const token = await mint(
+      rsa,
+      claims({
+        groups: ["viewers", "secret-group"],
+        hd: "corp.example.test",
+        custom_claim: "do-not-leak",
+        roles: ["admin"],
+        name: "Ann",
+      }),
+    );
+    const res = await call("/api/0/", bearer(token));
+    const text = await res.text();
+    for (const leaked of [
+      "secret-group",
+      "viewers",
+      "corp.example.test",
+      "do-not-leak",
+      "admin",
+      token,
+      "custom_claim",
+      "groups",
+    ])
+      expect(text).not.toContain(leaked);
+    expect(Object.keys((JSON.parse(text) as Who).user ?? {}).sort()).toEqual([
+      "email",
+      "id",
+      "name",
+    ]);
+    // The unsigned proxy's forwarded groups and secret do not leak either.
+    const px = await setup(unsigned());
+    const forwardedText = await (await px.call("/api/0/", forwarded())).text();
+    expect(forwardedText).not.toContain("ops");
+    expect(forwardedText).not.toContain(SECRET);
+  });
+
+  it("omits the organization instead of failing when it cannot be resolved", async () => {
+    const { call, store } = await setup();
+    const spy = vi.spyOn(store.projects, "getOrg").mockResolvedValue(null);
+    const res = await call("/api/0/", bearer("errtraq_secret"));
+    expect(res.status).toBe(200);
+    expect((await who(res)).errtraq.principal).toEqual({ kind: "token" });
+    spy.mockRestore();
+  });
+
+  it("sets Cache-Control: private, no-store on success, 401, 403 and 404", async () => {
+    const { call } = await setup(oidc());
+    const ok = await call("/api/0/", bearer("errtraq_secret"));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe(NO_STORE);
+    const anon = await call("/api/0/");
+    expect(anon.status).toBe(401);
+    expect(anon.headers.get("cache-control")).toBe(NO_STORE);
+    const bad = await call("/api/0/", bearer("errtraq_wrong"));
+    expect(bad.status).toBe(401);
+    expect(bad.headers.get("cache-control")).toBe(NO_STORE);
+    // 403: a valid identity without enough scope for a write.
+    const forbidden = await call(
+      "/api/0/organizations/org/releases",
+      bearer(await mint(rsa, claims())),
+      { method: "POST", body: "{}" },
+    );
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.get("cache-control")).toBe(NO_STORE);
+    // 403 from the grant resolution.
+    const noGrant = await call(
+      "/api/0/",
+      bearer(await mint(rsa, claims({ groups: ["nobody"] }))),
+    );
+    expect(noGrant.status).toBe(403);
+    expect(noGrant.headers.get("cache-control")).toBe(NO_STORE);
+    // 404 after authentication, from a handler and from no route at all.
+    const missing = await call(
+      "/api/0/organizations/nope/projects/",
+      bearer("errtraq_secret"),
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("cache-control")).toBe(NO_STORE);
+    const unrouted = await call(
+      "/api/0/no-such-route",
+      bearer("errtraq_secret"),
+    );
+    expect(unrouted.status).toBe(404);
+    expect(unrouted.headers.get("cache-control")).toBe(NO_STORE);
   });
 });

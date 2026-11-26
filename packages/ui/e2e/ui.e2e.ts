@@ -176,7 +176,10 @@ test("a 401 returns to the login page and logout clears the session", async ({
     await page.evaluate(() => sessionStorage.getItem("errtraq.token")),
   ).toBeNull();
   await login(page);
-  await page.getByRole("button", { name: "Log out" }).click();
+  const who = page.locator(".identity");
+  await expect(who).toContainText("API token");
+  await expect(who.locator(".identity-kind")).toHaveText("token");
+  await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect(
     await page.evaluate(() => sessionStorage.getItem("errtraq.token")),
@@ -215,8 +218,14 @@ test("signs in through the identity provider and lists issues", async ({
   }));
   expect(stored.token?.split(".")).toHaveLength(3);
   expect(stored.pending).toBeNull();
+  // The header shows the display name from the allow-listed claim, not the other claims.
+  const who = page.locator(".identity");
+  await expect(who.locator(".identity-name")).toHaveText(/E2E Tester/);
+  await expect(who.locator(".identity-kind")).toHaveText("SSO");
+  await expect(who.locator(".identity-org")).toContainText("default");
+  await expect(who).not.toContainText("leak-check");
   // Logout goes through the provider's end-session endpoint and lands on the login page.
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect(
     await page.evaluate(() => sessionStorage.getItem("errtraq.token")),
@@ -243,6 +252,8 @@ test("proxy mode: no login page, the proxy assertion signs the user in and write
   await expect(
     page.getByRole("link", { name: /inventory out of range/ }),
   ).toBeVisible();
+  await expect(page.locator(".identity-name")).toHaveText(/Proxy Tester/);
+  await expect(page.locator(".identity-kind")).toHaveText("proxy");
   // No token is stored: the proxy session is the credential.
   expect(
     await page.evaluate(() => sessionStorage.getItem("errtraq.token")),
