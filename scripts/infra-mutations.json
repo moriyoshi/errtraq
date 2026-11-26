@@ -1600,6 +1600,14 @@
     "replace": "invoker_iam_disabled = !each.value.public"
   },
   {
+    "id": "run-duplicate-bindings",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "bindings = [for fingerprint, copies in { for b in local.binding_list : b.fingerprint => b... } : copies[0]]",
+    "replace": "bindings = local.binding_list"
+  },
+  {
     "id": "run-push-public",
     "provider": "google",
     "module": "cloud-run-app",

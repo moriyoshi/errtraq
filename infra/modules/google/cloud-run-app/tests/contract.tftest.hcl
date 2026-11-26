@@ -107,6 +107,11 @@ variables {
       policies = [jsonencode([
         { role = "roles/cloudsql.instanceUser", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" }, iam_database_user = { project = "example-project", instance = "example-sql" } },
         { role = "roles/cloudsql.client", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" } },
+        ]),
+        # A second capability that resolves to the same bindings (Cloud SQL read and write): deduplicated.
+        jsonencode([
+          { role = "roles/cloudsql.instanceUser", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" }, iam_database_user = { project = "example-project", instance = "example-sql" } },
+          { role = "roles/cloudsql.client", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" } },
       ])]
       secret_reads = ["projects/example-project/secrets/api-token"]
     }
@@ -335,7 +340,7 @@ run "functions_triggers_and_urls" {
       google_project_iam_member.binding["consumer|1|0"].role == "projects/example-project/roles/example_fs_store_read",
       alltrue([for key, member in google_project_iam_member.binding : member.member == "serviceAccount:${google_service_account.function[split("|", key)[0]].email}"]),
     ])
-    error_message = "Each binding document entry binds its role to the owning function's service account on the resource it names, with its condition."
+    error_message = "Each distinct binding document entry binds its role to the owning function's service account on the resource it names, with its condition; an identical entry from another document is bound once."
   }
   assert {
     condition = alltrue([
