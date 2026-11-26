@@ -270,6 +270,44 @@ describe("push source", () => {
       },
     ]);
   });
+  it("logs only the field names of the push envelope at debug level", async () => {
+    const debug = vi.fn();
+    await handle(
+      { logger: { warn: vi.fn(), error: vi.fn(), debug } },
+      request(
+        envelope(
+          { orderingKey: "secret-ordering-key" },
+          { deliveryAttempt: 7 },
+        ),
+      ),
+    );
+    expect(debug).toHaveBeenCalledTimes(1);
+    const [, fields] = debug.mock.calls[0] ?? [];
+    expect(fields).toEqual({
+      envelopeFields: ["deliveryAttempt", "message", "subscription"],
+      messageFields: [
+        "attributes",
+        "data",
+        "messageId",
+        "orderingKey",
+        "publishTime",
+      ],
+    });
+    const text = JSON.stringify(debug.mock.calls);
+    for (const value of ["secret-ordering-key", "m1", sub, "ingest"])
+      expect(text).not.toContain(value);
+    // A body that is not an envelope logs empty lists and is still rejected as malformed.
+    debug.mockClear();
+    const bad = await handle(
+      { logger: { warn: vi.fn(), error: vi.fn(), debug } },
+      request("[]"),
+    );
+    expect(bad.status).toBe(400);
+    expect(debug.mock.calls[0]?.[1]).toEqual({
+      envelopeFields: [],
+      messageFields: [],
+    });
+  });
   it("defaults the attempt to 1 without a dead-letter policy and accepts a parsed body", async () => {
     const seen: number[] = [];
     await handle(

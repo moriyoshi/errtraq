@@ -80,6 +80,8 @@ describe("Cloud Run build", () => {
     // The consumer bundle verifies Pub/Sub tokens and never reads a key file.
     expect(bundle).toContain("ERRTRAQ_PUSH_SERVICE_ACCOUNT");
     expect(bundle).not.toContain("GOOGLE_APPLICATION_CREDENTIALS");
+    // Debug logging (the push envelope field names) is off unless ERRTRAQ_LOG_LEVEL=debug.
+    expect(bundle).toMatch(/ERRTRAQ_LOG_LEVEL\s*===\s*"debug"/);
     // The infra generator accepts the recorded artifacts (hash, handler, runtime) without
     // placeholders. `pnpm infra:validate` runs `terraform validate` on the generated google roots.
     const summary = await generateInfra(
