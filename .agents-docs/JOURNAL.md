@@ -2407,3 +2407,7 @@ The UI-i status-on-reload browser case failed again in local Firestore emulation
 ## 2026-11-27 — API Gateway front-door evaluation
 
 Deferred an API Gateway front door pending measured latency and a long-running request contract; see [API_GATEWAY_EVALUATION.md](./API_GATEWAY_EVALUATION.md). HTTP API has a non-adjustable 30-second integration timeout and its native JWT authorizer is RSA-only with one issuer per authorizer. The current AWS REST JWT documentation separately describes ES256 and multiple issuers, although provider and API-reference support must be checked in a real deployment. Existing CloudFront also has a default 30-second origin response timeout. Proxy identity is an additional supported authentication path, so the evaluation brief's assumption that every API request presents a Bearer JWT is too broad.
+
+## 2026-11-27 — CloudFront API origin timeout
+
+UI-h2 matches the API origin read timeout to the effective Lambda timeout through CloudFront's 120-second default quota and rejects larger CDN stack timeouts. CloudFront's keep-alive timeout applies after the response and need not match the read timeout. AWS's current quota page says 120 seconds, while Terraform provider documentation still describes 60 seconds; provider 6.73.0 validates a one-second minimum and leaves the upper quota to AWS. The two independent request timers do not guarantee a response near the boundary.

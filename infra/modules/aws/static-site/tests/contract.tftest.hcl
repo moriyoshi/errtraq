@@ -190,3 +190,42 @@ run "rejects_unknown_price_class" {
   }
   expect_failures = [var.price_class]
 }
+
+run "api_origin_timeout_default" {
+  command = apply
+  assert {
+    condition     = one(one([for origin in aws_cloudfront_distribution.site.origin : origin if origin.origin_id == "api"]).custom_origin_config).origin_read_timeout == 30
+    error_message = "The API origin read timeout defaults to 30 seconds."
+  }
+}
+run "api_origin_timeout_longer" {
+  command = apply
+  variables { api_origin_read_timeout_sec = 90 }
+  assert {
+    condition     = one(one([for origin in aws_cloudfront_distribution.site.origin : origin if origin.origin_id == "api"]).custom_origin_config).origin_read_timeout == 90
+    error_message = "The configured timeout reaches the API origin."
+  }
+}
+run "api_origin_timeout_minimum" {
+  command = plan
+  variables { api_origin_read_timeout_sec = 1 }
+}
+run "api_origin_timeout_maximum" {
+  command = plan
+  variables { api_origin_read_timeout_sec = 120 }
+}
+run "api_origin_timeout_rejects_zero" {
+  command = plan
+  variables { api_origin_read_timeout_sec = 0 }
+  expect_failures = [var.api_origin_read_timeout_sec]
+}
+run "api_origin_timeout_rejects_above_quota" {
+  command = plan
+  variables { api_origin_read_timeout_sec = 121 }
+  expect_failures = [var.api_origin_read_timeout_sec]
+}
+run "api_origin_timeout_rejects_fraction" {
+  command = plan
+  variables { api_origin_read_timeout_sec = 30.5 }
+  expect_failures = [var.api_origin_read_timeout_sec]
+}

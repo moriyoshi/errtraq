@@ -341,6 +341,42 @@ it("hosts the web UI from the API function's build output and rejects what Cloud
   for (const bad of [{ directory: "" }, { directory: "x", priceClass: "Mars" }])
     expect(() => awsLambda({ ui: bad as never })).toThrow();
 });
+it("checks the effective API timeout only when the UI uses CloudFront", () => {
+  for (const timeoutSec of [1, 30, 90, 120]) {
+    const platform = awsLambda({
+      ui: { directory: "dist", cdn: true },
+      settings: { api: { timeoutSec } },
+    });
+    expect(() =>
+      platform.infra.inputs(platform.config, direct(platform)),
+    ).not.toThrow();
+  }
+  for (const ui of [
+    { directory: "dist", cdn: true },
+    { directory: "dist", priceClass: "PriceClass_All" as const },
+  ]) {
+    const platform = awsLambda({ ui, settings: { api: { timeoutSec: 121 } } });
+    expect(() =>
+      platform.infra.inputs(platform.config, direct(platform)),
+    ).toThrow(
+      /lower the API function timeoutSec to 120 or less, or disable CDN mode/,
+    );
+  }
+  const local = awsLambda({
+    ui: { directory: "dist" },
+    settings: { api: { timeoutSec: 900 } },
+  });
+  expect(() => local.infra.inputs(local.config, direct(local))).not.toThrow();
+  // The API can share a function with cron; its effective setting can come from that role.
+  const sharedApi = awsLambda({
+    ui: { directory: "dist", cdn: true },
+    split: ["ingest", "consumer"],
+    settings: { cron: { timeoutSec: 121 } },
+  });
+  expect(() =>
+    sharedApi.infra.inputs(sharedApi.config, direct(sharedApi)),
+  ).toThrow(/120 seconds/);
+});
 const CERT =
   "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
 const WAF =

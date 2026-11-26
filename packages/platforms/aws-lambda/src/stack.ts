@@ -581,6 +581,13 @@ export const infra: InfraDescriptor<Config> = {
         throw new Error(
           `ui needs the API function URL without IAM authorization (urlAuth NONE); ${apiFunction.id} uses AWS_IAM`,
         );
+      if (
+        uiServedByCdn(config.ui) &&
+        (apiFunction.settings.timeoutSec ?? 30) > 120
+      )
+        throw new Error(
+          `CloudFront's default origin read timeout quota is 120 seconds; lower the API function timeoutSec to 120 or less, or disable CDN mode`,
+        );
     }
     const authConfig = authConfigInput(config, apiFunction);
     assertEnvironmentFits(config, apiFunction);

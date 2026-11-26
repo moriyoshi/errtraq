@@ -265,12 +265,45 @@ run "web_ui_behind_cloudfront" {
     cron_triggers  = {}
   }
   assert {
-    condition     = length(module.static_site) == 1 && output.ui_domain_name == "d111111abcdef8.cloudfront.net" && output.ui_distribution_id == "EXAMPLE" && output.ui_bucket_name == "example-ui-123"
+    condition     = local.api_origin_read_timeout_sec == 30 && length(module.static_site) == 1 && output.ui_domain_name == "d111111abcdef8.cloudfront.net" && output.ui_distribution_id == "EXAMPLE" && output.ui_bucket_name == "example-ui-123"
     error_message = "The UI outputs must come from the static-site module."
   }
   assert {
     condition     = aws_lambda_function_url.http["api"].authorization_type == "NONE" && length(aws_lambda_function_url.http["api"].cors) == 0
     error_message = "The API URL stays public (it checks the Bearer token itself) and needs no CORS behind the same-origin distribution."
+  }
+}
+run "cdn_api_timeout_90" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+    ui   = { build_anchor = "tests/ui-build/api/bundle.zip", cdn = true }
+    functions = {
+      web    = { roles = ["api", "cron"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 90, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 300, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = local.api_origin_read_timeout_sec == 90
+    error_message = "Use the function serving the API, not another role."
+  }
+}
+run "cdn_api_timeout_capped" {
+  command = apply
+  variables {
+    name           = "example"
+    tags           = {}
+    ui             = { build_anchor = "tests/ui-build/api/bundle.zip", cdn = true }
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 300, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = local.api_origin_read_timeout_sec == 120
+    error_message = "Direct module use caps the timeout at the default quota."
   }
 }
 run "public_api_url_and_custom_domain" {

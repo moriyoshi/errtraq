@@ -154,6 +154,21 @@ API authenticates the Bearer itself. Ingest is not routed here; it stays on its 
 (the DSN host). Project ID 0 is rejected, so `/api/0/*` never matches an ingest path
 `/api/<projectId>/...`.
 
+The API origin read timeout follows the effective API function timeout, capped at 120 seconds when
+calling the Terraform module directly. Stack validation rejects an API function timeout above 120
+seconds in CDN mode: lower it or use Lambda-served UI. The standalone `static-site` module accepts
+whole seconds from 1 to 120 and defaults to 30. CloudFront documents a [120-second default response
+timeout quota](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html),
+while the [provider implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/internal/service/cloudfront/distribution.go)
+validates a minimum of one second and lets AWS enforce the upper quota. The provider documentation
+still mentions a 60-second default, which conflicts with the current AWS quota page. This module
+does not expose quota increases. Read timeout measures waiting for the origin; [keep-alive](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DownloadDistValuesOrigin.html)
+is a separate idle period after the response, so it retains its default. Direct function URLs have
+no separately configured origin read timeout, but [clients or intermediaries can disconnect](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html)
+earlier than the function timeout. CloudFront and Lambda timers are independent, so matching their
+values does not guarantee completion near the deadline.
+
+
 Objects come from `<build>/ui/manifest.json` (written by `errtraq build`): one `aws_s3_object` per
 entry with the manifest's content type, cache control (`assets/*` immutable for a year, the rest
 `no-cache`) and hash. `lambda-app` derives `<build>/ui` from the API function's artifact path

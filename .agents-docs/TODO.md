@@ -287,7 +287,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 ## UI-h follow-ups
 
 - [x] Evaluate an API Gateway front door: deferred pending a measured long-running request contract and a concrete deployment need. See [API_GATEWAY_EVALUATION.md](./API_GATEWAY_EVALUATION.md) for limits, authentication, cost and real-account checks.
-- [ ] CDN mode already has a 30 s deadline: `static-site` sets no origin read timeout, CloudFront's default is 30 s (adjustable to 120 s within the default quota), and a buffered Lambda response sends no bytes until it completes, so an API call through the distribution that runs past 30 s (artifact assembly, cold archive reads) fails even when the function timeout is longer. Set `origin_read_timeout` from the API function's timeout (capped at the quota) or document the limit; see [API_GATEWAY_EVALUATION.md](./API_GATEWAY_EVALUATION.md) "Latency and routing". — *source: APIGW-eval review 2026-11-27*
+- [x] UI-h2: CloudFront API origin read timeout follows the effective API function timeout through 120 seconds; stack validation rejects larger CDN API timeouts. — *source: APIGW-eval review 2026-11-27*
 - [ ] Consider build-time precompression of UI assets; UI-h uses per-request gzip.
 - [ ] Consider compression for API responses; UI-h compresses only UI assets.
 

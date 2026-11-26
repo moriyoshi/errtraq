@@ -1,9 +1,10 @@
 locals {
-  public_functions = { for id, fn in local.http_functions : id => fn if fn.auth_type == "NONE" }
-  http_functions   = { for id, fn in var.functions : id => fn if length(fn.http) > 0 }
-  role_urls        = { for role in ["ingest", "api"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
-  policies         = { for item in flatten([for id, fn in var.functions : [for index, policy in fn.policies : { key = "${id}-${index}", id = id, policy = policy }]]) : item.key => item }
-  secret_functions = { for id, fn in var.functions : id => fn if length(fn.secret_reads) > 0 }
+  public_functions            = { for id, fn in local.http_functions : id => fn if fn.auth_type == "NONE" }
+  http_functions              = { for id, fn in var.functions : id => fn if length(fn.http) > 0 }
+  role_urls                   = { for role in ["ingest", "api"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
+  api_origin_read_timeout_sec = min(120, coalesce(one([for fn in values(local.http_functions) : fn.timeout_sec if contains(fn.http, "api")]), 30))
+  policies                    = { for item in flatten([for id, fn in var.functions : [for index, policy in fn.policies : { key = "${id}-${index}", id = id, policy = policy }]]) : item.key => item }
+  secret_functions            = { for id, fn in var.functions : id => fn if length(fn.secret_reads) > 0 }
   # Core emits standard five-field cron; EventBridge requires six fields and ? in one day field.
   cron                = { for job, trigger in var.cron_triggers : job => split(" ", trigger.schedule) }
   bootstrap_functions = { for id, fn in var.functions : id => fn if contains(fn.roles, "bootstrap") }
@@ -288,14 +289,15 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
 # API function URL, so the UI and the API share one origin. Ingest keeps its own function URL (the
 # DSN host) and is not routed through the distribution.
 module "static_site" {
-  count            = var.ui == null ? 0 : var.ui.cdn ? 1 : 0
-  source           = "../static-site"
-  name             = var.name
-  tags             = var.tags
-  api_origin_url   = local.role_urls.api
-  assets_directory = "${dirname(dirname(var.ui.build_anchor))}/ui"
-  price_class      = var.ui.price_class
-  aliases          = var.ui.aliases
-  certificate_arn  = var.ui.certificate_arn
-  waf_acl_arn      = var.ui.waf_acl_arn
+  count                       = var.ui == null ? 0 : var.ui.cdn ? 1 : 0
+  source                      = "../static-site"
+  name                        = var.name
+  tags                        = var.tags
+  api_origin_url              = local.role_urls.api
+  api_origin_read_timeout_sec = local.api_origin_read_timeout_sec
+  assets_directory            = "${dirname(dirname(var.ui.build_anchor))}/ui"
+  price_class                 = var.ui.price_class
+  aliases                     = var.ui.aliases
+  certificate_arn             = var.ui.certificate_arn
+  waf_acl_arn                 = var.ui.waf_acl_arn
 }

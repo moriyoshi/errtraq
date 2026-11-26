@@ -22,6 +22,15 @@ variable "api_origin_url" {
     error_message = "api_origin_url must be an https function URL without a path."
   }
 }
+variable "api_origin_read_timeout_sec" {
+  type        = number
+  description = "API origin response timeout in seconds (default CloudFront quota)."
+  default     = 30
+  validation {
+    condition     = var.api_origin_read_timeout_sec >= 1 && var.api_origin_read_timeout_sec <= 120 && floor(var.api_origin_read_timeout_sec) == var.api_origin_read_timeout_sec
+    error_message = "api_origin_read_timeout_sec must be a whole number from 1 to 120."
+  }
+}
 variable "assets_directory" {
   type        = string
   description = "Build output directory of the UI (written by errtraq build): manifest.json lists the assets, and the files are under site/. It is a build input; the source tree is never read."
