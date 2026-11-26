@@ -323,6 +323,9 @@ export async function expiryStep(ctx) {
   const failures = [];
   for (let round = 0; ; round++) {
     const roundStart = clock.now();
+    // The soak outlives the API JWT, so each round mints its own; the token under test is the
+    // services' database token, not this one.
+    const token = await ctx.apiToken();
     const text = `g8 sql expiry ${ctx.config.runId} ${round}`;
     const sent = await ctx.http(
       "POST",
@@ -343,7 +346,7 @@ export async function expiryStep(ctx) {
                 await ctx.http(
                   "GET",
                   `${api}/api/0/projects/${ctx.config.org}/${ctx.config.projectSlug}/issues/?limit=100`,
-                  { token: boot.token },
+                  { token },
                 )
               ).json?.find((item) => String(item.title).includes(text)),
             { timeoutMs: 180_000, intervalMs: 3000 },

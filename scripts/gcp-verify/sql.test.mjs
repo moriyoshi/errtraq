@@ -269,15 +269,25 @@ describe("sql application level steps", () => {
       [
         "GET",
         /api\.run\.test/,
-        () => ({ body: events.map((title) => ({ title, count: "1" })) }),
+        (_u, init) => {
+          // A token stops working once a later event has been sent, like the one-hour JWT
+          // expiring mid-soak.
+          const token = String(new Headers(init.headers).get("authorization"));
+          if (!issuedAt.has(token)) issuedAt.set(token, sentAt);
+          if (issuedAt.get(token) < sentAt) return { status: 401 };
+          return { body: events.map((title) => ({ title, count: "1" })) };
+        },
       ],
     ]);
   };
+  const issuedAt = new Map();
+  let minted = 0;
   const ctxFor = (fetch, extra = {}) =>
     testContext({
       fetch,
       flags: { ...flags, ...extra },
       env: {},
+      deps: { mintToken: async () => `api-token-${++minted}` },
     });
   it("reads an event back through ingest, consumer and API", async () => {
     const t = await ctxFor(world());

@@ -522,6 +522,13 @@ export async function createContext(config, deps = {}) {
    * The DSN the bootstrap run wrote to Secret Manager, and a JWT minted from the operator's key
    * (as `token`). Both are registered for scrubbing.
    */
+  // A fresh errtraq JWT. It lives one hour, so a probe that runs longer mints again rather than
+  // reusing the one cached with the bootstrap result.
+  ctx.apiToken = async () => {
+    const token = await (deps.mintToken ?? mintErrtraqToken)(config);
+    scrubber.addSecret(token, "<jwt>");
+    return token;
+  };
   ctx.bootstrap = async () => {
     if (!ctx.cache.has("bootstrap")) {
       const response = await http(
@@ -538,11 +545,10 @@ export async function createContext(config, deps = {}) {
       const dsn = new URL(value.dsn);
       const result = {
         dsn: value.dsn,
-        token: await (deps.mintToken ?? mintErrtraqToken)(config),
+        token: await ctx.apiToken(),
         publicKey: dsn.username,
         projectId: dsn.pathname.replace(/^\//, ""),
       };
-      scrubber.addSecret(result.token, "<jwt>");
       scrubber.addSecret(result.publicKey, "<dsn-key>");
       ctx.cache.set("bootstrap", result);
     }
