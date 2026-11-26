@@ -21,7 +21,19 @@ const short = (name) =>
 
 /** Each category: how to list, which names are the stack's, and whether Terraform owns it. */
 export function categories(ctx) {
-  const { project, region, stack, bootstrapSecret, repository } = ctx.config;
+  const {
+    project,
+    region,
+    stack,
+    bootstrapSecret,
+    repository,
+    sqlInstance,
+    vpcNetwork,
+    vpcSubnet,
+    psaRange,
+  } = ctx.config;
+  const named = (wanted) => (name) => short(name) === wanted;
+  const compute = `https://compute.googleapis.com/compute/v1/projects/${project}`;
   const mine = (name) => short(name).startsWith(`${stack}-`);
   const roleStem = `${stack.replaceAll("-", "_")}_`;
   return [
@@ -96,6 +108,56 @@ export function categories(ctx) {
       pick: (name) =>
         short(name) === bootstrapSecret || short(name).startsWith("errtraq-"),
     },
+    // Run 2: operator-created, outside Terraform. The Cloud SQL and Compute lists take no page
+    // size (`maxResults` there) and answer 404 or an empty list when the thing is gone.
+    ...(sqlInstance
+      ? [
+          {
+            id: "Cloud SQL instance (outside Terraform)",
+            owned: false,
+            url: `https://sqladmin.googleapis.com/v1/projects/${project}/instances`,
+            key: "items",
+            pageSize: null,
+            pick: named(sqlInstance),
+          },
+        ]
+      : []),
+    ...(psaRange
+      ? [
+          {
+            id: "Private services access range (outside Terraform)",
+            owned: false,
+            url: `${compute}/global/addresses`,
+            key: "items",
+            pageSize: null,
+            pick: named(psaRange),
+          },
+        ]
+      : []),
+    ...(vpcSubnet
+      ? [
+          {
+            id: "Run subnetwork (outside Terraform)",
+            owned: false,
+            url: `${compute}/regions/${region}/subnetworks`,
+            key: "items",
+            pageSize: null,
+            pick: named(vpcSubnet),
+          },
+        ]
+      : []),
+    ...(vpcNetwork
+      ? [
+          {
+            id: "Run VPC network (outside Terraform)",
+            owned: false,
+            url: `${compute}/global/networks`,
+            key: "items",
+            pageSize: null,
+            pick: named(vpcNetwork),
+          },
+        ]
+      : []),
     ...(repository
       ? [
           {

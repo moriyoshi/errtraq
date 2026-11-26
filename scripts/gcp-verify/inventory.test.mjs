@@ -115,4 +115,44 @@ describe("inventory probe", () => {
       "Artifact Registry images (outside Terraform): 0",
     );
   });
+  it("lists the operator-created SQL and network resources of run 2 as outside Terraform", async () => {
+    const fetch = routerFetch([
+      [
+        "GET",
+        /sqladmin/,
+        () => ({ body: { items: [{ name: "my-inst" }, { name: "other" }] } }),
+      ],
+      [
+        "GET",
+        /compute.*global\/addresses/,
+        () => ({ body: { items: [{ name: "my-range" }] } }),
+      ],
+      [
+        "GET",
+        /compute.*subnetworks/,
+        () => ({ body: { items: [{ name: "my-sub" }] } }),
+      ],
+      ["GET", /./, () => ({ body: {} })],
+    ]);
+    const { ctx, output } = await testContext({
+      fetch,
+      flags: {
+        "sql-instance": "my-inst",
+        "psa-range": "my-range",
+        "vpc-subnet": "my-sub",
+        "vpc-network": "my-net",
+      },
+    });
+    const result = await inventory(ctx);
+    expect(result.owned).toBe(0);
+    expect(result.outside).toBe(3);
+    expect(ctx.report.summary().fail).toBe(0);
+    expect(output()).toContain("Cloud SQL instance (outside Terraform): 1");
+    expect(output()).toContain("Run VPC network (outside Terraform): 0");
+    const listed = fetch.log.filter((entry) =>
+      /sqladmin|compute/.test(entry.url),
+    );
+    expect(listed).toHaveLength(4);
+    expect(listed.every((entry) => !entry.url.includes("pageSize"))).toBe(true);
+  });
 });

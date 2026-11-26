@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -62,11 +63,18 @@ export function loadConfig(flags, env = {}) {
     stack,
     outputsPath: pick("outputs", "ERRTRAQ_GCP_OUTPUTS"),
     statePath: pick("state", "ERRTRAQ_GCP_STATE"),
+    // The run stacks name the secret after the stack (`stack.mjs`).
     bootstrapSecret: pick(
       "bootstrap-secret",
       "ERRTRAQ_GCP_BOOTSTRAP_SECRET",
-      DEFAULT_SECRET,
+      stack === DEFAULT_STACK ? DEFAULT_SECRET : `errtraq-bootstrap-${stack}`,
     ),
+    // Run 2 (Cloud SQL): operator-created resources outside Terraform, by name.
+    sqlInstance: pick("sql-instance", "ERRTRAQ_GCP_SQL_INSTANCE"),
+    sqlDatabase: pick("sql-database", "ERRTRAQ_GCP_SQL_DATABASE", "errtraq"),
+    vpcNetwork: pick("vpc-network", "ERRTRAQ_GCP_VPC_NETWORK"),
+    vpcSubnet: pick("vpc-subnet", "ERRTRAQ_GCP_VPC_SUBNET"),
+    psaRange: pick("psa-range", "ERRTRAQ_GCP_PSA_RANGE"),
     org: pick("org", "ERRTRAQ_GCP_ORG", "default"),
     projectSlug: pick("project-slug", "ERRTRAQ_GCP_PROJECT_SLUG", "default"),
     audience: pick("audience", "ERRTRAQ_GCP_AUDIENCE", DEFAULT_AUDIENCE),
@@ -121,6 +129,10 @@ export function createScrubber(config) {
   };
   add(config.project, "<project>");
   add(config.region, "<region>");
+  add(config.sqlInstance, "<instance>");
+  add(config.vpcNetwork, "<network>");
+  add(config.vpcSubnet, "<subnet>");
+  add(config.psaRange, "<range>");
   return {
     /** Register a value (an API token, a public key, a project number) that must never be printed. */
     addSecret(value, placeholder = "<secret>") {
@@ -133,6 +145,7 @@ export function createScrubber(config) {
         /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,
         "<token>",
       );
+      out = out.replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "<ip>");
       out = out.replace(/\bya29\.[A-Za-z0-9._-]+/g, "<token>");
       out = out.replace(
         /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
@@ -246,18 +259,43 @@ export async function loadOutputs(path, read = (p) => readFile(p, "utf8")) {
  * service account through IAM Credentials (`ERRTRAQ_GCP_IMPERSONATE_SA` or a per-call `as`), or
  * from an injected function (a service account key through `packages/gcp-auth`).
  */
+const TOKEN_COMMAND_TTL_MS = 40 * 60_000;
+const execute = (command, args) =>
+  new Promise((done, fail) => {
+    execFile(command, args, { timeout: 30_000 }, (error, stdout) =>
+      error
+        ? fail(new Error("The access token command failed"))
+        : done(String(stdout)),
+    );
+  });
 export function createAuth({
   env = {},
   fetch: fetcher = fetch,
   accessToken,
   idToken,
+  run = execute,
+  now = () => Date.now(),
 } = {}) {
+  let cached;
   const access =
     accessToken ??
     (async () => {
       if (env.ERRTRAQ_GCP_ACCESS_TOKEN) return env.ERRTRAQ_GCP_ACCESS_TOKEN;
+      // A command that prints a fresh token (for example `gcloud auth print-access-token`), rerun
+      // every 40 minutes: a run that keeps its stack up for hours outlives one token.
+      if (env.ERRTRAQ_GCP_ACCESS_TOKEN_CMD) {
+        if (!cached || now() - cached.at > TOKEN_COMMAND_TTL_MS) {
+          const [command, ...args] =
+            env.ERRTRAQ_GCP_ACCESS_TOKEN_CMD.trim().split(/\s+/);
+          const value = (await run(command, args)).trim();
+          if (!value)
+            throw new Error("The access token command printed nothing");
+          cached = { at: now(), value };
+        }
+        return cached.value;
+      }
       throw new Error(
-        "Set ERRTRAQ_GCP_ACCESS_TOKEN (for example from `gcloud auth print-access-token`)",
+        "Set ERRTRAQ_GCP_ACCESS_TOKEN or ERRTRAQ_GCP_ACCESS_TOKEN_CMD (for example `gcloud auth print-access-token`)",
       );
     });
   const iam = async (email, action, body) => {

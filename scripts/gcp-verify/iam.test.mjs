@@ -85,7 +85,11 @@ describe("iam probe", () => {
     });
   });
 
-  function policyFetch({ publicConsumer = false, extraRole = false } = {}) {
+  function policyFetch({
+    publicConsumer = false,
+    extraRole = false,
+    sqlRole = false,
+  } = {}) {
     const invokers = {
       ingest: [],
       api: [],
@@ -110,6 +114,14 @@ describe("iam probe", () => {
               },
               ...(extraRole
                 ? [{ role: "roles/editor", members: [sa("cron")] }]
+                : []),
+              ...(sqlRole
+                ? [
+                    {
+                      role: "roles/cloudsql.instanceUser",
+                      members: [sa("api")],
+                    },
+                  ]
                 : []),
             ],
           },
@@ -159,6 +171,21 @@ describe("iam probe", () => {
     expect(bad.output()).toContain(
       "FAIL no errtraq service account holds a primitive role",
     );
+  });
+
+  it("accepts the Cloud SQL login roles only in a Cloud SQL run", async () => {
+    const without = await testContext({
+      fetch: policyFetch({ sqlRole: true }),
+      flags: { operator: "user:op@example.com" },
+    });
+    await policyChecks(without.ctx);
+    expect(without.output()).toContain("FAIL project-level bindings");
+    const sql = await testContext({
+      fetch: policyFetch({ sqlRole: true }),
+      flags: { operator: "user:op@example.com", "sql-instance": "my-inst" },
+    });
+    await policyChecks(sql.ctx);
+    expect(sql.output()).not.toContain("FAIL");
   });
 
   it("compares effective permissions with the state and cleans up Firestore probes", async () => {
