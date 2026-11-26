@@ -117,4 +117,24 @@ describe("metadata-backed runtime auth", () => {
       "ya29.x",
     );
   });
+  it("delivers the platform's grant user list to the Postgres adapter, which declares no binding for it", () => {
+    const auth = createGcpRuntimeAuth({}, fetchFake().fetcher);
+    const verifyPush = vi.fn(async () => true);
+    const selection = { path: "store", id: "postgres", kind: "store" };
+    const withList = gcpHostBindings(auth, verifyPush, {
+      ERRTRAQ_POSTGRES_GRANT_USERS: "a@p.iam,b@p.iam",
+      ERRTRAQ_UNRELATED: "x",
+    })(selection);
+    expect(withList.ERRTRAQ_POSTGRES_GRANT_USERS).toBe("a@p.iam,b@p.iam");
+    expect(withList).not.toHaveProperty("ERRTRAQ_UNRELATED");
+    // Functions other than bootstrap have no list; nothing is added for them or for other adapters.
+    expect(gcpHostBindings(auth, verifyPush, {})(selection)).not.toHaveProperty(
+      "ERRTRAQ_POSTGRES_GRANT_USERS",
+    );
+    expect(
+      gcpHostBindings(auth, verifyPush, {
+        ERRTRAQ_POSTGRES_GRANT_USERS: "a@p.iam",
+      })({ path: "kv", id: "kv-firestore", kind: "kv" }),
+    ).not.toHaveProperty("ERRTRAQ_POSTGRES_GRANT_USERS");
+  });
 });

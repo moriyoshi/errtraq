@@ -97,6 +97,7 @@ export async function openDeployedStack(
       ? gcpHostBindings(
           gcpAuthFromTokens(gcp.tokens, gcp.email),
           async () => false,
+          environment,
         )
       : undefined,
   );

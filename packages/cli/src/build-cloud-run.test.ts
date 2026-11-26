@@ -121,6 +121,10 @@ describe("Cloud Run build", () => {
     expect(bundle).not.toContain("GOOGLE_APPLICATION_CREDENTIALS");
     // Debug logging (the push envelope field names) is off unless ERRTRAQ_LOG_LEVEL=debug.
     expect(bundle).toMatch(/ERRTRAQ_LOG_LEVEL\s*===\s*"debug"/);
+    // The platform's grant user list reaches the store through the host bindings (G8 run 2).
+    expect(bundle).toMatch(
+      /gcpHostBindings\(\s*auth,\s*\(request\)\s*=>\s*verifyPush\(request\.headers\),\s*process\.env\s*\)/,
+    );
     // The infra generator accepts the recorded artifacts (hash, handler, runtime) without
     // placeholders. `pnpm infra:validate` runs `terraform validate` on the generated google roots.
     const summary = await generateInfra(

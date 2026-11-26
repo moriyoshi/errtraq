@@ -125,10 +125,16 @@ export function gcpAuthFromTokens(
 /**
  * Host bindings (never configuration) for the GCP adapters: the token sources they declare as
  * TODO(G5) inputs. `blob-gcs` resolves the metadata server itself, so it needs none.
+ *
+ * `environment` supplies what the platform module itself sets, which no adapter declares:
+ * `ERRTRAQ_POSTGRES_GRANT_USERS` (the IAM database users of every function, on the bootstrap
+ * service only). The runtime delivers declared bindings only, so without this the owner granted
+ * no one (G8 run 2: every role but bootstrap got `permission denied for table`).
  */
 export function gcpHostBindings(
   auth: GcpRuntimeAuth,
   verifyPush: (request: { headers: Headers }) => Promise<boolean>,
+  environment: Readonly<Record<string, string | undefined>> = {},
 ): (selection: {
   path: string;
   id: string;
@@ -141,12 +147,15 @@ export function gcpHostBindings(
         return { accessToken: auth.accessToken };
       case "queue-pubsub":
         return { accessToken: auth.accessToken, verifyPush };
-      case "postgres":
-        // RDS mode ignores both; Cloud SQL IAM mode reads them.
+      case "postgres": {
+        // RDS mode ignores these; Cloud SQL IAM mode reads them.
+        const grantUsers = environment.ERRTRAQ_POSTGRES_GRANT_USERS;
         return {
           accessToken: auth.sqlAccessToken,
           serviceAccountEmail: auth.serviceAccountEmail,
+          ...(grantUsers ? { ERRTRAQ_POSTGRES_GRANT_USERS: grantUsers } : {}),
         };
+      }
       default:
         return {};
     }
