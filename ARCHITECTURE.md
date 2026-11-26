@@ -747,6 +747,44 @@ ui.aliases>`), delivered as `ERRTRAQ_PUBLIC_API_URL`. It is configuration only, 
 domain is `ui: { aliases, certificateArn, wafAclArn? }` with an existing us-east-1 ACM certificate
 (the stack validates the region); no certificate or DNS record is created.
 
+On Cloud Run (G-ui) the **API service serves the UI from its own container image**: the platform
+setting `ui: { directory }` makes `errtraq build` copy the build to `<build>/ui` and the image carry
+it at `/app/ui`, and the service that exposes the `api` role reads it through `ERRTRAQ_UI_DIR`. The
+file logic is the same as standalone: `packages/http` holds the pure request handling (path
+refusal, `Accept`-based SPA fallback, `/api/**` never falling back, cache and security headers)
+behind an injected `UiFileReader`, and each Node platform keeps a small directory reader with
+`realpath` checks (platforms do not import each other; one shared contract suite in
+`packages/testing` runs against both). UI and API are one origin, so there is no CORS, and scale to
+zero keeps the idle cost at nothing; a Cloud Run instance serves many concurrent requests, so asset
+requests do not each start a container, which is why this is acceptable here where it was not on
+Lambda. Rejected: an external HTTPS load balancer with Cloud CDN and a serverless NEG (a forwarding
+rule is billed all month, breaking "no cost while idle"), and Firebase Hosting with uploaded files
+(Terraform cannot upload Hosting files, so the Firebase CLI would be a deploy step outside the
+generated root; a rewrite-only Hosting site in front of Cloud Run was not added, see
+`WEB_UI_DESIGN.md`). The Cloud Run platform takes the AWS settings `publicIngestUrl`,
+`publicApiUrl`, `apiCorsOrigins` (enforced by the application on `/api/0/*`, since Cloud Run has no
+URL-level CORS), `oidc` and `proxyAuth` (signed assertions only; unsigned headers are refused because
+a service with `invoker_iam_disabled` is reachable without the proxy), delivered by the
+`cloud-run-app` module as the same environment variables; Cloud Run limits one variable to 32 KB
+(not Lambda's 4 KB total). An optional `iap: { members }` turns on Identity-Aware Proxy directly on
+the API service (`iap_enabled`, provider google 8.0.0 or later, no load balancer).
+
+**One rule for browser-facing settings.** Ingest authenticates differently from the UI and API: SDKs
+use the DSN public key from any origin, so ingest needs public CORS and a public invoker
+(`invoker_iam_disabled`) and cannot take part in IAP or OIDC. IAP, the invoker setting and ingress
+are per Cloud Run service, not per path. So the stack rejects `ui`, `iap`, `proxyAuth`, `oidc` and
+`apiCorsOrigins` whenever `ingest` and `api` share a physical service (grouped in one function); the
+default `split` already separates them. The service holding `api` never holds `ingest`, serves the
+UI, and is the only one IAP and the accessor grants apply to; the ingest service keeps its public
+invoker.
+
+**IAP also gates non-browser API clients.** Cloud Run enforces IAP before the application sees a
+request, so with `iap` on, an `errtraq_` API token alone no longer reaches the API service. That
+includes `sentry-cli` release, chunk-upload and artifact-bundle calls, which use the same service.
+Until a split exists (`TODO.md`), a stack that uploads sourcemaps from CI either leaves `iap` off
+and relies on in-app sign-in, or gives the CI caller IAP programmatic access in addition to its API
+token.
+
 ### Sign-in (UI-e)
 
 No user table: the API turns a credential into a `Principal` (`{ kind: "token" | "oidc" | "proxy",

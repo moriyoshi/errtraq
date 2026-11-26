@@ -12,6 +12,16 @@ locals {
     "all-traffic"         = "ALL_TRAFFIC"
   }
   vpc = var.vpc_network != null
+  # The API service, when IAP is enabled on it; IAP signs assertions for this audience
+  # (https://docs.cloud.google.com/iap/docs/signed-headers-howto).
+  iap_services = var.iap == null ? {} : { for id, fn in var.functions : id => "/projects/${data.google_project.this.number}/locations/${var.region}/services/${var.name}-${id}" if contains(fn.http, "api") }
+  iap_agent    = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-iap.iam.gserviceaccount.com"
+  # A google-iap proxy without an audience gets the IAP audience of the API service.
+  # (Both branches are JSON strings: object types of the two shapes would not unify.)
+  auth_config_json = var.auth_config == null ? null : (length(local.iap_services) == 0 ? jsonencode(var.auth_config) : try(
+    jsonencode(merge(var.auth_config, { proxy = merge({ audience = one(values(local.iap_services)) }, var.auth_config.proxy) })),
+    jsonencode(var.auth_config),
+  ))
   # Functions that mount the Cloud SQL socket: the Cloud SQL adapter's bindings say which instance.
   cloudsql = {
     for id, fn in var.functions : id => fn.environment["ERRTRAQ_POSTGRES_INSTANCE"]
@@ -40,6 +50,17 @@ resource "google_service_account" "function" {
   account_id   = "${var.name}-${each.key}"
   display_name = "${var.name} ${each.key} (${join(", ", each.value.roles)})"
 }
+# Settings only the API service receives, delivered like the Lambda module does.
+locals {
+  api_env = {
+    for id, fn in var.functions : id => contains(fn.http, "api") ? merge(
+      var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {},
+      var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {},
+      length(var.api_cors_origins) > 0 ? { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) } : {},
+      local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {},
+    ) : {}
+  }
+}
 resource "google_cloud_run_v2_service" "function" {
   for_each = var.functions
   project  = var.project_id
@@ -50,7 +71,9 @@ resource "google_cloud_run_v2_service" "function" {
   # Public services skip the run.invoker check instead of granting it to allUsers: an organization
   # policy restricting IAM members to its own domain rejects allUsers (found in the first real run).
   invoker_iam_disabled = each.value.public
-  deletion_protection  = var.deletion_protection
+  # IAP directly on the service (provider google >= 8.0.0, GA field iap_enabled).
+  iap_enabled         = contains(keys(local.iap_services), each.key) ? true : null
+  deletion_protection = var.deletion_protection
   # Pub/Sub and Scheduler tokens carry this audience instead of the service URL, which would be a
   # module cycle (the subscription needs the URL, the function needs the name).
   custom_audiences = [var.oidc_audience]
@@ -77,7 +100,7 @@ resource "google_cloud_run_v2_service" "function" {
       # Secret bindings carry the secret's resource name: the runtime reads the value through the
       # Secret Manager API, so the value never appears in the service configuration.
       dynamic "env" {
-        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key])
+        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])
         content {
           name  = env.key
           value = env.value
@@ -145,6 +168,24 @@ resource "google_cloud_run_v2_service_iam_member" "operator" {
   name     = google_cloud_run_v2_service.function[each.value[0]].name
   role     = "roles/run.invoker"
   member   = each.value[1]
+}
+
+# IAP on the API service: the IAP service agent invokes it, and only the listed members pass IAP.
+resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
+  for_each = local.iap_services
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.function[each.key].name
+  role     = "roles/run.invoker"
+  member   = local.iap_agent
+}
+resource "google_iap_web_cloud_run_service_iam_member" "accessor" {
+  for_each               = { for pair in setproduct(keys(local.iap_services), var.iap == null ? [] : var.iap.members) : "${pair[0]}|${pair[1]}" => pair }
+  project                = var.project_id
+  location               = var.region
+  cloud_run_service_name = google_cloud_run_v2_service.function[each.value[0]].name
+  role                   = "roles/iap.httpsResourceAccessor"
+  member                 = each.value[1]
 }
 
 # Pub/Sub push subscriptions, created under the names the pubsub module reserves.

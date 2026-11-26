@@ -35,6 +35,37 @@ describe("Google role contract", () => {
     });
 });
 
+describe("Google IAP contract", () => {
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/google-iap-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  const source = readFileSync(
+    "infra/modules/google/cloud-run-app/main.tf",
+    "utf8",
+  );
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return googleRoleContract(directory);
+  }
+  it("flags IAP enabled on every service", () => {
+    expect(
+      mutated(
+        "contains(keys(local.iap_services), each.key) ? true : null",
+        "true",
+      ).join("\n"),
+    ).toContain("iap_enabled not tied");
+  });
+  it("flags an accessor grant that leaves var.iap.members", () => {
+    expect(
+      mutated("var.iap == null ? [] : var.iap.members", '["allUsers"]').join(
+        "\n",
+      ),
+    ).toContain("IAP accessor grant not limited");
+  });
+});
+
 describe("static site contract", () => {
   const source = readFileSync("infra/modules/aws/static-site/main.tf", "utf8");
   mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });

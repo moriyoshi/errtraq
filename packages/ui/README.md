@@ -59,6 +59,15 @@ token reaches the API unchanged; ingest keeps its own function URL (the DSN host
 directory into `<build>/ui` with a manifest of paths, content types, cache rules and hashes;
 `errtraq infra generate` verifies it and Terraform uploads exactly those files.
 
+**Cloud Run.** The platform setting `ui: { directory: "../packages/ui/dist" }` makes `errtraq build`
+copy the build into `<build>/ui` and the image carry it at `/app/ui`; the API service serves it
+(`ERRTRAQ_UI_DIR`), with the same rules as standalone, on the same origin as `/api/0`. Nothing runs
+while idle (no load balancer). The API must be a service without ingest (the default `split`): the
+platform rejects `ui`, `iap`, `proxyAuth`, `oidc` and `apiCorsOrigins` when they share one. Sign in
+with an API token, `oidc`, or Identity-Aware Proxy enabled directly on the service
+(`iap: { members }` with `proxyAuth: { kind: "signed", preset: "google-iap", grants }`; the audience
+is filled in). Example: `stacks/gcp-firestore-ui.ts`.
+
 ## Getting a token
 
 Paste an API token on the login page. For a local server:

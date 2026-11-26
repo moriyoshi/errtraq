@@ -190,6 +190,7 @@ Status 2026-11-26: offline part implemented on branch `g2` (contract and unit te
   - Cloud SQL IAM database users are created by `cloud-run-app` (one per function service account), driven by `iam_database_user` in the login binding, because only that module knows the service accounts and creating them there orders them after the accounts.
   - The Pub/Sub service agent address derives from the project number: `google_project_service_identity` exists only in `google-beta`, which is never used.
   - The bucket is named `<stack>-<project>-blob` (deterministic, so the documents are known at plan time) and has no staging purpose.
+  - G-ui: the platform also takes `ui`, `publicIngestUrl`, `publicApiUrl`, `apiCorsOrigins`, `oidc`, `proxyAuth` and `iap` (the API service serves the UI from the image; IAP directly on that service; see ARCHITECTURE.md "Web UI hosting"); example stack `gcp-firestore-ui`. These need the `api` role in a service without `ingest`.
   - The cloud-run-app descriptor gained the `service_account_emails` output. Log-based alert placeholders and operator invoker identities for the bootstrap service are not implemented (TODO.md).
 
 ### G7. Example stacks and the emulated suite

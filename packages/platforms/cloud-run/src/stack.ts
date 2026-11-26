@@ -1,12 +1,17 @@
 import {
+  type AuthSettingsInput,
+  authSettingsProblem,
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
   type InfraDescriptor,
   type InfraValue,
+  isEnvRef,
+  isVariableRef,
   type PlatformManifest,
   type PlatformSelection,
   stackValue,
+  withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
 
@@ -17,6 +22,23 @@ export const SCHEDULER_SERVICE_ACCOUNT_ENV =
   "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT";
 export const INGEST_RATE_LIMIT_ENV = "ERRTRAQ_INGEST_RATE_LIMIT";
 export const BOOTSTRAP_SECRET_ENV = "ERRTRAQ_BOOTSTRAP_SECRET_NAME";
+/** Delivered to the API service only; the same names the AWS Lambda platform uses. */
+export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
+export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
+export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+/** JSON array of exact origins; the application adds the CORS headers (Cloud Run has no URL-level CORS). */
+export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
+/** Directory of the built UI inside the image; `errtraq build` copies the UI there. */
+export const UI_DIR_ENV = "ERRTRAQ_UI_DIR";
+export const UI_IMAGE_DIRECTORY = "/app/ui";
+/**
+ * Cloud Run limits one environment variable to 32 KB and a container to 1000 of them
+ * (https://docs.cloud.google.com/run/quotas); there is no total limit, unlike Lambda's 4 KB.
+ */
+export const MAX_ENV_VALUE_BYTES = 32768;
+export const MAX_ENV_COUNT = 1000;
+/** The sign-in settings are one variable; keep a margin under the per-variable limit. */
+export const MAX_AUTH_CONFIG_BYTES = 30720;
 /** Internal routes of every function; the path carries what the platform needs to dispatch. */
 export const PUSH_ROUTE_PREFIX = "/_errtraq/push/";
 export const CRON_ROUTE_PREFIX = "/_errtraq/cron/";
@@ -65,6 +87,82 @@ const role = z.enum([
  */
 export const OPERATOR_MEMBER =
   /^(?:(?:user|group|serviceAccount):[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|domain:[A-Za-z0-9.-]+\.[A-Za-z]{2,})$/;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+/** An exact CORS origin: scheme, host and optional port, no path; never a wildcard. */
+const corsOrigin = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+  } catch {
+    return false;
+  }
+}, "CORS origin must be an exact HTTP(S) origin without a path");
+/** Public ingest URL (the DSN host): HTTP(S), no credentials, query or fragment; a path prefix is kept. */
+const ingestPublicUrl = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return (
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !value.endsWith("?") &&
+      !value.endsWith("#")
+    );
+  } catch {
+    return false;
+  }
+}, "Public ingest URL must be an HTTP(S) URL without credentials, query or fragment");
+/** The public origin of the API: scheme and host (and port) only. */
+const apiPublicOrigin = z
+  .string()
+  .max(256)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        ["http:", "https:"].includes(url.protocol) &&
+        url.origin === value &&
+        value !== "null"
+      );
+    } catch {
+      return false;
+    }
+  }, "Public API URL must be an exact HTTP(S) origin without path, credentials, query or fragment");
+/** Placeholder audience used only to validate a `google-iap` proxy whose audience the module fills in. */
+const IAP_AUDIENCE_PLACEHOLDER = "/projects/0/locations/region/services/api";
+/** The sign-in settings as validated at stack time: `iap` supplies the missing IAP audience. */
+function authForValidation(config: {
+  oidc?: unknown;
+  proxyAuth?: unknown;
+  iap?: unknown;
+}) {
+  const proxy = config.proxyAuth;
+  if (
+    config.iap !== undefined &&
+    isObject(proxy) &&
+    proxy.preset === "google-iap" &&
+    proxy.audience === undefined
+  )
+    return {
+      ...config,
+      proxyAuth: { ...proxy, audience: IAP_AUDIENCE_PLACEHOLDER },
+    };
+  return config;
+}
+/** JSON size of the sign-in settings, with each config reference counted as a placeholder. */
+function authConfigBytes(config: {
+  oidc?: unknown;
+  proxyAuth?: unknown;
+}): number {
+  const { value } = withoutReferences({
+    ...(config.oidc === undefined ? {} : { oidc: config.oidc }),
+    ...(config.proxyAuth === undefined ? {} : { proxy: config.proxyAuth }),
+  });
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
 const accountId = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
 /** An image pinned by digest (literals only; a stack variable may carry any reference). */
 export const IMAGE_REFERENCE =
@@ -121,6 +219,60 @@ export const configSchema = z
      * the private bootstrap service. Empty leaves the service invocable by nobody.
      */
     operatorMembers: z.array(z.string().regex(OPERATOR_MEMBER)).default([]),
+    /**
+     * The URL clients send events to (a custom domain in front of the ingest service, or the
+     * service URL once known). The API puts it into the DSNs of the key list. It must come from
+     * the operator, a literal or a stack variable: the ingest service's own URL output would put
+     * the API service's environment in a cycle with it. Absent, the key list has no `dsn`.
+     */
+    publicIngestUrl: configReference(ingestPublicUrl).optional(),
+    /**
+     * The origin clients reach the API (and the UI) at, for `Link` headers, issue permalinks and
+     * the chunk-upload URL. Behind a custom domain the service URL is not it, and request headers
+     * are never trusted for this. Absent, the request URL is used. A literal or a stack variable.
+     */
+    publicApiUrl: configReference(apiPublicOrigin).optional(),
+    /**
+     * Origins allowed to call the API from a browser when the UI is hosted elsewhere. The
+     * application adds the CORS headers to `/api/0/*` only (Cloud Run has no URL-level CORS). It
+     * still needs the api role in a service without ingest, like every browser-facing setting (see
+     * the check below). The bundled UI is same origin and needs none.
+     */
+    apiCorsOrigins: configReference(
+      z.array(corsOrigin).min(1).max(20),
+    ).optional(),
+    /**
+     * Serve the built web UI (a directory with `index.html`, relative to the stack file) from the
+     * API service itself: `errtraq build` copies it into the image, and the API container serves it
+     * with the same rules as the standalone server. One origin, no CORS, and scale to zero keeps
+     * the idle cost at nothing.
+     */
+    ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    /**
+     * OIDC Bearer JWT sign-in: claims map to an organization and scopes through `grants`.
+     * Delivered as ERRTRAQ_AUTH_CONFIG (JSON); only `variable` references, and only for issuer,
+     * audience, signer and team. The API service needs egress to the IdP unless `jwks` is inline.
+     */
+    oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+    /**
+     * Identity asserted by a proxy in front of the API: signed assertion headers only (Google
+     * IAP, Cloudflare Access, AWS ALB, Pomerium, generic). Plain identity headers are refused:
+     * a service with invoker IAM disabled is reachable without the proxy.
+     */
+    proxyAuth: z.custom<AuthSettingsInput["proxy"]>(isObject).optional(),
+    /**
+     * Identity-Aware Proxy directly on the API service (no load balancer). The service then
+     * requires IAP and run.invoker for the IAP service agent instead of skipping the invoker check;
+     * `members` get `roles/iap.httpsResourceAccessor`. Needs `proxyAuth` with the `google-iap`
+     * preset, whose audience defaults to `/projects/<number>/locations/<region>/services/<service>`.
+     * IAP in front of the service blocks DSN clients, API tokens and Pub/Sub and Scheduler calls, so
+     * the API service must be a service of its own (`split` ingest, consumer and cron away).
+     */
+    iap: z
+      .strictObject({
+        members: z.array(z.string().regex(OPERATOR_MEMBER)).min(1).max(50),
+      })
+      .optional(),
   })
   .refine(
     (config) =>
@@ -136,6 +288,65 @@ export const configSchema = z
         "bootstrapSecretName is required with the bootstrap role and invalid without it",
     },
   )
+  .superRefine((config, ctx) => {
+    // Ingest authenticates DSN public keys from any origin: it needs a public invoker, public CORS
+    // and cannot take part in IAP or OIDC. IAP, the invoker setting and ingress are per service,
+    // not per path, so everything browser-facing needs the api role in a service without ingest.
+    const grouped = (role: "ingest" | "api") =>
+      config.roles.includes(role) && !config.split.includes(role);
+    if (grouped("ingest") && grouped("api"))
+      for (const [name, present] of [
+        ["ui", config.ui !== undefined],
+        ["iap", config.iap !== undefined],
+        ["proxyAuth", config.proxyAuth !== undefined],
+        ["oidc", config.oidc !== undefined],
+        ["apiCorsOrigins", config.apiCorsOrigins !== undefined],
+      ] as const)
+        if (present)
+          ctx.addIssue({
+            code: "custom",
+            message: `${name} needs the api role in a service of its own: it shares one with ingest, whose SDK clients need a public invoker and public CORS (IAP, the invoker setting and ingress apply to a whole service); add "api" to split`,
+          });
+    const problem = authSettingsProblem(authForValidation(config));
+    const signed = config.proxyAuth as unknown;
+    const issue = (message: string) =>
+      ctx.addIssue({ code: "custom", message });
+    if (problem) issue(problem);
+    else if (
+      (config.oidc !== undefined || config.proxyAuth !== undefined) &&
+      !config.http.includes("api")
+    )
+      issue("oidc and proxyAuth need the api role exposed over HTTP");
+    else if (authConfigBytes(config) > MAX_AUTH_CONFIG_BYTES)
+      issue(
+        `oidc and proxyAuth serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Cloud Run limits one environment variable to 32 KB`,
+      );
+    if (isObject(signed) && signed.kind === "unsigned")
+      issue(
+        "Unsigned identity headers are not supported on Cloud Run: a service with invoker IAM disabled is reachable without the proxy, and the shared secret would sit in the service environment; use a signed assertion preset",
+      );
+    if (
+      config.ui &&
+      (!config.http.includes("api") || !config.roles.includes("api"))
+    )
+      issue("ui requires the api role exposed over HTTP");
+    if (config.apiCorsOrigins !== undefined && !config.http.includes("api"))
+      issue("apiCorsOrigins needs the api role exposed over HTTP");
+    if (config.iap) {
+      if (!config.http.includes("api"))
+        issue("iap needs the api role exposed over HTTP");
+      if (
+        !(
+          isObject(signed) &&
+          signed.kind === "signed" &&
+          signed.preset === "google-iap"
+        )
+      )
+        issue(
+          'iap needs proxyAuth with the "google-iap" preset: without it the application would not trust the IAP assertion',
+        );
+    }
+  })
   .transform((config) => ({
     ...config,
     settings: {
@@ -169,7 +380,18 @@ export const manifest: PlatformManifest = {
   bindingKinds: ["env", "secret"],
   configReferenceKinds: ["env", "variable"],
   deliversConfigBindings: true,
-  infrastructureConfigReferences: { image: "string" },
+  infrastructureConfigReferences: {
+    image: "string",
+    publicIngestUrl: "string",
+    publicApiUrl: "string",
+    "oidc.issuer": "string",
+    "oidc.audience": "string",
+    "proxyAuth.issuer": "string",
+    "proxyAuth.audience": "string",
+    "proxyAuth.signer": "string",
+    "proxyAuth.team": "string",
+    apiCorsOrigins: "string[]",
+  },
   // Pub/Sub ordering on the `record` queue is available, so grouped recording is the default (D13).
   groupedRecordQueues: ["queue-pubsub"],
   // A few redeliveries let the consumer acknowledge a missing claim before dead-lettering.
@@ -189,8 +411,107 @@ export const manifest: PlatformManifest = {
     SCHEDULER_SERVICE_ACCOUNT_ENV,
     INGEST_RATE_LIMIT_ENV,
     BOOTSTRAP_SECRET_ENV,
+    PUBLIC_API_URL_ENV,
+    PUBLIC_INGEST_URL_ENV,
+    AUTH_CONFIG_ENV,
+    API_CORS_ORIGINS_ENV,
+    UI_DIR_ENV,
   ],
 };
+
+/** Only variable references can reach the module; an environment reference has no meaning there. */
+function assertVariableReferencesOnly(value: unknown, path: string): void {
+  if (isEnvRef(value))
+    throw new Error(
+      `${path}: only variable references are supported in oidc and proxyAuth on Cloud Run`,
+    );
+  if (Array.isArray(value))
+    value.forEach((item, i) => {
+      assertVariableReferencesOnly(item, `${path}.${i}`);
+    });
+  else if (isObject(value) && !isVariableRef(value))
+    for (const [key, item] of Object.entries(value as object))
+      assertVariableReferencesOnly(item, `${path}.${key}`);
+}
+/** Bytes an environment variable takes: a literal's length, a reference assumed at its maximum. */
+const valueBytes = (value: unknown) =>
+  typeof value === "string" ? new TextEncoder().encode(value).length : 256;
+/**
+ * Cloud Run limits one environment variable to 32 KB and a container to 1000 variables. The API
+ * service carries the adapter bindings plus up to five platform-supplied variables.
+ */
+function assertEnvironmentFits(
+  config: Resolved,
+  apiFunction: DeploymentFunction | undefined,
+): void {
+  if (!apiFunction) return;
+  const bindings = [
+    ...apiFunction.envBindings.map((item) => item.binding),
+    ...apiFunction.secretBindings.map((item) => item.binding),
+  ];
+  const supplied: [string, number][] = [
+    ...(config.oidc !== undefined || config.proxyAuth !== undefined
+      ? ([[AUTH_CONFIG_ENV, authConfigBytes(config)]] as [string, number][])
+      : []),
+    ...(config.publicIngestUrl
+      ? ([[PUBLIC_INGEST_URL_ENV, valueBytes(config.publicIngestUrl)]] as [
+          string,
+          number,
+        ][])
+      : []),
+    ...(config.publicApiUrl
+      ? ([[PUBLIC_API_URL_ENV, valueBytes(config.publicApiUrl)]] as [
+          string,
+          number,
+        ][])
+      : []),
+    ...(config.apiCorsOrigins
+      ? ([
+          [
+            API_CORS_ORIGINS_ENV,
+            Array.isArray(config.apiCorsOrigins)
+              ? new TextEncoder().encode(JSON.stringify(config.apiCorsOrigins))
+                  .length
+              : 256,
+          ],
+        ] as [string, number][])
+      : []),
+  ];
+  for (const binding of bindings)
+    if (valueBytes(binding.value) > MAX_ENV_VALUE_BYTES)
+      throw new Error(
+        `Binding ${binding.name} of the ${apiFunction.id} service exceeds Cloud Run's 32 KB environment variable limit`,
+      );
+  for (const [name, bytes] of supplied)
+    if (bytes > MAX_ENV_VALUE_BYTES)
+      throw new Error(
+        `${name} of the ${apiFunction.id} service would be about ${bytes} bytes; Cloud Run allows 32768 per environment variable`,
+      );
+  // Platform variables (delivered audiences, rate limit, bootstrap secret) plus the optional ones.
+  const total = bindings.length + supplied.length + 8;
+  if (total > MAX_ENV_COUNT)
+    throw new Error(
+      `The ${apiFunction.id} service would have about ${total} environment variables; Cloud Run allows ${MAX_ENV_COUNT}`,
+    );
+}
+/** The module input for the sign-in settings, after the checks that need the deployment. */
+function authConfigInput(
+  config: Resolved,
+  apiFunction: DeploymentFunction | undefined,
+): Record<string, InfraValue> | undefined {
+  if (config.oidc === undefined && config.proxyAuth === undefined)
+    return undefined;
+  if (!apiFunction)
+    throw new Error("oidc and proxyAuth need the api role exposed over HTTP");
+  assertVariableReferencesOnly(config.oidc, "oidc");
+  assertVariableReferencesOnly(config.proxyAuth, "proxyAuth");
+  return {
+    ...(config.oidc === undefined ? {} : { oidc: config.oidc as InfraValue }),
+    ...(config.proxyAuth === undefined
+      ? {}
+      : { proxy: config.proxyAuth as InfraValue }),
+  };
+}
 
 function functionInput(
   fn: DeploymentFunction,
@@ -216,12 +537,16 @@ function functionInput(
       config.rateLimit === null ? "disabled" : String(config.rateLimit);
   if (fn.roles.includes("bootstrap") && config.bootstrapSecretName)
     environment[BOOTSTRAP_SECRET_ENV] = config.bootstrapSecretName;
+  // Only the service that serves the API serves the UI (the image carries it for every service).
+  if (config.ui && fn.http.includes("api"))
+    environment[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
   return {
     roles: fn.roles,
     http: fn.http,
     // `public` services accept unauthenticated requests (the app authenticates DSN keys and
-    // tokens, the posture of a Lambda URL with auth NONE); all other services require IAM.
-    public: fn.http.length > 0,
+    // tokens, the posture of a Lambda URL with auth NONE); all other services require IAM. The
+    // API service behind IAP is not public: IAP, not the app alone, is its front door.
+    public: fn.http.length > 0 && !(config.iap && fn.http.includes("api")),
     command: ["node", `/app/${fn.id}/index.mjs`],
     memory_mb: num("memoryMb", FUNCTION_DEFAULTS.memoryMb),
     cpu: num("cpu", FUNCTION_DEFAULTS.cpu),
@@ -268,6 +593,31 @@ export const infra: InfraDescriptor<Config> = {
   },
   inputs: (input, deployment): Record<string, InfraValue> => {
     const config = configSchema.parse(input);
+    const apiFunction = deployment.functions.find((fn) =>
+      fn.http.includes("api"),
+    );
+    if (config.ui && !apiFunction)
+      throw new Error("ui needs the api role exposed over HTTP");
+    if (config.apiCorsOrigins !== undefined && !apiFunction)
+      throw new Error("apiCorsOrigins needs the api role exposed over HTTP");
+    if (config.iap) {
+      if (!apiFunction)
+        throw new Error("iap needs the api role exposed over HTTP");
+      // IAP checks every request before Cloud Run's IAM, so a DSN client, an API-token client,
+      // Pub/Sub and Cloud Scheduler would all be refused by it
+      // (https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run).
+      if (apiFunction.roles.length !== 1 || apiFunction.http.length !== 1)
+        throw new Error(
+          `iap needs the api role in a service of its own (${apiFunction.id} also has ${apiFunction.roles.filter((r) => r !== "api").join(", ") || "ingest"}); add "api" to split`,
+        );
+      // The IAP front door is the run.app URL, which the documented setup leaves open to all ingress.
+      if ((apiFunction.settings.ingress ?? FUNCTION_DEFAULTS.ingress) !== "all")
+        throw new Error(
+          `iap needs ingress "all" on ${apiFunction.id}; IAP is enforced at the run.app URL`,
+        );
+    }
+    const authConfig = authConfigInput(config, apiFunction);
+    assertEnvironmentFits(config, apiFunction);
     return {
       name: stackValue("name"),
       labels: stackValue("tags"),
@@ -280,6 +630,15 @@ export const infra: InfraDescriptor<Config> = {
             vpc_subnetwork: config.vpc.subnetwork,
           }
         : {}),
+      ...(config.publicApiUrl ? { public_api_url: config.publicApiUrl } : {}),
+      ...(config.publicIngestUrl
+        ? { ingest_public_url: config.publicIngestUrl }
+        : {}),
+      ...(config.apiCorsOrigins
+        ? { api_cors_origins: config.apiCorsOrigins }
+        : {}),
+      ...(authConfig ? { auth_config: authConfig } : {}),
+      ...(config.iap ? { iap: { members: config.iap.members } } : {}),
       oidc_audience: config.oidcAudience,
       operator_members: config.operatorMembers,
       push_service_account_id: config.pushServiceAccountId,
