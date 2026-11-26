@@ -167,7 +167,7 @@ export const fixtures = {
       },
     },
   }),
-  // Both AWS UI hosting modes are exercised by pnpm emulate:aws-ui; GCP emulation remains TODO(UI-i).
+  // Both AWS UI hosting modes are exercised by pnpm emulate:aws-ui.
   "ui-lambda": variant(shared, {
     recordMode: "direct",
     platform: awsLambda({ ui: { directory: "../packages/ui/dist" } }),

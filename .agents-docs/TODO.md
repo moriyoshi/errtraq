@@ -287,6 +287,9 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 ## UI-h follow-ups
 
 - [ ] Evaluate an API Gateway front door: check the 30 s integration timeout against artifact assembly and archive queries, the JWT authorizer algorithm list, and its one-issuer-per-authorizer limit.
-- [ ] TODO(UI-i): implement GCP UI emulation, including the IAP stand-in and its assertion tests. AWS direct and CDN modes are implemented; GCP has not been implemented or verified.
 - [ ] Consider build-time precompression of UI assets; UI-h uses per-request gzip.
 - [ ] Consider compression for API responses; UI-h compresses only UI assets.
+
+## UI-i follow-up
+
+- [ ] Investigate an intermittent Firestore UI status reload failure seen in local GCP emulation: reloads have shown the prior status after both resolve and unresolve; the same browser case also passed on an independent run. The cause is not yet established.

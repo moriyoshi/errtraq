@@ -118,6 +118,7 @@ describe("Cloud Run build", () => {
     expect(containsLocalPath(bundle, repo)).toBe(false);
     // The consumer bundle verifies Pub/Sub tokens and never reads a key file.
     expect(bundle).toContain("ERRTRAQ_PUSH_SERVICE_ACCOUNT");
+    expect(bundle).toContain("ERRTRAQ_HOST");
     expect(bundle).not.toContain("GOOGLE_APPLICATION_CREDENTIALS");
     // Debug logging (the push envelope field names) is off unless ERRTRAQ_LOG_LEVEL=debug.
     expect(bundle).toMatch(/ERRTRAQ_LOG_LEVEL\s*===\s*"debug"/);
@@ -144,7 +145,11 @@ describe("Cloud Run build", () => {
       process.execPath,
       [resolve(output, "ingest/index.mjs")],
       {
-        env: { PORT: String(port), PATH: process.env.PATH ?? "" },
+        env: {
+          PORT: String(port),
+          ERRTRAQ_HOST: "127.0.0.1",
+          PATH: process.env.PATH ?? "",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -173,4 +178,35 @@ describe("Cloud Run build", () => {
       child.kill("SIGTERM");
     }
   }, 30000);
+  it("rejects an invalid bind host in the generated Cloud Run entry", async () => {
+    const port = await freePort();
+    const child = spawn(
+      process.execPath,
+      [resolve(temp, "gcp/ingest/index.mjs")],
+      {
+        env: {
+          PORT: String(port),
+          ERRTRAQ_HOST: "http://localhost",
+          PATH: process.env.PATH ?? "",
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    );
+    let errorText = "";
+    child.stderr.on("data", (chunk) => {
+      errorText += String(chunk);
+    });
+    try {
+      const code = await Promise.race([
+        new Promise<number | null>((done) => child.once("exit", done)),
+        new Promise<null>((done) => setTimeout(() => done(null), 5000)),
+      ]);
+      expect(code).not.toBeNull();
+      expect(code).not.toBe(0);
+      expect(errorText).toContain("Invalid ERRTRAQ_HOST");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGTERM");
+    }
+  }, 10000);
 });

@@ -84,3 +84,7 @@ wildcard listener prints a localhost DSN with a note.
 <Callout type="warn">
 The in-memory queue and key-value store do not survive a restart. The local stack is for development and evaluation.
 </Callout>
+
+## Emulate deployed UI stacks
+
+`pnpm emulate:aws-ui` runs the Lambda UI against winterbaume; add `--cdn` to exercise the CloudFront rewrite stand-in. `pnpm emulate:gcp-ui` runs the Cloud Run UI against local Firestore, Pub/Sub and GCS emulator containers; add `--iap` for a locally signed IAP stand-in. Add `--serve` to either command to keep it running and print the local URL, JWT and DSN. These local checks do not prove cloud IAM, TLS, cold starts or actual edge and IAP enforcement.

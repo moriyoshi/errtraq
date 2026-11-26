@@ -152,6 +152,7 @@ describe("cloud-run manifest", () => {
     });
     expect(manifest.provides).toContain("ambient-credentials");
     expect(manifest.reservedBindings).toContain("PORT");
+    expect(manifest.reservedBindings).toContain("ERRTRAQ_HOST");
   });
   it("describes functions for the module", () => {
     const selection = cloudRun({

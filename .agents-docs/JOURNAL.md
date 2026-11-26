@@ -2391,3 +2391,15 @@ The Lambda response envelope is JSON: a 3.5 MB text file consisting of quotes ex
 ## 2026-11-27 — UI-i AWS UI emulation
 
 The AWS UI harness builds real generated bundles and obtains function bindings from the generated Terraform root, resolving only known local resource outputs. The local consumer pumps SQS acknowledgements; cron is not scheduled. Hono reconstructs Lambda request URLs as HTTPS even when the loopback adapter uses HTTP, so direct-mode absolute links can carry an HTTPS scheme. The CDN stand-in executes the actual rewrite function and sets the configured public API origin to its local edge. The five browser cases avoid the independent SSO and proxy setups. GCP and IAP emulation remain open.
+
+## 2026-11-27 — UI-i Cloud Run and IAP emulation
+
+The GCP UI runner uses generated Cloud Run service bundles and module inputs, with a local host-path mapping for the generated `/app/ui` image mount. The existing `google-iap` preset accepts inline JWKS, so a local ES256 key exercises its issuer, header and service-audience checks without changing the production preset. Pub/Sub delivers push messages to a separate consumer service. Emulator container names are unique and cleanup is limited to containers created by the run. The generated services bind all interfaces as Cloud Run containers do, and the local IAP stand-in cannot enforce Cloud Run invoker access. Firestore lacks UI statistics and facets, so their browser cases are omitted. One issue-status reload case failed once and passed on retry; its cause remains open in TODO.
+
+## 2026-11-27 — UI-i loopback binding
+
+Generated Cloud Run entries accept validated `ERRTRAQ_HOST`, with the production default unchanged. The GCP UI harness binds every local service to loopback; because Pub/Sub runs in a separate container, a listener on that container's loopback relays pushes over `docker exec` stdio to the loopback consumer. AWS UI function URL and edge listeners already bind loopback.
+
+## 2026-11-27 — Firestore status reload follow-up
+
+The UI-i status-on-reload browser case failed again in local Firestore emulation, this time after unresolve; a prior independent run passed. The cause remains unknown. The direct GCP UI emulation subset omits this intermittent case until it is investigated; the IAP browser case continues to exercise status writes.

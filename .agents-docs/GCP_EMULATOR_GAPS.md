@@ -57,7 +57,7 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
 - No regional endpoints (ordered publishes use the one emulator origin), no message retention or storage policy
   (`allowed_persistence_regions`).
 - Push endpoints must be reachable from inside the container (`host.docker.internal`; override with
-  `ERRTRAQ_PUBSUB_PUSH_HOST`).
+  `ERRTRAQ_PUBSUB_PUSH_HOST`). The UI harness instead uses the container-local relay described below.
 
 ## fake-gcs-server
 
@@ -78,6 +78,10 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
   the owner's grants and default privileges) is exercised against PostgreSQL only.
 - Quotas, billing, regional availability, organization policies (for example domain-restricted `allUsers` invokers).
 
-## UI emulation status (UI-i)
+## UI emulation (UI-i)
 
-Cloud Run UI emulation and the local IAP assertion stand-in are not implemented yet. The existing GCP emulator tests exercise generated Cloud Run handlers, but they do not establish UI hosting, IAM or invoker checks, real IAP behaviour, TLS, cold starts or production response limits. The AWS UI emulator is documented in `WINTERBAUME_GAPS.md`.
+`pnpm emulate:gcp-ui` builds separate generated Cloud Run API, ingest and consumer bundles, runs them as local Node processes, and routes Pub/Sub emulator push deliveries to the consumer. It seeds the same Sentry events as the UI suite and runs four browser cases for login, issue listing, event navigation and sign-out. Statistics and tag-facet cases are excluded because Firestore does not implement those capabilities. A status-on-reload case is excluded after intermittent failures recorded in TODO; the IAP browser case still exercises status writes. The generated API image path `/app/ui` is mapped to the identical build copy on the host; the image itself is not built or executed. Cron is not scheduled.
+
+`--iap` builds the UI in proxy mode and places a local signing proxy in front of the API. It signs an ES256 IAP-shaped assertion with a locally generated key, the documented IAP issuer and the Cloud Run service audience. The emulation-only stack supplies its public key through the existing inline JWKS option on the `google-iap` preset; production preset defaults are unchanged. Its one existing proxy-mode browser case checks the identity, a write and the direct service's rejection of anonymous or forged requests. The runner additionally verifies rejection of a forged IAP header. `--serve` prints the local URLs, JWT and DSN until interrupted. Both commands skip when Docker or either pinned emulator image is absent; they do not pull images.
+
+These runs do not establish Cloud Run IAM or invoker checks, real IAP authentication and access enforcement, TLS, cold starts, container-image behavior, response-size limits, Pub/Sub push OIDC or real service-agent identities. The stand-in does not enforce an IAP front door on direct access to the local API service. Every generated Cloud Run service binds host loopback. Pub/Sub pushes to a loopback relay inside its container, which forwards over `docker exec` stdio to the host loopback consumer; the relay is not a Cloud Run feature. The metadata server provides dummy credentials to emulators. No real project or cloud account is used. See `WINTERBAUME_GAPS.md` for AWS, including CloudFront and Lambda limits.

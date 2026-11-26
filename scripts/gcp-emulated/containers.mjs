@@ -26,12 +26,14 @@ export function freePort() {
   });
 }
 /** Why the suite cannot run here, or undefined when Docker and both images are available. */
-export function unavailable() {
+export function unavailable({ pull = true } = {}) {
   const info = docker(["info"]);
   if (info.error || info.status !== 0)
     return "Docker is unavailable (start it, or ignore this on machines without Docker)";
   for (const image of [CLOUD_SDK_IMAGE, FAKE_GCS_IMAGE]) {
     if (docker(["image", "inspect", image]).status === 0) continue;
+    if (!pull)
+      return `the pinned emulator image ${image.split("@")[0]} is not installed`;
     console.log(`Pulling ${image.split("@")[0]} ...`);
     const pulled = docker(["pull", image], { stdio: "inherit" });
     if (pulled.status !== 0)
@@ -56,27 +58,38 @@ const http = async (url) => {
 };
 
 /** Start the three emulators on free loopback ports; `stop()` removes the containers. */
-export async function startEmulators() {
-  const names = ["errtraq-g7-firestore", "errtraq-g7-pubsub", "errtraq-g7-gcs"];
+export async function startEmulators({
+  prefix = "errtraq-g7",
+  cleanupExisting = true,
+} = {}) {
+  const names = [`${prefix}-firestore`, `${prefix}-pubsub`, `${prefix}-gcs`];
+  const created = [];
   const stop = () => {
-    for (const name of names) docker(["rm", "-f", name]);
+    for (const name of created.splice(0)) docker(["rm", "-f", name]);
   };
-  stop();
+  if (cleanupExisting) for (const name of names) docker(["rm", "-f", name]);
   const ports = {
     firestore: await freePort(),
     pubsub: await freePort(),
     gcs: await freePort(),
   };
-  const start = (args) => {
-    const started = docker(["run", "-d", "--rm", ...args]);
+  const start = (name, args) => {
+    const started = docker([
+      "run",
+      "-d",
+      "--rm",
+      ...(cleanupExisting ? [] : ["--pull=never"]),
+      ...args,
+    ]);
     if (started.status !== 0) {
       stop();
       throw new Error(`Cannot start an emulator: ${started.stderr}`);
     }
+    created.push(name);
   };
   const gcsOrigin = `http://127.0.0.1:${ports.gcs}`;
   try {
-    start([
+    start(names[0], [
       "--name",
       names[0],
       "-p",
@@ -88,7 +101,7 @@ export async function startEmulators() {
       "start",
       "--host-port=0.0.0.0:8080",
     ]);
-    start([
+    start(names[1], [
       "--name",
       names[1],
       "-p",
@@ -102,7 +115,7 @@ export async function startEmulators() {
       "--host-port=0.0.0.0:8080",
       `--project=${PROJECT}`,
     ]);
-    start([
+    start(names[2], [
       "--name",
       names[2],
       "-p",
@@ -137,6 +150,7 @@ export async function startEmulators() {
   }
   return {
     ports,
+    pubsubContainer: names[1],
     /** The standard variables client libraries (and the adapters) read. */
     env: {
       FIRESTORE_EMULATOR_HOST: `127.0.0.1:${ports.firestore}`,

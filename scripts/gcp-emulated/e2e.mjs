@@ -17,7 +17,7 @@ const STACK = "gcp-emulated";
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A metadata server that issues a dummy token: the emulators never check it. */
-async function startMetadata() {
+export async function startMetadata() {
   const server = createServer((request, response) => {
     if (request.headers["metadata-flavor"] !== "Google") {
       response.writeHead(403).end();
@@ -43,7 +43,7 @@ async function startMetadata() {
     close: () => server.close(),
   };
 }
-async function admin(origin, method, path, body) {
+export async function admin(origin, method, path, body) {
   const response = await fetch(`${origin}${path}`, {
     method,
     headers: { "content-type": "application/json" },

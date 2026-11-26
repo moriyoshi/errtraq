@@ -414,6 +414,7 @@ export const manifest: PlatformManifest = {
   supportsArchive: false,
   reservedBindings: [
     "PORT",
+    "ERRTRAQ_HOST",
     "K_SERVICE",
     "K_REVISION",
     "K_CONFIGURATION",
