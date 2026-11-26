@@ -317,13 +317,18 @@ resource "google_project_iam_member" "bootstrap_secret" {
 # iam_database_user? } applied to the function's service account. The resource form selects the
 # Terraform resource; an unknown form fails the plan instead of being skipped.
 locals {
-  bindings = flatten([
+  # Different capabilities can resolve to the same binding (Cloud SQL read and write are both
+  # instanceUser plus client), and IAM holds one binding per member, role and condition. Keep only the
+  # first copy: duplicates would share one IAM binding, so destroying any copy would revoke it for all.
+  bindings = [for fingerprint, copies in { for b in local.binding_list : b.fingerprint => b... } : copies[0]]
+  binding_list = flatten([
     for id, fn in var.functions : [
       for policy_index, document in fn.policies : [
         for binding_index, binding in jsondecode(document) : merge(binding, {
-          function  = id
-          key       = "${id}|${policy_index}|${binding_index}"
-          condition = try(binding.condition, null)
+          function    = id
+          key         = "${id}|${policy_index}|${binding_index}"
+          fingerprint = jsonencode([id, binding.role, binding.resource, try(binding.condition.expression, null)])
+          condition   = try(binding.condition, null)
           kind = (
             can(regex("^projects/[^/]+$", binding.resource)) ? "project" :
             can(regex("^projects/_/buckets/[^/]+$", binding.resource)) ? "bucket" :
