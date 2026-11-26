@@ -15,6 +15,7 @@ const stacks = {
   "gcp-cloudsql": () => import("./gcp-cloudsql.js"),
   "gcp-firestore-bootstrap": () => import("./gcp-firestore-bootstrap.js"),
   "gcp-firestore-per-topic": () => import("./gcp-firestore-per-topic.js"),
+  "gcp-firestore-ui": () => import("./gcp-firestore-ui.js"),
 };
 /** A fresh module graph, so the stack file reads the environment this test set. */
 async function fresh(name: keyof typeof stacks) {
@@ -111,6 +112,33 @@ describe("gcp-firestore-per-topic", () => {
         (trigger) => trigger.kind !== "queue" || trigger.topics.length === 1,
       ),
     ).toBe(true);
+  });
+});
+describe("gcp-firestore-ui", () => {
+  it("serves the UI from the API service behind IAP and keeps ingest public", async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const { stack, deriveDeployment, generate } =
+      await fresh("gcp-firestore-ui");
+    const view = deriveDeployment(stack);
+    expect(view.functions.find((fn) => fn.http.includes("api"))?.roles).toEqual(
+      ["api"],
+    );
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const platform = JSON.parse(result.files["main.tf.json"] ?? "{}").module
+      .platform;
+    expect(platform.iap).toEqual({ members: ["user:operator@example.com"] });
+    expect(platform.functions.api.public).toBe(false);
+    expect(platform.functions.ingest.public).toBe(true);
+    expect(platform.functions.api.environment.ERRTRAQ_UI_DIR).toBe("/app/ui");
+    expect(
+      platform.functions.ingest.environment.ERRTRAQ_UI_DIR,
+    ).toBeUndefined();
+    expect(platform.auth_config.proxy).toMatchObject({
+      kind: "signed",
+      preset: "google-iap",
+    });
+    expect(platform.auth_config.proxy.audience).toBeUndefined();
   });
 });
 describe.each(Object.keys(stacks) as (keyof typeof stacks)[])("%s", (name) => {

@@ -87,6 +87,57 @@ variable "deletion_protection" {
   description = "Cloud Run deletion protection. Services are stateless, so the default allows teardown."
   default     = false
 }
+variable "ingest_public_url" {
+  type        = string
+  description = "Operator-supplied public ingest URL (for example a custom domain in front of the ingest service); delivered to the API service as ERRTRAQ_PUBLIC_INGEST_URL so the key list can show DSNs. It cannot be derived from the ingest service URL output: that would make the API service's environment depend on a sibling and, for a shared service, on itself."
+  default     = null
+  validation {
+    condition     = var.ingest_public_url == null ? true : can(regex("^https?://[^/?#@]+(/[^?#]*)?$", var.ingest_public_url))
+    error_message = "ingest_public_url must be an HTTP(S) URL without credentials, query or fragment."
+  }
+}
+variable "public_api_url" {
+  type        = string
+  description = "Operator-supplied public origin of the API and UI (for example https://errtraq.example.com); delivered to the API service as ERRTRAQ_PUBLIC_API_URL so Link headers and issue permalinks use it instead of the service URL. Never derived from a request header."
+  default     = null
+  validation {
+    condition     = var.public_api_url == null ? true : can(regex("^https?://[^/?#@]+$", var.public_api_url))
+    error_message = "public_api_url must be an HTTP(S) origin without a path, credentials, query or fragment."
+  }
+}
+variable "api_cors_origins" {
+  type        = list(string)
+  description = "Exact browser origins allowed to call /api/0/* when the UI is hosted elsewhere; delivered to the API service as a JSON array in ERRTRAQ_API_CORS_ORIGINS and enforced by the application (Cloud Run has no URL-level CORS, so ingest on the same service keeps its own policy)."
+  default     = []
+  validation {
+    condition     = length(var.api_cors_origins) <= 20 && alltrue([for origin in var.api_cors_origins : can(regex("^https?://[^/?#@*]+$", origin))])
+    error_message = "api_cors_origins must be at most 20 exact HTTP(S) origins without a path or wildcard."
+  }
+  validation {
+    condition     = length(var.api_cors_origins) == 0 || anytrue([for fn in values(var.functions) : contains(fn.http, "api")])
+    error_message = "api_cors_origins needs the API exposed over HTTP."
+  }
+}
+variable "auth_config" {
+  type        = any
+  description = "Sign-in settings for the API service (OIDC Bearer JWT verification and identity-aware proxy assertions), delivered as JSON in ERRTRAQ_AUTH_CONFIG to the service that exposes the API. The platform validates the shape; Cloud Run limits one environment variable to 32 KB. With var.iap, a google-iap proxy without an audience gets the service's IAP audience."
+  default     = null
+  validation {
+    condition     = var.auth_config == null ? true : length(jsonencode(var.auth_config)) <= 30720
+    error_message = "auth_config must serialize to at most 30720 bytes (Cloud Run limits one environment variable to 32 KB)."
+  }
+}
+variable "iap" {
+  type = object({
+    members = list(string)
+  })
+  description = "Identity-Aware Proxy directly on the API service (iap_enabled, no load balancer). The service stops skipping the invoker check, the IAP service agent gets run.invoker, and members get roles/iap.httpsResourceAccessor. The API must be a service of its own: IAP is enforced before Cloud Run IAM, so Pub/Sub, Cloud Scheduler, DSN clients and API-token clients could not reach a shared service."
+  default     = null
+  validation {
+    condition     = var.iap == null ? true : length(var.iap.members) > 0 && alltrue([for member in var.iap.members : can(regex("^(user|group|serviceAccount):[^@:]+@[^@:]+$|^domain:[A-Za-z0-9.-]+$", member))])
+    error_message = "iap.members must name principals (user:, group:, serviceAccount: or domain:); public principals would undo the protection."
+  }
+}
 variable "functions" {
   description = "Physical functions with their scoped bindings. policies are JSON binding documents ({ role, resource, condition? } lists); secret_reads are Secret Manager secret resource names."
   type = map(object({
@@ -120,8 +171,9 @@ variable "functions" {
       fn.min_instances >= 0 && fn.max_instances >= 1 && fn.min_instances <= fn.max_instances &&
       contains(["all", "internal", "internal-and-cloud-load-balancing"], fn.ingress) &&
       contains(["private-ranges-only", "all-traffic"], fn.vpc_egress) &&
-      # Only functions that serve ingest or API are reachable without credentials.
-      fn.public == (length(fn.http) > 0) &&
+      # Only functions that serve ingest or API are reachable without credentials; the API service
+      # behind IAP serves HTTP but is not public (see var.iap).
+      (!fn.public || length(fn.http) > 0) && (!contains(fn.http, "ingest") || fn.public) &&
       length(setintersection(toset(keys(fn.environment)), toset(keys(fn.secrets)))) == 0 &&
       alltrue([for secret in fn.secret_reads : can(regex("^projects/[^/]+/secrets/[^/]+(/versions/[^/]+)?$", secret))]) &&
       alltrue([for secret in values(fn.secrets) : contains(fn.secret_reads, secret)]) &&
@@ -137,6 +189,13 @@ variable "functions" {
   validation {
     condition     = alltrue([for id, fn in var.functions : length("${var.name}-${id}") <= 30])
     error_message = "<name>-<function id> must fit a service account id (30 characters)."
+  }
+  validation {
+    condition = var.iap == null ? alltrue([for fn in values(var.functions) : !contains(fn.http, "api") || fn.public]) : (
+      length([for fn in values(var.functions) : fn if contains(fn.http, "api")]) == 1 &&
+      alltrue([for fn in values(var.functions) : !contains(fn.http, "api") || (!fn.public && length(fn.roles) == 1 && length(fn.http) == 1 && fn.ingress == "all")])
+    )
+    error_message = "With iap the API is one non-public service of its own with ingress all; without iap an API service is public."
   }
   validation {
     condition     = length([for fn in values(var.functions) : fn if contains(fn.roles, "bootstrap")]) <= 1

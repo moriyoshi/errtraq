@@ -47,7 +47,7 @@ differently, and a `ui` selection would need a new port kind plus a build-input 
 |---|---|---|
 | AWS | S3 (private, OAC) + CloudFront | CloudFront behavior `/api/0/*` to the API Lambda function URL |
 | Cloudflare (M6) | Workers static assets | Same Worker or a route to the API Worker |
-| GCP | Firebase Hosting, or GCS + Cloud CDN | Firebase rewrite / URL map to the Cloud Run API service |
+| GCP (G-ui) | Served by the Cloud Run API service from its image (`ui: { directory }`) | Same service, one origin |
 | Standalone | Served by the standalone Node server from the built directory | Same process |
 
 **Same origin by default.** Routing `/api/0/*` through the CDN to the API puts the UI and API
@@ -58,8 +58,45 @@ invocation per request on every serverless platform, so this matters for cost, n
 origin allow-list from the stack config (never `*`), allows the `Authorization` header and sets a
 long `Access-Control-Max-Age`. Ingest CORS is unrelated and unchanged.
 
-**Not chosen:** serving the assets from the API function. Every asset request would become a
-function invocation, and the assets would inflate the Workers and Lambda bundles.
+**Not chosen:** serving the assets from the API function on Lambda or Workers. Every asset request
+would become a function invocation, and the assets would inflate the Workers and Lambda bundles.
+Cloud Run differs: an instance handles many concurrent requests (up to 1000), the image is not size
+limited like a Lambda zip, and scale to zero keeps the idle cost at nothing, so the API service
+serves the UI there.
+
+**GCP options considered (G-ui).**
+
+- *External HTTPS load balancer, Cloud CDN, serverless NEG:* rejected. The forwarding rule has a
+  fixed monthly cost, which breaks "no cost while idle".
+- *Firebase Hosting with uploaded files:* rejected. Terraform cannot upload Hosting files; the
+  Firebase CLI would be a deploy step outside the generated root.
+- *Firebase Hosting as a rewrite-only caching layer in front of Cloud Run:* not added. Firebase
+  documents that "only the specially-named `__session` cookie is permitted to pass through to the
+  execution of your app" (https://firebase.google.com/docs/hosting/manage-cache), so proxy cookie
+  sessions would break behind it, and it adds `Cookie` and `Authorization` to `Vary` (so they become
+  part of the cache key). Its documentation does not state whether `Authorization` is forwarded to
+  Cloud Run, and rewrites are subject to a 60-second request timeout
+  (https://firebase.google.com/docs/hosting/cloud-run). Without a verified answer on
+  `Authorization` the layer is left as a TODO.
+- *IAP directly on Cloud Run (chosen as the optional sign-in front door):* Cloud Run documents
+  enabling IAP on a service with no load balancer, securing all ingress paths including the default
+  run.app URL (https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run).
+  Terraform: `iap_enabled = true` on `google_cloud_run_v2_service` (a GA argument at google 8.0.0, no
+  `google-beta`), `roles/run.invoker` for `service-<project number>@gcp-sa-iap.iam.gserviceaccount.com`,
+  and `roles/iap.httpsResourceAccessor` per member through `google_iap_web_cloud_run_service_iam_member`.
+  The documented example uses `ingress = INGRESS_TRAFFIC_ALL` and a service that requires
+  authentication (`--no-allow-unauthenticated`), so the module turns `invoker_iam_disabled` off for
+  the API service. The signed header carries audience
+  `/projects/<project number>/locations/<region>/services/<service>`
+  (https://docs.cloud.google.com/iap/docs/signed-headers-howto), which the module computes. The page
+  warns that "Cloud Run enforces IAP policies before performing IAM checks", so Pub/Sub and Scheduler
+  callers and API-token clients would be refused: IAP belongs on a service of its own.
+
+**Ingest is not a browser surface.** Ingest authenticates DSN public keys from any origin, needs
+public CORS and a public invoker, and cannot take part in IAP or OIDC. IAP, the invoker setting and
+ingress are per Cloud Run service, not per path, so the Cloud Run platform rejects `ui`, `iap`,
+`proxyAuth`, `oidc` and `apiCorsOrigins` when `ingest` and `api` share a service. The API/UI service
+never holds `ingest`; the ingest service keeps its public invoker.
 
 The production build sets a strict Content-Security-Policy (`default-src 'self'`,
 `connect-src` limited to the API origin and the IdP, no inline script), because the Bearer token

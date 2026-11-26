@@ -1740,16 +1740,16 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key])",
-    "replace": "for_each = merge(each.value.environment, local.grant_users_env[each.key])"
+    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])",
+    "replace": "for_each = merge(each.value.environment, local.grant_users_env[each.key], local.api_env[each.key])"
   },
   {
     "id": "run-grant-users-dropped",
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key])",
-    "replace": "for_each = merge(each.value.environment, each.value.secrets)"
+    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])",
+    "replace": "for_each = merge(each.value.environment, each.value.secrets, local.api_env[each.key])"
   },
   {
     "id": "run-grant-users-every-function",
@@ -2052,7 +2052,7 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "variables.tf",
-    "find": "fn.public == (length(fn.http) > 0) &&",
+    "find": "(!fn.public || length(fn.http) > 0) && (!contains(fn.http, \"ingest\") || fn.public) &&",
     "replace": "true &&"
   },
   {
@@ -2258,5 +2258,45 @@
     "file": "main.tf",
     "find": "allow_credentials = false",
     "replace": "allow_credentials = true"
+  },
+  {
+    "id": "run-iap-everywhere",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "contains(keys(local.iap_services), each.key) ? true : null",
+    "replace": "true"
+  },
+  {
+    "id": "run-iap-invoker-dropped",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "  for_each = local.iap_services\n  project  = var.project_id\n  location = var.region\n  name     = google_cloud_run_v2_service.function[each.key].name",
+    "replace": "  for_each = {}\n  project  = var.project_id\n  location = var.region\n  name     = google_cloud_run_v2_service.function[each.key].name"
+  },
+  {
+    "id": "run-iap-role",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "role                   = \"roles/iap.httpsResourceAccessor\"",
+    "replace": "role                   = \"roles/iap.settingsAdmin\""
+  },
+  {
+    "id": "run-iap-audience",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "locations/${var.region}/services/${var.name}-${id}",
+    "replace": "locations/${var.region}/services/${var.name}"
+  },
+  {
+    "id": "run-api-env-everywhere",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "for id, fn in var.functions : id => contains(fn.http, \"api\") ? merge(",
+    "replace": "for id, fn in var.functions : id => true ? merge("
   }
 ]

@@ -23,6 +23,7 @@ export const gcpFixtures = {
   "gcp-cloudsql": await load("gcp-cloudsql.ts"),
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
+  "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
 };
 export const IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/app@sha256:${"a".repeat(64)}`;
 
@@ -51,6 +52,11 @@ const delivered = [
   "ERRTRAQ_INGEST_RATE_LIMIT",
   "ERRTRAQ_BOOTSTRAP_SECRET_NAME",
   "ERRTRAQ_POSTGRES_GRANT_USERS",
+  "ERRTRAQ_PUBLIC_API_URL",
+  "ERRTRAQ_PUBLIC_INGEST_URL",
+  "ERRTRAQ_AUTH_CONFIG",
+  "ERRTRAQ_API_CORS_ORIGINS",
+  "ERRTRAQ_UI_DIR",
 ];
 const test = `mock_provider "google" {
   mock_data "google_client_config" { defaults = { project = "example-project" } }
@@ -225,8 +231,13 @@ export function prepareGcpRoot(parent, name, version) {
     expected_queues: queues,
     expected_push_invokers: invokers("queue"),
     expected_scheduler_invokers: invokers("cron"),
+    // The API service behind IAP keeps the invoker check (IAP is its front door).
     expected_public: view.functions
-      .filter((fn) => fn.http.length)
+      .filter(
+        (fn) =>
+          fn.http.length &&
+          !(stack.platform.config.iap && fn.http.includes("api")),
+      )
       .map((fn) => fn.id),
     expected_crons: crons,
     expected_sql_users: sqlUsers,

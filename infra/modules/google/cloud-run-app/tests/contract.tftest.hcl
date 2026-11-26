@@ -491,3 +491,138 @@ run "reject_bootstrap_sharing_a_function" {
   }
   expect_failures = [var.functions]
 }
+run "api_settings_reach_only_the_api_service" {
+  command = apply
+  variables {
+    ingest_public_url = "https://ingest.example.com"
+    public_api_url    = "https://errtraq.example.com"
+    api_cors_origins  = ["https://ui.example.com"]
+    auth_config = {
+      oidc  = { issuer = "https://idp.example.com", audience = "errtraq" }
+      proxy = { kind = "signed", preset = "google-iap", audience = "/projects/1/global/backendServices/2" }
+    }
+  }
+  assert {
+    condition = alltrue([
+      for id, service in google_cloud_run_v2_service.function : (
+        join(",", sort([for env in service.template[0].containers[0].env : env.name if startswith(env.name, "ERRTRAQ_PUBLIC_") || env.name == "ERRTRAQ_AUTH_CONFIG" || env.name == "ERRTRAQ_API_CORS_ORIGINS"])) ==
+        (id == "api" ? "ERRTRAQ_API_CORS_ORIGINS,ERRTRAQ_AUTH_CONFIG,ERRTRAQ_PUBLIC_API_URL,ERRTRAQ_PUBLIC_INGEST_URL" : "")
+      )
+    ])
+    error_message = "Public URLs, CORS origins and sign-in settings are delivered to the API service only."
+  }
+  assert {
+    condition = alltrue([
+      one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_API_CORS_ORIGINS"]) == jsonencode(["https://ui.example.com"]),
+      one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_PUBLIC_API_URL"]) == "https://errtraq.example.com",
+      jsondecode(one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_AUTH_CONFIG"])).proxy.audience == "/projects/1/global/backendServices/2",
+      length(google_iap_web_cloud_run_service_iam_member.accessor) == 0,
+      alltrue([for id, service in google_cloud_run_v2_service.function : service.iap_enabled == null || service.iap_enabled == false]),
+    ])
+    error_message = "The values are delivered as given (JSON for the list and the settings), and IAP stays off without var.iap."
+  }
+}
+run "reject_a_public_api_origin_with_a_path" {
+  command = plan
+  variables {
+    public_api_url = "https://errtraq.example.com/app"
+  }
+  expect_failures = [var.public_api_url]
+}
+run "reject_a_wildcard_cors_origin" {
+  command = plan
+  variables {
+    api_cors_origins = ["*"]
+  }
+  expect_failures = [var.api_cors_origins]
+}
+run "iap_on_the_api_service" {
+  command = apply
+  variables {
+    iap = { members = ["user:alice@example.test", "group:team@example.test"] }
+    auth_config = {
+      proxy = { kind = "signed", preset = "google-iap" }
+    }
+    functions = {
+      ingest = {
+        roles         = ["ingest"]
+        http          = ["ingest"]
+        public        = true
+        command       = ["node", "/app/ingest/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = false
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition = alltrue([
+      google_cloud_run_v2_service.function["api"].iap_enabled == true,
+      google_cloud_run_v2_service.function["api"].invoker_iam_disabled == false,
+      google_cloud_run_v2_service.function["api"].ingress == "INGRESS_TRAFFIC_ALL",
+      # Ingest keeps its public invoker, ingress and no IAP: SDK clients cannot pass IAP.
+      google_cloud_run_v2_service.function["ingest"].invoker_iam_disabled == true,
+      google_cloud_run_v2_service.function["ingest"].iap_enabled == null || google_cloud_run_v2_service.function["ingest"].iap_enabled == false,
+      google_cloud_run_v2_service.function["ingest"].ingress == "INGRESS_TRAFFIC_ALL",
+      toset(keys(google_cloud_run_v2_service_iam_member.iap_invoker)) == toset(["api"]),
+      toset(keys(google_cloud_run_v2_service_iam_member.push)) == toset([]),
+      google_cloud_run_v2_service_iam_member.iap_invoker["api"].role == "roles/run.invoker",
+      google_cloud_run_v2_service_iam_member.iap_invoker["api"].member == "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com",
+    ])
+    error_message = "IAP is enabled on the API service, which then keeps the invoker check for the IAP service agent only."
+  }
+  assert {
+    condition = alltrue([
+      toset(keys(google_iap_web_cloud_run_service_iam_member.accessor)) == toset(["api|user:alice@example.test", "api|group:team@example.test"]),
+      alltrue([for key, grant in google_iap_web_cloud_run_service_iam_member.accessor : grant.role == "roles/iap.httpsResourceAccessor" && grant.cloud_run_service_name == "example-api" && grant.location == "europe-west1"]),
+    ])
+    error_message = "Exactly the listed members pass IAP, through the accessor role."
+  }
+  assert {
+    condition     = jsondecode(one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_AUTH_CONFIG"])).proxy.audience == "/projects/123456789012/locations/europe-west1/services/example-api"
+    error_message = "A google-iap proxy without an audience gets the IAP audience of the service."
+  }
+}
+run "reject_iap_on_a_public_api_service" {
+  command = plan
+  variables {
+    iap = { members = ["user:alice@example.test"] }
+  }
+  expect_failures = [var.functions]
+}
+run "reject_iap_for_everyone" {
+  command = plan
+  variables {
+    iap = { members = ["allUsers"] }
+  }
+  expect_failures = [var.iap]
+}

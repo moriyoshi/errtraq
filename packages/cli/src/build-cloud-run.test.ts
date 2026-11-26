@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { containsLocalPath } from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import loaded from "../../../stacks/gcp-firestore.js";
+import uiStack from "../../../stacks/gcp-firestore-ui.js";
 import { buildStack, cloudRunDockerfile } from "./build.js";
 import { CLOUD_RUN_ARTIFACT, generateInfra } from "./infra.js";
 
@@ -12,6 +13,7 @@ vi.hoisted(() => {
   // The example stack has no default project or region; set them before it is imported.
   process.env.ERRTRAQ_GCP_PROJECT = "example-project";
   process.env.ERRTRAQ_GCP_REGION = "europe-west1";
+  process.env.ERRTRAQ_GCP_OPERATOR_MEMBER = "user:operator@example.com";
 });
 const repo = process.cwd();
 let temp: string;
@@ -47,6 +49,43 @@ describe("Cloud Run build", () => {
     expect(dockerfile).toContain("EXPOSE 8080");
     expect(dockerfile).not.toMatch(/^ENTRYPOINT/m);
   });
+  it("copies the UI into the image only when the stack serves one", () => {
+    const plain = cloudRunDockerfile({ functionIds: ["api"] });
+    expect(plain).not.toContain("/app/ui");
+    const withUi = cloudRunDockerfile({ functionIds: ["api"], ui: true });
+    expect(withUi).toContain("COPY --chown=node:node ui/site /app/ui");
+    expect(withUi.indexOf("/app/ui")).toBeLessThan(withUi.indexOf("USER node"));
+  });
+  it("builds the UI copy and its manifest, and the API bundle reads the UI settings", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const site = resolve(temp, "ui-src/packages/ui/dist");
+    await mkdir(resolve(site, "assets"), { recursive: true });
+    await writeFile(
+      resolve(site, "index.html"),
+      "<!doctype html><title>x</title>",
+    );
+    await writeFile(resolve(site, "assets/app-1.js"), "export {};");
+    const output = resolve(temp, "gcp-ui");
+    const manifest = await buildStack(
+      uiStack,
+      repo,
+      output,
+      resolve(temp, "ui-src/stacks/gcp-firestore-ui.ts"),
+    );
+    expect(manifest.ui).toEqual({ directory: "ui", assets: 2 });
+    const dockerfile = await readFile(resolve(output, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY --chown=node:node ui/site /app/ui");
+    expect(
+      await readFile(resolve(output, "ui/site/assets/app-1.js"), "utf8"),
+    ).toBe("export {};");
+    // Only the bundle of the service that exposes the API reads the UI and sign-in settings.
+    expect(await readFile(resolve(output, "api/index.mjs"), "utf8")).toContain(
+      "ERRTRAQ_UI_DIR",
+    );
+    expect(
+      await readFile(resolve(output, "ingest/index.mjs"), "utf8"),
+    ).not.toContain("ERRTRAQ_UI_DIR");
+  }, 60000);
   it("builds one bundle per function plus the Dockerfile, with no local paths", async () => {
     const output = resolve(temp, "gcp");
     const manifest = await buildStack(

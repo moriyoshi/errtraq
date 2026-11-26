@@ -1,6 +1,7 @@
 import {
   type ActiveStore,
   ARCHIVE_PROJECT_TOPIC,
+  type AuthSettings,
   type BatchHandler,
   type BlobStore,
   type Clock,
@@ -21,7 +22,11 @@ import {
   releaseReader,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
-import { createApiApp, createIngestApp } from "@moriyoshi/errtraq-http";
+import {
+  createApiApp,
+  createIngestApp,
+  type UiHandler,
+} from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
 import {
   BOOTSTRAP_ROUTE,
@@ -51,6 +56,16 @@ export interface HandlerOptions {
   verifyOperator?: (headers: Headers) => Promise<boolean>;
   /** The bootstrap role's handler (see `createBootstrapHandler`); only that role serves the route. */
   bootstrap?: (body: unknown) => Promise<unknown>;
+  /** Public ingest URL for the DSNs of the key list (`ERRTRAQ_PUBLIC_INGEST_URL`). */
+  ingestUrl?: string;
+  /** Configured public origin of the API, for `Link` headers and permalinks. */
+  publicApiUrl?: string;
+  /** Sign-in settings (OIDC Bearer JWT, signed proxy assertions). */
+  auth?: AuthSettings;
+  /** Exact origins allowed to call `/api/0/*` from a browser. Cloud Run has no URL-level CORS. */
+  cors?: { origins: string[] };
+  /** Built UI, served after every API and internal route; only the API service gets it. */
+  ui?: UiHandler;
   clock?: Clock;
   logger?: Logger;
   cronHandler?: CronHandler;
@@ -135,6 +150,10 @@ export function createHandler(
         rateRejection: options.rateRejection,
         clock,
         logger: log,
+        ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.cors ? { cors: options.cors } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
       }),
     );
   }
@@ -266,6 +285,14 @@ export function createHandler(
       return c.json((await bootstrap(body)) as object);
     });
   }
+  // Registered last so the API, ingest and internal routes always win; `/api/**` never falls back.
+  const ui = options.http.includes("api") ? options.ui : undefined;
+  if (ui)
+    app.on(
+      ["GET", "HEAD"],
+      "*",
+      async (c, next) => (await ui(c.req.raw)) ?? next(),
+    );
   return async (request) => app.fetch(request);
 }
 function defaultCron(options: HandlerOptions, log: Logger): CronHandler {

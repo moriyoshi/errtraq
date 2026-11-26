@@ -35,6 +35,7 @@ import {
 import {
   CLOUD_RUN_ESBUILD_TARGET,
   CLOUD_RUN_NODE_IMAGE,
+  UI_IMAGE_DIRECTORY,
 } from "@moriyoshi/errtraq-platform-cloud-run/stack";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
@@ -130,6 +131,8 @@ export function lambdaDockerfile(options: {
  */
 export function cloudRunDockerfile(options: {
   functionIds: readonly string[];
+  /** The built web UI (see ui-build.ts) is copied to `/app/ui`; the API service serves it. */
+  ui?: boolean;
 }): string {
   return [
     `FROM ${CLOUD_RUN_NODE_IMAGE}`,
@@ -138,6 +141,12 @@ export function cloudRunDockerfile(options: {
     ...options.functionIds.map(
       (id) => `COPY --chown=node:node ${id}/index.mjs /app/${id}/index.mjs`,
     ),
+    ...(options.ui
+      ? [
+          "# The web UI; only the API service reads it (its ERRTRAQ_UI_DIR points here).",
+          `COPY --chown=node:node ${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY} ${UI_IMAGE_DIRECTORY}`,
+        ]
+      : []),
     "USER node",
     "# Cloud Run supplies PORT; the server binds to it on all interfaces.",
     "EXPOSE 8080",
@@ -311,7 +320,7 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
         .projectId;
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:gcpBootstrapVault({projectId:${JSON.stringify(projectId)},tokens:auth.tokens}),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       // Fail closed: the verifiers reject every request when the deployment lacks a binding.
-      entry = `${imports}\nimport { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunRateLimit, createBootstrapHandler, createGcpRuntimeAuth, createHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
+      entry = `${imports}\nimport { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunApiOptions, cloudRunRateLimit, createBootstrapHandler, createGcpRuntimeAuth, createHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
 const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger={debug:(m,f)=>{if(process.env.ERRTRAQ_LOG_LEVEL==="debug")console.debug(m,f??{});},info:(m,f)=>console.info(m,f??{}),warn:(m,f)=>console.warn(m,f??{}),error:(m,f)=>console.error(m,f??{})};
 const auth=createGcpRuntimeAuth(process.env); const secretSource=createSecretManagerSource({tokens:auth.tokens});
 const audience=process.env.ERRTRAQ_OIDC_AUDIENCE;
@@ -319,7 +328,7 @@ const verifyPush=createOidcVerifier({audience,email:process.env.ERRTRAQ_PUSH_SER
 const verifyCron=createOidcVerifier({audience,email:process.env.ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT,requireEmail:true,logger});
 const verifyOperator=createOidcVerifier({audience,logger});
 const queuePhysicals=${JSON.stringify(plan.queueConsumers.map((item) => item.physical))};
-const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource, gcpHostBindings(auth,(request)=>verifyPush(request.headers))); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); const handler=${bootstrapFn ? `createHandler({roles:${JSON.stringify(fn.roles)},http:[],adapters:{},verifyOperator,bootstrap:createBootstrapHandler(${bootstrapOptions}),logger})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:cloudRunRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),queuePhysicals,verifyCron,adapters,logger})`}; return {handler,close:()=>built.close()}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });
+const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource, gcpHostBindings(auth,(request)=>verifyPush(request.headers))); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); const handler=${bootstrapFn ? `createHandler({roles:${JSON.stringify(fn.roles)},http:[],adapters:{},verifyOperator,bootstrap:createBootstrapHandler(${bootstrapOptions}),logger})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:cloudRunRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),queuePhysicals,verifyCron,adapters,logger${fn.http.includes("api") ? ",...await cloudRunApiOptions(process.env)" : ""}})`}; return {handler,close:()=>built.close()}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });
 const server=createServer(async(request)=>{ try { return (await getHandler()).handler(request); } catch(error) { logger.error("Initialization failed",{reason:error instanceof Error?error.name:"Error"}); return new Response(null,{status:503}); } },process.env);
 for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.close().then(async()=>{ try { await (await getHandler()).close(); } catch {} }).finally(()=>process.exit(0)); });
 `;
@@ -481,9 +490,12 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
   const uiSource =
     stack.platform.manifest.id === "aws-lambda"
       ? (stack.platform.config as { ui?: { directory: string } }).ui?.directory
-      : stack.platform.manifest.id === "standalone"
-        ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
-        : undefined;
+      : stack.platform.manifest.id === "cloud-run"
+        ? (stack.platform.config as { ui?: { directory: string } }).ui
+            ?.directory
+        : stack.platform.manifest.id === "standalone"
+          ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
+          : undefined;
   if (typeof uiSource === "string") {
     const built = await buildUiAssets(
       resolve(dirname(stackFile), uiSource),
@@ -526,7 +538,10 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
     await rm(join(output, "Dockerfile"), { force: true });
     await writeFile(
       join(output, "Dockerfile"),
-      cloudRunDockerfile({ functionIds: imageFunctions }),
+      cloudRunDockerfile({
+        functionIds: imageFunctions,
+        ui: manifest.ui !== undefined,
+      }),
     );
     manifest.dockerfile = "Dockerfile";
   }

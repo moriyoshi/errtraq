@@ -200,3 +200,279 @@ describe("cloud-run manifest", () => {
     );
   });
 });
+
+const grants = [
+  {
+    claim: "email",
+    value: "a@example.com",
+    org: "errtraq",
+    scopes: ["event:read"],
+  },
+];
+const iapRaw: Record<string, unknown> = {
+  kind: "signed",
+  preset: "google-iap",
+  grants,
+};
+/** The signed google-iap settings, optionally with extra keys, typed loosely for the tests. */
+const iapProxy = (extra: Record<string, unknown> = {}) =>
+  ({ ...iapRaw, ...extra }) as never;
+/** A deployment with an ingest service and an API service of its own, or one shared service. */
+function view(shared = false, apiEnvironment: Record<string, string> = {}) {
+  const fn = (id: string, roles: string[], http: string[], env = {}) => ({
+    id,
+    roles,
+    settings: {},
+    artifact: { functionId: id },
+    http,
+    envBindings: Object.entries(env).map(([name, value]) => ({
+      binding: { name, value },
+    })),
+    secretBindings: [],
+    platformBindings: [],
+    policies: [],
+    secretReads: [],
+  });
+  return {
+    functions: shared
+      ? [fn("shared", ["ingest", "api"], ["ingest", "api"])]
+      : [
+          fn("ingest", ["ingest"], ["ingest"]),
+          fn("api", ["api"], ["api"], apiEnvironment),
+        ],
+    triggers: [],
+  } as never;
+}
+type Inputs = Record<string, unknown> & {
+  functions: Record<string, { public: boolean; environment: object }>;
+};
+const run = (extra: Record<string, unknown>, deployment = view()) => {
+  const selection = cloudRun({ ...base, ...extra } as never);
+  return selection.infra.inputs(selection.config, deployment) as Inputs;
+};
+
+describe("cloud-run UI hosting and API settings", () => {
+  it("serves the UI from the API service only", () => {
+    const inputs = run({ ui: { directory: "../packages/ui/dist" } });
+    expect(inputs.functions.api?.environment).toMatchObject({
+      ERRTRAQ_UI_DIR: "/app/ui",
+    });
+    expect(inputs.functions.ingest?.environment).not.toHaveProperty(
+      "ERRTRAQ_UI_DIR",
+    );
+    expect(inputs.functions.ingest?.public).toBe(true);
+    expect(inputs.functions.api?.public).toBe(true);
+  });
+  it("delivers public URLs, CORS origins and sign-in settings as module inputs", () => {
+    const inputs = run({
+      publicIngestUrl: "https://ingest.example.com/prefix",
+      publicApiUrl: variable("api_url"),
+      apiCorsOrigins: ["https://ui.example.com"],
+      oidc: {
+        issuer: variable("issuer"),
+        audience: "errtraq",
+        grants,
+      },
+      proxyAuth: iapProxy({ audience: variable("aud") }),
+    });
+    expect(inputs).toMatchObject({
+      ingest_public_url: "https://ingest.example.com/prefix",
+      public_api_url: variable("api_url"),
+      api_cors_origins: ["https://ui.example.com"],
+      auth_config: { oidc: { audience: "errtraq" }, proxy: { kind: "signed" } },
+    });
+    for (const name of [
+      "ERRTRAQ_PUBLIC_API_URL",
+      "ERRTRAQ_PUBLIC_INGEST_URL",
+      "ERRTRAQ_AUTH_CONFIG",
+      "ERRTRAQ_API_CORS_ORIGINS",
+      "ERRTRAQ_UI_DIR",
+    ])
+      expect(manifest.reservedBindings).toContain(name);
+  });
+  it("validates the URLs and origins", () => {
+    for (const bad of [
+      { publicIngestUrl: "ingest.example.com" },
+      { publicIngestUrl: "https://u:p@ingest.example.com" },
+      { publicApiUrl: "https://errtraq.example.com/app" },
+      { publicApiUrl: "ftp://errtraq.example.com" },
+      { apiCorsOrigins: ["*"] },
+      { apiCorsOrigins: ["https://ui.example.com/"] },
+      { apiCorsOrigins: [] },
+      { ui: { directory: "" } },
+    ])
+      expect(
+        () => cloudRun({ ...base, ...bad } as never),
+        String(bad),
+      ).toThrow();
+  });
+  it("allows API CORS next to the ingest CORS because the application scopes it to /api/0", () => {
+    expect(
+      run({ apiCorsOrigins: ["https://ui.example.com"] }).api_cors_origins,
+    ).toEqual(["https://ui.example.com"]);
+  });
+  it("refuses ui, iap, proxyAuth, oidc and apiCorsOrigins when ingest and api share a service", () => {
+    const shared = {
+      roles: ["ingest", "api"],
+      split: [],
+      http: ["ingest", "api"],
+    };
+    const cases: [string, Record<string, unknown>][] = [
+      ["ui", { ui: { directory: "dist" } }],
+      [
+        "iap",
+        { iap: { members: ["user:a@example.com"] }, proxyAuth: iapProxy() },
+      ],
+      ["proxyAuth", { proxyAuth: iapProxy({ audience: "x" }) }],
+      [
+        "oidc",
+        { oidc: { issuer: "https://idp.example.com", audience: "a", grants } },
+      ],
+      ["apiCorsOrigins", { apiCorsOrigins: ["https://ui.example.com"] }],
+    ];
+    for (const [name, extra] of cases)
+      expect(
+        () => cloudRun({ ...base, ...shared, ...extra } as never),
+        name,
+      ).toThrow(
+        new RegExp(`${name} needs the api role in a service of its own`),
+      );
+    // Splitting either role away accepts every one of them.
+    for (const split of [["api"], ["ingest"], ["ingest", "api"]])
+      for (const [name, extra] of cases)
+        expect(
+          () => cloudRun({ ...base, ...shared, split, ...extra } as never),
+          `${name} with split ${split}`,
+        ).not.toThrow();
+  });
+  it("accepts the default layout with every setting", () => {
+    expect(() =>
+      cloudRun({
+        ...base,
+        ui: { directory: "dist" },
+        apiCorsOrigins: ["https://ui.example.com"],
+        iap: { members: ["user:a@example.com"] },
+        proxyAuth: iapProxy(),
+      }),
+    ).not.toThrow();
+  });
+  it("refuses unsigned proxy headers and wildcard-ish sign-in settings", () => {
+    expect(() =>
+      cloudRun({
+        ...base,
+        proxyAuth: {
+          kind: "unsigned",
+          preset: "custom",
+          secret: variable("s"),
+          mapping: {},
+        },
+      } as never),
+    ).toThrow(/Unsigned identity headers are not supported on Cloud Run/);
+    expect(() =>
+      cloudRun({
+        ...base,
+        oidc: { issuer: "http://idp.example.com" },
+      } as never),
+    ).toThrow();
+  });
+  it("needs a signed google-iap proxy for iap, and only named members", () => {
+    const iap = { members: ["user:a@example.com"] };
+    expect(() => cloudRun({ ...base, iap })).toThrow(/google-iap/);
+    expect(() =>
+      cloudRun({
+        ...base,
+        iap,
+        proxyAuth: iapProxy({ preset: "cloudflare-access", team: "t" }),
+      } as never),
+    ).toThrow(/google-iap/);
+    for (const member of ["allUsers", "allAuthenticatedUsers", "a@example.com"])
+      expect(() =>
+        cloudRun({
+          ...base,
+          iap: { members: [member] },
+          proxyAuth: iapProxy(),
+        }),
+      ).toThrow();
+    expect(() =>
+      cloudRun({ ...base, iap: { members: [] }, proxyAuth: iapProxy() }),
+    ).toThrow();
+  });
+  it("requires an audience for google-iap without iap, defaults it with iap", () => {
+    expect(() => cloudRun({ ...base, proxyAuth: iapProxy() })).toThrow(
+      /audience/,
+    );
+    const inputs = run({
+      iap: { members: ["user:a@example.com"] },
+      proxyAuth: iapProxy(),
+    });
+    // The module fills the audience from the project number; the stack leaves it out.
+    expect(inputs.auth_config).toEqual({ proxy: iapRaw });
+    expect(inputs.iap).toEqual({ members: ["user:a@example.com"] });
+    expect(inputs.functions.api?.public).toBe(false);
+    expect(inputs.functions.ingest?.public).toBe(true);
+  });
+  it("keeps IAP off the ingest service and needs an API service of its own with ingress all", () => {
+    const iap = {
+      iap: { members: ["user:a@example.com"] },
+      proxyAuth: iapProxy(),
+    };
+    const selection = cloudRun({ ...base, ...iap });
+    const bad = {
+      functions: [
+        {
+          ...(view(false) as { functions: object[] }).functions[1],
+          roles: ["api", "cron"],
+        },
+      ],
+      triggers: [],
+    } as never;
+    expect(() => selection.infra.inputs(selection.config, bad)).toThrow(
+      /service of its own/,
+    );
+    const apiView = view() as unknown as {
+      functions: { settings: object }[];
+    };
+    const internalView = {
+      ...apiView,
+      functions: [
+        apiView.functions[0],
+        { ...apiView.functions[1], settings: { ingress: "internal" } },
+      ],
+    } as never;
+    expect(() =>
+      selection.infra.inputs(selection.config, internalView),
+    ).toThrow(/ingress "all"/);
+  });
+  it("refuses a variable reference that is not a stack variable in sign-in settings", () => {
+    expect(() =>
+      run({
+        oidc: {
+          issuer: { $ref: "env", name: "ISSUER" },
+          audience: "a",
+          grants,
+        },
+      }),
+    ).toThrow();
+  });
+  it("bounds each delivered environment variable to Cloud Run's 32 KB", () => {
+    const big = Array.from({ length: 60 }, (_, i) => ({
+      claim: "groups",
+      value: `${"g".repeat(200)}${i}`,
+      org: "errtraq",
+      scopes: ["event:read"],
+    }));
+    // 50 grants at most, so the configured cap (30 KB) is never the binding one here.
+    expect(() =>
+      cloudRun({
+        ...base,
+        oidc: { issuer: "https://idp.example.com", audience: "a", grants: big },
+      } as never),
+    ).toThrow();
+    expect(() =>
+      run(
+        { publicApiUrl: "https://errtraq.example.com" },
+        view(false, { ERRTRAQ_BIG: "x".repeat(40000) }),
+      ),
+    ).toThrow(/32 KB/);
+  });
+});

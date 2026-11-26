@@ -52,6 +52,27 @@ export function googleRoleContract(directory) {
         violations.push(
           `${file}: invoker_iam_disabled not tied to the public flag (${match[1].trim()})`,
         );
+    // IAP is enabled only on the service the iap variable selects (the API), and the accessor
+    // role goes only to the members of that variable.
+    for (const match of text.matchAll(/iap_enabled\s*=\s*([^\n]*)/g))
+      if (
+        !/^contains\(keys\(local\.iap_services\), each\.key\) \? true : null$/.test(
+          match[1].trim(),
+        )
+      )
+        violations.push(
+          `${file}: iap_enabled not tied to the iap service selection (${match[1].trim()})`,
+        );
+    for (const match of text.matchAll(
+      /resource "google_iap_web_cloud_run_service_iam_member"[\s\S]*?\n\}/g,
+    ))
+      if (
+        !/role\s*=\s*"roles\/iap\.httpsResourceAccessor"/.test(match[0]) ||
+        !/var\.iap\.members/.test(match[0])
+      )
+        violations.push(
+          `${file}: IAP accessor grant not limited to var.iap.members`,
+        );
   }
   return violations;
 }
