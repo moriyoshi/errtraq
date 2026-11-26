@@ -6,8 +6,20 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { expect, it } from "vitest";
 import shared from "../../../../stacks/aws-dynamodb.js";
-import { awsLambda, lambdaEsbuildTarget } from "./stack.js";
+import { awsLambda, lambdaEsbuildTarget, uiServedByCdn } from "./stack.js";
 
+it("selects CloudFront for each CDN-specific setting", () => {
+  expect(uiServedByCdn(undefined)).toBe(false);
+  expect(uiServedByCdn({ cdn: false })).toBe(false);
+  for (const ui of [
+    { cdn: true },
+    { aliases: ["ui.example.com"] },
+    { certificateArn: "cert" },
+    { wafAclArn: "waf" },
+    { priceClass: "PriceClass_100" },
+  ])
+    expect(uiServedByCdn(ui)).toBe(true);
+});
 it("defaults to nodejs26.x, keeps nodejs22.x selectable and rejects other runtimes", () => {
   const view = { functions: [], triggers: [] } as never;
   expect(awsLambda().config).toMatchObject({ runtime: "nodejs26.x" });
@@ -273,10 +285,21 @@ it("hosts the web UI from the API function's build output and rejects what Cloud
   expect(inputs.ui).toEqual({
     build_anchor: expect.objectContaining({ functionId: "api" }),
     price_class: "PriceClass_All",
+    cdn: true,
   });
-  expect(awsLambda({ ui: { directory: "dist" } }).config).toMatchObject({
-    ui: { priceClass: "PriceClass_100" },
+  const localUi = awsLambda({ ui: { directory: "dist" } });
+  expect(
+    localUi.infra.inputs(localUi.config, direct(localUi)).ui,
+  ).toMatchObject({ cdn: false });
+  const cdn = awsLambda({ ui: { directory: "dist", cdn: true } });
+  expect(cdn.infra.inputs(cdn.config, direct(cdn)).ui).toMatchObject({
+    cdn: true,
   });
+  expect(() =>
+    awsLambda({
+      ui: { directory: "dist", cdn: false, priceClass: "PriceClass_All" },
+    }),
+  ).toThrow(/cdn cannot be false/);
   expect(platform.infra.module.outputs).toMatchObject({
     ui_domain_name: "string",
     ui_distribution_id: "string",
@@ -295,6 +318,19 @@ it("hosts the web UI from the API function's build output and rejects what Cloud
       http: ["ingest"],
     }),
   ).toThrow();
+  const sharedFunction = awsLambda({ ui: { directory: "dist" }, split: [] });
+  expect(() =>
+    sharedFunction.infra.inputs(sharedFunction.config, direct(sharedFunction)),
+  ).toThrow(/function of its own/);
+  for (const setting of [
+    { priceClass: "PriceClass_100" },
+    { aliases: ["ui.example.com"], certificateArn: CERT },
+    { wafAclArn: WAF },
+  ]) {
+    expect(() =>
+      awsLambda({ ui: { directory: "dist", cdn: false, ...setting } as never }),
+    ).toThrow(/cdn cannot be false/);
+  }
   const iam = awsLambda({
     ui: { directory: "dist" },
     settings: { api: { urlAuth: "AWS_IAM" } },

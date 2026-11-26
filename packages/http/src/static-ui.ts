@@ -57,7 +57,10 @@ function contentType(path: string): string {
  * unknown API route keeps its own 404. Dot segments, NUL and backslashes are refused here; the
  * reader refuses what resolves outside its root.
  */
-export function createUiHandler(reader: UiFileReader): UiHandler {
+export function createUiHandler(
+  reader: UiFileReader,
+  options: { gzip?: boolean } = {},
+): UiHandler {
   async function respond(
     request: Request,
     path: string,
@@ -66,15 +69,51 @@ export function createUiHandler(reader: UiFileReader): UiHandler {
     const file = await reader.read(path);
     if (!file) return undefined;
     const type = contentType(path);
-    return new Response(request.method === "HEAD" ? null : file.body, {
-      headers: {
-        "Content-Type": type,
-        "Content-Length": String(file.size),
-        "Cache-Control": cacheControl,
-        "X-Content-Type-Options": "nosniff",
-        ...(type.startsWith("text/html") ? HTML_HEADERS : {}),
-      },
+    const headers = new Headers({
+      "Content-Type": type,
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
+      ...(type.startsWith("text/html") ? HTML_HEADERS : {}),
     });
+    const compressible =
+      /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/.test(
+        type,
+      );
+    if (options.gzip && compressible && file.size >= 1024)
+      headers.set("Vary", "Accept-Encoding");
+    if (path === "index.html") {
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", file.body),
+      );
+      const etag = `"${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}"`;
+      headers.set("ETag", `W/${etag}`);
+      if (
+        (request.headers.get("if-none-match") ?? "")
+          .split(",")
+          .some(
+            (v) => v.trim().replace(/^W\//, "") === etag || v.trim() === "*",
+          )
+      )
+        return new Response(null, { status: 304, headers });
+    }
+    let body: Uint8Array<ArrayBuffer> = file.body;
+    if (options.gzip && compressible && file.size >= 1024) {
+      const encodings = (request.headers.get("accept-encoding") ?? "")
+        .split(",")
+        .map((v) => v.trim().toLowerCase());
+      const gzip =
+        encodings.find((v) => v.split(";")[0]?.trim() === "gzip") ??
+        encodings.find((v) => v.split(";")[0]?.trim() === "*");
+      if (gzip && !/;\s*q\s*=\s*0(?:\.0*)?(?:\s*;|\s*$)/.test(gzip)) {
+        const stream = new Blob([file.body])
+          .stream()
+          .pipeThrough(new CompressionStream("gzip"));
+        body = new Uint8Array(await new Response(stream).arrayBuffer());
+        headers.set("Content-Encoding", "gzip");
+      }
+    }
+    headers.set("Content-Length", String(body.byteLength));
+    return new Response(request.method === "HEAD" ? null : body, { headers });
   }
   const index = (request: Request) =>
     respond(request, "index.html", "no-cache");
@@ -88,6 +127,7 @@ export function createUiHandler(reader: UiFileReader): UiHandler {
     } catch {
       return undefined;
     }
+    if (path === "/api" || path.startsWith("/api/")) return undefined;
     if (path.includes("\0") || path.includes("\\")) return undefined;
     const segments = path.split("/").filter((segment) => segment !== "");
     if (segments.some((segment) => segment.startsWith("."))) return undefined;

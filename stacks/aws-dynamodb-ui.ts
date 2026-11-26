@@ -20,7 +20,7 @@ export default defineStack({
   },
   platform: awsLambda({
     // Relative to this file; the build copy, not this directory, is what Terraform reads.
-    ui: { directory: "../packages/ui/dist" },
+    ui: { directory: "../packages/ui/dist", cdn: true },
     // Optional: the DSN host shown in the UI's key list. A custom domain in front of the ingest
     // function URL goes here; it cannot be derived from the function's own URL output.
     publicIngestUrl: variable("ingest_public_url"),

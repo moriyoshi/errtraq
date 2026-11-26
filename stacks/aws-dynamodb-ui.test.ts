@@ -37,6 +37,7 @@ describe("aws-dynamodb-ui", () => {
     expect(main.module.platform.ui).toEqual({
       build_anchor: artifactPaths.api,
       price_class: "PriceClass_100",
+      cdn: true,
     });
     expect(main.module.platform.ingest_public_url).toBe(
       ["$", "{var.ingest_public_url}"].join(""),

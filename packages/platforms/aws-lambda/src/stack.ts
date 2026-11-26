@@ -22,6 +22,24 @@ import {
   BOOTSTRAP_SECRET_NAME,
 } from "./bootstrap-constants.js";
 
+/** CloudFront is selected explicitly or by any CloudFront-specific option. */
+export function uiServedByCdn(
+  ui:
+    | {
+        cdn?: boolean;
+        aliases?: readonly string[];
+        certificateArn?: string;
+        wafAclArn?: string;
+        priceClass?: string;
+      }
+    | undefined,
+): boolean {
+  return !!(
+    ui &&
+    (ui.cdn || ui.aliases || ui.certificateArn || ui.wafAclArn || ui.priceClass)
+  );
+}
+
 /** Lambda Node.js runtimes the builder and the lambda-app module are verified against. */
 export const LAMBDA_RUNTIMES = ["nodejs22.x", "nodejs26.x"] as const;
 export type LambdaRuntime = (typeof LAMBDA_RUNTIMES)[number];
@@ -209,18 +227,18 @@ export const configSchema = z
       z.array(corsOrigin).min(1).max(20),
     ).optional(),
     /**
-     * Host the built web UI (a directory with `index.html`, relative to the stack file) on S3
-     * behind CloudFront, with `/api/0/*` routed to the API function URL. Requires the API to be
-     * exposed over HTTP. `errtraq build` copies the directory into the build output and writes the
-     * asset manifest Terraform uploads from.
+     * Serve the built UI from the API function by default. `cdn` or a CloudFront-specific setting
+     * opts into S3 and CloudFront. The directory is relative to the stack file; the API must be
+     * exposed over HTTP in a function separate from ingest.
      */
     ui: z
       .strictObject({
         directory: z.string().min(1),
-        /** Price class of the distribution; the default serves every edge location. */
+        cdn: z.boolean().optional(),
+        /** Price class of the distribution; defaults to PriceClass_100 when CDN is enabled. */
         priceClass: z
           .enum(["PriceClass_100", "PriceClass_200", "PriceClass_All"])
-          .default("PriceClass_100"),
+          .optional(),
         /**
          * Custom domain names for the distribution (exact host names). They need
          * `certificateArn`; the operator creates the DNS records (a CNAME or alias to the
@@ -316,6 +334,9 @@ export const configSchema = z
         message:
           "Unsigned identity headers are not supported on AWS Lambda: a function URL with authorization NONE is reachable without the proxy, and the shared secret would sit in the function environment; use a signed assertion preset",
       });
+  })
+  .refine((config) => config.ui?.cdn !== false || !uiServedByCdn(config.ui), {
+    message: "ui.cdn cannot be false when CloudFront settings are set",
   })
   .refine((config) => !config.ui || config.http.includes("api"), {
     message: "ui requires the api role to be exposed over HTTP",
@@ -550,6 +571,10 @@ export const infra: InfraDescriptor<Config> = {
     if (config.ui) {
       if (!apiFunction)
         throw new Error("ui needs the api role exposed over HTTP");
+      if (apiFunction.roles.includes("ingest"))
+        throw new Error(
+          `ui needs the api role in a function of its own (it shares ${apiFunction.id} with ingest); add "api" to split`,
+        );
       // CloudFront cannot call an IAM-protected function URL without origin access control, which
       // would replace the user's Bearer token with its own signature.
       if (apiFunction.settings.urlAuth === "AWS_IAM")
@@ -571,6 +596,7 @@ export const infra: InfraDescriptor<Config> = {
         ? {
             ui: {
               build_anchor: apiFunction.artifact,
+              cdn: uiServedByCdn(config.ui),
               price_class: config.ui.priceClass ?? "PriceClass_100",
               ...(config.ui.aliases
                 ? {

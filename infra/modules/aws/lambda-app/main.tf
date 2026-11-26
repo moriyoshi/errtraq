@@ -288,7 +288,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
 # API function URL, so the UI and the API share one origin. Ingest keeps its own function URL (the
 # DSN host) and is not routed through the distribution.
 module "static_site" {
-  count            = var.ui == null ? 0 : 1
+  count            = var.ui == null ? 0 : var.ui.cdn ? 1 : 0
   source           = "../static-site"
   name             = var.name
   tags             = var.tags

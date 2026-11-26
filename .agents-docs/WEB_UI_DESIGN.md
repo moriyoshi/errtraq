@@ -45,12 +45,12 @@ differently, and a `ui` selection would need a new port kind plus a build-input 
 
 | Provider | Hosting | API routing |
 |---|---|---|
-| AWS | S3 (private, OAC) + CloudFront | CloudFront behavior `/api/0/*` to the API Lambda function URL |
+| AWS | API Lambda serves the UI by default; S3 and CloudFront are opt-in | Same function URL, or CloudFront routes `/api/0/*` to it |
 | Cloudflare (M6) | Workers static assets | Same Worker or a route to the API Worker |
 | GCP (G-ui) | Served by the Cloud Run API service from its image (`ui: { directory }`) | Same service, one origin |
 | Standalone | Served by the standalone Node server from the built directory | Same process |
 
-**Same origin by default.** Routing `/api/0/*` through the CDN to the API puts the UI and API
+**Same origin by default.** The Lambda function serves the UI and API on one origin; CDN mode routes `/api/0/*` to the API, also keeping them
 on one origin, so Bearer requests need no CORS preflight. A preflight is a billed function
 invocation per request on every serverless platform, so this matters for cost, not only latency.
 
@@ -58,11 +58,9 @@ invocation per request on every serverless platform, so this matters for cost, n
 origin allow-list from the stack config (never `*`), allows the `Authorization` header and sets a
 long `Access-Control-Max-Age`. Ingest CORS is unrelated and unchanged.
 
-**Not chosen:** serving the assets from the API function on Lambda or Workers. Every asset request
-would become a function invocation, and the assets would inflate the Workers and Lambda bundles.
-Cloud Run differs: an instance handles many concurrent requests (up to 1000), the image is not size
-limited like a Lambda zip, and scale to zero keeps the idle cost at nothing, so the API service
-serves the UI there.
+**Lambda tradeoff.** Each parallel asset request can start a separate execution environment, especially expensive with the DuckDB image. Opt into CloudFront for edge caching, custom domains and TLS, WAF or HTTP/3; function URLs cannot use custom domains. Lambda serves compressible UI content with gzip and limits each file to 4 MB to fit buffered responses after base64 encoding.
+
+An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
 
 **GCP options considered (G-ui).**
 

@@ -1,4 +1,6 @@
+import { gunzipSync } from "node:zlib";
 import { bootstrapProject, type Message } from "@moriyoshi/errtraq-core";
+import { createApiApp, createUiHandler } from "@moriyoshi/errtraq-http";
 import {
   createTestAuth,
   DeterministicIdGen,
@@ -10,6 +12,7 @@ import {
   MemoryQueue,
 } from "@moriyoshi/errtraq-testing";
 import { expect, it, vi } from "vitest";
+import { functionUrlEvent } from "./aws-event-fixtures.js";
 import {
   createHandler,
   lambdaIngestUrl,
@@ -651,3 +654,143 @@ it("validates the delivered public ingest URL", () => {
   for (const invalid of ["ingest.example.test", "ftp://x.test", "https://"])
     expect(() => lambdaIngestUrl(invalid)).toThrow("Invalid public ingest URL");
 });
+
+it("serves UI files through function URL events with gzip and binary encoding", async () => {
+  const files: Record<string, Uint8Array<ArrayBuffer>> = {
+    "index.html": new TextEncoder().encode(`<html>${"x".repeat(1500)}</html>`),
+    "assets/logo.png": new Uint8Array([0, 255, 1, 128]),
+  };
+  const ui = createUiHandler(
+    {
+      read: async (path) =>
+        files[path] && { body: files[path], size: files[path].length },
+    },
+    { gzip: true },
+  );
+  const handler = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    adapters: { store: new MemoryActiveStore(), blob: new MemoryBlobStore() },
+    ui,
+  });
+  const request = async (
+    rawPath: string,
+    headers: Record<string, string> = {},
+  ) =>
+    (await handler(functionUrlEvent({ method: "GET", rawPath, headers }))) as {
+      statusCode: number;
+      body: string;
+      isBase64Encoded: boolean;
+      headers: Record<string, string>;
+    };
+  for (const path of ["/", "/projects/example"]) {
+    const result = await request(path, { accept: "text/html" });
+    expect(result.statusCode).toBe(200);
+    expect(result.isBase64Encoded).toBe(true);
+    expect(Buffer.from(result.body, "base64").toString()).toContain("<html>");
+    expect(result.headers.etag).toBeTruthy();
+    expect(
+      (
+        await request(path, {
+          accept: "text/html",
+          "if-none-match": result.headers.etag ?? "",
+        })
+      ).statusCode,
+    ).toBe(304);
+  }
+  const image = await request("/assets/logo.png");
+  expect(image.isBase64Encoded).toBe(true);
+  expect(Buffer.from(image.body, "base64")).toEqual(
+    Buffer.from(files["assets/logo.png"] ?? []),
+  );
+  expect(image.headers["content-type"]).toBe("image/png");
+  expect(image.headers["cache-control"]).toContain("immutable");
+  const compressed = await request("/", { "accept-encoding": "gzip" });
+  expect(compressed.isBase64Encoded).toBe(true);
+  expect(compressed.headers["content-encoding"]).toBe("gzip");
+  expect(
+    gunzipSync(Buffer.from(compressed.body, "base64")).toString(),
+  ).toContain("<html>");
+  expect(
+    (await request("/", { "accept-encoding": "gzip;q=0" })).headers[
+      "content-encoding"
+    ],
+  ).toBeUndefined();
+  expect(
+    (await request("/api/0/unknown", { accept: "text/html" })).statusCode,
+  ).not.toBe(200);
+  expect(
+    (await request("/%61pi/0/unknown", { accept: "text/html" })).statusCode,
+  ).not.toBe(200);
+  expect(
+    (await request("/%2e%2e%2fsecret", { accept: "text/html" })).statusCode,
+  ).not.toBe(200);
+});
+
+it("keeps API routes ahead of UI and never invokes the UI for write methods", async () => {
+  const store = new MemoryActiveStore();
+  // The Lambda API has no non-/api routes today. This inventory fails when one is added so
+  // its precedence over the SPA fallback must be tested alongside that new route.
+  const api = createApiApp({ store, clock: new FakeClock() });
+  expect(
+    api.routes
+      .filter((route) => !/^\/api(?:\/|$)/.test(route.path))
+      .map((route) => `${route.method} ${route.path}`),
+  ).toEqual([]);
+  const ui = vi.fn(async () => new Response("UI"));
+  const handler = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    adapters: { store, blob: new MemoryBlobStore() },
+    ui,
+  });
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    const response = (await handler(
+      functionUrlEvent({
+        method,
+        rawPath: "/missing",
+        headers: { accept: "text/html" },
+      }),
+    )) as { statusCode: number };
+    expect(response.statusCode).toBe(404);
+  }
+  expect(ui).not.toHaveBeenCalled();
+  const apiResponse = (await handler(
+    functionUrlEvent({
+      method: "GET",
+      rawPath: "/api/0/organizations",
+      headers: { accept: "text/html" },
+    }),
+  )) as { statusCode: number; body: string };
+  expect(apiResponse.statusCode).toBe(401);
+  expect(apiResponse.body).not.toBe("UI");
+  expect(ui).not.toHaveBeenCalled();
+});
+
+it("bounds Lambda JSON response size for uncompressed text containing quotes", async () => {
+  const body = new TextEncoder().encode('"'.repeat(3_500_000));
+  const ui = createUiHandler({
+    read: async (path) =>
+      path === "index.html" ? { body, size: body.length } : undefined,
+  });
+  const handler = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    adapters: { store: new MemoryActiveStore(), blob: new MemoryBlobStore() },
+    ui,
+  });
+  const result = (await handler(
+    functionUrlEvent({ method: "GET", rawPath: "/" }),
+  )) as {
+    body: string;
+    isBase64Encoded: boolean;
+    headers: Record<string, string>;
+  };
+  expect(
+    JSON.stringify({ body: '"'.repeat(3_500_000) }).length,
+  ).toBeGreaterThan(6_000_000);
+  expect(result.isBase64Encoded).toBe(true);
+  expect(Buffer.from(result.body, "base64")).toEqual(Buffer.from(body));
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(6_000_000);
+  expect(result.headers["x-errtraq-internal-ui"]).toBeUndefined();
+}, 30000);

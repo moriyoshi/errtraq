@@ -245,12 +245,13 @@ variable "api_cors_origins" {
 variable "ui" {
   type = object({
     build_anchor    = string
+    cdn             = optional(bool, false)
     price_class     = optional(string, "PriceClass_100")
     aliases         = optional(list(string), [])
     certificate_arn = optional(string)
     waf_acl_arn     = optional(string)
   })
-  description = "Host the built web UI (S3 behind CloudFront, with /api/0/* routed to the API function URL: ../static-site). build_anchor is the build-output path of the API function's artifact (<build>/<function id>/...); the UI build copy is <build>/ui next to the function directories. Requires the API to be exposed by a function whose URL authorization is NONE: the API checks the Bearer token itself, and origin access control would replace it."
+  description = "Host the built web UI from the API function, or from S3 behind CloudFront when cdn is true (../static-site). build_anchor is the build-output path of the API function's artifact (<build>/<function id>/...); the UI build copy is <build>/ui next to the function directories. Requires the API to be exposed by a function whose URL authorization is NONE: the API checks the Bearer token itself, and origin access control would replace it."
   default     = null
   validation {
     condition     = var.ui == null ? true : anytrue([for fn in values(var.functions) : contains(fn.http, "api") && fn.auth_type == "NONE"])

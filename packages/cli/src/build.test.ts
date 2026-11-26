@@ -875,6 +875,75 @@ describe("built stacks", () => {
     expect(plain).not.toContain("ERRTRAQ_UI_DIR");
     expect(plain).not.toContain("COPY --chown=node:node ui/site");
   }, 30000);
+  it("packages the Lambda-served UI in ZIP and archive image and bounds responses", async () => {
+    const source = join(temp, "lambda-ui-src");
+    await mkdir(join(source, "assets"), { recursive: true });
+    await writeFile(join(source, "index.html"), "<html>UI</html>");
+    await writeFile(join(source, "assets/app.js"), "hello");
+    const withUi = (base: typeof shared, extra: object = {}) =>
+      resolveStack({
+        ...Object.fromEntries(Object.entries(base)),
+        platform: {
+          ...base.platform,
+          config: {
+            ...(base.platform.config as object),
+            ui: { directory: source, ...extra },
+          },
+        },
+      });
+    const output = join(temp, "lambda-ui-zip");
+    await buildStack(
+      withUi(shared),
+      repo,
+      output,
+      resolve(repo, "stacks/aws-dynamodb.ts"),
+    );
+    const zip = unzipSync(await readFile(join(output, "api/bundle.zip")));
+    expect(Buffer.from(zip["ui/index.html"] ?? []).toString()).toBe(
+      "<html>UI</html>",
+    );
+    expect(Buffer.from(zip["ui/assets/app.js"] ?? []).toString()).toBe("hello");
+    const image = join(temp, "lambda-ui-image");
+    await buildStack(
+      withUi(archiveStack),
+      repo,
+      image,
+      resolve(repo, "stacks/aws-dynamodb-archive.ts"),
+    );
+    expect(await readFile(join(image, "Dockerfile"), "utf8")).toContain(
+      "COPY ui/site $" + "{LAMBDA_TASK_ROOT}/ui",
+    );
+    expect(await readFile(join(image, "ui/site/index.html"), "utf8")).toBe(
+      "<html>UI</html>",
+    );
+    for (const [name, settings] of [
+      ["explicit", { cdn: true }],
+      ["implied", { priceClass: "PriceClass_100" }],
+    ] as const) {
+      const cdnImage = join(temp, `lambda-ui-image-${name}`);
+      await buildStack(
+        withUi(archiveStack, settings),
+        repo,
+        cdnImage,
+        resolve(repo, "stacks/aws-dynamodb-archive.ts"),
+      );
+      expect(
+        await readFile(join(cdnImage, "Dockerfile"), "utf8"),
+      ).not.toContain("COPY ui/site");
+      expect(await readFile(join(cdnImage, "ui/site/index.html"), "utf8")).toBe(
+        "<html>UI</html>",
+      );
+    }
+    await writeFile(join(source, "assets/large.bin"), Buffer.alloc(4_000_001));
+    await expect(
+      buildStack(
+        withUi(shared),
+        repo,
+        join(temp, "lambda-ui-large"),
+        resolve(repo, "stacks/aws-dynamodb.ts"),
+      ),
+    ).rejects.toThrow(/exceeds the 4 MB/);
+  }, 60000);
   it("copies the web UI into the AWS build and generates Terraform that reads the copy", async () => {
     const source = join(temp, "aws-ui-src");
     await mkdir(join(source, "assets"), { recursive: true });

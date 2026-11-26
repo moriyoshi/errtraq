@@ -31,6 +31,7 @@ import {
   LAMBDA_RUNTIMES,
   type LambdaRuntime,
   lambdaEsbuildTarget,
+  uiServedByCdn,
 } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
 import {
   CLOUD_RUN_ESBUILD_TARGET,
@@ -48,6 +49,7 @@ import {
   buildUiAssets,
   UI_BUILD_DIRECTORY,
   UI_SITE_DIRECTORY,
+  verifyUiAssets,
 } from "./ui-build.js";
 
 function sourceValue(value: unknown): string {
@@ -104,6 +106,7 @@ export function lambdaDockerfile(options: {
   functionIds: readonly string[];
   runtime: string;
   architecture: "arm64" | "x86_64";
+  ui?: boolean;
 }): string {
   const platform =
     options.architecture === "arm64" ? "linux/arm64" : "linux/amd64";
@@ -119,6 +122,11 @@ export function lambdaDockerfile(options: {
     ...options.functionIds.map(
       (id) => `COPY ${id}/index.mjs \${LAMBDA_TASK_ROOT}/${id}/index.mjs`,
     ),
+    ...(options.ui
+      ? [
+          `COPY ${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY} \${LAMBDA_TASK_ROOT}/ui`,
+        ]
+      : []),
     "# No CMD: each function's image configuration sets the command (<function id>/index.handler).",
     "",
   ].join("\n");
@@ -261,6 +269,53 @@ export async function buildStack(
         await rm(join(output, entry), { recursive: true });
   }
   const conditions = (await isErrtraqWorkspace(repo)) ? ["development"] : [];
+  // The web UI is a build input like the bundles: Terraform (AWS) or the container image
+  // (standalone) reads this copy, never the source directory.
+  const uiSource =
+    stack.platform.manifest.id === "aws-lambda"
+      ? (stack.platform.config as { ui?: { directory: string } }).ui?.directory
+      : stack.platform.manifest.id === "cloud-run"
+        ? (stack.platform.config as { ui?: { directory: string } }).ui
+            ?.directory
+        : stack.platform.manifest.id === "standalone"
+          ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
+          : undefined;
+  const awsUi =
+    stack.platform.manifest.id === "aws-lambda"
+      ? (
+          stack.platform.config as {
+            ui?: {
+              cdn?: boolean;
+              aliases?: string[];
+              certificateArn?: string;
+              wafAclArn?: string;
+              priceClass?: string;
+            };
+          }
+        ).ui
+      : undefined;
+  if (typeof uiSource === "string") {
+    const built = await buildUiAssets(
+      resolve(dirname(stackFile), uiSource),
+      output,
+    );
+    if (awsUi && !uiServedByCdn(awsUi)) {
+      const tooLarge = built.assets.find((asset) => asset.size > 4_000_000);
+      if (tooLarge)
+        throw new Error(
+          `UI file ${tooLarge.path} exceeds the 4 MB Lambda buffered response limit`,
+        );
+    }
+    manifest.ui = {
+      directory: UI_BUILD_DIRECTORY,
+      assets: built.assets.length,
+    };
+  } else
+    await rm(join(output, UI_BUILD_DIRECTORY), {
+      recursive: true,
+      force: true,
+    });
+
   const imageFunctions: string[] = [];
   for (const fn of view.functions) {
     let entry: string;
@@ -293,12 +348,14 @@ export async function buildStack(
       const engineBindings = duckdb
         ? ',(selection)=>selection.id==="archive-iceberg"?{createEngine:duckdbEngine.create,awsCredentials:lambdaAwsCredentials(process.env)}:{}'
         : "";
+      const lambdaUi =
+        !!awsUi && fn.http.includes("api") && !uiServedByCdn(awsUi);
       const handlerImports = bootstrapFn
         ? "awsBootstrapVault, bootstrapSecretName, createBootstrapHandler"
-        : "createHandler";
+        : "createHandler, createDirectoryUiHandler";
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:awsBootstrapVault(process.env),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       entry = `${imports}\n${engineImport}import { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { ${handlerImports}, createSecretsManagerSource, lambdaAwsCredentials, lambdaAuthSettings, lambdaIngestUrl, lambdaPublicApiUrl, lambdaRateLimit, retryableInitialization } from "@moriyoshi/errtraq-platform-aws-lambda/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger={debug:(m,f)=>console.debug(m,f??{}),info:(m,f)=>console.info(m,f??{}),warn:(m,f)=>console.warn(m,f??{}),error:(m,f)=>console.error(m,f??{})};\nconst secretSource=createSecretsManagerSource({environment:process.env});
-const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,archiveInvocationTimeoutMs:${archiveTimeoutMs},adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
+const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui"),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
     } else if (stack.platform.manifest.id === "cloud-run") {
       const plan = deployedPlan(stack, fn.id);
       const specs = [
@@ -458,15 +515,20 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
         `${JSON.stringify(manifest.artifacts[fn.id], null, 2)}\n`,
       );
     } else if (stack.platform.manifest.id === "aws-lambda") {
-      const bytes = zipSync(
-        {
-          "index.mjs": [
-            strToU8(file.text),
-            { mtime: new Date(2000, 0, 1, 0, 0, 0) },
-          ],
-        },
-        { level: 6 },
-      );
+      const zipFiles: Record<string, [Uint8Array, { mtime: Date }]> = {
+        "index.mjs": [strToU8(file.text), { mtime: new Date(2000, 0, 1) }],
+      };
+      if (awsUi && fn.http.includes("api") && !uiServedByCdn(awsUi)) {
+        const uiManifest = await verifyUiAssets(output);
+        for (const asset of uiManifest.assets)
+          zipFiles[`ui/${asset.path}`] = [
+            await readFile(
+              join(output, UI_BUILD_DIRECTORY, UI_SITE_DIRECTORY, asset.path),
+            ),
+            { mtime: new Date(2000, 0, 1) },
+          ];
+      }
+      const bytes = zipSync(zipFiles, { level: 6 });
       const artifactPath = join(directory, "bundle.zip");
       await writeFile(artifactPath, bytes);
       const platformConfig = stack.platform.config as {
@@ -485,31 +547,6 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       );
     }
   }
-  // The web UI is a build input like the bundles: Terraform (AWS) or the container image
-  // (standalone) reads this copy, never the source directory.
-  const uiSource =
-    stack.platform.manifest.id === "aws-lambda"
-      ? (stack.platform.config as { ui?: { directory: string } }).ui?.directory
-      : stack.platform.manifest.id === "cloud-run"
-        ? (stack.platform.config as { ui?: { directory: string } }).ui
-            ?.directory
-        : stack.platform.manifest.id === "standalone"
-          ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
-          : undefined;
-  if (typeof uiSource === "string") {
-    const built = await buildUiAssets(
-      resolve(dirname(stackFile), uiSource),
-      output,
-    );
-    manifest.ui = {
-      directory: UI_BUILD_DIRECTORY,
-      assets: built.assets.length,
-    };
-  } else
-    await rm(join(output, UI_BUILD_DIRECTORY), {
-      recursive: true,
-      force: true,
-    });
   if (stack.platform.manifest.id === "aws-lambda") {
     const dockerfile = join(output, "Dockerfile");
     if (imageFunctions.length) {
@@ -524,6 +561,12 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
           functionIds: imageFunctions,
           runtime: config.runtime ?? DEFAULT_LAMBDA_RUNTIME,
           architecture: config.imageArchitecture ?? "arm64",
+          ui:
+            !!awsUi &&
+            !uiServedByCdn(awsUi) &&
+            view.functions.some(
+              (fn) => imageFunctions.includes(fn.id) && fn.http.includes("api"),
+            ),
         }),
       );
       await rm(join(output, EXTENSION_SCRIPT), { force: true });

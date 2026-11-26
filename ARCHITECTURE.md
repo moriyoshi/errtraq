@@ -718,18 +718,11 @@ The web UI (`packages/ui`, a static Vite build) is hosted from the **platform** 
 a stack selection: HTTP exposure (`http`, function URLs) belongs to the platform, and the model has
 no port kind or build-input phase for a static site. Standalone serves a directory at `/` from the
 same HTTP server (`uiDirectory` or `ERRTRAQ_UI_DIR`): files as they are, SPA fallback only for
-requests that accept `text/html` outside `/api/` (the CloudFront Function applies the same rule), immutable caching for hashed `assets/*`, no path traversal. On AWS the
-platform setting `ui: { directory }` makes the `lambda-app` module instantiate `aws/static-site`: a
-private S3 bucket behind CloudFront with origin access control, the API function URL behind
-`/api/0/*` (managed `CachingDisabled` and `AllViewerExceptHostHeader` policies; the URL keeps
-authorization `NONE`, because origin access control would replace the user's Bearer token with a
-SigV4 signature), a viewer-request CloudFront Function for the SPA fallback (never custom error
-responses, which would rewrite the API's own 403 / 404 JSON), and a response headers policy. The UI
-and the API are then one origin and need no CORS; ingest keeps its own function URL (the DSN host).
-`errtraq build` copies the UI directory into `<build>/ui` with a manifest (path, content type,
-cache control, SHA-256 per file); `errtraq infra generate` verifies it, and Terraform uploads
-exactly those files (`aws_s3_object` per manifest entry), reading the build copy located next to the
-function artifacts, never the source tree.
+requests that accept `text/html` outside `/api/` (the CloudFront Function applies the same rule), immutable caching for hashed `assets/*`, no path traversal. On AWS, `ui: { directory }` serves the UI from the API Lambda function by default; its ZIP or DuckDB image includes the build. The API function URL uses authorization `NONE`, and ingest must use a separate function URL. Lambda compresses suitable UI responses with gzip and supports index revalidation with ETag. The UI and API share one origin.
+
+CloudFront remains available with `ui.cdn: true`; `aliases`, `certificateArn`, `wafAclArn` or `priceClass` also select it. It provides custom domains and TLS (function URLs cannot use them), WAF, edge caching and HTTP/3. The private S3 bucket uses origin access control, and `/api/0/*` forwards to the API function URL with managed caching disabled and viewer headers excluding Host. A viewer-request function performs SPA fallback. `errtraq build` copies the UI into `<build>/ui` with a manifest; `errtraq infra generate` verifies it before Terraform uploads the files in CDN mode.
+
+Each Lambda asset request occupies its own execution environment. Parallel requests on a cold first visit for HTML, JavaScript and CSS can each start an environment, especially costly with the DuckDB container image. Operators can choose CloudFront to avoid this asset-serving cost.
 
 Browser access from another origin is explicit and exact: standalone `apiCorsOrigins` enables the
 API app's CORS; on Lambda `apiCorsOrigins` fills the API function URL's `cors` block (the app adds
@@ -753,10 +746,10 @@ file logic is the same as standalone: `packages/http` holds the pure request han
 refusal, `Accept`-based SPA fallback, `/api/**` never falling back, cache and security headers)
 behind an injected `UiFileReader`, and each Node platform keeps a small directory reader with
 `realpath` checks (platforms do not import each other; one shared contract suite in
-`packages/testing` runs against both). UI and API are one origin, so there is no CORS, and scale to
+`packages/testing` runs against each). UI and API are one origin, so there is no CORS, and scale to
 zero keeps the idle cost at nothing; a Cloud Run instance serves many concurrent requests, so asset
-requests do not each start a container, which is why this is acceptable here where it was not on
-Lambda. Rejected: an external HTTPS load balancer with Cloud CDN and a serverless NEG (a forwarding
+requests do not each start a container. Rejected: an external HTTPS load balancer with Cloud CDN
+and a serverless NEG (a forwarding
 rule is billed all month, breaking "no cost while idle"), and Firebase Hosting with uploaded files
 (Terraform cannot upload Hosting files, so the Firebase CLI would be a deploy step outside the
 generated root; a rewrite-only Hosting site in front of Cloud Run was not added, see

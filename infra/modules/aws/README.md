@@ -137,8 +137,7 @@ the adapter uses.
 
 ## Web UI (static-site)
 
-`static-site` is called by `lambda-app` when the `ui` input is set (the platform setting
-`awsLambda({ ui: { directory } })`); it is also a module of its own with its contract test. It
+`static-site` is called by `lambda-app` when CDN hosting is selected (`awsLambda({ ui: { directory, cdn: true } })`); Lambda serves the UI itself by default. It is also a module of its own with its contract test. It
 creates a private S3 bucket (block public access, owner-enforced, SSE-S3, TLS-only) behind a
 CloudFront distribution with origin access control; the bucket policy lets only that distribution
 read and list. The default behavior serves the bucket, rewrites client-side routes to `/index.html`

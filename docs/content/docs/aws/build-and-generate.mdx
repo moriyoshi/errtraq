@@ -30,3 +30,9 @@ directories, lock files, state, plans and crash logs.
 | `--module-source remote` | Point at a tagged repository. Requires `--module-base`. |
 | `--module-base <prefix>` | Git source prefix for `remote`, for example `git::https://github.com/moriyoshi/errtraq.git//infra/modules`. |
 | `--allow-missing-artifacts` | Generate without a build. |
+
+## Web UI hosting
+
+Set `ui: { directory: "../packages/ui/dist" }` on the Lambda platform to bundle the UI in the API function. Ingest must use a separate function URL. Set `cdn: true` to use CloudFront and S3; custom domain aliases and certificate, WAF, or price class also select CloudFront. CloudFront offers edge caching, HTTP/3 and custom domain TLS, while direct Lambda hosting can start separate environments for parallel cold asset requests.
+
+An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.

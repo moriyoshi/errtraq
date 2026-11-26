@@ -19,8 +19,8 @@ output "image_repository_url" {
   description = "errtraq-type=string; errtraq-keys=; ECR repository URL for the container-image functions, or an empty string when none exist"
 }
 output "ui_domain_name" {
-  value       = length(module.static_site) > 0 ? module.static_site[0].domain_name : ""
-  description = "errtraq-type=string; errtraq-keys=; CloudFront domain name of the web UI (https://<domain>/ serves the UI and the same-origin API), or an empty string without ui"
+  value       = length(module.static_site) > 0 ? module.static_site[0].domain_name : (var.ui == null ? "" : local.role_urls.api)
+  description = "errtraq-type=string; errtraq-keys=; CloudFront domain name in CDN mode, API function URL in Lambda-hosted mode, or an empty string without ui"
 }
 output "ui_distribution_id" {
   value       = length(module.static_site) > 0 ? module.static_site[0].distribution_id : ""

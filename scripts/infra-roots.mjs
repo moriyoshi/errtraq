@@ -167,10 +167,23 @@ export const fixtures = {
       },
     },
   }),
+  // TODO(UI-i): exercise both UI hosting modes in the local AWS emulator.
+  "ui-lambda": variant(shared, {
+    recordMode: "direct",
+    platform: awsLambda({ ui: { directory: "../packages/ui/dist" } }),
+    outputs: {
+      ...shared.outputs,
+      ui_domain_name: output("platform", "ui_domain_name"),
+      ui_distribution_id: output("platform", "ui_distribution_id"),
+      ui_bucket_name: output("platform", "ui_bucket_name"),
+    },
+  }),
   // The web UI on CloudFront next to the DSN host; prepareRoot writes the UI build copy it reads.
   ui: variant(shared, {
     recordMode: "direct",
-    platform: awsLambda({ ui: { directory: "../packages/ui/dist" } }),
+    platform: awsLambda({
+      ui: { directory: "../packages/ui/dist", cdn: true },
+    }),
     outputs: {
       ...shared.outputs,
       ui_domain_name: output("platform", "ui_domain_name"),
@@ -1036,14 +1049,22 @@ override_data {
   }
 `
       : "";
-  const uiAssertion = stack.platform.config.ui
-    ? `
+  const uiAssertion =
+    name === "ui-lambda"
+      ? `
+  assert {
+    condition = output.ui_domain_name == module.platform.api_url && output.ui_distribution_id == "" && output.ui_bucket_name == ""
+    error_message = "The Lambda-hosted UI must use the API URL without CDN resources."
+  }
+`
+      : stack.platform.config.ui
+        ? `
   assert {
     condition = output.ui_domain_name == "d111111abcdef8.cloudfront.net" && output.ui_distribution_id == "TEST" && output.ui_bucket_name == "test-bucket" && module.platform.ui_domain_name == output.ui_domain_name
     error_message = "The UI outputs must come from the static site."
   }
 `
-    : "";
+        : "";
   const rootTest = test.replace(
     /\n}\s*$/,
     `${vpcAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,

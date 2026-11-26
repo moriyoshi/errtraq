@@ -256,7 +256,7 @@ run "web_ui_behind_cloudfront" {
   variables {
     name = "example"
     tags = {}
-    ui   = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    ui   = { build_anchor = "tests/ui-build/api/bundle.zip", cdn = true }
     functions = {
       api    = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
       ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
@@ -281,6 +281,7 @@ run "public_api_url_and_custom_domain" {
     public_api_url = "https://errtraq.example.com"
     ui = {
       build_anchor    = "tests/ui-build/api/bundle.zip"
+      cdn             = true
       aliases         = ["errtraq.example.com"]
       certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555"
       waf_acl_arn     = "arn:aws:wafv2:us-east-1:123456789012:global/webacl/errtraq/11111111-2222-3333-4444-555555555555"
@@ -324,6 +325,21 @@ run "custom_domain_needs_a_us_east_1_certificate" {
     cron_triggers  = {}
   }
   expect_failures = [var.ui]
+}
+run "web_ui_served_by_lambda" {
+  command = apply
+  variables {
+    name           = "test-ui-lambda"
+    ui             = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    tags           = {}
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = length(module.static_site) == 0 && output.ui_domain_name == output.api_url && output.ui_bucket_name == "" && output.ui_distribution_id == ""
+    error_message = "Lambda-hosted UI must use the API URL without CDN resources."
+  }
 }
 run "no_web_ui_by_default" {
   command = apply

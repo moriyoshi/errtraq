@@ -51,13 +51,9 @@ Dockerfile, so the container serves the UI with no further setup.
 A UI served from another origin needs `apiCorsOrigins: ["https://ui.example.com"]` (exact origins)
 on the platform, and `VITE_ERRTRAQ_API_BASE` at build time.
 
-**AWS Lambda.** The platform setting `ui: { directory: "../packages/ui/dist" }` (relative to the
-stack file) hosts the build on a private S3 bucket behind CloudFront. `/api/0/*` is routed to the
-API function URL on the same distribution, so the UI and the API share one origin and the Bearer
-token reaches the API unchanged; ingest keeps its own function URL (the DSN host). See
-`infra/modules/aws/README.md` and `stacks/aws-dynamodb-ui.ts`. `errtraq build` copies the
-directory into `<build>/ui` with a manifest of paths, content types, cache rules and hashes;
-`errtraq infra generate` verifies it and Terraform uploads exactly those files.
+**AWS Lambda.** `ui: { directory: "../packages/ui/dist" }` serves the UI from the API function URL. The build packages the files in the ZIP or DuckDB image. Set `cdn: true` to use the private S3 bucket and CloudFront instead; `aliases`, `certificateArn`, `wafAclArn` or `priceClass` also select CloudFront. This provides custom domains, TLS, WAF, edge caching and HTTP/3. Parallel cold asset requests can start separate Lambda environments. Ingest must have a separate function URL. `errtraq build` copies the files and manifest to `<build>/ui`; `errtraq infra generate` verifies the manifest.
+
+An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
 
 **Cloud Run.** The platform setting `ui: { directory: "../packages/ui/dist" }` makes `errtraq build`
 copy the build into `<build>/ui` and the image carry it at `/app/ui`; the API service serves it

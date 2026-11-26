@@ -2379,3 +2379,11 @@ Owner decision: the API accepts no opaque tokens. Done in one slice (parts 1 to 
 - Brief details that were off: "key rotation (`kid` required when it holds several)" is already how the verifier selects keys; and Lambda's `assertEnvironmentFits` already existed, it just needed to count `issuers`. The brief's `scripts/aws-emulated/**` held no token reads, so only the GCP scripts, the e2e scripts and the run plans changed.
 - Vendor docs used for the presets: GitHub (https://docs.github.com/en/actions/reference/security/oidc) does not state algorithm, key URL or lifetime on that page; GitLab (https://docs.gitlab.com/ci/secrets/id_token_authentication/) gives RS256, `id_tokens` audiences and a 5 minute default lifetime but no key URL. Both presets use discovery and RS256; see `TODO.md`.
 - Not run: any real-cloud script, the real `sentry-cli` (not installed here; its source was read: the token is sent as `Authorization: Bearer <token>` unchanged and chunk uploads force the same header).
+
+## 2026-11-27 — UI-h Lambda hosting
+
+The owner chose Lambda-served UI by default after considering parallel cold asset requests; CloudFront remains opt-in for edge features and caching. Lambda's buffered response limit includes base64 encoding, so the build bounds individual UI files at 4 MB. UI gzip is performed per request using `CompressionStream`; API response compression remains a follow-up. The previous Lambda stack did not in fact reject a shared ingest/API function for UI, despite the brief describing that refusal as existing; UI-h adds it.
+
+## 2026-11-27 — UI-h review follow-up
+
+The Lambda response envelope is JSON: a 3.5 MB text file consisting of quotes expands beyond 6 MB when JSON-escaped. Base64 for UI text bounds that expansion, and a regression test exercises the serialized response. The Lambda API currently registers no routes outside `/api`; a route inventory test flags additions that need an SPA precedence check. CDN selection is shared by stack validation and packaging so the DuckDB image omits UI assets in CDN mode.

@@ -216,6 +216,7 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
       },
       "ui": {
         "build_anchor": "../../dist/aws-dynamodb-ui/api/bundle.zip",
+        "cdn": true,
         "price_class": "PriceClass_100"
       },
       "vpc_security_group_ids": [],

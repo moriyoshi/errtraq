@@ -6,6 +6,7 @@ export {
 export { awsBootstrapVault } from "./bootstrap-vault.js";
 export { type LambdaCredentials, lambdaAwsCredentials } from "./credentials.js";
 export { createSecretsManagerSource, SecretReadError } from "./secrets.js";
+export { createDirectoryUiHandler } from "./ui-files.js";
 
 import {
   type ActiveStore,
@@ -37,11 +38,13 @@ import {
   createApiApp,
   createIngestApp,
   publicApiOrigin,
+  type UiHandler,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
 import { handle, type LambdaEvent } from "hono/aws-lambda";
 
 export interface HandlerOptions {
+  ui?: UiHandler;
   roles: readonly FunctionRole[];
   recordMode?: "direct" | "grouped";
   rateRejection?: RateRejectionConfig;
@@ -186,7 +189,20 @@ export function createHandler(
       }),
     );
   }
-  const http = handle(app);
+  if (options.http.includes("api") && options.ui) {
+    const ui = options.ui;
+    app.use("*", async (c, next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
+      const response = await ui(c.req.raw);
+      if (!response) return next();
+      response.headers.set("x-errtraq-internal-ui", "1");
+      return response;
+    });
+  }
+  const http = handle(app, {
+    isContentTypeBinary: (type) =>
+      !/^(text\/|application\/(json|javascript|manifest\+json))/.test(type),
+  });
   // D6: the archive role hosts the per-project worker, which also feeds the planner's and the
   // housekeeping job's lease discipline.
   const archival =
@@ -364,6 +380,17 @@ export function createHandler(
     }
     if (!("requestContext" in event) || !options.http.length)
       throw new Error("Unsupported Lambda event");
-    return http(event as LambdaEvent);
+    const result = await http(event as LambdaEvent);
+    // Lambda buffers a JSON envelope: uncompressed text containing quotes or control characters
+    // can expand past 6 MB when JSON-escaped even below our 4 MB UI file limit. Base64 bounds
+    // expansion and preserves bytes. Gzip and binary responses are already encoded by Hono.
+    if (result.headers?.["x-errtraq-internal-ui"] === "1") {
+      delete result.headers["x-errtraq-internal-ui"];
+      if (!result.isBase64Encoded && result.body) {
+        result.body = Buffer.from(result.body, "utf8").toString("base64");
+        result.isBase64Encoded = true;
+      }
+    }
+    return result;
   };
 }
