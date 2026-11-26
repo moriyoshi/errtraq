@@ -2341,3 +2341,9 @@ Implemented by a Sonnet subagent for Claude Opus review (uncommitted, in paralle
 - **The 4 KB check moved.** It used to run only inside the sign-in input; it now runs for every API function that gets a module-supplied value (auth config, public ingest URL, public API URL). A reference is assumed to be its 256-byte maximum. Terraform cannot sum the environment, so the module only bounds `auth_config`.
 - **`certificate_arn` and `aliases` are one unit** (validated in the stack schema, the `lambda-app` variable and the `static-site` variable). The viewer certificate switches to `acm_certificate_arn` with `sni-only` and `TLSv1.2_2021`; the security contract and a mutation (`site-custom-domain-old-tls`) pin the TLS floor. Wildcard aliases and upper case are refused (exact lower-case host names only).
 - **e2e DSN is real now**: the e2e server runs `stacks/local-oidc.ts` with `ERRTRAQ_PUBLIC_URL` (a port chosen up front, since the server's own port is otherwise random). The "No DSN" notice is tested by stripping `dsn` from the real key response.
+
+## 2026-11-26 — UI-g: identity in the header
+
+- The header identity element must not call `whoami` while signed out: the root layout also renders on `/login`, and an unauthenticated call hits the 401 handler (reload loop), which made every e2e test time out at 60 s. `Identity` renders its query-using child only when a token exists or the mode is proxy.
+- `Cache-Control: private, no-store` is set before authentication and again after `next()` in the `/api/0/*` middleware, so 401, 403 and handler or not-found 404 responses all carry it; the ingest app is separate and never sets it. oauth2-proxy already mapped `X-Forwarded-Preferred-Username` in `identity-proxy.ts`.
+- The vitest default glob also picks up `.claude/worktrees/*` (another session's worktree), whose failures are not ours; run with `--exclude ".claude/**"` to get this repo's count.

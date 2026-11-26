@@ -99,6 +99,24 @@ The verified JWT becomes the same `{ orgId, scopes }` principal the handlers alr
 so the route code does not change. A real user and membership model is deferred until a feature
 needs per-user state (assignment, bookmarks, "seen by").
 
+**How identity reaches the page (UI-g).** Behind an identity-aware proxy or with a Bearer JWT the
+static page never sees the assertion: the SPA calls `GET /api/0/` (`whoami`), the API verifies
+the credential and returns a filtered view. `user` is `null` for an API token, otherwise
+`{ id, email?, name? }`; `name` is the first string among the `name`, `preferred_username` and
+`nickname` claims (trimmed, control characters removed, at most 256 characters). The
+organization comes back as `errtraq.principal.organization: { id, slug }` (omitted when the
+lookup finds nothing). No other claim, no group and no raw assertion is ever returned. Every
+`/api/0/*` response carries `Cache-Control: private, no-store` (set in the auth middleware, so
+401, 403 and 404 included), independently of the CDN behavior. The header shows the label (name,
+else email, else subject, else "API token"), a kind badge and the organization slug, with the
+sign-out control inside the same element.
+
+Two alternatives were considered and rejected. Rewriting the HTML at the edge to inline the
+identity needs per-request compute in front of a static site (breaking the "static hosting, no
+server" model, and making the page uncacheable and a CSP/XSS surface). Calling a proxy vendor's
+own identity endpoint (oauth2-proxy `/oauth2/userinfo`, IAP, Access) ties the UI to one vendor
+and bypasses the grant mapping, so the page could show an identity the API would not accept.
+
 ## API gaps
 
 The current API (`packages/http/src/api.ts`, `release-routes.ts`) serves issue list (per project

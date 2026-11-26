@@ -35,7 +35,30 @@ export interface Principal {
   /** `sub` (or the forwarded user) for an OIDC or proxy principal. */
   subject?: string;
   email?: string;
+  /** A sanitised display name from the fixed claim allow-list; never an API token's. */
+  displayName?: string;
   tokenId?: ApiTokenId;
+}
+
+/** Claims that may supply a display name, first match wins. Nothing else is ever surfaced. */
+const DISPLAY_NAME_CLAIMS = ["name", "preferred_username", "nickname"] as const;
+const MAX_DISPLAY_NAME = 256;
+
+/** Trim, strip control characters and cap the length; `undefined` when nothing is left. */
+export function sanitiseDisplayName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+  const capped = [...cleaned].slice(0, MAX_DISPLAY_NAME).join("").trim();
+  return capped || undefined;
+}
+
+export function displayNameFrom(claims: Claims): string | undefined {
+  for (const claim of DISPLAY_NAME_CLAIMS) {
+    const name = sanitiseDisplayName(claims[claim]);
+    if (name) return name;
+  }
+  return undefined;
 }
 export type AuthResult =
   | { ok: true; principal: Principal }
@@ -105,12 +128,14 @@ function principalFrom(
       : typeof claims.email === "string"
         ? claims.email
         : undefined;
+  const displayName = displayNameFrom(claims);
   return {
     kind,
     orgId: granted.orgId,
     scopes: granted.scopes,
     ...(subject ? { subject } : {}),
     ...(typeof claims.email === "string" ? { email: claims.email } : {}),
+    ...(displayName ? { displayName } : {}),
   };
 }
 

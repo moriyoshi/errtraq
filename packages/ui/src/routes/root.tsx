@@ -1,38 +1,19 @@
-import { useQueryClient } from "@tanstack/solid-query";
 import {
   createRootRoute,
   createRoute,
   Link,
   Outlet,
   redirect,
-  useNavigate,
 } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 import { useWhoami } from "../api/queries";
-import { browserOidcDeps, proxyFailure } from "../auth/app";
-import { authMode, oidcConfig, proxyLogoutUrl } from "../auth/config";
-import { logoutUrl } from "../auth/oidc";
-import { clearToken, isSignedIn, token } from "../auth/session";
+import { proxyFailure } from "../auth/app";
+import { isSignedIn } from "../auth/session";
 import { ErrorNotice, Loading } from "../components/common";
 import { HeaderTools } from "../components/HeaderTools";
+import { Identity } from "../components/Identity";
 
 function RootLayout() {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const logout = async () => {
-    clearToken();
-    qc.clear();
-    if (authMode === "proxy") {
-      if (proxyLogoutUrl) location.assign(proxyLogoutUrl);
-      return;
-    }
-    // The provider session ends too when it publishes an end-session endpoint.
-    const end = oidcConfig
-      ? await logoutUrl(oidcConfig, browserOidcDeps())
-      : null;
-    if (end) location.assign(end);
-    else void navigate({ to: "/login" });
-  };
   return (
     <>
       <header class="topbar">
@@ -40,11 +21,7 @@ function RootLayout() {
           errtraq
         </Link>
         <HeaderTools />
-        <Show when={authMode === "proxy" ? !!proxyLogoutUrl : token()}>
-          <button type="button" class="link" onClick={logout}>
-            Log out
-          </button>
-        </Show>
+        <Identity />
       </header>
       <Show when={proxyFailure()}>
         <p class="notice error" role="alert">

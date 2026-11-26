@@ -261,3 +261,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] The raw JSON view and download show the validated event (unknown top-level fields kept, `tags` normalised to strings), not the response bytes.
 - [ ] Standalone has no separate public API origin setting (`publicUrl` is the DSN origin only); a standalone server behind a reverse proxy still builds `Link` from the request URL. Add one if that deployment shape matters.
 - [ ] Terraform cannot sum a function's environment, so the 4 KB budget (adapter bindings + auth config + public URLs) is checked in the stack, not the module; the module bounds `auth_config` at 3072 bytes only.
+
+## UI-g follow-ups
+
+- [x] (done in UI-g) show the signed-in identity (display name allow-list, organization, `Cache-Control: private, no-store`, header element with sign-out).

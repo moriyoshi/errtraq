@@ -193,6 +193,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           aud: "errtraq-proxy",
           sub: "proxy-user",
           email: "proxy@example.test",
+          name: "Proxy Tester",
           groups: ["errtraq-admins"],
           iat: now,
           exp: now + 300,
