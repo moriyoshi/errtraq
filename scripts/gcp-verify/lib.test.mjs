@@ -140,3 +140,50 @@ describe("helpers", () => {
     );
   });
 });
+
+describe("run 2 additions", () => {
+  it("reruns the access token command after 40 minutes and never prints a token", async () => {
+    let time = 0;
+    let runs = 0;
+    const auth = createAuth({
+      env: { ERRTRAQ_GCP_ACCESS_TOKEN_CMD: "token-printer --flag" },
+      now: () => time,
+      run: async (command, args) => {
+        runs++;
+        expect(command).toBe("token-printer");
+        expect(args).toEqual(["--flag"]);
+        return `tok-${runs}\n`;
+      },
+    });
+    expect(await auth.accessToken()).toBe("tok-1");
+    time = 39 * 60_000;
+    expect(await auth.accessToken()).toBe("tok-1");
+    time = 41 * 60_000;
+    expect(await auth.accessToken()).toBe("tok-2");
+    const empty = createAuth({
+      env: { ERRTRAQ_GCP_ACCESS_TOKEN_CMD: "x" },
+      run: async () => "  ",
+    });
+    await expect(empty.accessToken()).rejects.toThrow("printed nothing");
+  });
+  it("names the bootstrap secret after the stack and scrubs the SQL resources", () => {
+    const loaded = loadConfig(
+      {
+        project: PROJECT,
+        region: REGION,
+        stack: "gcp-g8sql",
+        "sql-instance": "my-sql-instance",
+        "vpc-network": "my-net",
+      },
+      {},
+    );
+    expect(loaded.bootstrapSecret).toBe("errtraq-bootstrap-gcp-g8sql");
+    expect(
+      loadConfig({ project: PROJECT, region: REGION }, {}).bootstrapSecret,
+    ).toBe("errtraq-bootstrap-gcp-g8");
+    const { scrub } = createScrubber(loaded);
+    expect(scrub("my-sql-instance on my-net at 10.20.0.3")).toBe(
+      "<instance> on <network> at <ip>",
+    );
+  });
+});

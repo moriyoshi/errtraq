@@ -79,7 +79,8 @@ export interface PubsubOptions {
   requestTimeoutMs?: number;
   overallTimeoutMs?: number;
   signal?: AbortSignal;
-  logger?: Pick<Logger, "warn" | "error">;
+  /** `debug` is optional: the push envelope field names are logged through it when present. */
+  logger?: Pick<Logger, "warn" | "error"> & Partial<Pick<Logger, "debug">>;
 }
 
 const encoder = new TextEncoder();
@@ -126,7 +127,8 @@ export class PubsubQueue
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
   private readonly fetcher: typeof fetch;
-  private readonly logger: Pick<Logger, "warn" | "error">;
+  private readonly logger: Pick<Logger, "warn" | "error"> &
+    Partial<Pick<Logger, "debug">>;
   private readonly groupedPhysical = new Set<string>();
   constructor(private readonly options: PubsubOptions) {
     if (!options.projectId) throw new Error("Missing Pub/Sub project id");
@@ -350,6 +352,13 @@ export class PubsubQueue
     if (typeof body === "string") body = JSON.parse(body);
     const envelope = object(body);
     const message = object(envelope?.message);
+    // G8 run 2: which fields a real push carries (`orderingKey`, `deliveryAttempt`) is only
+    // observable by the receiver. Names only, never values: the data and attributes are customer
+    // content and the subscription and message ids identify resources.
+    this.logger.debug?.("Pub/Sub push envelope fields", {
+      envelopeFields: envelope ? Object.keys(envelope).sort() : [],
+      messageFields: message ? Object.keys(message).sort() : [],
+    });
     const subscription = envelope?.subscription;
     if (
       !message ||

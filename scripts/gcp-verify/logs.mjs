@@ -1,0 +1,207 @@
+import { fileURLToPath } from "node:url";
+import { main, ok } from "./lib.mjs";
+
+/**
+ * Reads Cloud Logging of the run's Cloud Run services (needs `roles/logging.viewer`). Two uses in
+ * G8 run 2: the push envelope field names (the `consumer` and `record` services log them at debug
+ * level when `ERRTRAQ_LOG_LEVEL=debug` is set, names only, which is the only way to see whether a
+ * real push carries `orderingKey` and `deliveryAttempt`), and a scan of warnings and errors for
+ * Cloud SQL login, certificate and connection failures. Logging lags by seconds; reads poll.
+ */
+export const probe = {
+  name: "logs",
+  description:
+    "push envelope field names and Cloud SQL error classes from Cloud Logging",
+  run,
+};
+
+const DEFAULT_WINDOW_MS = 3 * 3_600_000;
+
+const since = (ctx) =>
+  typeof ctx.flags.since === "string"
+    ? new Date(ctx.flags.since).toISOString()
+    : new Date(ctx.clock.now() - DEFAULT_WINDOW_MS).toISOString();
+
+/** Entries of the given services, newest first, up to `limit`. */
+export async function listEntries(ctx, services, extra, limit = 300) {
+  const names = services
+    .map((fn) => `"${ctx.config.stack}-${fn}"`)
+    .join(" OR ");
+  const filter = [
+    'resource.type="cloud_run_revision"',
+    `resource.labels.service_name=(${names})`,
+    `timestamp>="${since(ctx)}"`,
+    extra,
+  ]
+    .filter(Boolean)
+    .join(" AND ");
+  const response = await ctx.http(
+    "POST",
+    "https://logging.googleapis.com/v2/entries:list",
+    {
+      json: {
+        resourceNames: [`projects/${ctx.config.project}`],
+        filter,
+        orderBy: "timestamp desc",
+        pageSize: limit,
+      },
+    },
+  );
+  return {
+    status: response.status,
+    entries: ok(response) ? (response.json?.entries ?? []) : [],
+  };
+}
+
+const text = (entry) =>
+  String(entry.textPayload ?? entry.jsonPayload?.message ?? "");
+
+/** The quoted names of `<key>: [ ... ]` in util.inspect output, or the array of a JSON payload. */
+export function fieldNames(entry, key) {
+  const json = entry.jsonPayload?.[key];
+  if (Array.isArray(json)) return json.map(String);
+  const match = new RegExp(`${key}\\s*:\\s*\\[([^\\]]*)\\]`).exec(text(entry));
+  if (!match) return [];
+  return [...match[1].matchAll(/['"]([A-Za-z0-9_]+)['"]/g)].map((m) => m[1]);
+}
+
+export async function envelopeFields(ctx) {
+  const { report } = ctx;
+  for (const fn of ["consumer", "record"]) {
+    let found;
+    try {
+      found = await ctx.poll(
+        `${fn} envelope log`,
+        async () => {
+          const listed = await listEntries(
+            ctx,
+            [fn],
+            'textPayload:"Pub/Sub push envelope fields"',
+            50,
+          );
+          if (listed.status !== 200) return { failed: listed.status };
+          return listed.entries.length ? listed : undefined;
+        },
+        { timeoutMs: Number(ctx.flags.wait ?? 120) * 1000, intervalMs: 10_000 },
+      );
+    } catch {
+      found = undefined;
+    }
+    if (!found || found.failed) {
+      report.fail(
+        `${fn}: push envelope field names logged`,
+        found?.failed
+          ? `Cloud Logging answered ${found.failed}`
+          : "no entry; is ERRTRAQ_LOG_LEVEL=debug set on the service and has a message been pushed since?",
+      );
+      continue;
+    }
+    const envelope = new Set();
+    const message = new Set();
+    for (const entry of found.entries) {
+      for (const name of fieldNames(entry, "envelopeFields"))
+        envelope.add(name);
+      for (const name of fieldNames(entry, "messageFields")) message.add(name);
+    }
+    const leaked = found.entries.filter((entry) =>
+      /projects\/|sha256:|eyJ|@/.test(text(entry)),
+    );
+    report.check(
+      `${fn}: the log carries field names only`,
+      leaked.length === 0,
+      () => `${leaked.length} entries look like they carry values`,
+    );
+    report.info(
+      `${fn}: ${found.entries.length} envelope log entries`,
+      `envelope fields [${[...envelope].sort().join(", ")}], message fields [${[...message].sort().join(", ")}]`,
+    );
+    report.info(
+      `${fn}: deliveryAttempt in the push body`,
+      envelope.has("deliveryAttempt") ? "present" : "absent",
+    );
+    report.info(
+      `${fn}: orderingKey in the push body`,
+      message.has("orderingKey") ? "present" : "absent",
+    );
+  }
+}
+
+/** First matching class wins; the order is most specific first. */
+export const ERROR_CLASSES = [
+  [
+    "login",
+    /28P01|password authentication failed|Cloud SQL login token|no pg_hba|IAM authentication/i,
+  ],
+  [
+    "tls",
+    /self[- ]signed|certificate|unable to verify|ERR_TLS|hostname\/IP|altnames/i,
+  ],
+  [
+    "privilege",
+    /42501|permission denied|must be owner|insufficient privilege/i,
+  ],
+  [
+    "connect",
+    /ECONNREFUSED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENOENT|ECONNRESET|connection terminated|timeout/i,
+  ],
+];
+
+export function classify(line) {
+  for (const [name, pattern] of ERROR_CLASSES)
+    if (pattern.test(line)) return name;
+  return "other";
+}
+
+export async function sqlErrors(ctx) {
+  const { report } = ctx;
+  const listed = await listEntries(
+    ctx,
+    ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
+    "severity>=WARNING",
+    500,
+  );
+  if (
+    !report.check(
+      "Cloud Logging is readable",
+      listed.status === 200,
+      `status ${listed.status}`,
+    )
+  )
+    return;
+  const counts = { login: 0, tls: 0, privilege: 0, connect: 0, other: 0 };
+  const sample = new Map();
+  for (const entry of listed.entries) {
+    const line = text(entry) || JSON.stringify(entry.jsonPayload ?? {});
+    const kind = classify(line);
+    counts[kind]++;
+    if (!sample.has(kind)) sample.set(kind, line.slice(0, 160));
+  }
+  report.info(
+    "warnings and errors since the start of the window",
+    `${listed.entries.length} entries: ${Object.entries(counts)
+      .map(([name, count]) => `${name} ${count}`)
+      .join(", ")}`,
+  );
+  for (const [kind, line] of sample) report.info(`first ${kind} entry`, line);
+  for (const kind of ["login", "tls", "privilege"])
+    report.check(
+      `no ${kind} failures logged`,
+      counts[kind] === 0,
+      () => `${counts[kind]} entries`,
+    );
+  report.info(
+    "connection errors",
+    counts.connect === 0
+      ? "none"
+      : `${counts.connect} (can be a cold Direct VPC interface or an idle socket; read the sample)`,
+  );
+}
+
+async function run(ctx) {
+  const steps = { envelope: envelopeFields, errors: sqlErrors };
+  for (const name of String(ctx.flags.only ?? "errors,envelope").split(","))
+    if (steps[name]) await steps[name](ctx);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  process.exit(await main([probe]));

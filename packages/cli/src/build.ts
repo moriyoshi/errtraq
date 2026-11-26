@@ -312,7 +312,7 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:gcpBootstrapVault({projectId:${JSON.stringify(projectId)},tokens:auth.tokens}),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       // Fail closed: the verifiers reject every request when the deployment lacks a binding.
       entry = `${imports}\nimport { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunRateLimit, createBootstrapHandler, createGcpRuntimeAuth, createHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
-const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger={debug:(m,f)=>console.debug(m,f??{}),info:(m,f)=>console.info(m,f??{}),warn:(m,f)=>console.warn(m,f??{}),error:(m,f)=>console.error(m,f??{})};
+const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger={debug:(m,f)=>{if(process.env.ERRTRAQ_LOG_LEVEL==="debug")console.debug(m,f??{});},info:(m,f)=>console.info(m,f??{}),warn:(m,f)=>console.warn(m,f??{}),error:(m,f)=>console.error(m,f??{})};
 const auth=createGcpRuntimeAuth(process.env); const secretSource=createSecretManagerSource({tokens:auth.tokens});
 const audience=process.env.ERRTRAQ_OIDC_AUDIENCE;
 const verifyPush=createOidcVerifier({audience,email:process.env.ERRTRAQ_PUSH_SERVICE_ACCOUNT,requireEmail:true,logger});

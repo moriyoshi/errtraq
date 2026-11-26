@@ -183,7 +183,15 @@ export async function policyChecks(ctx) {
     () => `${primitive.length} binding(s)`,
   );
   const rolePrefix = `projects/${config.project}/roles/${names.rolePrefix}_`;
-  const stray = own.filter((binding) => !binding.role.startsWith(rolePrefix));
+  // Run 2 (Cloud SQL): the predefined login roles are expected, their condition is checked by the
+  // `sql` probe (`bindings`).
+  const sqlRoles = ctx.config.sqlInstance
+    ? new Set(["roles/cloudsql.instanceUser", "roles/cloudsql.client"])
+    : new Set();
+  const stray = own.filter(
+    (binding) =>
+      !binding.role.startsWith(rolePrefix) && !sqlRoles.has(binding.role),
+  );
   report.check(
     "project-level bindings of errtraq accounts use only the stack's custom roles",
     stray.length === 0,
@@ -417,7 +425,8 @@ export async function effectiveChecks(ctx) {
       (binding) => binding.expression === "",
     );
     // Firestore: reads and writes through the real API, compared with the conditioned custom roles.
-    for (const purpose of ["store", "kv"]) {
+    // A Cloud SQL run has no Firestore store database.
+    for (const purpose of ctx.config.sqlInstance ? ["kv"] : ["store", "kv"]) {
       const held = parsed.bindings.filter(
         (binding) =>
           binding.member === member &&

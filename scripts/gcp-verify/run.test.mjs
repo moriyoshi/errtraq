@@ -6,6 +6,12 @@ describe("probe selection", () => {
     expect(selectProbes({}).map((probe) => probe.name)).toEqual(DEFAULT_ORDER);
     expect(DEFAULT_ORDER).not.toContain("inventory");
   });
+  it("offers the run 2 probes by name only", () => {
+    for (const name of ["sql", "logs", "ttl", "agent-grant"]) {
+      expect(DEFAULT_ORDER).not.toContain(name);
+      expect(selectProbes({ probes: name })[0].name).toBe(name);
+    }
+  });
   it("selects by name and rejects unknown names", () => {
     expect(
       selectProbes({ probes: "inventory,gcs" }).map((probe) => probe.name),
