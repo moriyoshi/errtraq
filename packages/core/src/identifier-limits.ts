@@ -8,10 +8,10 @@ import type { ActiveStore } from "./ports.js";
  * (`JSON.stringify([projectId, id])`); DynamoDB and the memory fake use the same
  * composite shape. One rule is enforced by every store so behaviour never differs:
  *
- * - Identifiers (organization, project, key, token, issue, event, release, bundle and
+ * - Identifiers (organization, project, key, issue, event, release, bundle and
  *   erasure IDs) are 1..100 characters from a conservative ASCII alphabet that never
  *   needs JSON escaping, so a two-part key is at most 207 characters.
- * - Indexed text (slugs, public keys, token hashes, release versions, fingerprints, debug
+ * - Indexed text (slugs, public keys, release versions, fingerprints, debug
  *   IDs and user / release / environment values on events) is at most 255 UTF-8 bytes. Bytes
  *   bound both Postgres characters and the btree row size.
  */
@@ -135,9 +135,6 @@ export function withIdentifierLimits<T extends ActiveStore>(store: T): T {
     },
     putKey: checkKey,
     getOrCreateActiveKey: checkKey,
-    createToken: checkToken,
-    putToken: checkToken,
-    revokeToken: (orgId: string, id: string) => ids("token.", { id, orgId }),
   } as never);
   const issues = guarded(store.issues, {
     update: (projectId: string, issueId: string) =>
@@ -218,15 +215,4 @@ export function withIdentifierLimits<T extends ActiveStore>(store: T): T {
 function checkKey(key: { id: string; projectId: string; publicKey: string }) {
   ids("key.", { id: key.id, projectId: key.projectId });
   assertIndexedText("key.publicKey", key.publicKey);
-}
-function checkToken(token: {
-  id: string;
-  orgId: string;
-  tokenHash: string;
-  label?: string;
-}) {
-  ids("token.", { id: token.id, orgId: token.orgId });
-  if (token.label !== undefined && token.label.length > 200)
-    throw new InvalidIdentifierError("token.label exceeds 200 characters");
-  assertIndexedText("token.tokenHash", token.tokenHash);
 }

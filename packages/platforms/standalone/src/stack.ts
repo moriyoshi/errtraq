@@ -60,10 +60,20 @@ const baseConfigSchema = z.strictObject({
    */
   uiDirectory: z.string().min(1).optional(),
   /**
-   * OIDC Bearer JWT sign-in (claims map to an organization and scopes through `grants`). Off
-   * unless set. See `OidcSettings` in `@moriyoshi/errtraq-http`.
+   * Trusted JWT issuers: external OIDC issuers, CI presets (`github-actions`, `gitlab`) and
+   * errtraq-signed JWTs (`errtraq`). A token is verified by the issuer its `iss` names, with that
+   * issuer's keys and rules only. See `IssuerSettings` in `@moriyoshi/errtraq-core`.
    */
+  issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
+  /** @deprecated Use `issuers`; accepted as a one-element list. */
   oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+  /**
+   * A built-in OIDC issuer for local development (`/_dev/oidc/`): the UI's normal sign-in works
+   * with no identity provider, and every sign-in is the same fixed local user. Refused unless the
+   * server binds to a loopback host with a fixed port; the other platforms do not accept it.
+   * `errtraq dev` turns it on itself.
+   */
+  devIssuer: z.boolean().optional(),
   /**
    * Identity asserted by a proxy in front of this server: a signed assertion header (preset for
    * Google IAP, Cloudflare Access, AWS ALB, Pomerium) or, behind a verified shared secret,
@@ -109,10 +119,32 @@ const baseConfigSchema = z.strictObject({
 const portWithReference = configReference(
   z.number().int().min(0).max(65535),
 ).default(8787);
+/** Hosts the development issuer may be served on: this machine only. */
+export function isLoopbackHost(host: string): boolean {
+  return (
+    host === "localhost" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  );
+}
+/** The reason a development issuer cannot run with this binding, or undefined. */
+export function devIssuerProblem(config: {
+  host: string;
+  port: number;
+}): string | undefined {
+  if (!isLoopbackHost(config.host))
+    return `devIssuer is refused on host ${config.host}: it signs anyone in, so the server must bind to a loopback host (127.0.0.1, localhost or ::1)`;
+  if (config.port === 0)
+    return "devIssuer needs a fixed port (not 0): its issuer URL names the port";
+  return undefined;
+}
 export const configSchema = baseConfigSchema
   .superRefine((config, ctx) => {
     const problem = authSettingsProblem(config, { resolved: true });
     if (problem) ctx.addIssue({ code: "custom", message: problem });
+    const dev = config.devIssuer ? devIssuerProblem(config) : undefined;
+    if (dev) ctx.addIssue({ code: "custom", message: dev });
   })
   .refine(
     (config) =>

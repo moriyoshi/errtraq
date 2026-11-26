@@ -15,10 +15,10 @@ await Sentry.flush(2000);
 ```
 
 The envelope is staged in the blob store and queued; the consumer then groups it into an issue. Read it back through
-the API with the API token printed at startup (or created by bootstrap):
+the API with the JWT printed at startup (a deployed stack: one minted with `errtraq token mint`):
 
 ```sh
-curl -H "Authorization: Bearer <token>" \
+curl -H "Authorization: Bearer <jwt>" \
   http://127.0.0.1:8787/api/0/projects/<org>/<project>/issues
 ```
 

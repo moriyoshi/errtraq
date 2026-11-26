@@ -1,15 +1,11 @@
 import type {
-  ApiToken,
   Org,
   Page,
   Project,
   ProjectKey,
   ProjectRepo,
 } from "@moriyoshi/errtraq-core";
-import {
-  ConflictError,
-  summarizeApiToken,
-} from "@moriyoshi/errtraq-core/store";
+import { ConflictError } from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError } from "./errors.js";
 import { partition, sortKey } from "./keys.js";
 import {
@@ -112,7 +108,7 @@ async function writeDirectUnique<T>(
   index?: { partition: string; sort: string },
 ): Promise<void> {
   const idMarker = ownerKey(kind, id),
-    PK = partition(kind === "project-key" ? "KEY" : "TOKEN", natural);
+    PK = partition("KEY", natural);
   for (let attempt = 0; attempt < 12; attempt++) {
     const alias = await get(driver, idMarker);
     const oldPK = alias?.owner?.S;
@@ -172,11 +168,6 @@ export function projectRepository(driver: Driver): ProjectRepo {
   const projectSlug = (orgId: string, slug: string) =>
     partition("PROJECTSLUG", orgId, slug);
   const keyPk = (publicKey: string) => partition("KEY", publicKey);
-  const tokenPk = (hash: string) => partition("TOKEN", hash);
-  const tokenIndex = (token: ApiToken) => ({
-    partition: indexPartition("tokens", token.orgId),
-    sort: sortKey(token.id),
-  });
   return {
     getOrg: async (id) => itemData<Org>(await get(driver, orgPk(id))),
     getOrgBySlug: (slug) => markerLookup<Org>(driver, orgSlug(slug)),
@@ -306,110 +297,6 @@ export function projectRepository(driver: Driver): ProjectRepo {
         cursor = page.nextCursor;
       } while (cursor);
       return result;
-    },
-    getTokenByHash: async (hash) =>
-      itemData<ApiToken>(await get(driver, tokenPk(hash))),
-    createToken: async (token) => {
-      const PK = tokenPk(token.tokenHash),
-        marker = ownerKey("token", token.id);
-      for (let attempt = 0; attempt < 12; attempt++) {
-        try {
-          await driver.request("TransactWriteItems", {
-            TransactItems: [
-              {
-                Put: {
-                  TableName: driver.table,
-                  Item: dataItem(PK, token, tokenIndex(token)),
-                  ConditionExpression: "attribute_not_exists(PK)",
-                },
-              },
-              {
-                Put: {
-                  TableName: driver.table,
-                  Item: {
-                    ...primary(marker),
-                    owner: s(PK),
-                    revision: s(crypto.randomUUID()),
-                  },
-                  ConditionExpression: "attribute_not_exists(PK)",
-                },
-              },
-            ],
-          });
-          return true;
-        } catch (error) {
-          if (!cancelled(error)) throw error;
-          if (await get(driver, PK)) return false;
-          if (await get(driver, marker))
-            throw new ConflictError("Token ID already exists");
-        }
-      }
-      throw new DynamoStoreError(
-        "DynamoDB token creation contention limit reached",
-        undefined,
-        true,
-      );
-    },
-    // putToken always writes the org index attributes, so rewriting a token created before
-    // the index existed backfills it.
-    putToken: (token) =>
-      writeDirectUnique(
-        driver,
-        "token",
-        token.id,
-        token.tokenHash,
-        token,
-        tokenIndex(token),
-      ),
-    listTokens: async (orgId, cursor, limit) => {
-      const result = await pageIndex<ApiToken>(
-        driver,
-        "entity-list",
-        "GSI7PK",
-        "GSI7SK",
-        indexPartition("tokens", orgId),
-        `tokens:${orgId}`,
-        cursor,
-        limit,
-      );
-      return {
-        items: result.items.map(summarizeApiToken),
-        nextCursor: result.nextCursor,
-      };
-    },
-    revokeToken: async (orgId, id, at) => {
-      for (let attempt = 0; attempt < 12; attempt++) {
-        const owner = (await get(driver, ownerKey("token", id)))?.owner?.S;
-        const previous = owner ? await get(driver, owner) : undefined;
-        const token = itemData<ApiToken>(previous);
-        if (!owner || !previous || !token || token.orgId !== orgId) return null;
-        if (token.revokedAt) return summarizeApiToken(token);
-        const revoked = { ...token, revokedAt: at };
-        try {
-          // Conditional on the revision we read; the rewrite also adds the org index
-          // attributes when a pre-index token lacks them (lazy backfill).
-          await driver.request("TransactWriteItems", {
-            TransactItems: [
-              {
-                Put: {
-                  TableName: driver.table,
-                  Item: dataItem(owner, revoked, tokenIndex(revoked)),
-                  ...conditionFor(previous),
-                },
-              },
-            ],
-          });
-          return summarizeApiToken(revoked);
-        } catch (error) {
-          if (!cancelled(error)) throw error;
-          await contentionDelay(attempt);
-        }
-      }
-      throw new DynamoStoreError(
-        "DynamoDB token revocation contention limit reached",
-        undefined,
-        true,
-      );
     },
   };
 }

@@ -62,6 +62,7 @@ never reuse names between runs), `$NET`, `$SUBNET`, `$PSA_RANGE`, `$SQL_ADMIN_SE
    | `ERRTRAQ_GCP_SQL_INSTANCE` | `$SQL_INSTANCE` |
    | `ERRTRAQ_GCP_VPC_NETWORK`, `ERRTRAQ_GCP_VPC_SUBNET`, `ERRTRAQ_GCP_PSA_RANGE` | `$NET`, `$SUBNET`, `$PSA_RANGE` (variant B; also make the inventory list them) |
    | `ERRTRAQ_GCP_ACCESS_TOKEN_CMD` | `gcloud auth print-access-token` (the probes rerun it every 40 minutes; this run outlives one token) |
+   | `ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE`, `ERRTRAQ_GCP_ERRTRAQ_KEY` | AUTH-a: the API takes JWTs only. `errtraq keys generate --out .agents-workspace/tmp/g8sql/keys`, then the public key set file and the private key file (never in a cloud resource). The run stack's `errtraq` issuer (`errtraq:<stack name>`) trusts the public half; the probes mint their JWT from the private half. Not run by AUTH-a. |
    | `TF_VAR_CLOUD_RUN_IMAGE` | from the image step |
    | `TF_VAR_SQL_ADMIN_SECRET` | `projects/$PROJECT/secrets/$SQL_ADMIN_SECRET` |
 
@@ -397,7 +398,7 @@ instance IAM bindings. Outside Terraform:
 | --- | --- |
 | Cloud SQL instance(s) | `gcloud sql instances delete`; the name stays unusable for a while (not re-fetched); the inventory lists the instance until it is gone |
 | Built-in administrator user | goes with the instance |
-| Admin secret `$SQL_ADMIN_SECRET`, bootstrap secret `errtraq-bootstrap-gcp-g8sql` | `gcloud secrets delete`; the first holds a password, the second the DSN and token |
+| Admin secret `$SQL_ADMIN_SECRET`, bootstrap secret `errtraq-bootstrap-gcp-g8sql` | `gcloud secrets delete`; the first holds a password, the second the DSN |
 | Private services access peering | `gcloud services vpc-peerings delete --service=servicenetworking.googleapis.com --network=$NET` after the instance is fully deleted; it can be refused for some time while Cloud SQL still holds the range (known behaviour, not re-fetched); retry later and note how long |
 | Address range `$PSA_RANGE`, subnet `$SUBNET`, network `$NET` | delete in that order; the inventory lists each |
 | Firestore database ids `gcp-g8sql-kv` | blocked for reuse, as in run 1 |

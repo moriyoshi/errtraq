@@ -6,14 +6,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { serve } from "@hono/node-server";
 import {
-  type ApiTokenId,
   bootstrapProject,
   ConsumerService,
-  hashApiToken,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
 import {
+  createTestAuth,
   FakeClock,
   MemoryActiveStore,
   MemoryBlobStore,
@@ -35,6 +34,7 @@ describe.skipIf(!cli)("sentry-cli against the API app", () => {
   let dir: string;
   let env: Record<string, string>;
   let projectId: string;
+  let token: string;
   let publicApi: ReturnType<typeof createApiApp>;
 
   beforeAll(async () => {
@@ -47,13 +47,10 @@ describe.skipIf(!cli)("sentry-cli against the API app", () => {
       projectSlug: "project",
     });
     projectId = boot.project.id;
-    await store.projects.putToken({
-      id: "t" as ApiTokenId,
-      orgId: boot.org.id,
-      tokenHash: await hashApiToken("errtraq_secret"),
-      scopes: ["event:read", "event:write"],
-    });
-    const app = createApiApp({ store, clock, blobs });
+    // The JWT is an errtraq-signed token minted for the API's clock; sentry-cli sends it as is.
+    const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+    token = await ta.mint("org", ["event:read", "event:write"]);
+    const app = createApiApp({ store, clock, blobs, auth: ta.settings });
     publicApi = app;
     server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
     await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -62,7 +59,7 @@ describe.skipIf(!cli)("sentry-cli against the API app", () => {
       PATH: process.env.PATH ?? "",
       HOME: dir,
       SENTRY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      SENTRY_AUTH_TOKEN: "errtraq_secret",
+      SENTRY_AUTH_TOKEN: token,
       SENTRY_ORG: "org",
       SENTRY_PROJECT: "project",
       SENTRY_DISABLE_UPDATE_CHECK: "1",
@@ -184,7 +181,7 @@ describe.skipIf(!cli)("sentry-cli against the API app", () => {
     expect(result).toEqual([{ deliveryId: "e2e", action: "ack" }]);
     const response = await publicApi.request(
       `http://errtraq.test/api/0/projects/org/project/events/${eventId}`,
-      { headers: { authorization: "Bearer errtraq_secret" } },
+      { headers: { authorization: `Bearer ${token}` } },
     );
     expect(response.status).toBe(200);
     const body = JSON.stringify(await response.json());

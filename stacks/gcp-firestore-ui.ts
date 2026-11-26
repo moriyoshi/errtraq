@@ -17,8 +17,8 @@ const iapMember = requiredEnv("ERRTRAQ_GCP_OPERATOR_MEMBER");
  * the UI first (`pnpm --filter @moriyoshi/errtraq-ui build`); `errtraq build` copies it into the
  * image, and only the API service reads it. The ingest service stays public for DSN clients.
  *
- * Without IAP, drop `iap` and `proxyAuth` and sign in with `oidc` (an IdP that issues JWTs) or
- * with API tokens: the UI and the API are one origin either way, so no CORS is needed.
+ * Without IAP, drop `iap` and `proxyAuth` and sign in with `issuers` (an IdP that issues JWTs, or errtraq-signed JWTs from `errtraq token mint`):
+ * the UI and the API are one origin either way, so no CORS is needed.
  */
 export default defineStack({
   name: "gcp-firestore-ui",

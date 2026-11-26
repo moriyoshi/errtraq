@@ -227,14 +227,12 @@ describe("built stacks", () => {
       expect(first).toMatchObject({
         ok: true,
         org: { created: true },
-        token: { created: true },
         secret: { created: true },
       });
       const second = await entry.handler(request);
       expect(second).toMatchObject({
         ok: true,
         org: { created: false },
-        token: { created: false },
         secret: { created: false },
       });
       // The request cannot redirect the secret, and nothing secret is returned or logged.
@@ -242,7 +240,8 @@ describe("built stacks", () => {
         await entry.handler({ ...request, secretName: "other/secret" }),
       ).toMatchObject({ ok: false, error: { code: "InvalidRequest" } });
       const saved = secrets.get("errtraq/bootstrap/test")?.value ?? "";
-      const token = (JSON.parse(saved) as { token: string }).token;
+      expect(JSON.parse(saved)).not.toHaveProperty("token");
+      const dsn = (JSON.parse(saved) as { dsn: string }).dsn;
       expect(
         requests.every(
           (item) =>
@@ -255,7 +254,7 @@ describe("built stacks", () => {
         info.mock.calls,
         failures.mock.calls,
       ]);
-      expect(visible).not.toContain(token);
+      expect(visible).not.toContain(dsn);
       expect(visible).not.toContain("AKIDEXAMPLE");
     } finally {
       info.mockRestore();

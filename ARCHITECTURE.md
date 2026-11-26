@@ -74,7 +74,7 @@ interface ActiveStore {
   // and creates or bumps its issue; a duplicate eventId changes nothing. SQL: transaction; D1: batch;
   // DynamoDB: TransactWriteItems with a condition on the event item; Firestore: transaction.
   recordEvent(o: Occurrence, e: StoredEvent): Promise<{ inserted: boolean; issue: Issue; isNew: boolean; isRegression: boolean }>;
-  projects: ProjectRepo;      // orgs, projects (listByOrg), DSN keys, API tokens; lookups by id and by slug
+  projects: ProjectRepo;      // orgs, projects (listByOrg), DSN keys; lookups by id and by slug
   issues: IssueRepo;
   events: EventRepo;
   releases: ReleaseRepo;      // releases (by id and version), artifact bundles, debug-id index
@@ -82,9 +82,8 @@ interface ActiveStore {
   capabilities: { textSearch: boolean; lastSeenRangeOnOtherSort: boolean };
   migrate(): Promise<void>;
 }
-// ProjectRepo.createToken inserts only when the token hash is absent; it never revives a token.
-// ProjectRepo.listTokens (per organization, paged, metadata only) and revokeToken (idempotent,
-// organization-scoped, read-after-write) back the operator `errtraq token list|revoke` commands.
+// There is no token storage: the API accepts JWTs only (AUTH-a, see "Sign-in" below), so the port
+// holds no API token methods and no store keeps token data.
 interface IssueRepo {
   get(projectId, issueId): Promise<Issue | null>;
   list(q: IssueQuery): Promise<Page<Issue>>;   // project, status, [from, to) on lastSeen, sort ∈ {lastSeen, firstSeen, count} descending, cursor
@@ -248,7 +247,7 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
 ### Release and sourcemap upload (M5a)
 
 The API app serves what `sentry-cli releases new|finalize|list`, `deploys new` and
-`sourcemaps upload` (debug-ID artifact bundles only) call, all behind the existing API-token
+`sourcemaps upload` (debug-ID artifact bundles only) call, all behind the existing JWT
 middleware (`event:read` for GET, `event:write` for POST/PUT; no new scope):
 
 - `GET|POST /api/0/organizations/{org}/chunk-upload/`: the GET returns `url`, `chunkSize`,
@@ -763,7 +762,7 @@ rule is billed all month, breaking "no cost while idle"), and Firebase Hosting w
 generated root; a rewrite-only Hosting site in front of Cloud Run was not added, see
 `WEB_UI_DESIGN.md`). The Cloud Run platform takes the AWS settings `publicIngestUrl`,
 `publicApiUrl`, `apiCorsOrigins` (enforced by the application on `/api/0/*`, since Cloud Run has no
-URL-level CORS), `oidc` and `proxyAuth` (signed assertions only; unsigned headers are refused because
+URL-level CORS), `issuers` (and the deprecated `oidc`) and `proxyAuth` (signed assertions only; unsigned headers are refused because
 a service with `invoker_iam_disabled` is reachable without the proxy), delivered by the
 `cloud-run-app` module as the same environment variables; Cloud Run limits one variable to 32 KB
 (not Lambda's 4 KB total). An optional `iap: { members }` turns on Identity-Aware Proxy directly on
@@ -772,26 +771,78 @@ the API service (`iap_enabled`, provider google 8.0.0 or later, no load balancer
 **One rule for browser-facing settings.** Ingest authenticates differently from the UI and API: SDKs
 use the DSN public key from any origin, so ingest needs public CORS and a public invoker
 (`invoker_iam_disabled`) and cannot take part in IAP or OIDC. IAP, the invoker setting and ingress
-are per Cloud Run service, not per path. So the stack rejects `ui`, `iap`, `proxyAuth`, `oidc` and
+are per Cloud Run service, not per path. So the stack rejects `ui`, `iap`, `proxyAuth`, `issuers`, `oidc` and
 `apiCorsOrigins` whenever `ingest` and `api` share a physical service (grouped in one function); the
 default `split` already separates them. The service holding `api` never holds `ingest`, serves the
 UI, and is the only one IAP and the accessor grants apply to; the ingest service keeps its public
 invoker.
 
 **IAP also gates non-browser API clients.** Cloud Run enforces IAP before the application sees a
-request, so with `iap` on, an `errtraq_` API token alone no longer reaches the API service. That
+request, so with `iap` on, a Bearer JWT alone no longer reaches the API service. That
 includes `sentry-cli` release, chunk-upload and artifact-bundle calls, which use the same service.
 Until a split exists (`TODO.md`), a stack that uploads sourcemaps from CI either leaves `iap` off
-and relies on in-app sign-in, or gives the CI caller IAP programmatic access in addition to its API
-token.
+and relies on in-app sign-in, or gives the CI caller IAP programmatic access in addition to its JWT.
 
-### Sign-in (UI-e)
+### Sign-in (UI-e, AUTH-a)
 
-No user table: the API turns a credential into a `Principal` (`{ kind: "token" | "oidc" | "proxy",
-orgId, scopes, subject?, email? }`), and routes read only `orgId` and `scopes`. The sources are
-tried in a fixed order: an `errtraq_` Bearer token (hash lookup; it never reaches the JWT
-verifier), then the configured proxy source, then a Bearer JWT (never looked up by hash). A proxy
-assertion that fails verification is a 401 and does not fall through to a Bearer JWT.
+The API accepts no opaque tokens. The `errtraq_` API tokens, their storage and their management
+commands are gone; every `/api/0/*` caller (the UI, `sentry-cli`, CI, scripts) presents a signed
+JWT, or, behind a proxy, a signed assertion. No user table: the API turns a credential into a
+`Principal` (`{ kind: "oidc" | "errtraq" | "proxy", orgId, scopes, subject?, email?, issuer? }`), and
+routes read only `orgId` and `scopes`. The sources are tried in a fixed order: the configured proxy
+source, then a Bearer JWT. A proxy assertion that fails verification is a 401 and does not fall
+through to a Bearer JWT. A Bearer that is not a JWT (an `errtraq_...` string from an earlier
+release included) is a 401.
+
+**Several issuers.** The setting is `issuers: [...]` on every platform (the single `oidc` object of
+earlier releases is still accepted as a one-element list and is deprecated). The verifier reads the
+token's unverified `iss`, picks the issuer whose `issuer` equals it exactly, and verifies with that
+issuer's keys and rules only; an unknown `iss` is a 401, and no token is ever tried against a second
+issuer's keys. Issuers must be distinct. Each entry has the fields below plus an optional `preset`:
+
+| Field | Meaning |
+|---|---|
+| `issuer` | exact `iss` (HTTPS; `errtraq:<stack name>` for the errtraq preset) |
+| `audience`, `audienceClaim` | required audience, and the claim holding it (`aud` by default) |
+| `jwksUri` / `jwks` | key source: discovery from `issuer` by default, an explicit URL, or an inline set |
+| `algorithms`, `tokenUse`, `typ` | accepted `alg`, a required claim value, accepted `typ` |
+| `maxLifetimeSec` | lifetime cap (default 24 h; up to 30 days, 90 days for errtraq) |
+| `notBefore` | seconds or ISO 8601: tokens whose `iat` is earlier are rejected (needs `iat`) |
+| `grants` | claim to organization and scopes (absent for the errtraq preset) |
+
+Presets fill defaults and refuse risky omissions. `github-actions`: issuer
+`https://token.actions.githubusercontent.com`, discovery keys, RS256, **audience required** (no
+default the operator did not choose), grants on `repository`, `repository_owner`, `ref`,
+`environment`, `workflow_ref`, `job_workflow_ref`. `gitlab`: issuer required (gitlab.com or a
+self-managed URL), RS256, the `id_tokens` audience, grants on `project_path`, `namespace_path`, `ref`,
+`ref_type`, `ref_protected`, `environment`. `errtraq`: described next. The delivered settings must fit
+the platform's environment budget (Lambda 3072 bytes of the 4 KB total, Cloud Run 30 KB per variable);
+a stack whose issuer list is too large fails validation, and `assertEnvironmentFits` re-checks it with
+the rest of the environment when the infrastructure is generated.
+
+**errtraq-signed JWTs.** An operator-held ES256 key (`errtraq keys generate --out <dir>` writes the
+private JWK to a 0600 file, never printed, and the public JWKS to another file) signs short-lived
+tokens (`errtraq token mint`, default one hour). The deployment trusts only the public half through
+an `errtraq` issuer with an inline `jwks` (a file or a stack variable), a fixed issuer string
+`errtraq:<stack name>` that is never fetched, and the audience `errtraq` unless set. The private key
+stays with the operator or the CI secret store: no cloud resource ever holds it. Grants come from the
+token: an `org` claim and a space separated `scope` claim limited to `event:read` and `event:write`
+(anything else is a 403); there is no claim-to-grant configuration for this preset, and `iat` is
+required. The lifetime is capped by `maxLifetimeSec` (default 24 h, at most 90 days; a long-lived JWT
+is a static secret without revocation). Revocation is key rotation (the JWKS may hold several public
+keys, `kid` required then: add the new public key, mint with the new key, remove the old one) and the
+optional `notBefore` on the issuer. The signing code (`mintErrtraqJwt`, key generation) lives in core
+(WebCrypto only).
+
+**Development issuer.** The standalone setting `devIssuer: true` (and `errtraq dev`) serves a built-in
+OpenID provider under `/_dev/oidc/` (discovery, JWKS, `authorize`, `token`) so the UI's normal single
+sign-on works locally with no identity provider. It is refused unless the server binds to a loopback
+host with a fixed port, and every other platform rejects the setting. It auto-approves one fixed local
+user (no password), accepts only Authorization Code with PKCE (S256), matches the redirect URI
+(`<ui origin>/auth/callback`, the UI origins being the server's own, `apiCorsOrigins` and the Vite dev
+server) exactly, issues single-use codes that expire after 60 s, and signs with a key kept in the
+`tokenDirectory`. It registers itself as an issuer with a grant for the bootstrap organization.
+`errtraq dev` also trusts an errtraq key from the same directory and prints a minted JWT for CLI use.
 
 Verification is WebCrypto only, in `packages/http` (`jwt.ts`): RS256, ES256 and PS256 (EdDSA is
 not implemented); `none`, `HS*`, `crit`, an unmatched `kid` or a key whose `kty` / `alg` / `use`
@@ -816,15 +867,15 @@ mapping) need `trustUnsignedHeaders: true` and a shared-secret header compared i
 with the secret a config reference; they are refused on AWS Lambda (a function URL with
 authorization NONE is reachable without the proxy), and on standalone the operator guarantees the
 proxy is the only path. A proxy principal rides a cookie, so its writes need `X-Errtraq-Csrf: 1`
-and a JSON content type; credentialed CORS is never enabled. Settings are the platform's `oidc`
+and a JSON content type; credentialed CORS is never enabled. Settings are the platform's `issuers`
 and `proxyAuth`; on Lambda they travel as a module input `auth_config` and the
 `ERRTRAQ_AUTH_CONFIG` environment value (at most 3072 bytes, the whole environment being limited to
 4 KB). The SPA side is in `packages/ui/README.md`.
 
 ### Deployed bootstrap
 
-Bootstrap (migrations, the first organization, project, DSN key and API token, and the bootstrap
-secret holding the DSN and token) has two paths that share one idempotent implementation in core
+Bootstrap (migrations, the first organization, project and DSN key, and the bootstrap
+secret holding the DSN only) has two paths that share one idempotent implementation in core
 (`bootstrapDeployed`). The direct path runs `errtraq bootstrap` from the operator's machine with
 the operator's AWS credentials (environment keys first, otherwise the SDK profile chain: `AWS_PROFILE`, SSO, `credential_process`, assume-role; resolved in the CLI only, never in Lambda bundles); it needs network access to the store. When the store is reachable
 only inside the VPC, the AWS Lambda platform offers an optional function role, `bootstrap`
@@ -847,7 +898,7 @@ tighter `rateLimits`; unknown fields are refused) and is validated with the loca
 with retention and rate limits checked against the stack baked into the artifact. The response is
 a summary of ids, slugs and created-or-existing flags; failures return a scrubbed error document
 (fixed text, or the stack's own messages) and log only the error class and a short code. The
-operator needs `lambda:InvokeFunction` on that one function and, to read the DSN and token,
+operator needs `lambda:InvokeFunction` on that one function and, to read the DSN,
 `secretsmanager:GetSecretValue` on the secret.
 
 For Postgres IAM, the `postgres({ mode: "iam", ..., adminSecret })` selection accepts a stack

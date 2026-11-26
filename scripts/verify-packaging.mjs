@@ -212,6 +212,7 @@ async function standalone() {
       ERRTRAQ_DATA_DIR: data,
       ERRTRAQ_PORT: "0",
       ERRTRAQ_HOST: "127.0.0.1",
+      ERRTRAQ_DEV_JWT: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -222,7 +223,7 @@ async function standalone() {
   const exited = new Promise((done) => child.once("exit", done));
   try {
     const deadline = Date.now() + 30000;
-    while (!(output.includes("Listening:") && output.includes("API token:"))) {
+    while (!(output.includes("Listening:") && output.includes("JWT:"))) {
       if (child.exitCode !== null || Date.now() > deadline)
         throw new Error(`server did not start: ${tail(errors)}`);
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));

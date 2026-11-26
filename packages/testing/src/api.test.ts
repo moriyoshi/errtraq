@@ -1,9 +1,7 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   ConsumerService,
   type EventId,
-  hashApiToken,
   type IssueId,
   type ProjectId,
   type RateRejectionConfig,
@@ -18,6 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 async function setup(rateRejection?: RateRejectionConfig) {
   const store = new MemoryActiveStore();
@@ -30,22 +29,20 @@ async function setup(rateRejection?: RateRejectionConfig) {
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read", "event:write"],
-  });
-  await store.projects.putToken({
-    id: "readonly" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_read"),
-    scopes: ["event:read"],
-  });
+  const ta = await createTestAuth();
   const blobs = new MemoryBlobStore();
   const logger = { error: vi.fn() };
-  const app = createApiApp({ store, clock, blobs, logger, kv, rateRejection });
-  const auth = { authorization: "Bearer errtraq_secret" };
+  const app = createApiApp({
+    store,
+    clock,
+    blobs,
+    logger,
+    kv,
+    rateRejection,
+    auth: ta.settings,
+  });
+  const auth = await ta.headers("org");
+  const readOnly = await ta.headers("org", ["event:read"]);
   async function seed(n: number) {
     const eventId = `event-${n}` as EventId;
     const issueId = `issue-${n}` as IssueId;
@@ -76,7 +73,19 @@ async function setup(rateRejection?: RateRejectionConfig) {
       },
     );
   }
-  return { store, clock, boot, app, auth, seed, blobs, logger, kv };
+  return {
+    store,
+    clock,
+    boot,
+    app,
+    auth,
+    readOnly,
+    ta,
+    seed,
+    blobs,
+    logger,
+    kv,
+  };
 }
 describe("approximate dropped counts", () => {
   for (const config of [
@@ -263,7 +272,7 @@ describe("minimal API", () => {
     expect(await response.json()).toEqual([]);
     expect(response.headers.get("link")).toContain('cursor="opaque"');
   });
-  it("checks hashed bearer tokens, scopes and organization ownership", async () => {
+  it("checks bearer JWTs, scopes and organization ownership", async () => {
     const c = await setup();
     await c.seed(1);
     expect((await c.app.request("/api/0/issues/issue-1/")).status).toBe(401);
@@ -279,7 +288,7 @@ describe("minimal API", () => {
         await c.app.request("/api/0/issues/issue-1/", {
           method: "PUT",
           headers: {
-            authorization: "Bearer errtraq_read",
+            ...c.readOnly,
             "content-type": "application/json",
           },
           body: JSON.stringify({ status: "resolved" }),

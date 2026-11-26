@@ -431,14 +431,11 @@ export function addReleaseRoutes(
     const org = await store.projects.getOrg(principal.orgId);
     return c.json({
       auth: { scopes: principal.scopes },
-      user:
-        principal.kind === "token"
-          ? null
-          : {
-              id: principal.subject ?? null,
-              ...(principal.email ? { email: principal.email } : {}),
-              ...(principal.displayName ? { name: principal.displayName } : {}),
-            },
+      user: {
+        id: principal.subject ?? null,
+        ...(principal.email ? { email: principal.email } : {}),
+        ...(principal.displayName ? { name: principal.displayName } : {}),
+      },
       errtraq: {
         principal: {
           kind: principal.kind,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { identityLabel, truncate } from "./identity";
 
 describe("identityLabel", () => {
-  it("prefers the name, then the email, then the subject, then API token", () => {
+  it("prefers the name, then the email, then the subject, then a generic label", () => {
     expect(
       identityLabel({ kind: "oidc", name: "Ann", email: "a@x", subject: "s" })
         .text,
@@ -13,19 +13,19 @@ describe("identityLabel", () => {
     expect(identityLabel({ kind: "proxy", subject: "alice" }).text).toBe(
       "alice",
     );
-    expect(identityLabel({ kind: "token" }).text).toBe("API token");
-    expect(identityLabel({}).text).toBe("API token");
+    expect(identityLabel({ kind: "errtraq" }).text).toBe("Signed in");
+    expect(identityLabel({}).text).toBe("Signed in");
   });
   it("skips blank values", () => {
     expect(
       identityLabel({ kind: "oidc", name: "  ", email: "", subject: "s" }).text,
     ).toBe("s");
     expect(identityLabel({ kind: "oidc", name: null, email: null }).text).toBe(
-      "API token",
+      "Signed in",
     );
   });
   it("labels the principal kind", () => {
-    expect(identityLabel({ kind: "token" }).badge).toBe("token");
+    expect(identityLabel({ kind: "errtraq" }).badge).toBe("errtraq");
     expect(identityLabel({ kind: "oidc" }).badge).toBe("SSO");
     expect(identityLabel({ kind: "proxy" }).badge).toBe("proxy");
     expect(identityLabel({ kind: "other" }).badge).toBe("other");

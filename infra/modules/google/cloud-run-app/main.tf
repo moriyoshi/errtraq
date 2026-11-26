@@ -290,7 +290,7 @@ resource "google_secret_manager_secret_iam_member" "read" {
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.function[each.value.id].email}"
 }
-# The bootstrap function creates the one secret that carries the DSN and the first API token.
+# The bootstrap function creates the one secret that carries the DSN.
 resource "google_project_iam_custom_role" "bootstrap_secret" {
   count       = length(local.bootstrap_secrets) > 0 ? 1 : 0
   project     = var.project_id

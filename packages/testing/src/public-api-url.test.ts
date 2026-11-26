@@ -1,8 +1,6 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   type EventId,
-  hashApiToken,
   type IssueId,
   toTimestamp,
 } from "@moriyoshi/errtraq-core";
@@ -15,13 +13,14 @@ import {
   MemoryKV,
 } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 type Requester = {
   app: {
     request(path: string, init?: RequestInit): Response | Promise<Response>;
   };
 };
-const auth = { authorization: "Bearer errtraq_secret" };
+let auth: { authorization: string } = { authorization: "" };
 
 async function setup(
   options: {
@@ -43,12 +42,8 @@ async function setup(
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read", "event:write"],
-  });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  auth = await ta.headers("org", ["event:read", "event:write"]);
   const projectId = boot.project.id;
   const rows = [];
   for (let n = 1; n <= (options.events ?? 3); n++) {
@@ -84,6 +79,7 @@ async function setup(
     );
   }
   const app = createApiApp({
+    auth: ta.settings,
     store,
     clock,
     blobs: new MemoryBlobStore(),

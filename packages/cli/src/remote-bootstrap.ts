@@ -69,7 +69,6 @@ export function parseRemoteBootstrapResponse(
   const org = obj(body.org),
     project = obj(body.project),
     key = obj(body.key),
-    token = obj(body.token),
     secret = obj(body.secret);
   const retention = project?.retentionDays;
   if (
@@ -82,8 +81,6 @@ export function parseRemoteBootstrapResponse(
     typeof retention !== "number" ||
     flag(project?.created) === undefined ||
     flag(key?.created) === undefined ||
-    !str(token?.id) ||
-    flag(token?.created) === undefined ||
     !str(secret?.arn) ||
     flag(secret?.created) === undefined
   )
@@ -103,7 +100,6 @@ export function parseRemoteBootstrapResponse(
       created: project?.created as boolean,
     },
     key: { created: key?.created as boolean },
-    token: { id: str(token?.id) as string, created: token?.created as boolean },
     secret: {
       arn: str(secret?.arn) as string,
       created: secret?.created as boolean,
@@ -120,7 +116,7 @@ export interface RemoteBootstrapInput {
 /**
  * Invoke the deployed bootstrap function synchronously with the operator's AWS credentials
  * (`lambda:InvokeFunction` on that one function). The payload carries non-secret options only;
- * the DSN and API token are written to the bootstrap secret by the function itself.
+ * the DSN is written to the bootstrap secret by the function itself.
  */
 export async function invokeRemoteBootstrap(
   stack: StackConfig,
@@ -271,7 +267,7 @@ export async function invokeCloudRunBootstrap(
   }
   return parseRemoteBootstrapResponse(body);
 }
-/** Operator-facing summary: ids, slugs and what was created, never the DSN or token. */
+/** Operator-facing summary: ids, slugs and what was created, never the DSN. */
 export function formatRemoteBootstrap(
   result: Extract<RemoteBootstrapResponse, { ok: true }>,
   store = "Secrets Manager",
@@ -281,8 +277,7 @@ export function formatRemoteBootstrap(
     `Organization ${result.org.slug} (${result.org.id}): ${state(result.org.created)}`,
     `Project ${result.project.slug} (${result.project.id}, retention ${result.project.retentionDays} days): ${state(result.project.created)}`,
     `Project key: ${state(result.key.created)}`,
-    `Bootstrap API token ${result.token.id}: ${state(result.token.created)}`,
     `Bootstrap secret: ${state(result.secret.created)}`,
-    `Bootstrap complete; read DSN and API token from ${store}: ${result.secret.arn}`,
+    `Bootstrap complete; read the DSN from ${store}: ${result.secret.arn}`,
   ].join("\n");
 }

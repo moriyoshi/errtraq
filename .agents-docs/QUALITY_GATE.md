@@ -127,15 +127,16 @@ For manual use:
 pnpm build
 pnpm exec errtraq validate --stack stacks/local.ts
 pnpm exec errtraq dev --stack stacks/local.ts
-pnpm exec errtraq token rotate --stack stacks/local.ts
+pnpm exec errtraq keys generate --out .agents-workspace/tmp/keys
 ```
 
 Node.js `^22.18.0 || >=23.6.0` is required for loading TypeScript stack files. Local data defaults to the
 ignored `.errtraq/` directory; set `ERRTRAQ_DATA_DIR` and
 `ERRTRAQ_PORT` to override the data directory and port. `ERRTRAQ_HOST` opts into a different
 listen address; it defaults to `127.0.0.1`. The generated container explicitly sets it to
-`0.0.0.0` and uses `/data` as its volume. The API token is printed at startup and persisted in
-`api-token` under the local data directory with mode 0600. The local stack permits
+`0.0.0.0` and uses `/data` as its volume. `errtraq dev` prints a minted errtraq-signed JWT at startup (the API takes JWTs only) and serves a
+loopback-only development sign-in issuer; their keys persist as `dev-*-key.jwk` under the local data
+directory with mode 0600. The local stack permits
 10,000 event items per minute; the standalone configuration can set or disable this limit.
 
 ## 4. Infra generation (when you touch `infra-gen`, an `infra` descriptor, or `infra/modules`)

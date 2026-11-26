@@ -53,7 +53,7 @@ export interface HandlerOptions {
   ingestUrl?: string;
   /** Public origin of the API for `Link` and permalinks (`ERRTRAQ_PUBLIC_API_URL`). */
   publicApiUrl?: string;
-  /** OIDC Bearer and proxy-assertion settings (`ERRTRAQ_AUTH_CONFIG`); absent means API tokens only. */
+  /** OIDC Bearer and proxy-assertion settings (`ERRTRAQ_AUTH_CONFIG`); absent means no JWT issuer is trusted (the API refuses every request). */
   auth?: AuthSettings;
   http: readonly FunctionRole[];
   adapters: {

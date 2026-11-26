@@ -1,11 +1,9 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   ConsumerService,
   type Delivery,
   type EventId,
   groupEvent,
-  hashApiToken,
   IngestService,
   type Logger,
   type Message,
@@ -20,6 +18,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV, MemoryQueue } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 const DEBUG_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_ID = "22222222-2222-4222-8222-222222222222";
@@ -186,16 +185,11 @@ async function setup(
     orgSlug: "other",
     projectSlug: "theirs",
   });
-  for (const [id, org, secret] of [
-    ["ta", a.org.id, "secret"],
-    ["tb", b.org.id, "other"],
-  ] as const)
-    await store.projects.putToken({
-      id: id as ApiTokenId,
-      orgId: org,
-      tokenHash: await hashApiToken(`errtraq_${secret}`),
-      scopes: ["event:read", "event:write"],
-    });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  const bearer = {
+    org: await ta.headers("org"),
+    other: await ta.headers("other"),
+  };
   const logger: Logger = {
     debug: vi.fn(),
     info: vi.fn(),
@@ -213,16 +207,15 @@ async function setup(
       await queue.producer.send(topic, messages, opts);
     },
   };
-  const api = createApiApp({ store, clock, blobs, ids });
+  const api = createApiApp({ store, clock, blobs, ids, auth: ta.settings });
   const upload = async (
     data: Uint8Array,
     org: "org" | "other" = "org",
     project: "project" | "theirs" = "project",
   ) => {
-    const token = org === "org" ? "secret" : "other";
     const form = new FormData();
     form.append("file", new File([data as BlobPart], await sha1Hex(data)));
-    const headers = { authorization: `Bearer errtraq_${token}` };
+    const headers = bearer[org];
     await api.request(
       `http://errtraq.test/api/0/organizations/${org}/chunk-upload/`,
       { method: "POST", body: form, headers },
@@ -305,6 +298,7 @@ async function setup(
     consumer,
     logger,
     api,
+    bearer,
   };
 }
 type Payload = ReturnType<typeof errorEvent>;
@@ -360,7 +354,7 @@ describe("JavaScript symbolication in the consumer", () => {
     // The API serves the rewritten frames.
     const served = await t.api.request(
       `http://errtraq.test/api/0/projects/org/project/events/${id}`,
-      { headers: { authorization: "Bearer errtraq_secret" } },
+      { headers: t.bearer.org },
     );
     expect(served.status).toBe(200);
     expect(JSON.stringify(await served.json())).toContain(

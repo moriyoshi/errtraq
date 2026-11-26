@@ -824,19 +824,6 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           ]
         },
         {
-          "collection": "tokens",
-          "fields": [
-            {
-              "field_path": "orgId",
-              "order": "ASCENDING"
-            },
-            {
-              "field_path": "id",
-              "order": "ASCENDING"
-            }
-          ]
-        },
-        {
           "collection": "erasures",
           "fields": [
             {
@@ -862,10 +849,6 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
         },
         {
           "collection": "keys",
-          "field": "data"
-        },
-        {
-          "collection": "tokens",
           "field": "data"
         },
         {
@@ -1371,19 +1354,6 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           ]
         },
         {
-          "collection": "tokens",
-          "fields": [
-            {
-              "field_path": "orgId",
-              "order": "ASCENDING"
-            },
-            {
-              "field_path": "id",
-              "order": "ASCENDING"
-            }
-          ]
-        },
-        {
           "collection": "erasures",
           "fields": [
             {
@@ -1409,10 +1379,6 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
         },
         {
           "collection": "keys",
-          "field": "data"
-        },
-        {
-          "collection": "tokens",
           "field": "data"
         },
         {
@@ -1940,19 +1906,6 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           ]
         },
         {
-          "collection": "tokens",
-          "fields": [
-            {
-              "field_path": "orgId",
-              "order": "ASCENDING"
-            },
-            {
-              "field_path": "id",
-              "order": "ASCENDING"
-            }
-          ]
-        },
-        {
           "collection": "erasures",
           "fields": [
             {
@@ -1978,10 +1931,6 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
         },
         {
           "collection": "keys",
-          "field": "data"
-        },
-        {
-          "collection": "tokens",
           "field": "data"
         },
         {
@@ -2534,19 +2483,6 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           ]
         },
         {
-          "collection": "tokens",
-          "fields": [
-            {
-              "field_path": "orgId",
-              "order": "ASCENDING"
-            },
-            {
-              "field_path": "id",
-              "order": "ASCENDING"
-            }
-          ]
-        },
-        {
           "collection": "erasures",
           "fields": [
             {
@@ -2572,10 +2508,6 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
         },
         {
           "collection": "keys",
-          "field": "data"
-        },
-        {
-          "collection": "tokens",
           "field": "data"
         },
         {

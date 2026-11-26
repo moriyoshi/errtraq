@@ -41,7 +41,7 @@ describe("snippets", () => {
     expect(text).toContain(
       `export SENTRY_PROJECT='web'\\''; rm -rf /; echo '\\'''`,
     );
-    expect(text).toContain("<your API token>");
+    expect(text).toContain("<your JWT>");
     expect(text).not.toMatch(/errtraq_[A-Za-z0-9]{6,}/);
   });
 });

@@ -1,8 +1,5 @@
 import {
   type ActiveStore,
-  type ApiToken,
-  type ApiTokenId,
-  type ApiTokenSummary,
   type ArchiveState,
   type ArchiveStore,
   BlobInvalidKeyError,
@@ -1099,16 +1096,6 @@ export function activeStoreContract(
       await expect(
         s.projects.putKey({ ...key, id: "k2" as typeof key.id }),
       ).rejects.toBeInstanceOf(ConflictError);
-      const token: ApiToken = {
-        id: "a" as ApiTokenId,
-        orgId: org.id,
-        tokenHash: "hash",
-        scopes: [],
-      };
-      await s.projects.putToken(token);
-      await expect(
-        s.projects.putToken({ ...token, id: "b" as ApiTokenId }),
-      ).rejects.toBeInstanceOf(ConflictError);
       const release: Release = {
         id: "r1" as ReleaseId,
         projectId: project,
@@ -1121,122 +1108,6 @@ export function activeStoreContract(
       ).rejects.toBeInstanceOf(ConflictError);
       await s.projects.putOrg({ ...org, name: "updated" });
       expect((await s.projects.getOrg(org.id))?.name).toBe("updated");
-    });
-    it("atomically creates a token once and never revives a revoked token", async () => {
-      const store = await factory();
-      const token: ApiToken = {
-        id: "token-once" as ApiTokenId,
-        orgId: "org" as OrgId,
-        tokenHash: "hash-once",
-        scopes: ["event:read"],
-      };
-      const created = await Promise.all(
-        Array.from({ length: 6 }, () => store.projects.createToken(token)),
-      );
-      expect(created.filter(Boolean)).toHaveLength(1);
-      await store.projects.putToken({ ...token, revokedAt: t(2) });
-      expect(await store.projects.createToken(token)).toBe(false);
-      expect(
-        (await store.projects.getTokenByHash(token.tokenHash))?.revokedAt,
-      ).toBe(t(2));
-      await expect(
-        store.projects.createToken({ ...token, tokenHash: "other-hash" }),
-      ).rejects.toBeInstanceOf(ConflictError);
-    });
-    it("lists tokens per organization without secrets and pages by token ID", async () => {
-      const store = await factory();
-      const org = "org-list" as OrgId;
-      const make = (id: string, orgId: OrgId = org): ApiToken => ({
-        id: id as ApiTokenId,
-        orgId,
-        tokenHash: `secret-hash-${id}`,
-        scopes: ["event:read"],
-        label: `label ${id}`,
-        createdAt: t(1),
-      });
-      for (const id of ["t3", "t1", "t2"])
-        await store.projects.putToken(make(id));
-      await store.projects.createToken(make("t4"));
-      await store.projects.putToken(make("other", "org-other" as OrgId));
-      await store.projects.putToken({ ...make("t2"), revokedAt: t(5) });
-      const seen: ApiTokenSummary[] = [];
-      let cursor: Cursor | undefined;
-      let pages = 0;
-      do {
-        const page = await store.projects.listTokens(org, cursor, 2);
-        expect(page.items.length).toBeLessThanOrEqual(2);
-        seen.push(...page.items);
-        cursor = page.nextCursor ?? undefined;
-        pages++;
-      } while (cursor && pages < 10);
-      expect(seen.map((item) => item.id)).toEqual(["t1", "t2", "t3", "t4"]);
-      expect(seen[1]?.revokedAt).toBe(t(5));
-      expect(seen[0]).toMatchObject({
-        orgId: org,
-        label: "label t1",
-        createdAt: t(1),
-        scopes: ["event:read"],
-      });
-      expect(JSON.stringify(seen)).not.toContain("secret-hash");
-      for (const item of seen) expect(item).not.toHaveProperty("tokenHash");
-      expect((await store.projects.listTokens("empty" as OrgId)).items).toEqual(
-        [],
-      );
-    });
-    it("revokes tokens idempotently, scoped to the organization, visible at once", async () => {
-      const store = await factory();
-      const org = "org-revoke" as OrgId;
-      const token: ApiToken = {
-        id: "rev" as ApiTokenId,
-        orgId: org,
-        tokenHash: "hash-rev",
-        scopes: ["event:write"],
-      };
-      await store.projects.putToken(token);
-      expect(
-        await store.projects.revokeToken("other" as OrgId, token.id, t(2)),
-      ).toBeNull();
-      expect(
-        await store.projects.revokeToken(org, "missing" as ApiTokenId, t(2)),
-      ).toBeNull();
-      expect(
-        (await store.projects.getTokenByHash(token.tokenHash))?.revokedAt,
-      ).toBeUndefined();
-      const first = await store.projects.revokeToken(org, token.id, t(3));
-      expect(first).toMatchObject({ id: token.id, revokedAt: t(3) });
-      expect(first).not.toHaveProperty("tokenHash");
-      expect(
-        (await store.projects.getTokenByHash(token.tokenHash))?.revokedAt,
-      ).toBe(t(3));
-      const again = await store.projects.revokeToken(org, token.id, t(9));
-      expect(again?.revokedAt).toBe(t(3));
-      const stored = await store.projects.getTokenByHash(token.tokenHash);
-      expect(stored).toMatchObject({
-        scopes: ["event:write"],
-        revokedAt: t(3),
-      });
-      expect((await store.projects.listTokens(org)).items[0]?.revokedAt).toBe(
-        t(3),
-      );
-    });
-    it("keeps one revokedAt when the same token is revoked concurrently", async () => {
-      const store = await factory();
-      const org = "org-race" as OrgId;
-      await store.projects.putToken({
-        id: "race" as ApiTokenId,
-        orgId: org,
-        tokenHash: "hash-race",
-        scopes: [],
-      });
-      const results = await Promise.all(
-        [t(4), t(5), t(6), t(7)].map((at) =>
-          store.projects.revokeToken(org, "race" as ApiTokenId, at),
-        ),
-      );
-      const winner = (await store.projects.getTokenByHash("hash-race"))
-        ?.revokedAt;
-      expect(winner).toBeDefined();
-      for (const result of results) expect(result?.revokedAt).toBe(winner);
     });
     it("looks up matching issue IDs across projects", async () => {
       const s = await factory();
@@ -1498,19 +1369,13 @@ export function activeStoreContract(
         }),
       ).rejects.toBeInstanceOf(InvalidCursorError);
     });
-    it("looks up keys, hashed tokens, releases and debug ids", async () => {
+    it("looks up keys, releases and debug ids", async () => {
       const s = await factory();
       const key = {
         id: "key",
         projectId: project,
         publicKey: "public",
       } as Parameters<typeof s.projects.putKey>[0];
-      const token: ApiToken = {
-        id: "token" as ApiTokenId,
-        orgId: "org" as OrgId,
-        tokenHash: "hash",
-        scopes: [],
-      };
       const release = {
         id: "release",
         projectId: project,
@@ -1531,7 +1396,6 @@ export function activeStoreContract(
         },
       } as Parameters<typeof s.releases.beginBundle>[0];
       await s.projects.putKey(key);
-      await s.projects.putToken(token);
       await s.releases.put(release);
       await s.releases.beginBundle(bundle, bundle.manifest);
       await s.releases.putBundleDebugIds(
@@ -1546,8 +1410,6 @@ export function activeStoreContract(
       expect(await s.projects.getKey("public")).toEqual(key);
       expect(await s.projects.listKeys(project)).toEqual([key]);
       expect(await s.projects.listKeys(otherProject)).toEqual([]);
-      expect(await s.projects.getTokenByHash("hash")).toEqual(token);
-      expect(await s.projects.getTokenByHash("token")).toBeNull();
       const extraBundle = {
         ...bundle,
         id: "bundle-extra" as typeof bundle.id,
@@ -1704,14 +1566,6 @@ export function activeStoreContract(
             }),
           );
           await invalid(
-            s.projects.createToken({
-              id: bad as ApiTokenId,
-              orgId: "org" as OrgId,
-              tokenHash: "h",
-              scopes: [],
-            }),
-          );
-          await invalid(
             s.releases.put({
               id: bad as ReleaseId,
               projectId: project,
@@ -1762,14 +1616,6 @@ export function activeStoreContract(
               id: "k" as ProjectKeyId,
               projectId: project,
               publicKey: bad,
-            }),
-          );
-          await invalid(
-            s.projects.putToken({
-              id: "t" as ApiTokenId,
-              orgId: "o" as OrgId,
-              tokenHash: bad,
-              scopes: [],
             }),
           );
           await invalid(

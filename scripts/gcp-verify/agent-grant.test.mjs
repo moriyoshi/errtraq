@@ -80,7 +80,7 @@ function world({ needed, failSet = false }) {
       /secretmanager/,
       () => ({
         body: {
-          payload: { data: dataOf({ dsn: "https://pk@x.test/7", token: "t" }) },
+          payload: { data: dataOf({ dsn: "https://pk@x.test/7" }) },
         },
       }),
     ],

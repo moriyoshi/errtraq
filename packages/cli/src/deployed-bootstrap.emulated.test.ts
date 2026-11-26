@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
-import { bootstrapDeployed, hashApiToken } from "@moriyoshi/errtraq-core";
+import { bootstrapDeployed } from "@moriyoshi/errtraq-core";
 import { DynamoKV } from "@moriyoshi/errtraq-kv-dynamodb/runtime";
 import { DynamoStore } from "@moriyoshi/errtraq-store-dynamodb/runtime";
 import { afterEach, describe, expect, it } from "vitest";
@@ -101,8 +101,9 @@ describe.skipIf(!endpoint)("deployed bootstrap on DynamoDB Local", () => {
       ),
     ).toEqual(Array(4).fill("arn:bootstrap"));
     const saved = JSON.parse(secret ?? "null");
-    expect(
-      await store.projects.getTokenByHash(await hashApiToken(saved.token)),
-    ).toMatchObject({ orgId: saved.orgId });
+    expect(saved).not.toHaveProperty("token");
+    expect(await store.projects.getOrg(saved.orgId)).toMatchObject({
+      id: saved.orgId,
+    });
   }, 30000);
 });

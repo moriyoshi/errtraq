@@ -16,6 +16,7 @@ export * from "./deployed-runtime.js";
 export * from "./domain.js";
 export * from "./envelope.js";
 export * from "./errors.js";
+export * from "./errtraq-jwt.js";
 export * from "./event-query.js";
 export * from "./identifier-limits.js";
 export * from "./ids.js";

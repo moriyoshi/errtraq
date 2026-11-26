@@ -4,7 +4,10 @@ description: Commands and flags of the errtraq CLI.
 ---
 
 ```text
-errtraq <dev|validate|build|bootstrap [--remote]|infra generate|token rotate|token list|token revoke|project rate-limits> --stack <file> [--out dir]
+errtraq <dev|validate|build|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]
+errtraq keys generate --out <dir>
+errtraq keys public --key <private.jwk>
+errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
 ```
 
 `--stack <file>` is required for every command. Each flag may be given once. Errors print with the project root and
@@ -14,14 +17,14 @@ home directory scrubbed from paths.
 
 | Command | Purpose |
 | --- | --- |
-| `dev` | Run a standalone stack in one process and print the DSN and API token. |
+| `dev` | Run a standalone stack in one process and print the DSN and a minted JWT, with the sign-in URL. |
 | `validate` | Check the stack and print its resolved bindings and grants. |
 | `build` | Bundle role-scoped artifacts to `dist/<stack name>`, or a container context for standalone stacks. |
 | `infra generate` | Write a Terraform root to `infra/generated/<stack name>`. |
-| `bootstrap` | Migrate and create the first organization, project, DSN and token on a deployed stack. |
-| `token rotate` | Print a fresh API token for a standalone stack. |
-| `token list` | List an organization's API tokens. |
-| `token revoke` | Revoke one API token. |
+| `bootstrap` | Migrate and create the first organization, project and DSN on a deployed stack. |
+| `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
+| `keys public` | Print the public JWKS of a private key file (for rotation). |
+| `token mint` | Print an errtraq-signed JWT for the stack's `errtraq` issuer. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
 
 ## Flags
@@ -36,15 +39,18 @@ home directory scrubbed from paths.
 | `--module-base <prefix>` | `infra generate` | Git source prefix for `remote`. |
 | `--allow-missing-artifacts` | `infra generate` | Generate without a build. |
 | `--remote` | `bootstrap` | Invoke the in-network bootstrap function instead of connecting directly. |
-| `--secret-name <name>` | `bootstrap` | Secrets Manager name for the DSN and token. Not accepted with `--remote`. |
+| `--secret-name <name>` | `bootstrap` | Secrets Manager name for the DSN. Not accepted with `--remote`. |
 | `--ingest-url <url>` | `bootstrap` | Deployed ingest URL, without a DSN key. |
-| `--org <slug>` | `bootstrap`, `token list`, `token revoke`, `project rate-limits` | Organization slug. |
+| `--org <slug>` | `bootstrap`, `token mint`, `project rate-limits` | Organization slug (the `org` claim for `token mint`). | |
 | `--project <slug>` | `bootstrap`, `project rate-limits` | Project slug. |
 | `--issue-events <n>` | `bootstrap`, `project rate-limits` | Per-issue event limit. `none` clears it (`project rate-limits` only). |
 | `--new-issues <n>` | `bootstrap`, `project rate-limits` | New-issue cap. `none` clears it (`project rate-limits` only). |
 | `--function-name <name>` | `bootstrap --remote` | Override the bootstrap function name. |
-| `--id <token-id>` | `token revoke` | Token to revoke. |
-| `--force` | `token revoke` | Allow revoking the last active token. |
+| `--out <dir>` | `keys generate` | Directory for the key files (an existing key file is never overwritten). |
+| `--key <file>` | `token mint`, `keys public` | The private JWK file; it must not be readable by others. |
+| `--scope <scope>` | `token mint` | `event:read` or `event:write`; repeatable, default both. |
+| `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
+| `--subject <name>` | `token mint` | The `sub` claim (default `errtraq`). |
 
 ## Environment
 

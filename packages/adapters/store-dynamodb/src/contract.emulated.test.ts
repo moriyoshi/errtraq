@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
-import {
-  bootstrapDeployed,
-  hashApiToken,
-  RecordHandler,
-} from "@moriyoshi/errtraq-core";
+import { bootstrapDeployed, RecordHandler } from "@moriyoshi/errtraq-core";
 import { bundleDebugIdsDigest } from "@moriyoshi/errtraq-core/store";
 import {
   activeStoreContract,
@@ -166,55 +162,6 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
       updated: 0,
       unchanged: 2,
     });
-  });
-  it("revokes a token created before the org index and backfills it on rewrite", async () => {
-    const store = await makeStore();
-    const token = {
-      id: "legacy-token",
-      orgId: "org-legacy",
-      tokenHash: "legacy-hash",
-      scopes: ["event:read"],
-    };
-    const PK = partition("TOKEN", token.tokenHash);
-    await api("TransactWriteItems", {
-      TransactItems: [
-        {
-          Put: {
-            TableName: store.table,
-            Item: {
-              PK: { S: PK },
-              SK: { S: "DATA" },
-              data: { S: JSON.stringify(token) },
-              revision: { S: "legacy" },
-            },
-          },
-        },
-        {
-          Put: {
-            TableName: store.table,
-            Item: {
-              PK: { S: partition("KEYID", "token", token.id) },
-              SK: { S: "DATA" },
-              owner: { S: PK },
-              revision: { S: "legacy" },
-            },
-          },
-        },
-      ],
-    });
-    const org = token.orgId as import("@moriyoshi/errtraq-core").OrgId;
-    expect((await store.projects.listTokens(org)).items).toEqual([]);
-    const revoked = await store.projects.revokeToken(
-      org,
-      token.id as import("@moriyoshi/errtraq-core").ApiTokenId,
-      "2025-01-01T00:00:00.000Z" as import("@moriyoshi/errtraq-core").Timestamp,
-    );
-    expect(revoked?.revokedAt).toBe("2025-01-01T00:00:00.000Z");
-    expect(
-      (await store.projects.getTokenByHash(token.tokenHash))?.revokedAt,
-    ).toBe("2025-01-01T00:00:00.000Z");
-    // The conditional rewrite added the index attributes (lazy backfill).
-    expect((await store.projects.listTokens(org)).items).toHaveLength(1);
   });
   it("measures grouped queue contention end to end on DynamoDB Local", async () => {
     for (const total of [200, 500]) {
@@ -428,9 +375,11 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
       ),
     ).toEqual(Array(4).fill("arn:bootstrap"));
     const saved = JSON.parse(secret ?? "null");
-    expect(
-      await store.projects.getTokenByHash(await hashApiToken(saved.token)),
-    ).toMatchObject({ orgId: saved.orgId });
+    // The secret holds the DSN only; no token item is written.
+    expect(saved).not.toHaveProperty("token");
+    expect(await store.projects.getOrg(saved.orgId)).toMatchObject({
+      id: saved.orgId,
+    });
   });
   it("measures forty concurrent writes without treating emulator atomicity as proof", async () => {
     const store = await makeStore();

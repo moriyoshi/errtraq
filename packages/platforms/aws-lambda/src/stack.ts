@@ -5,12 +5,14 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
   isEnvRef,
   isVariableRef,
   type PlatformManifest,
   type PlatformSelection,
+  rawAuthSettings,
   stackValue,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
@@ -127,13 +129,11 @@ const isObject = (value: unknown) =>
   !!value && typeof value === "object" && !Array.isArray(value);
 /** JSON size of the sign-in settings, with each config reference counted as a placeholder. */
 function authConfigBytes(config: {
+  issuers?: unknown;
   oidc?: unknown;
   proxyAuth?: unknown;
 }): number {
-  const { value } = withoutReferences({
-    ...(config.oidc === undefined ? {} : { oidc: config.oidc }),
-    ...(config.proxyAuth === undefined ? {} : { proxy: config.proxyAuth }),
-  });
+  const { value } = withoutReferences(rawAuthSettings(config));
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 const settings = z.strictObject({
@@ -255,7 +255,17 @@ export const configSchema = z
      * ERRTRAQ_AUTH_CONFIG (JSON); only `variable` references, and only for issuer, audience,
      * signer and team.
      */
+    issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
+    /** @deprecated Use `issuers`; accepted as a one-element list. */
     oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+    /** The development issuer signs anyone in: it exists on the standalone platform only. */
+    devIssuer: z
+      .unknown()
+      .optional()
+      .refine(
+        (value) => value === undefined,
+        "devIssuer is only available on the standalone platform, bound to a loopback host",
+      ),
     /**
      * Identity asserted by a proxy in front of the API: signed assertion headers only (Google
      * IAP, Cloudflare Access, AWS ALB, Pomerium, generic). Plain identity headers are refused:
@@ -288,18 +298,16 @@ export const configSchema = z
   .superRefine((config, ctx) => {
     const problem = authSettingsProblem(config);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
-    else if (
-      (config.oidc !== undefined || config.proxyAuth !== undefined) &&
-      !config.http.includes("api")
-    )
+    else if (hasAuthSettings(config) && !config.http.includes("api"))
       ctx.addIssue({
         code: "custom",
-        message: "oidc and proxyAuth need the api role exposed over HTTP",
+        message:
+          "issuers (or oidc) and proxyAuth need the api role exposed over HTTP",
       });
     else if (authConfigBytes(config) > MAX_AUTH_CONFIG_BYTES)
       ctx.addIssue({
         code: "custom",
-        message: `oidc and proxyAuth serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Lambda limits all environment variables together to 4 KB, so use fewer or shorter grants`,
+        message: `The sign-in settings (issuers, oidc, proxyAuth) serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Lambda limits all environment variables together to 4 KB, so use fewer issuers, fewer or shorter grants, or a smaller key set`,
       });
     const proxy = config.proxyAuth as { kind?: unknown } | undefined;
     if (proxy?.kind === "unsigned")
@@ -388,6 +396,9 @@ export const manifest: PlatformManifest = {
     publicApiUrl: "string",
     "oidc.issuer": "string",
     "oidc.audience": "string",
+    "issuers.issuer": "string",
+    "issuers.audience": "string",
+    "issuers.jwks": "json",
     "proxyAuth.issuer": "string",
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
@@ -420,7 +431,7 @@ export const manifest: PlatformManifest = {
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
     throw new Error(
-      `${path}: only variable references are supported in oidc and proxyAuth on Lambda`,
+      `${path}: only variable references are supported in issuers, oidc and proxyAuth on Lambda`,
     );
   if (Array.isArray(value))
     value.forEach((item, i) => {
@@ -458,7 +469,7 @@ function assertEnvironmentFits(
   const publicApi = effectivePublicApiUrl(config);
   const total =
     known +
-    (config.oidc !== undefined || config.proxyAuth !== undefined
+    (hasAuthSettings(config)
       ? AUTH_CONFIG_ENV.length + authConfigBytes(config)
       : 0) +
     (config.publicIngestUrl
@@ -475,13 +486,18 @@ function authConfigInput(
   config: Config,
   apiFunction: DeploymentFunction | undefined,
 ): Record<string, InfraValue> | undefined {
-  if (config.oidc === undefined && config.proxyAuth === undefined)
-    return undefined;
+  if (!hasAuthSettings(config)) return undefined;
   if (!apiFunction)
-    throw new Error("oidc and proxyAuth need the api role exposed over HTTP");
+    throw new Error(
+      "issuers (or oidc) and proxyAuth need the api role exposed over HTTP",
+    );
+  assertVariableReferencesOnly(config.issuers, "issuers");
   assertVariableReferencesOnly(config.oidc, "oidc");
   assertVariableReferencesOnly(config.proxyAuth, "proxyAuth");
   return {
+    ...(config.issuers === undefined
+      ? {}
+      : { issuers: config.issuers as InfraValue }),
     ...(config.oidc === undefined ? {} : { oidc: config.oidc as InfraValue }),
     ...(config.proxyAuth === undefined
       ? {}

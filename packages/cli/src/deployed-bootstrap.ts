@@ -138,7 +138,7 @@ export async function bootstrapAwsStack(
   }
 }
 
-/** Cloud Run: the same bootstrap, with the DSN and token kept in Secret Manager. */
+/** Cloud Run: the same bootstrap, with the DSN kept in Secret Manager. */
 export async function bootstrapCloudRunStack(
   stack: StackConfig,
   environment: Readonly<Record<string, string | undefined>>,

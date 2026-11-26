@@ -1,0 +1,87 @@
+---
+title: CI providers
+description: Upload sourcemaps from GitHub Actions or GitLab CI with the provider's own OIDC token.
+---
+
+CI jobs can sign in with the token their provider issues, so no long-lived secret is stored. Add an issuer with the
+provider's preset, grant the repository or project an organization and scopes, and pass the job's token to
+`sentry-cli` as `SENTRY_AUTH_TOKEN`. `sentry-cli` sends it as `Authorization: Bearer <token>` unchanged on every
+request, chunk uploads included (it forces the same header on the upload URL the server returns). The token is checked
+on each request, so fetch it right before the upload and keep the upload shorter than its lifetime.
+
+## GitHub Actions
+
+```ts
+{
+  preset: "github-actions",
+  // Required: there is no default audience. Use the origin of your errtraq API.
+  audience: "https://errtraq.example.com",
+  grants: [
+    { claim: "repository", value: "acme/web", org: "my-org", scopes: ["event:read", "event:write"] },
+    // Other claims that work: repository_owner, ref, environment, workflow_ref, job_workflow_ref.
+  ],
+}
+```
+
+The preset fixes the issuer to `https://token.actions.githubusercontent.com` (for GitHub Enterprise Server set `issuer`),
+reads keys by discovery and accepts RS256. Grant on `repository` plus `ref` or `environment` where you can: any workflow in
+a granted repository can obtain a token for your audience.
+
+```yaml
+permissions:
+  id-token: write   # required to request the token
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          TOKEN=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://errtraq.example.com" | jq -r .value)
+          SENTRY_URL=https://errtraq.example.com SENTRY_ORG=my-org SENTRY_PROJECT=web \
+          SENTRY_AUTH_TOKEN=$TOKEN sentry-cli sourcemaps upload --release "$GITHUB_SHA" ./dist
+```
+
+Documentation: <https://docs.github.com/en/actions/reference/security/oidc> (issuer, claims such as `repository`,
+`repository_owner`, `ref`, `environment`, `workflow_ref`, the `id-token: write` permission and the
+`ACTIONS_ID_TOKEN_REQUEST_URL` / `ACTIONS_ID_TOKEN_REQUEST_TOKEN` variables with `&audience=`). That page does not state
+the signing algorithm, the key URL or the token lifetime; the preset assumes RS256 and discovery, which you can override
+with `algorithms` and `jwksUri`.
+
+## GitLab CI
+
+```ts
+{
+  preset: "gitlab",
+  issuer: "https://gitlab.com", // or your self-managed instance URL
+  audience: "https://errtraq.example.com",
+  grants: [
+    { claim: "project_path", value: "acme/web", org: "my-org", scopes: ["event:read", "event:write"] },
+    // Others: namespace_path, ref, ref_type, ref_protected, environment.
+  ],
+}
+```
+
+```yaml
+upload-sourcemaps:
+  id_tokens:
+    ERRTRAQ_TOKEN:
+      aud: https://errtraq.example.com
+  script:
+    - SENTRY_URL=https://errtraq.example.com SENTRY_ORG=my-org SENTRY_PROJECT=web
+      SENTRY_AUTH_TOKEN=$ERRTRAQ_TOKEN sentry-cli sourcemaps upload --release "$CI_COMMIT_SHA" ./dist
+```
+
+Documentation: <https://docs.gitlab.com/ci/secrets/id_token_authentication/>: the issuer is the GitLab instance domain,
+tokens are RS256, the `aud` is set per token in `id_tokens`, and the claims include `project_path`, `namespace_path`,
+`ref`, `ref_type`, `ref_protected` and `environment`. The token expires at the job timeout when one is set, otherwise
+after 5 minutes. That page does not name the key URL; the preset uses OpenID discovery on the issuer.
+For `ref_protected` the claim is the string `"true"` or `"false"`.
+
+## What was checked about sentry-cli
+
+From the `sentry-cli` source (`src/api/mod.rs`): a token that is not an org or user token (`sntrys_` / `sntryu_`) is
+sent as `Authorization: Bearer <token>` without modification, and chunk uploads, which go to an absolute URL, get the
+same header forced on them. The repository's opt-in test (`ERRTRAQ_SENTRY_CLI`, in
+`packages/platforms/standalone/src/sentry-cli.e2e.test.ts`) runs the real client against the API with an errtraq-signed
+JWT. A typical upload finishes in seconds to minutes; the GitLab default of 5 minutes is the tightest lifetime.

@@ -475,4 +475,30 @@ describe("cloud-run UI hosting and API settings", () => {
       ),
     ).toThrow(/32 KB/);
   });
+  it("refuses devIssuer, which exists on the standalone platform only", () => {
+    expect(() => cloudRun({ ...base, devIssuer: true } as never)).toThrow(
+      /standalone/,
+    );
+  });
+  it("accepts several issuers and refuses duplicates", () => {
+    const one = { issuer: "https://idp.example.com", audience: "a", grants };
+    expect(() =>
+      cloudRun({
+        ...base,
+        issuers: [
+          one,
+          { ...one, issuer: "https://other.example.com" },
+          {
+            preset: "gitlab",
+            issuer: "https://gitlab.example.com",
+            audience: "errtraq",
+            grants,
+          },
+        ],
+      } as never),
+    ).not.toThrow();
+    expect(() => cloudRun({ ...base, issuers: [one, one] } as never)).toThrow(
+      /distinct/,
+    );
+  });
 });

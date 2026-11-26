@@ -63,8 +63,8 @@ export function cliSnippet(args: {
   return `export SENTRY_URL=${shellQuote(args.url)}
 export SENTRY_ORG=${shellQuote(args.org)}
 export SENTRY_PROJECT=${shellQuote(args.project)}
-# An API token with event:read and event:write, from your errtraq operator. Keep it out of the repository.
-export SENTRY_AUTH_TOKEN=${shellQuote("<your API token>")}
+# A JWT with event:read and event:write: \`errtraq token mint\` (errtraq-signed) or your CI provider's OIDC token. Keep it out of the repository.
+export SENTRY_AUTH_TOKEN=${shellQuote("<your JWT>")}
 
 sentry-cli releases new "$VERSION"
 sentry-cli sourcemaps upload ./dist

@@ -38,7 +38,7 @@ function backend({ dedupe = true, regress = true } = {}) {
       () => ({
         body: {
           payload: {
-            data: dataOf({ dsn: `https://${KEY}@ingest.test/7`, token: TOKEN }),
+            data: dataOf({ dsn: `https://${KEY}@ingest.test/7` }),
           },
         },
       }),

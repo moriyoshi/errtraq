@@ -64,19 +64,26 @@ copy the build into `<build>/ui` and the image carry it at `/app/ui`; the API se
 (`ERRTRAQ_UI_DIR`), with the same rules as standalone, on the same origin as `/api/0`. Nothing runs
 while idle (no load balancer). The API must be a service without ingest (the default `split`): the
 platform rejects `ui`, `iap`, `proxyAuth`, `oidc` and `apiCorsOrigins` when they share one. Sign in
-with an API token, `oidc`, or Identity-Aware Proxy enabled directly on the service
+with a JWT (`issuers`), or Identity-Aware Proxy enabled directly on the service
 (`iap: { members }` with `proxyAuth: { kind: "signed", preset: "google-iap", grants }`; the audience
 is filled in). Example: `stacks/gcp-firestore-ui.ts`.
 
-## Getting a token
+## Getting a JWT
 
-Paste an API token on the login page. For a local server:
+The API takes JWTs only; there are no opaque API tokens. Paste one on the login page, or use
+single sign-on (below). For a local server:
 
 1. Start it: `ERRTRAQ_DATA_DIR=.errtraq node packages/cli/dist/bin.js dev --stack stacks/local.ts`
-   (after `pnpm build`). It prints `API token: ...` on startup.
-2. Or read the file it keeps: `$ERRTRAQ_DATA_DIR/api-token` (default `.errtraq/api-token`).
-3. `errtraq token rotate --stack stacks/local.ts` issues a replacement. Deployed stacks print the
-   bootstrap token from `errtraq bootstrap` (see `ARCHITECTURE.md`) or `errtraq token` commands.
+   (after `pnpm build`). It prints `JWT: ...` on startup, an errtraq-signed token for the default
+   organization (valid 12 hours), and the sign-in URL.
+2. Or sign in with single sign-on against the built-in development issuer: with
+   `errtraq dev` running, `pnpm --filter @moriyoshi/errtraq-ui dev` serves the UI at
+   `http://localhost:5173` and `.env.development` already points it at
+   `http://127.0.0.1:8787/_dev/oidc`, so the "Sign in with single sign-on" button works with no
+   identity provider and no password (it signs in as the fixed local user "Local developer").
+   This issuer exists on loopback standalone servers only.
+3. A deployed stack: mint one with your errtraq key (`errtraq token mint --key ... --stack ...
+   --org ...`), or sign in through your identity provider. See `ARCHITECTURE.md`.
 
 The token lives in `sessionStorage` (this tab only). Any 401 clears it and returns to the login
 page. Write actions (resolve, ignore) are hidden without the `event:write` scope, and free-text
@@ -150,11 +157,12 @@ GlitchTip. Event payload fields are untrusted and are only ever rendered as text
 
 ## Sign-in (UI-e)
 
-The API accepts three kinds of credential, always checked in this order: an `errtraq_` API token
-(Bearer), then the configured identity-aware proxy assertion, then a Bearer JWT from an OpenID
-Connect provider. The UI supports all three.
+The API accepts two kinds of credential, always checked in this order: the configured
+identity-aware proxy assertion, then a Bearer JWT. A Bearer JWT is verified by the trusted issuer
+its `iss` names (an OpenID Connect provider, a CI provider, or an errtraq-signed JWT). The UI
+supports both.
 
-**API token** (the default): paste a token, as before.
+**Pasted JWT** (the default): paste a JWT, for example one from `errtraq token mint`.
 
 **Single sign-on (Authorization Code + PKCE).** Build with:
 
@@ -215,7 +223,7 @@ second 401 within a minute shows an error instead of looping.
 
 **Who is signed in.** The header's identity element (`src/components/Identity.tsx`) reads
 `whoami`: `user.name` (a sanitised `name` / `preferred_username` / `nickname` claim), else
-`user.email`, else `user.id`, else "API token"; a badge for the kind (token, SSO, proxy); and
+`user.email`, else `user.id`, else "Signed in"; a badge for the kind (errtraq, SSO, proxy); and
 the organization slug. It is rendered as text, truncated by CSS with the full value in `title`
 and in the accessible name. The "Sign out" button lives in the same element: it clears the token
 (and, with OIDC, follows the provider's end-session endpoint when discovery names one); in proxy

@@ -99,7 +99,7 @@ The operator needs network access to the store and AWS APIs and IAM permissions 
 selected store / KV operations plus Secrets Manager `CreateSecret`, `DescribeSecret` and
 `GetSecretValue` on the chosen secret. Postgres migrations need schema-management privileges.
 The command prints only the resulting secret ARN. Read its `SecretString` using Secrets Manager
-after the command succeeds; it contains the DSN and first API token. The secret is created by
+after the command succeeds; it contains the DSN (there is no API token; see "Sign in to the API" below). The secret is created by
 the command, outside Terraform state and outputs. Treat its value as a credential and restrict
 who can read it. If interrupted, rerun with the same arguments; an existing secret must match
 the deployment, and its token is registered if the earlier attempt stopped before that step.
@@ -130,8 +130,8 @@ pnpm exec errtraq bootstrap --remote --stack stacks/aws-dynamodb-bootstrap.ts \
 ```
 
 The command invokes the function synchronously and prints ids, slugs and whether each record was
-created or already existed. The DSN and first API token are written by the function to the
-`bootstrapSecretName` secret and never returned or logged; read them from Secrets Manager as in
+created or already existed. The DSN is written by the function to the
+`bootstrapSecretName` secret and never returned or logged; read it from Secrets Manager as in
 the direct path. The secret name is fixed by the deployment, so `--secret-name` is not accepted
 with `--remote`. The function name defaults to `<stack name>-bootstrap` (the Terraform output
 `bootstrap_function_name`); `--function-name` overrides it. Reruns are idempotent. The operator
@@ -164,28 +164,25 @@ TLS (the CA bundle used for IAM logins), idempotently creates the IAM user, gran
 connect and schema privileges, and then runs migrations as the IAM user, which therefore owns the
 tables. The administrator must be allowed to create roles (the RDS master user is).
 
-### Manage API tokens on a deployed stack
+### Sign in to the API (JWTs only)
 
-Tokens are stored only as hashes, so plaintext cannot be recovered or listed. The operator
-commands use the same environment and credentials as `errtraq bootstrap` and talk to the store
-directly (no HTTP endpoint exposes token administration; API tokens carry only `event:*` scopes):
+The API accepts no opaque tokens: every caller presents a signed JWT (or, for browsers behind a
+proxy, a signed assertion). A deployment trusts one or more **issuers** (`issuers: [...]` in the
+platform config; the older single `oidc` object is still accepted but deprecated): an external
+OIDC provider, a CI provider (`preset: "github-actions"` or `"gitlab"`), or your own key
+(`preset: "errtraq"`). A token is verified against the issuer its `iss` names and no other. Bootstrap
+creates the organization, project and DSN key and writes only the DSN to the secret; to get access
+afterwards, mint a token with your errtraq key or sign in through your identity provider:
 
 ```sh
-pnpm exec errtraq token list --stack stacks/aws-dynamodb.ts --org my-org
-pnpm exec errtraq token revoke --stack stacks/aws-dynamodb.ts --org my-org --id <token-id> [--force]
+pnpm exec errtraq keys generate --out ./errtraq-keys          # private key 0600, public key set
+# stack: issuers: [{ preset: "errtraq", issuer: "errtraq:<stack name>", jwks: <errtraq-public.jwks.json> }]
+pnpm exec errtraq token mint --key ./errtraq-keys/errtraq-private.jwk \
+  --stack stacks/aws-dynamodb.ts --org my-org [--scope event:read] [--ttl 1h] [--subject ci]
 ```
 
-`list` prints id, state, label, scopes and creation time; never hashes. `revoke` is idempotent
-and takes effect on the next request (token lookups are strongly consistent). It refuses to
-revoke the **last active** token of the organization unless `--force` is given, because every
-API client would be locked out. Revoking the bootstrap token also makes a later
-`errtraq bootstrap` rerun fail with a "revoked" conflict. The operator needs, for DynamoDB,
-`GetItem`, `PutItem` / `TransactWriteItems`, `BatchGetItem` and `Query` on the `entity-list`
-index of the store table; for Postgres, ordinary read and write on the `tokens` table.
-Tokens registered before this feature (DynamoDB) are revocable by id immediately and appear in
-`list` after `errtraq bootstrap` is rerun or they are revoked; SQL stores backfill during
-migration.
-
+Details, presets and rotation are in the docs site (`docs/content/docs/auth/`) and
+`ARCHITECTURE.md` ("Sign-in").
 
 ### Tighten rate limits for one project
 
@@ -245,11 +242,12 @@ per minute for each DSN key. The default is 60; use `rateLimit: null` to disable
 
 ## Upload sourcemaps with sentry-cli
 
-errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Create an API token with the
-`event:write` scope (`errtraq dev` prints one; deployed stacks use `errtraq token`), then:
+errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the
+`event:write` scope (`errtraq dev` prints one; deployed stacks use `errtraq token mint` or your
+CI provider's OIDC token, see "Sign in to the API"), then:
 
 ```sh
-export SENTRY_URL=https://errtraq.example.com SENTRY_AUTH_TOKEN=<token> SENTRY_ORG=<org> SENTRY_PROJECT=<project>
+export SENTRY_URL=https://errtraq.example.com SENTRY_AUTH_TOKEN=<jwt> SENTRY_ORG=<org> SENTRY_PROJECT=<project>
 sentry-cli releases new "$VERSION"
 sentry-cli sourcemaps inject ./dist          # writes debug IDs into the files and maps
 sentry-cli sourcemaps upload --release "$VERSION" ./dist

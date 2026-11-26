@@ -1,26 +1,11 @@
 ---
-title: Tokens and project limits
-description: Operator commands for API tokens and per-project rate limits.
+title: Project limits
+description: Operator commands for per-project rate limits.
 ---
 
 These commands talk to the deployed store directly, using the same environment and credentials as
-[bootstrap](/docs/aws/bootstrap). There is no HTTP endpoint for token administration or project settings yet.
-
-## API tokens
-
-Tokens are stored only as hashes, so plaintext cannot be recovered or listed.
-
-```sh
-pnpm exec errtraq token list --stack stacks/aws-dynamodb.ts --org my-org
-pnpm exec errtraq token revoke --stack stacks/aws-dynamodb.ts --org my-org --id <token-id> [--force]
-```
-
-`list` prints id, state, label, scopes and creation time. `revoke` is idempotent and takes effect on the next request.
-It refuses to revoke the last active token of the organization unless you pass `--force`, because every API client
-would be locked out. Revoking the bootstrap token makes a later `errtraq bootstrap` rerun fail with a "revoked"
-conflict.
-
-For the standalone stack, `errtraq token rotate --stack <file>` prints a fresh API token.
+[bootstrap](/docs/aws/bootstrap). There is no HTTP endpoint for project settings yet. The API takes JWTs only, so there
+is no token administration: see [signing in to the API](/docs/auth).
 
 ## Per-project rate limits
 

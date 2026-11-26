@@ -1,0 +1,58 @@
+---
+title: errtraq-signed JWTs
+description: Mint your own short-lived JWTs from an operator-held ES256 key.
+---
+
+You hold an ES256 key; the deployment holds only its public half. No cloud resource ever holds the private key.
+
+```sh
+pnpm exec errtraq keys generate --out ./errtraq-keys
+# errtraq-private.jwk      mode 0600, never printed: keep it in your secret store
+# errtraq-public.jwks.json the public key set
+```
+
+Configure the issuer with the public key set (read from the file, or a stack variable of type `json`):
+
+```ts
+import { readFileSync } from "node:fs";
+
+issuers: [
+  {
+    preset: "errtraq",
+    issuer: "errtraq:my-stack",     // fixed per deployment, never fetched
+    jwks: JSON.parse(readFileSync("errtraq-keys/errtraq-public.jwks.json", "utf8")),
+    // audience: "errtraq"          // the default
+    // maxLifetimeSec: 86400        // the default cap; at most 90 days
+    // notBefore: "2026-01-01T00:00:00Z"
+  },
+],
+```
+
+Mint a token (only the token is printed on stdout):
+
+```sh
+export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token mint --key errtraq-keys/errtraq-private.jwk \
+  --stack stacks/aws-dynamodb.ts --org my-org --scope event:read --scope event:write --ttl 1h --subject ci)
+```
+
+Grants come from the token: an `org` claim (the organization slug) and a space separated `scope` claim of `event:read` and
+`event:write`. Any other scope, an unknown organization, a missing `iat`, or a lifetime above `maxLifetimeSec` is
+refused. The default lifetime is one hour. **A long-lived JWT is a static secret that cannot be revoked**; prefer short
+lifetimes and rotation.
+
+## Rotation and revocation
+
+1. `errtraq keys generate --out ./errtraq-keys-2`.
+2. Add the new public key to the issuer's `jwks` next to the old one (the key set may hold several keys; each token
+   names its key with `kid`) and deploy.
+3. Mint with the new key. When the old tokens have expired, remove the old public key and deploy. Tokens signed by the
+   removed key stop working at once.
+
+`errtraq keys public --key <private.jwk>` prints the public set of a key file. To cut off everything issued before a
+moment (a leaked token), set the issuer's `notBefore`: tokens whose `iat` is earlier are rejected.
+
+## After bootstrap
+
+`errtraq bootstrap` creates the organization, project and DSN key and writes only the DSN to the secret. To get
+access, configure the `errtraq` issuer (or an external one), deploy, and mint a token for the organization you named
+at bootstrap.

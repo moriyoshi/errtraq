@@ -5,6 +5,7 @@ import {
   createScrubber,
   loadConfig,
   loadOutputs,
+  mintErrtraqToken,
   parseFlags,
   poll,
   pool,
@@ -185,5 +186,51 @@ describe("run 2 additions", () => {
     expect(scrub("my-sql-instance on my-net at 10.20.0.3")).toBe(
       "<instance> on <network> at <ip>",
     );
+  });
+});
+
+describe("minting the probe JWT", () => {
+  it("signs an errtraq JWT with the operator's key and needs a key file", async () => {
+    const { generateKeyPairSync, verify } = await import("node:crypto");
+    const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = await mkdtemp(join(tmpdir(), "errtraq-key-"));
+    try {
+      const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+      const jwk = { ...pair.privateKey.export({ format: "jwk" }), kid: "k1" };
+      const file = join(dir, "key.jwk");
+      await writeFile(file, JSON.stringify(jwk));
+      const loaded = loadConfig(
+        { project: PROJECT, region: REGION, "errtraq-key": file },
+        {},
+      );
+      const token = await mintErrtraqToken(loaded, 1_700_000_000_000);
+      const [head, body, signature] = token.split(".");
+      expect(JSON.parse(Buffer.from(head, "base64url"))).toMatchObject({
+        alg: "ES256",
+        kid: "k1",
+      });
+      expect(JSON.parse(Buffer.from(body, "base64url"))).toMatchObject({
+        iss: "errtraq:gcp-g8",
+        org: "default",
+        scope: "event:read event:write",
+        iat: 1_700_000_000,
+        exp: 1_700_003_600,
+      });
+      expect(
+        verify(
+          "sha256",
+          Buffer.from(`${head}.${body}`),
+          { key: pair.publicKey, dsaEncoding: "ieee-p1363" },
+          Buffer.from(signature, "base64url"),
+        ),
+      ).toBe(true);
+      await expect(
+        mintErrtraqToken(loadConfig({ project: PROJECT, region: REGION }, {})),
+      ).rejects.toThrow("--errtraq-key");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -15,7 +15,7 @@ const secret = [
   /secretmanager\.googleapis\.com/,
   () => ({
     body: {
-      payload: { data: dataOf({ dsn: "https://k@ingest.test/7", token: "t" }) },
+      payload: { data: dataOf({ dsn: "https://k@ingest.test/7" }) },
     },
   }),
 ];

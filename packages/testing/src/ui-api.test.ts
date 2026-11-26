@@ -1,8 +1,6 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   type EventId,
-  hashApiToken,
   type IssueId,
   type OrgId,
   type Page,
@@ -21,13 +19,14 @@ import {
   MemoryKV,
 } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 type Requester = {
   app: {
     request(path: string, init?: RequestInit): Response | Promise<Response>;
   };
 };
-const auth = { authorization: "Bearer errtraq_secret" };
+let auth: { authorization: string } = { authorization: "" };
 
 async function setup(
   options: {
@@ -47,12 +46,8 @@ async function setup(
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read", "event:write"],
-  });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  auth = await ta.headers("org", ["event:read", "event:write"]);
   const projectId = boot.project.id;
   const rows = [];
   for (let n = 1; n <= (options.events ?? 3); n++) {
@@ -88,6 +83,7 @@ async function setup(
     );
   }
   const app = createApiApp({
+    auth: ta.settings,
     store,
     clock,
     blobs: new MemoryBlobStore(),
@@ -163,7 +159,7 @@ describe("capabilities on the root route", () => {
       const c = await setup({ archive });
       const json = await (await get(c, "/api/0/")).json();
       expect(json.auth).toEqual({ scopes: ["event:read", "event:write"] });
-      expect(json.user).toBeNull();
+      expect(json.user).toEqual({ id: "errtraq" });
       expect(json.errtraq.capabilities).toEqual({
         textSearch: c.store.capabilities.textSearch,
         lastSeenRangeOnOtherSort: c.store.capabilities.lastSeenRangeOnOtherSort,

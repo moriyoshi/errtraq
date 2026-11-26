@@ -8,14 +8,14 @@ export interface IdentityInput {
 }
 
 export interface IdentityLabel {
-  /** The full text: the display name, else the email, else the subject, else "API token". */
+  /** The full text: the display name, else the email, else the subject, else "Signed in". */
   text: string;
   /** Short badge text for the principal kind. */
   badge: string | null;
 }
 
 const BADGES: Record<string, string> = {
-  token: "token",
+  errtraq: "errtraq",
   oidc: "SSO",
   proxy: "proxy",
 };
@@ -30,7 +30,7 @@ export function identityLabel(input: IdentityInput): IdentityLabel {
     present(input.name) ??
     present(input.email) ??
     present(input.subject) ??
-    "API token";
+    "Signed in";
   return {
     text,
     badge: input.kind ? (BADGES[input.kind] ?? input.kind) : null,

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -78,6 +78,15 @@ export function loadConfig(flags, env = {}) {
     org: pick("org", "ERRTRAQ_GCP_ORG", "default"),
     projectSlug: pick("project-slug", "ERRTRAQ_GCP_PROJECT_SLUG", "default"),
     audience: pick("audience", "ERRTRAQ_GCP_AUDIENCE", DEFAULT_AUDIENCE),
+    // The API takes JWTs only: probes mint theirs from the operator's private key (never stored
+    // in any cloud resource). `errtraq keys generate` writes the key; the stack's `errtraq` issuer
+    // carries its public half.
+    errtraqKeyFile: pick("errtraq-key", "ERRTRAQ_GCP_ERRTRAQ_KEY"),
+    errtraqIssuer: pick(
+      "errtraq-issuer",
+      "ERRTRAQ_GCP_ERRTRAQ_ISSUER",
+      `errtraq:${stack}`,
+    ),
     repository: pick("repo", "ERRTRAQ_GCP_AR_REPO"),
     stateDir: pick(
       "state-dir",
@@ -88,6 +97,42 @@ export function loadConfig(flags, env = {}) {
       pick("run-id", "ERRTRAQ_GCP_RUN_ID") ?? randomBytes(3).toString("hex"),
     flags,
   };
+}
+
+const b64url = (value) => Buffer.from(value).toString("base64url");
+/**
+ * An errtraq-signed JWT (ES256, one hour) for the stack's `errtraq` issuer, from the private JWK
+ * in `config.errtraqKeyFile`. The same shape `errtraq token mint` issues.
+ */
+export async function mintErrtraqToken(config, now = Date.now()) {
+  if (!config.errtraqKeyFile)
+    throw new Error(
+      "Set --errtraq-key or ERRTRAQ_GCP_ERRTRAQ_KEY (the private key file from `errtraq keys generate`; the stack's errtraq issuer must carry its public key)",
+    );
+  const jwk = JSON.parse(
+    await readFile(resolve(config.errtraqKeyFile), "utf8"),
+  );
+  const at = Math.floor(now / 1000);
+  const head = b64url(
+    JSON.stringify({ alg: "ES256", typ: "JWT", kid: jwk.kid }),
+  );
+  const body = b64url(
+    JSON.stringify({
+      iss: config.errtraqIssuer,
+      aud: "errtraq",
+      sub: "g8-verify",
+      org: config.org,
+      scope: "event:read event:write",
+      iat: at,
+      exp: at + 3600,
+      jti: randomBytes(8).toString("hex"),
+    }),
+  );
+  const signature = sign("sha256", Buffer.from(`${head}.${body}`), {
+    key: createPrivateKey({ key: jwk, format: "jwk" }),
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${head}.${body}.${signature.toString("base64url")}`;
 }
 
 /** Resource names derived from the stack name, the way the Terraform modules derive them. */
@@ -134,7 +179,7 @@ export function createScrubber(config) {
   add(config.vpcSubnet, "<subnet>");
   add(config.psaRange, "<range>");
   return {
-    /** Register a value (an API token, a public key, a project number) that must never be printed. */
+    /** Register a value (a JWT, a public key, a project number) that must never be printed. */
     addSecret(value, placeholder = "<secret>") {
       add(value, placeholder);
     },
@@ -473,7 +518,10 @@ export async function createContext(config, deps = {}) {
     if (typeof uri !== "string" || !uri) throw new Error(`No URL for ${fn}`);
     return uri.replace(/\/$/, "");
   };
-  /** The DSN and API token the bootstrap run wrote to Secret Manager. Both are registered for scrubbing. */
+  /**
+   * The DSN the bootstrap run wrote to Secret Manager, and a JWT minted from the operator's key
+   * (as `token`). Both are registered for scrubbing.
+   */
   ctx.bootstrap = async () => {
     if (!ctx.cache.has("bootstrap")) {
       const response = await http(
@@ -490,11 +538,11 @@ export async function createContext(config, deps = {}) {
       const dsn = new URL(value.dsn);
       const result = {
         dsn: value.dsn,
-        token: value.token,
+        token: await (deps.mintToken ?? mintErrtraqToken)(config),
         publicKey: dsn.username,
         projectId: dsn.pathname.replace(/^\//, ""),
       };
-      scrubber.addSecret(result.token, "<api-token>");
+      scrubber.addSecret(result.token, "<jwt>");
       scrubber.addSecret(result.publicKey, "<dsn-key>");
       ctx.cache.set("bootstrap", result);
     }

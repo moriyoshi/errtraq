@@ -1,4 +1,4 @@
-import { type BootstrapVault, hashApiToken } from "@moriyoshi/errtraq-core";
+import type { BootstrapVault } from "@moriyoshi/errtraq-core";
 import { MemoryActiveStore, MemoryKV } from "@moriyoshi/errtraq-testing";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -53,13 +53,9 @@ describe("bootstrap function handler", () => {
       org: { slug: "org", created: true },
       project: { slug: "project", created: true, retentionDays: 30 },
       key: { created: true },
-      token: { created: true },
       secret: { arn, created: true },
     });
-    const saved = JSON.parse(f.secret() ?? "null") as {
-      token: string;
-      dsn: string;
-    };
+    const saved = JSON.parse(f.secret() ?? "null") as { dsn: string };
     expect(saved.dsn).toMatch(/^https:\/\/[a-f0-9]+@ingest\.example\/\d+$/);
     const publicKey = new URL(saved.dsn).username;
     const output = everything(
@@ -67,12 +63,10 @@ describe("bootstrap function handler", () => {
       f.logger.info.mock.calls,
       f.logger.error.mock.calls,
     );
-    for (const secret of [saved.token, saved.dsn, publicKey])
+    expect(saved).not.toHaveProperty("token");
+    for (const secret of [saved.dsn, publicKey])
       expect(output).not.toContain(secret);
     expect(f.claims).toEqual(["errtraq/bootstrap"]);
-    expect(
-      await f.store.projects.getTokenByHash(await hashApiToken(saved.token)),
-    ).toMatchObject({ label: "bootstrap" });
   });
   it("is idempotent: a rerun reports everything as existing and keeps the secret", async () => {
     const f = fixture();
@@ -84,17 +78,15 @@ describe("bootstrap function handler", () => {
       org: { created: false },
       project: { created: false },
       key: { created: false },
-      token: { created: false },
       secret: { created: false },
     });
     expect(f.secret()).toBe(first);
   });
-  it("resumes after a failure between the secret and the token registration", async () => {
+  it("resumes after a failure after the secret was claimed, without disclosing the provider message", async () => {
     const f = fixture();
-    const original = f.store.projects.createToken.bind(f.store.projects);
-    vi.spyOn(f.store.projects, "createToken")
-      .mockRejectedValueOnce(new Error("connection to db.internal failed"))
-      .mockImplementation(original);
+    vi.spyOn(f.store, "migrate").mockRejectedValueOnce(
+      new Error("connection to db.internal failed"),
+    );
     const failed = await f.handler(request);
     expect(failed).toMatchObject({
       ok: false,
@@ -105,7 +97,7 @@ describe("bootstrap function handler", () => {
       "db.internal",
     );
     const resumed = await f.handler(request);
-    expect(resumed).toMatchObject({ ok: true, token: { created: true } });
+    expect(resumed).toMatchObject({ ok: true, org: { created: true } });
   });
   it("accepts only non-secret options and never echoes a rejected value", async () => {
     const f = fixture();

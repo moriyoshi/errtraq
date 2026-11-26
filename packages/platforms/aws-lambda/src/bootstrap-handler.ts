@@ -36,7 +36,7 @@ export function bootstrapSecretName(
 /**
  * Handler of the operator-invoked bootstrap function. The event is the request document
  * (non-secret options only); the result is a non-secret summary or a scrubbed error document.
- * The DSN and API token are written to the bootstrap secret and never returned or logged.
+ * The DSN is written to the bootstrap secret and never returned or logged.
  */
 export function createBootstrapHandler(
   options: BootstrapHandlerOptions,

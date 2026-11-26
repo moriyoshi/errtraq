@@ -60,6 +60,13 @@ beyond their defaults. Enabled APIs stay on after the destroy (section 9).
    function accounts and on the push account. The simplest is a project-level grant to yourself for the
    duration of the run (remove it in section 9). Without it those checks report SKIP.
 5. A billing budget alert on the project (console), as the cost guard of section 8.
+   **AUTH-a: the API takes JWTs only.** Generate the probes' key before the run: `pnpm exec errtraq keys generate
+   --out .agents-workspace/tmp/g8/keys` (the private JWK stays there, mode 0600; never put it in a cloud resource).
+   Export `ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE=<that dir>/errtraq-public.jwks.json` (read when the stack loads: the run
+   stack's `errtraq` issuer carries the public key set) and `ERRTRAQ_GCP_ERRTRAQ_KEY=<that dir>/errtraq-private.jwk`
+   (the probes mint their JWT from it, `--errtraq-key`). The issuer string is `errtraq:<stack name>`
+   (`ERRTRAQ_GCP_ERRTRAQ_ISSUER` overrides it) and the probes' token is for organization `ERRTRAQ_GCP_ORG`
+   (default `default`). Not run by AUTH-a; the next real run does this.
 6. Access token for the probes: `export ERRTRAQ_GCP_ACCESS_TOKEN=$(gcloud auth print-access-token)`;
    it expires after an hour, re-export when probes report 401. It lives in the environment only.
    Docker login for the push: `gcloud auth print-access-token | docker login -u oauth2accesstoken
@@ -162,7 +169,7 @@ PASS, FAIL, SKIP or INFO lines; the exit code is non-zero on any FAIL. A common 
 | Step | Command | What it checks |
 | --- | --- | --- |
 | 1 | `$P/deploy.mjs $C --only cold` | cold start: first request latency of ingest, api and bootstrap after the services idled (run before anything else warms them) |
-| 2 | `node scripts/gcp-verify/bootstrap.mjs $C --stack-file .agents-workspace/tmp/g8/stack.ts` | the operator ID token call to the private bootstrap service; creates the org, project, key, API token and the secret |
+| 2 | `node scripts/gcp-verify/bootstrap.mjs $C --stack-file .agents-workspace/tmp/g8/stack.ts` | the operator ID token call to the private bootstrap service; creates the org, project, key and the secret (DSN only) |
 | 3 | repeat step 2 | idempotent: "already existed" for everything |
 | 4 | three copies of step 2 started together, then `$P/deploy.mjs $C --only secret` | concurrent bootstraps converge on one secret version |
 | 5 | `$P/run.mjs $C --probes deploy,sdk,push,firestore,gcs,cron,iam --state .agents-workspace/tmp/g8/state.json --as-push-sa --operator $ERRTRAQ_GCP_OPERATOR_MEMBER` | everything below (or each probe on its own: `$P/push.mjs ...`) |
@@ -263,7 +270,7 @@ The inventory fails on any of them left. Outside Terraform state, remove or acce
 
 | Leftover | Notes |
 | --- | --- |
-| Bootstrap secret `errtraq-bootstrap-gcp-g8` | created by the bootstrap service, never in state; `gcloud secrets delete`. It holds the DSN and API token. |
+| Bootstrap secret `errtraq-bootstrap-gcp-g8` | created by the bootstrap service, never in state; `gcloud secrets delete`. It holds the DSN only. |
 | Firestore database ids `gcp-g8-store` and `gcp-g8-kv` | deletion is delayed on the service side and the ids cannot be reused right away; a re-run needs another stack name (`--stack-name`, at most 20 characters). |
 | Soft-deleted custom roles | kept for a while, ids blocked; the provider undeletes them on a re-apply with the same ids. |
 | Artifact Registry images and the repository | operator-owned; delete the images and, if created for the run, the repository. Local images: `docker rmi <tag>` (exact name, never prune), `docker logout`. |

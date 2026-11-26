@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { authMode } from "./config";
 
 /**
- * The Bearer token (an API token or the token an OIDC sign-in produced) lives in `sessionStorage`
+ * The Bearer token (a pasted JWT or the token an OIDC sign-in produced) lives in `sessionStorage`
  * only: it dies with the tab and is never written to a cookie or `localStorage`. Storage can
  * throw (private windows, blocked site data), so every access is guarded and the token then lives
  * in memory for the page's lifetime. A token with an expiry is dropped once it has passed.

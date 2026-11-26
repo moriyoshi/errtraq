@@ -1,10 +1,6 @@
+import { bootstrapProject, type Message } from "@moriyoshi/errtraq-core";
 import {
-  type ApiTokenId,
-  bootstrapProject,
-  hashApiToken,
-  type Message,
-} from "@moriyoshi/errtraq-core";
-import {
+  createTestAuth,
   DeterministicIdGen,
   FakeClock,
   MemoryActiveStore,
@@ -594,12 +590,7 @@ it("builds DSNs from the operator-supplied ingest URL and adds no CORS headers i
     orgSlug: "org",
     projectSlug: "web",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read"],
-  });
+  const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
   const request = (
     handler: (event: unknown) => Promise<unknown>,
     headers: Record<string, string>,
@@ -634,10 +625,11 @@ it("builds DSNs from the operator-supplied ingest URL and adds no CORS headers i
       roles: ["api"],
       http: ["api"],
       ...(ingestUrl ? { ingestUrl } : {}),
+      auth: ta.settings,
       adapters: { store, blob: new MemoryBlobStore() },
     });
   const headers = {
-    authorization: "Bearer errtraq_secret",
+    ...(await ta.headers("org", ["event:read"])),
     origin: "https://ui.test",
   };
   const withUrl = await request(make("https://ingest.example.test/"), headers);

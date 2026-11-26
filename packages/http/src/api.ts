@@ -100,7 +100,7 @@ export function createApiApp(options: {
   publicApiUrl?: string;
   /** Cross-origin browser access for a UI hosted elsewhere; off by default. Exact origins only. */
   cors?: { origins: string[]; maxAgeSec?: number };
-  /** OIDC Bearer JWTs and identity-aware proxy principals, next to API tokens; off when absent. */
+  /** Issuers of Bearer JWTs and the identity-aware proxy; with none, every request is refused. */
   auth?: AuthSettings;
   /** Fetch used for JWKS and discovery; defaults to the global `fetch`. For tests. */
   authFetch?: FetchLike;
@@ -315,8 +315,8 @@ export function createApiApp(options: {
     const principal = result.principal;
     const write = ["PUT", "POST", "PATCH", "DELETE"].includes(c.req.method);
     const required = write ? "event:write" : "event:read";
-    // TODO(UI-f): finer `org:read` / `project:read` requirements; existing API tokens carry only
-    // `event:*` scopes, so changing the requirements here would lock them out.
+    // TODO(UI-f): finer `org:read` / `project:read` requirements. Every caller is a JWT now, so
+    // they can be introduced with the grants that carry them.
     if (!principal.scopes.includes(required))
       return c.json({ detail: "Insufficient scope" }, 403);
     // A proxy principal rides a session cookie, so writes need the CSRF header.

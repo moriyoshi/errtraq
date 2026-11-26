@@ -112,6 +112,21 @@ export function looksLikeJwt(token: string): boolean {
   );
 }
 
+/**
+ * The `iss` claim of a token that has NOT been verified. Only for choosing which issuer's keys
+ * and rules to verify with; nothing in it is trusted until that verification succeeds.
+ */
+export function unverifiedIssuer(token: string): string | undefined {
+  const segment = token.split(".")[1];
+  if (!segment || token.length > MAX_TOKEN_BYTES) return undefined;
+  try {
+    const iss = decodeJson(segment, false).iss;
+    return typeof iss === "string" ? iss : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function verifyParams(
   alg: JwtAlgorithm,
 ): AlgorithmIdentifier | RsaPssParams | EcdsaParams {

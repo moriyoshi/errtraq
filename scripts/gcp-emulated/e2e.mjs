@@ -3,7 +3,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { bootstrapDeployed } from "@moriyoshi/errtraq-core";
+import {
+  bootstrapDeployed,
+  generateErrtraqKeyPair,
+  mintErrtraqJwt,
+} from "@moriyoshi/errtraq-core";
 import { create as createKv } from "@moriyoshi/errtraq-kv-firestore/runtime";
 import { create as createStore } from "@moriyoshi/errtraq-store-firestore/runtime";
 import * as Sentry from "@sentry/node";
@@ -139,7 +143,14 @@ export async function runE2e(emulators) {
       orgSlug: "default",
       projectSlug: "default",
     });
-    const { dsn: deployedDsn, token } = JSON.parse(secret);
+    const { dsn: deployedDsn } = JSON.parse(secret);
+    // The API takes JWTs only: trust a freshly generated errtraq key and mint a token from it.
+    const keys = await generateErrtraqKeyPair();
+    const token = await mintErrtraqJwt({
+      privateJwk: keys.privateJwk,
+      issuer: `errtraq:${STACK}`,
+      org: "default",
+    });
     const key = new URL(deployedDsn).username;
     const projectId = new URL(deployedDsn).pathname.slice(1);
     // 4. Run the handler like a Cloud Run instance.
@@ -160,6 +171,17 @@ export async function runE2e(emulators) {
           ERRTRAQ_QUEUE_SOURCE_SHARED: subscription,
           ERRTRAQ_INGEST_RATE_LIMIT: "disabled",
           ERRTRAQ_OIDC_AUDIENCE: "errtraq-push",
+          // One shared service cannot take `issuers` in the stack, so the runtime setting is
+          // supplied directly, exactly as the platform module would deliver it.
+          ERRTRAQ_AUTH_CONFIG: JSON.stringify({
+            issuers: [
+              {
+                preset: "errtraq",
+                issuer: `errtraq:${STACK}`,
+                jwks: keys.publicJwks,
+              },
+            ],
+          }),
         },
         stdio: ["ignore", "pipe", "pipe"],
       },

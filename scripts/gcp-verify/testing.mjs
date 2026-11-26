@@ -62,6 +62,8 @@ export async function testContext({
       },
       now: () => time,
     },
+    // Probes mint a JWT from the operator's key; the offline tests use a fixed stand-in.
+    mintToken: async () => "api-token-value",
     ...deps,
   });
   return { ctx, lines, output: () => lines.join("\n") };

@@ -106,11 +106,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   try {
     await until(
       `server startup: ${errors}`,
-      async () =>
-        output.includes("Listening:") && output.includes("API token:"),
+      async () => output.includes("Listening:") && output.includes("JWT:"),
     );
     const dsn = output.match(/^DSN: (.+)$/m)?.[1];
-    const token = output.match(/^API token: (.+)$/m)?.[1];
+    const token = output.match(/^JWT: (.+)$/m)?.[1];
     const origin = output.match(/^Listening: (.+)$/m)?.[1];
     if (!dsn || !token || !origin)
       throw new Error(`unexpected startup output: ${output}`);

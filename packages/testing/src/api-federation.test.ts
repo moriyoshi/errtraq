@@ -1,8 +1,6 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   type EventId,
-  hashApiToken,
   type IssueId,
   summarizeBatch,
   type Timestamp,
@@ -16,6 +14,7 @@ import {
   MemoryKV,
 } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 async function setup(withArchive: boolean) {
   const store = new MemoryActiveStore();
@@ -28,12 +27,8 @@ async function setup(withArchive: boolean) {
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read"],
-  });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  headers = await ta.headers("org", ["event:read"]);
   const projectId = boot.project.id;
   const rows = [1, 2, 3, 4].map((n) => {
     const receivedAt = new Date(
@@ -68,6 +63,7 @@ async function setup(withArchive: boolean) {
       row,
     );
   const app = createApiApp({
+    auth: ta.settings,
     store,
     clock,
     blobs: new MemoryBlobStore(),
@@ -75,7 +71,7 @@ async function setup(withArchive: boolean) {
   });
   return { store, archive, app, rows, projectId };
 }
-const headers = { authorization: "Bearer errtraq_secret" };
+let headers: { authorization: string } = { authorization: "" };
 const nextCursor = (response: Response) =>
   /rel="next"; results="true"; cursor="([^"]+)"/.exec(
     response.headers.get("link") ?? "",

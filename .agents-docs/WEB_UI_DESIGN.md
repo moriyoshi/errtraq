@@ -90,7 +90,7 @@ serves the UI there.
   `/projects/<project number>/locations/<region>/services/<service>`
   (https://docs.cloud.google.com/iap/docs/signed-headers-howto), which the module computes. The page
   warns that "Cloud Run enforces IAP policies before performing IAM checks", so Pub/Sub and Scheduler
-  callers and API-token clients would be refused: IAP belongs on a service of its own.
+  callers and Bearer-JWT clients would be refused: IAP belongs on a service of its own.
 
 **Ingest is not a browser surface.** Ingest authenticates DSN public keys from any origin, needs
 public CORS and a public invoker, and cannot take part in IAP or OIDC. IAP, the invoker setting and
@@ -104,15 +104,14 @@ is reachable from page JavaScript.
 
 ### Authentication: Bearer passthrough in two phases
 
-**Phase 1, API token.** The user pastes an existing organization API token
-(`ProjectRepo.createToken` tokens, the same ones `sentry-cli` uses). The SPA keeps it in
-`sessionStorage` and sends `Authorization: Bearer <token>`. This needs no backend change and
-also lets the same UI point at Sentry or GlitchTip. Scope checks remain in `api.ts`; the UI
+**Phase 1, pasted JWT.** (AUTH-a: opaque API tokens no longer exist.) The user pastes a JWT, for
+example one minted with `errtraq token mint`, the same kind `sentry-cli` uses. The SPA keeps it in
+`sessionStorage` and sends `Authorization: Bearer <token>`. It also lets the same UI point at a server that takes bearer tokens. Scope checks remain in `api.ts`; the UI
 reads the token's scopes from the `whoami` route to hide actions it cannot perform.
 
 **Phase 2, OIDC.** The SPA performs Authorization Code + PKCE against any OIDC provider
 (Cognito, Google, Entra ID, Auth0, Keycloak) and sends the access token as the Bearer token.
-The API distinguishes a JWT from an opaque API token and verifies it in `http` with
+The API verifies a JWT in `http` with
 Web-standard APIs only: JWKS fetched with `fetch` and cached, signature checked with
 WebCrypto, `iss` / `aud` / `exp` / `nbf` validated. (Implemented in UI-e with the JWKS cached in
 per-instance memory rather than KV, so the API role needs no new KV grant; see ARCHITECTURE.md,
@@ -121,15 +120,15 @@ per-instance memory rather than KV, so the API role needs no new KV grant; see A
 Authorization maps claims to the existing token model, so there is no user table:
 
 ```ts
-// stack config, illustrative
-oidc: {
+// stack config, illustrative (`oidc` is the deprecated one-issuer form of `issuers: [...]`)
+issuers: [{
   issuer: "https://accounts.example.com",
   audience: "errtraq-ui",
   grants: [
     { claim: "groups", value: "errtraq-acme-admins", org: "acme", scopes: ["event:read", "event:write"] },
     { claim: "groups", value: "errtraq-acme-viewers", org: "acme", scopes: ["event:read"] },
   ],
-}
+}]
 ```
 
 The verified JWT becomes the same `{ orgId, scopes }` principal the handlers already receive,
@@ -138,14 +137,13 @@ needs per-user state (assignment, bookmarks, "seen by").
 
 **How identity reaches the page (UI-g).** Behind an identity-aware proxy or with a Bearer JWT the
 static page never sees the assertion: the SPA calls `GET /api/0/` (`whoami`), the API verifies
-the credential and returns a filtered view. `user` is `null` for an API token, otherwise
-`{ id, email?, name? }`; `name` is the first string among the `name`, `preferred_username` and
+the credential and returns a filtered view. `user` is `{ id, email?, name? }` (the subject of an errtraq-signed JWT included); `name` is the first string among the `name`, `preferred_username` and
 `nickname` claims (trimmed, control characters removed, at most 256 characters). The
 organization comes back as `errtraq.principal.organization: { id, slug }` (omitted when the
 lookup finds nothing). No other claim, no group and no raw assertion is ever returned. Every
 `/api/0/*` response carries `Cache-Control: private, no-store` (set in the auth middleware, so
 401, 403 and 404 included), independently of the CDN behavior. The header shows the label (name,
-else email, else subject, else "API token"), a kind badge and the organization slug, with the
+else email, else subject, else "Signed in"), a kind badge and the organization slug, with the
 sign-out control inside the same element.
 
 Two alternatives were considered and rejected. Rewriting the HTML at the edge to inline the

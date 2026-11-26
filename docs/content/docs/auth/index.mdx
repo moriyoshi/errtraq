@@ -1,0 +1,61 @@
+---
+title: Signing in to the API
+description: The API accepts JWTs only, from external issuers, CI providers or your own errtraq key.
+---
+
+The API accepts no opaque tokens. Every `/api/0/*` caller (the web UI, `sentry-cli`, CI jobs, scripts) sends
+`Authorization: Bearer <jwt>`; a browser behind an identity-aware proxy can instead send the proxy's signed assertion.
+Releases before this change had `errtraq_...` API tokens, `errtraq token rotate|list|revoke` and token storage in every
+store. They are gone: a Bearer that is not a JWT is a 401, and the SQL migration drops the token table.
+
+## Issuers
+
+A deployment trusts a list of issuers in the platform config (`issuers`, on standalone, AWS Lambda and Cloud Run). A token
+is verified by the issuer whose `issuer` equals the token's `iss`, with that issuer's keys and rules and no other's. An
+unknown `iss` is a 401. Issuers must be distinct. The proxy source, when configured, is tried first and a failed
+assertion is final.
+
+```ts
+awsLambda({
+  issuers: [
+    // An external OIDC provider (keys by discovery unless jwksUri or jwks is given).
+    {
+      issuer: "https://login.example.com/",
+      audience: "errtraq",
+      grants: [{ claim: "groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read", "event:write"] }],
+    },
+    // GitHub Actions (preset; see CI).
+    {
+      preset: "github-actions",
+      audience: "https://errtraq.example.com",
+      grants: [{ claim: "repository", value: "acme/web", org: "my-org", scopes: ["event:read", "event:write"] }],
+    },
+    // Your own key (preset; see errtraq-signed JWTs). The grants come from the token itself.
+    { preset: "errtraq", issuer: "errtraq:my-stack", jwks: publicKeys },
+  ],
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `issuer` | Exact `iss`. HTTPS (plain HTTP only for loopback); `errtraq:<stack name>` for the errtraq preset. |
+| `audience`, `audienceClaim` | Required audience, and the claim that holds it (`aud` by default, `client_id` for Cognito access tokens). |
+| `jwksUri`, `jwks` | Key source: OpenID discovery from `issuer` by default, an explicit key set URL, or an inline key set. |
+| `algorithms`, `tokenUse`, `typ` | Accepted `alg` values, a required claim value such as `token_use: access`, accepted `typ` headers. |
+| `maxLifetimeSec` | Cap on a token's lifetime from `iat` (default 24 hours; up to 30 days, 90 days for the errtraq preset). |
+| `notBefore` | Seconds since the epoch or an ISO 8601 time: tokens whose `iat` is earlier are rejected. |
+| `grants` | `{ claim, value, org, scopes }` rules: a top-level claim equal to (or an array containing) `value`, no wildcards. |
+| `preset` | `github-actions`, `gitlab` or `errtraq`: defaults and stricter rules for that family. |
+
+The earlier single `oidc` object is still accepted as a one-element list and is deprecated.
+
+The settings travel to the function as `ERRTRAQ_AUTH_CONFIG`. Lambda limits all environment variables together to 4 KB
+(the sign-in settings may use 3072 bytes) and Cloud Run limits one variable to 32 KB (30 KB here). A list that does not
+fit fails stack validation with a message naming the limit, not at deploy time. Keep key sets small and prefer
+discovery for external issuers.
+
+## Where next
+
+- [CI providers](/docs/auth/ci): GitHub Actions and GitLab, with `sentry-cli` examples.
+- [errtraq-signed JWTs](/docs/auth/errtraq-keys): your own key, `errtraq keys generate` and `errtraq token mint`, rotation.
+- [Local development](/docs/auth/development): the built-in development issuer behind `errtraq dev`.

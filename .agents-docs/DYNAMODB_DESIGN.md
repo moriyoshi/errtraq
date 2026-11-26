@@ -53,7 +53,7 @@ DynamoDB `Scan` or a filtered full-table scan.
 
 Every table item has string `PK` and `SK`. The base event key is a distinct partition key
 `EV|project|eventId` / `DATA`; issue is `IS|project|issueId` / `DATA`. These distribute event
-items without a fixed set of base-table shards. Other items are org, project, token, release,
+items without a fixed set of base-table shards. Other items are org, project, release,
 bundle, archive state, erasure state, active-key guard and natural-key markers. Components use
 collision-free framing; equality hashes are domain separated and verified against the stored
 original where appropriate. Validate UTF-8 key sizes (PK <=2048, SK <=1024 bytes) and actual
@@ -64,7 +64,7 @@ lever; JSON and non-payload fields can still exceed the limit.
 
 `KEY|publicKey` / `DATA` makes `getKey` one strong GetItem. Maintain a key-ID ownership marker
 and project key-list GSI; changing a public key transactionally moves its direct item and
-markers. Strong unique marker items protect org slug, `(org, project slug)`, token hash,
+markers. Strong unique marker items protect org slug, `(org, project slug)`,
 `(project, release version)`, public/key IDs and debug ID. Conditions allow the existing
 owner and reject another with `ConflictError`; rename conditionally deletes the old marker.
 An active-key guard makes `getOrCreateActiveKey` atomic even with concurrent candidates.
@@ -315,9 +315,9 @@ capacity. User-visible pages may be eventually incomplete even after hydration.
 | Port operation | One access pattern and typical cost |
 | --- | --- |
 | `projects.getOrg`, `get` | G entity: ~1 RRU. |
-| `getOrgBySlug`, `getProjectBySlug`, `getTokenByHash` | G unique marker then G entity: ~2 RRU. |
+| `getOrgBySlug`, `getProjectBySlug` | G unique marker then G entity: ~2 RRU. |
 | `getKey` | G `KEY|publicKey`: ~1 RRU on ingest. |
-| `putOrg`, `projects.put`, `putKey`, `putToken` | G existing entity; TX conditional entity + natural markers, and old marker delete on rename. ~1 RRU + 4..8 WRU plus entity-list GSI changes; API role needs metadata delete permission. |
+| `putOrg`, `projects.put`, `putKey` | G existing entity; TX conditional entity + natural markers, and old marker delete on rename. ~1 RRU + 4..8 WRU plus entity-list GSI changes; API role needs metadata delete permission. |
 | `getOrCreateActiveKey` | G active guard and current key; TX guarded guard/direct key/markers; retry loser. ~2 RRU + >=6 WRU. |
 | `projects.listByOrg` | Q `project-org` partition of the organization and B candidates; one Query per page, no cross-organization filtering. |
 | `projects.list`, `listKeys` | Q `entity-list` global project / project-key scope and B candidates; listKeys drains pages. Page cost = eventual Q + one strong item read per candidate. |
@@ -415,7 +415,7 @@ not reinterpret old keys in place. Module output names can remain stable.
   namespaces where IAM `dynamodb:LeadingKeys` permits it; do not hide table-wide DeleteItem in
   ordinary write. If IAM cannot safely enforce the desired namespace restriction, surface that
   broader grant explicitly for review. Blob manifests need separate purpose-scoped grants.
-  The stage 1 module reserves `ORGSLUG|`, `PROJECTSLUG|`, `TOKEN|`, `RELEASE|`, `KEY|`,
+  The stage 1 module reserves `ORGSLUG|`, `PROJECTSLUG|`, `TOKEN|` (no longer written, see the AUTH-a note), `RELEASE|`, `KEY|`,
   `KEYID|`, `DEBUG|` and `BUNDLE|` as the only metadata-deletion PK prefixes, and requires
   LeadingKeys to be present. Implementations must use these prefixes for deletable metadata;
   changing the encoding requires a policy change. Event and issue keys remain outside this grant.
@@ -515,3 +515,14 @@ role-specific IAM incl. `BatchWriteItem`, `metadata-delete` and optional fence; 
 and archival safety; real `ConditionCheck` vs `ConditionCheck` contention and K-shard closure;
 active/archive latest-pointer repair. Stage 4's queue/DLQ proof and object-store assumptions are
 separate prerequisites, not established by a successful 500-way test.
+
+## AUTH-a: API token items are no longer used
+
+The API takes JWTs only, so the store no longer writes or reads token items (`TOKEN|<hash>`, the
+`KEYID|token|<id>` owner markers and, for tokens written after M1g, the `entity-list` index entries
+under the partition `tokens:<orgId>`). Existing items are inert. There is no runtime cleanup (no table
+scan). To remove them, an operator can Query the `entity-list` index partition `tokens:<orgId>` (the
+org ids are in the `ORG|` items) and delete the items it names and their `KEYID|token|...` markers
+with credentials that hold the metadata-delete permission; items written before the org index
+existed cannot be enumerated without a scan and may simply be left (they hold only a SHA-256 hash
+and are never read).

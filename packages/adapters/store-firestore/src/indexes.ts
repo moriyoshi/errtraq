@@ -36,8 +36,6 @@ export const compositeIndexes: readonly CompositeIndex[] = [
     collection: "bundles",
     fields: [asc("state"), asc("pendingExpiresAt"), name("ASC")],
   },
-  // projects.listTokens: tokens of one organization ordered by token ID
-  { collection: "tokens", fields: [asc("orgId"), asc("id"), name("ASC")] },
   // meta.listErasureRequests filtered by both project and state
   {
     collection: "erasures",
@@ -55,7 +53,6 @@ export const fieldExemptions: readonly { collection: string; field: string }[] =
     "orgs",
     "projects",
     "keys",
-    "tokens",
     "issues",
     "events",
     "releases",

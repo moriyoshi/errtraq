@@ -54,7 +54,10 @@ describe("Cloud SQL run stack (run 2)", () => {
     expect(text).toContain('protection: "disposable"');
     expect(text).not.toContain("tcp");
     expect(text).not.toContain("vpc");
-    expect(text).not.toContain("node:fs");
+    // The errtraq issuer's public key set is read from a file the operator generated.
+    expect(text).toContain('preset: "errtraq"');
+    expect(text).toContain('requiredEnv("ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE")');
+    expect(text).not.toContain("serverCa");
   });
   it("variant private-ip pins the server CA from a file and uses Direct VPC egress", () => {
     const text = renderSqlRunStack({ variant: "private-ip", rateLimit: 5 });
@@ -64,6 +67,14 @@ describe("Cloud SQL run stack (run 2)", () => {
     expect(text).toContain("vpc: { network, subnetwork }");
     expect(text).toContain("serverName ? { serverName } : {}");
     expect(text).toContain("rateLimit: 5");
+  });
+  it("both run stacks trust the operator's errtraq key and name the issuer after the stack", () => {
+    expect(renderRunStack({ stackName: "g8-x" })).toContain(
+      'issuer: "errtraq:g8-x"',
+    );
+    expect(
+      renderSqlRunStack({ variant: "socket", stackName: "g8-x" }),
+    ).toContain('issuer: "errtraq:g8-x"');
   });
   it("embeds no environment value and rejects bad options", () => {
     for (const variant of ["socket", "private-ip"])

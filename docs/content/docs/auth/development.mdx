@@ -1,0 +1,24 @@
+---
+title: Local development
+description: The built-in development issuer behind errtraq dev, and the UI's single sign-on without an identity provider.
+---
+
+`errtraq dev --stack stacks/local.ts` serves a development OpenID issuer under `/_dev/oidc/` and prints a minted JWT for
+command line use:
+
+```text
+JWT: <errtraq-signed jwt>
+Sign-in: http://localhost:5173/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
+```
+
+Start the UI with `pnpm --filter @moriyoshi/errtraq-ui dev` (its `.env.development` points at that issuer) and press
+"Sign in with single sign-on": you are signed in as the fixed local user, with no password.
+
+The issuer implements discovery, the key set, `authorize` and `token` for Authorization Code with PKCE (S256) only. It
+matches the redirect URI exactly against `<ui origin>/auth/callback` for the server's own origin, `apiCorsOrigins` and the
+Vite dev server, issues single-use codes that expire after 60 seconds, and signs with a key kept in the `tokenDirectory`
+(`dev-oidc-key.jwk`, mode 0600, next to `dev-errtraq-key.jwk` for the minted JWT).
+
+**Safety.** It signs anyone in, so the standalone setting `devIssuer: true` (which `errtraq dev` implies) is refused
+unless the server binds to a loopback host (`127.0.0.1`, `localhost`, `::1`) with a fixed port; with another binding
+`errtraq dev` still prints the minted JWT but serves no sign-in issuer. AWS Lambda and Cloud Run reject `devIssuer`.

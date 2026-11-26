@@ -4,12 +4,14 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
   isEnvRef,
   isVariableRef,
   type PlatformManifest,
   type PlatformSelection,
+  rawAuthSettings,
   stackValue,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
@@ -83,7 +85,7 @@ const role = z.enum([
 ]);
 /**
  * An IAM member that may invoke the bootstrap service. Only named principals: `allUsers` and
- * `allAuthenticatedUsers` would expose a service that runs migrations and mints API tokens.
+ * `allAuthenticatedUsers` would expose a service that runs migrations and runs bootstrap.
  */
 export const OPERATOR_MEMBER =
   /^(?:(?:user|group|serviceAccount):[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|domain:[A-Za-z0-9.-]+\.[A-Za-z]{2,})$/;
@@ -135,6 +137,7 @@ const apiPublicOrigin = z
 const IAP_AUDIENCE_PLACEHOLDER = "/projects/0/locations/region/services/api";
 /** The sign-in settings as validated at stack time: `iap` supplies the missing IAP audience. */
 function authForValidation(config: {
+  issuers?: unknown;
   oidc?: unknown;
   proxyAuth?: unknown;
   iap?: unknown;
@@ -154,13 +157,11 @@ function authForValidation(config: {
 }
 /** JSON size of the sign-in settings, with each config reference counted as a placeholder. */
 function authConfigBytes(config: {
+  issuers?: unknown;
   oidc?: unknown;
   proxyAuth?: unknown;
 }): number {
-  const { value } = withoutReferences({
-    ...(config.oidc === undefined ? {} : { oidc: config.oidc }),
-    ...(config.proxyAuth === undefined ? {} : { proxy: config.proxyAuth }),
-  });
+  const { value } = withoutReferences(rawAuthSettings(config));
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 const accountId = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
@@ -209,7 +210,7 @@ export const configSchema = z
     pushServiceAccountId: accountId.default("errtraq-push"),
     schedulerServiceAccountId: accountId.default("errtraq-scheduler"),
     cronRetryCount: z.number().int().min(0).max(5).default(3),
-    /** Secret Manager secret id the optional `bootstrap` role creates (DSN and first API token). */
+    /** Secret Manager secret id the optional `bootstrap` role creates (the DSN). */
     bootstrapSecretName: z
       .string()
       .regex(/^[A-Za-z0-9_-]{1,255}$/)
@@ -253,7 +254,17 @@ export const configSchema = z
      * Delivered as ERRTRAQ_AUTH_CONFIG (JSON); only `variable` references, and only for issuer,
      * audience, signer and team. The API service needs egress to the IdP unless `jwks` is inline.
      */
+    issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
+    /** @deprecated Use `issuers`; accepted as a one-element list. */
     oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+    /** The development issuer signs anyone in: it exists on the standalone platform only. */
+    devIssuer: z
+      .unknown()
+      .optional()
+      .refine(
+        (value) => value === undefined,
+        "devIssuer is only available on the standalone platform, bound to a loopback host",
+      ),
     /**
      * Identity asserted by a proxy in front of the API: signed assertion headers only (Google
      * IAP, Cloudflare Access, AWS ALB, Pomerium, generic). Plain identity headers are refused:
@@ -265,7 +276,7 @@ export const configSchema = z
      * requires IAP and run.invoker for the IAP service agent instead of skipping the invoker check;
      * `members` get `roles/iap.httpsResourceAccessor`. Needs `proxyAuth` with the `google-iap`
      * preset, whose audience defaults to `/projects/<number>/locations/<region>/services/<service>`.
-     * IAP in front of the service blocks DSN clients, API tokens and Pub/Sub and Scheduler calls, so
+     * IAP in front of the service blocks DSN clients, JWT API clients and Pub/Sub and Scheduler calls, so
      * the API service must be a service of its own (`split` ingest, consumer and cron away).
      */
     iap: z
@@ -300,6 +311,7 @@ export const configSchema = z
         ["iap", config.iap !== undefined],
         ["proxyAuth", config.proxyAuth !== undefined],
         ["oidc", config.oidc !== undefined],
+        ["issuers", config.issuers !== undefined],
         ["apiCorsOrigins", config.apiCorsOrigins !== undefined],
       ] as const)
         if (present)
@@ -312,14 +324,13 @@ export const configSchema = z
     const issue = (message: string) =>
       ctx.addIssue({ code: "custom", message });
     if (problem) issue(problem);
-    else if (
-      (config.oidc !== undefined || config.proxyAuth !== undefined) &&
-      !config.http.includes("api")
-    )
-      issue("oidc and proxyAuth need the api role exposed over HTTP");
+    else if (hasAuthSettings(config) && !config.http.includes("api"))
+      issue(
+        "issuers (or oidc) and proxyAuth need the api role exposed over HTTP",
+      );
     else if (authConfigBytes(config) > MAX_AUTH_CONFIG_BYTES)
       issue(
-        `oidc and proxyAuth serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Cloud Run limits one environment variable to 32 KB`,
+        `The sign-in settings (issuers, oidc, proxyAuth) serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Cloud Run limits one environment variable to 32 KB`,
       );
     if (isObject(signed) && signed.kind === "unsigned")
       issue(
@@ -386,6 +397,9 @@ export const manifest: PlatformManifest = {
     publicApiUrl: "string",
     "oidc.issuer": "string",
     "oidc.audience": "string",
+    "issuers.issuer": "string",
+    "issuers.audience": "string",
+    "issuers.jwks": "json",
     "proxyAuth.issuer": "string",
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
@@ -423,7 +437,7 @@ export const manifest: PlatformManifest = {
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
     throw new Error(
-      `${path}: only variable references are supported in oidc and proxyAuth on Cloud Run`,
+      `${path}: only variable references are supported in issuers, oidc and proxyAuth on Cloud Run`,
     );
   if (Array.isArray(value))
     value.forEach((item, i) => {
@@ -450,7 +464,7 @@ function assertEnvironmentFits(
     ...apiFunction.secretBindings.map((item) => item.binding),
   ];
   const supplied: [string, number][] = [
-    ...(config.oidc !== undefined || config.proxyAuth !== undefined
+    ...(hasAuthSettings(config)
       ? ([[AUTH_CONFIG_ENV, authConfigBytes(config)]] as [string, number][])
       : []),
     ...(config.publicIngestUrl
@@ -499,13 +513,18 @@ function authConfigInput(
   config: Resolved,
   apiFunction: DeploymentFunction | undefined,
 ): Record<string, InfraValue> | undefined {
-  if (config.oidc === undefined && config.proxyAuth === undefined)
-    return undefined;
+  if (!hasAuthSettings(config)) return undefined;
   if (!apiFunction)
-    throw new Error("oidc and proxyAuth need the api role exposed over HTTP");
+    throw new Error(
+      "issuers (or oidc) and proxyAuth need the api role exposed over HTTP",
+    );
+  assertVariableReferencesOnly(config.issuers, "issuers");
   assertVariableReferencesOnly(config.oidc, "oidc");
   assertVariableReferencesOnly(config.proxyAuth, "proxyAuth");
   return {
+    ...(config.issuers === undefined
+      ? {}
+      : { issuers: config.issuers as InfraValue }),
     ...(config.oidc === undefined ? {} : { oidc: config.oidc as InfraValue }),
     ...(config.proxyAuth === undefined
       ? {}

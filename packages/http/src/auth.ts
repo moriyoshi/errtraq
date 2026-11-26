@@ -1,11 +1,10 @@
 import {
   type ActiveStore,
-  type ApiTokenId,
+  API_SCOPES,
   type AuthSettings,
   type GrantSetting,
-  hashApiToken,
+  type IssuerSettings,
   type Logger,
-  type OidcSettings,
   type OrgId,
   type SignedProxySettings,
   type UnsignedProxySettings,
@@ -24,20 +23,23 @@ import {
   type KeySource,
   looksLikeJwt,
   PemKidKeySource,
+  unverifiedIssuer,
   verifyJwt,
 } from "./jwt.js";
 
 /** Who a request acts as: the one shape every route reads. */
 export interface Principal {
-  kind: "token" | "oidc" | "proxy";
+  /** `oidc` for an external or CI issuer, `errtraq` for an errtraq-signed JWT, `proxy` for a proxy. */
+  kind: "oidc" | "errtraq" | "proxy";
   orgId: OrgId;
   scopes: string[];
-  /** `sub` (or the forwarded user) for an OIDC or proxy principal. */
+  /** `sub` (or the forwarded user). */
   subject?: string;
   email?: string;
-  /** A sanitised display name from the fixed claim allow-list; never an API token's. */
+  /** A sanitised display name from the fixed claim allow-list. */
   displayName?: string;
-  tokenId?: ApiTokenId;
+  /** The issuer that signed the credential, for a JWT principal. */
+  issuer?: string;
 }
 
 /** Claims that may supply a display name, first match wins. Nothing else is ever surfaced. */
@@ -117,10 +119,34 @@ async function resolveGrants(
   };
 }
 
+/**
+ * Grants of an errtraq-signed JWT come from the token itself: an `org` claim and a space
+ * separated `scope` claim limited to the API's scope vocabulary. Anything else is refused, so a
+ * malformed or over-reaching token never narrows silently into a different grant.
+ */
+async function resolveErrtraqGrants(
+  store: ActiveStore,
+  claims: Claims,
+): Promise<{ orgId: OrgId; scopes: string[] } | typeof NO_GRANT> {
+  const slug = claims.org;
+  const scope = claims.scope;
+  if (typeof slug !== "string" || typeof scope !== "string") return NO_GRANT;
+  const scopes = scope.split(" ").filter(Boolean);
+  if (
+    scopes.length === 0 ||
+    !scopes.every((s) => (API_SCOPES as readonly string[]).includes(s))
+  )
+    return NO_GRANT;
+  const org = await store.projects.getOrgBySlug(slug);
+  if (!org) return NO_GRANT;
+  return { orgId: org.id, scopes: [...new Set(scopes)] };
+}
+
 function principalFrom(
-  kind: "oidc" | "proxy",
+  kind: Principal["kind"],
   claims: Claims,
   granted: { orgId: OrgId; scopes: string[] },
+  issuer?: string,
 ): Principal {
   const subject =
     typeof claims.sub === "string"
@@ -136,10 +162,11 @@ function principalFrom(
     ...(subject ? { subject } : {}),
     ...(typeof claims.email === "string" ? { email: claims.email } : {}),
     ...(displayName ? { displayName } : {}),
+    ...(issuer ? { issuer } : {}),
   };
 }
 
-/** Builds the per-request authenticator: API token, then configured proxy, then Bearer JWT. */
+/** Builds the per-request authenticator: the configured proxy first, then a Bearer JWT. */
 export function createAuthenticator(options: AuthenticatorOptions) {
   const { store, now, settings } = options;
   const fetchFn = options.fetch;
@@ -151,15 +178,25 @@ export function createAuthenticator(options: AuthenticatorOptions) {
     onFetchFailure,
   };
 
-  const oidc: OidcSettings | undefined = settings?.oidc;
-  const oidcKeys: KeySource | undefined = oidc
-    ? new JwksKeySource({
+  // One entry per issuer, keyed by the exact `iss`; a token is only ever tried against its own.
+  const issuers = new Map<
+    string,
+    { settings: IssuerSettings; keys: KeySource }
+  >();
+  for (const issuer of settings?.issuers ?? []) {
+    if (issuers.has(issuer.issuer))
+      throw new Error(`Duplicate issuer ${issuer.issuer}`);
+    issuers.set(issuer.issuer, {
+      settings: issuer,
+      keys: new JwksKeySource({
         ...common,
-        issuer: oidc.issuer,
-        ...(oidc.jwks ? { jwks: oidc.jwks } : {}),
-        ...(oidc.jwksUri ? { jwksUri: oidc.jwksUri } : {}),
-      })
-    : undefined;
+        // An errtraq issuer string is a label, never a discovery URL.
+        ...(issuer.preset === "errtraq" ? {} : { issuer: issuer.issuer }),
+        ...(issuer.jwks ? { jwks: issuer.jwks } : {}),
+        ...(issuer.jwksUri ? { jwksUri: issuer.jwksUri } : {}),
+      }),
+    });
+  }
 
   const signed: SignedProxySettings | undefined =
     settings?.proxy?.kind === "signed" ? settings.proxy : undefined;
@@ -187,28 +224,14 @@ export function createAuthenticator(options: AuthenticatorOptions) {
     : undefined;
   const unsignedHeaders = unsigned ? unsignedIdentityHeaders(unsigned) : [];
 
-  async function apiToken(bearer: string): Promise<AuthResult> {
-    const token = await store.projects.getTokenByHash(
-      await hashApiToken(bearer),
-    );
-    if (!token || token.revokedAt) return DENIED;
-    return {
-      ok: true,
-      principal: {
-        kind: "token",
-        orgId: token.orgId,
-        scopes: token.scopes,
-        tokenId: token.id,
-      },
-    };
-  }
-
   async function guarded(
     verify: () => Promise<{
-      kind: "oidc" | "proxy";
+      kind: Principal["kind"];
       claims: Claims;
       trusted: boolean;
-      grants: readonly GrantSetting[];
+      /** Absent for an errtraq-signed JWT, whose grants are in its claims. */
+      grants?: readonly GrantSetting[];
+      issuer?: string;
     }>,
   ): Promise<AuthResult> {
     let verified: Awaited<ReturnType<typeof verify>>;
@@ -220,16 +243,23 @@ export function createAuthenticator(options: AuthenticatorOptions) {
         onFetchFailure("unavailable");
       return DENIED;
     }
-    const granted = await resolveGrants(
-      store,
-      verified.grants,
-      verified.claims,
-      verified.trusted,
-    );
+    const granted = verified.grants
+      ? await resolveGrants(
+          store,
+          verified.grants,
+          verified.claims,
+          verified.trusted,
+        )
+      : await resolveErrtraqGrants(store, verified.claims);
     if ("ok" in granted) return granted;
     return {
       ok: true,
-      principal: principalFrom(verified.kind, verified.claims, granted),
+      principal: principalFrom(
+        verified.kind,
+        verified.claims,
+        granted,
+        verified.issuer,
+      ),
     };
   }
 
@@ -279,30 +309,52 @@ export function createAuthenticator(options: AuthenticatorOptions) {
     const bearer = request.headers
       .get("authorization")
       ?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    // 1. API tokens: never a JWT lookup, never the JWT verifier.
-    if (bearer?.startsWith("errtraq_")) return apiToken(bearer);
-    // 2. The configured proxy; a failed assertion is final.
+    // 1. The configured proxy; a failed assertion is final.
     const viaProxy = await proxy(request);
     if (viaProxy) return viaProxy;
-    // 3. A Bearer JWT.
+    // 2. A Bearer JWT, verified by the issuer it names and by no other. Anything that is not a
+    // JWT (an `errtraq_` string from an earlier release included) is simply not a credential.
     if (!bearer) return REQUIRED;
-    if (!oidc || !oidcKeys || !looksLikeJwt(bearer)) return DENIED;
+    if (!looksLikeJwt(bearer)) return DENIED;
+    const iss = unverifiedIssuer(bearer);
+    const entry = iss === undefined ? undefined : issuers.get(iss);
+    if (!entry) return DENIED;
+    const { settings: issuer, keys } = entry;
+    const isErrtraq = issuer.preset === "errtraq";
     return guarded(async () => {
-      const verified = await verifyJwt(bearer, oidcKeys, {
-        algorithms: oidc.algorithms ?? ["RS256", "ES256"],
-        issuer: oidc.issuer,
-        audience: oidc.audience,
-        ...(oidc.audienceClaim ? { audienceClaim: oidc.audienceClaim } : {}),
-        ...(oidc.tokenUse ? { tokenUse: oidc.tokenUse } : {}),
-        ...(oidc.typ ? { typ: oidc.typ } : {}),
-        ...(oidc.maxLifetimeSec ? { maxLifetimeSec: oidc.maxLifetimeSec } : {}),
+      const verified = await verifyJwt(bearer, keys, {
+        algorithms: issuer.algorithms ?? ["RS256", "ES256"],
+        issuer: issuer.issuer,
+        audience: issuer.audience,
+        ...(issuer.audienceClaim
+          ? { audienceClaim: issuer.audienceClaim }
+          : {}),
+        ...(issuer.tokenUse ? { tokenUse: issuer.tokenUse } : {}),
+        ...(issuer.typ ? { typ: issuer.typ } : {}),
+        ...(issuer.maxLifetimeSec
+          ? { maxLifetimeSec: issuer.maxLifetimeSec }
+          : {}),
         now,
       });
+      // `notBefore` revokes everything issued earlier; errtraq tokens always carry `iat`.
+      const iat = verified.claims.iat;
+      if (
+        (issuer.notBefore !== undefined || isErrtraq) &&
+        typeof iat !== "number"
+      )
+        throw new AuthError("iat required");
+      if (
+        issuer.notBefore !== undefined &&
+        typeof iat === "number" &&
+        iat < issuer.notBefore
+      )
+        throw new AuthError("issued before notBefore");
       return {
-        kind: "oidc",
+        kind: isErrtraq ? "errtraq" : "oidc",
         claims: verified.claims,
         trusted: false,
-        grants: oidc.grants,
+        ...(isErrtraq ? {} : { grants: issuer.grants ?? [] }),
+        issuer: issuer.issuer,
       };
     });
   };

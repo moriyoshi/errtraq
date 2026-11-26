@@ -1,6 +1,5 @@
 import {
   type ActiveStore,
-  type ApiToken,
   type ArchiveState,
   type ArtifactBundle,
   assertFacetKey,
@@ -21,7 +20,6 @@ import {
   type Release,
   type StoredEvent,
   statsIncrements,
-  summarizeApiToken,
   UnsupportedQueryError,
   VersionConflictError,
   withIdentifierLimits,
@@ -44,7 +42,6 @@ export class MemoryActiveStore implements ActiveStore {
   private orgs = new Map<string, Org>();
   private projectRows = new Map<string, Project>();
   private keys = new Map<string, ProjectKey>();
-  private tokens = new Map<string, ApiToken>();
   private issueRows = new Map<string, Issue>();
   private eventRows = new Map<string, StoredEvent>();
   private releaseRows = new Map<string, Release>();
@@ -157,42 +154,6 @@ export class MemoryActiveStore implements ActiveStore {
       copy(
         [...this.keys.values()].filter((key) => key.projectId === projectId),
       ),
-    getTokenByHash: async (hash) => copy(this.tokens.get(hash) ?? null),
-    createToken: async (token) => {
-      if (this.tokens.has(token.tokenHash)) return false;
-      if ([...this.tokens.values()].some((row) => row.id === token.id))
-        throw new ConflictError("Token ID exists");
-      this.tokens.set(token.tokenHash, copy(token));
-      return true;
-    },
-    putToken: async (token) => {
-      const other = this.tokens.get(token.tokenHash);
-      if (other && other.id !== token.id)
-        throw new ConflictError("Token exists");
-      for (const [value, row] of this.tokens)
-        if (row.id === token.id && value !== token.tokenHash)
-          this.tokens.delete(value);
-      this.tokens.set(token.tokenHash, copy(token));
-    },
-    listTokens: async (orgId, cursor, limit) =>
-      page(
-        [...this.tokens.values()]
-          .filter((token) => token.orgId === orgId)
-          .sort((a, b) => compareKeys([a.id], [b.id]))
-          .map(summarizeApiToken),
-        cursor,
-        limit,
-        (token) => [token.id],
-        JSON.stringify(["tokens", orgId]),
-      ),
-    revokeToken: async (orgId, id, at) => {
-      for (const [hash, row] of this.tokens)
-        if (row.id === id && row.orgId === orgId) {
-          if (!row.revokedAt) this.tokens.set(hash, { ...row, revokedAt: at });
-          return summarizeApiToken(copy(this.tokens.get(hash) as ApiToken));
-        }
-      return null;
-    },
   };
   private recordOne: (
     occurrence: import("@moriyoshi/errtraq-core").Occurrence,

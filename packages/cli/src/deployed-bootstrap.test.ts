@@ -1,7 +1,6 @@
 import {
   type BootstrapVault,
   bootstrapDeployed,
-  hashApiToken,
 } from "@moriyoshi/errtraq-core";
 import { MemoryActiveStore, MemoryKV } from "@moriyoshi/errtraq-testing";
 import { describe, expect, it, vi } from "vitest";
@@ -33,26 +32,34 @@ function fixture() {
   return { store, options, getSecret: () => value };
 }
 describe("deployed bootstrap", () => {
-  it("records bootstrap token metadata and backfills a pre-index token on rerun", async () => {
+  it("keeps no API token: the secret holds the DSN and identity only", async () => {
     const f = fixture();
     await bootstrapDeployed(f.options);
-    const org = (await f.store.projects.getOrgBySlug("org"))?.id;
-    if (!org) throw new Error("missing org");
-    const listed = (await f.store.projects.listTokens(org)).items;
-    expect(listed).toHaveLength(1);
-    expect(listed[0]).toMatchObject({ label: "bootstrap" });
-    expect(listed[0]?.createdAt).toBeDefined();
-    const hash = await hashApiToken(
-      (JSON.parse(f.getSecret() ?? "{}") as { token: string }).token,
-    );
-    const stored = await f.store.projects.getTokenByHash(hash);
-    if (!stored) throw new Error("missing token");
-    const { createdAt: _c, label: _l, ...legacy } = stored;
-    await f.store.projects.putToken(legacy);
+    const secret = JSON.parse(f.getSecret() ?? "null");
+    expect(Object.keys(secret).sort()).toEqual([
+      "dsn",
+      "orgId",
+      "projectId",
+      "stack",
+      "version",
+    ]);
+  });
+  it("accepts a secret written before API tokens were removed and leaves it as it is", async () => {
+    const f = fixture();
     await bootstrapDeployed(f.options);
-    const again = await f.store.projects.getTokenByHash(hash);
-    expect(again?.createdAt).toBeDefined();
-    expect(again?.label).toBe("bootstrap");
+    const legacy = {
+      ...JSON.parse(f.getSecret() ?? "null"),
+      token: `errtraq_${"a".repeat(64)}`,
+    };
+    const options = {
+      ...f.options,
+      vault: {
+        async claim() {
+          return { identifier: arn, value: JSON.stringify(legacy) };
+        },
+      },
+    };
+    expect(await bootstrapDeployed(options)).toBe(arn);
   });
   it("creates the project within the stack's maximum retention and rejects a longer existing one", async () => {
     const f = fixture();
@@ -163,7 +170,7 @@ describe("deployed bootstrap", () => {
       "@moriyoshi/errtraq-store-dynamodb/runtime",
     ]);
   });
-  it("converges concurrent and repeated calls on one stored token and DSN", async () => {
+  it("converges concurrent and repeated calls on one stored DSN", async () => {
     const f = fixture();
     const results = await Promise.all(
       Array.from({ length: 8 }, () => bootstrapDeployed(f.options)),
@@ -171,13 +178,7 @@ describe("deployed bootstrap", () => {
     expect(results).toEqual(Array(8).fill(arn));
     const secret = JSON.parse(f.getSecret() ?? "null");
     expect(secret.dsn).toMatch(/^https:\/\/[a-f0-9]+@ingest\.example\/\d+$/);
-    expect(secret.token).toMatch(/^errtraq_[a-f0-9]{64}$/);
-    expect(
-      await f.store.projects.getTokenByHash(await hashApiToken(secret.token)),
-    ).toMatchObject({
-      orgId: secret.orgId,
-      scopes: ["event:read", "event:write"],
-    });
+    expect(secret).not.toHaveProperty("token");
     expect(await bootstrapDeployed(f.options)).toBe(arn);
     expect(JSON.parse(f.getSecret() ?? "null")).toEqual(secret);
   });
@@ -191,19 +192,6 @@ describe("deployed bootstrap", () => {
     );
     expect(f.getSecret()).toBeUndefined();
   });
-  it("resumes safely if token registration fails after the secret was created", async () => {
-    const f = fixture();
-    const original = f.store.projects.createToken.bind(f.store.projects);
-    vi.spyOn(f.store.projects, "createToken")
-      .mockRejectedValueOnce(new Error("interrupted"))
-      .mockImplementation(original);
-    await expect(bootstrapDeployed(f.options)).rejects.toThrow("interrupted");
-    const secret = JSON.parse(f.getSecret() ?? "null");
-    expect(await bootstrapDeployed(f.options)).toBe(arn);
-    expect(
-      await f.store.projects.getTokenByHash(await hashApiToken(secret.token)),
-    ).not.toBeNull();
-  });
   it("rejects another deployment's secret without disclosing its contents", async () => {
     const f = fixture();
     await bootstrapDeployed(f.options);
@@ -213,28 +201,8 @@ describe("deployed bootstrap", () => {
     }).catch((value: unknown) => value);
     expect(String(error)).toContain("does not match");
     expect(String(error)).not.toContain(
-      JSON.parse(f.getSecret() ?? "null").token,
+      JSON.parse(f.getSecret() ?? "null").dsn,
     );
-  });
-  it("does not reactivate a revoked bootstrap token on a later run", async () => {
-    const f = fixture();
-    await bootstrapDeployed(f.options);
-    const saved = JSON.parse(f.getSecret() ?? "null");
-    const token = await f.store.projects.getTokenByHash(
-      await hashApiToken(saved.token),
-    );
-    if (!token) throw new Error("Missing token");
-    await f.store.projects.putToken({
-      ...token,
-      revokedAt:
-        "2025-01-01T00:00:00.000Z" as import("@moriyoshi/errtraq-core").Timestamp,
-    });
-    await expect(bootstrapDeployed(f.options)).rejects.toThrow(
-      "revoked or has changed",
-    );
-    expect(
-      (await f.store.projects.getTokenByHash(token.tokenHash))?.revokedAt,
-    ).toBeDefined();
   });
   it("uses Secrets Manager create-or-read and never exposes provider messages", async () => {
     const calls: string[] = [];

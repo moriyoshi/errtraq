@@ -1,8 +1,6 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   type EventId,
-  hashApiToken,
   type IssueId,
   type ProjectId,
   type StoredEvent,
@@ -13,8 +11,9 @@ import { describe, expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
-const auth = { authorization: "Bearer errtraq_secret" };
+let auth: { authorization: string } = { authorization: "" };
 const now = "2024-03-10T12:30:00.000Z";
 const ts = (iso: string) => iso as Timestamp;
 
@@ -30,12 +29,8 @@ async function setup(statsOn = true) {
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read", "event:write"],
-  });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  auth = await ta.headers("org", ["event:read", "event:write"]);
   const projectId = boot.project.id as ProjectId;
   let n = 0;
   const record = async (
@@ -73,7 +68,12 @@ async function setup(statsOn = true) {
       event,
     );
   };
-  const app = createApiApp({ store, clock, blobs: new MemoryBlobStore() });
+  const app = createApiApp({
+    auth: ta.settings,
+    store,
+    clock,
+    blobs: new MemoryBlobStore(),
+  });
   const get = (path: string) =>
     Promise.resolve(app.request(path, { headers: auth }));
   return { store, app, get, record, boot, projectId };

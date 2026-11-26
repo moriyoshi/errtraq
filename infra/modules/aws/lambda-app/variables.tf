@@ -80,7 +80,7 @@ variable "functions" {
 }
 variable "bootstrap_secret_name" {
   type        = string
-  description = "Name of the Secrets Manager secret the bootstrap function creates with the DSN and first API token; required exactly when a function has the bootstrap role. Its IAM access is limited to this one name."
+  description = "Name of the Secrets Manager secret the bootstrap function creates with the DSN; required exactly when a function has the bootstrap role. Its IAM access is limited to this one name."
   default     = null
   validation {
     condition     = var.bootstrap_secret_name == null ? true : can(regex("^[A-Za-z0-9/_+=.@-]{1,512}$", var.bootstrap_secret_name))

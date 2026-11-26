@@ -45,7 +45,7 @@ function Login() {
     } catch (e) {
       setError(
         isApiError(e, "unauthorized")
-          ? "That token was not accepted."
+          ? "That JWT was not accepted."
           : e instanceof Error
             ? e.message
             : "Login failed.",
@@ -61,13 +61,14 @@ function Login() {
         <button type="button" class="primary" disabled={busy()} onClick={sso}>
           Sign in with single sign-on
         </button>
-        <p class="muted">Or use an API token.</p>
+        <p class="muted">Or paste a JWT.</p>
       </Show>
       <p class="muted">
-        Paste an API token. It stays in this tab's session storage and is sent
-        as a Bearer token.
+        Paste a JWT (one minted with <code>errtraq token mint</code>, or one
+        from your identity provider). It stays in this tab's session storage and
+        is sent as a Bearer token.
       </p>
-      <label for="token">API token</label>
+      <label for="token">JWT</label>
       <input
         id="token"
         name="token"

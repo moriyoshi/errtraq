@@ -1,9 +1,7 @@
 import {
-  type ApiTokenId,
   type ArtifactBundleId,
   bootstrapProject,
   bundleDebugIdsDigest,
-  hashApiToken,
   type ReleaseId,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
@@ -11,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 const DEBUG_ID = "11111111-1111-4111-8111-111111111111";
 const CHECKSUM = "a".repeat(40) as ArtifactBundleId;
@@ -26,17 +25,19 @@ async function setup() {
     orgSlug: "org",
     projectSlug: "project",
   });
-  await store.projects.putToken({
-    id: "t" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read"],
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  const auth = await ta.headers("org", ["event:read"]);
+  const app = createApiApp({
+    auth: ta.settings,
+    store,
+    clock,
+    blobs: new MemoryBlobStore(),
+    ids,
   });
-  const app = createApiApp({ store, clock, blobs: new MemoryBlobStore(), ids });
   const get = (path: string) =>
     Promise.resolve(
       app.request(`http://errtraq.test${path}`, {
-        headers: { authorization: "Bearer errtraq_secret" },
+        headers: auth,
       }),
     );
   const release = {

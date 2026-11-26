@@ -1,4 +1,4 @@
-import { bootstrapDeployed, hashApiToken } from "@moriyoshi/errtraq-core";
+import { bootstrapDeployed } from "@moriyoshi/errtraq-core";
 import { activeStoreContract, MemoryKV } from "@moriyoshi/errtraq-testing";
 import { Kysely, sql } from "kysely";
 import pg from "pg";
@@ -122,9 +122,10 @@ suite("Postgres", () => {
     ]);
     expect(results).toEqual(["arn:bootstrap", "arn:bootstrap"]);
     const saved = JSON.parse(secret ?? "null");
-    expect(
-      await right.projects.getTokenByHash(await hashApiToken(saved.token)),
-    ).toMatchObject({ orgId: saved.orgId });
+    expect(saved).not.toHaveProperty("token");
+    expect(await right.projects.getOrg(saved.orgId)).toMatchObject({
+      id: saved.orgId,
+    });
     expect(await bootstrapDeployed({ ...options, store: left })).toBe(
       "arn:bootstrap",
     );
@@ -381,7 +382,6 @@ suite("Postgres", () => {
       "orgs",
       "projects",
       "keys",
-      "tokens",
       "releases",
       "bundles",
       "archive_states",
@@ -432,7 +432,6 @@ suite("Postgres", () => {
       "select * from projects order by pk limit 20",
       "select * from keys where project_id = '1'",
       "select * from keys where lookup = 'lookup1'",
-      "select * from tokens where lookup = 'lookup1'",
       "select * from releases where project_id = '1' and lookup = 'lookup1'",
       "select * from releases where project_id = '1' order by pk limit 20",
       "select * from bundles where project_id = '1' and scope = 'scope1' order by pk limit 20",
@@ -441,7 +440,6 @@ suite("Postgres", () => {
       "orgs",
       "projects",
       "keys",
-      "tokens",
       "releases",
       "bundles",
       "archive_states",

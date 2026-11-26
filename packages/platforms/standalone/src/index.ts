@@ -4,7 +4,7 @@ import {
   ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
   ArchiveWorker,
-  authSettingsOf,
+  type AuthSettings,
   type BatchHandler,
   type BlobStore,
   bootstrapProject,
@@ -15,11 +15,16 @@ import {
   type CronHandler,
   createCronHandler,
   IngestService,
+  type IssuerSettings,
   type KV,
   type Logger,
+  mintErrtraqJwt,
+  parseAuthSettings,
   projectReader,
+  publicJwksOf,
   type Queue,
   RecordHandler,
+  rawAuthSettings,
   recoverStagedEnvelopes,
   releaseReader,
   runBundleCleanup,
@@ -28,11 +33,39 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { createApiApp, createIngestApp } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
-import { configSchema, type StandaloneConfig } from "./stack.js";
+import {
+  createDevIssuer,
+  DEV_CLIENT_ID,
+  DEV_ISSUER_PATH,
+  DEV_SUBJECT,
+} from "./dev-issuer.js";
+import {
+  configSchema,
+  devIssuerProblem,
+  type StandaloneConfig,
+} from "./stack.js";
 import { createUiHandler } from "./static-ui.js";
-import type { DevTokenManager } from "./token.js";
+import { devKey } from "./token.js";
 
 export { infra, manifest } from "./stack.js";
+
+/** What `prepare({ dev: true })` reports about the development issuer and the minted JWT. */
+export interface DevInfo {
+  token: string;
+  ttlSec: number;
+  issuer?: string;
+  clientId?: string;
+  signInUrl?: string;
+  /** Why no sign-in issuer is served (an unsafe binding). */
+  issuerDisabled?: string;
+}
+
+/** Issuer string of the errtraq-signed JWTs `errtraq dev` mints. */
+export const DEV_ERRTRAQ_ISSUER = "errtraq:dev";
+/** Lifetime of the JWT `errtraq dev` prints. */
+const DEV_TOKEN_TTL_SEC = 12 * 3600;
+/** The Vite dev server of the UI, which the development issuer accepts as a UI origin. */
+const VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
 export interface Bindings {
   store: ActiveStore;
   queue: Queue;
@@ -123,11 +156,84 @@ export function create({
   const clock = bindings.clock ?? { now: () => toTimestamp(new Date()) };
   const logger = bindings.logger ?? defaultLogger;
   let closeCurrent: (() => Promise<void>) | undefined;
+  let devRequested = false;
+  /** The development issuers, set up once per process (keys live in the token directory). */
+  let devSetup: ReturnType<typeof setUpDev> | undefined;
+  const origin = () => {
+    if (cfg.publicUrl) return new URL(cfg.publicUrl).origin;
+    const host =
+      cfg.host.includes(":") && !cfg.host.startsWith("[")
+        ? `[${cfg.host}]`
+        : cfg.host;
+    return `http://${host}:${cfg.port}`;
+  };
+  async function setUpDev() {
+    // `devIssuer: true` is strict. `errtraq dev` alone still gets its errtraq-signed JWT on any
+    // binding (the key stays in the token directory) but the sign-in issuer only where it is safe.
+    const problem = devIssuerProblem(cfg);
+    if (problem && cfg.devIssuer) throw new Error(problem);
+    const issuerUrl = `${origin()}${DEV_ISSUER_PATH}`;
+    const oidcKey = await devKey(cfg.tokenDirectory, "dev-oidc-key.jwk");
+    const errtraqKey = await devKey(cfg.tokenDirectory, "dev-errtraq-key.jwk");
+    const uiOrigins = [
+      ...new Set([origin(), ...(cfg.apiCorsOrigins ?? []), ...VITE_ORIGINS]),
+    ];
+    const dev = createDevIssuer({
+      issuer: issuerUrl,
+      privateJwk: oidcKey,
+      uiOrigins,
+    });
+    const scopes: ("event:read" | "event:write")[] = [
+      "event:read",
+      "event:write",
+    ];
+    const issuers: IssuerSettings[] = [
+      ...(problem
+        ? []
+        : [
+            {
+              issuer: issuerUrl,
+              audience: DEV_CLIENT_ID,
+              jwks: publicJwksOf(oidcKey),
+              algorithms: ["ES256" as const],
+              grants: [
+                { claim: "sub", value: DEV_SUBJECT, org: "default", scopes },
+              ],
+            },
+          ]),
+      {
+        preset: "errtraq",
+        issuer: DEV_ERRTRAQ_ISSUER,
+        audience: "errtraq",
+        jwks: publicJwksOf(errtraqKey),
+        algorithms: ["ES256"],
+      },
+    ];
+    return {
+      app: dev.app,
+      issuers,
+      errtraqKey,
+      issuerUrl,
+      oidcEnabled: !problem,
+      oidcDisabled: problem,
+    };
+  }
+  const dev = () => {
+    if (!(devRequested || cfg.devIssuer)) return undefined;
+    devSetup ??= setUpDev();
+    return devSetup;
+  };
   return {
     async close() {
       await closeCurrent?.();
     },
-    async prepare(rotate: boolean, devToken: DevTokenManager) {
+    /**
+     * Migrate, make sure the default organization, project and key exist and, for local
+     * development, set up the development issuers. `dev` turns the development issuer on exactly
+     * like `devIssuer: true` (it is refused the same way on a non-loopback host).
+     */
+    async prepare(options: { dev?: boolean } = {}) {
+      devRequested = options.dev === true;
       await bindings.store.migrate();
       // The single process owns the archive table too (`errtraq migrate` does the same offline).
       const archive = bindings.archive as
@@ -142,17 +248,38 @@ export function create({
         orgSlug: "default",
         projectSlug: "default",
       });
-      const token = await devToken(
-        bindings.store,
-        ids,
-        project.org.id,
-        cfg.tokenDirectory,
-        rotate,
-      );
+      const local = await dev();
       return {
-        token,
         publicKey: project.key.publicKey,
         projectId: project.project.id,
+        ...(local
+          ? {
+              dev: <DevInfo>{
+                /** The sign-in issuer, absent when the binding is not safe for it. */
+                ...(local.oidcEnabled
+                  ? {
+                      issuer: local.issuerUrl,
+                      clientId: DEV_CLIENT_ID,
+                      /** Where to sign in: this server when it serves the UI, else the Vite dev server. */
+                      signInUrl: `${
+                        environment?.ERRTRAQ_UI_DIR || cfg.uiDirectory
+                          ? origin()
+                          : VITE_ORIGINS[0]
+                      }/login`,
+                    }
+                  : { issuerDisabled: local.oidcDisabled }),
+                /** An errtraq-signed JWT for command line use (`SENTRY_AUTH_TOKEN`). */
+                token: await mintErrtraqJwt({
+                  privateJwk: local.errtraqKey,
+                  issuer: DEV_ERRTRAQ_ISSUER,
+                  org: "default",
+                  ttlSec: DEV_TOKEN_TTL_SEC,
+                  subject: "errtraq-dev-cli",
+                }),
+                ttlSec: DEV_TOKEN_TTL_SEC,
+              },
+            }
+          : {}),
       };
     },
     async start() {
@@ -201,8 +328,21 @@ export function create({
         bindings.queue.producer,
         logger,
       );
-      const auth = authSettingsOf(cfg);
+      const local = await dev();
+      const raw = rawAuthSettings(cfg);
+      const issuers = [
+        ...((raw.issuers as unknown[] | undefined) ?? []),
+        ...(local?.issuers ?? []),
+      ];
+      const auth: AuthSettings | undefined =
+        issuers.length > 0 || raw.oidc !== undefined || raw.proxy !== undefined
+          ? parseAuthSettings({
+              ...raw,
+              ...(issuers.length > 0 ? { issuers } : {}),
+            })
+          : undefined;
       const app = new Hono({ strict: false });
+      if (local?.oidcEnabled) app.route("/", local.app);
       app.get("/health", (c) => c.json({ status: "ok" }));
       if (cfg.http.includes("ingest"))
         app.route("/", createIngestApp(ingest, logger));

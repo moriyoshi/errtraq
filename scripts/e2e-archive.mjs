@@ -150,8 +150,8 @@ try {
     const m = /Listening: (http:\/\/\S+)/.exec(output);
     return m?.[1];
   }, "server start");
-  const token = /API token: (\S+)/.exec(output)?.[1];
-  assert.ok(token, "API token not printed");
+  const token = /^JWT: (\S+)/m.exec(output)?.[1];
+  assert.ok(token, "JWT not printed");
   const headers = { authorization: `Bearer ${token}` };
 
   // 4. A separate DuckDB session reads the Iceberg table through Lakekeeper.

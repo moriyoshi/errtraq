@@ -1112,10 +1112,17 @@ function inspect(input: unknown): {
         const kind = isVariableRef(value) ? "variable" : "env";
         const infraType =
           owner === "platform" && isVariableRef(value)
-            ? ownValue(
+            ? (ownValue(
                 platform.infrastructureConfigReferences,
                 path.slice("platform.config.".length),
-              )
+              ) ??
+              // `issuers.2.audience` is declared once as `issuers.audience`.
+              ownValue(
+                platform.infrastructureConfigReferences,
+                path
+                  .slice("platform.config.".length)
+                  .replace(/\.\d+(?=\.)/g, ""),
+              ))
             : undefined;
         if (infraType && path.startsWith("platform.config.")) {
           const actualType = ownValue(stack.variables, value.name)?.type;

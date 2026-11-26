@@ -241,7 +241,6 @@ describe("sql application level steps", () => {
     payload: {
       data: dataOf({
         dsn: "https://pk@ingest.example.test/7",
-        token: "api-token",
       }),
     },
   };

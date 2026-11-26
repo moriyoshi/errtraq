@@ -167,7 +167,7 @@ export interface BootstrapHandlerOptions {
 /**
  * Handler of the operator-invoked bootstrap service. The body is the request document
  * (non-secret options only); the result is a non-secret summary or a scrubbed error document.
- * The DSN and API token go to the bootstrap secret and are never returned or logged.
+ * The DSN goes to the bootstrap secret and is never returned or logged.
  * The response field `secret.arn` carries the Secret Manager version resource name.
  */
 export function createBootstrapHandler(

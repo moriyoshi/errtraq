@@ -31,7 +31,6 @@ const ok = {
   org: { id: "o1", slug: "org", created: true },
   project: { id: "1", slug: "project", retentionDays: 30, created: true },
   key: { created: true },
-  token: { id: "t1", created: false },
   secret: {
     arn: "arn:aws:secretsmanager:us-east-1:123456789012:secret:b-ABC123",
     created: true,
@@ -138,7 +137,7 @@ describe("remote bootstrap", () => {
       version: 1,
       error: {
         code: "Conflict",
-        message: "Bootstrap token is revoked or has changed",
+        message: "Bootstrap secret does not match this deployment",
       },
     };
     const f = fake(() => Response.json(failure));
@@ -233,13 +232,18 @@ describe("remote bootstrap", () => {
     expect(f.seen).toHaveLength(0);
   });
   it("prints ids and flags, never a credential", () => {
-    const parsed = parseRemoteBootstrapResponse(ok);
+    // A function deployed before API tokens were removed still reports one; it is ignored.
+    const parsed = parseRemoteBootstrapResponse({
+      ...ok,
+      token: { id: "t1", created: false },
+    });
+    expect(parsed).toEqual(ok);
     if (!parsed.ok) throw new Error("expected success");
     const text = formatRemoteBootstrap(parsed);
     expect(text).toContain("Organization org (o1): created");
-    expect(text).toContain("Bootstrap API token t1: already existed");
+    expect(text).not.toContain("API token");
     expect(text).toContain(
-      "read DSN and API token from Secrets Manager: arn:aws:secretsmanager",
+      "read the DSN from Secrets Manager: arn:aws:secretsmanager",
     );
   });
 });

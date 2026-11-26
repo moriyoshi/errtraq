@@ -427,7 +427,7 @@ it("counts the public URLs with the sign-in settings against Lambda's 4 KB", () 
     oidc: {
       issuer: "https://idp.example.com",
       audience: "errtraq",
-      grants: Array.from({ length: 12 }, (_, i) => ({
+      grants: Array.from({ length: 20 }, (_, i) => ({
         ...grant,
         value: `g${i}`,
       })),
@@ -529,4 +529,44 @@ it("rejects an oversized sign-in config before Terraform sees it", () => {
       oidc: { issuer: "https://idp.example.test", audience: "a", grants: many },
     }),
   ).toThrow(/3072 bytes/);
+});
+it("accepts several issuers, presets and an errtraq key set, and refuses duplicates", () => {
+  const jwks = variable("ERRTRAQ_JWKS");
+  expect(() =>
+    awsLambda({
+      issuers: [
+        {
+          preset: "github-actions",
+          audience: "https://errtraq.example.test",
+          grants: [{ ...grant, claim: "repository", value: "acme/web" }],
+        },
+        { preset: "errtraq", issuer: "errtraq:prod", jwks },
+        { issuer: "https://idp.example.test", audience: "a", grants: [grant] },
+      ] as never,
+    }),
+  ).not.toThrow();
+  const same = {
+    issuer: "https://idp.example.test",
+    audience: "a",
+    grants: [grant],
+  };
+  expect(() => awsLambda({ issuers: [same, same] as never })).toThrow(
+    /distinct/,
+  );
+  expect(() =>
+    awsLambda({
+      issuers: [{ preset: "errtraq", issuer: "errtraq:prod" }] as never,
+    }),
+  ).toThrow(/jwks is required/);
+});
+it("rejects a large issuer list at validation, not at deploy time", () => {
+  const issuers = Array.from({ length: 20 }, (_, i) => ({
+    issuer: `https://idp-${i}.example.test`,
+    audience: "audience-with-a-reasonably-long-name",
+    grants: [grant],
+  }));
+  expect(() => awsLambda({ issuers: issuers as never })).toThrow(/3072 bytes/);
+});
+it("refuses devIssuer on Lambda", () => {
+  expect(() => awsLambda({ devIssuer: true } as never)).toThrow(/standalone/);
 });

@@ -12,19 +12,6 @@ export function generatePublicKey(): string {
 export function generateEventId(): string {
   return crypto.randomUUID().replaceAll("-", "");
 }
-export function generateApiToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return `errtraq_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-export async function hashApiToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(token),
-  );
-  return Array.from(new Uint8Array(digest), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-}
 
 /** Canonical manifest digest: UTF-8 JSON of distinct debug IDs in byte order. */
 export async function bundleDebugIdsDigest(

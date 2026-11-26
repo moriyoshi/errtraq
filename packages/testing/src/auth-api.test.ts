@@ -1,8 +1,7 @@
 import {
-  type ApiTokenId,
   type AuthSettings,
   bootstrapProject,
-  hashApiToken,
+  type IssuerSettings,
   type Org,
   type OrgId,
   type SignedProxySettings,
@@ -21,6 +20,7 @@ import {
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth, type TestAuth } from "./test-auth.js";
 
 const ISS = "https://idp.example.test";
 const read = ["event:read"] as const;
@@ -38,18 +38,23 @@ const claims = (extra: Record<string, unknown> = {}) => ({
   exp: NOW + 300,
   ...extra,
 });
-const oidc = (extra: Partial<AuthSettings["oidc"]> = {}): AuthSettings => ({
-  oidc: {
-    issuer: ISS,
-    audience: "errtraq",
-    jwks: { keys: [rsa.publicJwk] },
-    grants: [
-      { claim: "groups", value: "viewers", org: "org", scopes: [...read] },
-      { claim: "groups", value: "editors", org: "org", scopes: [...write] },
-    ],
-    ...extra,
-  } as NonNullable<AuthSettings["oidc"]>,
+const oidc = (extra: Partial<IssuerSettings> = {}): AuthSettings => ({
+  issuers: [
+    {
+      issuer: ISS,
+      audience: "errtraq",
+      jwks: { keys: [rsa.publicJwk] },
+      grants: [
+        { claim: "groups", value: "viewers", org: "org", scopes: [...read] },
+        { claim: "groups", value: "editors", org: "org", scopes: [...write] },
+      ],
+      ...extra,
+    } as IssuerSettings,
+  ],
 });
+let ta: TestAuth;
+/** An errtraq-signed JWT for the bootstrap organization, valid at the fixed test time. */
+const secret = () => ta.mint("org", [...write], { now: NOW });
 
 async function setup(auth?: AuthSettings, fetchFn?: FetchLike) {
   const store = new MemoryActiveStore();
@@ -63,16 +68,14 @@ async function setup(auth?: AuthSettings, fetchFn?: FetchLike) {
   });
   const other: Org = { id: "org-2" as OrgId, slug: "other", name: "Other" };
   await store.projects.putOrg(other);
-  await store.projects.putToken({
-    id: "token" as ApiTokenId,
-    orgId: boot.org.id,
-    tokenHash: await hashApiToken("errtraq_secret"),
-    scopes: ["event:read", "event:write"],
-  });
   const app = createApiApp({
     store,
     clock,
-    ...(auth ? { auth } : {}),
+    // The errtraq issuer is always trusted, so a test always has a valid credential at hand.
+    auth: {
+      ...auth,
+      issuers: [...(auth?.issuers ?? []), ...ta.settings.issuers],
+    },
     ...(fetchFn ? { authFetch: fetchFn } : {}),
   });
   const call = (
@@ -91,25 +94,25 @@ async function setup(auth?: AuthSettings, fetchFn?: FetchLike) {
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 beforeAll(async () => {
+  ta = await createTestAuth({ now: NOW });
   rsa = await generateKey("RS256", "rsa-1");
   ec = await generateKey("ES256", "ec-1");
 });
 
 describe("Bearer OIDC", () => {
-  it("keeps API tokens working, with and without OIDC configured", async () => {
+  it("accepts an errtraq-signed JWT, with and without other issuers configured", async () => {
     for (const auth of [undefined, oidc()]) {
       const { call } = await setup(auth);
-      const res = await call("/api/0/", bearer("errtraq_secret"));
+      const res = await call("/api/0/", bearer(await secret()));
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
-        user: unknown;
+        user: { id: string };
         auth: { scopes: string[] };
         errtraq: { principal: { kind: string } };
       };
-      expect(body.user).toBeNull();
+      expect(body.user.id).toBe("errtraq");
       expect(body.auth.scopes).toEqual(["event:read", "event:write"]);
-      expect(body.errtraq.principal.kind).toBe("token");
-      expect((await call("/api/0/", bearer("errtraq_wrong"))).status).toBe(401);
+      expect(body.errtraq.principal.kind).toBe("errtraq");
     }
   });
   it("answers 401 to a JWT when OIDC is not configured", async () => {
@@ -118,9 +121,12 @@ describe("Bearer OIDC", () => {
       (await call("/api/0/", bearer(await mint(rsa, claims())))).status,
     ).toBe(401);
   });
-  it("never sends an errtraq_ token to the JWT verifier, nor looks a JWT up by hash", async () => {
+  it("answers 401 to every Bearer that is not a JWT, an errtraq_ string included", async () => {
     const { call } = await setup(oidc());
     expect((await call("/api/0/", bearer("errtraq_a.b.c"))).status).toBe(401);
+    expect(
+      (await call("/api/0/", bearer(`errtraq_${"a".repeat(64)}`))).status,
+    ).toBe(401);
     expect((await call("/api/0/", bearer("not-a-jwt"))).status).toBe(401);
     expect((await call("/api/0/")).status).toBe(401);
   });
@@ -149,7 +155,7 @@ describe("Bearer OIDC", () => {
   });
   it("answers 403 with no matching grant, with grants for two organizations, and for an unknown slug", async () => {
     const two = oidc();
-    two.oidc?.grants.push({
+    two.issuers[0]?.grants?.push({
       claim: "groups",
       value: "others",
       org: "other",
@@ -181,7 +187,7 @@ describe("Bearer OIDC", () => {
       ).status,
     ).toBe(200);
     const unknown = oidc();
-    unknown.oidc?.grants.push({
+    unknown.issuers[0]?.grants?.push({
       claim: "groups",
       value: "ghost",
       org: "nowhere",
@@ -272,7 +278,7 @@ describe("Bearer OIDC", () => {
       [jwksUri]: () => ({ body: JSON.stringify({ keys: [rsa.publicJwk] }) }),
     });
     const settings = oidc();
-    delete settings.oidc?.jwks;
+    delete settings.issuers[0]?.jwks;
     const { call } = await setup(settings, f.fetch);
     expect(
       (await call("/api/0/", bearer(await mint(rsa, claims())))).status,
@@ -289,6 +295,7 @@ describe("signed proxy assertions", () => {
     { claim: "email", value: "a@example.test", org: "org", scopes: [...write] },
   ];
   const proxy = (extra: Partial<SignedProxySettings>): AuthSettings => ({
+    issuers: [],
     proxy: { kind: "signed", grants, ...extra } as SignedProxySettings,
   });
   const csrfWrite = {
@@ -598,7 +605,7 @@ describe("signed proxy assertions", () => {
     );
     // Reads and Bearer API tokens are unaffected.
     expect((await call("/api/0/", assertion)).status).toBe(200);
-    const token = await call(url, bearer("errtraq_secret"), {
+    const token = await call(url, bearer(await secret()), {
       method: "PUT",
       body: "{}",
       headers: { "content-type": "text/plain" },
@@ -607,17 +614,17 @@ describe("signed proxy assertions", () => {
     void boot;
   });
 
-  it("precedence: errtraq_ token, then the proxy, then a Bearer JWT; a failed assertion is final", async () => {
+  it("precedence: the proxy, then a Bearer JWT; a failed assertion is final", async () => {
     const auth: AuthSettings = {
       ...oidc(),
-      ...proxy({
+      proxy: proxy({
         preset: "generic",
         header: "x-assert",
         issuer: ISS,
         audience: "errtraq",
         jwks: { keys: [ec.publicJwk] },
         assumeEmailVerified: true,
-      }),
+      }).proxy,
     };
     const { call } = await setup(auth);
     const jwt = await mint(rsa, claims());
@@ -629,20 +636,23 @@ describe("signed proxy assertions", () => {
           errtraq?: { principal: { kind: string } };
         }
       ).errtraq?.principal.kind;
-    expect(
-      await kindOf({ ...bearer("errtraq_secret"), "x-assert": good }),
-    ).toBe("token");
+    expect(await kindOf({ ...bearer(await secret()), "x-assert": good })).toBe(
+      "proxy",
+    );
+    expect(await kindOf(bearer(await secret()))).toBe("errtraq");
     expect(await kindOf({ ...bearer(jwt), "x-assert": good })).toBe("proxy");
     expect(await kindOf(bearer(jwt))).toBe("oidc");
     // A forged assertion is a 401 even beside a valid Bearer JWT.
     expect(
       (await call("/api/0/", { ...bearer(jwt), "x-assert": bad })).status,
     ).toBe(401);
-    // An errtraq_ token that is wrong stays 401 whatever else is present.
+    // The proxy comes first: a valid assertion is answered before any Bearer is looked at.
     expect(
       (await call("/api/0/", { ...bearer("errtraq_nope"), "x-assert": good }))
         .status,
-    ).toBe(401);
+    ).toBe(200);
+    // Without an assertion, a Bearer that is not a JWT is refused.
+    expect((await call("/api/0/", bearer("errtraq_nope"))).status).toBe(401);
     // An unconfigured header is never read.
     expect(
       (await call("/api/0/", { "x-goog-iap-jwt-assertion": good })).status,
@@ -658,6 +668,7 @@ describe("unsigned identity headers", () => {
   const unsigned = (
     extra: Partial<UnsignedProxySettings> = {},
   ): AuthSettings => ({
+    issuers: [],
     proxy: {
       kind: "unsigned",
       trustUnsignedHeaders: true,
@@ -697,7 +708,7 @@ describe("unsigned identity headers", () => {
       expect((await call("/api/0/", headers)).status).toBe(401);
   });
   it("does not fall through to a Bearer JWT when forged headers are present", async () => {
-    const both: AuthSettings = { ...oidc(), ...unsigned() };
+    const both: AuthSettings = { ...oidc(), proxy: unsigned().proxy };
     const { call } = await setup(both);
     const jwt = await mint(rsa, claims());
     expect(
@@ -812,6 +823,7 @@ describe("whoami identity and caching", () => {
   const unsigned = (
     extra: Partial<UnsignedProxySettings> = {},
   ): AuthSettings => ({
+    issuers: [],
     proxy: {
       kind: "unsigned",
       trustUnsignedHeaders: true,
@@ -832,13 +844,13 @@ describe("whoami identity and caching", () => {
     ...extra,
   });
 
-  it("API token: user is null, no display name, the organization is resolved", async () => {
+  it("errtraq-signed JWT: the subject under user, no display name, the organization is resolved", async () => {
     const { call, boot } = await setup();
-    const res = await call("/api/0/", bearer("errtraq_secret"));
+    const res = await call("/api/0/", bearer(await secret()));
     const body = await who(res);
-    expect(body.user).toBeNull();
+    expect(body.user).toEqual({ id: "errtraq" });
     expect(body.errtraq.principal).toEqual({
-      kind: "token",
+      kind: "errtraq",
       organization: { id: boot.org.id, slug: "org" },
     });
     expect(body.auth.scopes).toEqual(["event:read", "event:write"]);
@@ -864,6 +876,7 @@ describe("whoami identity and caching", () => {
 
   it("signed proxy: the same shape with kind proxy", async () => {
     const { call } = await setup({
+      issuers: [],
       proxy: {
         kind: "signed",
         preset: "generic",
@@ -977,15 +990,15 @@ describe("whoami identity and caching", () => {
   it("omits the organization instead of failing when it cannot be resolved", async () => {
     const { call, store } = await setup();
     const spy = vi.spyOn(store.projects, "getOrg").mockResolvedValue(null);
-    const res = await call("/api/0/", bearer("errtraq_secret"));
+    const res = await call("/api/0/", bearer(await secret()));
     expect(res.status).toBe(200);
-    expect((await who(res)).errtraq.principal).toEqual({ kind: "token" });
+    expect((await who(res)).errtraq.principal).toEqual({ kind: "errtraq" });
     spy.mockRestore();
   });
 
   it("sets Cache-Control: private, no-store on success, 401, 403 and 404", async () => {
     const { call } = await setup(oidc());
-    const ok = await call("/api/0/", bearer("errtraq_secret"));
+    const ok = await call("/api/0/", bearer(await secret()));
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe(NO_STORE);
     const anon = await call("/api/0/");
@@ -1012,14 +1025,11 @@ describe("whoami identity and caching", () => {
     // 404 after authentication, from a handler and from no route at all.
     const missing = await call(
       "/api/0/organizations/nope/projects/",
-      bearer("errtraq_secret"),
+      bearer(await secret()),
     );
     expect(missing.status).toBe(404);
     expect(missing.headers.get("cache-control")).toBe(NO_STORE);
-    const unrouted = await call(
-      "/api/0/no-such-route",
-      bearer("errtraq_secret"),
-    );
+    const unrouted = await call("/api/0/no-such-route", bearer(await secret()));
     expect(unrouted.status).toBe(404);
     expect(unrouted.headers.get("cache-control")).toBe(NO_STORE);
   });

@@ -93,7 +93,7 @@ the flag is `--remote`. Original sketch:
 - `errtraq bootstrap --remote` (name to settle) builds the same options as today and invokes the
   function synchronously. The payload carries only non-secret options (org and project slugs,
   retention, rate limits); the response carries only a non-secret summary.
-- The function runs migrations and the existing bootstrap, writes the DSN and API token to the
+- The function runs migrations and the existing bootstrap, writes the DSN to the
   bootstrap secret itself (it gets `secretsmanager:PutSecretValue` on that one secret), and is
   idempotent and resumable like the local path.
 - Postgres IAM needs a database user with `rds_iam` before IAM logins work. The Postgres selection

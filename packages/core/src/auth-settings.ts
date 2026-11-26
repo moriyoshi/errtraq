@@ -5,6 +5,7 @@ import { isEnvRef, isVariableRef } from "./stack-model.js";
 export const JWT_ALGORITHMS = ["RS256", "ES256", "PS256"] as const;
 export type JwtAlgorithm = (typeof JWT_ALGORITHMS)[number];
 const MAX_LIFETIME_SEC = 30 * 24 * 3600;
+const MAX_ISSUERS = 20;
 /** Plain HTTP is accepted for loopback hosts only (local development and tests). */
 function isLoopbackHttp(url: URL): boolean {
   return (
@@ -39,9 +40,28 @@ export interface TokenUseSetting {
   claim: string;
   value: string;
 }
-/** Bearer JWT from the SPA or any client (Authorization Code + PKCE happens in the browser). */
-export interface OidcSettings {
-  /** Exact `iss`; HTTPS (plain HTTP only for loopback). */
+/** Issuer presets: defaults and rules for a family of issuers. */
+export const ISSUER_PRESETS = ["github-actions", "gitlab", "errtraq"] as const;
+export type IssuerPreset = (typeof ISSUER_PRESETS)[number];
+/** Issuer of GitHub Actions OIDC tokens (GitHub Enterprise Server uses `https://<host>/_services/token`). */
+export const GITHUB_ACTIONS_ISSUER =
+  "https://token.actions.githubusercontent.com";
+/** Default audience of errtraq-signed JWTs. */
+export const ERRTRAQ_DEFAULT_AUDIENCE = "errtraq";
+/** Prefix of the fixed issuer string of errtraq-signed JWTs (`errtraq:<stack name>`). */
+export const ERRTRAQ_ISSUER_PREFIX = "errtraq:";
+/** Longest lifetime an errtraq-signed JWT may be given (a static secret without revocation). */
+export const ERRTRAQ_MAX_LIFETIME_SEC = 90 * 24 * 3600;
+/** Default cap on an errtraq-signed JWT's lifetime. */
+export const ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC = 24 * 3600;
+/**
+ * One trusted JWT issuer: a Bearer JWT is verified against exactly the issuer whose `issuer`
+ * equals the token's `iss`, with that issuer's keys and rules and no other's. External OIDC
+ * issuers, CI presets, errtraq-signed JWTs and the development issuer are all this shape.
+ */
+export interface IssuerSettings {
+  preset?: IssuerPreset;
+  /** Exact `iss`; HTTPS (plain HTTP only for loopback). `errtraq:<stack>` for the errtraq preset. */
   issuer: string;
   /** Required value of the audience claim. */
   audience: string;
@@ -49,7 +69,7 @@ export interface OidcSettings {
   audienceClaim?: string;
   /** Explicit key set URL; absent means OpenID discovery from the issuer. */
   jwksUri?: string;
-  /** Inline key set, for functions without egress to the IdP. */
+  /** Inline key set, for functions without egress to the IdP. Required by the errtraq preset. */
   jwks?: { keys: Record<string, unknown>[] };
   algorithms?: JwtAlgorithm[];
   /** Insist on a token kind, e.g. `{ claim: "token_use", value: "access" }`. */
@@ -57,8 +77,13 @@ export interface OidcSettings {
   /** Accepted `typ` header values, e.g. `["at+jwt"]`. */
   typ?: string[];
   maxLifetimeSec?: number;
-  grants: GrantSetting[];
+  /** Seconds since the epoch: tokens issued (`iat`) before it are rejected. */
+  notBefore?: number;
+  /** Claim-to-grant rules. Absent for the errtraq preset, whose grants come from the token. */
+  grants?: GrantSetting[];
 }
+/** The single-issuer setting of earlier releases (`oidc`): an issuer without a preset. */
+export type OidcSettings = IssuerSettings;
 export const SIGNED_PROXY_PRESETS = [
   "google-iap",
   "cloudflare-access",
@@ -120,11 +145,19 @@ export interface UnsignedProxySettings {
   grants: GrantSetting[];
 }
 export type ProxySettings = SignedProxySettings | UnsignedProxySettings;
+/** The runtime sign-in settings. `oidc` of earlier releases is folded into `issuers`. */
 export interface AuthSettings {
-  oidc?: OidcSettings;
+  issuers: IssuerSettings[];
   proxy?: ProxySettings;
 }
-export type AuthSettingsInput = Refable<AuthSettings>;
+/** What a stack file or `ERRTRAQ_AUTH_CONFIG` may hold: `oidc` is the deprecated one-issuer form. */
+export interface AuthSettingsRaw {
+  issuers?: IssuerSettings[];
+  /** @deprecated Use `issuers`; accepted as a one-element list. */
+  oidc?: IssuerSettings;
+  proxy?: ProxySettings;
+}
+export type AuthSettingsInput = Refable<AuthSettingsRaw>;
 
 const HEADER_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -208,20 +241,22 @@ function typList(value: unknown, at: string): string[] | undefined {
     fail(`${at} must be a non-empty list of strings`);
   return value as string[];
 }
-function lifetime(value: unknown, at: string): number | undefined {
+function lifetime(
+  value: unknown,
+  at: string,
+  max = MAX_LIFETIME_SEC,
+): number | undefined {
   if (value === undefined) return undefined;
   if (
     typeof value !== "number" ||
     !Number.isInteger(value) ||
     value < 60 ||
-    value > MAX_LIFETIME_SEC
+    value > max
   )
-    fail(
-      `${at} must be an integer number of seconds from 60 to ${MAX_LIFETIME_SEC}`,
-    );
+    fail(`${at} must be an integer number of seconds from 60 to ${max}`);
   return value;
 }
-function inlineJwks(value: unknown, at: string): OidcSettings["jwks"] {
+function inlineJwks(value: unknown, at: string): IssuerSettings["jwks"] {
   if (value === undefined) return undefined;
   if (
     !isRecord(value) ||
@@ -230,7 +265,7 @@ function inlineJwks(value: unknown, at: string): OidcSettings["jwks"] {
     !value.keys.every(isRecord)
   )
     fail(`${at} must be { keys: [...] } with at least one key`);
-  return value as OidcSettings["jwks"];
+  return value as IssuerSettings["jwks"];
 }
 function grants(value: unknown, at: string): GrantSetting[] {
   if (!Array.isArray(value) || value.length === 0)
@@ -271,11 +306,32 @@ function headerName(value: unknown, at: string): string {
   return name;
 }
 
-export function parseOidcSettings(raw: unknown): OidcSettings {
-  if (!isRecord(raw)) return fail("oidc must be an object");
+const ERRTRAQ_ISSUER = /^errtraq:[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** `notBefore` as seconds since the epoch, from seconds or an ISO 8601 timestamp. */
+function notBeforeOf(value: unknown, at: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isInteger(value) && value > 0)
+    return value;
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+  }
+  return fail(`${at} must be seconds since the epoch or an ISO 8601 timestamp`);
+}
+
+/**
+ * Validate one issuer and apply its preset's defaults and rules, so the verifier sees a fully
+ * resolved shape. Idempotent: a resolved issuer parses to itself.
+ */
+export function parseIssuerSettings(
+  raw: unknown,
+  at = "issuers[0]",
+): IssuerSettings {
+  if (!isRecord(raw)) return fail(`${at} must be an object`);
   exactKeys(
     raw,
     [
+      "preset",
       "issuer",
       "audience",
       "audienceClaim",
@@ -285,24 +341,69 @@ export function parseOidcSettings(raw: unknown): OidcSettings {
       "tokenUse",
       "typ",
       "maxLifetimeSec",
+      "notBefore",
       "grants",
     ],
-    "oidc",
+    at,
   );
-  const issuer = str(raw.issuer, "oidc.issuer");
-  checkIssuer(issuer, "oidc.issuer");
-  const jwksUri = optionalStr(raw.jwksUri, "oidc.jwksUri");
-  if (jwksUri) checkHttpsUrl(jwksUri, "oidc.jwksUri");
-  const jwks = inlineJwks(raw.jwks, "oidc.jwks");
-  if (jwksUri && jwks) fail("oidc: set jwksUri or jwks, not both");
-  const audienceClaim = optionalStr(raw.audienceClaim, "oidc.audienceClaim");
-  const algs = algorithms(raw.algorithms, "oidc.algorithms");
-  const use = tokenUse(raw.tokenUse, "oidc.tokenUse");
-  const typ = typList(raw.typ, "oidc.typ");
-  const maxLifetimeSec = lifetime(raw.maxLifetimeSec, "oidc.maxLifetimeSec");
+  const preset = raw.preset as IssuerPreset | undefined;
+  if (preset !== undefined && !ISSUER_PRESETS.includes(preset))
+    fail(`${at}.preset must be one of ${ISSUER_PRESETS.join(", ")}`);
+  const issuerRaw =
+    raw.issuer ??
+    (preset === "github-actions" ? GITHUB_ACTIONS_ISSUER : undefined);
+  const issuer = str(issuerRaw, `${at}.issuer`);
+  if (preset === "errtraq") {
+    if (!ERRTRAQ_ISSUER.test(issuer) && issuer !== REFERENCE_PLACEHOLDER)
+      fail(
+        `${at}.issuer must look like errtraq:<stack name> for the errtraq preset`,
+      );
+  } else checkIssuer(issuer, `${at}.issuer`);
+  const jwksUri = optionalStr(raw.jwksUri, `${at}.jwksUri`);
+  if (jwksUri) checkHttpsUrl(jwksUri, `${at}.jwksUri`);
+  const jwks = inlineJwks(raw.jwks, `${at}.jwks`);
+  if (jwksUri && jwks) fail(`${at}: set jwksUri or jwks, not both`);
+  const audienceClaim = optionalStr(raw.audienceClaim, `${at}.audienceClaim`);
+  let algs = algorithms(raw.algorithms, `${at}.algorithms`);
+  const use = tokenUse(raw.tokenUse, `${at}.tokenUse`);
+  const typ = typList(raw.typ, `${at}.typ`);
+  const maxLifetimeSec = lifetime(
+    raw.maxLifetimeSec,
+    `${at}.maxLifetimeSec`,
+    preset === "errtraq" ? ERRTRAQ_MAX_LIFETIME_SEC : MAX_LIFETIME_SEC,
+  );
+  const notBefore = notBeforeOf(raw.notBefore, `${at}.notBefore`);
+  let audience = optionalStr(raw.audience, `${at}.audience`);
+  let grantList: GrantSetting[] | undefined;
+  if (preset === "errtraq") {
+    if (!jwks)
+      fail(`${at}.jwks is required for the errtraq preset (the public keys)`);
+    if (raw.grants !== undefined)
+      fail(
+        `${at}.grants is not allowed for the errtraq preset: its grants come from the token's org and scope claims`,
+      );
+    if (audienceClaim)
+      fail(`${at}.audienceClaim is not allowed for the errtraq preset`);
+    if (use) fail(`${at}.tokenUse is not allowed for the errtraq preset`);
+    algs ??= ["ES256"];
+    if (algs.some((a) => a !== "ES256"))
+      fail(`${at}.algorithms must be ["ES256"] for the errtraq preset`);
+    audience ??= ERRTRAQ_DEFAULT_AUDIENCE;
+  } else {
+    if (!audience)
+      fail(
+        preset
+          ? `${at}.audience is required for the ${preset} preset: set the audience your CI job requests`
+          : `${at}.audience must be a non-empty string`,
+      );
+    grantList = grants(raw.grants, `${at}.grants`);
+    if (preset === "github-actions" || preset === "gitlab") algs ??= ["RS256"];
+  }
+  const checkedAudience = str(audience, `${at}.audience`, 512);
   return {
+    ...(preset ? { preset } : {}),
     issuer,
-    audience: str(raw.audience, "oidc.audience", 512),
+    audience: checkedAudience,
     ...(audienceClaim ? { audienceClaim } : {}),
     ...(jwksUri ? { jwksUri } : {}),
     ...(jwks ? { jwks } : {}),
@@ -310,8 +411,21 @@ export function parseOidcSettings(raw: unknown): OidcSettings {
     ...(use ? { tokenUse: use } : {}),
     ...(typ ? { typ } : {}),
     ...(maxLifetimeSec ? { maxLifetimeSec } : {}),
-    grants: grants(raw.grants, "oidc.grants"),
+    ...(notBefore ? { notBefore } : {}),
+    ...(grantList ? { grants: grantList } : {}),
   };
+}
+/** The deprecated single-issuer form. */
+export function parseOidcSettings(raw: unknown): IssuerSettings {
+  return parseIssuerSettings(raw, "oidc");
+}
+function parseIssuers(raw: unknown): IssuerSettings[] {
+  if (!Array.isArray(raw) || raw.length > MAX_ISSUERS)
+    fail(`issuers must be a list of at most ${MAX_ISSUERS} issuers`);
+  const out = (raw as unknown[]).map((item, i) =>
+    parseIssuerSettings(item, `issuers[${i}]`),
+  );
+  return out;
 }
 
 function parseSignedProxy(raw: Record<string, unknown>): SignedProxySettings {
@@ -475,12 +589,29 @@ export function parseProxySettings(raw: unknown): ProxySettings {
   return fail('proxy.kind must be "signed" or "unsigned"');
 }
 
-/** Validate the whole settings object; throws an Error with a field path and no secret values. */
+/**
+ * Validate the whole settings object; throws an Error with a field path and no secret values.
+ * `oidc` (deprecated) is folded into `issuers`; issuers must be distinct.
+ */
 export function parseAuthSettings(raw: unknown): AuthSettings {
   if (!isRecord(raw)) return fail("auth settings must be an object");
-  exactKeys(raw, ["oidc", "proxy"], "auth");
+  exactKeys(raw, ["issuers", "oidc", "proxy"], "auth");
+  const issuers = [
+    ...(raw.oidc === undefined ? [] : [parseOidcSettings(raw.oidc)]),
+    ...(raw.issuers === undefined ? [] : parseIssuers(raw.issuers)),
+  ];
+  if (issuers.length > MAX_ISSUERS)
+    fail(`at most ${MAX_ISSUERS} issuers are supported`);
+  const seen = new Set<string>();
+  for (const { issuer } of issuers) {
+    // Config references validate as one shared placeholder; only real strings can collide.
+    if (issuer === REFERENCE_PLACEHOLDER) continue;
+    if (seen.has(issuer))
+      fail(`issuers must be distinct: ${issuer} appears twice`);
+    seen.add(issuer);
+  }
   return {
-    ...(raw.oidc === undefined ? {} : { oidc: parseOidcSettings(raw.oidc) }),
+    issuers,
     ...(raw.proxy === undefined
       ? {}
       : { proxy: parseProxySettings(raw.proxy) }),
@@ -496,6 +627,21 @@ export function withoutReferences(raw: unknown): {
   const walk = (v: unknown, path: string): unknown => {
     if (isEnvRef(v) || isVariableRef(v)) {
       if (path === "proxy.secret") secretIsReference = true;
+      // A key set held in a stack variable validates (and counts) as one realistic P-256 key.
+      if (/(?:^|\.)jwks$/.test(path))
+        return {
+          keys: [
+            {
+              kty: "EC",
+              crv: "P-256",
+              alg: "ES256",
+              use: "sig",
+              kid: "0123456789abcdef",
+              x: "A".repeat(43),
+              y: "A".repeat(43),
+            },
+          ],
+        };
       return REFERENCE_PLACEHOLDER;
     }
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}.${i}`));
@@ -526,15 +672,38 @@ export function validateAuthSettingsInStack(raw: unknown): AuthSettings {
   return parsed;
 }
 
-/** Message for the first problem in a platform's `oidc` / `proxyAuth` settings, or undefined. */
-export function authSettingsProblem(
-  config: { oidc?: unknown; proxyAuth?: unknown },
-  options: { resolved?: boolean } = {},
-): string | undefined {
-  const raw = {
+/** The raw auth settings object of a platform config (`issuers`, `oidc`, `proxyAuth`). */
+export function rawAuthSettings(config: {
+  issuers?: unknown;
+  oidc?: unknown;
+  proxyAuth?: unknown;
+}): Record<string, unknown> {
+  return {
+    ...(config.issuers === undefined ? {} : { issuers: config.issuers }),
     ...(config.oidc === undefined ? {} : { oidc: config.oidc }),
     ...(config.proxyAuth === undefined ? {} : { proxy: config.proxyAuth }),
   };
+}
+
+/** Whether a platform config carries any sign-in setting. */
+export function hasAuthSettings(config: {
+  issuers?: unknown;
+  oidc?: unknown;
+  proxyAuth?: unknown;
+}): boolean {
+  return (
+    config.issuers !== undefined ||
+    config.oidc !== undefined ||
+    config.proxyAuth !== undefined
+  );
+}
+
+/** Message for the first problem in a platform's `issuers` / `oidc` / `proxyAuth` settings, or undefined. */
+export function authSettingsProblem(
+  config: { issuers?: unknown; oidc?: unknown; proxyAuth?: unknown },
+  options: { resolved?: boolean } = {},
+): string | undefined {
+  const raw = rawAuthSettings(config);
   try {
     if (options.resolved) parseAuthSettings(raw);
     else validateAuthSettingsInStack(raw);
@@ -546,13 +715,15 @@ export function authSettingsProblem(
 
 /** The runtime shape of a platform's settings, or undefined when no sign-in is configured. */
 export function authSettingsOf(config: {
+  issuers?: unknown;
   oidc?: unknown;
   proxyAuth?: unknown;
 }): AuthSettings | undefined {
-  if (config.oidc === undefined && config.proxyAuth === undefined)
+  if (
+    config.issuers === undefined &&
+    config.oidc === undefined &&
+    config.proxyAuth === undefined
+  )
     return undefined;
-  return parseAuthSettings({
-    ...(config.oidc === undefined ? {} : { oidc: config.oidc }),
-    ...(config.proxyAuth === undefined ? {} : { proxy: config.proxyAuth }),
-  });
+  return parseAuthSettings(rawAuthSettings(config));
 }

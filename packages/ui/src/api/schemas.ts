@@ -36,7 +36,7 @@ export type Capabilities = z.infer<typeof capabilitiesSchema>;
 /** `GET /api/0/`: the token's scopes plus errtraq's capability extension (absent elsewhere). */
 export const whoamiSchema = z.object({
   auth: z.object({ scopes: z.array(z.string()).optional() }).nullish(),
-  /** `null` for an API token; a person otherwise (the name is a sanitised display claim). */
+  /** The caller: the subject, email and a sanitised display name when the credential carries them. */
   user: z
     .object({
       id: z.string().nullish(),
@@ -47,7 +47,7 @@ export const whoamiSchema = z.object({
   errtraq: z
     .object({
       capabilities: capabilitiesSchema.partial().optional(),
-      /** Which kind of credential the API accepted: token, oidc or proxy. */
+      /** Which kind of credential the API accepted: oidc, errtraq (an errtraq-signed JWT) or proxy. */
       principal: z
         .object({
           kind: z.string(),

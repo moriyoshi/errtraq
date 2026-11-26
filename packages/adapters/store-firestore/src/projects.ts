@@ -1,14 +1,10 @@
 import type {
-  ApiToken,
   Org,
   Project,
   ProjectKey,
   ProjectRepo,
 } from "@moriyoshi/errtraq-core";
-import {
-  ConflictError,
-  summarizeApiToken,
-} from "@moriyoshi/errtraq-core/store";
+import { ConflictError } from "@moriyoshi/errtraq-core/store";
 import {
   encodeFields,
   type FirestoreClient,
@@ -87,10 +83,7 @@ export function projectRepository(client: FirestoreClient): ProjectRepo {
     );
   const keyDoc = async (publicKey: string) =>
     `keys/${await naturalKey("key", publicKey)}`;
-  const tokenDoc = async (hash: string) =>
-    `tokens/${await naturalKey("token", hash)}`;
   const keyIdMarker = (id: string) => markerPath("key-id", segment(id));
-  const tokenIdMarker = (id: string) => markerPath("token-id", segment(id));
 
   return {
     getOrg: async (id) => {
@@ -224,81 +217,5 @@ export function projectRepository(client: FirestoreClient): ProjectRepo {
           ],
         })
       ).map((doc) => entityData<ProjectKey>(doc)),
-
-    getTokenByHash: async (hash) => {
-      const doc = await client.get(await tokenDoc(hash));
-      return doc ? entityData<ApiToken>(doc) : null;
-    },
-    createToken: async (token) => {
-      const path = await tokenDoc(token.tokenHash);
-      const idMarker = tokenIdMarker(token.id);
-      return client.runTransaction(async (tx) => {
-        const [existing, marker] = await tx.batchGet([path, idMarker]);
-        if (existing) return false;
-        if (marker) throw new ConflictError("Token ID exists");
-        await tx.commit([
-          create(
-            path,
-            entityFields({ id: token.id, orgId: token.orgId }, token),
-          ),
-          create(idMarker, markerFields(path)),
-        ]);
-        return true;
-      });
-    },
-    putToken: async (token) => {
-      const path = await tokenDoc(token.tokenHash);
-      const idMarker = tokenIdMarker(token.id);
-      await client.runTransaction(async (tx) => {
-        const [existing, marker] = await tx.batchGet([path, idMarker]);
-        if (existing && entityData<ApiToken>(existing).id !== token.id)
-          throw new ConflictError("Token exists");
-        const writes: Write[] = [];
-        const previous = owner(marker);
-        if (previous !== undefined && previous !== path)
-          writes.push(remove(previous));
-        writes.push(
-          set(path, entityFields({ id: token.id, orgId: token.orgId }, token)),
-          set(idMarker, markerFields(path)),
-        );
-        await tx.commit(writes);
-      });
-    },
-    listTokens: (orgId, cursor, limit) =>
-      pageQuery(client, {
-        query: {
-          parent: "",
-          collection: "tokens",
-          where: [
-            { field: "orgId", op: "EQUAL", value: { stringValue: orgId } },
-          ],
-          orderBy: [
-            { field: "id", direction: "ASC" },
-            { field: NAME_FIELD, direction: "ASC" },
-          ],
-        },
-        scope: JSON.stringify(["tokens", orgId]),
-        cursor,
-        limit,
-        read: (doc) => summarizeApiToken(entityData<ApiToken>(doc)),
-      }),
-    revokeToken: async (orgId, id, at) =>
-      client.runTransaction(async (tx) => {
-        const target = owner(await tx.get(tokenIdMarker(id)));
-        if (target === undefined) return null;
-        const doc = await tx.get(target);
-        if (!doc) return null;
-        const token = entityData<ApiToken>(doc);
-        if (token.orgId !== orgId) return null;
-        if (token.revokedAt) return summarizeApiToken(token);
-        const revoked = { ...token, revokedAt: at };
-        await tx.commit([
-          set(
-            target,
-            entityFields({ id: token.id, orgId: token.orgId }, revoked),
-          ),
-        ]);
-        return summarizeApiToken(revoked);
-      }),
   };
 }

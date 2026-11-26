@@ -7,7 +7,7 @@ import { sqlite } from "@moriyoshi/errtraq-store-sql/stack";
 
 /**
  * `stacks/local.ts` plus OIDC Bearer sign-in and a signed proxy assertion, for the UI end-to-end test: its fake identity
- * provider is at `ERRTRAQ_OIDC_ISSUER`. API tokens keep working next to it.
+ * provider is at `ERRTRAQ_OIDC_ISSUER`. `errtraq dev` adds its own development issuer and errtraq-signed JWT beside it.
  */
 export default defineStack({
   name: "local-oidc",
@@ -41,18 +41,20 @@ export default defineStack({
         },
       ],
     },
-    oidc: {
-      issuer: env("ERRTRAQ_OIDC_ISSUER"),
-      audience: "errtraq",
-      grants: [
-        {
-          claim: "groups",
-          value: "errtraq-admins",
-          org: "default",
-          scopes: ["event:read", "event:write"],
-        },
-      ],
-    },
+    issuers: [
+      {
+        issuer: env("ERRTRAQ_OIDC_ISSUER"),
+        audience: "errtraq",
+        grants: [
+          {
+            claim: "groups",
+            value: "errtraq-admins",
+            org: "default",
+            scopes: ["event:read", "event:write"],
+          },
+        ],
+      },
+    ],
   }),
   store: sqlite({
     path: env("ERRTRAQ_DATA_DIR", {

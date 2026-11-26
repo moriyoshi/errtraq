@@ -1,8 +1,6 @@
 import {
-  type ApiTokenId,
   bootstrapProject,
   chunkKey,
-  hashApiToken,
   type OrgId,
   type ProjectId,
   sha1Hex,
@@ -13,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
+import { createTestAuth } from "./test-auth.js";
 
 const ID_A = "11111111-1111-4111-8111-111111111111";
 const ID_B = "22222222-2222-4222-8222-222222222222";
@@ -41,6 +40,7 @@ function bundle(
   return out;
 }
 
+type Token = "secret" | "read" | "other";
 async function setup(
   limits?: Parameters<typeof createApiApp>[0]["chunkUpload"],
   options: { ticking?: boolean } = {},
@@ -73,37 +73,39 @@ async function setup(
     orgSlug: "other",
     projectSlug: "theirs",
   });
-  for (const [id, org, secret, scopes] of [
-    ["ta", a.org.id, "secret", ["event:read", "event:write"]],
-    ["ro", a.org.id, "read", ["event:read"]],
-    ["tb", b.org.id, "other", ["event:read", "event:write"]],
-  ] as const)
-    await store.projects.putToken({
-      id: id as ApiTokenId,
-      orgId: org,
-      tokenHash: await hashApiToken(`errtraq_${secret}`),
-      scopes: [...scopes],
-    });
+  const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+  const tokens = {
+    secret: await ta.headers("org", ["event:read", "event:write"]),
+    read: await ta.headers("org", ["event:read"]),
+    other: await ta.headers("other", ["event:read", "event:write"]),
+  };
   const blobs = new MemoryBlobStore();
-  const app = createApiApp({ store, clock, blobs, ids, chunkUpload: limits });
-  const call = (path: string, init: RequestInit & { token?: string } = {}) =>
+  const app = createApiApp({
+    store,
+    clock,
+    blobs,
+    ids,
+    chunkUpload: limits,
+    auth: ta.settings,
+  });
+  const call = (path: string, init: RequestInit & { token?: Token } = {}) =>
     app.request(`http://errtraq.test${path}`, {
       ...init,
       headers: {
-        authorization: `Bearer errtraq_${init.token ?? "secret"}`,
+        ...tokens[init.token ?? "secret"],
         ...(init.body && typeof init.body === "string"
           ? { "content-type": "application/json" }
           : {}),
         ...init.headers,
       },
     });
-  const post = (path: string, body: unknown, token?: string) =>
+  const post = (path: string, body: unknown, token?: Token) =>
     call(path, { method: "POST", body: JSON.stringify(body), token });
   const upload = async (
     chunks: Uint8Array[],
     options: {
       gzip?: boolean;
-      token?: string;
+      token?: Token;
       org?: string;
       name?: string;
     } = {},
@@ -139,7 +141,7 @@ async function setup(
     d: { checksum: string; shas: string[] },
     extra: Record<string, unknown> = {},
     org = "org",
-    token?: string,
+    token?: Token,
   ) =>
     post(
       `/api/0/organizations/${org}/artifactbundle/assemble/`,
@@ -605,22 +607,17 @@ describe("chunk upload and artifact bundle assembly", () => {
   it("answers 501 when no blob store is configured", async () => {
     const store = new MemoryActiveStore();
     const clock = new FakeClock();
-    const boot = await bootstrapProject({
+    await bootstrapProject({
       store,
       kv: new MemoryKV(clock),
       ids: new DeterministicIdGen(),
       orgSlug: "org",
       projectSlug: "project",
     });
-    await store.projects.putToken({
-      id: "t" as ApiTokenId,
-      orgId: boot.org.id,
-      tokenHash: await hashApiToken("errtraq_secret"),
-      scopes: ["event:read", "event:write"],
-    });
-    const app = createApiApp({ store, clock });
+    const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+    const app = createApiApp({ store, clock, auth: ta.settings });
     const res = await app.request("/api/0/organizations/org/chunk-upload/", {
-      headers: { authorization: "Bearer errtraq_secret" },
+      headers: await ta.headers("org"),
     });
     expect(res.status).toBe(501);
   });
@@ -845,7 +842,7 @@ describe("releases API", () => {
     // sentry-cli reads only `auth` and `user`; `errtraq` is an additive extension.
     expect(await (await t.call("/api/0/")).json()).toMatchObject({
       auth: { scopes: ["event:read", "event:write"] },
-      user: null,
+      user: { id: "errtraq" },
       errtraq: { capabilities: { issueStats: true, tagFacets: true } },
     });
   });

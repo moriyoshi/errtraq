@@ -232,9 +232,8 @@ All ids are encoded to Firestore-legal path segments (no `/`, not `.` or `..`, n
 | Table metadata | `meta/schema` | schema version; `migrate()` creates or verifies it (create precondition `exists=false`) |
 | Organization | `orgs/{orgId}` | |
 | Project | `projects/{projectId}` | fields include `orgId`; `listByOrg` is one query `orgId == x` ordered by name `__name__` |
-| Natural-key markers | `markers/{kind}|{hash}` | org slug, (org, project slug), token hash, (project, release version), public key id, debug id; created with `exists=false` in the same transaction as their owner; the existing owner passes, another owner gets `ConflictError`; rename deletes the old marker transactionally |
+| Natural-key markers | `markers/{kind}|{hash}` | org slug, (org, project slug), (project, release version), public key id, debug id; created with `exists=false` in the same transaction as their owner; the existing owner passes, another owner gets `ConflictError`; rename deletes the old marker transactionally |
 | DSN key | `keys/{publicKey}` | `getKey` is one `get` (ingest `key-read`); project key list is a query `projectId ==` |
-| API token | `tokens/{tokenHash}` | `createToken` is create-only (never revives); `listTokens` per org, `revokeToken` an idempotent update |
 | Issue | `projects/{projectId}/issues/{issueId}` | issue ids minted by core (scattered hashes, hotspot safe) |
 | Issue pointer | `issueIds/{issueId}` with `{projectId}` | created in the same transaction as the issue; `issues.getById` reads it strongly then the issue, no collection-group index |
 | Event | `projects/{projectId}/events/{eventId}` | event ids are 32-char random hex, scattered |

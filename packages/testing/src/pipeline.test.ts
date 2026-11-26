@@ -5,11 +5,9 @@ import {
   ConsumerService,
   type Delivery,
   type EventId,
-  generateApiToken,
   generateEventId,
   generatePublicKey,
   groupEvent,
-  hashApiToken,
   IngestService,
   type Logger,
   type Message,
@@ -1748,10 +1746,6 @@ describe("in-process ingest pipeline", () => {
     expect(generatePublicKey()).not.toBe(key);
     expect(generateEventId()).toMatch(/^[0-9a-f]{32}$/);
     expect(new WebCryptoIdGen().next()).toMatch(/^[0-9a-f-]{36}$/);
-    const token = generateApiToken();
-    expect(token).toMatch(/^errtraq_[0-9a-f]{64}$/);
-    expect(await hashApiToken(token)).toMatch(/^[0-9a-f]{64}$/);
-    expect(await hashApiToken(token)).not.toBe(token);
   });
   it("bootstraps a single organization, project and key under concurrency", async () => {
     const store = new MemoryActiveStore();

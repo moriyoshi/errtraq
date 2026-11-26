@@ -18,12 +18,7 @@ import {
   bootstrapAwsStack,
   bootstrapCloudRunStack,
 } from "./deployed-bootstrap.js";
-import {
-  formatTokens,
-  listTokens,
-  revokeToken,
-  withDeployedStore,
-} from "./deployed-token.js";
+import { withDeployedStore } from "./deployed-token.js";
 import { resolveOperatorGcpCredentials } from "./gcp-credentials.js";
 import { generateInfra, projectRoot, safeDirectory } from "./infra.js";
 import { assertNodeVersion } from "./node-version.js";
@@ -38,14 +33,22 @@ import {
   invokeCloudRunBootstrap,
   invokeRemoteBootstrap,
 } from "./remote-bootstrap.js";
-import { devToken } from "./token.js";
+import { generateKeys, mintToken, publicKeysOf } from "./token.js";
 import { formatValidation } from "./validation.js";
 
 interface DevPlatform {
-  prepare(
-    rotate: boolean,
-    tokenManager: typeof devToken,
-  ): Promise<{ token: string; publicKey: string; projectId: string }>;
+  prepare(options?: { dev?: boolean }): Promise<{
+    publicKey: string;
+    projectId: string;
+    dev?: {
+      issuer?: string;
+      clientId?: string;
+      signInUrl?: string;
+      issuerDisabled?: string;
+      token: string;
+      ttlSec: number;
+    };
+  }>;
   start(): Promise<{
     host: string;
     port: number;
@@ -63,40 +66,126 @@ function isDevPlatform(value: unknown): value is DevPlatform {
     typeof value.start === "function"
   );
 }
+const USAGE =
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public --key <private.jwk>\n       errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]";
+
+/** Load a stack file's default export and resolve it. */
+async function loadStack(stackOption: string) {
+  const file = await realpath(resolve(stackOption)).catch(() =>
+    resolve(stackOption),
+  );
+  const imported: unknown = await import(pathToFileURL(file).href);
+  if (!imported || typeof imported !== "object" || !("default" in imported))
+    throw new Error("Stack must export a default configuration");
+  if (stackOrigin(imported.default) === "other-core")
+    throw new Error(
+      "The stack file loads a different copy of @moriyoshi/errtraq-core than the errtraq CLI; install one shared @moriyoshi/errtraq-core (it is a peer dependency of every errtraq package) and avoid duplicate copies in node_modules",
+    );
+  return { file, stack: resolveStack(imported.default) };
+}
+
+/** Parse `--flag value` pairs; `repeatable` flags collect every occurrence. */
+function parseFlags(
+  args: readonly string[],
+  allowed: readonly string[],
+  repeatable: readonly string[] = [],
+): Record<string, string[]> {
+  const flags: Record<string, string[]> = {};
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (
+      !flag ||
+      !allowed.includes(flag) ||
+      value === undefined ||
+      value.startsWith("--") ||
+      (flags[flag] && !repeatable.includes(flag))
+    )
+      throw new Error(USAGE);
+    flags[flag] = [...(flags[flag] ?? []), value];
+    i++;
+  }
+  return flags;
+}
+
+async function keysCommand(args: string[]): Promise<void> {
+  const [sub, ...rest] = args;
+  if (sub === "generate") {
+    const flags = parseFlags(rest, ["--out"]);
+    const out = flags["--out"]?.[0];
+    if (!out) throw new Error("keys generate requires --out <dir>");
+    const result = await generateKeys(resolve(out));
+    // The private key is never printed, only where it was written.
+    console.log(`Private key (keep secret, mode 0600): ${result.privatePath}`);
+    console.log(`Public key set (for the issuer's jwks): ${result.publicPath}`);
+    console.log(`Key id: ${result.kid}`);
+    return;
+  }
+  if (sub === "public") {
+    const key = parseFlags(rest, ["--key"])["--key"]?.[0];
+    if (!key) throw new Error("keys public requires --key <private.jwk>");
+    console.log(await publicKeysOf(resolve(key)));
+    return;
+  }
+  throw new Error(USAGE);
+}
+
+async function tokenCommand(args: string[]): Promise<void> {
+  const [sub, ...rest] = args;
+  if (sub !== "mint") throw new Error(USAGE);
+  const flags = parseFlags(
+    rest,
+    ["--key", "--stack", "--org", "--scope", "--ttl", "--subject"],
+    ["--scope"],
+  );
+  const key = flags["--key"]?.[0];
+  const stackFile = flags["--stack"]?.[0];
+  const org = flags["--org"]?.[0];
+  if (!key || !stackFile || !org)
+    throw new Error("token mint requires --key, --stack and --org");
+  const { stack } = await loadStack(stackFile);
+  const minted = await mintToken({
+    keyFile: resolve(key),
+    stack,
+    org,
+    ...(flags["--scope"]
+      ? {
+          scopes: flags["--scope"].flatMap((v) =>
+            v.split(/[\s,]+/).filter(Boolean),
+          ),
+        }
+      : {}),
+    ...(flags["--ttl"] ? { ttl: flags["--ttl"][0] as string } : {}),
+    ...(flags["--subject"] ? { subject: flags["--subject"][0] as string } : {}),
+  });
+  // Only the token goes to stdout, so `TOKEN=$(errtraq token mint ...)` works.
+  console.log(minted.token);
+  console.error(`Expires ${minted.expiresAt}`);
+  if (minted.warning) console.error(`Warning: ${minted.warning}`);
+}
+
 let scrubRoot: string | undefined;
 export async function main(args: string[]): Promise<void> {
   assertNodeVersion(process.versions.node);
   const [command, ...initial] = args;
-  const rotate = command === "token" && initial[0] === "rotate";
+  if (command === "keys") return keysCommand(initial);
+  if (command === "token") return tokenCommand(initial);
   const infra = command === "infra" && initial[0] === "generate";
-  const tokenAdmin =
-    command === "token" && (initial[0] === "list" || initial[0] === "revoke")
-      ? initial[0]
-      : undefined;
   const projectLimits = command === "project" && initial[0] === "rate-limits";
-  const rest =
-    rotate || infra || tokenAdmin || projectLimits ? initial.slice(1) : initial;
+  const rest = infra || projectLimits ? initial.slice(1) : initial;
   if (
-    !rotate &&
     !infra &&
-    !tokenAdmin &&
     !projectLimits &&
     !["dev", "validate", "build", "bootstrap", "migrate"].includes(
       command ?? "",
     )
   )
-    throw new Error(
-      "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|token rotate|token list|token revoke|project rate-limits> --stack <file> [--out dir]",
-    );
+    throw new Error(USAGE);
   const options: Record<string, string> = {};
   let allowMissing = false;
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === "--remote" && command === "bootstrap") {
-      options[flag] = "true";
-      continue;
-    }
-    if (flag === "--force" && tokenAdmin === "revoke") {
       options[flag] = "true";
       continue;
     }
@@ -125,9 +214,7 @@ export async function main(args: string[]): Promise<void> {
             ]
           : projectLimits
             ? ["--org", "--project", "--issue-events", "--new-issues"]
-            : tokenAdmin
-              ? ["--org", ...(tokenAdmin === "revoke" ? ["--id"] : [])]
-              : []),
+            : []),
       ].includes(flag) ||
       !rest[i + 1] ||
       options[flag]
@@ -147,48 +234,12 @@ export async function main(args: string[]): Promise<void> {
     !["relative", "vendor", "remote"].includes(moduleSource)
   )
     throw new Error("--module-source must be relative, vendor or remote");
-  const file = await realpath(resolve(options["--stack"])).catch(() =>
-    resolve(options["--stack"] ?? ""),
-  );
-  const imported: unknown = await import(pathToFileURL(file).href);
-  if (!imported || typeof imported !== "object" || !("default" in imported))
-    throw new Error("Stack must export a default configuration");
-  if (stackOrigin(imported.default) === "other-core")
-    throw new Error(
-      "The stack file loads a different copy of @moriyoshi/errtraq-core than the errtraq CLI; install one shared @moriyoshi/errtraq-core (it is a peer dependency of every errtraq package) and avoid duplicate copies in node_modules",
-    );
-  const stack = resolveStack(imported.default);
+  const { file, stack } = await loadStack(options["--stack"]);
   /** Operator-side AWS credentials and region (profile, SSO, ...) for the commands that sign. */
   const operatorEnvironment = (target: typeof stack, required = false) =>
     target.platform.manifest.id === "aws-lambda"
       ? resolveOperatorAwsEnvironment(process.env, { required })
       : Promise.resolve(process.env);
-  if (tokenAdmin) {
-    const orgSlug = options["--org"];
-    if (!orgSlug || (tokenAdmin === "revoke" && !options["--id"]))
-      throw new Error(
-        tokenAdmin === "list"
-          ? "token list requires --org"
-          : "token revoke requires --org and --id",
-      );
-    await withDeployedStore(
-      stack,
-      await operatorEnvironment(stack),
-      async (store) => {
-        if (tokenAdmin === "list")
-          console.log(formatTokens(await listTokens(store, orgSlug)));
-        else {
-          const revoked = await revokeToken(store, {
-            orgSlug,
-            id: options["--id"] ?? "",
-            force: options["--force"] === "true",
-          });
-          console.log(`Revoked token ${revoked.id} at ${revoked.revokedAt}`);
-        }
-      },
-    );
-    return;
-  }
   if (projectLimits) {
     const orgSlug = options["--org"];
     const projectSlug = options["--project"];
@@ -285,7 +336,7 @@ export async function main(args: string[]): Promise<void> {
         rateLimits: bootstrapLimits,
       });
       console.log(
-        `Bootstrap complete; read DSN and API token from Secret Manager: ${secret}`,
+        `Bootstrap complete; read the DSN from Secret Manager: ${secret}`,
       );
       return;
     }
@@ -301,7 +352,7 @@ export async function main(args: string[]): Promise<void> {
       },
     );
     console.log(
-      `Bootstrap complete; read DSN and API token from Secrets Manager: ${arn}`,
+      `Bootstrap complete; read the DSN from Secrets Manager: ${arn}`,
     );
     return;
   }
@@ -400,12 +451,7 @@ export async function main(args: string[]): Promise<void> {
     if (!isDevPlatform(created.platform))
       throw new Error("Platform does not support local development");
     const platform = created.platform;
-    const project = await platform.prepare(rotate, devToken);
-    const token = project.token;
-    if (rotate) {
-      console.log(`API token: ${token}`);
-      return;
-    }
+    const project = await platform.prepare({ dev: true });
     const server = await platform.start();
     const urlHost = dsnHost(server.host);
     const destination = dsnOrigin(server.host, server.port, server.publicUrl);
@@ -417,7 +463,20 @@ export async function main(args: string[]): Promise<void> {
     dsn.username = project.publicKey;
     dsn.pathname = `/${project.projectId}`;
     console.log(`DSN: ${dsn.toString()}`);
-    console.log(`API token: ${token}`);
+    if (project.dev) {
+      console.log(`JWT: ${project.dev.token}`);
+      console.log(
+        `Note: that JWT is errtraq-signed, valid ${project.dev.ttlSec / 3600} hours, for sentry-cli and scripts (SENTRY_AUTH_TOKEN).`,
+      );
+      if (project.dev.signInUrl)
+        console.log(
+          `Sign-in: ${project.dev.signInUrl} (development issuer ${project.dev.issuer}, client ${project.dev.clientId})`,
+        );
+      else
+        console.log(
+          `Note: no development sign-in issuer (${project.dev.issuerDisabled}); use the JWT above.`,
+        );
+    }
     console.log(`Listening: http://${urlHost}:${server.port}`);
     await new Promise<void>((done) => {
       let stopping = false;

@@ -23,7 +23,7 @@ async function api(path: string, init: RequestInit = {}) {
 async function login(page: Page) {
   await page.goto(`${base()}/`);
   await expect(page).toHaveURL(/\/login$/);
-  await page.getByLabel("API token").fill(token());
+  await page.getByLabel("JWT").fill(token());
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(issuesUrl);
 }
@@ -212,7 +212,7 @@ test("the settings page says so when the key list has no DSN", async ({
     "export SENTRY_ORG='default'",
   );
   await expect(page.locator("#cli")).toContainText("export SENTRY_URL='http");
-  await expect(page.locator("#cli")).toContainText("<your API token>");
+  await expect(page.locator("#cli")).toContainText("<your JWT>");
   expect(await page.locator("main").innerText()).not.toContain(token());
 });
 

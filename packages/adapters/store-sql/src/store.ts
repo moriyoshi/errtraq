@@ -1,6 +1,5 @@
 import {
   type ActiveStore,
-  type ApiToken,
   type ArchiveState,
   type ArtifactBundle,
   assertFacetKey,
@@ -29,7 +28,6 @@ import {
   type StatsIncrements,
   type StoredEvent,
   statsIncrements,
-  summarizeApiToken,
   UnsupportedQueryError,
   VersionConflictError,
   withIdentifierLimits,
@@ -609,84 +607,6 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
           .where("project_id", "=", projectId)
           .execute();
         return rows.map((r) => decode(r.data));
-      },
-      getTokenByHash: async (hash) => {
-        const r = await db
-          .selectFrom("tokens")
-          .select("data")
-          .where("lookup", "=", hash)
-          .executeTakeFirst();
-        return r ? decode(r.data) : null;
-      },
-      createToken: async (token) => {
-        const result = await retryBusy(() =>
-          db
-            .insertInto("tokens")
-            .values({
-              pk: token.id,
-              scope: token.orgId,
-              lookup: token.tokenHash,
-              data: JSON.stringify(token),
-            })
-            .onConflict((conflict) => conflict.doNothing())
-            .executeTakeFirst(),
-        );
-        if (dialect.didUpdate(result.numInsertedOrUpdatedRows)) return true;
-        if (
-          await db
-            .selectFrom("tokens")
-            .select("pk")
-            .where("lookup", "=", token.tokenHash)
-            .executeTakeFirst()
-        )
-          return false;
-        throw new ConflictError("Token ID already exists");
-      },
-      putToken: async (token) =>
-        put("tokens", {
-          pk: token.id,
-          scope: token.orgId,
-          lookup: token.tokenHash,
-          data: JSON.stringify(token),
-        }),
-      listTokens: async (orgId, cursor, limit) => {
-        const result = await list<ApiToken>("tokens", {
-          scope: orgId,
-          cursor,
-          limit,
-        });
-        return {
-          items: result.items.map(summarizeApiToken),
-          nextCursor: result.nextCursor,
-        };
-      },
-      revokeToken: async (orgId, id, at) => {
-        const row = await db
-          .selectFrom("tokens")
-          .select("data")
-          .where("pk", "=", id)
-          .where("scope", "=", orgId)
-          .executeTakeFirst();
-        if (!row) return null;
-        const token = decode<ApiToken>(row.data);
-        if (token.revokedAt) return summarizeApiToken(token);
-        // Conditional on the row still being unrevoked: a concurrent revoke wins and is re-read.
-        const revoked = { ...token, revokedAt: at };
-        const result = await retryBusy(() =>
-          db
-            .updateTable("tokens")
-            .set({ data: JSON.stringify(revoked) })
-            .where("pk", "=", id)
-            .where("scope", "=", orgId)
-            .where("data", "=", String(row.data))
-            .executeTakeFirst(),
-        );
-        if (dialect.didUpdate(result.numUpdatedRows))
-          return summarizeApiToken(revoked);
-        const current = await byKey<ApiToken>("tokens", id);
-        return current && current.orgId === orgId
-          ? summarizeApiToken(current)
-          : null;
       },
     },
     issues: {

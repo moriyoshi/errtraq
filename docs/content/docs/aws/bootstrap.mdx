@@ -1,10 +1,10 @@
 ---
 title: Bootstrap
-description: Run migrations and create the first organization, project, DSN and API token.
+description: Run migrations and create the first organization, project and DSN.
 ---
 
-After `terraform apply`, bootstrap runs migrations and creates the first organization, project, DSN key and API token.
-The DSN and token are written to an AWS Secrets Manager secret, created by the command and outside Terraform state and
+After `terraform apply`, bootstrap runs migrations and creates the first organization, project and DSN key.
+The DSN is written to an AWS Secrets Manager secret, created by the command and outside Terraform state and
 outputs. There are two paths that share one idempotent implementation.
 
 ## Direct bootstrap
@@ -20,8 +20,8 @@ pnpm exec errtraq bootstrap --stack stacks/aws-dynamodb.ts \
   --org my-org --project my-project
 ```
 
-The command prints only the secret ARN. Read the secret's `SecretString` through Secrets Manager to get the DSN and first
-API token. Treat the value as a credential. If interrupted, rerun with the same arguments.
+The command prints only the secret ARN. Read the secret's `SecretString` through Secrets Manager to get the DSN. Treat the value as a credential. The secret holds no API token (the API takes JWTs only); mint one with
+`errtraq token mint` or sign in through your identity provider, see [signing in to the API](/docs/auth). If interrupted, rerun with the same arguments.
 
 For PostgreSQL in secret mode, supply the full existing database-secret ARN in `ERRTRAQ_POSTGRES_SECRET`. Postgres
 migrations need schema-management privileges.
@@ -51,7 +51,7 @@ pnpm exec errtraq bootstrap --remote --stack stacks/aws-dynamodb-bootstrap.ts \
 ```
 
 The command invokes the function synchronously and prints ids, slugs and whether each record was created or already
-existed. The DSN and token go to the `bootstrapSecretName` secret and are never returned or logged. The secret name is
+existed. The DSN goes to the `bootstrapSecretName` secret and are never returned or logged. The secret name is
 fixed by the deployment, so `--secret-name` is rejected with `--remote`. The function name defaults to
 `<stack name>-bootstrap` (the Terraform output `bootstrap_function_name`); override it with `--function-name`.
 

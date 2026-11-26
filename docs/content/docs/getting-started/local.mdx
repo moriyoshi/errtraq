@@ -22,12 +22,16 @@ you press Ctrl+C:
 
 ```text
 DSN: http://<public-key>@127.0.0.1:8787/<project-id>
-API token: <token>
+JWT: <jwt>
+Note: that JWT is errtraq-signed, valid 12 hours, for sentry-cli and scripts (SENTRY_AUTH_TOKEN).
+Sign-in: http://localhost:5173/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
 Listening: http://127.0.0.1:8787
 ```
 
 Data lives in `.errtraq/` by default. Override the location with `ERRTRAQ_DATA_DIR`, the host with `ERRTRAQ_HOST`
-and the port with `ERRTRAQ_PORT`. To get a fresh API token, run `errtraq token rotate --stack stacks/local.ts`.
+and the port with `ERRTRAQ_PORT`. `dev` runs a built-in development sign-in issuer (loopback only, fixed port) so the UI's single sign-on works with no
+identity provider, and prints an errtraq-signed JWT valid for 12 hours; both survive restarts through keys kept in the
+data directory. See [signing in to the API](/docs/auth).
 
 ## The local stack file
 

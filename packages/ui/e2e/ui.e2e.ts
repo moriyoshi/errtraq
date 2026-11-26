@@ -7,7 +7,7 @@ const issuesUrl = /\/default\/default\/issues(\?.*)?$/;
 async function login(page: Page) {
   await page.goto(`${base()}/`);
   await expect(page).toHaveURL(/\/login$/);
-  await page.getByLabel("API token").fill(token());
+  await page.getByLabel("JWT").fill(token());
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
@@ -21,12 +21,12 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("rejects a bad token and accepts the local one", async ({ page }) => {
+test("rejects a bad JWT and accepts the local one", async ({ page }) => {
   await page.goto(`${base()}/login`);
-  await page.getByLabel("API token").fill("not-a-token");
+  await page.getByLabel("JWT").fill("not-a-jwt");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toContainText("not accepted");
-  await page.getByLabel("API token").fill(token());
+  await page.getByLabel("JWT").fill(token());
   await page.getByRole("button", { name: "Sign in" }).click();
   // One organization and one project: both are selected automatically.
   await expect(page).toHaveURL(issuesUrl);
@@ -177,8 +177,8 @@ test("a 401 returns to the login page and logout clears the session", async ({
   ).toBeNull();
   await login(page);
   const who = page.locator(".identity");
-  await expect(who).toContainText("API token");
-  await expect(who.locator(".identity-kind")).toHaveText("token");
+  await expect(who).toContainText("errtraq-dev-cli");
+  await expect(who.locator(".identity-kind")).toHaveText("errtraq");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect(
@@ -197,8 +197,8 @@ test("signs in through the identity provider and lists issues", async ({
   });
   await page.goto(`${sso}/`);
   await expect(page).toHaveURL(/\/login$/);
-  // The token form stays below the single sign-on button.
-  await expect(page.getByLabel("API token")).toBeVisible();
+  // The JWT form stays below the single sign-on button.
+  await expect(page.getByLabel("JWT")).toBeVisible();
   await page
     .getByRole("button", { name: "Sign in with single sign-on" })
     .click();
@@ -208,7 +208,7 @@ test("signs in through the identity provider and lists issues", async ({
   await expect(
     page.getByRole("link", { name: /checkout failed/ }),
   ).toBeVisible();
-  // The API verified the provider JWT: the Bearer is a JWT, not an API token.
+  // The API verified the provider JWT: the Bearer is a JWT.
   expect(requests.some((h) => /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(h))).toBe(
     true,
   );

@@ -1,9 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type ApiTokenId,
   bootstrapProject,
-  type OrgId,
   type Timestamp,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
@@ -153,7 +151,7 @@ describe("SQLite migrations and indexes", () => {
     await migrate(db, sqliteStoreDialect);
     await migrate(db, sqliteStoreDialect);
     const rows = await db.selectFrom("schema_version").selectAll().execute();
-    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
   it("adds the statistics tables at version 6 and serves top-N and ranges from indexes", async () => {
     const db = database(":memory:");
@@ -184,7 +182,10 @@ describe("SQLite migrations and indexes", () => {
     await sql`drop table issue_stats_hourly`.execute(db);
     await sql`drop table issue_tag_counts`.execute(db);
     await sql`drop table issue_tag_totals`.execute(db);
-    await db.deleteFrom("schema_version").where("version", "=", 6).execute();
+    await db
+      .deleteFrom("schema_version")
+      .where("version", "in", [6, 7])
+      .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
     const at = "2024-03-10T12:00:00.000Z" as Timestamp;
@@ -237,13 +238,13 @@ describe("SQLite migrations and indexes", () => {
           .orderBy("version")
           .execute()
       ).map((r) => r.version),
-    ).toEqual([1, 2, 3, 4, 5, 6]);
-    await db.insertInto("schema_version").values({ version: 7 }).execute();
+    ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    await db.insertInto("schema_version").values({ version: 8 }).execute();
     await expect(migrate(db, sqliteStoreDialect)).rejects.toMatchObject({
       name: "UnsupportedSchemaVersionError",
     });
   });
-  it("backfills the organization scope so pre-index tokens stay listable and revocable", async () => {
+  it("drops the opaque API token table at version 7, rows included", async () => {
     const db = database(":memory:");
     await db.schema
       .createTable("schema_version")
@@ -251,35 +252,21 @@ describe("SQLite migrations and indexes", () => {
       .execute();
     await createInitialSchema(db, sqliteStoreDialect);
     await db.insertInto("schema_version").values({ version: 1 }).execute();
-    const legacy = {
-      id: "old-token",
-      orgId: "org-1",
-      tokenHash: "legacy-hash",
-      scopes: ["event:read"],
-    };
     await db
       .insertInto("tokens")
       .values({
-        pk: legacy.id,
-        lookup: legacy.tokenHash,
-        data: JSON.stringify(legacy),
+        pk: "old-token",
+        lookup: "legacy-hash",
+        data: JSON.stringify({ id: "old-token", orgId: "org-1" }),
       })
       .execute();
     await migrate(db, sqliteStoreDialect);
-    const store = createSqlStore({ db, dialect: sqliteStoreDialect });
-    const listed = await store.projects.listTokens("org-1" as OrgId);
-    expect(listed.items).toEqual([
-      { id: "old-token", orgId: "org-1", scopes: ["event:read"] },
-    ]);
-    const revoked = await store.projects.revokeToken(
-      "org-1" as OrgId,
-      "old-token" as ApiTokenId,
-      "2024-01-01T00:00:00.000Z" as Timestamp,
+    await expect(db.selectFrom("tokens").selectAll().execute()).rejects.toThrow(
+      /no such table/,
     );
-    expect(revoked?.revokedAt).toBe("2024-01-01T00:00:00.000Z");
-    expect(
-      (await store.projects.getTokenByHash("legacy-hash"))?.revokedAt,
-    ).toBe("2024-01-01T00:00:00.000Z");
+    // The rest of the schema is intact and the migration is rerunnable.
+    await migrate(db, sqliteStoreDialect);
+    expect(await db.selectFrom("orgs").selectAll().execute()).toEqual([]);
   });
   it("migrates legacy bundles and retains active debug-id lookups", async () => {
     const db = database(":memory:");

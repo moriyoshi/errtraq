@@ -82,6 +82,8 @@ async function start() {
           containerName,
           "-p",
           "127.0.0.1::8787",
+          "-e",
+          "ERRTRAQ_DEV_JWT=1",
           "-v",
           `${directory}:/data`,
           ...(typeof process.getuid === "function" && process.getuid() !== 0
@@ -104,6 +106,8 @@ async function start() {
         ERRTRAQ_DATA_DIR: directory,
         ERRTRAQ_PORT: "0",
         ERRTRAQ_HOST: "127.0.0.1",
+        // The built bundle and image print a development JWT only when asked to.
+        ERRTRAQ_DEV_JWT: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -115,11 +119,11 @@ async function start() {
     errors += chunk;
   });
   await waitFor(
-    () => output.includes("Listening:") && output.includes("API token:"),
+    () => output.includes("Listening:") && output.includes("JWT:"),
     "startup",
   );
   const dsn = output.match(/^DSN: (.+)$/m)?.[1],
-    token = output.match(/^API token: (.+)$/m)?.[1],
+    token = output.match(/^JWT: (.+)$/m)?.[1],
     origin = output.match(/^Listening: (.+)$/m)?.[1];
   assert.ok(dsn && token && origin);
   if (containerImage) {
@@ -372,7 +376,16 @@ try {
   assert.ok(burst.every((response) => response.status === 200));
   await stop();
   server = await start();
-  assert.equal(server.token, token);
+  // A fresh JWT every start, signed by the same persisted dev key: the earlier one still works.
+  assert.notEqual(server.token, token);
+  assert.equal(
+    (
+      await fetch(`${server.origin}${base}/issues/`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+    ).status,
+    200,
+  );
   issues = await api(`${base}/issues/`);
   assert.equal(issues.find((x) => x.id === first.id).count, "4");
   assert.equal(issues.find((x) => x.id === second.id).count, "1");
@@ -396,7 +409,6 @@ try {
   }).put(staged, payload);
   await stop("SIGKILL");
   server = await start();
-  assert.equal(server.token, token);
   await waitFor(
     async () =>
       (await api(`${base}/issues/`)).some((x) => x.title === "recovered event"),
@@ -417,26 +429,10 @@ try {
   await delay(50);
   await stop();
   socket.destroy();
-  const rotation = spawnSync(
-    process.execPath,
-    [
-      "--experimental-strip-types",
-      "packages/cli/dist/bin.js",
-      "token",
-      "rotate",
-      "--stack",
-      "stacks/local.ts",
-    ],
-    {
-      encoding: "utf8",
-      env: { ...process.env, ERRTRAQ_DATA_DIR: directory, ERRTRAQ_PORT: "0" },
-    },
-  );
-  assert.equal(rotation.status, 0, rotation.stderr);
-  const replacement = rotation.stdout.match(/^API token: (.+)$/m)?.[1];
-  assert.ok(replacement && replacement !== token);
+  // Key rotation: a new dev key replaces the old one, and tokens signed by the old key stop working.
+  await rm(join(directory, "dev-errtraq-key.jwk"), { force: true });
   server = await start();
-  assert.equal(server.token, replacement);
+  assert.notEqual(server.token, token);
   assert.equal(
     (
       await fetch(`${server.origin}${base}/issues/`, {
@@ -448,7 +444,7 @@ try {
   assert.equal(
     (
       await fetch(`${server.origin}${base}/issues/`, {
-        headers: { authorization: `Bearer ${replacement}` },
+        headers: { authorization: `Bearer ${server.token}` },
       })
     ).status,
     200,
@@ -489,7 +485,7 @@ try {
   assert.ok(Date.now() - began < 2000);
   socket2.destroy();
   console.log(
-    "PASS: default SDK transport and session, gzip replay, overflow, paging, auth, regression, restart persistence, token rotation, burst drain, staged recovery and bounded shutdown",
+    "PASS: default SDK transport and session, gzip replay, overflow, paging, auth, regression, restart persistence, key rotation, burst drain, staged recovery and bounded shutdown",
   );
 } finally {
   await Sentry.close(2000);

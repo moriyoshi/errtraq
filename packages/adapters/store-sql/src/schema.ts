@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-const LATEST_VERSION = 6;
+const LATEST_VERSION = 7;
 
 /** Apply numbered migrations transactionally; reject databases newer than this code. */
 export async function migrate(
@@ -127,6 +127,14 @@ async function migrateLocked(
       // UI-d: per-issue hourly counts and allow-listed tag facets, written by the record
       // transaction. Counters start at zero for issues that existed before this version.
       run: (db: SqlDatabase) => createStatsSchema(db, dialect),
+    },
+    {
+      version: 7,
+      // AUTH-a: the API accepts JWTs only, so the opaque API token table (and its indexes) go.
+      // Stored hashes could not be used for anything else; existing tokens stop working.
+      run: async (db: SqlDatabase) => {
+        await db.schema.dropTable("tokens").ifExists().execute();
+      },
     },
   ];
   for (const step of steps) {

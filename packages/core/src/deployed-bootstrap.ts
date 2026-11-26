@@ -2,13 +2,9 @@ import {
   bootstrapProject,
   DEFAULT_PROJECT_RETENTION_DAYS,
 } from "./bootstrap.js";
-import {
-  type ApiTokenId,
-  type ProjectRateLimits,
-  toTimestamp,
-} from "./domain.js";
+import type { ProjectRateLimits } from "./domain.js";
 import { ConflictError } from "./errors.js";
-import { generateApiToken, hashApiToken, WebCryptoIdGen } from "./ids.js";
+import { WebCryptoIdGen } from "./ids.js";
 import type { ActiveStore, KV, Logger } from "./ports.js";
 import type { RateRejectionConfig } from "./rate-rejection.js";
 import type { StackConfig } from "./stack-model.js";
@@ -37,7 +33,7 @@ export interface BootstrapOptions {
   rateLimits?: ProjectRateLimits;
   rateRejection?: RateRejectionConfig;
 }
-/** What a bootstrap run did; ids, slugs and flags only, never the DSN or token. */
+/** What a bootstrap run did; ids, slugs and flags only, never the DSN. */
 export interface BootstrapOutcome {
   secretId: string;
   secretCreated: boolean;
@@ -49,7 +45,6 @@ export interface BootstrapOutcome {
     created: boolean;
   };
   key: { created: boolean };
-  token: { id: string; created: boolean };
 }
 export async function bootstrapDeployed(
   options: BootstrapOptions,
@@ -86,7 +81,6 @@ export async function bootstrapDeployedDetailed(
   const dsn = new URL(url);
   dsn.username = created.key.publicKey;
   dsn.pathname = `/${created.project.id}`;
-  const token = generateApiToken();
   const identity = {
     version: 1,
     stack: options.stackName,
@@ -96,7 +90,7 @@ export async function bootstrapDeployedDetailed(
   };
   const result = await options.vault.claim(
     options.secretName,
-    JSON.stringify({ ...identity, token }),
+    JSON.stringify(identity),
   );
   let saved: unknown;
   try {
@@ -107,13 +101,10 @@ export async function bootstrapDeployedDetailed(
   if (!saved || typeof saved !== "object" || Array.isArray(saved))
     throw new Error("Bootstrap secret has an invalid format");
   const obj = saved as Record<string, unknown>;
-  if (
-    Object.entries(identity).some(([key, value]) => obj[key] !== value) ||
-    typeof obj.token !== "string" ||
-    !/^errtraq_[a-f0-9]{64}$/.test(obj.token)
-  )
+  // A secret written before API tokens were removed still carries a `token` field; it is ignored.
+  if (Object.entries(identity).some(([key, value]) => obj[key] !== value))
     throw new Error("Bootstrap secret does not match this deployment");
-  const outcome = (tokenCreated: boolean): BootstrapOutcome => ({
+  return {
     secretId: result.identifier,
     secretCreated: result.created === true,
     org: {
@@ -128,49 +119,7 @@ export async function bootstrapDeployedDetailed(
       created: created.created.project,
     },
     key: { created: created.created.key },
-    token: { id: record.id, created: tokenCreated },
-  });
-  const hash = await hashApiToken(obj.token);
-  const record = {
-    id: hash.slice(0, 32) as ApiTokenId,
-    orgId: created.org.id,
-    tokenHash: hash,
-    scopes: ["event:read", "event:write"],
-    label: "bootstrap",
-    createdAt: toTimestamp(new Date()),
   };
-  const existing = await options.store.projects.getTokenByHash(hash);
-  const matches = (value: typeof existing) =>
-    !!value &&
-    value.id === record.id &&
-    value.orgId === record.orgId &&
-    !value.revokedAt &&
-    value.scopes.length === record.scopes.length &&
-    record.scopes.every((scope) => value.scopes.includes(scope));
-  if (existing) {
-    if (!matches(existing))
-      throw new ConflictError("Bootstrap token is revoked or has changed");
-    // A token registered before token management has no createdAt and no org index
-    // entry; rewriting it here is the idempotent backfill that makes it listable.
-    // Re-read first so a revocation that just landed is never overwritten.
-    if (!existing.createdAt) {
-      const fresh = await options.store.projects.getTokenByHash(hash);
-      if (matches(fresh) && fresh && !fresh.createdAt)
-        await options.store.projects.putToken({
-          ...fresh,
-          label: fresh.label ?? record.label,
-          createdAt: record.createdAt,
-        });
-    }
-    return outcome(false);
-  }
-  const registered = await options.store.projects.createToken(record);
-  if (!registered) {
-    const current = await options.store.projects.getTokenByHash(hash);
-    if (!matches(current))
-      throw new ConflictError("Bootstrap token is revoked or has changed");
-  }
-  return outcome(registered);
 }
 
 /** Version of the remote bootstrap request and response documents. */
@@ -272,7 +221,6 @@ const OWN_MESSAGES = [
   "Project issue event limit ",
   "Project new issue limit ",
   "The stack does not enable a ",
-  "Bootstrap token is revoked or has changed",
   "Bootstrap secret does not match this deployment",
   "Bootstrap secret has an invalid format",
   "Unable to create bootstrap secret",
@@ -353,7 +301,6 @@ export async function runRemoteBootstrap(
       orgCreated: outcome.org.created,
       projectCreated: outcome.project.created,
       keyCreated: outcome.key.created,
-      tokenCreated: outcome.token.created,
       secretCreated: outcome.secretCreated,
     });
     const { secretId, secretCreated, ...summary } = outcome;
