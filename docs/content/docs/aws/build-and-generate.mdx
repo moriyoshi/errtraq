@@ -36,3 +36,7 @@ directories, lock files, state, plans and crash logs.
 Set `ui: { directory: "../packages/ui/dist" }` on the Lambda platform to bundle the UI in the API function. Ingest must use a separate function URL. Set `cdn: true` to use CloudFront and S3; custom domain aliases and certificate, WAF, or price class also select CloudFront. CloudFront offers edge caching, HTTP/3 and custom domain TLS, while direct Lambda hosting can start separate environments for parallel cold asset requests.
 
 An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
+
+## Emulate locally
+
+Run `pnpm emulate:aws-ui` to build and run the generated Lambda UI stack against local winterbaume and exercise five UI browser tests. Add `--cdn` for the CloudFront rewrite stand-in, or `--serve` to keep it running and print local URLs, a JWT and a DSN. The emulator does not prove IAM, TLS, cold starts, Lambda limits, CloudFront compression or other CloudFront behaviour.

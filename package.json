@@ -31,7 +31,8 @@
     "test:postgres": "node scripts/test-postgres.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
-    "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build"
+    "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",
+    "emulate:aws-ui": "node scripts/aws-emulated/ui/run.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",

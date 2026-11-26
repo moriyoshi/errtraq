@@ -2387,3 +2387,7 @@ The owner chose Lambda-served UI by default after considering parallel cold asse
 ## 2026-11-27 — UI-h review follow-up
 
 The Lambda response envelope is JSON: a 3.5 MB text file consisting of quotes expands beyond 6 MB when JSON-escaped. Base64 for UI text bounds that expansion, and a regression test exercises the serialized response. The Lambda API currently registers no routes outside `/api`; a route inventory test flags additions that need an SPA precedence check. CDN selection is shared by stack validation and packaging so the DuckDB image omits UI assets in CDN mode.
+
+## 2026-11-27 — UI-i AWS UI emulation
+
+The AWS UI harness builds real generated bundles and obtains function bindings from the generated Terraform root, resolving only known local resource outputs. The local consumer pumps SQS acknowledgements; cron is not scheduled. Hono reconstructs Lambda request URLs as HTTPS even when the loopback adapter uses HTTP, so direct-mode absolute links can carry an HTTPS scheme. The CDN stand-in executes the actual rewrite function and sets the configured public API origin to its local edge. The five browser cases avoid the independent SSO and proxy setups. GCP and IAP emulation remain open.

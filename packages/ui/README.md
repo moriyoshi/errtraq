@@ -228,3 +228,7 @@ oauth2-proxy the API reads `X-Forwarded-Preferred-Username` as the `preferred_us
 
 The CSP is built into `index.html` at build time; the issuer and extra origins above are added to
 `connect-src`.
+
+## Emulate locally
+
+`pnpm emulate:aws-ui` runs a generated Lambda UI stack against winterbaume and executes five UI browser tests. Add `--cdn` to exercise the CloudFront rewrite stand-in or `--serve` to keep it running and print a JWT and DSN. It skips if the pinned winterbaume binary is absent; install it with `pnpm aws-emulator:install`. See `.agents-docs/WINTERBAUME_GAPS.md` for emulation limits. GCP UI emulation is a pending UI-i follow-up.

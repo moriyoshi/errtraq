@@ -77,3 +77,7 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
   G8 items. The SQL grant model (the migrating user owns the tables, the other function users get data access through
   the owner's grants and default privileges) is exercised against PostgreSQL only.
 - Quotas, billing, regional availability, organization policies (for example domain-restricted `allUsers` invokers).
+
+## UI emulation status (UI-i)
+
+Cloud Run UI emulation and the local IAP assertion stand-in are not implemented yet. The existing GCP emulator tests exercise generated Cloud Run handlers, but they do not establish UI hosting, IAM or invoker checks, real IAP behaviour, TLS, cold starts or production response limits. The AWS UI emulator is documented in `WINTERBAUME_GAPS.md`.

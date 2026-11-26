@@ -1,0 +1,80 @@
+import { readFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+
+/** Use the actual deployed CloudFront viewer-request function and build manifest. */
+export async function createEdgeRouter(build, apiOrigin) {
+  const manifest = JSON.parse(
+    await readFile(join(build, "ui/manifest.json"), "utf8"),
+  );
+  const assets = new Map(
+    manifest.assets.map((asset) => [`/${asset.path}`, asset]),
+  );
+  const rootFiles = manifest.assets
+    .filter((asset) => !asset.path.includes("/"))
+    .map((asset) => `/${asset.path}`);
+  const prefixes = [
+    ...new Set(
+      manifest.assets
+        .filter((asset) => asset.path.includes("/"))
+        .map((asset) => `/${asset.path.split("/")[0]}/`),
+    ),
+  ];
+  const script = await readFile(
+    "infra/modules/aws/static-site/spa-rewrite.js",
+    "utf8",
+  );
+  const rewrite = runInNewContext(`${script}\nhandler`, {
+    ROOT_FILES: rootFiles,
+    PREFIXES: prefixes,
+  });
+  const target = new URL(apiOrigin);
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname.startsWith("/api/0/")) {
+      const headers = { ...req.headers, host: target.host };
+      const upstream = httpRequest(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          method: req.method,
+          path: req.url,
+          headers,
+        },
+        (response) => {
+          res.writeHead(response.statusCode ?? 502, response.headers);
+          response.pipe(res);
+        },
+      );
+      upstream.on("error", () => res.writeHead(502).end());
+      req.pipe(upstream);
+      return;
+    }
+    if (!["GET", "HEAD"].includes(req.method)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const result = rewrite({
+      request: {
+        uri: url.pathname,
+        headers: { accept: { value: req.headers.accept ?? "" } },
+      },
+    });
+    const asset = assets.get(result.uri === "/" ? "/index.html" : result.uri);
+    if (!asset) {
+      res.writeHead(404).end();
+      return;
+    }
+    const data = await readFile(join(build, "ui/site", asset.path));
+    res.writeHead(200, {
+      "content-type": asset.contentType,
+      "content-length": data.length,
+      "cache-control": asset.cacheControl,
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": "frame-ancestors 'none'",
+    });
+    res.end(req.method === "HEAD" ? undefined : data);
+  });
+}
