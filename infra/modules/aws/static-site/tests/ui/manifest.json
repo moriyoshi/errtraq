@@ -1,12 +1,22 @@
 {
-  "version": 1,
+  "version": 2,
   "assets": [
     {
       "path": "assets/index-abc123.css",
       "contentType": "text/css; charset=utf-8",
       "cacheControl": "public, max-age=31536000, immutable",
       "contentHash": "0AwO0JPP7nAPs8zFzbr5/8Frjbcl2kGRfDMk6jommRs=",
-      "size": 25
+      "size": 25,
+      "encodings": {
+        "br": {
+          "size": 5,
+          "contentHash": "fixture"
+        },
+        "gzip": {
+          "size": 8,
+          "contentHash": "fixture"
+        }
+      }
     },
     {
       "path": "assets/index-abc123.js",

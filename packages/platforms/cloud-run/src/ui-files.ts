@@ -20,16 +20,44 @@ export async function directoryUiReader(
     throw new Error(`UI directory ${directory} is not a directory`);
   if (!(await stat(join(root, "index.html")).catch(() => undefined))?.isFile())
     throw new Error(`UI directory ${directory} has no index.html`);
+  type Metadata = {
+    contentHash?: string;
+    encodings?: Partial<Record<"br" | "gzip", { contentHash?: string }>>;
+  };
+  const metadata = new Map<string, Metadata>();
+  try {
+    const manifest = JSON.parse(
+      await readFile(join(root, ".errtraq-ui-manifest.json"), "utf8"),
+    ) as { version?: number; assets?: (Metadata & { path: string })[] };
+    if (manifest.version === 2 && Array.isArray(manifest.assets))
+      for (const asset of manifest.assets)
+        if (typeof asset.path === "string") metadata.set(asset.path, asset);
+  } catch {
+    /* A raw directory or old build serves identity. */
+  }
   return {
-    async read(path) {
-      const real = await realpath(join(root, ...path.split("/"))).catch(
+    async read(path, encoding) {
+      const entry = metadata.get(path);
+      const variant = encoding ? entry?.encodings?.[encoding] : undefined;
+      if (encoding && !variant) return undefined;
+      const filename = encoding
+        ? `${path}.${encoding === "gzip" ? "gz" : "br"}`
+        : path;
+      const real = await realpath(join(root, ...filename.split("/"))).catch(
         () => undefined,
       );
       if (!real?.startsWith(`${root}${sep}`)) return undefined;
       if (!(await stat(real).catch(() => undefined))?.isFile())
         return undefined;
       const body = await readFile(real).catch(() => undefined);
-      return body && { body, size: body.byteLength };
+      const contentHash = encoding ? variant?.contentHash : entry?.contentHash;
+      return (
+        body && {
+          body,
+          size: body.byteLength,
+          ...(contentHash ? { contentHash } : {}),
+        }
+      );
     },
   };
 }

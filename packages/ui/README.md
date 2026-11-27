@@ -48,6 +48,11 @@ run time, and against the stack file's directory in `errtraq build`; prefer an a
 `<build>/ui/site`, adds `COPY ui/site /app/ui` and `ENV ERRTRAQ_UI_DIR=/app/ui` to the generated
 Dockerfile, so the container serves the UI with no further setup.
 
+`errtraq build` stores Brotli and gzip variants when they save at least 5% for compressible
+files of at least 1 KiB. Standalone, Lambda and Cloud Run negotiate stored variants, use distinct
+ETags and send `Vary: Accept-Encoding`; raw directories and older builds without variants serve
+identity. CloudFront receives identity assets and compresses at the edge.
+
 A UI served from another origin needs `apiCorsOrigins: ["https://ui.example.com"]` (exact origins)
 on the platform, and `VITE_ERRTRAQ_API_BASE` at build time.
 

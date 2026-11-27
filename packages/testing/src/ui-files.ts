@@ -41,6 +41,51 @@ export function uiFileReaderContract(
       expect(index?.size).toBe(HTML.length);
       expect((await reader.read("assets/a.js"))?.size).toBe(10);
     });
+    it("reads only variants declared in a version 2 runtime manifest", async () => {
+      await writeFile(join(ui, "assets/a.js.br"), "brotli bytes");
+      await writeFile(join(ui, "assets/a.js.gz"), "gzip bytes");
+      const old = await open(ui);
+      expect(await old.read("assets/a.js", "br")).toBeUndefined();
+      await writeFile(
+        join(ui, ".errtraq-ui-manifest.json"),
+        JSON.stringify({
+          version: 2,
+          assets: [
+            {
+              path: "assets/a.js",
+              contentHash: "identity-hash",
+              encodings: {
+                br: { contentHash: "br-hash" },
+                gzip: { contentHash: "gzip-hash" },
+              },
+            },
+          ],
+        }),
+      );
+      const built = await open(ui);
+      expect(await built.read("assets/a.js")).toMatchObject({
+        contentHash: "identity-hash",
+      });
+      expect(await built.read("assets/a.js", "br")).toMatchObject({
+        contentHash: "br-hash",
+        size: 12,
+      });
+      expect(await built.read("assets/a.js", "gzip")).toMatchObject({
+        contentHash: "gzip-hash",
+        size: 10,
+      });
+      expect(await built.read("index.html", "br")).toBeUndefined();
+      await writeFile(
+        join(ui, ".errtraq-ui-manifest.json"),
+        JSON.stringify({
+          version: 1,
+          assets: [
+            { path: "assets/a.js", encodings: { br: { contentHash: "old" } } },
+          ],
+        }),
+      );
+      expect(await (await open(ui)).read("assets/a.js", "br")).toBeUndefined();
+    });
     it("serves nothing for missing paths, directories and escapes", async () => {
       for (const path of [
         "missing.js",

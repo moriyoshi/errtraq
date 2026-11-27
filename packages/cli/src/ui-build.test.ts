@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -8,6 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildUiAssets,
@@ -116,6 +117,50 @@ describe("UI build manifest", () => {
         /Invalid UI asset path|UI asset missing/,
       );
     }
+  });
+  it("writes deterministic useful variants and verifies their bytes", async () => {
+    const source = await site("compressed");
+    await writeFile(
+      join(source, "assets/big.js"),
+      "const example = 123;\n".repeat(500),
+    );
+    await writeFile(join(source, "assets/random.js"), randomBytes(4096));
+    await writeFile(join(source, "assets/big.png"), Buffer.alloc(4096));
+    const a = join(temp, "compressed-a");
+    const b = join(temp, "compressed-b");
+    const manifest = await buildUiAssets(source, a);
+    const again = await buildUiAssets(source, b);
+    expect(manifest.version).toBe(2);
+    expect(manifest).toEqual(again);
+    const asset = manifest.assets.find((item) => item.path === "assets/big.js");
+    expect(asset?.encodings?.br).toBeDefined();
+    expect(asset?.encodings?.gzip).toBeDefined();
+    for (const ext of ["br", "gz"]) {
+      const one = await readFile(join(a, `ui/site/assets/big.js.${ext}`));
+      expect(one).toEqual(
+        await readFile(join(b, `ui/site/assets/big.js.${ext}`)),
+      );
+      if (ext === "gz") {
+        expect([...one.subarray(4, 8)]).toEqual([0, 0, 0, 0]);
+        expect(one[3] & 8).toBe(0);
+      }
+      expect(
+        (ext === "br" ? brotliDecompressSync(one) : gunzipSync(one)).toString(),
+      ).toContain("const example");
+    }
+    expect(
+      manifest.assets.find((item) => item.path === "assets/random.js")
+        ?.encodings,
+    ).toBeUndefined();
+    expect(
+      manifest.assets.find((item) => item.path === "assets/big.png")?.encodings,
+    ).toBeUndefined();
+    expect(
+      manifest.assets.find((item) => item.path === "index.html")?.encodings,
+    ).toBeUndefined();
+    expect(await verifyUiAssets(a)).toEqual(manifest);
+    await writeFile(join(a, "ui/site/assets/big.js.br"), "tampered");
+    await expect(verifyUiAssets(a)).rejects.toThrow(/hash mismatch.*big.js.br/);
   });
   it("refuses a missing directory, no index.html, symbolic links and odd names", async () => {
     const output = join(temp, "out-refuse");

@@ -52,7 +52,7 @@ run "assets_come_from_the_build_manifest" {
   command = apply
   assert {
     condition     = toset(keys(aws_s3_object.asset)) == toset(["index.html", "favicon.svg", "assets/index-abc123.js", "assets/index-abc123.css"])
-    error_message = "One object per manifest entry."
+    error_message = "One identity object per manifest entry; encoded variants are not S3 objects."
   }
   assert {
     condition     = aws_s3_object.asset["assets/index-abc123.js"].cache_control == "public, max-age=31536000, immutable" && aws_s3_object.asset["assets/index-abc123.js"].content_type == "text/javascript; charset=utf-8" && aws_s3_object.asset["index.html"].cache_control == "no-cache" && aws_s3_object.asset["index.html"].content_type == "text/html; charset=utf-8" && aws_s3_object.asset["index.html"].source == "tests/ui/site/index.html" && aws_s3_object.asset["index.html"].source_hash == jsondecode(file("tests/ui/manifest.json")).assets[3].contentHash
@@ -228,4 +228,10 @@ run "api_origin_timeout_rejects_fraction" {
   command = plan
   variables { api_origin_read_timeout_sec = 30.5 }
   expect_failures = [var.api_origin_read_timeout_sec]
+}
+
+run "rejects_unknown_manifest_version" {
+  command = plan
+  variables { assets_directory = "tests/ui-invalid" }
+  expect_failures = [var.assets_directory]
 }

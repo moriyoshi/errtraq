@@ -39,8 +39,8 @@ variable "assets_directory" {
     error_message = "assets_directory must hold the manifest.json that errtraq build writes."
   }
   validation {
-    condition     = can(jsondecode(file("${var.assets_directory}/manifest.json")).version == 1 && contains([for asset in jsondecode(file("${var.assets_directory}/manifest.json")).assets : asset.path], "index.html"))
-    error_message = "The UI manifest must be version 1 and list index.html."
+    condition     = try(contains([1, 2], jsondecode(file("${var.assets_directory}/manifest.json")).version) && contains([for asset in jsondecode(file("${var.assets_directory}/manifest.json")).assets : asset.path], "index.html"), false)
+    error_message = "The UI manifest must be version 1 or 2 and list index.html."
   }
 }
 variable "price_class" {

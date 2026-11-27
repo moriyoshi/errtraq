@@ -1,4 +1,9 @@
-import { gunzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 import { bootstrapProject, type Message } from "@moriyoshi/errtraq-core";
 import { createApiApp, createUiHandler } from "@moriyoshi/errtraq-http";
 import {
@@ -660,13 +665,19 @@ it("serves UI files through function URL events with gzip and binary encoding", 
     "index.html": new TextEncoder().encode(`<html>${"x".repeat(1500)}</html>`),
     "assets/logo.png": new Uint8Array([0, 255, 1, 128]),
   };
-  const ui = createUiHandler(
-    {
-      read: async (path) =>
-        files[path] && { body: files[path], size: files[path].length },
+  const ui = createUiHandler({
+    read: async (path, encoding) => {
+      const data = files[path];
+      if (!data) return undefined;
+      const body =
+        encoding === "br"
+          ? brotliCompressSync(data)
+          : encoding === "gzip"
+            ? gzipSync(data)
+            : data;
+      return { body, size: body.length };
     },
-    { gzip: true },
-  );
+  });
   const handler = createHandler({
     roles: ["api"],
     http: ["api"],
@@ -705,6 +716,12 @@ it("serves UI files through function URL events with gzip and binary encoding", 
   );
   expect(image.headers["content-type"]).toBe("image/png");
   expect(image.headers["cache-control"]).toContain("immutable");
+  const br = await request("/", { "accept-encoding": "br, gzip" });
+  expect(br.isBase64Encoded).toBe(true);
+  expect(br.headers["content-encoding"]).toBe("br");
+  expect(
+    brotliDecompressSync(Buffer.from(br.body, "base64")).toString(),
+  ).toContain("<html>");
   const compressed = await request("/", { "accept-encoding": "gzip" });
   expect(compressed.isBase64Encoded).toBe(true);
   expect(compressed.headers["content-encoding"]).toBe("gzip");

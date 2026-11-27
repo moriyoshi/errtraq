@@ -1,5 +1,6 @@
 import { fork, spawn, spawnSync } from "node:child_process";
 import { access, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { get } from "node:http";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -253,6 +254,41 @@ try {
   await listen(functionUrlServer(workers.api.invoke), apiPort);
   if (edgePort)
     await listen(await createEdgeRouter(build, apiOrigin), edgePort);
+  if (!edgePort) {
+    const manifest = JSON.parse(
+      await readFile(join(build, "ui/manifest.json"), "utf8"),
+    );
+    const asset = manifest.assets.find((item) => item.encodings?.br);
+    if (!asset) throw new Error("The UI build has no Brotli asset to check");
+    const expected = await readFile(join(build, "ui/site", `${asset.path}.br`));
+    await new Promise((done, reject) => {
+      get(
+        `${apiOrigin}/${asset.path}`,
+        { headers: { "accept-encoding": "br" } },
+        (response) => {
+          const chunks = [];
+          response.on("data", (chunk) => chunks.push(chunk));
+          response.on("end", () => {
+            if (
+              response.statusCode !== 200 ||
+              response.headers["content-encoding"] !== "br" ||
+              !Buffer.concat(chunks).equals(expected)
+            )
+              return reject(
+                new Error(
+                  "The Lambda UI Brotli response does not match the built variant",
+                ),
+              );
+            console.log(
+              `UI Brotli response: ${asset.path}, ${expected.length} bytes, verified`,
+            );
+            done();
+          });
+          response.on("error", reject);
+        },
+      ).on("error", reject);
+    });
+  }
   // Lambda/SQS acknowledges successful message IDs; failed IDs remain visible for retry.
   pump = (async () => {
     while (!stopping) {

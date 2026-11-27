@@ -288,7 +288,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 
 - [x] Evaluate an API Gateway front door: deferred pending a measured long-running request contract and a concrete deployment need. See [API_GATEWAY_EVALUATION.md](./API_GATEWAY_EVALUATION.md) for limits, authentication, cost and real-account checks.
 - [x] UI-h2: CloudFront API origin read timeout follows the effective API function timeout through 120 seconds; stack validation rejects larger CDN API timeouts. — *source: APIGW-eval review 2026-11-27*
-- [ ] Consider build-time precompression of UI assets; UI-h uses per-request gzip.
+- [x] UI-h3: precompress suitable UI assets at build time and negotiate stored Brotli / gzip variants on Lambda, Cloud Run and standalone.
 - [ ] Consider compression for API responses; UI-h compresses only UI assets.
 
 ## UI-i follow-up

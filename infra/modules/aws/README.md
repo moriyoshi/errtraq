@@ -169,6 +169,10 @@ earlier than the function timeout. CloudFront and Lambda timers are independent,
 values does not guarantee completion near the deadline.
 
 
+CloudFront uploads only the identity files, not the build-time `.br` / `.gz` variants: the
+distribution compresses eligible responses at the edge (`compress = true`). Version 1 and 2
+UI manifests are accepted.
+
 Objects come from `<build>/ui/manifest.json` (written by `errtraq build`): one `aws_s3_object` per
 entry with the manifest's content type, cache control (`assets/*` immutable for a year, the rest
 `no-cache`) and hash. `lambda-app` derives `<build>/ui` from the API function's artifact path

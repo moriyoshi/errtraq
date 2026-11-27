@@ -880,6 +880,10 @@ describe("built stacks", () => {
     await mkdir(join(source, "assets"), { recursive: true });
     await writeFile(join(source, "index.html"), "<html>UI</html>");
     await writeFile(join(source, "assets/app.js"), "hello");
+    await writeFile(
+      join(source, "assets/compress.js"),
+      "const value = 1;\n".repeat(500),
+    );
     const withUi = (base: typeof shared, extra: object = {}) =>
       resolveStack({
         ...Object.fromEntries(Object.entries(base)),
@@ -903,6 +907,9 @@ describe("built stacks", () => {
       "<html>UI</html>",
     );
     expect(Buffer.from(zip["ui/assets/app.js"] ?? []).toString()).toBe("hello");
+    expect(zip["ui/assets/compress.js.br"]).toBeDefined();
+    expect(zip["ui/assets/compress.js.gz"]).toBeDefined();
+    expect(zip["ui/.errtraq-ui-manifest.json"]).toBeDefined();
     const image = join(temp, "lambda-ui-image");
     await buildStack(
       withUi(archiveStack),
@@ -970,7 +977,7 @@ describe("built stacks", () => {
     expect(
       JSON.parse(await readFile(join(output, "ui/manifest.json"), "utf8")),
     ).toMatchObject({
-      version: 1,
+      version: 2,
       assets: [
         {
           path: "assets/index-1.js",

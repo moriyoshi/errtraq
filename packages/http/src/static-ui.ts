@@ -2,6 +2,7 @@
 export interface UiFile {
   body: Uint8Array<ArrayBuffer>;
   size: number;
+  contentHash?: string;
 }
 /**
  * Where the built UI comes from. `path` is a relative POSIX path without a leading slash
@@ -10,7 +11,7 @@ export interface UiFile {
  * folding): it returns `undefined` for anything it will not serve.
  */
 export interface UiFileReader {
-  read(path: string): Promise<UiFile | undefined>;
+  read(path: string, encoding?: "br" | "gzip"): Promise<UiFile | undefined>;
 }
 /** The response for a request, or `undefined` when the UI does not serve this path. */
 export type UiHandler = (request: Request) => Promise<Response | undefined>;
@@ -57,63 +58,86 @@ function contentType(path: string): string {
  * unknown API route keeps its own 404. Dot segments, NUL and backslashes are refused here; the
  * reader refuses what resolves outside its root.
  */
-export function createUiHandler(
-  reader: UiFileReader,
-  options: { gzip?: boolean } = {},
-): UiHandler {
+export function createUiHandler(reader: UiFileReader): UiHandler {
   async function respond(
     request: Request,
     path: string,
     cacheControl: string,
   ): Promise<Response | undefined> {
-    const file = await reader.read(path);
-    if (!file) return undefined;
+    const identity = await reader.read(path);
+    if (!identity) return undefined;
     const type = contentType(path);
+    const compressible =
+      /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/.test(
+        type,
+      );
     const headers = new Headers({
       "Content-Type": type,
       "Cache-Control": cacheControl,
       "X-Content-Type-Options": "nosniff",
       ...(type.startsWith("text/html") ? HTML_HEADERS : {}),
+      ...(compressible ? { Vary: "Accept-Encoding" } : {}),
     });
-    const compressible =
-      /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/.test(
-        type,
-      );
-    if (options.gzip && compressible && file.size >= 1024)
-      headers.set("Vary", "Accept-Encoding");
-    if (path === "index.html") {
+    const accepted = new Map<string, number>();
+    for (const item of (request.headers.get("accept-encoding") ?? "").split(
+      ",",
+    )) {
+      const [rawCoding, ...parameters] = item.trim().toLowerCase().split(";");
+      const coding = rawCoding?.trim();
+      if (!coding) continue;
+      let q = 1;
+      for (const parameter of parameters) {
+        const match = /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/.exec(
+          parameter,
+        );
+        if (/^\s*q\s*=/.test(parameter)) q = match ? Number(match[1]) : 0;
+      }
+      accepted.set(coding, q);
+    }
+    const quality = (coding: string) =>
+      accepted.get(coding) ?? accepted.get("*") ?? 0;
+    let file = identity;
+    let selected: "br" | "gzip" | undefined;
+    if (compressible) {
+      for (const encoding of ["br", "gzip"] as const) {
+        if (quality(encoding) <= 0) continue;
+        const candidate = await reader.read(path, encoding);
+        if (candidate) {
+          file = candidate;
+          selected = encoding;
+          break;
+        }
+      }
+    }
+    const identityQuality =
+      accepted.get("identity") ?? (accepted.get("*") === 0 ? 0 : 1);
+    if (!selected && identityQuality === 0)
+      return new Response(null, { status: 406, headers });
+    if (selected) headers.set("Content-Encoding", selected);
+    let hash = file.contentHash;
+    if (!hash) {
       const digest = new Uint8Array(
         await crypto.subtle.digest("SHA-256", file.body),
       );
-      const etag = `"${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}"`;
-      headers.set("ETag", `W/${etag}`);
-      if (
-        (request.headers.get("if-none-match") ?? "")
-          .split(",")
-          .some(
-            (v) => v.trim().replace(/^W\//, "") === etag || v.trim() === "*",
-          )
-      )
-        return new Response(null, { status: 304, headers });
+      hash = Array.from(digest, (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
     }
-    let body: Uint8Array<ArrayBuffer> = file.body;
-    if (options.gzip && compressible && file.size >= 1024) {
-      const encodings = (request.headers.get("accept-encoding") ?? "")
+    const etag = `"${hash}"`;
+    headers.set("ETag", etag);
+    headers.set("Content-Length", String(file.size));
+    if (
+      (request.headers.get("if-none-match") ?? "")
         .split(",")
-        .map((v) => v.trim().toLowerCase());
-      const gzip =
-        encodings.find((v) => v.split(";")[0]?.trim() === "gzip") ??
-        encodings.find((v) => v.split(";")[0]?.trim() === "*");
-      if (gzip && !/;\s*q\s*=\s*0(?:\.0*)?(?:\s*;|\s*$)/.test(gzip)) {
-        const stream = new Blob([file.body])
-          .stream()
-          .pipeThrough(new CompressionStream("gzip"));
-        body = new Uint8Array(await new Response(stream).arrayBuffer());
-        headers.set("Content-Encoding", "gzip");
-      }
-    }
-    headers.set("Content-Length", String(body.byteLength));
-    return new Response(request.method === "HEAD" ? null : body, { headers });
+        .some(
+          (value) =>
+            value.trim().replace(/^W\//, "") === etag || value.trim() === "*",
+        )
+    )
+      return new Response(null, { status: 304, headers });
+    return new Response(request.method === "HEAD" ? null : file.body, {
+      headers,
+    });
   }
   const index = (request: Request) =>
     respond(request, "index.html", "no-cache");
@@ -134,11 +158,13 @@ export function createUiHandler(
     if (segments.length === 0) return index(request);
     if (segments.length === 1 && segments[0] === "index.html")
       return index(request);
-    const found = await respond(
-      request,
-      segments.join("/"),
-      segments[0] === "assets" ? IMMUTABLE : "no-cache",
-    );
+    const found = /\.(?:br|gz)$/i.test(segments.at(-1) ?? "")
+      ? undefined
+      : await respond(
+          request,
+          segments.join("/"),
+          segments[0] === "assets" ? IMMUTABLE : "no-cache",
+        );
     if (found) return found;
     // A missing file is an SPA route only for a navigation, never for a script or stylesheet.
     // The CloudFront Function of infra/modules/aws/static-site/spa-rewrite.js applies this same

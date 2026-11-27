@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { extname, join, posix } from "node:path";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 /** One file of the built web UI, as Terraform uploads it (an `aws_s3_object`). */
 export interface UiAsset {
@@ -19,16 +20,20 @@ export interface UiAsset {
   /** Base64 SHA-256 of the file bytes, like the Lambda artifacts' `contentHash`. */
   contentHash: string;
   size: number;
+  encodings?: Partial<
+    Record<"br" | "gzip", { size: number; contentHash: string }>
+  >;
 }
 /** `ui/manifest.json` in the build output: what Terraform reads, with the files under `ui/site/`. */
 export interface UiManifest {
-  version: 1;
+  version: 1 | 2;
   assets: UiAsset[];
 }
 /** Directory of the UI inside a build output, and the file tree and manifest inside it. */
 export const UI_BUILD_DIRECTORY = "ui";
 export const UI_SITE_DIRECTORY = "site";
 export const UI_MANIFEST_FILE = "manifest.json";
+export const UI_RUNTIME_MANIFEST = ".errtraq-ui-manifest.json";
 /** Hashed build output (`assets/*`) never changes under one name; everything else is revalidated. */
 export const UI_IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 export const UI_REVALIDATE_CACHE = "no-cache";
@@ -98,6 +103,10 @@ export async function buildUiAssets(
   if (!(await lstat(join(root, "index.html")).catch(() => undefined))?.isFile())
     throw new Error(`UI directory ${source} has no index.html; build it first`);
   const files = await collect(root, []);
+  if (files.some((path) => /\.(?:br|gz)$/i.test(path)))
+    throw new Error(
+      "UI source must not contain .br or .gz files: these names are reserved for generated variants",
+    );
   if (files.length > MAX_ASSETS)
     throw new Error(`UI directory has more than ${MAX_ASSETS} files`);
   const target = join(output, UI_BUILD_DIRECTORY);
@@ -108,18 +117,53 @@ export async function buildUiAssets(
     const destination = join(target, UI_SITE_DIRECTORY, ...path.split("/"));
     await mkdir(join(destination, ".."), { recursive: true });
     await writeFile(destination, bytes);
+    const contentType = uiContentType(path);
+    const encodings: NonNullable<UiAsset["encodings"]> = {};
+    if (
+      bytes.length >= 1024 &&
+      /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/.test(
+        contentType,
+      )
+    ) {
+      const variants = {
+        br: brotliCompressSync(bytes, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
+        }),
+        gzip: gzipSync(bytes, { level: 9 }),
+      };
+      for (const encoding of ["br", "gzip"] as const) {
+        const compressed = variants[encoding];
+        if (compressed.length <= bytes.length * 0.95) {
+          await writeFile(
+            `${destination}.${encoding === "gzip" ? "gz" : "br"}`,
+            compressed,
+          );
+          encodings[encoding] = {
+            size: compressed.length,
+            contentHash: createHash("sha256")
+              .update(compressed)
+              .digest("base64"),
+          };
+        }
+      }
+    }
     assets.push({
       path,
-      contentType: uiContentType(path),
+      contentType,
       cacheControl: uiCacheControl(path),
       contentHash: createHash("sha256").update(bytes).digest("base64"),
       size: bytes.byteLength,
+      ...(Object.keys(encodings).length ? { encodings } : {}),
     });
   }
-  const manifest: UiManifest = { version: 1, assets };
+  const manifest: UiManifest = { version: 2, assets };
   await writeFile(
     join(target, UI_MANIFEST_FILE),
     `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+  await writeFile(
+    join(target, UI_SITE_DIRECTORY, UI_RUNTIME_MANIFEST),
+    `${JSON.stringify(manifest)}\n`,
   );
   return manifest;
 }
@@ -136,7 +180,7 @@ export async function verifyUiAssets(
       "UI build manifest not found: run errtraq build --stack <file> first",
     );
   }
-  if (manifest.version !== 1 || !Array.isArray(manifest.assets))
+  if (![1, 2].includes(manifest.version) || !Array.isArray(manifest.assets))
     throw new Error("Invalid UI build manifest");
   if (!manifest.assets.some((asset) => asset.path === "index.html"))
     throw new Error("UI build manifest has no index.html");
@@ -165,9 +209,46 @@ export async function verifyUiAssets(
       );
     }
     if (
+      bytes.length !== asset.size ||
       createHash("sha256").update(bytes).digest("base64") !== asset.contentHash
     )
       throw new Error(`UI asset hash mismatch: ${asset.path}`);
+    if (manifest.version === 2 && asset.encodings) {
+      for (const [encoding, meta] of Object.entries(asset.encodings)) {
+        if (
+          (encoding !== "br" && encoding !== "gzip") ||
+          !meta ||
+          typeof meta.size !== "number" ||
+          typeof meta.contentHash !== "string"
+        )
+          throw new Error(`Invalid UI asset encoding: ${asset.path}`);
+        const variant = `${file}.${encoding === "gzip" ? "gz" : "br"}`;
+        const stat = await lstat(variant).catch(() => undefined);
+        if (!stat?.isFile())
+          throw new Error(`UI asset missing: ${asset.path}.${encoding}`);
+        const data = await readFile(variant);
+        if (
+          data.length !== meta.size ||
+          createHash("sha256").update(data).digest("base64") !==
+            meta.contentHash
+        )
+          throw new Error(`UI asset hash mismatch: ${asset.path}.${encoding}`);
+      }
+    }
+  }
+  if (manifest.version === 2) {
+    const runtime = await readFile(
+      join(base, UI_SITE_DIRECTORY, UI_RUNTIME_MANIFEST),
+      "utf8",
+    ).catch(() => "");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(runtime);
+    } catch {
+      throw new Error("Invalid UI runtime manifest");
+    }
+    if (JSON.stringify(parsed) !== JSON.stringify(manifest))
+      throw new Error("UI runtime manifest mismatch");
   }
   return manifest;
 }

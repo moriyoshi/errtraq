@@ -48,6 +48,7 @@ import {
 import {
   buildUiAssets,
   UI_BUILD_DIRECTORY,
+  UI_RUNTIME_MANIFEST,
   UI_SITE_DIRECTORY,
   verifyUiAssets,
 } from "./ui-build.js";
@@ -520,11 +521,16 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       };
       if (awsUi && fn.http.includes("api") && !uiServedByCdn(awsUi)) {
         const uiManifest = await verifyUiAssets(output);
-        for (const asset of uiManifest.assets)
-          zipFiles[`ui/${asset.path}`] = [
-            await readFile(
-              join(output, UI_BUILD_DIRECTORY, UI_SITE_DIRECTORY, asset.path),
-            ),
+        const site = join(output, UI_BUILD_DIRECTORY, UI_SITE_DIRECTORY);
+        const names = uiManifest.assets.flatMap((asset) => [
+          asset.path,
+          ...(asset.encodings?.br ? [`${asset.path}.br`] : []),
+          ...(asset.encodings?.gzip ? [`${asset.path}.gz`] : []),
+        ]);
+        if (uiManifest.version === 2) names.push(UI_RUNTIME_MANIFEST);
+        for (const name of names)
+          zipFiles[`ui/${name}`] = [
+            await readFile(join(site, name)),
             { mtime: new Date(2000, 0, 1) },
           ];
       }

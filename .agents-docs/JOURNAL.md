@@ -2411,3 +2411,7 @@ Deferred an API Gateway front door pending measured latency and a long-running r
 ## 2026-11-27 — CloudFront API origin timeout
 
 UI-h2 matches the API origin read timeout to the effective Lambda timeout through CloudFront's 120-second default quota and rejects larger CDN stack timeouts. CloudFront's keep-alive timeout applies after the response and need not match the read timeout. AWS's current quota page says 120 seconds, while Terraform provider documentation still describes 60 seconds; provider 6.73.0 validates a one-second minimum and leaves the upper quota to AWS. The two independent request timers do not guarantee a response near the boundary.
+
+## 2026-11-27 — UI build-time compression
+
+UI-h3 records precompressed variants in a version 2 UI manifest and packages a private runtime copy with the site. CloudFront uploads only identity entries and performs its own edge compression. Raw directories and version 1 builds serve identity; variants are never directly addressable. Terraform's prior manifest-version validation used `can` around a Boolean expression, which only checked whether the expression evaluated, not whether it was true; it now checks the Boolean result.
