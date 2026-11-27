@@ -6,9 +6,16 @@ import type {
   RecordResult,
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
-import { statsIncrements } from "@moriyoshi/errtraq-core/store";
+import {
+  RecordGroupTooLarge,
+  statsIncrements,
+} from "@moriyoshi/errtraq-core/store";
 import type { FirestoreClient, Write } from "@moriyoshi/errtraq-firestore-rest";
-import { encodeFields } from "@moriyoshi/errtraq-firestore-rest";
+import {
+  encodeFields,
+  FirestoreCommitTooLargeError,
+  FirestoreDocumentTooLargeError,
+} from "@moriyoshi/errtraq-firestore-rest";
 import { create, entityData, set } from "./base.js";
 import { eventFields, eventPath } from "./events.js";
 import { issueFields, issuePath, issuePointerPath } from "./issues.js";
@@ -186,7 +193,14 @@ async function recordGroupInTransaction(
         statsIncrements(insertedEvents),
       )),
     );
-    await tx.commit(writes);
+    try {
+      // Leave 1 MiB of the documented 10 MiB API limit for request overhead.
+      await tx.commit(writes, 9 * 1024 * 1024);
+    } catch (error) {
+      if (error instanceof FirestoreCommitTooLargeError)
+        throw new RecordGroupTooLarge(group.length);
+      throw error;
+    }
     const final = issue;
     return results.map((result) =>
       result.issue.projectId === projectId && result.issue.id === issueId
@@ -243,5 +257,13 @@ export function recordEvent(
 export function recordEvents(
   client: FirestoreClient,
 ): ActiveStore["recordEvents"] {
-  return (group) => recordGroup(client, group);
+  return async (group) => {
+    try {
+      return await recordGroup(client, group);
+    } catch (error) {
+      if (error instanceof FirestoreDocumentTooLargeError)
+        throw new RecordGroupTooLarge(group.length);
+      throw error;
+    }
+  };
 }

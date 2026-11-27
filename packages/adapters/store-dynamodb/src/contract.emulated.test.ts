@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
-import { bootstrapDeployed, RecordHandler } from "@moriyoshi/errtraq-core";
+import {
+  bootstrapDeployed,
+  RecordGroupTooLarge,
+  RecordHandler,
+} from "@moriyoshi/errtraq-core";
 import { bundleDebugIdsDigest } from "@moriyoshi/errtraq-core/store";
 import {
   activeStoreContract,
@@ -97,6 +101,59 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
       await api("DeleteTable", { TableName: table });
   });
   activeStoreContract(makeStore);
+  it("rejects an oversized transaction atomically and records the deliveries in bounded groups", async () => {
+    const store = await makeStore();
+    const data = "x".repeat(390000);
+    const at = "2025-01-01T00:00:00.000Z";
+    const group = Array.from({ length: 10 }, (_, i) => {
+      const common = {
+        projectId: "1",
+        issueId: "large-issue",
+        eventId: `large-${i}`,
+        receivedAt: at,
+        timestamp: at,
+      };
+      return {
+        occurrence: {
+          ...common,
+          fingerprint: "fp",
+          title: "title",
+          culprit: "",
+          level: "error",
+          type: "error",
+          metadata: { data },
+        },
+        event: { ...common, level: "error", tags: {}, payload: { data } },
+      };
+    });
+    await expect(store.recordEvents(group as never)).rejects.toBeInstanceOf(
+      RecordGroupTooLarge,
+    );
+    expect(
+      await store.issues.get("1" as never, "large-issue" as never),
+    ).toBeNull();
+    const handler = new RecordHandler({
+      store,
+      blobs: new MemoryBlobStore(),
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    });
+    const deliveries = group.map((input, i) => ({
+      id: String(i),
+      topic: "record",
+      attempt: 1,
+      message: {
+        key: input.event.eventId,
+        groupKey: input.event.issueId,
+        body: { version: 1, ...input },
+      },
+    }));
+    expect(
+      (await handler.handle(deliveries)).every((row) => row.action === "ack"),
+    ).toBe(true);
+    expect(
+      (await store.issues.get("1" as never, "large-issue" as never))?.count,
+    ).toBe(10);
+  }, 120000);
   it("backfills a legacy bundle index through DynamoDB without scanning", async () => {
     const store = await makeStore();
     const bundle = {

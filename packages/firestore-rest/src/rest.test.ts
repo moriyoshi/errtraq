@@ -5,6 +5,7 @@ import {
   encodeFields,
   FirestoreAbortedError,
   FirestoreAlreadyExistsError,
+  FirestoreCommitTooLargeError,
   FirestoreMissingIndexError,
   FirestoreRestClient,
   FirestoreThrottledError,
@@ -45,6 +46,30 @@ describe("value encoding", () => {
 });
 
 describe("REST client", () => {
+  it("measures the exact UTF-8 commit body and rolls back a locally rejected transaction", async () => {
+    const fake = new FakeFirestore();
+    const c = client(fake);
+    const writes = [
+      {
+        kind: "set" as const,
+        path: "x/1",
+        fields: encodeFields({ text: 'é"' }),
+        increments: [{ field: "n", by: 1 }],
+      },
+    ];
+    await c.commit(writes);
+    const body = fake.requests.find((r) => r.action === "commit")?.body;
+    const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+    await expect(c.commit(writes, undefined, bytes - 1)).rejects.toBeInstanceOf(
+      FirestoreCommitTooLargeError,
+    );
+    expect(fake.requests.filter((r) => r.action === "commit")).toHaveLength(1);
+    await c.commit(writes, undefined, bytes);
+    await expect(
+      c.runTransaction((tx) => tx.commit(writes, 1)),
+    ).rejects.toBeInstanceOf(FirestoreCommitTooLargeError);
+    expect(fake.requests.at(-1)?.action).toBe("rollback");
+  });
   it("applies preconditions, masks and increment transforms", async () => {
     const fake = new FakeFirestore();
     const c = client(fake);

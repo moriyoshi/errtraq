@@ -31,6 +31,7 @@ import {
   type ProjectKey,
   type ProjectKeyId,
   type Queue,
+  RecordGroupTooLarge,
   type Release,
   type ReleaseId,
   type StoredEvent,
@@ -210,6 +211,36 @@ export function activeStoreContract(
       await expect(
         store.recordEvents(Array.from({ length: 11 }, () => bad)),
       ).rejects.toThrow();
+    });
+    it("accepts a large group atomically or rejects it without partial writes", async () => {
+      const store = await factory();
+      if (!store.capabilities.recordEvents) return;
+      const group = Array.from({ length: 10 }, (_, i) => {
+        const o = occurrence(`large-group-${i}`, i);
+        return {
+          occurrence: o,
+          event: event(o.eventId, i, {
+            issueId: o.issueId,
+            payload: { data: "x".repeat(350000) },
+          }),
+        };
+      });
+      try {
+        const result = await store.recordEvents(group);
+        expect(result.every((row) => row.inserted)).toBe(true);
+      } catch (error) {
+        expect(error).toBeInstanceOf(RecordGroupTooLarge);
+        for (const item of group)
+          expect(
+            await store.events.get(project, item.event.eventId),
+          ).toBeNull();
+        expect(
+          await store.issues.get(
+            project,
+            occurrence("large-group-0", 0).issueId,
+          ),
+        ).toBeNull();
+      }
     });
     it("applies grouped regression and latest-event rules in input order", async () => {
       const store = await factory();

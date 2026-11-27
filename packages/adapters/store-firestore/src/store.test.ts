@@ -6,6 +6,7 @@ import type {
   StoredEvent,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
+import { RecordGroupTooLarge } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { compositeIndexes, terraformIndexes } from "./indexes.js";
 import { configSchema, firestoreStore, infra, manifest } from "./stack.js";
@@ -43,6 +44,23 @@ const event = (
 });
 
 describe("Firestore store specifics", () => {
+  it("rejects an oversized encoded commit without writing any part of the group", async () => {
+    const { store, fake } = makeFakeStore();
+    const wide = Array.from({ length: 13 }, () =>
+      btoa(
+        String.fromCharCode(...crypto.getRandomValues(new Uint8Array(60000))),
+      ),
+    ).join("");
+    const group = Array.from({ length: 10 }, (_, i) => ({
+      occurrence: occurrence(`large${i}`, i),
+      event: event(`large${i}`, i, { wide }),
+    }));
+    await expect(store.recordEvents(group)).rejects.toBeInstanceOf(
+      RecordGroupTooLarge,
+    );
+    expect(fake.docs.size).toBe(0);
+    expect(fake.requests.filter((r) => r.action === "commit")).toHaveLength(0);
+  });
   it("never runs two transactions for one issue at once in a process", async () => {
     const { store, client } = makeFakeStore();
     let active = 0;
@@ -85,6 +103,11 @@ describe("Firestore store specifics", () => {
     await expect(
       store.recordEvent(occurrence("big", 1), event("big", 1, { wide })),
     ).rejects.toThrow("exceeds 1 MiB");
+    await expect(
+      store.recordEvents([
+        { occurrence: occurrence("big", 1), event: event("big", 1, { wide }) },
+      ]),
+    ).rejects.toBeInstanceOf(RecordGroupTooLarge);
     expect(fake.docs.size).toBe(0);
   });
 

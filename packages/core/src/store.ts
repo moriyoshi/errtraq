@@ -11,6 +11,7 @@ export {
   InvalidCursorError,
   InvalidIdentifierError,
   NotFoundError,
+  RecordGroupTooLarge,
   UnsupportedQueryError,
   VersionConflictError,
 } from "./errors.js";

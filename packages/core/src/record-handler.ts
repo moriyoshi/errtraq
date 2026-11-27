@@ -1,4 +1,5 @@
 import { isProjectId, isTimestamp } from "./domain.js";
+import { RecordGroupTooLarge } from "./errors.js";
 import type {
   ActiveStore,
   BatchHandler,
@@ -232,8 +233,28 @@ export class RecordHandler {
                 );
               }
             }
-            if (admitted.length)
-              await this.options.store.recordEvents(admitted);
+            const record = async (
+              part: readonly RecordInput[],
+            ): Promise<void> => {
+              try {
+                await this.options.store.recordEvents(part);
+              } catch (error) {
+                if (!(error instanceof RecordGroupTooLarge)) throw error;
+                if (part.length === 1) {
+                  const item = items[prefix.indexOf(part[0] as RecordInput)];
+                  if (item?.attempt === 1)
+                    this.options.logger.error(
+                      "Record exceeds store transaction budget",
+                      { deliveryId: item.id },
+                    );
+                  throw error;
+                }
+                const middle = Math.floor(part.length / 2);
+                await record(part.slice(0, middle));
+                await record(part.slice(middle));
+              }
+            };
+            if (admitted.length) await record(admitted);
             // TODO(M5): emit issue.created / issue.regressed through a durable notification outbox.
             for (const item of items) actions.set(item.id, "ack");
           } catch {

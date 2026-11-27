@@ -7,6 +7,7 @@ import type {
   StoredEvent,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
+import { RecordGroupTooLarge } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { issueMutableAttributes } from "./issue-item.js";
 import { DynamoStore } from "./runtime.js";
@@ -85,9 +86,18 @@ describe("DynamoDB recordEvent", () => {
         event: { ...event, eventId: id, payload: { raw: large } },
       };
     });
-    await expect(store.recordEvents(group)).rejects.toThrow(
-      "transaction exceeds 4 MiB",
+    await expect(store.recordEvents(group)).rejects.toBeInstanceOf(
+      RecordGroupTooLarge,
     );
+    expect(writes).toBe(0);
+    await expect(
+      store.recordEvents([
+        {
+          occurrence,
+          event: { ...event, payload: { raw: "x".repeat(410000) } },
+        },
+      ]),
+    ).rejects.toBeInstanceOf(RecordGroupTooLarge);
     expect(writes).toBe(0);
   });
   it("fits the widest group in one transaction: 88 actions for ten events on ten days", async () => {

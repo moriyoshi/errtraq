@@ -15,6 +15,7 @@ import {
   parseEnvelope,
   parseEventPayload,
   type RateRejectionConfig,
+  RecordGroupTooLarge,
   RecordHandler,
   readDropped,
   recoverStagedEnvelopes,
@@ -137,6 +138,141 @@ async function withConsumer(
 }
 
 describe("in-process ingest pipeline", () => {
+  it("splits oversized groups recursively, applies the cap once, and retries the whole prefix after a later failure", async () => {
+    const c = await setup({ recordMode: "grouped" });
+    const deliveries: Delivery[] = [];
+    for (let n = 0; n < 10; n++) {
+      const value = await normalizeEvent(
+        c.project.project.id,
+        id(600 + n) as EventId,
+        c.clock.now(),
+        { message: "same issue" },
+      );
+      deliveries.push({
+        id: String(n),
+        topic: "record",
+        attempt: 1,
+        message: {
+          key: value.event.eventId,
+          groupKey: value.event.issueId,
+          body: JSON.parse(JSON.stringify({ version: 1, ...value })),
+        },
+      });
+    }
+    const original = c.store.recordEvents.bind(c.store);
+    const sizes: number[] = [];
+    let fail = true;
+    vi.spyOn(c.store, "recordEvents").mockImplementation(async (group) => {
+      sizes.push(group.length);
+      if (group.length > 2) throw new RecordGroupTooLarge(group.length);
+      if (fail && group[0]?.event.eventId === deliveries[5]?.message.key) {
+        fail = false;
+        throw new Error("transient");
+      }
+      return original(group);
+    });
+    const increments = vi.spyOn(c.kv, "increment");
+    const handler = new RecordHandler({
+      store: c.store,
+      blobs: c.blobs,
+      kv: c.kv,
+      logger: c.logger,
+      rateRejection: { newIssueCap: { issues: 2, windowSec: 60 } },
+    });
+    expect(
+      (await handler.handle(deliveries)).every((x) => x.action === "retry"),
+    ).toBe(true);
+    expect(sizes.slice(0, 5)).toEqual([10, 5, 2, 3, 1]);
+    expect(
+      increments.mock.calls.filter(([key]) =>
+        key.startsWith("rate:new-issues:"),
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await handler.handle(deliveries)).every((x) => x.action === "ack"),
+    ).toBe(true);
+    expect(
+      (
+        await c.store.issues.get(
+          c.project.project.id,
+          deliveries[0]?.message.groupKey as never,
+        )
+      )?.count,
+    ).toBe(10);
+    expect(
+      increments.mock.calls.filter(([key]) =>
+        key.startsWith("rate:new-issues:"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("retries an oversized record and all later FIFO records, without recording the suffix", async () => {
+    const c = await setup({ recordMode: "grouped" });
+    const deliveries: Delivery[] = [];
+    for (let n = 0; n < 3; n++) {
+      const value = await normalizeEvent(
+        c.project.project.id,
+        id(700 + n) as EventId,
+        c.clock.now(),
+        { message: "same issue" },
+      );
+      deliveries.push({
+        id: String(n),
+        topic: "record",
+        attempt: 1,
+        message: {
+          key: value.event.eventId,
+          groupKey: value.event.issueId,
+          body: JSON.parse(JSON.stringify({ version: 1, ...value })),
+        },
+      });
+    }
+    const original = c.store.recordEvents.bind(c.store);
+    vi.spyOn(c.store, "recordEvents").mockImplementation(async (group) => {
+      if (group.some((x) => x.event.eventId === deliveries[1]?.message.key))
+        throw new RecordGroupTooLarge(group.length);
+      return original(group);
+    });
+    const handler = new RecordHandler({
+      store: c.store,
+      blobs: c.blobs,
+      logger: c.logger,
+      kv: c.kv,
+      rateRejection: { newIssueCap: { issues: 2, windowSec: 60 } },
+    });
+    const increments = vi.spyOn(c.kv, "increment");
+    expect(
+      (await handler.handle(deliveries)).every((x) => x.action === "retry"),
+    ).toBe(true);
+    expect(
+      (
+        await c.store.issues.get(
+          c.project.project.id,
+          deliveries[0]?.message.groupKey as never,
+        )
+      )?.count,
+    ).toBe(1);
+    expect(
+      await c.store.events.get(
+        c.project.project.id,
+        deliveries[2]?.message.key as EventId,
+      ),
+    ).toBeNull();
+    expect(c.logger.error).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await handler.handle(
+          deliveries.map((item) => ({ ...item, attempt: 2 })),
+        )
+      ).every((x) => x.action === "retry"),
+    ).toBe(true);
+    expect(c.logger.error).toHaveBeenCalledTimes(1);
+    expect(
+      increments.mock.calls.filter(([key]) =>
+        key.startsWith("rate:new-issues:"),
+      ),
+    ).toHaveLength(1);
+  });
   it("does not set the API's Cache-Control on ingest responses", async () => {
     const c = await setup({ recordMode: "direct" });
     const res = await c.send(body(id(730), "no-cache-header"));

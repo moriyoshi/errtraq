@@ -41,6 +41,10 @@ export class FirestoreUnavailableError extends FirestoreError {
 export class FirestoreDocumentTooLargeError extends RangeError {
   override name = "FirestoreDocumentTooLargeError";
 }
+/** The encoded commit was rejected locally before it was sent. */
+export class FirestoreCommitTooLargeError extends RangeError {
+  override name = "FirestoreCommitTooLargeError";
+}
 /**
  * A query needs a composite index that the database lacks. This is a deployment configuration
  * error: the index list comes from the adapter's `indexes.ts` and is provisioned by Terraform.

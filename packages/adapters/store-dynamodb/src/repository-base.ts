@@ -15,6 +15,7 @@ export interface Driver {
 export type Item = Record<string, { S?: string; N?: string }>;
 export const s = (value: string) => ({ S: value });
 export const primary = (PK: string, SK = "DATA") => ({ PK: s(PK), SK: s(SK) });
+export class DynamoItemTooLargeError extends RangeError {}
 /** Reject oversized string/number-only table items before submitting a transaction. */
 export function itemSize(item: Item): number {
   const encoder = new TextEncoder();
@@ -29,7 +30,7 @@ export function itemSize(item: Item): number {
 }
 export function assertItemSize(item: Item): void {
   if (itemSize(item) > 400 * 1024)
-    throw new RangeError("DynamoDB item exceeds 400 KiB");
+    throw new DynamoItemTooLargeError("DynamoDB item exceeds 400 KiB");
 }
 export function itemData<T>(item: Item | undefined): T | null {
   if (!item) return null;

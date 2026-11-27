@@ -342,6 +342,7 @@ export interface ActiveStore {
   /** Atomically record 1..10 events for one project, issue and fingerprint.
    * Results follow input order; duplicate IDs are no-ops. All new events commit
    * together or none do, except an ambiguous response may require a retry.
+   * Rejects with RecordGroupTooLarge before writing if the group exceeds a store's budget.
    * Adapters declaring recordEvents false reject this operation. */
   recordEvents(group: readonly RecordInput[]): Promise<readonly RecordResult[]>;
   projects: ProjectRepo;

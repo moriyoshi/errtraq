@@ -5,8 +5,12 @@ import type {
   ProjectId,
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
+import { RecordGroupTooLarge, RecordHandler } from "@moriyoshi/errtraq-core";
 import { FirestoreRestClient } from "@moriyoshi/errtraq-firestore-rest";
-import { activeStoreContract } from "@moriyoshi/errtraq-testing";
+import {
+  activeStoreContract,
+  MemoryBlobStore,
+} from "@moriyoshi/errtraq-testing";
 import { describe, expect, it } from "vitest";
 import { FirestoreStore } from "./runtime.js";
 
@@ -34,6 +38,68 @@ async function makeStore() {
 
 describe.skipIf(!host)("Firestore store emulator", () => {
   activeStoreContract(makeStore);
+  it("rejects a large transaction atomically and records its deliveries in bounded groups", async () => {
+    const store = await makeStore();
+    const projectId = "1" as ProjectId;
+    const issueId = "large-issue" as IssueId;
+    const at = "2024-01-01T00:00:01.000Z" as StoredEvent["receivedAt"];
+    const wide = Array.from({ length: 13 }, () =>
+      btoa(
+        String.fromCharCode(...crypto.getRandomValues(new Uint8Array(60000))),
+      ),
+    ).join("");
+    const group = Array.from({ length: 10 }, (_, i) => {
+      const eventId = `large${i}` as StoredEvent["eventId"];
+      const occurrence: Occurrence = {
+        projectId,
+        issueId,
+        eventId,
+        fingerprint: "fp",
+        receivedAt: at,
+        timestamp: at,
+        title: "t",
+        culprit: "",
+        level: "error",
+        type: "e",
+        metadata: {},
+      };
+      const event: StoredEvent = {
+        projectId,
+        issueId,
+        eventId,
+        receivedAt: at,
+        timestamp: at,
+        level: "error",
+        tags: {},
+        payload: { wide },
+      };
+      return { occurrence, event };
+    });
+    await expect(store.recordEvents(group)).rejects.toBeInstanceOf(
+      RecordGroupTooLarge,
+    );
+    expect(await store.issues.get(projectId, issueId)).toBeNull();
+    const logger = { debug() {}, info() {}, warn() {}, error() {} };
+    const handler = new RecordHandler({
+      store,
+      blobs: new MemoryBlobStore(),
+      logger,
+    });
+    const deliveries = group.map((input, i) => ({
+      id: String(i),
+      topic: "record",
+      attempt: 1,
+      message: {
+        key: input.event.eventId,
+        groupKey: issueId,
+        body: { version: 1, ...input },
+      },
+    }));
+    expect(
+      (await handler.handle(deliveries)).every((row) => row.action === "ack"),
+    ).toBe(true);
+    expect((await store.issues.get(projectId, issueId))?.count).toBe(10);
+  }, 120000);
   it("counts exactly under concurrent recordOccurrence on one issue", async () => {
     const store = await makeStore();
     const project = "1" as ProjectId;

@@ -2,6 +2,7 @@ import {
   FirestoreAbortedError,
   FirestoreAccessDeniedError,
   FirestoreAlreadyExistsError,
+  FirestoreCommitTooLargeError,
   FirestoreDocumentTooLargeError,
   FirestoreError,
   FirestoreMissingIndexError,
@@ -58,7 +59,7 @@ export interface Transaction {
   batchGet(paths: readonly string[]): Promise<(RawDocument | null)[]>;
   runQuery(query: Query): Promise<RawDocument[]>;
   /** Commit the transaction's writes; call at most once, last. */
-  commit(writes: readonly Write[]): Promise<CommitResult>;
+  commit(writes: readonly Write[], maxBytes?: number): Promise<CommitResult>;
 }
 
 /**
@@ -366,6 +367,7 @@ export class FirestoreRestClient implements FirestoreClient {
   async commit(
     writes: readonly Write[],
     transaction?: string,
+    maxBytes?: number,
   ): Promise<CommitResult> {
     const wire = writes.map((w) => {
       const precondition =
@@ -391,12 +393,17 @@ export class FirestoreRestClient implements FirestoreClient {
         ...precondition,
       };
     });
-    const response = (await this.send(
-      "POST",
-      `${this.base}:commit`,
-      { writes: wire, ...(transaction ? { transaction } : {}) },
-      { retry503: false },
-    )) as {
+    const body = { writes: wire, ...(transaction ? { transaction } : {}) };
+    if (
+      maxBytes !== undefined &&
+      new TextEncoder().encode(JSON.stringify(body)).length > maxBytes
+    )
+      throw new FirestoreCommitTooLargeError(
+        "Firestore commit exceeds local request budget",
+      );
+    const response = (await this.send("POST", `${this.base}:commit`, body, {
+      retry503: false,
+    })) as {
       writeResults?: { updateTime?: string; transformResults?: Value[] }[];
     };
     return {
@@ -449,9 +456,18 @@ export class FirestoreRestClient implements FirestoreClient {
           get: (path) => this.get(path, transaction),
           batchGet: (paths) => this.batchGet(paths, transaction),
           runQuery: (query) => this.runQuery(query, transaction),
-          commit: async (writes) => {
+          commit: async (writes, maxBytes) => {
             committed = true;
-            return this.commit(writes, transaction);
+            try {
+              return await this.commit(writes, transaction, maxBytes);
+            } catch (error) {
+              if (
+                error instanceof FirestoreCommitTooLargeError ||
+                error instanceof FirestoreDocumentTooLargeError
+              )
+                committed = false;
+              throw error;
+            }
           },
         };
         const result = await body(tx);

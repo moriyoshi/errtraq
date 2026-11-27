@@ -155,8 +155,10 @@ interface ReleaseRepo {
   buckets, 70 facet values and seven per-key totals. The adapter's conservative planning
   budget is 500 writes; Firestore [removed the actual 500-write transaction limit in 2023](https://cloud.google.com/firestore/docs/release-notes#March_29_2023).
   The [10 MiB request limit and 500 transformations per document](https://cloud.google.com/firestore/quotas#writes_and_transactions)
-  still apply; each statistics document uses at most two transforms. Ten near-maximum-size
-  event documents can exceed the request-size limit and need a byte-aware grouping follow-up.
+  still apply; each statistics document uses at most two transforms. The Firestore adapter
+  measures the actual serialized commit body and rejects it at a 9 MiB local budget. The
+  service also accounts for changed index entries when calculating transaction size, so this
+  wire-size check and margin do not prove every transaction fits that separate accounting.
 - Event payloads above a size threshold (DynamoDB 400 KB, D1 row limits) overflow to BlobStore
   by reference — handled in core, not per adapter.
 
@@ -489,6 +491,13 @@ place it after later records, and operators must inspect and redrive it. If a fa
 attributed to one record, fail the entire affected group rather than guessing. Lambda's FIFO
 guidance requires returning all failed and unprocessed records after the first failure in the
 invocation; mixed groups must follow that conservative rule too. [AWS partial-batch guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html).
+
+The store rejects an oversized request before any commit with `RecordGroupTooLarge`; the handler
+halves that group recursively, in order, after applying the new-issue cap once. If any part fails,
+the handler retries the whole attempted prefix and the remaining group. Already committed parts
+are safe to repeat because event insertion is idempotent. Firestore measures the UTF-8 JSON commit
+body including transaction token, paths, masks and transforms; DynamoDB estimates the aggregate
+item sizes with a 128 KiB reserve under its [4 MiB transaction item limit](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html).
 
 `recordEvents` accepts 1..10 inputs for the initial portable contract, all with the same project,
 issue and fingerprint, matching occurrence/event identity and receivedAt. Reject invalid inputs

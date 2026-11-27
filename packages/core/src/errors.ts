@@ -18,6 +18,16 @@ export class ConflictError extends Error {
   override name = "ConflictError";
 }
 
+/** The group cannot fit one atomic store request; no writes were attempted. */
+export class RecordGroupTooLarge extends Error {
+  override name = "RecordGroupTooLarge";
+  constructor(readonly groupLength: number) {
+    super(
+      `Record group of ${groupLength} exceeds the store transaction budget`,
+    );
+  }
+}
+
 /** Blob backend failures carry the provider's error code where one is available. */
 export class BlobError extends Error {
   override name = "BlobError";

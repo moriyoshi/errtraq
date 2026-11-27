@@ -4,7 +4,10 @@ import type {
   Occurrence,
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
-import { statsIncrements } from "@moriyoshi/errtraq-core/store";
+import {
+  RecordGroupTooLarge,
+  statsIncrements,
+} from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError, DynamoTransactionCanceledError } from "./errors.js";
 import { issueFromItem, issueMutableAttributes } from "./issue-item.js";
 import { issueKey, issuePointerKey, issuePointerSort } from "./issues.js";
@@ -20,6 +23,7 @@ import {
   assertItemSize,
   contentionDelay,
   type Driver,
+  DynamoItemTooLargeError,
   dataItem,
   get,
   type Item,
@@ -345,13 +349,22 @@ export function recordEvents(
       { occurrence: Occurrence; event: StoredEvent; row: Item; index: number }
     >();
     for (const [index, { occurrence, event }] of group.entries()) {
-      if (!unique.has(event.eventId))
+      if (!unique.has(event.eventId)) {
+        let row: Item;
+        try {
+          row = await eventItem(event, count);
+        } catch (error) {
+          if (error instanceof DynamoItemTooLargeError)
+            throw new RecordGroupTooLarge(group.length);
+          throw error;
+        }
         unique.set(event.eventId, {
           occurrence,
           event,
-          row: await eventItem(event, count),
+          row,
           index,
         });
+      }
     }
     const keys = [...unique.values()];
     const PK = issueKey(firstOcc.projectId, firstOcc.issueId);
@@ -384,7 +397,13 @@ export function recordEvents(
           ...attrs,
           ...issueMutableAttributes(current),
         };
-        assertItemSize(candidate);
+        try {
+          assertItemSize(candidate);
+        } catch (error) {
+          if (error instanceof DynamoItemTooLargeError)
+            throw new RecordGroupTooLarge(group.length);
+          throw error;
+        }
         const issueSize = itemSize({
           ...candidate,
           ...(old?.issueStatus?.S && old.data ? { data: old.data } : {}),
@@ -404,14 +423,16 @@ export function recordEvents(
           firstOcc.issueId,
           statsIncrements(pending.map(({ event }) => event)),
         );
+        // Counter-item sizes are estimated by planStats, so reserve 128 KiB below the
+        // documented 4 MiB aggregate item limit for estimates and numeric overhead.
         if (
           pending.reduce(
             (sum, entry) => sum + itemSize(entry.row),
             issueSize + pointerSize + plan.bytes,
           ) >
-          4 * 1024 * 1024
+          4 * 1024 * 1024 - 128 * 1024
         )
-          throw new RangeError("DynamoDB transaction exceeds 4 MiB");
+          throw new RecordGroupTooLarge(group.length);
         const legacy = !!previous && !old?.issueStatus?.S;
         const names: Record<string, string> = { "#count": "count" };
         const values: Record<string, unknown> = {
