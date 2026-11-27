@@ -263,7 +263,7 @@ export async function caStep(ctx) {
     report.fail("the server CA mode is readable", `status ${instance.status}`);
     return;
   }
-  const dnsName = String(response.json.dnsName ?? "");
+  const dnsName = String(response.json.dnsName ?? "").replace(/\.$/, "");
   const privateIp = (response.json.ipAddresses ?? []).find(
     (item) => item.type === "PRIVATE",
   )?.ipAddress;

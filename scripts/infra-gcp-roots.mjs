@@ -256,6 +256,13 @@ export function prepareGcpRoot(parent, name, version) {
     `${JSON.stringify({ output: Object.fromEntries(Object.entries(expectations).map(([key, value]) => [key, { value }])) }, null, 2)}\n`,
   );
   mkdirSync(resolve(target, "tests"), { recursive: true });
-  writeFileSync(resolve(target, "tests/root.tftest.hcl"), test);
+  const fixtureTest =
+    name === "gcp-cloudsql"
+      ? test.replace(
+          "  CLOUD_RUN_IMAGE = ",
+          '  SQL_ADMIN_SECRET = "projects/example-project/secrets/example-sql-admin"\n  CLOUD_RUN_IMAGE = ',
+        )
+      : test;
+  writeFileSync(resolve(target, "tests/root.tftest.hcl"), fixtureTest);
   return target;
 }

@@ -90,7 +90,6 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "policies": [
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"primary\\"]}"
           ],
           "public": true,
@@ -100,6 +99,47 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "secret_reads": [],
           "secrets": {},
           "timeout_sec": 30,
+          "vpc_egress": "private-ranges-only"
+        },
+        "bootstrap": {
+          "command": [
+            "node",
+            "/app/bootstrap/index.mjs"
+          ],
+          "concurrency": 1,
+          "cpu": 1,
+          "environment": {
+            "ERRTRAQ_BOOTSTRAP_SECRET_NAME": "errtraq-bootstrap-gcp-cloudsql",
+            "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
+            "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
+            "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
+            "ERRTRAQ_POSTGRES_SOCKET_DIR": "/cloudsql",
+            "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
+            "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com"
+          },
+          "http": [],
+          "ingress": "all",
+          "max_instances": 20,
+          "memory_mb": 512,
+          "min_instances": 0,
+          "policies": [
+            "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.kv.policies[\\"read\\"][\\"primary\\"]}",
+            "\${module.kv.policies[\\"write\\"][\\"primary\\"]}"
+          ],
+          "public": false,
+          "roles": [
+            "bootstrap"
+          ],
+          "secret_reads": [
+            "\${var.SQL_ADMIN_SECRET}"
+          ],
+          "secrets": {
+            "ERRTRAQ_POSTGRES_ADMIN_SECRET": "\${var.SQL_ADMIN_SECRET}"
+          },
+          "timeout_sec": 120,
           "vpc_egress": "private-ranges-only"
         },
         "consumer": {
@@ -168,7 +208,6 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
             "\${module.blob.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"list\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
@@ -271,7 +310,9 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
       },
       "name": "gcp-cloudsql",
       "oidc_audience": "errtraq-push",
-      "operator_members": [],
+      "operator_members": [
+        "user:operator@example.com"
+      ],
       "project_id": "example-project",
       "push_service_account_id": "errtraq-push",
       "queue_triggers": {

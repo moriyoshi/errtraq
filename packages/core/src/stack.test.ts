@@ -1623,6 +1623,24 @@ describe("infrastructure model", () => {
       ),
     ).toBe(false);
   });
+  it("deduplicates policy outputs shared by different capabilities while retaining grants", () => {
+    const v = stack();
+    v.store.infra.capabilities.write = { primary: out("policy") };
+    v.store.infra.capabilities["metadata-delete"] = { primary: out("policy") };
+    const grants = deriveAccess(v).grants.filter(
+      (g) => g.functionId === "api" && g.selection === "store",
+    );
+    expect(grants.map((g) => g.capability)).toEqual(
+      expect.arrayContaining(["write", "metadata-delete"]),
+    );
+    const policies =
+      deriveDeployment(resolveStack(v))
+        .functions.find((fn) => fn.id === "api")
+        ?.policies.filter(
+          (g) => g.selection === "store" && g.policyOutput?.name === "policy",
+        ) ?? [];
+    expect(policies).toHaveLength(1);
+  });
   it("records planned bundle requirements without granting unavailable erasure access", () => {
     expect(PORT_REQUIREMENTS).toContainEqual({
       kind: "store",

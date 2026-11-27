@@ -2438,3 +2438,13 @@ Cloud Logging RFC 3339 timestamps can omit trailing fractional zeros. Split log 
 ## 2026-11-27 — Guarding pending UI status writes
 
 UI status PUTs use fetch keepalive and a shared pending-write counter, retaining the unload warning until every single or bulk operation settles even if its route unmounts. Bulk batches are sequential: keepalive can preserve an already-started request, but cannot start later batches after the document is gone. The Fetch budget is 64 KiB across in-flight keepalive request bodies and streams are rejected; old Chromium supported keepalive before supporting preflight, so a cross-origin deployment must check its target browsers. A browser negative control with keepalive disabled reproduced the lost-write reload; with it enabled the held-PUT reload and failure rollback pass locally and in the GCP UI subset.
+
+
+## 2026-11-27 — Aliased IAM policies in deployment views
+
+Cloud SQL and RDS IAM Postgres map both `write` and `metadata-delete` to the same policy output. Capability grants must remain distinct for validation and binding selection, but the platform deployment view delivers each resolved output once per physical function. This avoids duplicate Cloud Run IAM bindings and unnecessary AWS inline policy size; the Cloud Run HCL binding deduplication remains defence in depth.
+
+
+## 2026-11-27 — Cloud SQL probe DNS names and IAM user retirement
+
+Cloud SQL can report a shared-CA DNS name with a trailing root dot; the probe strips that dot before writing the server-name setting accepted by the Postgres configuration. IAM database users can retain SQL privileges and owned objects after a stack change; see [CLOUDSQL_USER_REMOVAL.md](./CLOUDSQL_USER_REMOVAL.md) for the cleanup options and unverified managed-role constraints.
