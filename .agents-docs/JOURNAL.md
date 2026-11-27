@@ -2434,3 +2434,7 @@ The GCP emulator reproduced the status reload failure on the first pre-fix run. 
 ## 2026-11-27 — Cloud Logging timestamp ordering
 
 Cloud Logging RFC 3339 timestamps can omit trailing fractional zeros. Split log entries must be ordered by the parsed second and nanosecond, then insert ID; lexical comparison can reverse adjacent lines. The G8 SQL log scan includes recognized failure text even when console entries lack severity.
+
+## 2026-11-27 — Guarding pending UI status writes
+
+UI status PUTs use fetch keepalive and a shared pending-write counter, retaining the unload warning until every single or bulk operation settles even if its route unmounts. Bulk batches are sequential: keepalive can preserve an already-started request, but cannot start later batches after the document is gone. The Fetch budget is 64 KiB across in-flight keepalive request bodies and streams are rejected; old Chromium supported keepalive before supporting preflight, so a cross-origin deployment must check its target browsers. A browser negative control with keepalive disabled reproduced the lost-write reload; with it enabled the held-PUT reload and failure rollback pass locally and in the GCP UI subset.

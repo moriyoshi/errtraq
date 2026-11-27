@@ -21,6 +21,8 @@ export interface RequestOptions {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   signal?: AbortSignal;
+  /** Opt in only for small, non-streaming writes that may outlive the page. */
+  keepalive?: boolean;
   /** Token to use instead of the stored one (login validates before storing). */
   token?: string;
   /** Do not trigger `onUnauthorized` for a 401 (the login form shows the error itself). */
@@ -99,6 +101,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
         signal: opts.signal,
+        ...(opts.keepalive ? { keepalive: true } : {}),
         // Bearer tokens never need cookies; the proxy session cookie does.
         credentials: options.proxy ? "same-origin" : "omit",
       });

@@ -7,6 +7,7 @@ import {
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import { token } from "../auth/session";
 import { api } from "./instance";
+import { pendingWrite } from "./pending-write";
 import {
   type Capabilities,
   capabilitiesSchema,
@@ -203,10 +204,13 @@ export function useEvents(issueId: Accessor<string>) {
 }
 
 export function updateIssueStatus(id: string, status: IssueStatus) {
-  return api.get(`/api/0/issues/${encodeURIComponent(id)}/`, issueSchema, {
-    method: "PUT",
-    body: { status },
-  });
+  return pendingWrite(() =>
+    api.get(`/api/0/issues/${encodeURIComponent(id)}/`, issueSchema, {
+      method: "PUT",
+      body: { status },
+      keepalive: true,
+    }),
+  );
 }
 
 /** Flatten the pages of an infinite query. */

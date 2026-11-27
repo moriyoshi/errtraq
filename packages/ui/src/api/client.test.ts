@@ -108,6 +108,26 @@ describe("api client", () => {
     expect(calls[0]?.init.method).toBe("PUT");
     expect(calls[0]?.init.body).toBe('{"status":"resolved"}');
   });
+
+  it("opts only selected writes into keepalive without changing authorization", async () => {
+    const { client, calls } = setup(() => json({}));
+    await client.get("/read", z.unknown());
+    await client.get("/ordinary-write", z.unknown(), {
+      method: "PUT",
+      body: {},
+    });
+    await client.get("/status", z.unknown(), {
+      method: "PUT",
+      body: { status: "resolved" },
+      keepalive: true,
+    });
+    expect(calls[0]?.init.keepalive).toBeUndefined();
+    expect(calls[1]?.init.keepalive).toBeUndefined();
+    expect(calls[2]?.init.keepalive).toBe(true);
+    expect(new Headers(calls[2]?.init.headers).get("authorization")).toBe(
+      "Bearer tok",
+    );
+  });
 });
 
 describe("proxy mode", () => {

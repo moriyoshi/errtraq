@@ -176,6 +176,89 @@ test("resolves and unresolves an issue", async ({ page }) => {
     await page.reload();
     await expect(page.locator(".issue-facts .status")).toHaveText(status);
   }
+  await test.step("failed writes roll back the optimistic status", async () => {
+    const match = /\/api\/0\/issues\/[^/]+\/?$/;
+    const fail = async (route: import("@playwright/test").Route) => {
+      if (route.request().method() === "PUT")
+        await route.fulfill({ status: 500, json: { detail: "save failed" } });
+      else await route.continue();
+    };
+    await page.route(match, fail);
+    await page.getByRole("button", { name: "Resolve" }).click();
+    await expect(page.getByRole("alert")).toContainText("save failed");
+    await expect(page.locator(".issue-facts .status")).toHaveText("unresolved");
+    await page.unroute(match, fail);
+  });
+  await test.step("a pending write survives reload", async () => {
+    let release!: () => void;
+    let started!: () => void;
+    let allowRead!: () => void;
+    let reloading = false;
+    let issueUrl = "";
+    const token = await page.evaluate(() =>
+      sessionStorage.getItem("errtraq.token"),
+    );
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const received = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const savedOnServer = new Promise<void>((resolve) => {
+      allowRead = resolve;
+    });
+    const match = /\/api\/0\/issues\/[^/]+\/?$/;
+    const delay = async (route: import("@playwright/test").Route) => {
+      if (route.request().method() === "PUT") {
+        issueUrl = route.request().url();
+        started();
+        await held;
+      }
+      if (route.request().method() === "GET" && reloading) await savedOnServer;
+      await route.continue().catch(() => {});
+    };
+    await page.route(match, delay);
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Resolve" }).click();
+    await received;
+    await expect(page.locator(".issue-facts .status")).toHaveText("resolved");
+    expect(
+      await page.evaluate(() => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      }),
+    ).toBe(true);
+    const navigated = page.waitForEvent(
+      "framenavigated",
+      (frame) => frame === page.mainFrame(),
+    );
+    reloading = true;
+    const reload = page.reload();
+    await navigated;
+    release();
+    // The new document's first read must not race the old document's still-in-flight PUT.
+    // Poll independently of the page's response events, which navigation can discard.
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(issueUrl, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        return response.ok() ? (await response.json()).status : undefined;
+      })
+      .toBe("resolved");
+    allowRead();
+    await reload;
+    await expect(page.locator(".issue-facts .status")).toHaveText("resolved");
+    await page.unroute(match, delay);
+    const saved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        match.test(new URL(response.url()).pathname),
+    );
+    await page.getByRole("button", { name: "Unresolve" }).click();
+    expect((await saved).status()).toBe(200);
+  });
 });
 
 test("a 401 returns to the login page and logout clears the session", async ({

@@ -56,6 +56,28 @@ identity. CloudFront receives identity assets and compresses at the edge.
 A UI served from another origin needs `apiCorsOrigins: ["https://ui.example.com"]` (exact origins)
 on the platform, and `VITE_ERRTRAQ_API_BASE` at build time.
 
+Status changes are optimistic. While a single update or a bulk operation is pending, the UI asks
+the browser to show its generic leave-page warning; it removes the listener when all writes settle.
+[Browsers may suppress the warning](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event),
+especially without user activation or on mobile. In-app navigation does not abort these requests.
+
+Status PUTs opt into [fetch keepalive](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive),
+which can let a request continue after its page closes but cannot guarantee delivery. The Fetch
+standard limits the combined in-flight keepalive request bodies to [64 KiB](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch) and
+[rejects streaming bodies](https://fetch.spec.whatwg.org/#concept-bodyinit-extract); status bodies
+are tiny JSON, not streams. A request rejected by the quota reports an error; failures roll back the optimistic
+status while the page is open. Bulk updates send batches sequentially, so leaving may prevent
+later batches from being started even if the current request survives.
+
+Keepalive preserves the explicit Bearer `Authorization` header. A cross-origin PUT and its JSON
+and Authorization headers require a [CORS preflight](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS);
+configure `apiCorsOrigins` and allow the required headers. MDN's [browser compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Request.json)
+lists basic keepalive support in Chrome 66, Firefox 133 and Safari 13; those versions are not a
+separate guarantee of keepalive with preflight. For example, [Chrome 70 rejected that combination](https://github.com/mdn/browser-compat-data/issues/16414),
+and the issue does not establish the first fixed release. Test the browsers used by a cross-origin
+deployment. A browser that ignores keepalive can still cancel a request on unload; one that rejects
+the request reports a network failure rather than silently retrying a potentially completed write.
+
 **AWS Lambda.** `ui: { directory: "../packages/ui/dist" }` serves the UI from the API function URL. The build packages the files in the ZIP or DuckDB image. Set `cdn: true` to use the private S3 bucket and CloudFront instead; `aliases`, `certificateArn`, `wafAclArn` or `priceClass` also select CloudFront. This provides custom domains, TLS, WAF, edge caching and HTTP/3. Parallel cold asset requests can start separate Lambda environments. Ingest must have a separate function URL. `errtraq build` copies the files and manifest to `<build>/ui`; `errtraq infra generate` verifies the manifest.
 
 An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
