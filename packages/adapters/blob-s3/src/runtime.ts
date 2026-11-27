@@ -634,12 +634,14 @@ export function create({
     overallTimeoutMs: config.overallTimeoutMs,
     bodyIdleTimeoutMs: config.bodyIdleTimeoutMs,
     // `archive-overflow/` holds the archive worker's batch manifests (the staging purpose was
-    // dropped with write-ahead staging).
+    // dropped with write-ahead staging); `cron/` holds the cron jobs' small state blobs (the
+    // `bundle-cleanup` cursor).
     allowedPrefixes: [
       "envelopes/",
       "payloads/",
       "artifacts/",
       "archive-overflow/",
+      "cron/",
     ],
     credentials: () => {
       const sessionToken = value("AWS_SESSION_TOKEN");

@@ -7,6 +7,7 @@ import {
   BlobPreconditionError,
   BlobThrottledError,
   BlobUnavailableError,
+  BUNDLE_CLEANUP_CURSOR_KEY,
   InvalidCursorError,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
@@ -399,7 +400,11 @@ describe("S3 error handling and streaming", () => {
       await primary.list("envelopes/");
       // The archive worker's batch manifests live under archive-overflow/.
       await primary.list("archive-overflow/");
-      expect(calls).toHaveLength(2);
+      // The bundle-cleanup cron job keeps its project cursor under cron/.
+      await primary.get(BUNDLE_CLEANUP_CURSOR_KEY);
+      await primary.put(BUNDLE_CLEANUP_CURSOR_KEY, new Uint8Array([1]));
+      await primary.delete(BUNDLE_CLEANUP_CURSOR_KEY);
+      expect(calls).toHaveLength(5);
       expect(() =>
         create({ ...base, bindings: { ERRTRAQ_STAGING_BUCKET: "bucket" } }),
       ).toThrow("bucket");

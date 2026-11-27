@@ -29,6 +29,7 @@ describe("derived capability policy expectations", () => {
       resources,
     );
     expect(blob.Statement[0].Resource).toContain("bucket/archive-overflow/*");
+    expect(blob.Statement[0].Resource).toContain("bucket/cron/*");
     expect(() =>
       capabilityPolicy(
         { selection: "blob", capability: "write", purpose: "staging" },

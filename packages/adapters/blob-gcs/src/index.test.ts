@@ -5,6 +5,7 @@ import {
   BlobPreconditionError,
   BlobThrottledError,
   BlobUnavailableError,
+  BUNDLE_CLEANUP_CURSOR_KEY,
   InvalidCursorError,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -573,5 +574,27 @@ describe("stack and create", () => {
     expect(fake.requests[0]?.headers.get("authorization")).toBe(
       "Bearer from-env",
     );
+  });
+  it("accepts the bundle-cleanup cursor key under the delivered purposes", async () => {
+    const fake = new FakeGcs();
+    const config = configSchema.parse({
+      location: "l",
+      endpoint: "https://gcs.example.test",
+      auth: { mode: "static", tokenEnv: "T" },
+    });
+    const store = create({
+      config,
+      bindings: { ERRTRAQ_BLOB_BUCKET: fake.bucket },
+      dependencies: {},
+      environment: { T: "t" },
+    });
+    (store as unknown as { fetcher: typeof fetch }).fetcher = fake.fetch;
+    await store.put(BUNDLE_CLEANUP_CURSOR_KEY, new Uint8Array([1]));
+    expect(await store.head(BUNDLE_CLEANUP_CURSOR_KEY)).not.toBeNull();
+    await store.get(BUNDLE_CLEANUP_CURSOR_KEY);
+    await store.delete(BUNDLE_CLEANUP_CURSOR_KEY);
+    await expect(
+      store.put("cron-evil/x", new Uint8Array()),
+    ).rejects.toBeInstanceOf(BlobAccessDeniedError);
   });
 });

@@ -87,8 +87,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
 }
 locals {
   # `archive-overflow/` holds the archive worker's batch manifests (swept by archive housekeeping);
-  # the staging prefix was dropped with write-ahead staging (D5).
-  prefixes = { primary = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"] }
+  # the staging prefix was dropped with write-ahead staging (D5). `cron/` holds the cron jobs' state
+  # blobs (the `bundle-cleanup` cursor).
+  prefixes = { primary = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/", "cron/"] }
   policies = {
     for capability, actions in {
       read   = ["s3:GetObject"]

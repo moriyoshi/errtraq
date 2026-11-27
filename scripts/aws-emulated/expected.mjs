@@ -117,7 +117,13 @@ export function capabilityPolicy(grant, resources) {
     const arn = resources.blob;
     const prefixes =
       purpose === "primary"
-        ? ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"]
+        ? [
+            "envelopes/",
+            "payloads/",
+            "artifacts/",
+            "archive-overflow/",
+            "cron/",
+          ]
         : undefined;
     const actions = {
       read: ["s3:GetObject"],
