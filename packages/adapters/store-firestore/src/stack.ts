@@ -34,6 +34,8 @@ export const manifest: AdapterManifest = {
     textSearch: false,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
+    issueStats: true,
+    tagFacets: true,
     deleteStrategy: "explicit",
     deleteBySubject: false,
   },
@@ -69,6 +71,7 @@ export const infra: InfraDescriptor<Config> = {
       collection: e.collection,
       field: e.field,
     })) as unknown as InfraValue,
+    ttl_policies: [{ collection: "statsHours", field: "expiresAt" }],
   }),
   resources: { primary: out("database_id") },
   capabilities: {

@@ -129,3 +129,27 @@ run "reject_bad_index_order" {
   }
   expect_failures = [var.composite_indexes]
 }
+
+run "store_statistics" {
+  command = apply
+  variables {
+    name       = "example"
+    purpose    = "store"
+    project_id = "example-project"
+    location   = "europe-west1"
+    composite_indexes = [{ collection = "statsFacets", fields = [
+      { field_path = "key", order = "ASCENDING" },
+      { field_path = "count", order = "DESCENDING" },
+      { field_path = "value", order = "ASCENDING" },
+    ] }]
+    ttl_policies = [{ collection = "statsHours", field = "expiresAt" }]
+  }
+  assert {
+    condition     = length(google_firestore_index.composite) == 1 && one(values(google_firestore_index.composite)).collection == "statsFacets" && [for field in one(values(google_firestore_index.composite)).fields : [field.field_path, field.order]] == [["key", "ASCENDING"], ["count", "DESCENDING"], ["value", "ASCENDING"]]
+    error_message = "Statistics facet ordering requires the declared composite index."
+  }
+  assert {
+    condition     = length(google_firestore_field.configured["statsHours/expiresAt"].ttl_config) == 1
+    error_message = "Hourly statistics require the bucket TTL policy."
+  }
+}

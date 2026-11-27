@@ -695,6 +695,23 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
     "store": {
       "composite_indexes": [
         {
+          "collection": "statsFacets",
+          "fields": [
+            {
+              "field_path": "key",
+              "order": "ASCENDING"
+            },
+            {
+              "field_path": "count",
+              "order": "DESCENDING"
+            },
+            {
+              "field_path": "value",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
           "collection": "issues",
           "fields": [
             {
@@ -888,7 +905,13 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
       "project_id": "example-project",
       "protection": "production",
       "purpose": "store",
-      "source": "../../modules/google/firestore"
+      "source": "../../modules/google/firestore",
+      "ttl_policies": [
+        {
+          "collection": "statsHours",
+          "field": "expiresAt"
+        }
+      ]
     }
   }
 }
@@ -1225,6 +1248,23 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
     "store": {
       "composite_indexes": [
         {
+          "collection": "statsFacets",
+          "fields": [
+            {
+              "field_path": "key",
+              "order": "ASCENDING"
+            },
+            {
+              "field_path": "count",
+              "order": "DESCENDING"
+            },
+            {
+              "field_path": "value",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
           "collection": "issues",
           "fields": [
             {
@@ -1418,7 +1458,13 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
       "project_id": "example-project",
       "protection": "production",
       "purpose": "store",
-      "source": "../../modules/google/firestore"
+      "source": "../../modules/google/firestore",
+      "ttl_policies": [
+        {
+          "collection": "statsHours",
+          "field": "expiresAt"
+        }
+      ]
     }
   }
 }
@@ -1777,6 +1823,23 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
     "store": {
       "composite_indexes": [
         {
+          "collection": "statsFacets",
+          "fields": [
+            {
+              "field_path": "key",
+              "order": "ASCENDING"
+            },
+            {
+              "field_path": "count",
+              "order": "DESCENDING"
+            },
+            {
+              "field_path": "value",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
           "collection": "issues",
           "fields": [
             {
@@ -1970,7 +2033,13 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
       "project_id": "example-project",
       "protection": "production",
       "purpose": "store",
-      "source": "../../modules/google/firestore"
+      "source": "../../modules/google/firestore",
+      "ttl_policies": [
+        {
+          "collection": "statsHours",
+          "field": "expiresAt"
+        }
+      ]
     }
   }
 }
@@ -2354,6 +2423,23 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
     "store": {
       "composite_indexes": [
         {
+          "collection": "statsFacets",
+          "fields": [
+            {
+              "field_path": "key",
+              "order": "ASCENDING"
+            },
+            {
+              "field_path": "count",
+              "order": "DESCENDING"
+            },
+            {
+              "field_path": "value",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
           "collection": "issues",
           "fields": [
             {
@@ -2547,7 +2633,13 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
       "project_id": "example-project",
       "protection": "production",
       "purpose": "store",
-      "source": "../../modules/google/firestore"
+      "source": "../../modules/google/firestore",
+      "ttl_policies": [
+        {
+          "collection": "statsHours",
+          "field": "expiresAt"
+        }
+      ]
     }
   }
 }

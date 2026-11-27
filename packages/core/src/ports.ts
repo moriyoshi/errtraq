@@ -273,8 +273,7 @@ export interface FacetSummary {
  * all-time insertion counts: event deletion, archival and erasure never decrement them. Issues
  * recorded before a store gained the feature simply have no earlier counts.
  *
- * Present on a store exactly when `capabilities.issueStats` / `tagFacets` is true; methods
- * reject with UnsupportedQueryError when the matching capability is false. Facet values are
+ * Methods reject with UnsupportedQueryError when the matching capability is false. Facet values are
  * never personal data (fixed key allow-list) and have no expiry; hourly buckets are kept 31 days.
  */
 export interface IssueStatsRepo {
@@ -350,18 +349,17 @@ export interface ActiveStore {
   events: EventRepo;
   releases: ReleaseRepo;
   meta: MetaRepo;
-  /** Per-issue hourly counts and tag facets; present iff a capability below is true. Optional so
-   * stores that have not implemented it yet (absent = unsupported) keep compiling. */
-  stats?: IssueStatsRepo;
+  /** Per-issue hourly counts and tag facets; methods reject when unsupported. */
+  stats: IssueStatsRepo;
   capabilities: {
     lastSeenRangeOnOtherSort: boolean;
     textSearch: boolean;
     /** Whether atomic grouped recording is supported. */
     recordEvents: boolean;
-    /** Hourly per-issue counts (`stats.series`); absent means false. */
-    issueStats?: boolean;
-    /** Allow-listed tag facets (`stats.tagFacets`, `tagValues`); absent means false. */
-    tagFacets?: boolean;
+    /** Hourly per-issue counts (`stats.series`). */
+    issueStats: boolean;
+    /** Allow-listed tag facets (`stats.tagFacets`, `tagValues`). */
+    tagFacets: boolean;
   };
   migrate(): Promise<void>;
 }

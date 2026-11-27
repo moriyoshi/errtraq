@@ -35,13 +35,13 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
 
 ## Firestore emulator
 
-- Composite and single-field indexes are not enforced. Every query that real Firestore would reject with
+- Composite and single-field indexes are not enforced, and production index build time is not modeled. Every query that real Firestore would reject with
   `FAILED_PRECONDITION` because an index is missing succeeds here, so the generated index list (`indexes.ts`, the
   `google_firestore_index` resources) is verified only by comparison with the queries in code, never against the service.
-- No TTL deletion (the `kv.expireAt` policy and the event TTL); reads check expiry, deletion lag is unobserved.
+- No TTL deletion (including `kv.expireAt`, event TTL and `statsHours.expiresAt`); statistics queries filter the requested range but deletion lag is unobserved.
 - No IAM: custom roles, the `resource.name` conditions on `datastore.*` permissions and the least-privilege permission
   sets are untestable. Any request is allowed.
-- No quotas or limits behaviour: write rate ramp-up (500/s), one sustained write per second per document, the 1 MiB
+- No quotas or limits behaviour: write rate ramp-up (500/s), workload-dependent per-document contention, the 1 MiB
   document and 10 MiB commit limits, contention retry rates. Locking is pessimistic like production but timing and abort
   rates differ; the transactional single read uses `documents:batchGet` because the emulator cannot map the base64
   `transaction` query parameter of a GET.
@@ -80,7 +80,7 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
 
 ## UI emulation (UI-i)
 
-`pnpm emulate:gcp-ui` builds separate generated Cloud Run API, ingest and consumer bundles, runs them as local Node processes, and routes Pub/Sub emulator push deliveries to the consumer. It seeds the same Sentry events as the UI suite and runs five browser cases for login, issue listing, event navigation, status changes across reload, and sign-out. Statistics and tag-facet cases are excluded because Firestore does not implement those capabilities. The status test waits for each successful write response before reloading, since its visible update is optimistic. The generated API image path `/app/ui` is mapped to the identical build copy on the host; the image itself is not built or executed. Cron is not scheduled.
+`pnpm emulate:gcp-ui` builds separate generated Cloud Run API, ingest and consumer bundles, runs them as local Node processes, and routes Pub/Sub emulator push deliveries to the consumer. It seeds the same Sentry events as the UI suite and runs seven browser cases including statistics and tag facets. The status test waits for each successful write response before reloading, since its visible update is optimistic. The generated API image path `/app/ui` is mapped to the identical build copy on the host; the image itself is not built or executed. Cron is not scheduled.
 
 `--iap` builds the UI in proxy mode and places a local signing proxy in front of the API. It signs an ES256 IAP-shaped assertion with a locally generated key, the documented IAP issuer and the Cloud Run service audience. The emulation-only stack supplies its public key through the existing inline JWKS option on the `google-iap` preset; production preset defaults are unchanged. Its one existing proxy-mode browser case checks the identity, a write and the direct service's rejection of anonymous or forged requests. The runner additionally verifies rejection of a forged IAP header. `--serve` prints the local URLs, JWT and DSN until interrupted. Both commands skip when Docker or either pinned emulator image is absent; they do not pull images.
 

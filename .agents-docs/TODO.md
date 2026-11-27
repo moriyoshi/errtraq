@@ -245,8 +245,10 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 
 ## UI-d follow-ups
 
-- [ ] TODO(G-ui): Firestore (`packages/adapters/store-firestore`, owned by the GCP session) needs `stats: IssueStatsRepo`, `capabilities.issueStats` / `tagFacets: true` and a `deleteBefore` for hourly buckets; until then it declares neither (absent means false) and the contract cases are skipped. Once it implements them, make the two capability flags and `ActiveStore.stats` required in `packages/core/src/ports.ts`. Facet value counters need a count-ordered composite index (`issue_id`, `key`, `count desc`, `value`) and the record transaction budget (500 writes, 10 events x up to 8 counters) re-checked.
-- [ ] Declare `issueStats` / `tagFacets` in the store adapters' manifest `capabilities` (and the stack-schema `requiredCapabilities`) once Firestore does; today only the runtime store objects carry them.
+- [x] TODO(G-ui): implement Firestore issue statistics, tag facets, TTL and the count-ordered index, and require the statistics port and capability flags (FS-stats).
+- [x] Declare `issueStats` / `tagFacets` in store manifests and stack-schema `requiredCapabilities` (FS-stats).
+- [ ] Load-test Firestore grouped ingest against a real disposable deployment, comparing with and without statistics. The extra reads, writes and indexes may reduce throughput or increase contention; validate the new index and TTL behavior as well. Emulator timing cannot establish production throughput.
+- [ ] Check the Firestore 10 MiB transaction request limit for groups of near-maximum-size event documents: the existing ten-event grouping plus statistics can exceed it. Define a byte-aware admission or grouping strategy without weakening `recordEvents` atomicity.
 - [ ] DynamoDB `GSI13` (`facet-count`) is a new index on the store table: the first `terraform apply` on an existing stack adds it in place (one GSI per apply, back-fill is automatic for items that have the attributes, so only new counters appear in it). Run it against a real account before relying on the top-N order there.
 - [ ] The normalizer does not expose browser, OS or runtime names, so `browser.name`, `os.name`, `runtime.name` and `server_name` facets only appear when an SDK sends them as tags. Derive them from `contexts` and `server_name` in `normalize.ts` (allow-listed keys only) in a follow-up.
 - [ ] Statistics for issues recorded before UI-d start from zero. A backfill would need an event scan per issue (`listByIssue`); not done.

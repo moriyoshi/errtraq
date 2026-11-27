@@ -18,6 +18,7 @@ import { projectRepository } from "./projects.js";
 import { recordEvent, recordEvents } from "./record-event.js";
 import { releaseRepository } from "./releases.js";
 import { type Config, DATABASE_BINDING } from "./stack.js";
+import { statsRepository } from "./stats.js";
 
 export {
   FirestoreAccessDeniedError,
@@ -46,6 +47,8 @@ export class FirestoreStore implements ActiveStore {
     textSearch: false,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
+    issueStats: true,
+    tagFacets: true,
   };
   recordEvent: ActiveStore["recordEvent"];
   recordEvents: ActiveStore["recordEvents"];
@@ -54,6 +57,7 @@ export class FirestoreStore implements ActiveStore {
   events: ActiveStore["events"];
   releases: ActiveStore["releases"];
   meta: ActiveStore["meta"];
+  stats: NonNullable<ActiveStore["stats"]>;
   constructor(private readonly options: FirestoreStoreOptions) {
     const client = options.client;
     this.recordEvent = recordEvent(client);
@@ -63,6 +67,7 @@ export class FirestoreStore implements ActiveStore {
     this.events = eventRepository(client);
     this.releases = releaseRepository(client);
     this.meta = metaRepository(client);
+    this.stats = statsRepository(client);
     // biome-ignore lint/correctness/noConstructorReturn: the guard proxy is the store every caller receives
     return withIdentifierLimits(this);
   }

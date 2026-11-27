@@ -17,6 +17,10 @@ const name = (direction: "ASC" | "DESC") => ({
 const ISSUE_SORTS = ["lastSeen", "firstSeen", "count"] as const;
 
 export const compositeIndexes: readonly CompositeIndex[] = [
+  {
+    collection: "statsFacets",
+    fields: [asc("key"), desc("count"), asc("value")],
+  },
   // issues.list: descending sort field with ascending issue ID tie break, optionally by status
   ...ISSUE_SORTS.flatMap((sort) => [
     { collection: "issues", fields: [asc("status"), desc(sort), name("ASC")] },

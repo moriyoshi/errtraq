@@ -64,6 +64,8 @@ export const manifest: AdapterManifest = {
     textSearch: false,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
+    issueStats: true,
+    tagFacets: true,
   },
 };
 export const infra: InfraDescriptor<Config> = {

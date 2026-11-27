@@ -102,8 +102,8 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
     it("declares the capabilities and rejects when they are false", async () => {
       const store = await factory();
       const caps = store.capabilities;
-      expect(["boolean", "undefined"]).toContain(typeof caps.issueStats);
-      expect(["boolean", "undefined"]).toContain(typeof caps.tagFacets);
+      expect(typeof caps.issueStats).toBe("boolean");
+      expect(typeof caps.tagFacets).toBe("boolean");
       if (caps.issueStats && caps.tagFacets) {
         expect(store.stats).toBeDefined();
         return;
@@ -548,6 +548,20 @@ export function issueStatsContract(factory: Factory<ActiveStore>): void {
       expect(Array.from(kept).length).toBeLessThanOrEqual(200);
       expect(new TextEncoder().encode(kept).length).toBeLessThanOrEqual(255);
       expect("あ".repeat(250).startsWith(kept)).toBe(true);
+    });
+
+    it("orders tied facet values by UTF-8 bytes across pages", async () => {
+      const store = await factory();
+      if (!store.capabilities.tagFacets || !store.stats) return;
+      const values = ["😀", "\uE000", "é", "z"];
+      for (const [i, value] of values.entries())
+        await put(
+          store,
+          input("st-utf8", at(1), { tags: { server_name: value } }, `utf${i}`),
+        );
+      expect(await allValues(store, "st-utf8", "server_name", 2)).toEqual(
+        ["z", "é", "\uE000", "😀"].map((value) => ({ value, count: 1 })),
+      );
     });
 
     it("pages all values of a key by count then value", async () => {

@@ -27,6 +27,8 @@ export const manifest: AdapterManifest = {
     textSearch: false,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
+    issueStats: true,
+    tagFacets: true,
   },
 };
 // TODO(M2b): provide local module generation semantics.

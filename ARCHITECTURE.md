@@ -139,6 +139,24 @@ interface ReleaseRepo {
   A durable table metadata item records the immutable project-time shard count. The
   Terraform module and M3e stage 1 runtime are implemented. See
   `.agents-docs/DYNAMODB_DESIGN.md`. Firestore: per-project subcollections + composite indexes.
+- Firestore stores per-issue hourly statistics, per-value facet counters and per-key totals in
+  subcollections of the issue. New events update them atomically with the issue; duplicate IDs
+  do not. A transactional read detects the first insertion of each facet value, keeping distinct
+  totals exact. Queries are strongly consistent after commit; facet ranking uses a composite
+  index on key, descending count and ascending value. Firestore orders strings by UTF-8 bytes.
+  Bucket TTL is set to the end of the hour plus 31 days; TTL deletion can lag, so reads always
+  filter the requested range. Facets do not expire. There is no backfill for older events.
+  These additional reads, writes and indexes increase transaction work and can increase latency
+  and contention on hot issues. Firestore does not specify a universal per-document write rate;
+  production load testing is needed to establish the effect and whether sharded counters are
+  warranted. See [Firestore scaling guidance](https://cloud.google.com/firestore/docs/understand-reads-writes-scale)
+  and [data types](https://cloud.google.com/firestore/docs/concepts/data-types).
+  At group width 10, the maximum is 99 writes: 10 events, issue and pointer, 10 hourly
+  buckets, 70 facet values and seven per-key totals. The adapter's conservative planning
+  budget is 500 writes; Firestore [removed the actual 500-write transaction limit in 2023](https://cloud.google.com/firestore/docs/release-notes#March_29_2023).
+  The [10 MiB request limit and 500 transformations per document](https://cloud.google.com/firestore/quotas#writes_and_transactions)
+  still apply; each statistics document uses at most two transforms. Ten near-maximum-size
+  event documents can exceed the request-size limit and need a byte-aware grouping follow-up.
 - Event payloads above a size threshold (DynamoDB 400 KB, D1 row limits) overflow to BlobStore
   by reference — handled in core, not per adapter.
 

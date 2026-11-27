@@ -82,6 +82,8 @@ function resource(
           ? {
               textSearch: false,
               recordEvents: false,
+              issueStats: true,
+              tagFacets: true,
               lastSeenRangeOnOtherSort: false,
               deleteStrategy: "explicit",
             }

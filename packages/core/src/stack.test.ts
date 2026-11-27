@@ -50,6 +50,8 @@ const selection = (kind: PortKind): AdapterSelection => ({
         ? {
             textSearch: false,
             recordEvents: false,
+            issueStats: true,
+            tagFacets: true,
             lastSeenRangeOnOtherSort: false,
             deleteStrategy: "explicit",
           }
@@ -509,6 +511,20 @@ it("requires explicit store batching and queue grouping declarations", () => {
   v.store.manifest.capabilities.recordEvents = false;
   v.queue.manifest.capabilities.grouping = "none";
   expect(validateStack(v)).toEqual([]);
+});
+it("requires explicit statistics capability declarations", () => {
+  const v = stack();
+  delete v.store.manifest.capabilities.issueStats;
+  delete v.store.manifest.capabilities.tagFacets;
+  const issues = validateStack(v);
+  expect(issues).toContainEqual({
+    path: "store.manifest.capabilities.issueStats",
+    message: "Missing or invalid capability",
+  });
+  expect(issues).toContainEqual({
+    path: "store.manifest.capabilities.tagFacets",
+    message: "Missing or invalid capability",
+  });
 });
 describe("infrastructure model", () => {
   it("validates and preserves disabled rate-rejection settings", () => {

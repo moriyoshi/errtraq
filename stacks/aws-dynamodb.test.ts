@@ -483,6 +483,8 @@ describe("AWS descriptor stacks", () => {
     ).toEqual({ enabled: true, maxReceiveCount: 5 });
     expect(dynamoStore().manifest.capabilities).toEqual({
       textSearch: false,
+      issueStats: true,
+      tagFacets: true,
       lastSeenRangeOnOtherSort: false,
       recordEvents: true,
       deleteStrategy: "explicit",

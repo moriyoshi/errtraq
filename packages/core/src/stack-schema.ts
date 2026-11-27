@@ -271,6 +271,8 @@ export const requiredCapabilities: Partial<
   store: {
     textSearch: z.boolean(),
     recordEvents: z.boolean(),
+    issueStats: z.boolean(),
+    tagFacets: z.boolean(),
     lastSeenRangeOnOtherSort: z.boolean(),
     deleteStrategy: z.enum(["explicit", "ttl"]),
   },

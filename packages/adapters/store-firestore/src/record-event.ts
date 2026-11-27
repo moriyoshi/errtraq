@@ -6,11 +6,13 @@ import type {
   RecordResult,
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
+import { statsIncrements } from "@moriyoshi/errtraq-core/store";
 import type { FirestoreClient, Write } from "@moriyoshi/errtraq-firestore-rest";
 import { encodeFields } from "@moriyoshi/errtraq-firestore-rest";
 import { create, entityData, set } from "./base.js";
 import { eventFields, eventPath } from "./events.js";
 import { issueFields, issuePath, issuePointerPath } from "./issues.js";
+import { statsWrites } from "./stats.js";
 
 function checkGroup(group: readonly RecordInput[]): void {
   if (!Array.isArray(group) || group.length < 1 || group.length > 10)
@@ -100,6 +102,7 @@ async function recordGroupInTransaction(
       }
     const results: RecordResult[] = [];
     let inserted = 0;
+    const insertedEvents: StoredEvent[] = [];
     for (const { occurrence, event } of group) {
       const existing = stored.get(event.eventId);
       if (seen.has(event.eventId)) {
@@ -146,6 +149,7 @@ async function recordGroupInTransaction(
       }
       issue = current;
       inserted++;
+      insertedEvents.push(event);
       writes.push(
         create(
           eventPath(projectId, event.eventId),
@@ -174,6 +178,14 @@ async function recordGroupInTransaction(
           encodeFields({ issueId, projectId }),
         ),
       );
+    writes.push(
+      ...(await statsWrites(
+        tx,
+        projectId,
+        issueId,
+        statsIncrements(insertedEvents),
+      )),
+    );
     await tx.commit(writes);
     const final = issue;
     return results.map((result) =>
