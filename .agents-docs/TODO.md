@@ -247,7 +247,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 
 - [x] TODO(G-ui): implement Firestore issue statistics, tag facets, TTL and the count-ordered index, and require the statistics port and capability flags (FS-stats).
 - [x] Declare `issueStats` / `tagFacets` in store manifests and stack-schema `requiredCapabilities` (FS-stats).
-- [ ] Load-test Firestore grouped ingest against a real disposable deployment, comparing with and without statistics. The extra reads, writes and indexes may reduce throughput or increase contention; validate the new index and TTL behavior as well. Emulator timing cannot establish production throughput.
+- [ ] FS-load: the bounded grouped-ingest comparison probe and operator plan exist; run them against a real disposable deployment with and without statistics. The extra reads, writes and indexes may reduce throughput or increase contention; validate the new index and TTL behavior as well. Emulator timing cannot establish production throughput.
 - [x] Guard Firestore and DynamoDB record transaction sizes and split rejected groups without weakening atomicity (REC-bytes).
 - [ ] Investigate Firestore's transaction-size accounting for changed index entries against the 9 MiB JSON request budget; wire size alone does not measure index-entry changes.
 - [ ] DynamoDB `GSI13` (`facet-count`) is a new index on the store table: the first `terraform apply` on an existing stack adds it in place (one GSI per apply, back-fill is automatic for items that have the attributes, so only new counters appear in it). Run it against a real account before relying on the top-N order there.

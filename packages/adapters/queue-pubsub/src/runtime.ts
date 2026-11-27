@@ -462,6 +462,16 @@ export class PubsubQueue
         });
         return { status: PUSH_INVALID };
       }
+      if (delivery.attempt > 1) {
+        try {
+          this.logger.warn("Pub/Sub push redelivery", {
+            topic: delivery.topic,
+            attempt: delivery.attempt,
+          });
+        } catch {
+          // Instrumentation must not alter delivery handling.
+        }
+      }
       try {
         const results = await handler([delivery]);
         const matching = results.filter(

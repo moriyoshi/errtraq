@@ -144,7 +144,12 @@ describe("REST client", () => {
 
   it("retries an aborted transaction body and rolls back on failure", async () => {
     const fake = new FakeFirestore();
-    const c = client(fake);
+    let aborts = 0;
+    const c = client(fake, {
+      onTransactionAbort: () => {
+        aborts++;
+      },
+    });
     await c.commit([
       { kind: "set", path: "x/1", fields: encodeFields({ n: 0 }) },
     ]);
@@ -165,6 +170,7 @@ describe("REST client", () => {
       ]);
     });
     expect(runs).toBe(3);
+    expect(aborts).toBe(2);
     await expect(
       c.runTransaction(async () => {
         throw new Error("boom");
@@ -174,6 +180,7 @@ describe("REST client", () => {
   });
 
   it("gives up with the aborted error when the attempt budget is spent", async () => {
+    const observations: boolean[] = [];
     const fake = new FakeFirestore({
       intercept: (r) =>
         r.action === "commit"
@@ -184,10 +191,13 @@ describe("REST client", () => {
           : undefined,
     });
     await expect(
-      client(fake, { maxTransactionAttempts: 3 }).runTransaction((tx) =>
-        tx.commit([]),
-      ),
+      client(fake, {
+        maxTransactionAttempts: 3,
+        onTransactionAbort: (willRetry: boolean) =>
+          observations.push(willRetry),
+      }).runTransaction((tx) => tx.commit([])),
     ).rejects.toBeInstanceOf(FirestoreAbortedError);
+    expect(observations).toEqual([true, true, false]);
     expect(
       fake.requests.filter((r) => r.action === "beginTransaction"),
     ).toHaveLength(3);

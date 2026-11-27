@@ -252,8 +252,9 @@ describe("push source", () => {
   ) => new PubsubQueue(base(overrides)).push.handle(req, handler);
   it("decodes the documented envelope into one delivery and acknowledges with 204", async () => {
     const seen: unknown[] = [];
+    const warn = vi.fn();
     const result = await handle(
-      {},
+      { logger: { warn, error: vi.fn() } },
       request(envelope({}, { deliveryAttempt: 3 })),
       async (batch) => {
         seen.push(...batch);
@@ -261,6 +262,10 @@ describe("push source", () => {
       },
     );
     expect(result.status).toBe(204);
+    expect(warn).toHaveBeenCalledWith("Pub/Sub push redelivery", {
+      topic: "ingest",
+      attempt: 3,
+    });
     expect(seen).toEqual([
       {
         id: "m1",
@@ -269,6 +274,20 @@ describe("push source", () => {
         attempt: 3,
       },
     ]);
+  });
+  it("does not fail a redelivery if telemetry logging throws", async () => {
+    const result = await handle(
+      {
+        logger: {
+          warn: () => {
+            throw new Error("logger failed");
+          },
+          error: vi.fn(),
+        },
+      },
+      request(envelope({}, { deliveryAttempt: 2 })),
+    );
+    expect(result.status).toBe(204);
   });
   it("logs only the field names of the push envelope at debug level", async () => {
     const debug = vi.fn();

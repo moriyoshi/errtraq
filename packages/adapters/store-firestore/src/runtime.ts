@@ -122,6 +122,17 @@ export function create({
     client: new FirestoreRestClient({
       projectId: config.projectId,
       databaseId: database,
+      ...(logger
+        ? {
+            onTransactionAbort: (willRetry) =>
+              logger.warn(
+                willRetry
+                  ? "Firestore transaction retrying"
+                  : "Firestore transaction aborted",
+                { code: "ABORTED" },
+              ),
+          }
+        : {}),
       ...(endpoint ? { endpoint } : {}),
       ...(typeof accessToken === "function"
         ? { accessToken: accessToken as () => Promise<string> }

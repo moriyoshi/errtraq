@@ -96,6 +96,8 @@ export interface FirestoreRestOptions {
   random?: () => number;
   /** Clock for the transaction deadline; tests inject a fake. */
   now?: () => number;
+  /** Called for each aborted transaction, including an attempt that will not be retried. */
+  onTransactionAbort?: (willRetry: boolean) => void;
 }
 
 const PRODUCTION = "https://firestore.googleapis.com";
@@ -475,12 +477,18 @@ export class FirestoreRestClient implements FirestoreClient {
         return result;
       } catch (error) {
         if (id && !committed) await this.rollback(id);
-        if (
-          !(error instanceof FirestoreAbortedError) ||
-          attempt + 1 >= attempts ||
-          clock() >= deadline
-        )
-          throw error;
+        const willRetry =
+          error instanceof FirestoreAbortedError &&
+          attempt + 1 < attempts &&
+          clock() < deadline;
+        if (error instanceof FirestoreAbortedError) {
+          try {
+            this.options.onTransactionAbort?.(willRetry);
+          } catch {
+            // Instrumentation must not change transaction retry behavior.
+          }
+        }
+        if (!willRetry) throw error;
         await this.sleep(this.backoff(attempt, 25, 1500));
       }
     }

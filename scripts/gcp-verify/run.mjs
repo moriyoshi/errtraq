@@ -6,6 +6,7 @@ import { probe as gcs } from "./gcs.mjs";
 import { probe as iam } from "./iam.mjs";
 import { probe as inventory } from "./inventory.mjs";
 import { main, parseFlags } from "./lib.mjs";
+import { probe as load } from "./load.mjs";
 import { probe as logs } from "./logs.mjs";
 import { probe as push } from "./push.mjs";
 import { probe as cron } from "./scheduler-cron.mjs";
@@ -32,6 +33,7 @@ export const ALL = {
   logs,
   ttl,
   "agent-grant": agentGrant,
+  load,
 };
 export const DEFAULT_ORDER = [
   "deploy",
