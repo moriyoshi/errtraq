@@ -991,15 +991,22 @@
     "id": "s3-overflow-prefix-removed",
     "module": "s3",
     "file": "main.tf",
-    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"] }",
-    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\"] }"
+    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
+    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"cron/\"] }"
+  },
+  {
+    "id": "s3-cron-prefix-removed",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
+    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"] }"
   },
   {
     "id": "s3-staging-prefix-returns",
     "module": "s3",
     "file": "main.tf",
-    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"] }",
-    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"archive-staging/\"] }"
+    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
+    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"archive-staging/\"] }"
   },
   {
     "id": "root-archive-grant-to-consumer",
