@@ -45,6 +45,7 @@ describe.each(["gcp-firestore", "gcp-cloudsql"] as const)("%s", (name) => {
     const view = deriveDeployment(stack);
     expect(view.functions.map((fn) => fn.id).sort()).toEqual([
       "api",
+      ...(name === "gcp-cloudsql" ? ["bootstrap"] : []),
       "consumer",
       "cron",
       "ingest",
@@ -63,6 +64,36 @@ describe.each(["gcp-firestore", "gcp-cloudsql"] as const)("%s", (name) => {
         .flatMap((trigger) => (trigger.kind === "cron" ? [trigger.name] : []))
         .sort(),
     ).toEqual(["bundle-cleanup", "staged-recovery"]);
+  });
+});
+describe("gcp-cloudsql bootstrap", () => {
+  it("delivers the admin secret only to bootstrap and emits distinct policy outputs", async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const { stack, deriveDeployment, generate } = await fresh("gcp-cloudsql");
+    const view = deriveDeployment(stack);
+    const bootstrap = view.functions.find((fn) => fn.id === "bootstrap");
+    expect(
+      bootstrap?.secretBindings.map((item) => item.binding.name),
+    ).toContain("ERRTRAQ_POSTGRES_ADMIN_SECRET");
+    for (const fn of view.functions.filter((fn) => fn.id !== "bootstrap"))
+      expect(fn.secretBindings.map((item) => item.binding.name)).not.toContain(
+        "ERRTRAQ_POSTGRES_ADMIN_SECRET",
+      );
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    expect(root.module.platform.operator_members).toEqual([
+      env.ERRTRAQ_GCP_OPERATOR_MEMBER,
+    ]);
+    expect(Object.values(result.files).join("\n")).toContain(
+      "module.platform.bootstrap_url",
+    );
+    expect(root.module.platform.functions.bootstrap.public).toBe(false);
+    for (const fn of Object.values(root.module.platform.functions) as {
+      policies: string[];
+    }[])
+      expect(new Set(fn.policies).size).toBe(fn.policies.length);
+    expect(stack.variables?.SQL_ADMIN_SECRET).toBeDefined();
   });
 });
 describe("gcp-firestore-bootstrap", () => {

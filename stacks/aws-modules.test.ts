@@ -61,6 +61,18 @@ const postgresStack = resolveStack({
   }),
 });
 describe("AWS module descriptor contracts", () => {
+  it("delivers the shared RDS write policy once per function", () => {
+    const api = deriveDeployment(postgresStack).functions.find(
+      (fn) => fn.id === "api",
+    );
+    const write =
+      api?.policies.filter(
+        (grant) =>
+          grant.selection === "store" &&
+          grant.policyOutput?.path?.join("/") === "write/primary",
+      ) ?? [];
+    expect(write).toHaveLength(1);
+  });
   for (const selectedStack of [stack, perTopic, postgresStack]) {
     const view = deriveDeployment(selectedStack);
     it(`${selectedStack.name}: passes a physical-queue map to SQS`, () => {

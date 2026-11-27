@@ -373,7 +373,18 @@ function deploymentFor(
               grant.policyOutput.name,
               ...(grant.policyOutput.path ?? []),
             ),
-        })),
+        }))
+        // Distinct capabilities may resolve to the same adapter policy output.
+        .filter(
+          (grant, index, grants) =>
+            grants.findIndex(
+              (other) =>
+                other.selection === grant.selection &&
+                other.policyOutput?.name === grant.policyOutput?.name &&
+                JSON.stringify(other.policyOutput?.path ?? []) ===
+                  JSON.stringify(grant.policyOutput?.path ?? []),
+            ) === index,
+        ),
       secretReads: access.secretReads
         .filter((item) => item.functionId === fn.id)
         .map((item) => ({

@@ -223,7 +223,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] G8 follow-up: the push and scheduler service accounts are named by config (`errtraq-push`, `errtraq-scheduler`), not per stack, so two stacks in one project collide; consider deriving them from the stack name. — *source: G8 run 1*
 - [ ] G8 run 2: execute `.agents-docs/G8_RUN2_PLAN.md` (Cloud SQL variants A and B, the certificate matrix, the TTL lag, the agent grant experiment, the push envelope capture); the five open questions of its section 12 are the owner's to settle first. — *source: G8b*
 - [ ] G8 follow-up: `ERRTRAQ_LOG_LEVEL=debug` can only be set on a deployed service by hand (`gcloud run services update`), and an apply resets it; consider an environment setting in the Cloud Run platform config. — *source: G8b*
-- [ ] G8 follow-up: `stacks/gcp-cloudsql.ts` has no `adminSecret` and no `bootstrap` role, so it cannot prepare schema privileges or migrate on a real instance; the run 2 stack (`scripts/gcp-verify/stack.mjs --sql`) adds both. Decide whether the example should too. — *source: G8b*
+- [x] G8 follow-up: the Cloud SQL example now has `adminSecret` and a private bootstrap role with operator access. — *source: G8b*
 - [ ] G8 follow-up: no load step exercises the Cloud SQL connection cap (a shared-core tier allows few connections against up to 20 instances times a pool of 4); decide on a load probe or a `max_instance_count` default for Cloud SQL stacks. — *source: G8b*
 - [ ] G8 follow-up: if run 2 shows the grant model needs a direct SQL negative test (`cloudsqlsuperuser` granting on a table another user owns), check whether the Cloud SQL Admin API `executeSql` method serves PostgreSQL; unconfirmed in G8b. — *source: G8b*
 

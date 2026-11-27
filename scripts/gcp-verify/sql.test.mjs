@@ -230,9 +230,12 @@ describe("sql server CA", () => {
     expect(t.output()).not.toContain("10.9.8.7");
   });
   it("uses the DNS name with a shared CA", async () => {
-    const { written } = await run(settings(), "GOOGLE_MANAGED_CAS_CA");
+    const { written } = await run(
+      settings({ dnsName: "abc.def.sql.goog." }),
+      "GOOGLE_MANAGED_CAS_CA",
+    );
     const env = [...written].find(([path]) => path.endsWith("sql.env"))?.[1];
-    expect(env).toContain("ERRTRAQ_GCP_SQL_SERVER_NAME=abc.def.sql.goog");
+    expect(env).toContain("ERRTRAQ_GCP_SQL_SERVER_NAME=abc.def.sql.goog\n");
   });
   it("fails for a shared CA without a DNS name and for a missing certificate", async () => {
     const { t } = await run(settings({ dnsName: "" }), "GOOGLE_MANAGED_CAS_CA");
