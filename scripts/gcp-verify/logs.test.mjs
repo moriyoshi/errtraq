@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { classify, envelopeFields, fieldNames, sqlErrors } from "./logs.mjs";
+import {
+  assembleEntries,
+  classify,
+  envelopeFields,
+  fieldNames,
+  sqlErrors,
+} from "./logs.mjs";
 import { routerFetch, testContext } from "./testing.mjs";
 
 const inspect = (envelope, message) =>
@@ -75,7 +81,6 @@ describe("logs probe", () => {
     expect(out).toContain("record: deliveryAttempt in the push body: present");
     expect(out).toContain("consumer: orderingKey in the push body: absent");
     expect(out).toContain("consumer: deliveryAttempt in the push body: absent");
-    expect(fetch.log[0].init.body).toContain("Pub/Sub push envelope fields");
   });
   it("fails when no entry arrives and when an entry carries values", async () => {
     const empty = await testContext({
@@ -120,4 +125,73 @@ describe("logs probe", () => {
     await sqlErrors(denied.ctx);
     expect(denied.ctx.report.summary().fail).toBe(1);
   });
+});
+
+it("reassembles split console lines per instance and catches ungraded errors", async () => {
+  const split = (message, instance, offset = 0) =>
+    message
+      .split("\n")
+      .map((line, i) => ({
+        textPayload: line,
+        timestamp: `2026-11-27T00:00:00.${String(i + offset).padStart(6, "0")}Z`,
+        insertId: String(i).padStart(3, "0"),
+        resource: { labels: { revision_name: "rev" } },
+        labels: { instanceId: instance },
+      }))
+      .reverse();
+  const envelope = split(
+    inspect(["deliveryAttempt", "message"], ["data", "orderingKey"]),
+    "one",
+  );
+  const error = split(
+    "Bundle cleanup cursor save failed {\n  error: 'password authentication failed for example-project'\n}",
+    "two",
+  );
+  const fetch = logs(() => [...envelope, ...error]);
+  const t = await testContext({ fetch, flags: { wait: "5" } });
+  await envelopeFields(t.ctx);
+  expect(t.output()).toContain("orderingKey in the push body: present");
+  await sqlErrors(t.ctx);
+  expect(t.output()).toContain("login 1");
+  expect(t.output()).toContain("other 0");
+  expect(t.output()).not.toContain("example-project");
+  expect(JSON.parse(fetch.log.at(-1).init.body).filter).toContain("logName");
+});
+
+it("orders split entries at nanosecond precision and breaks equal instants by insertId", () => {
+  const line = (textPayload, timestamp, insertId) => ({
+    textPayload,
+    timestamp,
+    insertId,
+    resource: { labels: { revision_name: "rev" } },
+    labels: { instanceId: "one" },
+  });
+  const entries = [
+    line("}", "2026-11-27T00:00:02.408383001Z", "z"),
+    line("  error: 'timeout',", "2026-11-27T00:00:02.408383Z", "b"),
+    line("  context: 'x',", "2026-11-27T00:00:02.408383000Z", "a"),
+    line("failed {", "2026-11-27T00:00:02.40838Z", "z"),
+  ];
+  expect(assembleEntries(entries).map((entry) => entry.textPayload)).toEqual([
+    "failed {\n  context: 'x',\n  error: 'timeout',\n}",
+  ]);
+});
+
+it("counts warning severity, ungraded errors and known failures but excludes ordinary console messages", async () => {
+  const t = await testContext({
+    fetch: logs(() => [
+      { severity: "INFO", textPayload: "startup complete" },
+      { severity: "WARNING", textPayload: "disk pressure" },
+      { severity: "ERROR", jsonPayload: { message: "unexpected condition" } },
+      { textPayload: "CustomError: unexpected condition" },
+      { textPayload: "permission denied" },
+      { textPayload: "ECONNRESET" },
+    ]),
+  });
+  await sqlErrors(t.ctx);
+  expect(t.output()).toContain(
+    "5 entries: login 0, tls 0, privilege 1, connect 1, other 3",
+  );
+  expect(t.output()).toContain("FAIL no privilege failures logged");
+  expect(t.output()).not.toContain("startup complete");
 });

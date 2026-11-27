@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { main } from "./lib.mjs";
 import {
   appStep,
   bindingChecks,
@@ -6,6 +7,7 @@ import {
   databaseChecks,
   expiryStep,
   instanceChecks,
+  probe,
   userChecks,
 } from "./sql.mjs";
 import {
@@ -21,17 +23,17 @@ const instance = (over = {}) => ({
   databaseVersion: "POSTGRES_17",
   state: "RUNNABLE",
   region: REGION,
-  edition: "ENTERPRISE",
-  serverCaMode: "GOOGLE_MANAGED_INTERNAL_CA",
   ipAddresses: [
     { type: "PRIMARY", ipAddress: "34.1.2.3" },
     { type: "PRIVATE", ipAddress: "10.9.8.7" },
   ],
   settings: {
     tier: "db-f1-micro",
+    edition: "ENTERPRISE",
     databaseFlags: [{ name: "cloudsql.iam_authentication", value: "on" }],
     backupConfiguration: { enabled: false },
     ipConfiguration: {
+      serverCaMode: "GOOGLE_MANAGED_INTERNAL_CA",
       ipv4Enabled: true,
       privateNetwork: "projects/x/global/networks/n",
       authorizedNetworks: [],
@@ -56,6 +58,7 @@ describe("sql instance checks", () => {
       expect(t.output()).toContain(
         "server CA mode: GOOGLE_MANAGED_INTERNAL_CA",
       );
+      expect(t.output()).toContain("edition ENTERPRISE");
       expect(t.output()).not.toContain("10.9.8.7");
     }
   });
@@ -195,15 +198,23 @@ describe("sql server CA", () => {
     serverCaCert: {
       cert: "-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----\n",
     },
-    serverCaMode: "GOOGLE_MANAGED_INTERNAL_CA",
     dnsName: "abc.def.sql.goog",
     ipAddresses: [{ type: "PRIVATE", ipAddress: "10.9.8.7" }],
     ...over,
   });
-  const run = async (body) => {
+  const run = async (body, mode = "GOOGLE_MANAGED_INTERNAL_CA") => {
     const written = new Map();
     const t = await testContext({
-      fetch: routerFetch([["GET", /connectSettings$/, () => ({ body })]]),
+      fetch: routerFetch([
+        ["GET", /connectSettings$/, () => ({ body })],
+        [
+          "GET",
+          /instances\/my-inst$/,
+          () => ({
+            body: instance({ ipConfiguration: { serverCaMode: mode } }),
+          }),
+        ],
+      ]),
       flags,
       deps: { writeState: async (path, text) => written.set(path, text) },
     });
@@ -219,16 +230,12 @@ describe("sql server CA", () => {
     expect(t.output()).not.toContain("10.9.8.7");
   });
   it("uses the DNS name with a shared CA", async () => {
-    const { written } = await run(
-      settings({ serverCaMode: "GOOGLE_MANAGED_CAS_CA" }),
-    );
+    const { written } = await run(settings(), "GOOGLE_MANAGED_CAS_CA");
     const env = [...written].find(([path]) => path.endsWith("sql.env"))?.[1];
     expect(env).toContain("ERRTRAQ_GCP_SQL_SERVER_NAME=abc.def.sql.goog");
   });
   it("fails for a shared CA without a DNS name and for a missing certificate", async () => {
-    const { t } = await run(
-      settings({ serverCaMode: "GOOGLE_MANAGED_CAS_CA", dnsName: "" }),
-    );
+    const { t } = await run(settings({ dnsName: "" }), "GOOGLE_MANAGED_CAS_CA");
     expect(t.output()).toContain("FAIL shared server CA without a DNS name");
     const bad = await run({});
     expect(bad.t.ctx.report.summary().fail).toBe(1);
@@ -305,4 +312,59 @@ describe("sql application level steps", () => {
     await expiryStep(bad.ctx);
     expect(bad.ctx.report.summary().fail).toBe(1);
   });
+});
+
+it("loads an outputs file only when a selected step needs it", async () => {
+  const fetch = routerFetch([
+    ["GET", /instances\/my-inst$/, () => ({ body: instance() })],
+    [
+      "GET",
+      /secretmanager/,
+      () => ({
+        body: {
+          payload: {
+            data: dataOf({ dsn: "https://pk@ingest.example.test/7" }),
+          },
+        },
+      }),
+    ],
+  ]);
+  const args = [
+    "--project",
+    PROJECT,
+    "--region",
+    REGION,
+    "--sql-instance",
+    "my-inst",
+    "--outputs",
+    ".agents-workspace/tmp/nonexistent-g8-outputs",
+    "--only",
+  ];
+  const lines = [];
+  const deps = {
+    fetch,
+    print: (line) => lines.push(line),
+    auth: { accessToken: async () => "" },
+    mintToken: async () => "token",
+  };
+  expect(await main([probe], [...args, "instance"], {}, deps)).toBe(0);
+  expect(
+    await main(
+      [probe],
+      [
+        "--project",
+        PROJECT,
+        "--region",
+        REGION,
+        "--sql-instance",
+        "my-inst",
+        "--only",
+        "instance",
+      ],
+      {},
+      deps,
+    ),
+  ).toBe(0);
+  expect(await main([probe], [...args, "expiry"], {}, deps)).toBe(1);
+  expect(lines.join("\n")).toContain("Cannot read the Terraform outputs file");
 });

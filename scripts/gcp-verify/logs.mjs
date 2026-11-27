@@ -56,6 +56,74 @@ export async function listEntries(ctx, services, extra, limit = 300) {
 const text = (entry) =>
   String(entry.textPayload ?? entry.jsonPayload?.message ?? "");
 
+// Compare RFC 3339 instants without losing the sub-millisecond digits.
+function timestampParts(value) {
+  const match =
+    /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/i.exec(
+      value ?? "",
+    );
+  if (!match) return [0, 0];
+  return [
+    Date.parse(`${match[1]}${match[3]}`),
+    Number((match[2] ?? "").padEnd(9, "0")),
+  ];
+}
+
+const severityRank = (severity) =>
+  ({
+    DEFAULT: 0,
+    DEBUG: 100,
+    INFO: 200,
+    NOTICE: 300,
+    WARNING: 400,
+    ERROR: 500,
+    CRITICAL: 600,
+    ALERT: 700,
+    EMERGENCY: 800,
+  })[severity] ?? (typeof severity === "number" ? severity : 0);
+
+// Cloud Run may split an inspect object into separate entries. Only join contiguous lines
+// from the same revision and instance; retain complete JSON and single-entry messages.
+export function assembleEntries(entries) {
+  const ordered = [...entries].sort((a, b) => {
+    const [aSeconds, aNanos] = timestampParts(a.timestamp);
+    const [bSeconds, bNanos] = timestampParts(b.timestamp);
+    return (
+      aSeconds - bSeconds ||
+      aNanos - bNanos ||
+      String(a.insertId ?? "").localeCompare(String(b.insertId ?? ""))
+    );
+  });
+  const result = [];
+  const pending = new Map();
+  for (const entry of ordered) {
+    const revision = entry.resource?.labels?.revision_name;
+    const instance = entry.labels?.instanceId;
+    const key =
+      revision && instance ? JSON.stringify([revision, instance]) : undefined;
+    const line = entry.textPayload;
+    const current = key && pending.get(key);
+    if (current && typeof line === "string" && !line.includes("\n")) {
+      current.textPayload += `\n${line}`;
+      if (severityRank(entry.severity) > severityRank(current.severity))
+        current.severity = entry.severity;
+      if (/^}\s*$/.test(line)) pending.delete(key);
+      continue;
+    }
+    if (key) pending.delete(key);
+    const copy = { ...entry };
+    result.push(copy);
+    if (
+      key &&
+      typeof line === "string" &&
+      !line.includes("\n") &&
+      /\{\s*$/.test(line)
+    )
+      pending.set(key, copy);
+  }
+  return result;
+}
+
 /** The quoted names of `<key>: [ ... ]` in util.inspect output, or the array of a JSON payload. */
 export function fieldNames(entry, key) {
   const json = entry.jsonPayload?.[key];
@@ -76,11 +144,14 @@ export async function envelopeFields(ctx) {
           const listed = await listEntries(
             ctx,
             [fn],
-            'textPayload:"Pub/Sub push envelope fields"',
-            50,
+            '(logName:"%2Fstdout" OR logName:"%2Fstderr" OR jsonPayload.message="Pub/Sub push envelope fields")',
+            300,
           );
           if (listed.status !== 200) return { failed: listed.status };
-          return listed.entries.length ? listed : undefined;
+          const entries = assembleEntries(listed.entries).filter((entry) =>
+            text(entry).includes("Pub/Sub push envelope fields"),
+          );
+          return entries.length ? { ...listed, entries } : undefined;
         },
         { timeoutMs: Number(ctx.flags.wait ?? 120) * 1000, intervalMs: 10_000 },
       );
@@ -157,7 +228,7 @@ export async function sqlErrors(ctx) {
   const listed = await listEntries(
     ctx,
     ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
-    "severity>=WARNING",
+    '(severity>=WARNING OR logName:"%2Fstdout" OR logName:"%2Fstderr")',
     500,
   );
   if (
@@ -170,15 +241,24 @@ export async function sqlErrors(ctx) {
     return;
   const counts = { login: 0, tls: 0, privilege: 0, connect: 0, other: 0 };
   const sample = new Map();
-  for (const entry of listed.entries) {
+  const entries = assembleEntries(listed.entries);
+  let included = 0;
+  for (const entry of entries) {
     const line = text(entry) || JSON.stringify(entry.jsonPayload ?? {});
     const kind = classify(line);
+    if (
+      severityRank(entry.severity) < 400 &&
+      kind === "other" &&
+      !/error/i.test(line)
+    )
+      continue;
+    included++;
     counts[kind]++;
     if (!sample.has(kind)) sample.set(kind, line.slice(0, 160));
   }
   report.info(
-    "warnings and errors since the start of the window",
-    `${listed.entries.length} entries: ${Object.entries(counts)
+    "warnings, errors and recognized failure messages since the start of the window",
+    `${included} entries: ${Object.entries(counts)
       .map(([name, count]) => `${name} ${count}`)
       .join(", ")}`,
   );

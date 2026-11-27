@@ -80,7 +80,7 @@ export async function instanceChecks(ctx) {
   report.check(
     `the tier is ${wantedTier} (smallest shared core)`,
     settings.tier === wantedTier,
-    `tier ${settings.tier}, edition ${instance.edition ?? "unset"}`,
+    `tier ${settings.tier}, edition ${settings.edition ?? "unset"}`,
   );
   report.check(
     "no backups and no point-in-time recovery",
@@ -107,10 +107,7 @@ export async function instanceChecks(ctx) {
         (instance.ipAddresses ?? []).some((item) => item.type === "PRIVATE"),
       `privateNetwork ${ip.privateNetwork ? "set" : "unset"}`,
     );
-  report.info(
-    "server CA mode",
-    String(instance.serverCaMode ?? "not reported"),
-  );
+  report.info("server CA mode", String(ip.serverCaMode ?? "not reported"));
   report.info(
     "public IP",
     `${ip.ipv4Enabled === true ? "enabled" : "disabled"}; SSL mode ${ip.sslMode ?? "unset"}`,
@@ -260,7 +257,12 @@ export async function caStep(ctx) {
     )
   )
     return;
-  const mode = String(response.json.serverCaMode ?? "");
+  const instance = await ctx.http("GET", instancePath(ctx));
+  const mode = instance.json?.settings?.ipConfiguration?.serverCaMode;
+  if (!ok(instance) || typeof mode !== "string" || !mode) {
+    report.fail("the server CA mode is readable", `status ${instance.status}`);
+    return;
+  }
   const dnsName = String(response.json.dnsName ?? "");
   const privateIp = (response.json.ipAddresses ?? []).find(
     (item) => item.type === "PRIVATE",

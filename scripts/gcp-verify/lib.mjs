@@ -476,7 +476,7 @@ export async function createContext(config, deps = {}) {
     timeoutMs: deps.timeoutMs,
   });
   const clock = createClock(deps.clock);
-  const outputs = deps.outputs ?? (await loadOutputs(config.outputsPath));
+  let outputs = deps.outputs;
   const ctx = {
     config,
     flags: config.flags,
@@ -488,7 +488,6 @@ export async function createContext(config, deps = {}) {
     report: reporter,
     scrub: scrubber.scrub,
     addSecret: scrubber.addSecret,
-    outputs,
     deps,
     poll: (label, fn, options) => poll(clock, label, fn, options),
     pool,
@@ -510,6 +509,7 @@ export async function createContext(config, deps = {}) {
   };
   /** Base URL (no trailing slash): from Terraform outputs when present, else the Admin API. */
   ctx.url = async (fn) => {
+    outputs ??= await loadOutputs(config.outputsPath);
     const fromOutput = outputs[`${fn}_url`];
     const uri =
       typeof fromOutput === "string" && fromOutput

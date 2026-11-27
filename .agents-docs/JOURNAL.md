@@ -2419,3 +2419,12 @@ UI-h3 records precompressed variants in a version 2 UI manifest and packages a p
 ## 2026-11-27 — bundle-cleanup cursor blocked by the blob prefix allow-list
 
 On Cloud Run every cron run logged `Bundle cleanup cursor unreadable` and `save failed` with `BlobAccessDeniedError: GCS key is outside delivered blob purposes`: the blob-gcs and blob-s3 runtime allow-lists (and the `infra/modules/aws/s3` primary prefixes) omitted `cron/`, so `cron/bundle-cleanup-cursor` was rejected and each run restarted at the first project. Fix: `cron/` joined the primary prefixes in blob-gcs, blob-s3, the S3 module (and its mutation and emulated-policy expectations). The GCS module's custom roles are bucket-wide, so it needed no change. Cron already held blob `read`, `list`, `write`, `delete` on primary, so no requirement row or policy was added (the per-topic cron role stays inside its inline policy budget). Widening: every role with a primary blob grant (ingest, api, consumer, archive, cron) can now reach `cron/` with the capabilities it already holds; a dedicated cron purpose would add policies to the cron role and was not taken. TODO.md updated accordingly.
+
+## 2026-11-27 — G8 Cloud SQL and Cloud Run probe findings
+
+- A real Cloud SQL instance response placed its edition at `settings.edition` and its server CA mode at `settings.ipConfiguration.serverCaMode`; the probe now reads those locations. The CA step reads the instance resource for the mode and fails closed when it is unavailable. The connectSettings schema was not independently verified because this task prohibited network access.
+- Cloud Run can split Node console inspect output into individual ungraded log entries, so filtering only warning severity or the first message line misses details. The G8 probe collects console entries and reassembles lines by revision and instance before examining them. A bounded log query can still cut off a message.
+
+## 2026-11-27 — Cloud Logging timestamp ordering
+
+Cloud Logging RFC 3339 timestamps can omit trailing fractional zeros. Split log entries must be ordered by the parsed second and nanosecond, then insert ID; lexical comparison can reverse adjacent lines. The G8 SQL log scan includes recognized failure text even when console entries lack severity.
