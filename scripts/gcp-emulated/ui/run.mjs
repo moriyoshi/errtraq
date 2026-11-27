@@ -283,7 +283,7 @@ try {
     );
     const grep = isIap
       ? "proxy mode: no login page"
-      : "rejects a bad JWT|lists issues|shows the stack trace|a 401 returns to the login page";
+      : "rejects a bad JWT|lists issues|shows the stack trace|resolves and unresolves an issue|a 401 returns to the login page";
     const browser = spawn(
       "pnpm",
       [

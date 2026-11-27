@@ -154,14 +154,28 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
 test("resolves and unresolves an issue", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /inventory out of range/ }).click();
-  await page.getByRole("button", { name: "Resolve" }).click();
-  await expect(page.locator(".issue-facts .status")).toHaveText("resolved");
-  await page.reload();
-  await expect(page.locator(".issue-facts .status")).toHaveText("resolved");
-  await page.getByRole("button", { name: "Unresolve" }).click();
-  await expect(page.locator(".issue-facts .status")).toHaveText("unresolved");
-  await page.reload();
-  await expect(page.locator(".issue-facts .status")).toHaveText("unresolved");
+  for (const [button, status] of [
+    ["Resolve", "resolved"],
+    ["Unresolve", "unresolved"],
+  ] as const) {
+    // The visible status updates optimistically, before the PUT has completed. Reloading at that
+    // point can cancel the write, so wait for its successful response and validate its body first.
+    const saved = page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        request.method() === "PUT" &&
+        /\/api\/0\/issues\/[^/]+\/?$/.test(new URL(response.url()).pathname) &&
+        request.postDataJSON()?.status === status
+      );
+    });
+    await page.getByRole("button", { name: button }).click();
+    await expect(page.locator(".issue-facts .status")).toHaveText(status);
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ status });
+    await page.reload();
+    await expect(page.locator(".issue-facts .status")).toHaveText(status);
+  }
 });
 
 test("a 401 returns to the login page and logout clears the session", async ({

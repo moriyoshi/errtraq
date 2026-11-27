@@ -293,4 +293,4 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 
 ## UI-i follow-up
 
-- [ ] Investigate an intermittent Firestore UI status reload failure seen in local GCP emulation: reloads have shown the prior status after both resolve and unresolve; the same browser case also passed on an independent run. The cause is not yet established.
+- [x] FS-reload: the reload test observed optimistic status before its PUT completed; the browser trace showed the resolve PUT without a response and the next GET returning unresolved. The test now waits for and verifies each PUT response before reload; 50 GCP repetitions passed.
