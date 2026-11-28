@@ -41,10 +41,18 @@ unless the adapter talks to a loopback Pub/Sub emulator (`endpoint` or `PUBSUB_E
 - No TTL deletion (including `kv.expireAt`, event TTL and `statsHours.expiresAt`); statistics queries filter the requested range but deletion lag is unobserved.
 - No IAM: custom roles, the `resource.name` conditions on `datastore.*` permissions and the least-privilege permission
   sets are untestable. Any request is allowed.
-- No quotas or limits behaviour: write rate ramp-up (500/s), workload-dependent per-document contention, the 1 MiB
-  document and 10 MiB commit limits, contention retry rates. Locking is pessimistic like production but timing and abort
+- No reliable production quota or contention behaviour: write rate ramp-up (500/s), workload-dependent per-document
+  contention, and contention retry rates. Locking is pessimistic like production but timing and abort
   rates differ; the transactional single read uses `documents:batchGet` because the emulator cannot map the base64
   `transaction` query parameter of a GET.
+- The [emulator documentation](https://firebase.google.com/docs/emulator-suite/connect_firestore#how_the_cloud_firestore_emulator_differs_from_production)
+  says not all production limits are enforced and oversized transactions may succeed. A passing local suite does not
+  prove transaction-size accounting including changed index entries, 40,000 entries, 7.5 KiB per entry, or the 8 MiB
+  per-document index total. See [FIRESTORE_TX_SIZE.md](./FIRESTORE_TX_SIZE.md).
+- FS-txsize's direct probe of the pinned emulator rejected a 1,050,000-character document with `INVALID_ARGUMENT`,
+  but accepted an 11,000,000-character commit and a document with 20,001 scalar fields (which would produce more
+  than 40,000 automatic index entries under the production defaults). This checks those examples only, not every
+  production limit or transaction size calculation.
 - Multi-region and location semantics: the emulator ignores the database location.
 
 ## Pub/Sub emulator

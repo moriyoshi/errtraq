@@ -16,7 +16,7 @@ import {
   FirestoreCommitTooLargeError,
   FirestoreDocumentTooLargeError,
 } from "@moriyoshi/errtraq-firestore-rest";
-import { create, entityData, set } from "./base.js";
+import { assertDocumentSize, create, entityData, set } from "./base.js";
 import { eventFields, eventPath } from "./events.js";
 import { issueFields, issuePath, issuePointerPath } from "./issues.js";
 import { statsWrites } from "./stats.js";
@@ -173,10 +173,12 @@ async function recordGroupInTransaction(
       });
     }
     if (inserted === 0 || !issue) return results;
+    const issueDocument = issueFields(issue);
+    assertDocumentSize(pathOfIssue, issueDocument);
     writes.push(
       created
-        ? create(pathOfIssue, issueFields(issue))
-        : set(pathOfIssue, issueFields(issue)),
+        ? create(pathOfIssue, issueDocument)
+        : set(pathOfIssue, issueDocument),
     );
     if (created)
       writes.push(
@@ -194,7 +196,8 @@ async function recordGroupInTransaction(
       )),
     );
     try {
-      // Leave 1 MiB of the documented 10 MiB API limit for request overhead.
+      // The wire body includes its token and request overhead. Reserve 1 MiB for the service's
+      // undocumented index accounting; this margin cannot prove the transaction fits.
       await tx.commit(writes, 9 * 1024 * 1024);
     } catch (error) {
       if (error instanceof FirestoreCommitTooLargeError)

@@ -14,12 +14,14 @@ import {
   type FirestoreClient,
   FirestoreDocumentTooLargeError,
   MAX_DOCUMENT_BYTES,
+  MAX_FIELD_VALUE_BYTES,
   NAME_FIELD,
   type Order,
   type Precondition,
   type Query,
   type RawDocument,
   type Transaction,
+  valueSize,
   type Write,
 } from "@moriyoshi/errtraq-firestore-rest";
 
@@ -107,6 +109,11 @@ export function assertDocumentSize(path: string, fields: Fields): void {
     throw new FirestoreDocumentTooLargeError(
       `Firestore document exceeds 1 MiB (${size} bytes)`,
     );
+  for (const value of Object.values(fields))
+    if (valueSize(value) > MAX_FIELD_VALUE_BYTES)
+      throw new FirestoreDocumentTooLargeError(
+        "Firestore field value exceeds its size limit",
+      );
 }
 
 /** At most 500 writes go into one commit (the conservative planning limit). */

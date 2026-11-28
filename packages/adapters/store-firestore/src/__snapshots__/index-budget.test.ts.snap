@@ -1,0 +1,42 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Firestore record index budget > accounts for the actual document fields and declared indexes at group width ten 1`] = `
+{
+  "events": {
+    "bytes": 28940,
+    "documents": 10,
+    "entries": 60,
+    "maxEntry": 518,
+  },
+  "issueIds": {
+    "bytes": 1476,
+    "documents": 1,
+    "entries": 4,
+    "maxEntry": 370,
+  },
+  "issues": {
+    "bytes": 5839,
+    "documents": 1,
+    "entries": 14,
+    "maxEntry": 428,
+  },
+  "statsFacetTotals": {
+    "bytes": 22892,
+    "documents": 7,
+    "entries": 42,
+    "maxEntry": 550,
+  },
+  "statsFacets": {
+    "bytes": 342570,
+    "documents": 70,
+    "entries": 490,
+    "maxEntry": 854,
+  },
+  "statsHours": {
+    "bytes": 33400,
+    "documents": 10,
+    "entries": 60,
+    "maxEntry": 566,
+  },
+}
+`;

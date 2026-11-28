@@ -156,7 +156,8 @@ interface ReleaseRepo {
   budget is 500 writes; Firestore [removed the actual 500-write transaction limit in 2023](https://cloud.google.com/firestore/docs/release-notes#March_29_2023).
   The [10 MiB request limit and 500 transformations per document](https://cloud.google.com/firestore/quotas#writes_and_transactions)
   still apply; each statistics document uses at most two transforms. The Firestore adapter
-  measures the actual serialized commit body and rejects it at a 9 MiB local budget. The
+  measures the actual serialized commit body and rejects it at a 9 MiB local budget; it also
+  checks Firestore document and field-value sizes before committing record groups. The
   service also accounts for changed index entries when calculating transaction size, so this
   wire-size check and margin do not prove every transaction fits that separate accounting.
 - Event payloads above a size threshold (DynamoDB 400 KB, D1 row limits) overflow to BlobStore

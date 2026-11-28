@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeFirestore } from "./fake.js";
 import {
   decodeFields,
+  documentSize,
   encodeFields,
   FirestoreAbortedError,
   FirestoreAlreadyExistsError,
@@ -25,6 +26,19 @@ const client = (fake: FakeFirestore, extra = {}) =>
   });
 
 describe("value encoding", () => {
+  it("uses Firestore's full document and parent-name overhead", () => {
+    expect(
+      documentSize(
+        "users/jeff/tasks/my_task_id",
+        encodeFields({
+          type: "Personal",
+          done: false,
+          priority: 1,
+          description: "Learn Cloud Firestore",
+        }),
+      ),
+    ).toBe(147);
+  });
   it("round trips every supported type with integers as strings", () => {
     const input = {
       s: "é",

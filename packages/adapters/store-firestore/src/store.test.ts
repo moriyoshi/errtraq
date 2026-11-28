@@ -7,7 +7,12 @@ import type {
   Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { RecordGroupTooLarge } from "@moriyoshi/errtraq-core";
+import {
+  encodeFields,
+  MAX_FIELD_VALUE_BYTES,
+} from "@moriyoshi/errtraq-firestore-rest";
 import { describe, expect, it } from "vitest";
+import { assertDocumentSize } from "./base.js";
 import { compositeIndexes, terraformIndexes } from "./indexes.js";
 import { configSchema, firestoreStore, infra, manifest } from "./stack.js";
 import { makeFakeStore } from "./test-store.js";
@@ -44,6 +49,45 @@ const event = (
 });
 
 describe("Firestore store specifics", () => {
+  it("enforces both document and field limits before sending writes", async () => {
+    const exact = { x: "x".repeat(500_000), y: "y".repeat(548_518) };
+    expect(() => assertDocumentSize("a/b", encodeFields(exact))).not.toThrow();
+    expect(() =>
+      assertDocumentSize("a/b", encodeFields({ ...exact, y: `${exact.y}y` })),
+    ).toThrow(/document exceeds/);
+    expect(() =>
+      assertDocumentSize(
+        "a/b",
+        encodeFields({ x: "x".repeat(MAX_FIELD_VALUE_BYTES - 1) }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertDocumentSize(
+        "a/b",
+        encodeFields({ x: "x".repeat(MAX_FIELD_VALUE_BYTES) }),
+      ),
+    ).toThrow(/field value/);
+    expect(() =>
+      assertDocumentSize(
+        `a/${"p".repeat(100)}/b/${"q".repeat(100)}`,
+        encodeFields({ x: "x".repeat(MAX_FIELD_VALUE_BYTES - 1) }),
+      ),
+    ).toThrow(/document exceeds/);
+    const { store, fake } = makeFakeStore();
+    const item = {
+      ...occurrence("issue-too-big", 1),
+      metadata: { huge: "x".repeat(MAX_FIELD_VALUE_BYTES) },
+    };
+    await expect(
+      store.recordEvents([
+        { occurrence: item, event: event("issue-too-big", 1) },
+      ]),
+    ).rejects.toBeInstanceOf(RecordGroupTooLarge);
+    expect(
+      fake.requests.filter((request) => request.action === "commit"),
+    ).toHaveLength(0);
+    expect(fake.docs.size).toBe(0);
+  });
   it("rejects an oversized encoded commit without writing any part of the group", async () => {
     const { store, fake } = makeFakeStore();
     const wide = Array.from({ length: 13 }, () =>

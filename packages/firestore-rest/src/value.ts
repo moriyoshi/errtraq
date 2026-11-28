@@ -102,7 +102,7 @@ export function decodeFields(fields: Fields): Record<string, unknown> {
 
 const encoder = new TextEncoder();
 /**
- * Stored size of a document per the Firestore documentation: name size plus 16, then for each
+ * Conservative stored size: document-name size plus 32, then for each
  * field the name size plus 1 and the value size. Used for the client-side 1 MiB guard.
  */
 export function valueSize(value: Value): number {
@@ -128,7 +128,10 @@ function fieldsSize(fields: Fields): number {
   return bytes;
 }
 export function documentSize(path: string, fields: Fields): number {
-  return encoder.encode(path).length + 16 + fieldsSize(fields);
+  // Slashes replace the separators between components; component string sizes add one each.
+  return encoder.encode(path).length + 1 + 16 + 32 + fieldsSize(fields);
 }
 /** The maximum document size Firestore accepts. */
 export const MAX_DOCUMENT_BYTES = 1_048_576;
+/** The maximum stored size of a field value, independently of its document. */
+export const MAX_FIELD_VALUE_BYTES = 1_048_487;
