@@ -776,6 +776,14 @@ pending before the DELETE and done after it), so the same resume-from-state work
   `archive-masked` and no v3 erasure deadline is promised. v2 tables use
   `iceberg_rewrite_data_files` (whole-table, not scoped to files). Not tried: copy-forward into a
   new table (needs a table-wide quiesce) and a native committer.
+- **The native Workers archive closes the v3 gap (M6l2).** Its committer rewrites v3 data files
+  itself, keeping the row-lineage columns of kept rows, in a `replace` snapshot that retires the
+  applied deletion vectors, so its `hardErase` is `supported` on v3, also for tables DuckDB wrote.
+  Physical removal completes at `expireSnapshots` (plus the orphan grace for abandoned attempts),
+  not at the `hardErase` commit. Idempotency per erasure id survives snapshot expiry through a
+  result record at `<table>/errtraq/erasures/<id>.json`. The decode-based proof helper is
+  `archive-iceberg/src/native/verify.ts` (`NativeArchiveStore.scanForSubject`). The native
+  committer rejects row deletes on v2 tables.
 - **Snapshot expiry and orphans (M4l).** `iceberg_expire_snapshots` only edits metadata. On
   S3-compatible stores errtraq then deletes the files no remaining snapshot references: files an
   expired snapshot dropped at once, other unreferenced `data/` and `metadata/*.avro` objects only
@@ -1169,7 +1177,8 @@ First implementation round = **M0–M2** (plus `git init`).
   (b) the snapshot contains Puffin DVs and no rewritten data files, (c) after `hardErase` +
   snapshot expiry, a decoding scan of every object under the table location (Parquet rows and
   statistics, Avro manifests, Puffin, table metadata) finds no occurrence of the user's email
-  (on v3 only after catalog maintenance has rewritten the data files), (d) the other user's events are intact, (e) an erasure racing an in-flight
+  (on the native Workers archive at once after `hardErase` and `expireSnapshots`; on a v3
+  table erased by the DuckDB engine only after catalog maintenance has rewritten the data files), (d) the other user's events are intact, (e) an erasure racing an in-flight
   archive batch still ends clean.
 - **Archive (M4)**: seed events, run archival with a short cutoff, assert rows in Iceberg (query via DuckDB against Lakekeeper), assert a cross-watermark `listByIssue` returns a gapless, duplicate-free, correctly ordered page sequence.
 - **Sourcemaps (M5)**: `sentry-cli sourcemaps inject/upload` against the local server, send a minified-stack error, assert symbolicated frames.
