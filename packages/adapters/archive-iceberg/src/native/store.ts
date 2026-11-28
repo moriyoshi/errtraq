@@ -5,9 +5,10 @@
  * and one snapshot commits all of them through the REST catalog, tagged `errtraq.batch-id`.
  * `hasBatch` and `batchEventIds` read the tagged snapshot's manifest. Workers-safe.
  *
- * The read path (`query`, `getEvent`, M6k4) is in `read.ts`. Not yet here (they reject with the
- * TODO named in the error): `hardErase` and `expireSnapshots` (M6l2). Deletes (`deleteWhere`,
- * `deleteOlderThan`, `deleteProject`, M6l1) write deletion vectors (`delete.ts`).
+ * The read path (`query`, `getEvent`, M6k4) is in `read.ts`. Deletes (`deleteWhere`,
+ * `deleteOlderThan`, `deleteProject`, M6l1) write deletion vectors (`delete.ts`); `hardErase`
+ * (M6l2) rewrites the masked files and retires the vectors (`rewrite.ts`); `expireSnapshots`
+ * removes old snapshots and the objects only they reached (`expire.ts`).
  */
 import {
   type ArchiveRow,
@@ -59,6 +60,7 @@ import {
   PROJECT_ID_PROPERTY,
 } from "./delete.js";
 import { type DeleteSelector, scanMatches } from "./delete-scan.js";
+import { expireOldSnapshots } from "./expire.js";
 import { objectNonce } from "./names.js";
 import {
   type ArchiveParquetOptions,
@@ -67,7 +69,9 @@ import {
   writeArchiveParquet,
 } from "./parquet.js";
 import { type ReadTrace, readEvent, readPage } from "./read.js";
+import { hardEraseFiles } from "./rewrite.js";
 import { type SweepResult, sweepOrphans } from "./sweep.js";
+import { scanTableForSubject } from "./verify.js";
 
 /**
  * The batch bound for a Workers isolate (128 MB, shared by concurrent invocations). The batch is
@@ -81,19 +85,6 @@ export const WORKERS_BATCH_LIMITS: Readonly<BatchLimits> = {
   maxRows: 10_000,
   maxBytes: 8 * 1024 * 1024,
 };
-
-/** A port operation that a later slice implements; the message names it. */
-export class NativeArchiveNotImplementedError extends Error {
-  override name = "NativeArchiveNotImplementedError";
-  constructor(
-    readonly slice: string,
-    operation: string,
-  ) {
-    super(
-      `archive-iceberg native store: ${operation} is not implemented yet (TODO(${slice}))`,
-    );
-  }
-}
 
 export class BatchTooLargeError extends Error {
   override name = "BatchTooLargeError";
@@ -117,6 +108,12 @@ export interface NativeArchiveStoreOptions {
   fileRows?: number;
   parquet?: ArchiveParquetOptions;
   retry?: CommitRetryOptions;
+  /**
+   * `expireSnapshots` removes an unreferenced object nothing dropped only when its name says it is
+   * at least this old (an upload whose commit has not landed yet looks the same). Must exceed the
+   * archive lease timeout plus margin. Default 60 minutes.
+   */
+  orphanGraceMs?: number;
   now?: () => number;
   /** Told of every object the read path reads (manifests, footers, row groups); for tests. */
   trace?: ReadTrace;
@@ -574,14 +571,69 @@ export class NativeArchiveStore implements ArchiveStore {
     });
   }
 
-  hardErase(): Promise<never> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l2", "hardErase"),
-    );
+  /**
+   * Physical erasure: rewrite the named data files without their masked rows and retire the
+   * deletion vectors that masked them (`rewrite.ts`). Idempotent per erasure id, and a request
+   * whose files have already left the table succeeds. Needs an Iceberg v3 table: the native
+   * committer does not apply v2 position-delete files, so on a v2 table it rejects, never
+   * silently succeeding while the bytes stay.
+   */
+  async hardErase(request: Parameters<ArchiveStore["hardErase"]>[0]): Promise<{
+    snapshotId: string;
+  }> {
+    const result = await hardEraseFiles({
+      catalog: this.options.catalog,
+      namespace: this.options.namespace,
+      table: this.table,
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      files: request.files,
+      erasureId: request.erasureId,
+      parquet: this.options.parquet,
+      ...(this.options.retry ? { retry: this.options.retry } : {}),
+      ...(this.options.now ? { now: this.options.now } : {}),
+    });
+    return { snapshotId: result.snapshotId };
   }
-  expireSnapshots(): Promise<never> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l2", "expireSnapshots"),
-    );
+
+  /**
+   * Remove the snapshots older than `olderThan` (never one a ref points at, so the current one
+   * stays), then delete the objects no retained snapshot reaches (`expire.ts`): what the removed
+   * snapshots reached at once, other unreferenced objects of this writer after the orphan grace.
+   */
+  async expireSnapshots(olderThan: Timestamp): Promise<void> {
+    await expireOldSnapshots({
+      catalog: this.options.catalog,
+      namespace: this.options.namespace,
+      table: this.table,
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      olderThanMs: Date.parse(olderThan),
+      ...(this.options.orphanGraceMs === undefined
+        ? {}
+        : { graceMs: this.options.orphanGraceMs }),
+      ...(this.options.retry ? { retry: this.options.retry } : {}),
+      now: this.now,
+    });
+  }
+
+  /**
+   * Verification helper (M6J section 5.5): where `needle` still appears in anything under the
+   * table location, decoded (Parquet rows and statistics, Avro manifests, Puffin, JSON) and as
+   * raw bytes. Objects it cannot decode are listed as `unscanned: <key>`, never skipped.
+   */
+  async scanForSubject(needle: string): Promise<string[]> {
+    const metadata = await this.load();
+    if (!metadata.location) throw new Error("Table metadata has no location");
+    const report = await scanTableForSubject({
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      location: metadata.location,
+      needles: [needle],
+    });
+    return [
+      ...report.hits.map((hit) => `${hit.key}: ${hit.where}`),
+      ...report.unscanned.map((key) => `unscanned: ${key}`),
+    ];
   }
 }

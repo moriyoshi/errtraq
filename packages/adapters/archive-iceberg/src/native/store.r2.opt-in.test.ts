@@ -16,16 +16,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { ArchiveStore, Day } from "@moriyoshi/errtraq-core";
 import { archiveStoreContract } from "@moriyoshi/errtraq-testing";
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  TestRunner,
-  vi,
-} from "vitest";
-import { NativeArchiveNotImplementedError } from "./store.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const uri = process.env.ERRTRAQ_LAKEKEEPER_URL;
 const enabled = Boolean(uri && process.env.ERRTRAQ_WORKERD_CHECK);
@@ -164,9 +155,6 @@ class RemoteStore implements ArchiveStore {
       error?: { name: string; message: string; slice?: string };
     };
     if (body.error) {
-      if (body.error.name === NativeArchiveNotImplementedError.name) {
-        TestRunner.getCurrentTest()?.context.skip(body.error.message);
-      }
       throw new Error(`${body.error.name}: ${body.error.message}`);
     }
     return body.result as never;
@@ -186,6 +174,9 @@ class RemoteStore implements ArchiveStore {
     this.call("deleteOlderThan", ...a);
   deleteProject: ArchiveStore["deleteProject"] = (p) =>
     this.call("deleteProject", p);
+  /** Where the needle still appears under the table location, scanned inside the Worker. */
+  scanForSubject = (needle: string): Promise<string[]> =>
+    this.call("scanForSubject", needle);
 }
 
 /** The workerd child processes of this process (Miniflare starts one). */
@@ -275,14 +266,19 @@ describe.skipIf(!enabled)(
       await mf?.dispose();
     });
 
-    describe("archive contract through the Worker (hardErase and expireSnapshots cases pending until M6l2)", () => {
+    describe("archive contract through the Worker", () => {
       archiveStoreContract(
         async () => {
           const store = new RemoteStore(dispatch, unique());
           expect(await store.ensureTable()).toEqual({ created: true });
           return store;
         },
-        { rowDelete: "deletion-vector" },
+        {
+          rowDelete: "deletion-vector",
+          // the scan runs in the Worker, over the Miniflare R2 objects
+          scan: async (store, needle) =>
+            (store as RemoteStore).scanForSubject(needle),
+        },
       );
     });
 

@@ -121,12 +121,13 @@ export interface WrittenParquet {
   recordCount: bigint;
   columns: Record<string, ColumnStats>;
   splitOffsets: bigint[];
-  sortedByDefaultOrder: true;
+  /** True for `writeArchiveParquet`; `writeArchiveColumns` trusts the order its caller passes. */
+  sortedByDefaultOrder: boolean;
 }
 
 /** Columns whose bounds are cut to `boundBytes`; the others keep whole values. */
 const TRUNCATED = new Set(["release", "environment"]);
-const STRING_COLUMNS = [
+export const STRING_COLUMNS = [
   "project_id",
   "event_id",
   "issue_id",
@@ -142,7 +143,13 @@ const STRING_COLUMNS = [
 ] as const;
 const NO_FOOTER_STATS = new Set<string>([...UNINDEXED_COLUMNS, "tags"]);
 
-function schemaFor(layout: TableLayout): SchemaElement[] {
+/** Iceberg reserved field ids of the v3 row lineage columns (spec "Row Lineage"). */
+export const ROW_ID_FIELD_ID = 2147483540;
+export const LAST_UPDATED_SEQUENCE_FIELD_ID = 2147483539;
+export const ROW_ID_COLUMN = "_row_id";
+export const LAST_UPDATED_SEQUENCE_COLUMN = "_last_updated_sequence_number";
+
+function schemaFor(layout: TableLayout, lineage: boolean): SchemaElement[] {
   const id = (name: string): number => {
     const column = layout.columns.get(name);
     if (!column) throw new Error(`The table has no column ${name}`);
@@ -172,8 +179,14 @@ function schemaFor(layout: TableLayout): SchemaElement[] {
     typeof tags["value-id"] !== "number"
   )
     throw new Error("The table's tags column is not a map with field ids");
+  const int64 = (name: string, fieldId: number): SchemaElement => ({
+    name,
+    type: "INT64",
+    repetition_type: "OPTIONAL",
+    field_id: fieldId,
+  });
   return [
-    { name: "schema", num_children: 15 },
+    { name: "schema", num_children: lineage ? 17 : 15 },
     string("project_id"),
     string("event_id"),
     string("issue_id"),
@@ -213,6 +226,12 @@ function schemaFor(layout: TableLayout): SchemaElement[] {
     string("user_ip"),
     string("event"),
     string("archive_batch"),
+    ...(lineage
+      ? [
+          int64(ROW_ID_COLUMN, ROW_ID_FIELD_ID),
+          int64(LAST_UPDATED_SEQUENCE_COLUMN, LAST_UPDATED_SEQUENCE_FIELD_ID),
+        ]
+      : []),
   ];
 }
 
@@ -250,18 +269,35 @@ function stringStats(
 }
 
 function rowGroupRows(
-  rows: readonly ArchiveRow[],
+  events: ReadonlyArray<string | null>,
   options: ArchiveParquetOptions,
 ): number {
   const most = options.rowGroupRows ?? DEFAULT_ROW_GROUP_ROWS;
   const target = options.rowGroupBytes ?? DEFAULT_ROW_GROUP_BYTES;
   let size = 0;
-  for (const row of rows) size += row.event.length + 256;
-  const average = Math.max(1, size / rows.length);
+  for (const event of events) size += (event?.length ?? 0) + 256;
+  const average = Math.max(1, size / events.length);
   return Math.max(
     Math.min(MIN_ROW_GROUP_ROWS, most),
     Math.min(most, Math.floor(target / average)),
   );
+}
+
+/** The columns of one file, each of the file's length. Timestamps are microseconds. */
+export interface ArchiveColumns {
+  strings: Record<(typeof STRING_COLUMNS)[number], Array<string | null>>;
+  timestamp: bigint[];
+  received_at: bigint[];
+  tags: unknown[];
+}
+
+/**
+ * Row lineage values to carry into the file (v3 "Row Lineage": rows moved to a new data file keep
+ * their `_row_id` and `_last_updated_sequence_number`). A null leaves the value to inheritance.
+ */
+export interface LineageColumns {
+  rowIds: Array<bigint | null>;
+  sequenceNumbers: Array<bigint | null>;
 }
 
 /**
@@ -277,26 +313,59 @@ export function writeArchiveParquet(
   if (input.length === 0)
     throw new Error("A Parquet file needs at least one row");
   const rows = [...input].sort(compareArchiveRows);
-  const boundBytes = options.boundBytes ?? DEFAULT_BOUND_BYTES;
   const strings = (name: (typeof STRING_COLUMNS)[number]) =>
     rows.map((row) => row[name] as string | null);
-  const micros = (name: "timestamp" | "received_at") =>
-    rows.map((row) => timestampMicros(row[name]));
+  return writeArchiveColumns(
+    {
+      strings: Object.fromEntries(
+        STRING_COLUMNS.map((name) => [name, strings(name)]),
+      ) as ArchiveColumns["strings"],
+      timestamp: rows.map((row) => timestampMicros(row.timestamp)),
+      received_at: rows.map((row) => timestampMicros(row.received_at)),
+      tags: rows.map((row) => row.tags),
+    },
+    layout,
+    options,
+  );
+}
+
+/**
+ * Write already columnar data (in the order the caller wants kept: the rewrite of a sorted file
+ * with rows removed stays sorted) with optional lineage columns. `statistics` and Iceberg bounds
+ * follow the same rules as `writeArchiveParquet`; the lineage columns carry none.
+ */
+export function writeArchiveColumns(
+  data: ArchiveColumns,
+  layout: TableLayout,
+  options: ArchiveParquetOptions = {},
+  lineage?: LineageColumns,
+): WrittenParquet {
+  const count = data.timestamp.length;
+  if (count === 0) throw new Error("A Parquet file needs at least one row");
+  const boundBytes = options.boundBytes ?? DEFAULT_BOUND_BYTES;
   const column = (
     name: string,
-    data: unknown[],
+    values: unknown[],
   ): { name: string; data: unknown[]; statistics: boolean } => ({
     name,
-    data,
+    data: values,
     statistics: !NO_FOOTER_STATS.has(name),
   });
-  const timestamp = micros("timestamp");
-  const receivedAt = micros("received_at");
-  const stringData = Object.fromEntries(
-    STRING_COLUMNS.map((name) => [name, strings(name)]),
-  ) as Record<(typeof STRING_COLUMNS)[number], Array<string | null>>;
+  const timestamp = data.timestamp;
+  const receivedAt = data.received_at;
+  const stringData = data.strings;
+  const lineageColumns = lineage
+    ? [
+        { name: ROW_ID_COLUMN, data: lineage.rowIds, statistics: false },
+        {
+          name: LAST_UPDATED_SEQUENCE_COLUMN,
+          data: lineage.sequenceNumbers,
+          statistics: false,
+        },
+      ]
+    : [];
   const buffer = parquetWriteBuffer({
-    schema: schemaFor(layout),
+    schema: schemaFor(layout, lineage !== undefined),
     columnData: [
       column("project_id", stringData.project_id),
       column("event_id", stringData.event_id),
@@ -306,20 +375,18 @@ export function writeArchiveParquet(
       column("level", stringData.level),
       column("release", stringData.release),
       column("environment", stringData.environment),
-      column(
-        "tags",
-        rows.map((row) => row.tags),
-      ),
+      column("tags", data.tags),
       column("user_id", stringData.user_id),
       column("user_email", stringData.user_email),
       column("user_name", stringData.user_name),
       column("user_ip", stringData.user_ip),
       column("event", stringData.event),
       column("archive_batch", stringData.archive_batch),
+      ...lineageColumns,
     ] as never,
     codec: "SNAPPY",
     statisticsTruncateLength: 64,
-    rowGroupSize: rowGroupRows(rows, options),
+    rowGroupSize: rowGroupRows(stringData.event, options),
     pageSize: options.pageBytes ?? 1_048_576,
     createdBy: "errtraq",
   });
@@ -343,7 +410,7 @@ export function writeArchiveParquet(
     if (start !== undefined) splitOffsets.push(start);
   }
   const columns: Record<string, ColumnStats> = {};
-  const count = BigInt(rows.length);
+  const total = BigInt(count);
   const withSize = (name: string, stats: ColumnStats): ColumnStats => {
     const size = sizes.get(name);
     return size === undefined ? stats : { ...stats, sizeBytes: size };
@@ -366,7 +433,7 @@ export function writeArchiveParquet(
       if (value > upper) upper = value;
     }
     columns[name] = withSize(name, {
-      valueCount: count,
+      valueCount: total,
       nullCount: 0n,
       lower,
       upper,
@@ -374,7 +441,7 @@ export function writeArchiveParquet(
   }
   return {
     bytes,
-    recordCount: count,
+    recordCount: total,
     columns,
     splitOffsets,
     sortedByDefaultOrder: true,

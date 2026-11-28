@@ -13,9 +13,8 @@
 // 127.0.0.1:15555), ERRTRAQ_ARCHIVE_BUCKET (default `errtraq-archive`) and ERRTRAQ_DUCKDB_HOME
 // are as for the other opt-in tests.
 //
-// The read, retention and `deleteWhere` cases of `archiveStoreContract` run for real (M6k4, M6l1). The
-// cases that reach `hardErase` or `expireSnapshots` (M6l2) get a `TODO(M6l2)` rejection from the store,
-// and this file reports each as SKIPPED (vitest's pending mechanism), never passed.
+// All of `archiveStoreContract` runs for real, the erasure cases and the physical-removal case
+// (M6l2) included: its `scan` decodes every object under the table location (`scanForSubject`).
 import { awsRequest } from "@moriyoshi/errtraq-aws-signing";
 import type {
   ArchiveStore,
@@ -29,8 +28,8 @@ import type {
   Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { archiveStoreContract } from "@moriyoshi/errtraq-testing";
-import { parquetMetadata } from "hyparquet/src/index.js";
-import { afterAll, describe, expect, it, TestRunner, vi } from "vitest";
+import { parquetMetadata, parquetReadObjects } from "hyparquet/src/index.js";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { IcebergRestCatalog } from "../catalog/client.js";
 import { openDuckDbSession } from "../duckdb/index.js";
 import type { EngineSession } from "../duckdb/session.js";
@@ -40,10 +39,7 @@ import { s3LocationMapper } from "./blob-io.js";
 import { readManifest, readManifestList } from "./manifest.js";
 import { nonceTimestamp, objectNonce } from "./names.js";
 import type { ReadEvent } from "./read.js";
-import {
-  NativeArchiveNotImplementedError,
-  NativeArchiveStore,
-} from "./store.js";
+import { NativeArchiveStore } from "./store.js";
 
 const uri = process.env.ERRTRAQ_LAKEKEEPER_URL;
 const duck = await import("@duckdb/node-api").catch(() => undefined);
@@ -135,27 +131,6 @@ export function s3BlobStore(endpoint: string, name: string): BlobStore {
   };
 }
 
-/** The contract's cases that need `hardErase` or `expireSnapshots` (M6l2) are pending, not passed. */
-export function honestPending(store: NativeArchiveStore): ArchiveStore {
-  return new Proxy(store, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      return async (...args: unknown[]) => {
-        try {
-          return await value.apply(target, args);
-        } catch (error) {
-          if (error instanceof NativeArchiveNotImplementedError) {
-            const test = TestRunner.getCurrentTest();
-            if (test) test.context.skip(error.message);
-          }
-          throw error;
-        }
-      };
-    },
-  }) as unknown as ArchiveStore;
-}
-
 const day = "2024-03-01" as Day;
 const t = (n: number) =>
   `2024-03-01T00:00:${String(n).padStart(2, "0")}.000Z` as Timestamp;
@@ -214,9 +189,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!uri || !duck)("native write path over winterbaume", () => {
-  describe("archive contract (hardErase and expireSnapshots cases pending until M6l2)", () => {
-    archiveStoreContract(async () => honestPending((await open()).store), {
+  describe("archive contract", () => {
+    archiveStoreContract(async () => (await open()).store, {
       rowDelete: "deletion-vector",
+      scan: async (store, needle) =>
+        (store as NativeArchiveStore).scanForSubject(needle),
     });
   });
 
@@ -446,6 +423,241 @@ describe.skipIf(!uri || !duck)("native write path over winterbaume", () => {
       ),
     ).toEqual(first);
     expect(await duckIds()).toEqual(["e6"]);
+  });
+
+  /** Live data and delete files of the head snapshot, read through the blob store. */
+  async function liveFiles(
+    catalog: IcebergRestCatalog,
+    blobs: BlobStore,
+    namespace: string,
+  ) {
+    const loaded = await catalog.loadTable([namespace], "events", {
+      snapshots: "all",
+    });
+    const head = loaded.metadata.snapshots?.find(
+      (x) => String(x["snapshot-id"]) === mainSnapshotId(loaded.metadata),
+    );
+    const bytes = async (location: string) => {
+      const body = await blobs.get(location.replace(`s3://${bucket}/`, ""));
+      return new Uint8Array(
+        await new Response(body as ReadableStream).arrayBuffer(),
+      );
+    };
+    const list = await readManifestList(
+      await bytes(head?.["manifest-list"] as string),
+    );
+    const data: string[] = [];
+    const deletes: Array<{ path: string; referenced: string }> = [];
+    for (const manifest of list.manifests)
+      for (const entry of (
+        await readManifest(await bytes(manifest.manifestPath))
+      ).entries) {
+        if (entry.status === 2) continue;
+        if (manifest.content === 0) data.push(entry.dataFile.filePath);
+        else
+          deletes.push({
+            path: entry.dataFile.filePath,
+            referenced: entry.dataFile.referencedDataFile as string,
+          });
+      }
+    return {
+      metadata: loaded.metadata,
+      data: data.sort(),
+      deletes,
+      bytes,
+    };
+  }
+
+  const duckRow = (id: string, n: number, email: string | null) => {
+    const at = `2024-03-01T00:02:${String(n).padStart(2, "0")}.000Z`;
+    const json = JSON.stringify({
+      projectId: "1",
+      eventId: id,
+      issueId: "issue",
+      timestamp: at,
+      receivedAt: at,
+      level: "error",
+      tags: {},
+      payload: { id },
+      ...(email === null ? {} : { user: { email } }),
+    });
+    return `('1','${id}','issue',TIMESTAMPTZ '2024-03-01 00:02:${String(n).padStart(2, "0")}+00',TIMESTAMPTZ '2024-03-01 00:02:${String(n).padStart(2, "0")}+00','error',NULL,NULL,MAP {},NULL,${email === null ? "NULL" : `'${email}'`},NULL,NULL,'${json}','duck-${id}')`;
+  };
+  const duckInsert = (table: string, ...rows: string[]) =>
+    `INSERT INTO ${table} VALUES ${rows.join(",")}`;
+
+  it("hardErase and expiry on a native table: host DuckDB reads the right rows, lineage survives, nothing is left to find", async () => {
+    const { namespace, blobs, catalog, store } = await open(3);
+    const subject = (id: string, n: number, who: string) =>
+      event(id, n, { user: { email: who } });
+    await store.append({
+      batchId: "h1",
+      dayRange: [day, day],
+      rows: [
+        subject("e1", 1, "gone@example.org"),
+        subject("e2", 2, "stay@example.org"),
+        subject("e3", 3, "gone@example.org"),
+        subject("e4", 4, "stay@example.org"),
+      ],
+    });
+    const config = parsedConfig(namespace, 3);
+    const duckSession = await openDuckDbSession({
+      catalog: config.catalog,
+      engine: config.engine,
+      credentials: async () => credentials,
+      region: "us-east-1",
+    });
+    sessions.push(duckSession);
+    const table = `lake."${namespace}".events`;
+    const duckIds = async () =>
+      (
+        await duckSession.all(
+          `SELECT event_id FROM ${table} ORDER BY received_at, event_id`,
+        )
+      ).map((r) => String(r.event_id));
+    const original = await liveFiles(catalog, blobs, namespace);
+    const deleted = await store.deleteWhere({
+      erasureId: "hard-1" as never,
+      projectId: "1" as ProjectId,
+      selector: {
+        kind: "reduced",
+        keys: [
+          { field: "email", version: "identity", digest: "gone@example.org" },
+        ],
+      },
+      before: t(59),
+    });
+    expect(deleted.rowsDeleted).toBe(2);
+    expect(await duckIds()).toEqual(["e2", "e4"]);
+    expect(await store.scanForSubject("gone@example.org")).not.toEqual([]);
+    const erased = await store.hardErase({
+      erasureId: "hard-1" as never,
+      files: deleted.files,
+    });
+    expect(
+      await store.hardErase({
+        erasureId: "hard-1" as never,
+        files: deleted.files,
+      }),
+    ).toEqual(erased);
+    expect(await duckIds()).toEqual(["e2", "e4"]);
+    // DuckDB does not reject the replace snapshot's manifests: it can add on top of it.
+    await duckSession.run(duckInsert(table, duckRow("duck1", 1, null)));
+    // A host DuckDB DELETE after the rewrite still lands on the right rows.
+    await duckSession.run(`DELETE FROM ${table} WHERE event_id = 'e2'`);
+    expect(await duckIds()).toEqual(["e4", "duck1"]);
+    await store.expireSnapshots(
+      new Date(Date.now() + 1000).toISOString() as Timestamp,
+    );
+    expect(await duckIds()).toEqual(["e4", "duck1"]);
+    expect(await store.scanForSubject("gone@example.org")).toEqual([]);
+    expect(
+      (
+        await store.query({ projectId: "1" as ProjectId, order: "asc" })
+      ).items.map((e) => e.eventId),
+    ).toEqual(["e4", "duck1"]);
+    // Lineage: the rewritten file carries the old row ids (new files get theirs from the catalog,
+    // the kept rows keep what the original file gave them: e2 was the second row, e4 the fourth).
+    const after = await liveFiles(catalog, blobs, namespace);
+    expect(after.data.some((f) => original.data.includes(f))).toBe(false);
+    const lineage = new Map<string, { row: bigint; seq: bigint }>();
+    for (const file of after.data) {
+      const raw = await after.bytes(file);
+      const rows = (await parquetReadObjects({
+        file: raw.buffer.slice(
+          raw.byteOffset,
+          raw.byteOffset + raw.byteLength,
+        ) as ArrayBuffer,
+      })) as Array<Record<string, unknown>>;
+      for (const row of rows)
+        if (row._row_id !== undefined && row._row_id !== null)
+          lineage.set(String(row.event_id), {
+            row: row._row_id as bigint,
+            seq: row._last_updated_sequence_number as bigint,
+          });
+    }
+    expect(lineage.get("e2")).toEqual({ row: 1n, seq: 1n });
+    expect(lineage.get("e4")).toEqual({ row: 3n, seq: 1n });
+  });
+
+  it("closes the D3 gap: a DuckDB-written v3 table with DuckDB deletion vectors is hard-erased natively", async () => {
+    const { namespace, blobs, catalog, store } = await open(3);
+    const config = parsedConfig(namespace, 3);
+    const duckSession = await openDuckDbSession({
+      catalog: config.catalog,
+      engine: config.engine,
+      credentials: async () => credentials,
+      region: "us-east-1",
+    });
+    sessions.push(duckSession);
+    const table = `lake."${namespace}".events`;
+    const duckIds = async () =>
+      (
+        await duckSession.all(
+          `SELECT event_id FROM ${table} ORDER BY received_at, event_id`,
+        )
+      ).map((r) => String(r.event_id));
+    await duckSession.run(
+      duckInsert(
+        table,
+        duckRow("d1", 1, "victim@example.org"),
+        duckRow("d2", 2, "stay@example.org"),
+      ),
+    );
+    await duckSession.run(
+      duckInsert(
+        table,
+        duckRow("d3", 3, "victim@example.org"),
+        duckRow("d4", 4, "stay@example.org"),
+      ),
+    );
+    // the first batch is native, so the table holds both engines' files
+    await store.append({
+      batchId: "n1",
+      dayRange: [day, day],
+      rows: [event("n1", 5, { user: { email: "stay@example.org" } })],
+    });
+    await duckSession.run(
+      `DELETE FROM ${table} WHERE user_email = 'victim@example.org'`,
+    );
+    expect(await duckIds()).toEqual(["n1", "d2", "d4"]);
+    const before = await liveFiles(catalog, blobs, namespace);
+    expect(before.deletes.length).toBeGreaterThan(0);
+    const files = [...new Set(before.deletes.map((d) => d.referenced))];
+    // the bytes are still there: DuckDB masked them with a vector only
+    expect(await store.scanForSubject("victim@example.org")).not.toEqual([]);
+    await store.hardErase({ erasureId: "d3" as never, files });
+    expect(await duckIds()).toEqual(["n1", "d2", "d4"]);
+    await store.expireSnapshots(
+      new Date(Date.now() + 1000).toISOString() as Timestamp,
+    );
+    expect(await store.scanForSubject("victim@example.org")).toEqual([]);
+    expect(await duckIds()).toEqual(["n1", "d2", "d4"]);
+    const after = await liveFiles(catalog, blobs, namespace);
+    expect(after.deletes).toEqual([]);
+    // The survivors of the DuckDB-written files were rewritten with explicit lineage columns:
+    // DuckDB assigned row ids to its own files, and the native rewrite copied them.
+    const lineage = new Map<string, bigint | null>();
+    for (const file of after.data) {
+      const raw = await after.bytes(file);
+      const rows = (await parquetReadObjects({
+        file: raw.buffer.slice(
+          raw.byteOffset,
+          raw.byteOffset + raw.byteLength,
+        ) as ArrayBuffer,
+      })) as Array<Record<string, unknown>>;
+      for (const row of rows)
+        if ("_row_id" in row)
+          lineage.set(String(row.event_id), row._row_id as bigint | null);
+    }
+    expect([...lineage.keys()].sort()).toEqual(["d2", "d4"]);
+    expect(lineage.get("d2")).toBe(1n); // the second row DuckDB ever added
+    expect(lineage.get("d4")).toBe(3n);
+    expect(
+      (
+        await store.query({ projectId: "1" as ProjectId, order: "asc" })
+      ).items.map((e) => e.eventId),
+    ).toEqual(["n1", "d2", "d4"]);
   });
 
   for (const version of [3, 2] as const)

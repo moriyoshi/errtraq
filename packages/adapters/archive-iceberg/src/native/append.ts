@@ -268,7 +268,7 @@ export function partitionSummaries(
   });
 }
 
-function entryFor(
+export function entryFor(
   layout: TableLayout,
   snapshotId: bigint,
   file: AppendFile,
