@@ -208,7 +208,7 @@ GCS and Azure adapters are thin additions.
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
   binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
   (binding presence, no scoped policy), so the adapter enforces the port itself: the key rules, the
-  purpose prefixes (`envelopes/ payloads/ artifacts/ archive-overflow/ cron/`, as `blob-s3` does),
+  purpose prefixes (`envelopes/ payloads/ artifacts/ archive-overflow/ cron/ subject-index/ erasure/`, as `blob-s3` does),
   ascending UTF-8 listing over R2's cursor (up to 1000 keys per R2 call, any port limit up to
   10 000), ranges (an unsatisfiable range reads empty) and idempotent delete. `put` is
   unconditional (the port has no create-only write); streams are buffered into 8 MiB parts and
@@ -700,7 +700,16 @@ record is published, since the record handler commits after the ingest ack). The
 `subjectIndex` names the suppression secret, the peppers and the write pepper, and per field the
 index (`hmac` / `none`) and storage mode (`raw` default, `reduced` stores the digest, `drop`).
 `ErasureSuppression` is keyed by the reducer's keys. Queues declare `retentionSec` for the D8 rule.
-The standalone platform wires erasure end to end; AWS Lambda and Cloud Run follow in M4k3.
+The standalone platform wires erasure end to end, and so do AWS Lambda and Cloud Run (M4k3).
+M4k3: a function platform builds the same runtime (`createSubjectRuntime`) in every function whose roles
+use it (`api`, `consumer`, `record`, and the function hosting `erasure-worker`), reading the peppers and
+the suppression secret through the platform's secret source (Secrets Manager, Secret Manager); the stack's
+`secret_reads` grant exactly those identifiers per function. The blob adapters expose a `subject-index`
+purpose (`subject-index/` and `erasure/` prefixes) with prefix-scoped policies (S3 resource and
+`s3:prefix` conditions, GCS an IAM condition on the object name), held by the consumer (write), and by the
+worker's host (read, write, delete, list). The `erasure-worker` job runs on the `archive` role when an archive
+exists, otherwise on the `cron` role with a lease-only holder (`createLeaseHolder`); the compaction and
+expiry of the index ride on `retention`, so a function platform without an archive does not run them.
 
 **Port additions**
 
@@ -1048,12 +1057,17 @@ on function platforms (the single-process platform keeps hosting everything in o
   its timeout and continues through a message to itself).
 - The `archive-planner` and `retention` cron jobs run on `archive` (the `retention` job's
   housekeeping needs the lease and the engine); `retention` without an archive stays on `cron` and,
-  as before, is not scheduled on function platforms. `erasure-worker` has a handler since M4j but is
-  not scheduled on function platforms until the real subject index and platform wiring exist (`TODO(M4k)`).
+  as before, is not scheduled on function platforms. `erasure-worker` is scheduled on a function
+  platform only when the stack has a `subjectIndex` section: on `archive` with an archive, on `cron`
+  without one (M4k3).
 - Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `write`,
   `delete`, `list` (overflow payloads and the `archive-overflow/` batch manifests) and archive
   `read`, `write`, `delete`; `api` gets archive `read` (federated queries); `consumer` and `cron`
-  hold no archive grant. The staging blob purpose and the archive KV rows are gone (staging was
+  hold no archive grant. With a `subjectIndex` section `archive` also gets KV `read`, `write`, `delete`
+  and the `subject-index` blob purpose (`read`, `write`, `delete`, `list`); `api` gets KV `read`, `write`;
+  `consumer` and `record` get KV `read`; `consumer` gets the `subject-index` blob `write` (and, in the
+  direct mode, store `delete` to purge a suppressed delivery's committed event); without an archive the
+  `cron` role holds the worker's rows instead (store `delete`, KV `delete`, the `subject-index` purpose). The staging blob purpose and the archive KV rows are gone (staging was
   dropped, D5; the worker uses no KV).
 - `archiveRetentionDays` is a stack-level option reaching the housekeeping job through the deployed
   plan.

@@ -991,22 +991,57 @@
     "id": "s3-overflow-prefix-removed",
     "module": "s3",
     "file": "main.tf",
-    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
-    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"cron/\"] }"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"cron/\"]"
   },
   {
     "id": "s3-cron-prefix-removed",
     "module": "s3",
     "file": "main.tf",
-    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
-    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"] }"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"]"
   },
   {
     "id": "s3-staging-prefix-returns",
     "module": "s3",
     "file": "main.tf",
-    "find": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"] }",
-    "replace": "prefixes = { primary = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"archive-staging/\"] }"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"archive-staging/\"]"
+  },
+  {
+    "id": "s3-subject-index-erasure-prefix-removed",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "\"subject-index\" = [\"subject-index/\", \"erasure/\"]",
+    "replace": "\"subject-index\" = [\"subject-index/\"]"
+  },
+  {
+    "id": "s3-subject-index-prefix-widened",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "\"subject-index\" = [\"subject-index/\", \"erasure/\"]",
+    "replace": "\"subject-index\" = [\"subject-index/\", \"erasure/\", \"payloads/\"]"
+  },
+  {
+    "id": "s3-subject-index-whole-bucket",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "\"subject-index\" = [\"subject-index/\", \"erasure/\"]",
+    "replace": "\"subject-index\" = [\"\"]"
+  },
+  {
+    "id": "s3-primary-gains-subject-index",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"subject-index/\"]"
+  },
+  {
+    "id": "s3-subject-index-purpose-removed",
+    "module": "s3",
+    "file": "main.tf",
+    "find": "    \"subject-index\" = [\"subject-index/\", \"erasure/\"]\n",
+    "replace": ""
   },
   {
     "id": "root-archive-grant-to-consumer",
@@ -1131,24 +1166,72 @@
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "resource = \"projects/_/buckets/${google_storage_bucket.this.name}\"",
-    "replace": "resource = \"projects/_/buckets/*\""
+    "find": "bucket_resource = \"projects/_/buckets/${google_storage_bucket.this.name}\"",
+    "replace": "bucket_resource = \"projects/_/buckets/*\""
   },
   {
     "id": "gcs-binding-role-predefined",
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "role     = \"projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}\"",
-    "replace": "role     = \"roles/storage.admin\""
+    "find": "capability => \"projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}\"",
+    "replace": "capability => \"roles/storage.admin\""
   },
   {
     "id": "gcs-binding-condition-added",
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "resource = \"projects/_/buckets/${google_storage_bucket.this.name}\"\n      }])",
-    "replace": "resource = \"projects/_/buckets/${google_storage_bucket.this.name}\"\n        condition = { title = \"x\", expression = \"true\" }\n      }])"
+    "find": "resource = local.bucket_resource\n      }])",
+    "replace": "resource = local.bucket_resource\n        condition = { title = \"x\", expression = \"true\" }\n      }])"
+  },
+  {
+    "id": "gcs-subject-index-erasure-prefix-removed",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
+    "replace": "{ \"subject-index\" = [\"subject-index/\"] }"
+  },
+  {
+    "id": "gcs-subject-index-prefix-widened",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
+    "replace": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\", \"payloads/\"] }"
+  },
+  {
+    "id": "gcs-subject-index-whole-bucket",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
+    "replace": "{ \"subject-index\" = [\"\"] }"
+  },
+  {
+    "id": "gcs-subject-index-condition-dropped",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "        condition = {\n          title       = \"${purpose}-prefix\"",
+    "replace": "        not_a_condition = {\n          title       = \"${purpose}-prefix\""
+  },
+  {
+    "id": "gcs-subject-index-condition-any",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "expression  = join(\" || \", [for prefix in prefixes : \"resource.name.startsWith(\\\"${local.bucket_resource}/objects/${prefix}\\\")\"])",
+    "replace": "expression  = \"true\""
+  },
+  {
+    "id": "gcs-subject-index-purpose-removed",
+    "provider": "google",
+    "module": "gcs",
+    "file": "main.tf",
+    "find": "  scoped_prefixes = { \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
+    "replace": "  scoped_prefixes = {}"
   },
   {
     "id": "gcs-envelope-expiry",

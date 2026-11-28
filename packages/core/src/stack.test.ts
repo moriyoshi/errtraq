@@ -27,6 +27,7 @@ import {
   REF,
   resolveStack,
   type StackConfig,
+  type SubjectIndexStackConfig,
   selections,
   stackValue,
   terraformLiteral,
@@ -319,6 +320,30 @@ function withArchive(v: StackConfig): StackConfig {
     ...mapping.settings,
     archive_project: { visibilityTimeoutSec: 1800 },
   };
+  return v;
+}
+const SUBJECT_SECTION = {
+  suppressionSecretId:
+    "arn:aws:secretsmanager:eu-west-1:123456789012:secret:suppress-AbCdEf",
+  peppers: [
+    {
+      id: "p1",
+      secretId:
+        "arn:aws:secretsmanager:eu-west-1:123456789012:secret:pepper-1-AbCdEf",
+    },
+  ],
+  writePepper: "p1",
+};
+/** A stack with a `subjectIndex` section whose blob and KV adapters offer the erasure grants. */
+function withSubjectIndex(
+  v: StackConfig,
+  section: SubjectIndexStackConfig = SUBJECT_SECTION,
+): StackConfig {
+  v.subjectIndex = structuredClone(section);
+  for (const capability of Object.values(v.blob.infra.capabilities))
+    capability["subject-index"] = out("policy");
+  v.blob.infra.resources["subject-index"] = out("arn");
+  v.kv.infra.capabilities.delete = { primary: out("policy") };
   return v;
 }
 function topics(v: StackConfig) {
@@ -1780,13 +1805,122 @@ describe("infrastructure model", () => {
     expect(validateStack(w)).toEqual([]);
     expect(deployedPlan(w, "archive").archiveRetentionDays).toBe(365);
   });
+  describe("erasure rows (M4k3)", () => {
+    const grantsOf = (v: StackConfig, functionId: string) =>
+      deriveAccess(v)
+        .grants.filter((grant) => grant.functionId === functionId)
+        .map(
+          (grant) => `${grant.selection}.${grant.capability}.${grant.purpose}`,
+        );
+    it("grants suppression KV and the subject index blobs only with a subject index", () => {
+      const without = stack();
+      expect(grantsOf(without, "api")).not.toContain("kv.write.primary");
+      expect(
+        deriveAccess(without).grants.some(
+          (grant) => grant.purpose === "subject-index",
+        ),
+      ).toBe(false);
+      const v = withSubjectIndex(stack());
+      expect(validateStack(v)).toEqual([]);
+      expect(grantsOf(v, "api")).toEqual(
+        expect.arrayContaining(["kv.read.primary", "kv.write.primary"]),
+      );
+      expect(grantsOf(v, "api")).not.toContain("blob.write.subject-index");
+      // The direct consumer appends index entries, reads the suppression list and deletes the
+      // committed event of a suppressed delivery; it never writes the list.
+      expect(grantsOf(v, "consumer")).toEqual(
+        expect.arrayContaining([
+          "kv.read.primary",
+          "blob.write.subject-index",
+          "store.delete.primary",
+        ]),
+      );
+      expect(grantsOf(v, "consumer")).not.toContain("kv.write.primary");
+      expect(grantsOf(v, "consumer")).not.toContain("blob.read.subject-index");
+      expect(grantsOf(v, "ingest")).not.toContain("blob.write.subject-index");
+    });
+    it("lets the cron role host the erasure worker only without an archive", () => {
+      const v = withSubjectIndex(stack());
+      expect(grantsOf(v, "cron")).toEqual(
+        expect.arrayContaining([
+          "kv.delete.primary",
+          "store.delete.primary",
+          ...["read", "write", "delete", "list"].map(
+            (capability) => `blob.${capability}.subject-index`,
+          ),
+        ]),
+      );
+      expect(
+        deriveDeployment(v).triggers.filter(
+          (trigger) =>
+            trigger.kind === "cron" && trigger.name === "erasure-worker",
+        ),
+      ).toEqual([
+        {
+          kind: "cron",
+          functionId: "cron",
+          name: "erasure-worker",
+          schedule: "*/5 * * * *",
+        },
+      ]);
+      // Without the section the job stays unscheduled on a function platform.
+      expect(
+        deriveDeployment(stack()).triggers.some(
+          (trigger) =>
+            trigger.kind === "cron" && trigger.name === "erasure-worker",
+        ),
+      ).toBe(false);
+    });
+    it("moves the erasure worker to the archive role when an archive is selected", () => {
+      const v = withSubjectIndex(withArchive(stack()));
+      expect(validateStack(v)).toEqual([]);
+      const worker = deriveDeployment(v).triggers.filter(
+        (trigger) =>
+          trigger.kind === "cron" && trigger.name === "erasure-worker",
+      );
+      expect(worker).toEqual([
+        expect.objectContaining({ functionId: "archive" }),
+      ]);
+      expect(grantsOf(v, "archive")).toEqual(
+        expect.arrayContaining([
+          "kv.read.primary",
+          "kv.write.primary",
+          "kv.delete.primary",
+          "blob.list.subject-index",
+        ]),
+      );
+      // The cron role no longer hosts it and holds no erasure grants.
+      expect(grantsOf(v, "cron")).not.toContain("blob.write.subject-index");
+      expect(grantsOf(v, "cron")).not.toContain("kv.delete.primary");
+    });
+    it("grants the suppression secret and every pepper to the roles that build the runtime", () => {
+      const v = withSubjectIndex(stack());
+      const reads = deriveAccess(v).secretReads.filter(
+        (read) => read.selection === "subjectIndex",
+      );
+      expect(new Set(reads.map((read) => read.functionId))).toEqual(
+        new Set(["api", "consumer", "cron"]),
+      );
+      const forApi = reads
+        .filter((read) => read.functionId === "api")
+        .map((read) => read.identifier);
+      expect(forApi).toEqual([
+        SUBJECT_SECTION.suppressionSecretId,
+        SUBJECT_SECTION.peppers[0]?.secretId,
+      ]);
+      expect(
+        deriveDeployment(v).functions.find((fn) => fn.id === "ingest")
+          ?.secretReads,
+      ).toEqual([]);
+    });
+  });
   it("validates the subject index section and carries it into the deployed plan", () => {
     const section = {
       suppressionSecretId: "ERASURE_SECRET",
       peppers: [{ id: "p1", secretId: "PEPPER_1" }],
       writePepper: "p1",
     };
-    const ok = { ...stack(), subjectIndex: section };
+    const ok = withSubjectIndex(stack(), section);
     expect(validateStack(ok)).toEqual([]);
     expect(deployedPlan(resolveStack(ok), "consumer").subjectIndex).toEqual(
       section,

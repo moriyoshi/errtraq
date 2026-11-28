@@ -32,6 +32,19 @@ const imagePlatform = awsLambda({
   imageUri: `123456789012.dkr.ecr.us-east-1.amazonaws.com/example@sha256:${"a".repeat(64)}`,
 });
 const literal = "https://example.test/$" + "{literal}";
+// M4k3: the erasure design's secrets are Secrets Manager ARNs (Lambda reads them through its role).
+const subjectIndex = {
+  suppressionSecretId:
+    "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/erasure-AbCdEf",
+  peppers: [
+    {
+      id: "p1",
+      secretId:
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/pepper-1-AbCdEf",
+    },
+  ],
+  writePepper: "p1",
+};
 function variant(base, changes) {
   return resolveStack({
     ...Object.fromEntries(Object.entries(base)),
@@ -418,6 +431,26 @@ export const fixtures = {
   // The documented example: S3 Tables archive, the image URI as a stack variable, and the
   // stack-wide archive retention.
   "dynamodb-archive": variant(archiveExample, {
+    variables: {
+      image_uri: {
+        type: "string",
+        sensitive: false,
+        default: `123456789012.dkr.ecr.us-east-1.amazonaws.com/example:v1`,
+      },
+    },
+  }),
+  // M4k3: a subject index without an archive (the erasure worker runs on the cron role) and with
+  // one (it runs on the archive role).
+  erasure: variant(shared, {
+    recordMode: "direct",
+    platform: awsLambda({
+      roles: ["ingest", "api", "consumer", "cron"],
+      split: ["ingest", "api", "consumer", "cron"],
+    }),
+    subjectIndex,
+  }),
+  "erasure-archive": variant(archiveExample, {
+    subjectIndex,
     variables: {
       image_uri: {
         type: "string",

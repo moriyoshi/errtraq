@@ -51,16 +51,20 @@
     "bucket_name": "string",
     "policies": {
       "delete": {
-        "primary": "json-document"
+        "primary": "json-document",
+        "subject-index": "json-document"
       },
       "list": {
-        "primary": "json-document"
+        "primary": "json-document",
+        "subject-index": "json-document"
       },
       "read": {
-        "primary": "json-document"
+        "primary": "json-document",
+        "subject-index": "json-document"
       },
       "write": {
-        "primary": "json-document"
+        "primary": "json-document",
+        "subject-index": "json-document"
       }
     }
   },

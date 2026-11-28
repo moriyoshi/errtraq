@@ -89,7 +89,12 @@ locals {
   # `archive-overflow/` holds the archive worker's batch manifests (swept by archive housekeeping);
   # the staging prefix was dropped with write-ahead staging (D5). `cron/` holds the cron jobs' state
   # blobs (the `bundle-cleanup` cursor).
-  prefixes = { primary = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/", "cron/"] }
+  # `subject-index/` (the Parquet subject index) and `erasure/` (the erasure ledger's file lists)
+  # are a purpose of their own: only the roles of the erasure design receive its policies.
+  prefixes = {
+    primary         = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/", "cron/"]
+    "subject-index" = ["subject-index/", "erasure/"]
+  }
   policies = {
     for capability, actions in {
       read   = ["s3:GetObject"]

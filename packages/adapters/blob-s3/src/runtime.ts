@@ -635,13 +635,16 @@ export function create({
     bodyIdleTimeoutMs: config.bodyIdleTimeoutMs,
     // `archive-overflow/` holds the archive worker's batch manifests (the staging purpose was
     // dropped with write-ahead staging); `cron/` holds the cron jobs' small state blobs (the
-    // `bundle-cleanup` cursor).
+    // `bundle-cleanup` cursor); `subject-index/` and `erasure/` belong to the erasure design (the
+    // Parquet subject index and the ledger's file lists).
     allowedPrefixes: [
       "envelopes/",
       "payloads/",
       "artifacts/",
       "archive-overflow/",
       "cron/",
+      "subject-index/",
+      "erasure/",
     ],
     credentials: () => {
       const sessionToken = value("AWS_SESSION_TOKEN");

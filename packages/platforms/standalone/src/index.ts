@@ -14,6 +14,7 @@ import {
   type CreateContext,
   type CronHandler,
   createCronHandler,
+  createLeaseHolder,
   createLevelLogger,
   createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
@@ -84,15 +85,6 @@ export interface Bindings {
   archive?: ArchiveStore;
   maxEnvelopeBytes?: number;
 }
-/**
- * The archive worker's lease methods never touch the archive; a stack with a subject index but no
- * archive uses them to fence the index, and this stands in for the archive it does not have.
- */
-const unavailableArchive = new Proxy({} as ArchiveStore, {
-  get: () => () => {
-    throw new Error("No archive is selected");
-  },
-});
 /** Five-field UTC cron matching: wildcards, steps, comma lists and integer values. */
 export function cronMatches(schedule: string, date: Date): boolean {
   const fields = schedule.trim().split(/\s+/);
@@ -500,10 +492,9 @@ export function create({
       const leases =
         archival ??
         (subjects
-          ? new ArchiveWorker({
+          ? createLeaseHolder({
               store: bindings.store,
               blobs: bindings.blob,
-              archive: unavailableArchive,
               queue: bindings.queue.producer,
               logger,
               clock,

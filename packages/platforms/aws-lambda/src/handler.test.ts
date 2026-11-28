@@ -4,7 +4,12 @@ import {
   gunzipSync,
   gzipSync,
 } from "node:zlib";
-import { bootstrapProject, type Message } from "@moriyoshi/errtraq-core";
+import {
+  bootstrapProject,
+  createSubjectRuntime,
+  type Message,
+  toTimestamp,
+} from "@moriyoshi/errtraq-core";
 import { createApiApp, createUiHandler } from "@moriyoshi/errtraq-http";
 import {
   createTestAuth,
@@ -811,3 +816,175 @@ it("bounds Lambda JSON response size for uncompressed text containing quotes", a
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(6_000_000);
   expect(result.headers["x-errtraq-internal-ui"]).toBeUndefined();
 }, 30000);
+
+const SUBJECT_INDEX = {
+  suppressionSecretId: "ERASURE_SECRET",
+  peppers: [{ id: "p1", secretId: "PEPPER_1" }],
+  writePepper: "p1",
+};
+const secretSource = { read: async (id: string) => `value-of-${id}` };
+
+it("serves erasure-requests only when the stack has a subject index (M4k3)", async () => {
+  const store = new MemoryActiveStore();
+  const kv = new MemoryKV();
+  const boot = await bootstrapProject({
+    store,
+    kv,
+    ids: new DeterministicIdGen(),
+    orgSlug: "org",
+    projectSlug: "web",
+  });
+  const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
+  const headers = {
+    ...(await ta.headers("org", [
+      "event:read",
+      "event:write",
+      "erasure:read",
+      "erasure:write",
+    ])),
+    "content-type": "application/json",
+  };
+  const post = (handler: (event: unknown) => Promise<unknown>) =>
+    handler(
+      functionUrlEvent({
+        method: "POST",
+        rawPath: "/api/0/projects/org/web/erasure-requests/",
+        headers,
+        body: JSON.stringify({ kind: "email", value: "pii@example.org" }),
+      }),
+    ) as Promise<{ statusCode: number; body: string }>;
+  const adapters = { store, blob: new MemoryBlobStore(), kv };
+  const plain = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    auth: ta.settings,
+    adapters,
+  });
+  expect((await post(plain)).statusCode).toBe(501);
+  const configured = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    auth: ta.settings,
+    adapters,
+    subjectIndex: SUBJECT_INDEX,
+    secretSource,
+  });
+  const response = await post(configured);
+  expect(response.statusCode).toBe(202);
+  expect(JSON.parse(response.body)).toMatchObject({
+    projectId: boot.project.id,
+    state: "received",
+  });
+  expect(response.body).not.toContain("pii@example.org");
+  // A function whose roles use the subject runtime cannot start without its adapters.
+  expect(() =>
+    createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters,
+      subjectIndex: SUBJECT_INDEX,
+    }),
+  ).toThrow("subject index adapters or secret source");
+});
+
+it("runs the erasure worker on the cron role without an archive, and not where the adapters are absent", async () => {
+  const store = new MemoryActiveStore();
+  const kv = new MemoryKV();
+  const blob = new MemoryBlobStore();
+  const queue = new MemoryQueue();
+  const boot = await bootstrapProject({
+    store,
+    kv,
+    ids: new DeterministicIdGen(),
+    orgSlug: "org",
+    projectSlug: "web",
+  });
+  const runtime = createSubjectRuntime({
+    config: SUBJECT_INDEX,
+    secrets: secretSource,
+    store,
+    blobs: blob,
+    kv,
+    clock: { now: () => toTimestamp(new Date()) },
+  });
+  const request = await runtime.service.request(boot.project.id, {
+    kind: "email",
+    value: "pii@example.org",
+  });
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
+  const handler = createHandler({
+    roles: ["cron"],
+    http: [],
+    adapters: { store, blob, kv, queue },
+    subjectIndex: SUBJECT_INDEX,
+    secretSource,
+    archiveInvocationTimeoutMs: 30_000,
+    logger,
+  });
+  await handler({ job: "erasure-worker" });
+  // The job did not log "not implemented": the worker ran and moved the ledger on.
+  expect(logger.warn).not.toHaveBeenCalledWith("Cron job not implemented", {
+    job: "erasure-worker",
+  });
+  const after = await runtime.service.get(boot.project.id, request.id);
+  expect(after?.state).not.toBe("received");
+  // A cron function of a stack with an archive gets no subject adapters and just logs.
+  const bare = createHandler({
+    roles: ["cron"],
+    http: [],
+    adapters: { store, blob, queue },
+    subjectIndex: SUBJECT_INDEX,
+    secretSource,
+    logger,
+  });
+  await bare({ job: "erasure-worker" });
+  expect(logger.warn).toHaveBeenCalledWith("Cron job not implemented", {
+    job: "erasure-worker",
+  });
+});
+
+it("runs the erasure worker on the archive role with the archive's lease discipline", async () => {
+  const store = new MemoryActiveStore();
+  const kv = new MemoryKV();
+  const blob = new MemoryBlobStore();
+  const boot = await bootstrapProject({
+    store,
+    kv,
+    ids: new DeterministicIdGen(),
+    orgSlug: "org",
+    projectSlug: "web",
+  });
+  const runtime = createSubjectRuntime({
+    config: SUBJECT_INDEX,
+    secrets: secretSource,
+    store,
+    blobs: blob,
+    kv,
+    clock: { now: () => toTimestamp(new Date()) },
+  });
+  const request = await runtime.service.request(boot.project.id, {
+    kind: "email",
+    value: "pii@example.org",
+  });
+  const handler = createHandler({
+    roles: ["archive"],
+    http: [],
+    adapters: {
+      store,
+      blob,
+      kv,
+      queue: new MemoryQueue(),
+      archive: new MemoryArchiveStore(),
+    },
+    subjectIndex: SUBJECT_INDEX,
+    secretSource,
+  });
+  await handler({ job: "erasure-worker" });
+  const after = await runtime.service.get(boot.project.id, request.id);
+  expect(after?.state).not.toBe("received");
+});

@@ -59,12 +59,27 @@ export const infra: InfraDescriptor<Config> = {
     protection: stackValue("protection"),
     location: config.location,
   }),
-  resources: { primary: out("bucket_id") },
+  resources: {
+    primary: out("bucket_id"),
+    "subject-index": out("bucket_id"),
+  },
   capabilities: {
-    read: { primary: out("policies", "read", "primary") },
-    write: { primary: out("policies", "write", "primary") },
-    delete: { primary: out("policies", "delete", "primary") },
-    list: { primary: out("policies", "list", "primary") },
+    read: {
+      primary: out("policies", "read", "primary"),
+      "subject-index": out("policies", "read", "subject-index"),
+    },
+    write: {
+      primary: out("policies", "write", "primary"),
+      "subject-index": out("policies", "write", "subject-index"),
+    },
+    delete: {
+      primary: out("policies", "delete", "primary"),
+      "subject-index": out("policies", "delete", "subject-index"),
+    },
+    list: {
+      primary: out("policies", "list", "primary"),
+      "subject-index": out("policies", "list", "subject-index"),
+    },
   },
   bindings: [
     {

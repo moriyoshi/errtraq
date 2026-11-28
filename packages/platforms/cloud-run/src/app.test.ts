@@ -1,5 +1,12 @@
+import {
+  bootstrapProject,
+  createSubjectRuntime,
+  toTimestamp,
+} from "@moriyoshi/errtraq-core";
 import { PubsubQueue } from "@moriyoshi/errtraq-queue-pubsub/runtime";
 import {
+  createTestAuth,
+  DeterministicIdGen,
   MemoryActiveStore,
   MemoryBlobStore,
   MemoryKV,
@@ -249,5 +256,118 @@ describe("other routes", () => {
     await expect(get()).rejects.toThrow("temporary");
     expect(await get()).toBe(2);
     expect(await get()).toBe(2);
+  });
+});
+
+describe("erasure by subject (M4k3)", () => {
+  const subjectIndex = {
+    suppressionSecretId: "ERASURE_SECRET",
+    peppers: [{ id: "p1", secretId: "PEPPER_1" }],
+    writePepper: "p1",
+  };
+  const secretSource = { read: async (id: string) => `value-of-${id}` };
+  const clock = { now: () => toTimestamp(new Date()) };
+  async function seed() {
+    const store = new MemoryActiveStore();
+    const kv = new MemoryKV();
+    const blob = new MemoryBlobStore();
+    const boot = await bootstrapProject({
+      store,
+      kv,
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "web",
+    });
+    const runtime = createSubjectRuntime({
+      config: subjectIndex,
+      secrets: secretSource,
+      store,
+      blobs: blob,
+      kv,
+      clock,
+    });
+    return { store, kv, blob, boot, runtime };
+  }
+  it("answers erasure-requests with 501 unless the stack has a subject index", async () => {
+    const { store, kv, blob } = await seed();
+    const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
+    const headers = {
+      ...(await ta.headers("org", [
+        "event:read",
+        "event:write",
+        "erasure:read",
+        "erasure:write",
+      ])),
+      "content-type": "application/json",
+    };
+    const post = (handler: (request: Request) => Promise<Response>) =>
+      handler(
+        new Request(
+          "https://service.test/api/0/projects/org/web/erasure-requests/",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ kind: "email", value: "pii@example.org" }),
+          },
+        ),
+      );
+    const adapters = { store, blob, kv };
+    const options = {
+      roles: ["api" as const],
+      http: ["api" as const],
+      auth: ta.settings,
+      adapters,
+    };
+    expect((await post(createHandler(options))).status).toBe(501);
+    const response = await post(
+      createHandler({ ...options, subjectIndex, secretSource }),
+    );
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ state: "received" });
+    expect(() => createHandler({ ...options, subjectIndex })).toThrow(
+      "subject index adapters or secret source",
+    );
+  });
+  it("hosts erasure-worker on the cron role only with the subject adapters", async () => {
+    const { store, kv, blob, boot, runtime } = await seed();
+    const request = await runtime.service.request(boot.project.id, {
+      kind: "email",
+      value: "pii@example.org",
+    });
+    const cron = (job: string) =>
+      new Request(`https://service.test/_errtraq/cron/${job}`, {
+        method: "POST",
+        headers: { authorization: "Bearer good" },
+      });
+    const verifyCron = async () => true;
+    const without = createHandler({
+      roles: ["cron"],
+      http: [],
+      verifyCron,
+      adapters: { store, blob, queue: new MemoryQueue() },
+      subjectIndex,
+      secretSource,
+    });
+    expect((await without(cron("erasure-worker"))).status).toBe(404);
+    const hosted = createHandler({
+      roles: ["cron"],
+      http: [],
+      verifyCron,
+      invocationTimeoutMs: 30_000,
+      adapters: { store, blob, kv, queue: new MemoryQueue() },
+      subjectIndex,
+      secretSource,
+    });
+    expect((await hosted(cron("erasure-worker"))).status).toBe(204);
+    const after = await runtime.service.get(boot.project.id, request.id);
+    expect(after?.state).not.toBe("received");
+    // A stack without the section never hosts it.
+    const plain = createHandler({
+      roles: ["cron"],
+      http: [],
+      verifyCron,
+      adapters: { store, blob, kv, queue: new MemoryQueue() },
+    });
+    expect((await plain(cron("erasure-worker"))).status).toBe(404);
   });
 });

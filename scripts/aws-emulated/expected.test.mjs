@@ -36,6 +36,14 @@ describe("derived capability policy expectations", () => {
         resources,
       ),
     ).toThrow();
+    const index = capabilityPolicy(
+      { selection: "blob", capability: "list", purpose: "subject-index" },
+      resources,
+    );
+    expect(index.Statement[0].Condition.StringLike["s3:prefix"]).toEqual([
+      "subject-index/*",
+      "erasure/*",
+    ]);
     const read = capabilityPolicy(
       { selection: "store", capability: "read", purpose: "primary" },
       resources,

@@ -9,6 +9,9 @@ import {
   CRON_JOBS,
   type CronHandler,
   createCronHandler,
+  createErasureHost,
+  createLeaseHolder,
+  createSubjectRuntime,
   cronJobRole,
   FUNCTION_CRON_JOBS,
   type FunctionRole,
@@ -20,6 +23,8 @@ import {
   type RateRejectionConfig,
   RecordHandler,
   releaseReader,
+  type SecretSource,
+  type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
@@ -48,6 +53,16 @@ export interface HandlerOptions {
     queue?: Queue;
     kv?: KV;
   };
+  /**
+   * The stack's `subjectIndex` section (M4k3). With it, the API serves `erasure-requests`, the
+   * consumers suppress and index, and the cron role runs the `erasure-worker` job (Cloud Run has
+   * no archive role). Needs `secretSource`.
+   */
+  subjectIndex?: SubjectIndexStackConfig;
+  /** Reads the peppers and the suppression secret of `subjectIndex` (Secret Manager). */
+  secretSource?: Pick<SecretSource, "read">;
+  /** The function's timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
+  invocationTimeoutMs?: number;
   /** Physical queues this function consumes; a push to any other path is a 404. */
   queuePhysicals?: readonly string[];
   /** Authenticates the Cloud Scheduler call of a cron route; absent rejects every cron request. */
@@ -138,6 +153,32 @@ export function createHandler(
       ),
     );
   }
+  // Erasure by subject (M4k3): the same runtime on every function whose roles use it.
+  const needsSubjects = roles.some((role) =>
+    ["api", "consumer", "record"].includes(role),
+  );
+  const subjects = (() => {
+    const config = options.subjectIndex;
+    if (!config) return undefined;
+    const ready =
+      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+    if (!ready) {
+      if (needsSubjects)
+        throw new Error(
+          "The subject index adapters or secret source are missing",
+        );
+      return undefined;
+    }
+    return createSubjectRuntime({
+      config,
+      secrets: options.secretSource as Pick<SecretSource, "read">,
+      store: adapters.store as ActiveStore,
+      blobs: adapters.blob as BlobStore,
+      kv: adapters.kv as KV,
+      clock,
+      logger: log,
+    });
+  })();
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -150,6 +191,7 @@ export function createHandler(
         rateRejection: options.rateRejection,
         clock,
         logger: log,
+        ...(subjects ? { erasure: subjects.service } : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
@@ -187,6 +229,12 @@ export function createHandler(
           kv: adapters.kv,
           queue: adapters.queue,
           logger: log,
+          ...(subjects
+            ? {
+                suppression: subjects.suppression,
+                subjects: { indexer: subjects.indexer, index: subjects.index },
+              }
+            : {}),
         })
       : undefined;
   const record =
@@ -197,6 +245,41 @@ export function createHandler(
           kv: adapters.kv,
           rateRejection: options.rateRejection,
           logger: log,
+          ...(subjects ? { suppression: subjects.suppression } : {}),
+        })
+      : undefined;
+  // Without an archive (Cloud Run has none) the cron role hosts the erasure worker with a
+  // lease-only holder; the stack only schedules the job there when it has a subject index.
+  const erasureHost =
+    subjects &&
+    options.subjectIndex &&
+    roles.includes("cron") &&
+    adapters.store &&
+    adapters.blob &&
+    adapters.kv &&
+    adapters.queue
+      ? createErasureHost({
+          config: options.subjectIndex,
+          subjects,
+          store: adapters.store,
+          blobs: adapters.blob,
+          kv: adapters.kv,
+          queue: adapters.queue,
+          leases: createLeaseHolder({
+            store: adapters.store,
+            blobs: adapters.blob,
+            queue: adapters.queue.producer,
+            logger: log,
+            clock,
+            ...(options.invocationTimeoutMs === undefined
+              ? {}
+              : { invocationTimeoutMs: options.invocationTimeoutMs }),
+          }),
+          logger: log,
+          clock,
+          ...(options.invocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.invocationTimeoutMs }),
         })
       : undefined;
   const dispatch: BatchHandler = async (batch) => {
@@ -233,7 +316,8 @@ export function createHandler(
       ? CRON_JOBS.filter(
           (job) =>
             cronJobRole(job, false) === "cron" &&
-            FUNCTION_CRON_JOBS.has(job.name),
+            (FUNCTION_CRON_JOBS.has(job.name) ||
+              (job.name === "erasure-worker" && !!erasureHost)),
         ).map((job) => job.name)
       : [],
   );
@@ -260,7 +344,7 @@ export function createHandler(
     if (!hostedJobs.has(name)) return text(404);
     if (!(await options.verifyCron?.(c.req.raw.headers))) return text(401);
     try {
-      await (options.cronHandler ?? defaultCron(options, log))(
+      await (options.cronHandler ?? defaultCron(options, log, erasureHost))(
         name,
         clock.now(),
       );
@@ -295,7 +379,11 @@ export function createHandler(
     );
   return async (request) => app.fetch(request);
 }
-function defaultCron(options: HandlerOptions, log: Logger): CronHandler {
+function defaultCron(
+  options: HandlerOptions,
+  log: Logger,
+  erasureHost?: ReturnType<typeof createErasureHost>,
+): CronHandler {
   const { adapters } = options;
   return createCronHandler(
     log,
@@ -313,5 +401,6 @@ function defaultCron(options: HandlerOptions, log: Logger): CronHandler {
     adapters.blob && adapters.store
       ? { store: adapters.store, blobs: adapters.blob, archived: false }
       : undefined,
+    erasureHost?.worker,
   );
 }

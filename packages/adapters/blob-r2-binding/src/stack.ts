@@ -16,6 +16,8 @@ export const R2_BLOB_PREFIXES = [
   "artifacts/",
   "archive-overflow/",
   "cron/",
+  "subject-index/",
+  "erasure/",
 ] as const;
 const days = (min: number) => z.number().int().min(min).max(3650).optional();
 export const configSchema = z.strictObject({
@@ -72,12 +74,15 @@ export const infra: InfraDescriptor<Config> = {
     max_event_retention_days: config.maxEventRetentionDays ?? 30,
     overflow_orphan_margin_days: config.overflowOrphanMarginDays ?? 7,
   }),
-  resources: { primary: out("bucket_name") },
+  resources: {
+    primary: out("bucket_name"),
+    "subject-index": out("bucket_name"),
+  },
   capabilities: {
-    read: { primary: null },
-    write: { primary: null },
-    delete: { primary: null },
-    list: { primary: null },
+    read: { primary: null, "subject-index": null },
+    write: { primary: null, "subject-index": null },
+    delete: { primary: null, "subject-index": null },
+    list: { primary: null, "subject-index": null },
   },
   bindings: [
     {

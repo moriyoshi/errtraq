@@ -1,13 +1,23 @@
-import type { ArchiveLease, ArchiveWorker } from "./archival.js";
+import {
+  type ArchivalOptions,
+  type ArchiveLease,
+  ArchiveWorker,
+} from "./archival.js";
 import type { Day, ProjectId, Timestamp } from "./domain.js";
-import { ErasureService, ErasureSuppression } from "./erasure.js";
+import {
+  ErasureService,
+  ErasureSuppression,
+  ErasureWorker,
+} from "./erasure.js";
 import type {
   ActiveStore,
+  ArchiveStore,
   BlobStore,
   Clock,
   KV,
   Logger,
   ProjectLeaseToken,
+  Queue,
   SecretSource,
 } from "./ports.js";
 import type { SubjectIndexStackConfig } from "./stack-model.js";
@@ -98,6 +108,24 @@ export function createSubjectRuntime(options: SubjectRuntimeOptions) {
   return { reducer, index, indexer, suppression, service };
 }
 
+const unavailableArchive = new Proxy({} as ArchiveStore, {
+  get: () => () => {
+    throw new Error("No archive is selected");
+  },
+});
+
+/**
+ * The lease discipline without an archive. The archive worker's `acquire`, `renew` and `release`
+ * only read and write the project's archive state, so a stack with a subject index but no archive
+ * borrows them (the index and the erasure worker are fenced by the same lease); any use of the
+ * archive itself throws. Do not call `handle` or `driveBatchToCompletion` on it.
+ */
+export function createLeaseHolder(
+  options: Omit<ArchivalOptions, "archive">,
+): ArchiveWorker {
+  return new ArchiveWorker({ ...options, archive: unavailableArchive });
+}
+
 /** The fencing token of a held archive lease (what the index validates). */
 export function leaseTokenOf(lease: ArchiveLease): ProjectLeaseToken | null {
   if (!lease.state.lease) return null;
@@ -175,4 +203,61 @@ export async function maintainSubjectIndex(
   } while (cursor);
   options.logger.info("Subject index maintenance finished", { ...result });
   return result;
+}
+
+export type SubjectRuntime = ReturnType<typeof createSubjectRuntime>;
+
+export interface ErasureHostOptions {
+  config: SubjectIndexStackConfig;
+  subjects: Pick<SubjectRuntime, "reducer" | "index" | "suppression">;
+  store: ActiveStore;
+  blobs: BlobStore;
+  kv: KV;
+  queue: Pick<Queue, "capabilities">;
+  /** Present on the archive role; absent on a host without an archive (the worker passes through). */
+  archive?: ArchiveStore;
+  /** The archive lease discipline: the archival worker, or `createLeaseHolder` without an archive. */
+  leases: Pick<
+    ArchiveWorker,
+    "acquire" | "renew" | "release" | "driveBatchToCompletion"
+  >;
+  logger: Pick<Logger, "info" | "warn" | "error">;
+  clock: Clock;
+  /** The host function's timeout; the worker stops starting work at 60% of it. */
+  invocationTimeoutMs?: number;
+}
+
+/**
+ * The erasure worker (the `erasure-worker` cron job) and the index maintenance (compaction and
+ * expiry, which the `retention` job runs) of the function that hosts them.
+ */
+export function createErasureHost(options: ErasureHostOptions) {
+  const worker = new ErasureWorker({
+    store: options.store,
+    blobs: options.blobs,
+    ...(options.archive ? { archive: options.archive } : {}),
+    leases: options.leases,
+    reducer: options.subjects.reducer,
+    index: options.subjects.index,
+    suppression: options.subjects.suppression,
+    kv: options.kv,
+    queue: options.queue,
+    logger: options.logger,
+    clock: options.clock,
+    ...(options.invocationTimeoutMs === undefined
+      ? {}
+      : { invocationTimeoutMs: options.invocationTimeoutMs }),
+  });
+  const maintenance = (firedAt: Timestamp) =>
+    maintainSubjectIndex(
+      {
+        index: options.subjects.index,
+        store: options.store,
+        leases: options.leases,
+        logger: options.logger,
+        expiryMarginDays: options.config.expiryMarginDays,
+      },
+      firedAt,
+    );
+  return { worker, maintenance };
 }

@@ -31,7 +31,21 @@ run "policies_and_lifecycle" {
     error_message = "Every binding document must grant its own custom role on exactly this bucket, with no condition."
   }
   assert {
-    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "list"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
+    condition = alltrue(flatten([for capability in ["read", "write", "delete", "list"] : [for purpose, prefix in { "subject-index" = ["subject-index/", "erasure/"] } :
+      jsonencode(jsondecode(output.policies[capability][purpose])) == jsonencode([{
+        role     = "projects/example-project/roles/example_blob_${capability}"
+        resource = "projects/_/buckets/example-example-project-blob"
+        condition = {
+          title       = "${purpose}-prefix"
+          description = "Only objects under ${join(", ", prefix)}"
+          expression  = join(" || ", [for item in prefix : "resource.name.startsWith(\"projects/_/buckets/example-example-project-blob/objects/${item}\")"])
+        }
+      }])
+    ]]))
+    error_message = "The subject-index documents must grant the capability role on this bucket under an object-name prefix condition."
+  }
+  assert {
+    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "list"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary", "subject-index"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
     error_message = "Policy output shape and encoded-document leaves must match the descriptor."
   }
 }

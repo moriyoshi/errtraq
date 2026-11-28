@@ -124,7 +124,9 @@ export function capabilityPolicy(grant, resources) {
             "archive-overflow/",
             "cron/",
           ]
-        : undefined;
+        : purpose === "subject-index"
+          ? ["subject-index/", "erasure/"]
+          : undefined;
     const actions = {
       read: ["s3:GetObject"],
       write: ["s3:PutObject", "s3:AbortMultipartUpload"],

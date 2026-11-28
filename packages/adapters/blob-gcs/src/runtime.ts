@@ -851,13 +851,15 @@ export function create({
     overallTimeoutMs: config.overallTimeoutMs,
     // Same prefixes as blob-s3: `archive-overflow/` holds the archive worker's batch manifests
     // (the staging purpose was dropped in M4b); `cron/` holds the cron jobs' small state blobs
-    // (the `bundle-cleanup` cursor).
+    // (the `bundle-cleanup` cursor); `subject-index/` and `erasure/` belong to the erasure design.
     allowedPrefixes: [
       "envelopes/",
       "payloads/",
       "artifacts/",
       "archive-overflow/",
       "cron/",
+      "subject-index/",
+      "erasure/",
     ],
   });
 }

@@ -90,12 +90,29 @@ locals {
   # Binding documents: a JSON list of { role, resource } applied by the platform module. Resources are
   # bucket-level; uniform bucket-level access forbids per-object ACLs. The role name derives from
   # configured attributes, so the documents are known at plan time and order the grants after the roles.
+  bucket_resource = "projects/_/buckets/${google_storage_bucket.this.name}"
+  role_names = {
+    for capability in keys(local.permissions) : capability => "projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}"
+  }
+  # The erasure design's purpose (`subject-index/` and `erasure/`) is granted with an IAM condition on
+  # the object name prefixes, so a binding of this purpose reaches only those prefixes.
+  scoped_prefixes = { "subject-index" = ["subject-index/", "erasure/"] }
   policies = {
-    for capability in keys(local.permissions) : capability => {
+    for capability in keys(local.permissions) : capability => merge({
       primary = jsonencode([{
-        role     = "projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}"
-        resource = "projects/_/buckets/${google_storage_bucket.this.name}"
+        role     = local.role_names[capability]
+        resource = local.bucket_resource
       }])
-    }
+      }, {
+      for purpose, prefixes in local.scoped_prefixes : purpose => jsonencode([{
+        role     = local.role_names[capability]
+        resource = local.bucket_resource
+        condition = {
+          title       = "${purpose}-prefix"
+          description = "Only objects under ${join(", ", prefixes)}"
+          expression  = join(" || ", [for prefix in prefixes : "resource.name.startsWith(\"${local.bucket_resource}/objects/${prefix}\")"])
+        }
+      }])
+    })
   }
 }

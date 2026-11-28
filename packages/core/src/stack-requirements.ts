@@ -12,18 +12,41 @@ export interface PortRequirement {
   purpose: string;
   /** The capability's narrower access must be enforced by the platform. */
   requireScoped?: boolean;
-  feature?:
-    | "archive"
-    | "notifications"
-    | "direct"
-    | "grouped"
-    | "rate-api"
-    | "rate-consumer"
-    | "rate-record"
-    | "rate-project"
-    | "store-admin";
+  feature?: RequirementFeature;
   milestone?: "M3" | "M4";
 }
+/**
+ * Conditions a row can name. `erasure` is a stack with a `subjectIndex` section; `erasure-direct`
+ * adds the direct record mode (the consumer deletes a suppressed delivery's committed event);
+ * `erasure-cron` adds a function platform without an archive, where the `cron` role hosts the
+ * erasure worker (with an archive it runs on the `archive` role).
+ */
+export type RequirementFeature =
+  | "archive"
+  | "notifications"
+  | "direct"
+  | "grouped"
+  | "rate-api"
+  | "rate-consumer"
+  | "rate-record"
+  | "rate-project"
+  | "store-admin"
+  | "erasure"
+  | "erasure-direct"
+  | "erasure-cron";
+/**
+ * The blob purpose of the erasure design: the Parquet subject index (`subject-index/`) and the
+ * erasure ledger's file lists (`erasure/`). One purpose rather than two keeps the per-function
+ * inline policy count down (the archive and cron roles hold every capability of it).
+ */
+export const SUBJECT_INDEX_PURPOSE = "subject-index";
+/** The roles that read the peppers and the suppression secret (the erasure worker's host included). */
+export const SUBJECT_SECRET_ROLES = [
+  "api",
+  "consumer",
+  "record",
+  "archive",
+] as const;
 /** M1 calls are unconditional; M4 rows model the archive and erasure design. */
 export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   { kind: "store", role: "ingest", capability: "key-read", purpose: "primary" },
@@ -174,8 +197,8 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   },
   // D6: the archive role (worker, housekeeping, later erasure) holds every archive grant; on a
   // function platform it is the only role that writes the archive. Where no `archive` role exists
-  // (standalone, one process) the rows do not apply and no IAM is derived. TODO(M4k3): erasure
-  // rows (suppression KV for api, consumer and record; the ledger and the `erasure/` blobs).
+  // (standalone, one process) the rows do not apply and no IAM is derived. The erasure rows
+  // (suppression KV, the subject index and ledger blobs) follow the archive rows below.
   ...(["read", "write", "delete"] as const).map((capability) => ({
     kind: "store" as const,
     role: "archive" as const,
@@ -210,6 +233,78 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     purpose: "primary",
     feature: "archive",
     milestone: "M4",
+  },
+  // M4k3, end-user erasure. The suppression list (`erasure-suppress/`) and the drain markers
+  // (`erasure-drain/`) live in KV: the API publishes and writes them, the consumers only read
+  // them, and the worker's host also retracts and deletes them.
+  {
+    kind: "kv",
+    role: "api",
+    capability: "read",
+    purpose: "primary",
+    feature: "erasure",
+  },
+  {
+    kind: "kv",
+    role: "api",
+    capability: "write",
+    purpose: "primary",
+    feature: "erasure",
+  },
+  ...(["consumer", "record"] as const).map((role) => ({
+    kind: "kv" as const,
+    role,
+    capability: "read",
+    purpose: "primary",
+    feature: "erasure" as const,
+  })),
+  // The consumer appends index entries (and writes the tombstones of a purged delivery); in the
+  // direct mode it also deletes the committed event of a suppressed delivery, so it holds the
+  // store delete the grouped consumer does not need.
+  {
+    kind: "blob",
+    role: "consumer",
+    capability: "write",
+    purpose: SUBJECT_INDEX_PURPOSE,
+    feature: "erasure",
+  },
+  {
+    kind: "store",
+    role: "consumer",
+    capability: "delete",
+    purpose: "primary",
+    feature: "erasure-direct",
+  },
+  // The worker's host (the `archive` role; the `cron` role without an archive) runs the ledger,
+  // the active purge, the index lookups, compaction and expiry, and the `erasure/` file lists.
+  ...(["archive", "cron"] as const).flatMap((role) => {
+    const feature = role === "archive" ? "erasure" : "erasure-cron";
+    return [
+      ...(["read", "write", "delete"] as const).map((capability) => ({
+        kind: "kv" as const,
+        role,
+        capability,
+        purpose: "primary",
+        feature: feature as RequirementFeature,
+      })),
+      ...(["read", "write", "delete", "list"] as const).map((capability) => ({
+        kind: "blob" as const,
+        role,
+        capability,
+        purpose: SUBJECT_INDEX_PURPOSE,
+        feature: feature as RequirementFeature,
+      })),
+    ];
+  }),
+  // Without an archive the cron role purges active events and rewrites issue pointers itself
+  // (it already holds store read, write and metadata-delete); the archive role holds store
+  // delete as part of its archive rows.
+  {
+    kind: "store",
+    role: "cron",
+    capability: "delete",
+    purpose: "primary",
+    feature: "erasure-cron",
   },
 ];
 

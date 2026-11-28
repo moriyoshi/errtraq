@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { deriveDeployment } from "../packages/core/dist/index.js";
+import { deriveDeployment, resolveStack } from "../packages/core/dist/index.js";
 import {
   generate,
   renderInfraValue,
@@ -18,8 +18,24 @@ process.env.ERRTRAQ_GCP_SQL_INSTANCE = "example-sql";
 process.env.ERRTRAQ_GCP_OPERATOR_MEMBER = "user:operator@example.com";
 const load = async (file) =>
   (await import(pathToFileURL(resolve("stacks", file)).href)).default;
+const firestore = await load("gcp-firestore.ts");
 export const gcpFixtures = {
-  "gcp-firestore": await load("gcp-firestore.ts"),
+  "gcp-firestore": firestore,
+  // M4k3: a subject index on Cloud Run (the erasure worker runs on the cron role; secrets are
+  // Secret Manager resource names).
+  "gcp-fs-erasure": resolveStack({
+    ...Object.fromEntries(Object.entries(firestore)),
+    subjectIndex: {
+      suppressionSecretId: "projects/example-project/secrets/errtraq-erasure",
+      peppers: [
+        {
+          id: "p1",
+          secretId: "projects/example-project/secrets/errtraq-pepper-1",
+        },
+      ],
+      writePepper: "p1",
+    },
+  }),
   "gcp-cloudsql": await load("gcp-cloudsql.ts"),
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),

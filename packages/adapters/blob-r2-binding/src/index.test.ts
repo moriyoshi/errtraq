@@ -82,7 +82,10 @@ describe("R2 blob adapter triple", () => {
       }),
     ]);
     for (const capability of ["read", "write", "delete", "list"])
-      expect(infra.capabilities[capability]).toEqual({ primary: null });
+      expect(infra.capabilities[capability]).toEqual({
+        primary: null,
+        "subject-index": null,
+      });
     expect(r2Blob({ accountId }).runtimeModule).toBe(
       "@moriyoshi/errtraq-blob-r2-binding/runtime",
     );
@@ -147,7 +150,9 @@ describe("R2 blob store over a fake bucket", () => {
       BlobInvalidKeyError,
     );
     // Nothing reached the bucket for the rejected calls.
-    expect(bucket.calls.filter((c) => c === "put")).toHaveLength(5);
+    expect(bucket.calls.filter((c) => c === "put")).toHaveLength(
+      R2_BLOB_PREFIXES.length,
+    );
     expect(bucket.calls).not.toContain("get");
   });
   it("accepts a 1024-byte key and rejects 1025 bytes", async () => {

@@ -56,6 +56,8 @@ import {
 import {
   PORT_REQUIREMENTS,
   QUEUE_CAPABILITIES,
+  type RequirementFeature,
+  SUBJECT_SECRET_ROLES,
   TOPIC_ROUTES,
   topicRoute,
 } from "./stack-requirements.js";
@@ -124,16 +126,7 @@ export function moduleName(path: string): string {
 
 function featureEnabled(
   stack: StackConfig,
-  feature?:
-    | "archive"
-    | "notifications"
-    | "direct"
-    | "grouped"
-    | "rate-api"
-    | "rate-consumer"
-    | "rate-record"
-    | "rate-project"
-    | "store-admin",
+  feature?: RequirementFeature,
   milestone?: "M3" | "M4",
 ): boolean {
   return (
@@ -142,27 +135,36 @@ function featureEnabled(
     // delivered to the bootstrap role) has anything to grant for it.
     (feature === "store-admin"
       ? Object.hasOwn(stack.store.infra.capabilities, "admin")
-      : feature === "rate-api"
-        ? !!stack.rateRejection?.issueRateLimit ||
-          !!stack.rateRejection?.newIssueCap
-        : feature === "rate-consumer"
-          ? !!stack.rateRejection?.issueRateLimit ||
-            ((stack.recordMode ?? "direct") === "direct" &&
-              !!stack.rateRejection?.newIssueCap)
-          : feature === "rate-record"
-            ? stack.recordMode === "grouped" &&
-              !!stack.rateRejection?.newIssueCap
-            : feature === "rate-project"
-              ? stack.recordMode === "grouped" &&
-                !!stack.rateRejection?.issueRateLimit
-              : feature === "archive"
-                ? !!stack.archive
-                : feature === "direct"
-                  ? (stack.recordMode ?? "direct") === "direct"
-                  : feature === "grouped"
-                    ? stack.recordMode === "grouped"
-                    : feature === "notifications" &&
-                      stack.features?.notifications === true)
+      : feature === "erasure"
+        ? !!stack.subjectIndex
+        : feature === "erasure-direct"
+          ? !!stack.subjectIndex && (stack.recordMode ?? "direct") === "direct"
+          : feature === "erasure-cron"
+            ? // Only a function platform splits roles; the single process hosts the worker itself.
+              !!stack.subjectIndex &&
+              !stack.archive &&
+              stack.platform.manifest.compute === "function"
+            : feature === "rate-api"
+              ? !!stack.rateRejection?.issueRateLimit ||
+                !!stack.rateRejection?.newIssueCap
+              : feature === "rate-consumer"
+                ? !!stack.rateRejection?.issueRateLimit ||
+                  ((stack.recordMode ?? "direct") === "direct" &&
+                    !!stack.rateRejection?.newIssueCap)
+                : feature === "rate-record"
+                  ? stack.recordMode === "grouped" &&
+                    !!stack.rateRejection?.newIssueCap
+                  : feature === "rate-project"
+                    ? stack.recordMode === "grouped" &&
+                      !!stack.rateRejection?.issueRateLimit
+                    : feature === "archive"
+                      ? !!stack.archive
+                      : feature === "direct"
+                        ? (stack.recordMode ?? "direct") === "direct"
+                        : feature === "grouped"
+                          ? stack.recordMode === "grouped"
+                          : feature === "notifications" &&
+                            stack.features?.notifications === true)
   );
 }
 interface AccessRequirement {
@@ -318,19 +320,60 @@ function deriveAccessFor(
   return {
     grants,
     bindings,
-    secretReads: bindings
-      .filter(
-        (item) =>
-          item.binding.kind === "secret" &&
-          item.binding.secretDelivery !== "value",
-      )
-      .map((item) => ({
-        functionId: item.functionId,
-        selection: item.selection,
-        bindingName: item.binding.name,
-        identifier: item.binding.value,
-      })),
+    secretReads: [
+      ...bindings
+        .filter(
+          (item) =>
+            item.binding.kind === "secret" &&
+            item.binding.secretDelivery !== "value",
+        )
+        .map((item) => ({
+          functionId: item.functionId,
+          selection: item.selection,
+          bindingName: item.binding.name,
+          identifier: item.binding.value,
+        })),
+      ...subjectSecretReads(stack, functions),
+    ],
   };
+}
+/**
+ * The secrets the erasure design reads through the platform's secret source: the suppression
+ * secret and every pepper, on every function whose roles build the subject runtime (the API, both
+ * consumers, and the worker's host). They are stack-level, not adapter bindings, so the platform
+ * grants each function access to exactly these identifiers.
+ */
+function subjectSecretReads(
+  stack: StackConfig,
+  functions: readonly PhysicalFunction[],
+): SecretReadRequirement[] {
+  const config = stack.subjectIndex;
+  if (!config || stack.platform.manifest.compute !== "function") return [];
+  const identifiers = [
+    {
+      bindingName: "subjectIndex.suppression",
+      identifier: config.suppressionSecretId,
+    },
+    ...config.peppers.map((pepper) => ({
+      bindingName: `subjectIndex.pepper.${pepper.id}`,
+      identifier: pepper.secretId,
+    })),
+  ];
+  return functions
+    .filter((fn) =>
+      fn.roles.some(
+        (role) =>
+          (SUBJECT_SECRET_ROLES as readonly FunctionRole[]).includes(role) ||
+          (role === "cron" && featureEnabled(stack, "erasure-cron")),
+      ),
+    )
+    .flatMap((fn) =>
+      identifiers.map((item) => ({
+        functionId: fn.id,
+        selection: "subjectIndex",
+        ...item,
+      })),
+    );
 }
 /** Derive the immutable inputs a platform needs, without re-running adapter schemas. */
 function qualifyValue(value: InfraValue, owner: string): InfraValue {
@@ -574,16 +617,16 @@ function deploymentFor(
   }
   // D6: on a function platform with an archive the archive jobs run on the archive role (its
   // engine, lease and grants live only there). Without an archive they are not scheduled, as
-  // before. TODO(M4k3): `erasure-worker` stays unscheduled on function platforms until they wire the worker.
+  // before. The exception is `erasure-worker` (M4k3): with a `subjectIndex` section it runs on the
+  // `archive` role when there is an archive, and on the `cron` role (lease-only, no engine) when
+  // there is none. Without the section it is not scheduled on a function platform.
   const archiveSplit =
     !!stack.archive && stack.platform.manifest.compute === "function";
   for (const job of CRON_JOBS) {
-    // TODO(M4k3): schedule `erasure-worker` on function platforms once they wire the worker and
-    // the subject index (the standalone platform does since M4k2); until then an EventBridge rule
-    // would only wake the archive image every five minutes for nothing.
     if (
       job.name === "erasure-worker" &&
-      stack.platform.manifest.compute === "function"
+      stack.platform.manifest.compute === "function" &&
+      !stack.subjectIndex
     )
       continue;
     if (
@@ -591,7 +634,7 @@ function deploymentFor(
         stack.platform.manifest.compute === "function") ||
       (!FUNCTION_CRON_JOBS.has(job.name) &&
         (stack.archive ||
-          // A single-process stack with a subject index runs the erasure worker without an archive.
+          // A stack with a subject index runs the erasure worker without an archive.
           (job.name === "erasure-worker" && stack.subjectIndex)))
     ) {
       const jobRole = cronJobRole(job, archiveSplit);

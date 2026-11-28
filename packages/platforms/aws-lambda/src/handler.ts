@@ -21,6 +21,9 @@ import {
   CRON_JOBS,
   type CronHandler,
   createCronHandler,
+  createErasureHost,
+  createLeaseHolder,
+  createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   type FunctionRole,
@@ -33,6 +36,8 @@ import {
   type RateRejectionConfig,
   RecordHandler,
   releaseReader,
+  type SecretSource,
+  type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
@@ -71,6 +76,14 @@ export interface HandlerOptions {
      */
     archive?: ArchiveStore;
   };
+  /**
+   * The stack's `subjectIndex` section (M4k3). With it, the API serves `erasure-requests`, the
+   * consumers suppress and index, and the function that hosts the `erasure-worker` job (the
+   * archive role, or the cron role without an archive) runs it. Needs `secretSource`.
+   */
+  subjectIndex?: SubjectIndexStackConfig;
+  /** Reads the peppers and the suppression secret of `subjectIndex` (Secrets Manager). */
+  secretSource?: Pick<SecretSource, "read">;
   /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
   archiveRetentionDays?: number;
   /** The archive function's timeout: the worker stops starting batches at 60% of it. */
@@ -171,6 +184,35 @@ export function createHandler(
       ),
     );
   }
+  // Erasure by subject (M4k3). Every function whose roles touch the index, the suppression list or
+  // the ledger builds the same runtime; the cron role gets the adapters only when the stack has no
+  // archive (the erasure worker then runs there), so its absence elsewhere is not an error.
+  const subjectRoles = ["api", "consumer", "record", "archive"] as const;
+  const needsSubjects = roles.some((role) =>
+    (subjectRoles as readonly FunctionRole[]).includes(role),
+  );
+  const subjects = (() => {
+    const config = options.subjectIndex;
+    if (!config) return undefined;
+    const ready =
+      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+    if (!ready) {
+      if (needsSubjects)
+        throw new Error(
+          "The subject index adapters or secret source are missing",
+        );
+      return undefined;
+    }
+    return createSubjectRuntime({
+      config,
+      secrets: options.secretSource as Pick<SecretSource, "read">,
+      store: adapters.store as ActiveStore,
+      blobs: adapters.blob as BlobStore,
+      kv: adapters.kv as KV,
+      clock,
+      logger: log,
+    });
+  })();
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -184,6 +226,7 @@ export function createHandler(
         clock,
         logger: log,
         archive: adapters.archive,
+        ...(subjects ? { erasure: subjects.service } : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
@@ -264,6 +307,12 @@ export function createHandler(
           kv: adapters.kv,
           queue: adapters.queue,
           logger: log,
+          ...(subjects
+            ? {
+                suppression: subjects.suppression,
+                subjects: { indexer: subjects.indexer, index: subjects.index },
+              }
+            : {}),
         })
       : undefined;
   const record =
@@ -274,6 +323,47 @@ export function createHandler(
           kv: adapters.kv,
           rateRejection: options.rateRejection,
           logger: log,
+          ...(subjects ? { suppression: subjects.suppression } : {}),
+        })
+      : undefined;
+  // The function hosting `erasure-worker`: the archive role with the archival worker's lease
+  // discipline and the archive, or (no archive in the stack) the cron role with a lease-only
+  // holder. `retention`, where it runs, also compacts and expires the subject index.
+  const erasureHost =
+    subjects &&
+    options.subjectIndex &&
+    adapters.store &&
+    adapters.blob &&
+    adapters.kv &&
+    adapters.queue &&
+    (archival || (roles.includes("cron") && !roles.includes("archive")))
+      ? createErasureHost({
+          config: options.subjectIndex,
+          subjects,
+          store: adapters.store,
+          blobs: adapters.blob,
+          kv: adapters.kv,
+          queue: adapters.queue,
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          leases:
+            archival ??
+            createLeaseHolder({
+              store: adapters.store,
+              blobs: adapters.blob,
+              queue: adapters.queue.producer,
+              logger: log,
+              clock,
+              ...(options.archiveInvocationTimeoutMs === undefined
+                ? {}
+                : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
+            }),
+          logger: log,
+          clock,
+          ...(options.archiveInvocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
         })
       : undefined;
   const dispatch: BatchHandler = async (batch) => {
@@ -356,6 +446,9 @@ export function createHandler(
                 store: adapters.store,
                 blobs: adapters.blob,
                 archived: !!archival,
+                ...(erasureHost
+                  ? { subjectIndex: erasureHost.maintenance }
+                  : {}),
                 // The lease and the engine live here, so housekeeping runs on this role (D6).
                 housekeeping:
                   archival && adapters.archive
@@ -375,6 +468,7 @@ export function createHandler(
                     : undefined,
               }
             : undefined,
+          erasureHost?.worker,
         )
       )(name, clock.now());
       return;

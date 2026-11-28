@@ -30,12 +30,32 @@ export const infra: InfraDescriptor<BlobStackConfig> = {
   inputs: () => ({}),
   bindings: [],
   capabilities: {
-    read: { primary: null, staging: null },
-    write: { primary: null, staging: null },
-    delete: { primary: null, staging: null },
-    list: { primary: null, staging: null },
+    read: {
+      primary: null,
+      staging: null,
+      "subject-index": null,
+    },
+    write: {
+      primary: null,
+      staging: null,
+      "subject-index": null,
+    },
+    delete: {
+      primary: null,
+      staging: null,
+      "subject-index": null,
+    },
+    list: {
+      primary: null,
+      staging: null,
+      "subject-index": null,
+    },
   },
-  resources: { primary: "local", staging: "local" },
+  resources: {
+    primary: "local",
+    staging: "local",
+    "subject-index": "local",
+  },
 };
 export function fsBlob(
   config: BlobStackConfig,
