@@ -2463,3 +2463,8 @@ FS-load is an explicit-only, bounded probe with a separate [operator plan](./FS_
 ## 2026-11-28 — Context-derived facets
 
 Relay's [event normalizer](https://github.com/getsentry/relay/blob/master/relay-event-normalization/src/event.rs) promotes `server_name`; Sentry's [context interface](https://github.com/getsentry/sentry/blob/master/src/sentry/interfaces/contexts.py) and [event manager](https://github.com/getsentry/sentry/blob/26.6.0/src/sentry/event_manager.py) promote context tags and overwrite matching SDK tags. Sources were inspected on 2026-11-28 (Relay and contexts: master; event manager: 26.6.0). Sentry uses the context alias in tag names; FACET-ctx intentionally maps one unambiguous typed alias to the canonical allow-listed name, preferring the standard context and declining ambiguous aliases. Non-string and empty source names are ignored. Derived tags share the existing facet character and byte limits, while the raw-view API representation includes derived tags but is still not the original response bytes. Existing events are not backfilled.
+
+
+## 2026-11-28 — Cloud Logging pages and G8 error scans
+
+Cloud Logging `entries.list` can return a continuation token even with an empty page. The G8 SQL error scan must follow those tokens before concluding that no TLS or other failures occurred; the original single-page scan could silently miss older or not-yet-searched entries. The B2 negative-control fixture contains recognizable TLS text, but does not record the probe response or continuation token, so pagination is a confirmed false-negative path rather than a proven explanation for that particular run.

@@ -54,6 +54,10 @@ describe("log parsing", () => {
       "tls",
     );
     expect(classify("permission denied for table issues")).toBe("privilege");
+    expect(classify("ERR_TLS_CERT_ALTNAME_INVALID")).toBe("tls");
+    expect(classify("Hostname/IP does not match certificate's altnames")).toBe(
+      "tls",
+    );
     expect(classify("connect ECONNREFUSED")).toBe("connect");
     expect(classify("something else")).toBe("other");
   });
@@ -194,4 +198,94 @@ it("counts warning severity, ungraded errors and known failures but excludes ord
   );
   expect(t.output()).toContain("FAIL no privilege failures logged");
   expect(t.output()).not.toContain("startup complete");
+});
+
+it("detects a split TLS hostname failure on a later Cloud Logging page", async () => {
+  const revision = {
+    labels: { service_name: "gcp-g8-api", revision_name: "example-revision" },
+  };
+  const line = (textPayload, nanos) => ({
+    resource: revision,
+    labels: { instanceId: "example-instance" },
+    logName: "projects/example-project/logs/run.googleapis.com%2Fstderr",
+    timestamp: `2026-11-27T00:00:01.${nanos}Z`,
+    textPayload,
+  });
+  const entries = [
+    line("HTTP request failed {", "000001"),
+    line(
+      '  message: "Hostname/IP does not match certificate\'s altnames: example.invalid",',
+      "000002",
+    ),
+    line(
+      '  stack: "Error [ERR_TLS_CERT_ALTNAME_INVALID]: certificate mismatch",',
+      "000003",
+    ),
+    line('  code: "ERR_TLS_CERT_ALTNAME_INVALID"', "000004"),
+    line("}", "000005"),
+  ];
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      (_url, init) => {
+        const body = JSON.parse(init.body);
+        if (!body.pageToken)
+          return { body: { entries: [], nextPageToken: "page-2" } };
+        if (body.pageToken === "page-2")
+          return {
+            body: {
+              entries: entries.slice(2).reverse(),
+              nextPageToken: "page-3",
+            },
+          };
+        expect(body.pageToken).toBe("page-3");
+        return {
+          body: {
+            entries: [
+              ...entries.slice(0, 2).reverse(),
+              {
+                resource: revision,
+                labels: { instanceId: "example-instance" },
+                logName:
+                  "projects/example-project/logs/run.googleapis.com%2Frequests",
+                timestamp: "2026-11-27T00:00:00.9Z",
+                severity: "ERROR",
+                httpRequest: { status: 500 },
+              },
+            ],
+          },
+        };
+      },
+    ],
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { since: "2026-11-27T00:00:00Z" },
+  });
+  await sqlErrors(t.ctx);
+  expect(fetch.log).toHaveLength(3);
+  expect(t.output()).toContain("FAIL no tls failures logged: 1 entries");
+  expect(t.output()).toContain("login 0, tls 1, privilege 0");
+  const query = JSON.parse(fetch.log[0].init.body).filter;
+  expect(query).toContain('timestamp>="2026-11-27T00:00:00.000Z"');
+  expect(query).toContain('logName:"%2Fstderr"');
+  expect(query).toContain("severity>=WARNING");
+});
+
+it("fails instead of claiming a clean scan when pagination cannot complete", async () => {
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      () => ({ body: { entries: [], nextPageToken: "repeat" } }),
+    ],
+  ]);
+  const t = await testContext({ fetch });
+  await sqlErrors(t.ctx);
+  expect(fetch.log).toHaveLength(2);
+  expect(t.output()).toContain("FAIL Cloud Logging results complete");
+  expect(t.output()).toContain("SKIP no tls failures logged: scan incomplete");
+  expect(t.output()).not.toContain("PASS no tls failures logged");
+  expect(t.ctx.report.summary().fail).toBe(1);
 });

@@ -22,8 +22,14 @@ const since = (ctx) =>
     ? new Date(ctx.flags.since).toISOString()
     : new Date(ctx.clock.now() - DEFAULT_WINDOW_MS).toISOString();
 
-/** Entries of the given services, newest first, up to `limit`. */
-export async function listEntries(ctx, services, extra, limit = 300) {
+/** Entries of the given services, newest first; `limit` is the page size. */
+export async function listEntries(
+  ctx,
+  services,
+  extra,
+  limit = 300,
+  allPages = false,
+) {
   const names = services
     .map((fn) => `"${ctx.config.stack}-${fn}"`)
     .join(" OR ");
@@ -35,22 +41,35 @@ export async function listEntries(ctx, services, extra, limit = 300) {
   ]
     .filter(Boolean)
     .join(" AND ");
-  const response = await ctx.http(
-    "POST",
-    "https://logging.googleapis.com/v2/entries:list",
-    {
-      json: {
-        resourceNames: [`projects/${ctx.config.project}`],
-        filter,
-        orderBy: "timestamp desc",
-        pageSize: limit,
+  const entries = [];
+  const tokens = new Set();
+  let pageToken;
+  for (let page = 0; page < (allPages ? 100 : 1); page++) {
+    const response = await ctx.http(
+      "POST",
+      "https://logging.googleapis.com/v2/entries:list",
+      {
+        json: {
+          resourceNames: [`projects/${ctx.config.project}`],
+          filter,
+          orderBy: "timestamp desc",
+          pageSize: limit,
+          ...(pageToken ? { pageToken } : {}),
+        },
       },
-    },
-  );
-  return {
-    status: response.status,
-    entries: ok(response) ? (response.json?.entries ?? []) : [],
-  };
+    );
+    if (!ok(response))
+      return { status: response.status, entries: [], incomplete: false };
+    entries.push(...(response.json?.entries ?? []));
+    const next = response.json?.nextPageToken;
+    if (!allPages || !next)
+      return { status: response.status, entries, incomplete: false };
+    if (typeof next !== "string" || tokens.has(next))
+      return { status: response.status, entries, incomplete: true };
+    tokens.add(next);
+    pageToken = next;
+  }
+  return { status: 200, entries, incomplete: true };
 }
 
 const text = (entry) =>
@@ -230,6 +249,7 @@ export async function sqlErrors(ctx) {
     ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
     '(severity>=WARNING OR logName:"%2Fstdout" OR logName:"%2Fstderr")',
     500,
+    true,
   );
   if (
     !report.check(
@@ -239,6 +259,11 @@ export async function sqlErrors(ctx) {
     )
   )
     return;
+  if (listed.incomplete)
+    report.fail(
+      "Cloud Logging results complete",
+      "pagination did not finish; narrow --since and retry",
+    );
   const counts = { login: 0, tls: 0, privilege: 0, connect: 0, other: 0 };
   const sample = new Map();
   const entries = assembleEntries(listed.entries);
@@ -263,16 +288,22 @@ export async function sqlErrors(ctx) {
       .join(", ")}`,
   );
   for (const [kind, line] of sample) report.info(`first ${kind} entry`, line);
-  for (const kind of ["login", "tls", "privilege"])
-    report.check(
-      `no ${kind} failures logged`,
-      counts[kind] === 0,
-      () => `${counts[kind]} entries`,
-    );
+  for (const kind of ["login", "tls", "privilege"]) {
+    if (listed.incomplete && counts[kind] === 0)
+      report.skip(`no ${kind} failures logged`, "scan incomplete");
+    else
+      report.check(
+        `no ${kind} failures logged`,
+        counts[kind] === 0,
+        () => `${counts[kind]} entries`,
+      );
+  }
   report.info(
     "connection errors",
     counts.connect === 0
-      ? "none"
+      ? listed.incomplete
+        ? "unknown (scan incomplete)"
+        : "none"
       : `${counts.connect} (can be a cold Direct VPC interface or an idle socket; read the sample)`,
   );
 }
