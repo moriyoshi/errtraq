@@ -41,9 +41,25 @@ describe("log parsing", () => {
         "envelopeFields",
       ),
     ).toEqual(["a", "b"]);
-    expect(fieldNames({ textPayload: "nothing" }, "envelopeFields")).toEqual(
-      [],
-    );
+    expect(fieldNames({ textPayload: "nothing" }, "envelopeFields")).toBeNull();
+    expect(
+      fieldNames({ textPayload: "envelopeFields: []" }, "envelopeFields"),
+    ).toEqual([]);
+    expect(
+      fieldNames(
+        { textPayload: "envelopeFields: [ 'message', broken ]" },
+        "envelopeFields",
+      ),
+    ).toBeNull();
+    expect(
+      fieldNames(
+        {
+          textPayload:
+            'Pub/Sub push envelope fields {"envelopeFields":["message"]',
+        },
+        "envelopeFields",
+      ),
+    ).toBeNull();
   });
   it("classifies the Cloud SQL failure families", () => {
     expect(classify('error: password authentication failed for user "x"')).toBe(
@@ -526,4 +542,61 @@ it("polls at least twice within a short negative-control window", async () => {
   await sqlErrors(t.ctx);
   expect(reads).toBe(2);
   expect(t.output()).toContain("PASS expected privilege failure logged");
+});
+
+it("refuses incomplete split captures instead of reporting field absence", async () => {
+  const t = await testContext({
+    fetch: logs(() => [
+      {
+        textPayload: "Pub/Sub push envelope fields {",
+        resource: { labels: { revision_name: "example-revision" } },
+        labels: { instanceId: "example-instance" },
+        timestamp: "2026-11-28T00:00:00Z",
+      },
+    ]),
+    flags: { wait: "5" },
+  });
+  await envelopeFields(t.ctx);
+  expect(t.ctx.report.summary().fail).toBe(2);
+  expect(t.output()).toContain("field names could not be parsed");
+  expect(t.output()).not.toContain("in the push body: absent");
+});
+
+it("accepts complete single-line JSON and reconstructed split inspect output", async () => {
+  const lines = [
+    "Pub/Sub push envelope fields {",
+    "  envelopeFields: [ 'deliveryAttempt', 'message' ],",
+    "  messageFields: [",
+    "    'data',",
+    "    'orderingKey'",
+    "  ]",
+    "}",
+  ];
+  const entries = lines
+    .map((textPayload, index) => ({
+      textPayload,
+      timestamp: `2026-11-28T00:00:00.${String(index).padStart(6, "0")}Z`,
+      resource: { labels: { revision_name: "example-revision" } },
+      labels: { instanceId: "example-instance" },
+    }))
+    .reverse();
+  const fetch = logs((body) =>
+    body.filter.includes("-record")
+      ? [
+          {
+            textPayload:
+              'Pub/Sub push envelope fields {"envelopeFields":["deliveryAttempt","message"],"messageFields":["orderingKey"]}; {}',
+          },
+        ]
+      : entries,
+  );
+  const t = await testContext({ fetch, flags: { wait: "5" } });
+  await envelopeFields(t.ctx);
+  expect(t.ctx.report.summary().fail).toBe(0);
+  expect(t.output()).toContain(
+    "consumer: orderingKey in the push body: present",
+  );
+  expect(t.output()).toContain(
+    "record: deliveryAttempt in the push body: present",
+  );
 });

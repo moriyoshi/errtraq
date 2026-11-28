@@ -61,14 +61,23 @@ never reuse names between runs), `$NET`, `$SUBNET`, `$PSA_RANGE`, `$SQL_ADMIN_SE
    | `ERRTRAQ_GCP_STATE_DIR` | `.agents-workspace/tmp/g8sql` |
    | `ERRTRAQ_GCP_SQL_INSTANCE` | `$SQL_INSTANCE` |
    | `ERRTRAQ_GCP_VPC_NETWORK`, `ERRTRAQ_GCP_VPC_SUBNET`, `ERRTRAQ_GCP_PSA_RANGE` | `$NET`, `$SUBNET`, `$PSA_RANGE` (variant B; also make the inventory list them) |
-   | `ERRTRAQ_GCP_ACCESS_TOKEN_CMD` | `gcloud auth print-access-token` (the probes rerun it every 40 minutes; this run outlives one token) |
+   | `ERRTRAQ_GCP_ACCESS_TOKEN_CMD` | `env CLOUDSDK_CONFIG=$ERRTRAQ_ADC_DIR gcloud auth application-default print-access-token` (the probes rerun it every 40 minutes; export it as shown below) |
    | `ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE`, `ERRTRAQ_GCP_ERRTRAQ_KEY` | AUTH-a: the API takes JWTs only. `errtraq keys generate --out .agents-workspace/tmp/g8sql/keys`, then the public key set file and the private key file (never in a cloud resource). The run stack's `errtraq` issuer (`errtraq:<stack name>`) trusts the public half; the probes mint their JWT from the private half. Not run by AUTH-a. |
    | `TF_VAR_CLOUD_RUN_IMAGE` | from the image step |
    | `TF_VAR_SQL_ADMIN_SECRET` | `projects/$PROJECT/secrets/$SQL_ADMIN_SECRET` |
 
-   Do not export `ERRTRAQ_GCP_ACCESS_TOKEN` or `GOOGLE_OAUTH_ACCESS_TOKEN`. Terraform uses application default
-   credentials (`gcloud auth application-default login`, then `unset GOOGLE_OAUTH_ACCESS_TOKEN`). Note the clock
-   time of every apply and of any 401 (section 5).
+   Configure the scoped `ERRTRAQ_ADC_DIR` and `GOOGLE_APPLICATION_CREDENTIALS` for the same application default
+   credentials used by Terraform, then export the probe command (the directory must contain no whitespace: the
+   probe splits the command on whitespace and does not run a shell):
+
+   ```sh
+   export ERRTRAQ_GCP_ACCESS_TOKEN_CMD="env CLOUDSDK_CONFIG=$ERRTRAQ_ADC_DIR gcloud auth application-default print-access-token"
+   unset ERRTRAQ_GCP_ACCESS_TOKEN GOOGLE_OAUTH_ACCESS_TOKEN
+   ```
+
+   The explicit access-token variable takes precedence over the command; keep it unset so refreshes use the scoped
+   credentials. Reauthenticate that scoped application default credential when required, and note every apply and
+   401 time (section 5).
 2. Variant B network (create before the instance, because the instance attaches to it):
 
    ```
@@ -151,8 +160,13 @@ inputs.
 
 ## 3. Image
 
-As run 1 section 3, the same command with `--build-dir .agents-workspace/tmp/g8sql/build`. The image is rebuilt
-because the Cloud Run entry point changed in G8b (it honours `ERRTRAQ_LOG_LEVEL`, section 6.4).
+As run 1 section 3, the same command with `--build-dir .agents-workspace/tmp/g8sql/build`. Build from a clean
+worktree at a recorded commit: the CLI bundles the checkout's current sources. A global Docker `credHelpers` entry
+for the registry takes precedence over a token-based `docker login`; use a separate `DOCKER_CONFIG` under the
+ignored workspace, preserve the intended Docker context metadata and CLI plugins there, and verify the active
+context and plugins before the push. Log in to that isolated config using a token from the same scoped application
+default credentials as the probes; do not modify machine-wide Docker or gcloud settings. The image is rebuilt
+because the Cloud Run entry point honours `ERRTRAQ_LOG_LEVEL` (section 6.4).
 
 ## 4. Plan and review
 

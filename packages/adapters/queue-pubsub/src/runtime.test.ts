@@ -1,3 +1,4 @@
+import { format } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { PUBSUB_MAX_BYTES } from "./constants.js";
 import { FakePubsub, PROJECT, TOKEN, verifyToken } from "./fake.testing.js";
@@ -301,17 +302,14 @@ describe("push source", () => {
       ),
     );
     expect(debug).toHaveBeenCalledTimes(1);
-    const [, fields] = debug.mock.calls[0] ?? [];
-    expect(fields).toEqual({
-      envelopeFields: ["deliveryAttempt", "message", "subscription"],
-      messageFields: [
-        "attributes",
-        "data",
-        "messageId",
-        "orderingKey",
-        "publishTime",
-      ],
-    });
+    const [line, fields] = debug.mock.calls[0] ?? [];
+    expect(fields).toBeUndefined();
+    expect(line).not.toContain("\n");
+    // The generated Cloud Run logger calls console.debug(message, fields ?? {}).
+    expect(format(line, fields ?? {})).not.toContain("\n");
+    expect(line).toBe(
+      'Pub/Sub push envelope fields {"envelopeFields":["deliveryAttempt","message","subscription"],"messageFields":["attributes","data","messageId","orderingKey","publishTime"]};',
+    );
     const text = JSON.stringify(debug.mock.calls);
     for (const value of ["secret-ordering-key", "m1", sub, "ingest"])
       expect(text).not.toContain(value);
@@ -322,10 +320,9 @@ describe("push source", () => {
       request("[]"),
     );
     expect(bad.status).toBe(400);
-    expect(debug.mock.calls[0]?.[1]).toEqual({
-      envelopeFields: [],
-      messageFields: [],
-    });
+    expect(debug.mock.calls[0]?.[0]).toBe(
+      'Pub/Sub push envelope fields {"envelopeFields":[],"messageFields":[]};',
+    );
   });
   it("defaults the attempt to 1 without a dead-letter policy and accepts a parsed body", async () => {
     const seen: number[] = [];

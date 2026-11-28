@@ -355,10 +355,14 @@ export class PubsubQueue
     // G8 run 2: which fields a real push carries (`orderingKey`, `deliveryAttempt`) is only
     // observable by the receiver. Names only, never values: the data and attributes are customer
     // content and the subscription and message ids identify resources.
-    this.logger.debug?.("Pub/Sub push envelope fields", {
-      envelopeFields: envelope ? Object.keys(envelope).sort() : [],
-      messageFields: message ? Object.keys(message).sort() : [],
-    });
+    // Encode the names in the message itself: console.inspect can split a fields object across
+    // Cloud Run entries, leaving a truncated capture at a log page or ingestion boundary.
+    this.logger.debug?.(
+      `Pub/Sub push envelope fields ${JSON.stringify({
+        envelopeFields: envelope ? Object.keys(envelope).sort() : [],
+        messageFields: message ? Object.keys(message).sort() : [],
+      })};`,
+    );
     const subscription = envelope?.subscription;
     if (
       !message ||

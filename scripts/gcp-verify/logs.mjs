@@ -200,13 +200,43 @@ export function assembleEntries(entries) {
   return result;
 }
 
-/** The quoted names of `<key>: [ ... ]` in util.inspect output, or the array of a JSON payload. */
+/** Field names, or null if the list is missing, truncated, or malformed. */
 export function fieldNames(entry, key) {
-  const json = entry.jsonPayload?.[key];
-  if (Array.isArray(json)) return json.map(String);
-  const match = new RegExp(`${key}\\s*:\\s*\\[([^\\]]*)\\]`).exec(text(entry));
-  if (!match) return [];
-  return [...match[1].matchAll(/['"]([A-Za-z0-9_]+)['"]/g)].map((m) => m[1]);
+  const valid = (value) =>
+    Array.isArray(value) &&
+    value.every(
+      (item) => typeof item === "string" && /^[A-Za-z0-9_]+$/.test(item),
+    )
+      ? value
+      : null;
+  if (entry.jsonPayload && Object.hasOwn(entry.jsonPayload, key))
+    return valid(entry.jsonPayload[key]);
+  const line = text(entry);
+  const prefix = "Pub/Sub push envelope fields ";
+  const start = line.indexOf(prefix);
+  if (start >= 0) {
+    const json = line.slice(start + prefix.length);
+    const end = json.lastIndexOf(";");
+    if (end >= 0) {
+      try {
+        return valid(JSON.parse(json.slice(0, end))?.[key]);
+      } catch {
+        return null;
+      }
+    }
+  }
+  // Older deployments logged a util.inspect object that Cloud Run may split across entries.
+  const match = new RegExp(`${key}\\s*:\\s*\\[([^\\]]*)\\]`).exec(line);
+  if (!match) return null;
+  const contents = match[1].trim();
+  if (!contents) return [];
+  if (
+    !/^(?:(?:"[A-Za-z0-9_]+"|'[A-Za-z0-9_]+')\s*,\s*)*(?:"[A-Za-z0-9_]+"|'[A-Za-z0-9_]+')\s*,?$/.test(
+      contents,
+    )
+  )
+    return null;
+  return [...contents.matchAll(/['"]([A-Za-z0-9_]+)['"]/g)].map((m) => m[1]);
 }
 
 export async function envelopeFields(ctx) {
@@ -251,21 +281,37 @@ export async function envelopeFields(ctx) {
       );
       continue;
     }
-    const envelope = new Set();
-    const message = new Set();
-    for (const entry of found.entries) {
-      for (const name of fieldNames(entry, "envelopeFields"))
-        envelope.add(name);
-      for (const name of fieldNames(entry, "messageFields")) message.add(name);
-    }
     const leaked = found.entries.filter((entry) =>
       /projects\/|sha256:|eyJ|@/.test(text(entry)),
     );
-    report.check(
-      `${fn}: the log carries field names only`,
-      leaked.length === 0,
-      () => `${leaked.length} entries look like they carry values`,
-    );
+    if (
+      !report.check(
+        `${fn}: the log carries field names only`,
+        leaked.length === 0,
+        () => `${leaked.length} entries look like they carry values`,
+      )
+    )
+      continue;
+    const envelope = new Set();
+    const message = new Set();
+    let malformed = 0;
+    for (const entry of found.entries) {
+      const envelopeNames = fieldNames(entry, "envelopeFields");
+      const messageNames = fieldNames(entry, "messageFields");
+      if (!envelopeNames || !messageNames) {
+        malformed++;
+        continue;
+      }
+      for (const name of envelopeNames) envelope.add(name);
+      for (const name of messageNames) message.add(name);
+    }
+    if (malformed) {
+      report.fail(
+        `${fn}: field names could not be parsed`,
+        `${malformed} incomplete or malformed entries; retry after log ingestion`,
+      );
+      continue;
+    }
     report.info(
       `${fn}: ${found.entries.length} envelope log entries`,
       `envelope fields [${[...envelope].sort().join(", ")}], message fields [${[...message].sort().join(", ")}]`,
