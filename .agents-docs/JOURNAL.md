@@ -2507,3 +2507,18 @@ LOG-b uses the same application-side threshold filter as Cloud Run. Lambda's adv
 ## 2026-11-28 — Ingest deflate framing
 
 The locally installed Sentry Node SDK 11.15.0 transport sends gzip for bodies above 32 KiB and otherwise sends uncompressed bodies; it does not establish which deflate framing other SDKs use. No local Sentry server source established what that server accepts. Ingest now selects zlib or raw deflate from the first two bytes; this is a header heuristic, so it cannot distinguish a raw stream whose first two bytes happen to form a valid zlib header.
+
+## 2026-11-28 — G8 close-out decisions (owner; recorded by Claude)
+
+The owner decided the open G8 design questions. These are the product answers; implementation follows in separate slices.
+
+- **Pub/Sub service agent token creator grant**: drop it from the module. Run 2 delivered OIDC push without it; projects whose Pub/Sub service agent predates April 2021 may need it added by hand, which the module docs say.
+- **Ingress**: non-public Cloud Run services default to `INTERNAL_ONLY` (run 1 variant B: push, dead letters and Scheduler all worked), overridable per stack.
+- **Push and scheduler service accounts**: default names derive from the stack name so two stacks share a project; explicit names in config still win.
+- **Cloud SQL server certificate verification**: modelled on the Cloud SQL Go connector (`internal/cloudsql/tls_verify.go` and `refresh.go` at main 2f0e2e38), which always verifies the chain, takes the server name from a configured domain name or else the Admin API `dnsNames[0]` / legacy `dnsName` with any trailing dot stripped, and, with no name (per-instance CA), requires the leaf CN to be `<project>:<instance>`. errtraq copies this **without** the connector's fallback from a failed hostname check to the CN check, so a hostname mismatch stays a failure. The per-instance leaf CN is taken from the connector's behaviour, not observed: run 2 kept only the CA certificates (subjects `Cloud SQL Server CA` for the per-instance CA and a `Google Cloud SQL Sub Server CA` for the shared CA), so the next real run must confirm it.
+- **Bootstrap audience**: keep `errtraq-push` only. A user account can mint neither that audience nor the service URL audience, so operators impersonate a service account either way; document the command.
+- **Cloud SQL connection cap**: lower the default `max_instance_count` for Cloud SQL stacks rather than add a budget check, and document how to derive a budget (functions times max instances times pool size, against the tier's connection limit).
+- **Cloud SQL IAM user removal**: option 1 of `CLOUDSQL_USER_REMOVAL.md`, operator-driven retirement. A guarded operator command is a separate item outside G8.
+- **Cron blob purpose**: keep `cron/` in the primary purpose; the AWS per-topic cron role has no inline-policy room for a dedicated purpose. Closed.
+- **Hot KV counter**: moved out of G8 to production readiness, with run 1's numbers (p50 1.4 s, p95 2.4 s for 200 concurrent increments of one key) as the baseline.
+- **Firestore TTL lag**: measure it with a cheap long-lived check (a database and one planted document, polled for up to 24 hours), planned and reviewed like run 2 and run only with the owner's go-ahead.
