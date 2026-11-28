@@ -78,8 +78,9 @@ pnpm test:gcp-emulated                 # Firestore, Pub/Sub and GCS emulators in
 pnpm test:workers-smoke                # runs S3, SQS producer / delayed push and KV against local fakes in workerd
 ```
 
-Winterbaume issue #61 (conditional writes not atomic with their checks) is fixed at v0.2.10, so the
-store's concurrent transaction and CAS contracts now run in full against winterbaume. The command also
+The current Winterbaume pin is v0.2.11, and the emulator gate passes on it. Issue #61 (conditional writes
+not atomic with their checks) was fixed at v0.2.10, so the store's concurrent transaction and CAS contracts run in
+full against winterbaume. The command also
 runs the same unchanged cases against a cached, digest-pinned DynamoDB
 Local Docker image when available (a comparison against another implementation) and prints a skip otherwise; it never pulls an image.
 The Winterbaume 40-writer diagnostic is not a correctness or
@@ -194,12 +195,13 @@ and checks API inventories after destroy. The Postgres fixture also checks exact
 and network-interface role policies; the VPC configuration read back from the emulator (fixed at v0.2.10, #62). Provider queue-stabilization and deletion waits
 make this a lengthy opt-in run. A feature-enabled fixture checks the three-topic
 queue transition; the grouped examples enable `ingest` and `record`. The named-exception inventory
-`scripts/aws-emulated/gaps.json` is empty at v0.2.10 (see [WINTERBAUME_GAPS.md](./WINTERBAUME_GAPS.md)): repeat plans must be empty and the modules apply unmodified. A new exception must be declared there, logged and documented.
+`scripts/aws-emulated/gaps.json` is empty (see [WINTERBAUME_GAPS.md](./WINTERBAUME_GAPS.md)); it is still empty at v0.2.11. Repeat plans must be empty and the modules apply unmodified. A new exception must be declared there, logged and documented.
 The FIFO test applies and destroys the FIFO queue and FIFO DLQ unmodified, and checks their API readback. It
 cannot prove FIFO group exclusion or event group attributes on the pinned emulator.
 Lifecycle header, DynamoDB encryption and deletion protection, EventBridge retry/DLQ settings and partial-batch readback
 are exercised by the updated pin rather than excluded.
 
+The emulator offers opt-in explicit-deny S3 bucket-policy enforcement, but this harness does not enable it.
 This does not prove IAM or TLS-only policy enforcement, Lambda code execution, DynamoDB
 encryption at rest or deletion protection, S3 lifecycle or ownership-control behavior,
 partial-batch delivery, EventBridge retry/DLQ behavior, or tag persistence. These need

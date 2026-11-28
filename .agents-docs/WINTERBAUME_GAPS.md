@@ -1,19 +1,44 @@
 # Winterbaume gaps found by Terraform provider probes
 
 The historical provider probe below targeted revision `69fed1d7fb0eb9a2738ff3274197c7591129c4cb`.
-The pinned emulator is the prebuilt release `winterbaume-server-v0.2.10` (commit
-`f79b3353ec2e49259267572719a15b4a29955435`; on hosts without a pinned prebuilt asset the installer
+The pinned emulator is the prebuilt release `winterbaume-server-v0.2.11` (commit
+`a2cfe55250d027f2f13cba1749451cc08f1ec6b9`; on hosts without a pinned prebuilt asset the installer
 builds the checksum-pinned `source.tar.gz`). Earlier pins fixed the S3 lifecycle header, DynamoDB SSE
 and deletion protection, EventBridge retry/DLQ fields and the Lambda partial-batch setting. v0.2.9 also fixes
 S3 ownership-control deletion, tag readback for DynamoDB, IAM, S3 and Lambda event source mappings, S3
 UTF-8 keys, Lambda permission conditions, the Lambda mapping function filter and `ScalingConfig`;
 their exceptions are removed. The remaining sections describe the historical observations unless
-stated otherwise; see "Status at v0.2.10" for the current state (the status table at v0.2.9 below it is kept as history). `pnpm infra:probe-emulated` creates an isolated local server,
+stated otherwise; see "Status at v0.2.11" for the current pin and pending verification; v0.2.10 and v0.2.9 results are history. `pnpm infra:probe-emulated` creates an isolated local server,
 uses the real AWS provider with loopback-only endpoints and no AWS credentials, and saves
 Terraform apply and provider debug logs in an ignored scratch directory. Runs are capped
 at 90 seconds per apply; a timeout is a probe limit, not an AWS error response. The probe
 is an inventory: it does not implement the complete M3a2 apply/assert/destroy workflow.
 The existing `pnpm infra:validate` mock-provider checks remain in place.
+
+## Status at v0.2.11
+
+Pinned release published 2026-11-27, tag commit `a2cfe55250d027f2f13cba1749451cc08f1ec6b9` (14 commits after
+v0.2.10). The source archive's changelog reports decoded and checksum-verified `aws-chunked` uploads (#84 / #86),
+opt-in STS session-policy enforcement (#85 / #87), and a fix to in-process streaming request bodies (#88).
+The upstream issue for #84 remains open. Upstream closed #49: its S3 changelog records explicit-deny bucket-policy
+enforcement as opt-in since server v0.2.9, using `--s3-enforce-bucket-policies` (off by default). It is limited
+to applicable wildcard-principal deny statements; it is not general IAM authorization. The errtraq harness does
+not enable this flag. STS session-policy enforcement is a separate opt-in and is also off in the harness.
+
+| Check | v0.2.11 result |
+| --- | --- |
+| `pnpm test:aws-emulated` and adapter contracts | pass (62, 6, 33 and 8 tests); the DynamoDB Local comparison skipped (image not cached) |
+| `pnpm infra:apply-emulated` | pass: every stage, including the empty shared and per-topic repeat plans, the three-topic transition, Lambda `VpcConfig` readback and the PostgreSQL IAM stack |
+| `pnpm infra:probe-emulated` | every target applies; the protected-table destroy is refused as expected; Lambda Invoke still returns `{}` (#48) |
+| `pnpm archive:smoke` (Linux binary and Docker) | `SMOKE PASS`: Q1, Q2, Q3, Q5 and Q6 pass; Q4 is the documented limitation of the open-source Lakekeeper image |
+| #84 aws-chunked object byte readback | not reachable locally: against a plain-HTTP loopback endpoint the AWS CLI sends a signed whole payload (`X-Amz-Content-SHA256` set, no `Content-Encoding: aws-chunked`), even when streaming from stdin, and the bytes read back identically on v0.2.10 and v0.2.11. The SDKs use aws-chunked trailing checksums over HTTPS, so the loopback harness likely never hit #84; the fix rests on upstream's own tests |
+| #48 Lambda Invoke; #81 presigned and #82 unsigned S3 requests | still reproduce on the host binary: Invoke returns `{}`; a presigned GET and an unsigned GET both return 404 `UnknownService` |
+| #49 bucket-policy enforcement | closed upstream; opt-in explicit-deny support recorded in the source changelog; not retested, since the harness does not enable the flag |
+
+The Terraform emulator apply and provider probe currently use the non-UI stack without an artifact bucket;
+they do not apply a static-site `aws_s3_object` or an artifact `aws_s3_object`. The S3 inventory probe performs
+a direct plain `PutObject` for policy observation, not a provider upload or a byte readback, so neither path
+proves #84. The previous v0.2.10 results below do not establish v0.2.11 behavior.
 
 ## Status at v0.2.10
 

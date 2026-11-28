@@ -2488,3 +2488,8 @@ Executed `G8_RUN2_PLAN.md` against a sandbox project; Codex fixed the probes and
 ## 2026-11-28 — Pub/Sub field capture and scoped probe credentials
 
 Cloud Run debug logging uses `console.debug(message, fields)`, so Node can print the names-only object across several entries; a capture containing only the header was previously accepted as two empty lists. The queue emits one JSON-bearing message and the probe accepts both complete legacy inspect objects and the new line, but fails incomplete captures without asserting absence. The observed run lacked the raw matching log entries, so a truncated or incomplete object is a plausible explanation rather than a confirmed reconstruction. The probe token command is split on whitespace without shell evaluation, so its documented scoped ADC directory must have no whitespace.
+
+
+## 2026-11-28 — Winterbaume policy and object-upload coverage
+
+The v0.2.11 source changelog records bucket-policy explicit-deny enforcement as opt-in since v0.2.9 (off by default); the errtraq emulator harness does not enable it. Its Terraform emulator fixtures use neither a UI static-site nor an S3 artifact bucket, so no `aws_s3_object` file upload is checked for the aws-chunked decoding fix; the provider inventory probe performs a separate plain HTTP PUT. On v0.2.11 the emulator contracts, the Terraform apply and provider probe, and the archive smoke all pass. #84 could not be exercised locally: against a plain-HTTP endpoint the AWS CLI signs the whole payload instead of sending aws-chunked, even for a stdin stream, so the loopback harness probably never hit the bug. #48, #81 and #82 still reproduce.
