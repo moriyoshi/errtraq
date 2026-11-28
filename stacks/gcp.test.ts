@@ -89,6 +89,7 @@ describe("gcp-cloudsql bootstrap", () => {
       "module.platform.bootstrap_url",
     );
     expect(root.module.platform.functions.bootstrap.public).toBe(false);
+    expect(root.module.platform.functions.bootstrap.ingress).toBe("all");
     for (const fn of Object.values(root.module.platform.functions) as {
       policies: string[];
     }[])
@@ -236,6 +237,14 @@ const platform = (extra: Record<string, unknown> = {}) =>
     ...extra,
   } as never);
 describe("GCP stack validation", () => {
+  it("rejects a stack name that does not start with a letter", async () => {
+    expect((await issues(() => ({ name: "9stack" }))).join("\n")).toContain(
+      "name: Stack name must start with a lowercase letter for platform cloud-run",
+    );
+    expect(
+      (await issues(() => ({ name: "a9stack" }))).join("\n"),
+    ).not.toContain("Stack name must start with a lowercase letter");
+  });
   it("rejects an adapter binding that collides with the log level", async () => {
     const found = await issues((base) => ({
       blob: {

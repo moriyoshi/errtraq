@@ -186,7 +186,7 @@ describe("sql bindings", () => {
     withPush.bindings.push({
       role: "roles/cloudsql.client",
       members: [
-        `serviceAccount:errtraq-push@${PROJECT}.iam.gserviceaccount.com`,
+        `serviceAccount:gcp-g8sql-push@${PROJECT}.iam.gserviceaccount.com`,
       ],
     });
     expect((await run(withPush, "socket")).ctx.report.summary().fail).toBe(1);

@@ -178,6 +178,18 @@ function stack(): StackConfig {
     kv: selection("kv"),
   };
 }
+it("enforces a platform's stack-name prefix rule without changing other platforms", () => {
+  const v = stack();
+  v.name = "9stack";
+  expect(validateStack(v).filter((issue) => issue.path === "name")).toEqual([]);
+  v.platform.manifest.stackNameStartsWithLetter = true;
+  expect(validateStack(v)).toContainEqual({
+    path: "name",
+    message: `Stack name must start with a lowercase letter for platform ${v.platform.manifest.id}`,
+  });
+  v.name = "a9stack";
+  expect(validateStack(v).filter((issue) => issue.path === "name")).toEqual([]);
+});
 it("derives grouped routes and rejects unsupported stores, queues and role mappings", () => {
   const v = stack();
   v.recordMode = "grouped";

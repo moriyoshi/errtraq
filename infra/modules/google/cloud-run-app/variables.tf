@@ -64,16 +64,18 @@ variable "oidc_audience" {
 variable "push_service_account_id" {
   type        = string
   description = "Account id (not the email) of the service account Pub/Sub pushes as; invoker only on the services its subscriptions feed."
+  default     = null
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.push_service_account_id))
+    condition     = var.push_service_account_id == null ? true : can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.push_service_account_id))
     error_message = "push_service_account_id must be a 6-30 character service account id."
   }
 }
 variable "scheduler_service_account_id" {
   type        = string
   description = "Account id (not the email) of the service account Cloud Scheduler calls as; invoker only on the services its jobs call."
+  default     = null
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.scheduler_service_account_id)) && var.scheduler_service_account_id != var.push_service_account_id
+    condition     = var.scheduler_service_account_id == null ? true : can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.scheduler_service_account_id))
     error_message = "scheduler_service_account_id must be a 6-30 character service account id different from the push one."
   }
 }

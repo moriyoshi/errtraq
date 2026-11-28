@@ -55,6 +55,8 @@ each grant after its role.
   secret. Outputs `ingest_url`, `api_url`, `bootstrap_url` (empty when the role is absent).
   The service agent address derives from the project number because `google_project_service_identity` is
   beta-only; the agent exists once the Pub/Sub API is enabled.
+  Projects whose Pub/Sub service agent predates April 2021 may need `roles/iam.serviceAccountTokenCreator`
+  granted manually to that agent on the push service account.
 * `artifact-registry`: optional and operator-owned (GCP_PLAN D12), not referenced by any generated root.
 
 Output shapes are pinned in `output-shapes.json` and compared by `pnpm infra:validate`.

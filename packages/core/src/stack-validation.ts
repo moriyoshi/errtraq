@@ -813,6 +813,11 @@ function inspect(input: unknown): {
     return { issues };
   }
   const platform = platformParsed.data;
+  if (platform.stackNameStartsWithLetter && !/^[a-z]/.test(stack.name))
+    fail(
+      "name",
+      `Stack name must start with a lowercase letter for platform ${platform.id}`,
+    );
   if (
     platform.maxStackNameLength !== undefined &&
     stack.name.length > platform.maxStackNameLength

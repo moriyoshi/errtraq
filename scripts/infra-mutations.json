@@ -1755,16 +1755,16 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])",
-    "replace": "for_each = merge(each.value.environment, local.grant_users_env[each.key], local.api_env[each.key])"
+    "find": "merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key]",
+    "replace": "merge(each.value.environment, local.grant_users_env[each.key]"
   },
   {
     "id": "run-grant-users-dropped",
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])",
-    "replace": "for_each = merge(each.value.environment, each.value.secrets, local.api_env[each.key])"
+    "find": "merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key]",
+    "replace": "merge(each.value.environment, each.value.secrets"
   },
   {
     "id": "run-grant-users-every-function",
@@ -1909,14 +1909,6 @@
     "file": "main.tf",
     "find": "for_each = local.dlq_topic_ids\n  project  = var.project_id\n  topic",
     "replace": "for_each = local.topic_ids\n  project  = var.project_id\n  topic"
-  },
-  {
-    "id": "run-token-creator-role",
-    "provider": "google",
-    "module": "cloud-run-app",
-    "file": "main.tf",
-    "find": "role               = \"roles/iam.serviceAccountTokenCreator\"",
-    "replace": "role               = \"roles/iam.serviceAccountUser\""
   },
   {
     "id": "run-agent-address",

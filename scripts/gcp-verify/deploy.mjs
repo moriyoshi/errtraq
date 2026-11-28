@@ -41,7 +41,10 @@ export async function serviceSettings(ctx) {
     const problems = [];
     if (template.maxInstanceRequestConcurrency !== expected.concurrency)
       problems.push(`concurrency ${template.maxInstanceRequestConcurrency}`);
-    if (template.scaling?.maxInstanceCount !== 20)
+    const maxInstances = Number(
+      ctx.flags["max-instances"] ?? (ctx.config.sqlInstance ? 2 : 20),
+    );
+    if (template.scaling?.maxInstanceCount !== maxInstances)
       problems.push(`max instances ${template.scaling?.maxInstanceCount}`);
     if (
       container.resources?.limits?.cpu !== "1" &&
@@ -121,13 +124,19 @@ export async function serviceAgent(ctx) {
     )
     .flatMap((binding) => binding.members ?? []);
   ctx.report.check(
-    "the Pub/Sub service agent holds token creator on the push account",
-    ok(response) &&
-      members.some((member) =>
-        /gcp-sa-pubsub\.iam\.gserviceaccount\.com$/.test(member),
-      ),
+    "the push account IAM policy is readable",
+    ok(response),
     () => `status ${response.status}, ${members.length} member(s)`,
   );
+  if (ok(response))
+    ctx.report.info(
+      "Pub/Sub token creator grant",
+      members.some((member) =>
+        /gcp-sa-pubsub\.iam\.gserviceaccount\.com$/.test(member),
+      )
+        ? "present"
+        : "absent",
+    );
 }
 
 async function run(ctx) {

@@ -20,7 +20,7 @@ function subscription(overrides = {}) {
       pushEndpoint: `${consumer}/_errtraq/push/shared`,
       oidcToken: {
         audience: "errtraq-push",
-        serviceAccountEmail: `errtraq-push@${PROJECT}.iam.gserviceaccount.com`,
+        serviceAccountEmail: `gcp-g8-push@${PROJECT}.iam.gserviceaccount.com`,
       },
     },
     deadLetterPolicy: {
@@ -76,7 +76,7 @@ describe("push probe", () => {
           statuses.push(token);
           if (
             token ===
-            `Bearer id-errtraq-push-${`errtraq-push@${PROJECT}.iam.gserviceaccount.com`}`
+            `Bearer id-errtraq-push-${`gcp-g8-push@${PROJECT}.iam.gserviceaccount.com`}`
           )
             return { status: 400 };
           return { status: token ? 403 : 401 };

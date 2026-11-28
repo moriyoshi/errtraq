@@ -11,7 +11,7 @@ const job = (name, over = {}) => ({
     uri: `${cron}/_errtraq/cron/${name}`,
     oidcToken: {
       audience: "errtraq-push",
-      serviceAccountEmail: `errtraq-scheduler@${PROJECT}.iam.gserviceaccount.com`,
+      serviceAccountEmail: `gcp-g8-scheduler@${PROJECT}.iam.gserviceaccount.com`,
     },
   },
   lastAttemptTime: "2026-01-01T00:00:00Z",

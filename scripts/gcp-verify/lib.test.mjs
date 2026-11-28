@@ -6,6 +6,7 @@ import {
   loadConfig,
   loadOutputs,
   mintErrtraqToken,
+  names,
   parseFlags,
   poll,
   pool,
@@ -15,6 +16,30 @@ import { PROJECT, REGION, routerFetch } from "./testing.mjs";
 const config = { project: PROJECT, region: REGION };
 
 describe("configuration", () => {
+  it("derives distinct invoker accounts per stack and honors explicit ids", () => {
+    const first = loadConfig({ ...config, stack: "first-stack" });
+    const second = loadConfig({ ...config, stack: "second-stack" });
+    expect(names(first).pushServiceAccount).toBe(
+      `first-stack-push@${PROJECT}.iam.gserviceaccount.com`,
+    );
+    expect(names(first).schedulerServiceAccount).toBe(
+      `first-stack-scheduler@${PROJECT}.iam.gserviceaccount.com`,
+    );
+    expect(names(first).pushServiceAccount).not.toBe(
+      names(second).pushServiceAccount,
+    );
+    const custom = loadConfig({
+      ...config,
+      "push-service-account-id": "custom-push",
+      "scheduler-service-account-id": "custom-scheduler",
+    });
+    expect(names(custom).pushServiceAccount).toBe(
+      `custom-push@${PROJECT}.iam.gserviceaccount.com`,
+    );
+    expect(names(custom).schedulerServiceAccount).toBe(
+      `custom-scheduler@${PROJECT}.iam.gserviceaccount.com`,
+    );
+  });
   it("has no default project or region", () => {
     expect(() => loadConfig({}, {})).toThrow("project");
     expect(() => loadConfig({ project: PROJECT }, {})).toThrow("region");

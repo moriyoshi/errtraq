@@ -42,8 +42,19 @@ name.
 
 ## cloudRun
 
+Cloud Run stack names must start with a lowercase letter and be at most 20 characters.
+
 `cloudRun({ logLevel: "info", ... })` sets the minimum log level for every service. The default is
 `info`; `debug`, `warn`, and `error` are also accepted. A declared string `variable("LOG_LEVEL")`
 can supply the level through Terraform. Unknown runtime values warn once and fall back to `info`.
 `ERRTRAQ_LOG_LEVEL` is reserved for the platform. Debug logging includes Pub/Sub envelope field
 names; enable it only when needed.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `settings.<role>.ingress` | `all` for HTTP and bootstrap services, `internal` otherwise | Per-role ingress; IAP requires `all` on API. |
+| `settings.<role>.maxInstances` | `2` with Cloud SQL, `20` otherwise | Per-role instance cap; see [connection limits](/docs/gcp/cloud-sql#connection-limits). |
+| `pushServiceAccountId`, `schedulerServiceAccountId` | `<stack>-push`, `<stack>-scheduler` | Invoker service account IDs. |
+| `oidcAudience` | `errtraq-push` | Audience for push, Scheduler and bootstrap tokens. |
+
+See [Google Cloud deployment](/docs/gcp) for ingress, service account and bootstrap guidance.

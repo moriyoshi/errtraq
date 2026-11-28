@@ -55,9 +55,12 @@ deleted, which delays deleting the subnet.
 
 ## Connection limits
 
-Each function holds a small pool per instance, so the total number of connections grows with the number of
-functions and their maximum instance counts. A shared-core instance allows few connections; size `maxInstances` in
-the per-role `settings` so the total stays under the instance's `max_connections`.
+Cloud SQL stacks default to two instances per function, and the Postgres adapter's pool allows four connections
+per instance. For example, six functions at two instances each can use up to 48 pooled connections, before admin
+and bootstrap connections. Compare functions times max instances times pool size, plus admin and bootstrap
+connections, with the tier's `max_connections`. Include other database clients and size for your workload: the
+default is not guaranteed to fit every shared-core tier. After checking the budget, raise the cap through per-role
+`settings`, for example `settings: { api: { maxInstances: 5 } }`.
 
 ## Removing a stack
 

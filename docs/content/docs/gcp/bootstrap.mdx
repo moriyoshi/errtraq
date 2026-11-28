@@ -31,6 +31,8 @@ When the store is reachable only from Cloud Run (a Cloud SQL instance, for examp
 role. It becomes a private Cloud Run service with no queue or schedule, which may write exactly one secret, the
 `bootstrapSecretName`, and only `operatorMembers` may invoke it.
 
+The service's ingress setting restricts where this call can originate; see [plan and apply](/docs/gcp/apply).
+
 ```ts
 platform: cloudRun({
   projectId,

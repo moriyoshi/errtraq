@@ -1,5 +1,7 @@
 # G8 run 1: first real GCP verification plan
 
+G8c changed the defaults after this run: invoker accounts are stack-specific, consumer, record and cron use internal ingress, Cloud SQL instance caps are lower, and Terraform no longer restores the Pub/Sub token-creator grant. Probes accept `--push-service-account-id`, `--scheduler-service-account-id` and `--max-instances` when those defaults are overridden.
+
 Status: pre-run build done (G8a, 2026-11-26), run pending. Written without any cloud access: the probes
 and helpers below are unit tested offline against mocked `fetch`, and nothing in this plan has been
 executed against a real project. The operator (Claude Opus with the owner) runs it.
@@ -55,7 +57,8 @@ beyond their defaults. Enabled APIs stay on after the destroy (section 9).
    `ERRTRAQ_GCP_OPERATOR_MEMBER=serviceAccount:<its email>` (the stack grants it `run.invoker` on the
    bootstrap service) and `ERRTRAQ_GCP_IMPERSONATE_SA=<its email>` (the probes and the bootstrap helper
    mint ID tokens through it). The CLI accepts the resulting token alone (`ERRTRAQ_GCP_ID_TOKEN`, fixed in
-   G8a: it used to demand application default credentials as well).
+   G8a: it used to demand application default credentials as well). To mint it manually, use
+   `gcloud auth print-identity-token --impersonate-service-account=<operator-SA> --audiences=errtraq-push`.
 4. For the iam probe and `--as-push-sa`: your user needs `roles/iam.serviceAccountTokenCreator` on the
    function accounts and on the push account. The simplest is a project-level grant to yourself for the
    duration of the run (remove it in section 9). Without it those checks report SKIP.

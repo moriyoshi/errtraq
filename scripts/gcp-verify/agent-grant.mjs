@@ -7,8 +7,8 @@ import { buildEnvelope } from "./sdk-e2e.mjs";
 
 /**
  * G8 run 2 experiment (G8_RUN1_PLAN 6.4a): is `roles/iam.serviceAccountTokenCreator` of the
- * Pub/Sub service agent on the push account still needed for OIDC push? The module grants it
- * because older documentation says so; newer service agents may not need it. Steps: remove the
+ * Pub/Sub service agent on the push account still needed for OIDC push? Older projects may need
+ * a manually added grant. Steps: remove the
  * agent's binding through the IAM API, wait for propagation, send an event through ingest, and see
  * whether it is recorded; always restore the binding in a `finally` (and `--only restore` repairs
  * from the saved state if the run was interrupted). Terraform stays the owner of the grant: it

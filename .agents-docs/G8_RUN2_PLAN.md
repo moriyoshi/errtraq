@@ -1,5 +1,7 @@
 # G8 run 2: Cloud SQL, private IP, and the side experiments
 
+G8c changed the defaults after this run: invoker accounts are stack-specific, consumer, record and cron use internal ingress, Cloud SQL instance caps are lower, and Terraform no longer restores the Pub/Sub token-creator grant. Probes accept `--push-service-account-id`, `--scheduler-service-account-id` and `--max-instances` when those defaults are overridden.
+
 Status: pre-run build done (G8b, 2026-11-26), run pending. Written without any cloud access: the probes and
 helpers below are unit tested offline against mocked `fetch`, and nothing in this plan has been executed
 against a real project. The operator (Claude Opus with the owner) runs it. Read `G8_RUN1_PLAN.md` first: this

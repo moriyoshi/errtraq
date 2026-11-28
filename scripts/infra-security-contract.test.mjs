@@ -66,6 +66,16 @@ describe("Google IAP contract", () => {
   });
 });
 
+describe("Cloud Run Pub/Sub agent grants", () => {
+  it("does not grant the Pub/Sub service agent token creator on the push account", () => {
+    const source = readFileSync(
+      "infra/modules/google/cloud-run-app/main.tf",
+      "utf8",
+    );
+    expect(source).not.toContain("roles/iam.serviceAccountTokenCreator");
+  });
+});
+
 describe("static site contract", () => {
   const source = readFileSync("infra/modules/aws/static-site/main.tf", "utf8");
   mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });

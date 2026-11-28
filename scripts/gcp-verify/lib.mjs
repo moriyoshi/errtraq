@@ -78,6 +78,16 @@ export function loadConfig(flags, env = {}) {
     org: pick("org", "ERRTRAQ_GCP_ORG", "default"),
     projectSlug: pick("project-slug", "ERRTRAQ_GCP_PROJECT_SLUG", "default"),
     audience: pick("audience", "ERRTRAQ_GCP_AUDIENCE", DEFAULT_AUDIENCE),
+    pushServiceAccountId: pick(
+      "push-service-account-id",
+      "ERRTRAQ_GCP_PUSH_SERVICE_ACCOUNT_ID",
+      `${stack}-push`,
+    ),
+    schedulerServiceAccountId: pick(
+      "scheduler-service-account-id",
+      "ERRTRAQ_GCP_SCHEDULER_SERVICE_ACCOUNT_ID",
+      `${stack}-scheduler`,
+    ),
     // The API takes JWTs only: probes mint theirs from the operator's private key (never stored
     // in any cloud resource). `errtraq keys generate` writes the key; the stack's `errtraq` issuer
     // carries its public half.
@@ -151,8 +161,8 @@ export function names(config) {
     service: (fn) =>
       `projects/${project}/locations/${config.region}/services/${stack}-${fn}`,
     serviceAccount: (fn) => `${stack}-${fn}@${project}.iam.gserviceaccount.com`,
-    pushServiceAccount: `errtraq-push@${project}.iam.gserviceaccount.com`,
-    schedulerServiceAccount: `errtraq-scheduler@${project}.iam.gserviceaccount.com`,
+    pushServiceAccount: `${config.pushServiceAccountId ?? `${stack}-push`}@${project}.iam.gserviceaccount.com`,
+    schedulerServiceAccount: `${config.schedulerServiceAccountId ?? `${stack}-scheduler`}@${project}.iam.gserviceaccount.com`,
     database: (purpose) => `projects/${project}/databases/${stack}-${purpose}`,
     databaseId: (purpose) => `${stack}-${purpose}`,
     job: (name) =>

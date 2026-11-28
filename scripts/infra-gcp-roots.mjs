@@ -87,6 +87,10 @@ run "generated_root" {
     error_message = "Every service must receive the configured log level."
   }
   assert {
+    condition = alltrue([for id, env in module.platform.test_env : lookup(env, "ERRTRAQ_PUSH_SERVICE_ACCOUNT", null) == output.expected_push_account && lookup(env, "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT", null) == output.expected_scheduler_account])
+    error_message = "Every service must verify the configured push and scheduler identities."
+  }
+  assert {
     condition = alltrue([for id, documents in output.expected_policies : toset(module.platform.test_bindings[id]) == toset(flatten([for document in documents : [for binding in jsondecode(document) : "\${binding.role}|\${binding.resource}"]]))])
     error_message = "Function IAM bindings differ from the deployment view."
   }
@@ -232,6 +236,8 @@ export function prepareGcpRoot(parent, name, version) {
   const expectations = {
     expected_env: env,
     expected_log_level: render(stack.platform.config.logLevel, "platform"),
+    expected_push_account: `${stack.platform.config.pushServiceAccountId ?? `${stack.name}-push`}@${stack.platform.config.projectId}.iam.gserviceaccount.com`,
+    expected_scheduler_account: `${stack.platform.config.schedulerServiceAccountId ?? `${stack.name}-scheduler`}@${stack.platform.config.projectId}.iam.gserviceaccount.com`,
     expected_policies: policies,
     expected_secret_reads: secretReads,
     expected_queues: queues,

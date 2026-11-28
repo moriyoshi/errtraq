@@ -67,6 +67,8 @@ export const FUNCTION_DEFAULTS = {
   minInstances: 0,
   /** Caps scale-out so Firestore and Cloud SQL connections stay bounded (GCP_PLAN 5.5). */
   maxInstances: 20,
+  /** Six separate roles at two instances and four connections use at most 48 pool slots. */
+  cloudSqlMaxInstances: 2,
   ingress: "all",
   vpcEgress: "private-ranges-only",
 } as const;
@@ -215,8 +217,8 @@ export const configSchema = z
      */
     oidcAudience: z.string().min(1).max(256).default("errtraq-push"),
     /** Account ids (not emails) of the invoker identities the platform module creates. */
-    pushServiceAccountId: accountId.default("errtraq-push"),
-    schedulerServiceAccountId: accountId.default("errtraq-scheduler"),
+    pushServiceAccountId: accountId.optional(),
+    schedulerServiceAccountId: accountId.optional(),
     cronRetryCount: z.number().int().min(0).max(5).default(3),
     /** Secret Manager secret id the optional `bootstrap` role creates (the DSN). */
     bootstrapSecretName: z
@@ -392,6 +394,7 @@ export const manifest: PlatformManifest = {
   runtime: "node",
   compute: "function",
   maxStackNameLength: MAX_STACK_NAME_LENGTH,
+  stackNameStartsWithLetter: true,
   // Tokens come from the metadata server; there is no filesystem persistence, but /tmp is writable.
   provides: ["writable-filesystem", "ambient-credentials"],
   // IAM role bindings (member, role, resource) are the GCP form of an IAM policy document.
@@ -546,6 +549,7 @@ function authConfigInput(
 function functionInput(
   fn: DeploymentFunction,
   config: Resolved,
+  cloudSql: boolean,
 ): Record<string, InfraValue> {
   const s = fn.settings;
   const num = (key: string, fallback: number) =>
@@ -560,8 +564,6 @@ function functionInput(
     fn.envBindings.map((item) => [item.binding.name, item.binding.value]),
   );
   environment[OIDC_AUDIENCE_ENV] = config.oidcAudience;
-  environment[PUSH_SERVICE_ACCOUNT_ENV] = pushEmail(config);
-  environment[SCHEDULER_SERVICE_ACCOUNT_ENV] = schedulerEmail(config);
   environment[LOG_LEVEL_ENV] = config.logLevel;
   if (fn.http.includes("ingest"))
     environment[INGEST_RATE_LIMIT_ENV] =
@@ -591,8 +593,16 @@ function functionInput(
           : FUNCTION_DEFAULTS.concurrency,
     ),
     min_instances: num("minInstances", FUNCTION_DEFAULTS.minInstances),
-    max_instances: num("maxInstances", FUNCTION_DEFAULTS.maxInstances),
-    ingress: text("ingress", FUNCTION_DEFAULTS.ingress),
+    max_instances: num(
+      "maxInstances",
+      cloudSql
+        ? FUNCTION_DEFAULTS.cloudSqlMaxInstances
+        : FUNCTION_DEFAULTS.maxInstances,
+    ),
+    ingress: text(
+      "ingress",
+      fn.http.length > 0 || fn.roles.includes("bootstrap") ? "all" : "internal",
+    ),
     vpc_egress: text("vpcEgress", FUNCTION_DEFAULTS.vpcEgress),
     environment,
     secrets: Object.fromEntries(
@@ -605,11 +615,10 @@ function functionInput(
     secret_reads: fn.secretReads.map((item) => item.identifier),
   };
 }
-const pushEmail = (config: Resolved) =>
-  `${config.pushServiceAccountId}@${config.projectId}.iam.gserviceaccount.com`;
-const schedulerEmail = (config: Resolved) =>
-  `${config.schedulerServiceAccountId}@${config.projectId}.iam.gserviceaccount.com`;
-
+const pushEmail = (config: Resolved, stackName: string) =>
+  `${config.pushServiceAccountId ?? `${stackName}-push`}@${config.projectId}.iam.gserviceaccount.com`;
+const schedulerEmail = (config: Resolved, stackName: string) =>
+  `${config.schedulerServiceAccountId ?? `${stackName}-scheduler`}@${config.projectId}.iam.gserviceaccount.com`;
 export const infra: InfraDescriptor<Config> = {
   module: {
     // The HCL module is infra/modules/google/cloud-run-app; this descriptor is its contract.
@@ -649,6 +658,11 @@ export const infra: InfraDescriptor<Config> = {
     }
     const authConfig = authConfigInput(config, apiFunction);
     assertEnvironmentFits(config, apiFunction);
+    const cloudSql = deployment.functions.some((fn) =>
+      fn.envBindings.some(
+        (item) => item.binding.name === "ERRTRAQ_POSTGRES_INSTANCE",
+      ),
+    );
     return {
       name: stackValue("name"),
       labels: stackValue("tags"),
@@ -672,10 +686,17 @@ export const infra: InfraDescriptor<Config> = {
       ...(config.iap ? { iap: { members: config.iap.members } } : {}),
       oidc_audience: config.oidcAudience,
       operator_members: config.operatorMembers,
-      push_service_account_id: config.pushServiceAccountId,
-      scheduler_service_account_id: config.schedulerServiceAccountId,
+      ...(config.pushServiceAccountId
+        ? { push_service_account_id: config.pushServiceAccountId }
+        : {}),
+      ...(config.schedulerServiceAccountId
+        ? { scheduler_service_account_id: config.schedulerServiceAccountId }
+        : {}),
       functions: Object.fromEntries(
-        deployment.functions.map((fn) => [fn.id, functionInput(fn, config)]),
+        deployment.functions.map((fn) => [
+          fn.id,
+          functionInput(fn, config, cloudSql),
+        ]),
       ),
       // One push subscription per physical queue. The module creates it under exactly the
       // reserved `subscription` name (see queue-pubsub's resources), pushing to

@@ -127,6 +127,8 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   compute: "function" | "long-lived";
   /** Maximum stack name length accepted by this platform's infrastructure. */
   maxStackNameLength?: number;
+  /** Whether resource names on this platform must start with a lowercase letter. */
+  stackNameStartsWithLetter?: boolean;
   provides: EnvironmentFeature[];
   authorization: "iam" | "bindings" | "none";
   bindingKinds: Binding["kind"][];

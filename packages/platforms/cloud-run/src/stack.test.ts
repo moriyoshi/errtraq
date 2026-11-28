@@ -191,6 +191,7 @@ describe("cloud-run manifest", () => {
     };
     expect(inputs.functions.ingest).toMatchObject({
       public: true,
+      ingress: "all",
       max_instances: 3,
       cpu: 2,
       concurrency: FUNCTION_DEFAULTS.concurrency,
@@ -198,20 +199,97 @@ describe("cloud-run manifest", () => {
     });
     expect(inputs.functions.consumer).toMatchObject({
       public: false,
+      ingress: "internal",
       concurrency: FUNCTION_DEFAULTS.consumerConcurrency,
     });
-    expect(inputs.functions.cron).toMatchObject({ concurrency: 1 });
+    expect(inputs.functions.cron).toMatchObject({
+      concurrency: 1,
+      ingress: "internal",
+    });
     for (const fn of Object.values(inputs.functions))
       expect(fn.environment).toMatchObject({ ERRTRAQ_LOG_LEVEL: "info" });
     expect(inputs.functions.ingest?.environment).toMatchObject({
       ERRTRAQ_INGEST_RATE_LIMIT: "60",
       ERRTRAQ_OIDC_AUDIENCE: "errtraq-push",
-      ERRTRAQ_PUSH_SERVICE_ACCOUNT:
-        "errtraq-push@example-project.iam.gserviceaccount.com",
     });
     expect(inputs.functions.consumer?.environment).not.toHaveProperty(
       "ERRTRAQ_INGEST_RATE_LIMIT",
     );
+  });
+  it("defaults Cloud SQL functions to two instances and preserves explicit overrides", () => {
+    const selection = cloudRun(base);
+    const functions = ["ingest", "consumer", "cron"].map((id) => ({
+      id,
+      roles: [id],
+      http: id === "ingest" ? ["ingest"] : [],
+      settings: id === "consumer" ? { maxInstances: 7, ingress: "all" } : {},
+      envBindings:
+        id === "ingest"
+          ? [
+              {
+                binding: {
+                  name: "ERRTRAQ_POSTGRES_INSTANCE",
+                  value: "project:region:instance",
+                },
+              },
+            ]
+          : [],
+      secretBindings: [],
+      platformBindings: [],
+      policies: [],
+      secretReads: [],
+    }));
+    const inputs = selection.infra.inputs(selection.config, {
+      functions,
+      triggers: [],
+    } as never) as { functions: Record<string, Record<string, unknown>> };
+    expect(inputs.functions.ingest).toMatchObject({
+      max_instances: 2,
+      ingress: "all",
+    });
+    expect(inputs.functions.cron).toMatchObject({
+      max_instances: 2,
+      ingress: "internal",
+    });
+    expect(inputs.functions.consumer).toMatchObject({
+      max_instances: 7,
+      ingress: "all",
+    });
+  });
+  it("allows remote bootstrap by default and honors an internal ingress override", () => {
+    const selection = cloudRun({
+      ...base,
+      roles: ["bootstrap"],
+      split: ["bootstrap"],
+      http: [],
+      bootstrapSecretName: "bootstrap-secret",
+    });
+    const fn = {
+      id: "bootstrap",
+      roles: ["bootstrap"],
+      http: [],
+      settings: {},
+      envBindings: [],
+      secretBindings: [],
+      platformBindings: [],
+      policies: [],
+      secretReads: [],
+    };
+    const inputs = (settings: Record<string, string>) =>
+      selection.infra.inputs(selection.config, {
+        functions: [{ ...fn, settings }],
+        triggers: [],
+      } as never) as {
+        functions: Record<string, { ingress: string; public: boolean }>;
+      };
+    expect(inputs({}).functions.bootstrap).toMatchObject({
+      ingress: "all",
+      public: false,
+    });
+    expect(inputs({ ingress: "internal" }).functions.bootstrap).toMatchObject({
+      ingress: "internal",
+      public: false,
+    });
   });
 });
 

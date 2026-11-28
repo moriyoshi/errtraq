@@ -19,6 +19,16 @@ binding, so organization policies that restrict IAM members to a domain still al
 service is invoked only by the push service account (consumer, record), the scheduler service account (cron) or
 the operator members (bootstrap).
 
+Ingest, API and bootstrap services default to ingress `all`; other services default to `internal`. Bootstrap still
+requires IAM authorization for an operator member. Override ingress per role in `settings`; IAP requires `all`
+ingress on the API service.
+
+The push and scheduler service account IDs default to `<stack>-push` and `<stack>-scheduler`; set
+`pushServiceAccountId` or `schedulerServiceAccountId` to override them. Existing stacks using the former fixed
+defaults will plan account replacement; set their previous IDs explicitly to retain them, or review and coordinate
+the identity change before applying. Projects whose Pub/Sub service agent predates April 2021 may need
+`roles/iam.serviceAccountTokenCreator` granted manually to that agent on the push service account.
+
 Use your own backend and state handling, as on AWS. Generated state stays out of version control.
 
 ## Credentials

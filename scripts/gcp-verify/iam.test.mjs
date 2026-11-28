@@ -10,8 +10,8 @@ import { PROJECT, routerFetch, testContext } from "./testing.mjs";
 
 const sa = (fn) =>
   `serviceAccount:gcp-g8-${fn}@${PROJECT}.iam.gserviceaccount.com`;
-const push = `serviceAccount:errtraq-push@${PROJECT}.iam.gserviceaccount.com`;
-const scheduler = `serviceAccount:errtraq-scheduler@${PROJECT}.iam.gserviceaccount.com`;
+const push = `serviceAccount:gcp-g8-push@${PROJECT}.iam.gserviceaccount.com`;
+const scheduler = `serviceAccount:gcp-g8-scheduler@${PROJECT}.iam.gserviceaccount.com`;
 const role = (name) => `projects/${PROJECT}/roles/gcp_g8_${name}`;
 
 const state = {

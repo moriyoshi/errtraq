@@ -12,6 +12,9 @@ locals {
     "all-traffic"         = "ALL_TRAFFIC"
   }
   vpc = var.vpc_network != null
+  # Stack names are at most 20 characters, so both suffixes fit the 30-character IAM limit.
+  push_account_id      = coalesce(var.push_service_account_id, "${var.name}-push")
+  scheduler_account_id = coalesce(var.scheduler_service_account_id, "${var.name}-scheduler")
   # The API service, when IAP is enabled on it; IAP signs assertions for this audience
   # (https://docs.cloud.google.com/iap/docs/signed-headers-howto).
   iap_services = var.iap == null ? {} : { for id, fn in var.functions : id => "/projects/${data.google_project.this.number}/locations/${var.region}/services/${var.name}-${id}" if contains(fn.http, "api") }
@@ -35,12 +38,18 @@ locals {
 }
 resource "google_service_account" "push" {
   project      = var.project_id
-  account_id   = var.push_service_account_id
+  account_id   = local.push_account_id
   display_name = "${var.name} Pub/Sub push (invoker only)"
+  lifecycle {
+    precondition {
+      condition     = local.push_account_id != local.scheduler_account_id
+      error_message = "Push and scheduler service account ids must differ."
+    }
+  }
 }
 resource "google_service_account" "scheduler" {
   project      = var.project_id
-  account_id   = var.scheduler_service_account_id
+  account_id   = local.scheduler_account_id
   display_name = "${var.name} Cloud Scheduler (invoker only)"
 }
 # One service account per physical function, so grants are separable per role like AWS roles.
@@ -100,7 +109,7 @@ resource "google_cloud_run_v2_service" "function" {
       # Secret bindings carry the secret's resource name: the runtime reads the value through the
       # Secret Manager API, so the value never appears in the service configuration.
       dynamic "env" {
-        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key])
+        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
         content {
           name  = env.key
           value = env.value
@@ -250,13 +259,6 @@ resource "google_pubsub_subscription_iam_member" "dead_letter_subscriber" {
   role         = "roles/pubsub.subscriber"
   member       = local.pubsub_agent
 }
-resource "google_service_account_iam_member" "push_token_creator" {
-  count              = length(var.queue_triggers) > 0 ? 1 : 0
-  service_account_id = google_service_account.push.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.pubsub_agent
-}
-
 # Cloud Scheduler jobs (UTC unless a schedule says otherwise), authenticated with an OIDC token.
 resource "google_cloud_scheduler_job" "cron" {
   for_each         = var.cron_triggers

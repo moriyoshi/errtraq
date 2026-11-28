@@ -248,7 +248,7 @@ run "functions_triggers_and_urls" {
   }
   assert {
     condition = alltrue([
-      toset([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.name]) == toset(["ERRTRAQ_POSTGRES_INSTANCE", "ERRTRAQ_POSTGRES_SOCKET_DIR", "ERRTRAQ_SOME_SECRET"]),
+      toset([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.name]) == toset(["ERRTRAQ_POSTGRES_INSTANCE", "ERRTRAQ_POSTGRES_SOCKET_DIR", "ERRTRAQ_SOME_SECRET", "ERRTRAQ_PUSH_SERVICE_ACCOUNT", "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT"]),
       one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_SOME_SECRET"]) == "projects/example-project/secrets/api-token",
     ])
     error_message = "Secret bindings deliver the secret resource name, never a value, alongside the environment."
@@ -296,9 +296,8 @@ run "functions_triggers_and_urls" {
       toset(keys(google_pubsub_subscription_iam_member.dead_letter_subscriber)) == toset(["shared"]),
       google_pubsub_subscription_iam_member.dead_letter_subscriber["shared"].role == "roles/pubsub.subscriber",
       google_pubsub_subscription_iam_member.dead_letter_subscriber["shared"].member == "serviceAccount:service-123456789012@gcp-sa-pubsub.iam.gserviceaccount.com",
-      google_service_account_iam_member.push_token_creator[0].role == "roles/iam.serviceAccountTokenCreator",
     ])
-    error_message = "The Pub/Sub service agent can publish dead letters, subscribe to the source and mint push tokens, and only for dead-lettering queues."
+    error_message = "The Pub/Sub service agent can publish dead letters and subscribe to the source, only for dead-lettering queues."
   }
   assert {
     condition = alltrue([
@@ -361,6 +360,44 @@ run "functions_triggers_and_urls" {
     ])
     error_message = "Only the bootstrap role learns the list of function database users to grant data access to."
   }
+}
+
+run "derived_invoker_account_ids" {
+  command = apply
+  variables {
+    name                         = "abcdefghijklmnopqrs-"
+    push_service_account_id      = null
+    scheduler_service_account_id = null
+  }
+  assert {
+    condition = alltrue([
+      google_service_account.push.account_id == "abcdefghijklmnopqrs--push",
+      google_service_account.scheduler.account_id == "abcdefghijklmnopqrs--scheduler",
+      one([for env in google_cloud_run_v2_service.function["ingest"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_PUSH_SERVICE_ACCOUNT"]) == "abcdefghijklmnopqrs--push@example-project.iam.gserviceaccount.com",
+      one([for env in google_cloud_run_v2_service.function["ingest"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT"]) == "abcdefghijklmnopqrs--scheduler@example-project.iam.gserviceaccount.com",
+    ])
+    error_message = "Default account ids and verifier identities must derive from the stack name, including the 20-character edge."
+  }
+}
+run "short_stack_invoker_account_ids" {
+  command = apply
+  variables {
+    name                         = "ab"
+    push_service_account_id      = null
+    scheduler_service_account_id = null
+  }
+  assert {
+    condition     = google_service_account.push.account_id == "ab-push" && google_service_account.scheduler.account_id == "ab-scheduler"
+    error_message = "Short stack names must still produce valid distinct account ids."
+  }
+}
+run "colliding_invoker_account_ids" {
+  command = plan
+  variables {
+    push_service_account_id      = "example-scheduler"
+    scheduler_service_account_id = null
+  }
+  expect_failures = [google_service_account.push]
 }
 run "vpc_egress_and_extras" {
   command = apply
