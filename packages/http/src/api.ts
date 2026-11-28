@@ -8,11 +8,16 @@ import {
   type Clock,
   ConflictError,
   type Cursor,
+  type ErasureId,
+  type ErasureRequest,
+  type ErasureService,
+  type ErasureStatus,
   type EventId,
   EventQueryService,
   type FacetKey,
   type IdGen,
   InvalidCursorError,
+  InvalidErasureRequestError,
   InvalidIdentifierError,
   type Issue,
   type IssueId,
@@ -24,6 +29,7 @@ import {
   NotFoundError,
   type Project,
   parseAuthSettings,
+  parseSubjectSelector,
   type RateRejectionConfig,
   rateRejectionEnabled,
   readDropped,
@@ -87,6 +93,11 @@ export function createApiApp(options: {
   chunkUpload?: Partial<ChunkUploadLimits>;
   /** Second event tier; absent means events are read from the active store only. */
   archive?: ArchiveStore;
+  /**
+   * The erasure request side (M4j). Absent, `erasure-requests` answers 501. The routes need the
+   * `erasure:read` / `erasure:write` token scopes on top of the generic `event:*` ones.
+   */
+  erasure?: ErasureService;
   /**
    * Public ingest origin used to build DSNs in the key list. API and ingest can be served from
    * different hosts, so without it the key list carries no `dsn` instead of guessing one.
@@ -653,19 +664,154 @@ export function createApiApp(options: {
     }
     throw new VersionConflictError("Conflict");
   }
-  app.on(
-    ["GET", "POST"],
-    "/api/0/projects/:org/:project/erasure-requests",
-    async (c) => {
+  const ERASURE_STATES: readonly ErasureStatus[] = [
+    "received",
+    "active-purged",
+    "archive-masked",
+    "archive-erased",
+    "done",
+  ];
+  /** The ledger entry as the API shows it: the selector names its kind only, never the subject. */
+  function erasureJson(request: ErasureRequest) {
+    const common = {
+      id: request.id,
+      projectId: request.projectId,
+      state: request.state,
+      requestedAt: request.requestedAt,
+      stateChangedAt: request.stateChangedAt,
+      ...(request.maskSnapshotId !== undefined
+        ? { maskSnapshotId: request.maskSnapshotId }
+        : {}),
+      ...(request.rewriteSnapshotId !== undefined
+        ? { rewriteSnapshotId: request.rewriteSnapshotId }
+        : {}),
+    };
+    return request.state === "done"
+      ? {
+          ...common,
+          selectorHash: request.selectorHash,
+          completedAt: request.completedAt,
+        }
+      : {
+          ...common,
+          selector:
+            request.selector.kind === "eventIds"
+              ? {
+                  kind: "eventIds",
+                  count: request.selector.eventIds.length,
+                }
+              : { kind: request.selector.kind },
+        };
+  }
+  const erasure = options.erasure;
+  function needScope(
+    c: import("hono").Context<Env>,
+    scope: "erasure:read" | "erasure:write",
+  ): Response | null {
+    return c.get("token").scopes.includes(scope)
+      ? null
+      : c.json({ detail: "Insufficient scope" }, 403);
+  }
+  if (!erasure) {
+    app.on(
+      ["GET", "POST"],
+      "/api/0/projects/:org/:project/erasure-requests",
+      async (c) => {
+        const p = await project(
+          c.req.param("org"),
+          c.req.param("project"),
+          c.get("token"),
+        );
+        if (!p) return c.json({ detail: "Not found" }, 404);
+        return c.json(
+          { detail: "Subject erasure is unavailable until M4" },
+          501,
+        );
+      },
+    );
+  } else {
+    app.post("/api/0/projects/:org/:project/erasure-requests", async (c) => {
+      const denied = needScope(c, "erasure:write");
+      if (denied) return denied;
       const p = await project(
         c.req.param("org"),
         c.req.param("project"),
         c.get("token"),
       );
       if (!p) return c.json({ detail: "Not found" }, 404);
-      return c.json({ detail: "Subject erasure is unavailable until M4" }, 501);
-    },
-  );
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ detail: "The body must be JSON" }, 400);
+      }
+      try {
+        const request = await erasure.request(p.id, parseSubjectSelector(body));
+        return c.json(erasureJson(request), 202);
+      } catch (error) {
+        if (error instanceof InvalidErasureRequestError)
+          return c.json({ detail: error.message }, 400);
+        throw error;
+      }
+    });
+    app.get("/api/0/projects/:org/:project/erasure-requests", async (c) => {
+      const denied = needScope(c, "erasure:read");
+      if (denied) return denied;
+      allowed(c, ["state", "cursor", "limit", "per_page"]);
+      const p = await project(
+        c.req.param("org"),
+        c.req.param("project"),
+        c.get("token"),
+      );
+      if (!p) return c.json({ detail: "Not found" }, 404);
+      const state = c.req.query("state");
+      if (state && !ERASURE_STATES.includes(state as ErasureStatus))
+        throw new UnsupportedQueryError("Unsupported state filter");
+      const page = await erasure.list({
+        projectId: p.id,
+        ...(state ? { state: state as ErasureStatus } : {}),
+        cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
+        limit: size(c.req.query("limit") ?? c.req.query("per_page")),
+      });
+      link(c, page.nextCursor);
+      return c.json(page.items.map(erasureJson));
+    });
+    app.get("/api/0/projects/:org/:project/erasure-requests/:id", async (c) => {
+      const denied = needScope(c, "erasure:read");
+      if (denied) return denied;
+      const p = await project(
+        c.req.param("org"),
+        c.req.param("project"),
+        c.get("token"),
+      );
+      if (!p) return c.json({ detail: "Not found" }, 404);
+      const request = await erasure.get(p.id, c.req.param("id") as ErasureId);
+      return request
+        ? c.json(erasureJson(request))
+        : c.json({ detail: "Not found" }, 404);
+    });
+    // Operator override of the main-queue drain wait (D8): the caller asserts that no queued
+    // message of the subject remains. Irreversible in effect, hence the write scope.
+    app.post(
+      "/api/0/projects/:org/:project/erasure-requests/:id/confirm-drain",
+      async (c) => {
+        const denied = needScope(c, "erasure:write");
+        if (denied) return denied;
+        const p = await project(
+          c.req.param("org"),
+          c.req.param("project"),
+          c.get("token"),
+        );
+        if (!p) return c.json({ detail: "Not found" }, 404);
+        return (await erasure.confirmDrain(
+          p.id,
+          c.req.param("id") as ErasureId,
+        ))
+          ? c.json({ confirmed: true }, 202)
+          : c.json({ detail: "Not found" }, 404);
+      },
+    );
+  }
   app.get("/api/0/issues/:id/events", async (c) => {
     allowed(c, ["cursor", "limit"]);
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));

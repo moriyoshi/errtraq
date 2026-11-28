@@ -15,6 +15,7 @@ export * from "./deployed-bootstrap.js";
 export * from "./deployed-runtime.js";
 export * from "./domain.js";
 export * from "./envelope.js";
+export * from "./erasure.js";
 export * from "./errors.js";
 export * from "./errtraq-jwt.js";
 export * from "./event-query.js";

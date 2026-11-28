@@ -1,0 +1,642 @@
+import {
+  type ActiveStore,
+  type ArchiveStore,
+  type ErasureRequest,
+  ErasureService,
+  ErasureSuppression,
+  ErasureWorker,
+  type EventId,
+  type ProjectId,
+  type SubjectIndex,
+  type Timestamp,
+} from "@moriyoshi/errtraq-core";
+import { describe, expect, it } from "vitest";
+import { type Scenario, scenario } from "./archival.js";
+import {
+  FaultInjector,
+  faultyActiveStore,
+  faultyArchiveStore,
+  faultyBlobStore,
+  InjectedFault,
+} from "./faults.js";
+import { MemoryKV } from "./memory-other.js";
+import {
+  IdentitySubjectReducer,
+  MemorySubjectIndex,
+} from "./memory-subject.js";
+
+const projectId = "1" as ProjectId;
+const TIMEOUT_MS = 60_000;
+const SUBJECT = "subject@example.org";
+const OTHER = "bystander@example.org";
+const day = (iso: string) => iso as Timestamp;
+
+export interface ErasureScenario {
+  s: Scenario;
+  kv: MemoryKV;
+  suppression: ErasureSuppression;
+  service: ErasureService;
+  index: MemorySubjectIndex;
+  logs: string[];
+  /** Ledger entry as the API would show it. */
+  request(id: string): Promise<ErasureRequest>;
+  /** A fresh erasure worker; `faults` wraps the store, blobs, archive and index. */
+  worker(options?: {
+    faults?: FaultInjector;
+    retentionSec?: number | null;
+    drainMarginSec?: number;
+    archive?: ArchiveStore;
+    noArchive?: boolean;
+  }): ErasureWorker;
+  /** Insert an active event of `email` (and optionally an overflow payload). */
+  addEvent(
+    id: string,
+    receivedAt: string,
+    email: string | undefined,
+    options?: { overflow?: boolean },
+  ): Promise<EventId>;
+  /** Run workers on an advancing clock until the request is done; crashes are tolerated. */
+  converge(
+    id: string,
+    faults?: FaultInjector,
+    options?: Parameters<ErasureScenario["worker"]>[0],
+  ): Promise<ErasureRequest>;
+}
+
+/** An archive whose `append` pauses on `gate` after announcing itself through `entered`. */
+function gatedArchive(
+  inner: ArchiveStore,
+  gate: Promise<void>,
+  entered: () => void,
+): ArchiveStore {
+  return new Proxy(inner, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (property === "append")
+        return async (...args: Parameters<ArchiveStore["append"]>) => {
+          entered();
+          await gate;
+          return target.append(...args);
+        };
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+const isInjected = (error: unknown): boolean =>
+  error instanceof InjectedFault ||
+  (error instanceof AggregateError &&
+    error.errors.length > 0 &&
+    error.errors.every(isInjected));
+
+/**
+ * One project with two subjects over both tiers: `subject` has two archived events, one of them
+ * a late-archived overflow-free row, and two active events (one with an overflow payload);
+ * `bystander` has one archived and one active event. Recent events of no user exist too.
+ */
+export async function erasureScenario(
+  factory: () => Promise<ActiveStore>,
+  options: { archive?: ArchiveStore; seedArchive?: boolean } = {},
+): Promise<ErasureScenario> {
+  const s = await scenario(factory, {
+    old: 0,
+    maxRows: 10,
+    archive: options.archive,
+  });
+  const kv = new MemoryKV(s.clock);
+  const suppression = new ErasureSuppression(kv, "test-secret");
+  const reducer = new IdentitySubjectReducer();
+  const index = new MemorySubjectIndex(s.store);
+  const service = new ErasureService({
+    meta: s.store.meta,
+    suppression,
+    reducer,
+    kv,
+    clock: s.clock,
+  });
+  const logs: string[] = [];
+  const logger = {
+    info: (m: string, f?: object) => void logs.push(JSON.stringify([m, f])),
+    warn: (m: string, f?: object) => void logs.push(JSON.stringify([m, f])),
+    error: (m: string, f?: object) => void logs.push(JSON.stringify([m, f])),
+  };
+  const self: ErasureScenario = {
+    s,
+    kv,
+    suppression,
+    service,
+    index,
+    logs,
+    async request(id) {
+      const request = await s.store.meta.getErasureRequest(
+        projectId,
+        id as never,
+      );
+      if (!request) throw new Error("Missing erasure request");
+      return request;
+    },
+    worker(o = {}) {
+      const faults = o.faults;
+      const raw = o.archive ?? s.archive;
+      const archive = o.noArchive
+        ? undefined
+        : faults
+          ? faultyArchiveStore(raw, faults)
+          : raw;
+      const guarded: SubjectIndex = faults
+        ? {
+            lookup: (...a) =>
+              faults.run("index.lookup", () => index.lookup(...a)),
+            remove: (...a) =>
+              faults.run("index.remove", () => index.remove(...a)),
+          }
+        : index;
+      return new ErasureWorker({
+        store: faults ? faultyActiveStore(s.store, faults) : s.store,
+        blobs: faults ? faultyBlobStore(s.blobs, faults) : s.blobs,
+        ...(archive ? { archive, leases: s.worker() } : {}),
+        reducer,
+        index: guarded,
+        suppression,
+        kv,
+        queue: {
+          capabilities:
+            o.retentionSec === null
+              ? {}
+              : { retentionSec: o.retentionSec ?? 100 },
+        },
+        logger,
+        clock: s.clock,
+        drainMarginSec: o.drainMarginSec ?? 0,
+        invocationTimeoutMs: TIMEOUT_MS,
+        purgePageSize: 1,
+      });
+    },
+    async addEvent(id, receivedAt, email, o = {}) {
+      const eventId = id as EventId;
+      const key = o.overflow ? `payloads/${projectId}/${id}` : undefined;
+      if (key)
+        await s.blobs.put(key, new TextEncoder().encode('{"pii":"payload"}'));
+      const event = {
+        projectId,
+        eventId,
+        issueId: "issue" as never,
+        timestamp: day(receivedAt),
+        receivedAt: day(receivedAt),
+        level: "error" as const,
+        tags: {},
+        payload: key ? {} : { id },
+        ...(key ? { payloadBlobKey: key } : {}),
+        ...(email ? { user: { email } } : {}),
+      };
+      await s.store.recordEvent(
+        {
+          projectId,
+          issueId: event.issueId,
+          eventId,
+          fingerprint: "fp",
+          timestamp: event.timestamp,
+          receivedAt: event.receivedAt,
+          title: "title",
+          culprit: "",
+          level: "error",
+          type: "error",
+          metadata: {},
+        },
+        event,
+      );
+      return eventId;
+    },
+    async converge(id, faults, o = {}) {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        s.clock.advance(2 * TIMEOUT_MS + 1);
+        try {
+          await self.worker({ ...o, ...(faults ? { faults } : {}) }).run();
+        } catch (error) {
+          if (!isInjected(error)) throw error;
+        }
+        const request = await self.request(id);
+        if (request.state === "done") return request;
+      }
+      throw new Error("Erasure did not converge");
+    },
+  };
+  // Archived tier: three old events, then the archival worker moves them below the cutoff.
+  await self.addEvent("arch-s1", "2024-01-01T00:00:00.000Z", SUBJECT);
+  await self.addEvent("arch-s2", "2024-01-01T00:01:00.000Z", SUBJECT);
+  await self.addEvent("arch-b1", "2024-01-01T00:02:00.000Z", OTHER);
+  if (options.seedArchive !== false) await s.worker().run(projectId);
+  // Active tier: still inside the hot window.
+  await self.addEvent("act-s1", "2024-02-29T12:00:00.000Z", SUBJECT, {
+    overflow: true,
+  });
+  await self.addEvent("act-s2", "2024-02-29T13:00:00.000Z", SUBJECT);
+  await self.addEvent("act-b1", "2024-02-29T14:00:00.000Z", OTHER);
+  return self;
+}
+
+const SUBJECT_IDS = ["arch-s1", "arch-s2", "act-s1", "act-s2"] as EventId[];
+const OTHER_IDS = ["arch-b1", "act-b1", "recent0", "recent1"] as EventId[];
+
+/** Neither tier returns the subject any more; everything else is untouched. */
+export async function expectSubjectGone(e: ErasureScenario) {
+  for (const id of SUBJECT_IDS) {
+    expect(await e.s.store.events.get(projectId, id)).toBeNull();
+    expect(await e.s.archive.getEvent(projectId, id)).toBeNull();
+  }
+  for (const id of OTHER_IDS) {
+    const found =
+      (await e.s.store.events.get(projectId, id)) ??
+      (await e.s.archive.getEvent(projectId, id));
+    expect(found, id).not.toBeNull();
+  }
+  expect(await e.s.blobs.head(`payloads/${projectId}/act-s1`)).toBeNull();
+}
+
+/** Done, and the ledger, the KV suppression and the logs hold nothing of the subject. */
+export async function expectNoPii(e: ErasureScenario, id: string) {
+  const request = await e.request(id);
+  expect(request.state).toBe("done");
+  expect(JSON.stringify(request)).not.toContain(SUBJECT);
+  expect(request).not.toHaveProperty("selector");
+  expect(request).toHaveProperty("selectorHash");
+  expect(e.logs.join("\n")).not.toContain(SUBJECT);
+  expect(
+    await e.suppression.matches({
+      projectId,
+      eventId: "later" as EventId,
+      receivedAt: "2024-01-01T00:00:00.000Z" as Timestamp,
+      user: { email: SUBJECT },
+    }),
+  ).toBe(false);
+}
+
+export function erasureSuite(factory: () => Promise<ActiveStore>) {
+  describe("erasure ledger (M4j)", () => {
+    it("walks received to done, masking both tiers and keeping the other subject intact", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      expect(created).toMatchObject({ state: "received", version: 0 });
+      // The suppression is live before the worker ran.
+      expect(
+        await e.suppression.matches({
+          projectId,
+          eventId: "queued" as EventId,
+          receivedAt: e.s.clock.now(),
+          user: { email: SUBJECT },
+        }),
+      ).toBe(true);
+
+      const states: string[] = [];
+      const worker = e.worker();
+      let current: ErasureRequest | null = created;
+      while (current && current.state !== "done") {
+        const next = await worker.step(current);
+        if (!next) break;
+        states.push(next.state);
+        // Every transition is a CAS: versions rise by one.
+        expect(next.version).toBe(current.version + 1);
+        if (next.state === "active-purged") {
+          // Active events are gone, the archive still holds the subject until the mask.
+          for (const id of ["act-s1", "act-s2"])
+            expect(
+              await e.s.store.events.get(projectId, id as EventId),
+            ).toBeNull();
+          expect(
+            await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
+          ).not.toBeNull();
+        }
+        if (next.state === "archive-masked") {
+          // Verification (a): the federated read returns nothing right after the mask.
+          expect(
+            await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
+          ).toBeNull();
+          expect(next.maskSnapshotId).toBe(`mask-${created.id}`);
+          expect(next.filesBlobKey).toBe(
+            `erasure/${projectId}/${created.id}/files.json`,
+          );
+        }
+        if (next.state === "archive-erased")
+          expect(next.rewriteSnapshotId).toBe(`rewrite-${created.id}`);
+        current = next;
+        if (next.state === "archive-erased") break;
+      }
+      expect(states).toEqual([
+        "active-purged",
+        "archive-masked",
+        "archive-erased",
+      ]);
+      // The drain deadline (100 s of queue retention) has not passed yet.
+      expect(await worker.step(current as ErasureRequest)).toBeNull();
+      e.s.clock.advance(100_001);
+      const done = await worker.step(current as ErasureRequest);
+      expect(done).toMatchObject({ state: "done", version: 4 });
+      await expectSubjectGone(e);
+      await expectNoPii(e, created.id);
+    });
+
+    it("does not complete before the queue retention deadline, and keeps the suppression until then", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      const queued = {
+        projectId,
+        eventId: "queued" as EventId,
+        receivedAt: created.requestedAt,
+        user: { email: SUBJECT },
+      };
+      await e.worker({ retentionSec: 3600, drainMarginSec: 600 }).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      e.s.clock.advance(4199_000);
+      await e.worker({ retentionSec: 3600, drainMarginSec: 600 }).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      expect(await e.suppression.matches(queued)).toBe(true);
+      e.s.clock.advance(2_000);
+      await e.worker({ retentionSec: 3600, drainMarginSec: 600 }).run();
+      expect((await e.request(created.id)).state).toBe("done");
+      expect(await e.suppression.matches(queued)).toBe(false);
+    });
+
+    it("waits for an operator when the queue declares no retention, then completes on confirmation", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      e.s.clock.advance(365 * 86_400_000);
+      await e.worker({ retentionSec: null }).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      expect(await e.service.confirmDrain(projectId, "missing" as never)).toBe(
+        false,
+      );
+      expect(await e.service.confirmDrain(projectId, created.id)).toBe(true);
+      await e.worker({ retentionSec: null }).run();
+      expect((await e.request(created.id)).state).toBe("done");
+      expect(await e.service.confirmDrain(projectId, created.id)).toBe(false);
+      await expectSubjectGone(e);
+      await expectNoPii(e, created.id);
+    });
+
+    it("erases by event ids and leaves the same subject's other events", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "eventIds",
+        eventIds: ["arch-s1" as EventId, "act-s2" as EventId],
+      });
+      await e.converge(created.id);
+      expect(
+        await e.s.store.events.get(projectId, "act-s2" as EventId),
+      ).toBeNull();
+      expect(
+        await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
+      ).toBeNull();
+      expect(
+        await e.s.archive.getEvent(projectId, "arch-s2" as EventId),
+      ).not.toBeNull();
+      expect(
+        await e.s.store.events.get(projectId, "act-s1" as EventId),
+      ).not.toBeNull();
+    });
+
+    it("never erases data received after the request", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      // New data of the same subject, after the request: kept by the mask and the purge.
+      e.s.clock.advance(60_000);
+      await e.addEvent("after", "2024-03-01T00:00:30.000Z", SUBJECT);
+      await e.converge(created.id);
+      expect(
+        await e.s.store.events.get(projectId, "after" as EventId),
+      ).not.toBeNull();
+    });
+
+    it("rejects a request the project cannot honor and malformed selectors", async () => {
+      const e = await erasureScenario(factory);
+      const unsupported = new ErasureService({
+        meta: e.s.store.meta,
+        suppression: e.suppression,
+        reducer: new IdentitySubjectReducer(new Set(["ipAddress" as const])),
+        kv: e.kv,
+        clock: e.s.clock,
+      });
+      await expect(
+        unsupported.request(projectId, {
+          kind: "ipAddress",
+          value: "10.0.0.1",
+        }),
+      ).rejects.toThrow(/not available/);
+      expect(
+        (await e.s.store.meta.listErasureRequests({ projectId })).items,
+      ).toEqual([]);
+    });
+
+    it("is idempotent: reruns after done, and a second request of the same subject, change nothing", async () => {
+      const e = await erasureScenario(factory);
+      const first = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      await e.converge(first.id);
+      const before = JSON.stringify(await e.request(first.id));
+      const result = await e.worker().run();
+      expect(result).toMatchObject({ requests: 0, transitions: 0 });
+      expect(JSON.stringify(await e.request(first.id))).toBe(before);
+      const second = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      await e.converge(second.id);
+      await expectSubjectGone(e);
+      await expectNoPii(e, second.id);
+      await expectNoPii(e, first.id);
+    });
+
+    it("works without an archive tier", async () => {
+      const e = await erasureScenario(factory, { seedArchive: false });
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      await e.converge(created.id, undefined, { noArchive: true });
+      for (const id of ["act-s1", "act-s2"])
+        expect(await e.s.store.events.get(projectId, id as EventId)).toBeNull();
+      expect(
+        await e.s.store.events.get(projectId, "act-b1" as EventId),
+      ).not.toBeNull();
+      expect(await e.request(created.id)).toMatchObject({
+        state: "done",
+        maskSnapshotId: null,
+      });
+    });
+
+    describe("archive lease (Verification (e))", () => {
+      it("waits while an archival holder is live and takes over once it expired", async () => {
+        const e = await erasureScenario(factory, { seedArchive: false });
+        const created = await e.service.request(projectId, {
+          kind: "email",
+          value: SUBJECT,
+        });
+        const faults = new FaultInjector().arm({
+          op: "events.deleteBatch",
+          nth: 1,
+          when: "after",
+        });
+        await expect(
+          e.s.worker({ faults }).run(projectId),
+        ).rejects.toBeInstanceOf(InjectedFault);
+        const result = await e.worker().run();
+        expect(result.blocked).toBe(1);
+        expect((await e.request(created.id)).state).toBe("received");
+        await e.converge(created.id);
+        await expectSubjectGone(e);
+        const state = await e.s.store.meta.getArchiveState(projectId);
+        expect(state?.batch).toBeUndefined();
+        expect(state?.lease).toBeUndefined();
+      });
+
+      it.each<[string, string, "before" | "after", number]>([
+        ["after the append but before MARK", "archive.append", "after", 1],
+        ["before the append took effect", "archive.append", "before", 1],
+        ["after MARK", "meta.compareAndSetArchiveState", "after", 3],
+      ])(
+        "drives an in-flight batch %s to completion before masking, so the subject cannot be committed after the mask",
+        async (_name, op, when, nth) => {
+          const e = await erasureScenario(factory, { seedArchive: false });
+          const created = await e.service.request(projectId, {
+            kind: "email",
+            value: SUBJECT,
+          });
+          const faults = new FaultInjector().arm({ op, nth, when });
+          await expect(
+            e.s.worker({ faults }).run(projectId),
+          ).rejects.toBeInstanceOf(InjectedFault);
+          const state = await e.s.store.meta.getArchiveState(projectId);
+          expect(state?.batch).toBeDefined();
+          await e.converge(created.id);
+          await expectSubjectGone(e);
+          // The abandoned or finished batch left nothing of the subject in the archive.
+          expect(
+            (await e.s.archive.query({ projectId, limit: 100 })).items.map(
+              (item) => item.eventId,
+            ),
+          ).not.toContain("arch-s1");
+        },
+      );
+
+      it("catches rows a stale archival holder appends after the mask, at completion", async () => {
+        const e = await erasureScenario(factory, { seedArchive: false });
+        const created = await e.service.request(projectId, {
+          kind: "email",
+          value: SUBJECT,
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let entered!: () => void;
+        const parked = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        // The archival holder scanned the subject's rows and stalls before its append lands.
+        const stale = e.s
+          .worker({ archive: gatedArchive(e.s.archive, gate, entered) })
+          .run(projectId);
+        await parked;
+        e.s.clock.advance(2 * TIMEOUT_MS + 1);
+        await e.worker({ retentionSec: 3600 }).run();
+        expect((await e.request(created.id)).state).toBe("archive-erased");
+        expect(
+          await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
+        ).toBeNull();
+        // The stale holder wakes up: its rows land in the archive, unmasked, then it loses its lease.
+        release();
+        expect((await stale).status).toBe("lost");
+        expect(
+          await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
+        ).not.toBeNull();
+        e.s.clock.advance(3601_000);
+        await e.worker({ retentionSec: 3600 }).run();
+        expect((await e.request(created.id)).state).toBe("done");
+        await expectSubjectGone(e);
+        await expectNoPii(e, created.id);
+      });
+
+      it("catches a late event archived after the mask when it completes", async () => {
+        const e = await erasureScenario(factory);
+        const created = await e.service.request(projectId, {
+          kind: "email",
+          value: SUBJECT,
+        });
+        await e.worker({ retentionSec: 3600 }).run();
+        expect((await e.request(created.id)).state).toBe("archive-erased");
+        // A message the consumer had already passed commits an old event of the subject, and the
+        // archival worker moves it to the archive after the mask.
+        e.s.clock.advance(60_000);
+        await e.addEvent("late", "2024-01-01T00:03:00.000Z", SUBJECT);
+        e.s.clock.advance(2 * TIMEOUT_MS);
+        await e.s.worker().run(projectId);
+        expect(
+          await e.s.archive.getEvent(projectId, "late" as EventId),
+        ).not.toBeNull();
+        e.s.clock.advance(3600_000);
+        await e.worker({ retentionSec: 3600 }).run();
+        expect((await e.request(created.id)).state).toBe("done");
+        expect(
+          await e.s.archive.getEvent(projectId, "late" as EventId),
+        ).toBeNull();
+        await expectNoPii(e, created.id);
+      });
+    });
+
+    describe("fault injection", () => {
+      const ops: readonly (readonly [string, number])[] = [
+        ["meta.compareAndSetErasureRequest", 1],
+        ["meta.compareAndSetErasureRequest", 2],
+        ["meta.compareAndSetErasureRequest", 3],
+        ["meta.compareAndSetErasureRequest", 4],
+        ["index.lookup", 1],
+        ["index.remove", 1],
+        ["index.remove", 2],
+        ["events.get", 1],
+        ["events.deleteBatch", 1],
+        ["events.deleteBatch", 2],
+        ["blob.delete", 1],
+        ["blob.put", 1],
+        ["blob.get", 1],
+        ["archive.deleteWhere", 1],
+        ["archive.deleteWhere", 2],
+        ["archive.hardErase", 1],
+        ["archive.expireSnapshots", 1],
+      ];
+      for (const [op, nth] of ops)
+        for (const when of ["before", "after"] as const)
+          it(`ends clean after a crash ${when} ${op} call ${nth}`, async () => {
+            const e = await erasureScenario(factory);
+            const created = await e.service.request(projectId, {
+              kind: "email",
+              value: SUBJECT,
+            });
+            const faults = new FaultInjector().arm({ op, nth, when });
+            const done = await e.converge(created.id, faults);
+            expect(done.state).toBe("done");
+            expect(faults.fired).toHaveLength(1);
+            await expectSubjectGone(e);
+            await expectNoPii(e, created.id);
+            // The mask and the rewrite ran exactly for the subject's archive rows.
+            expect(
+              (await e.s.archive.query({ projectId, limit: 100 })).items.map(
+                (item) => item.eventId,
+              ),
+            ).toEqual(["arch-b1"]);
+          });
+    });
+  });
+}

@@ -1,5 +1,6 @@
 import {
   type ActiveStore,
+  type ArchiveErasureSelector,
   type ArchiveState,
   type ArchiveStore,
   BlobInvalidKeyError,
@@ -2243,6 +2244,15 @@ export interface ArchiveContractOptions extends ContractOptions {
   erasure?: boolean;
 }
 
+/**
+ * The reduced selector a contract case sends. Engines under test store the identity reduction for
+ * these columns (the HMAC reducer is M4k), so a reduced key carries the plain value as its digest.
+ */
+const reducedEmail = (email: string): ArchiveErasureSelector => ({
+  kind: "reduced",
+  keys: [{ field: "email", version: "identity", digest: email }],
+});
+
 export function archiveStoreContract(
   factory: Factory<ArchiveStore>,
   options: ArchiveContractOptions,
@@ -2601,7 +2611,8 @@ export function archiveStoreContract(
         const deleted = await a.deleteWhere({
           erasureId: "isolated" as ErasureId,
           projectId: project,
-          selector: { kind: "email", value: "subject@example.org" },
+          selector: reducedEmail("subject@example.org"),
+          before: t(10),
         });
         expect(deleted.rowsDeleted).toBe(2);
         expect(
@@ -2613,7 +2624,8 @@ export function archiveStoreContract(
         const none = await a.deleteWhere({
           erasureId: "nothing" as ErasureId,
           projectId: project,
-          selector: { kind: "email", value: "nobody@example.org" },
+          selector: reducedEmail("nobody@example.org"),
+          before: t(10),
         });
         expect(none).toMatchObject({ rowsDeleted: 0, snapshotId: null });
         // repeating an erasure id does not delete or report differently
@@ -2621,15 +2633,39 @@ export function archiveStoreContract(
           await a.deleteWhere({
             erasureId: "isolated" as ErasureId,
             projectId: project,
-            selector: { kind: "email", value: "subject@example.org" },
+            selector: reducedEmail("subject@example.org"),
+            before: t(10),
           }),
         ).toMatchObject({ rowsDeleted: 2 });
       },
     );
+    it.skipIf(!erasure)(
+      "masks a reduced selector only up to its before bound",
+      async () => {
+        const a = await setup();
+        await a.append({
+          batchId: "bounded",
+          dayRange: [day, day],
+          rows: [
+            event("early", 2, { user: { email: "bound@example.org" } }),
+            event("late", 8, { user: { email: "bound@example.org" } }),
+          ],
+        });
+        const deleted = await a.deleteWhere({
+          erasureId: "bounded" as ErasureId,
+          projectId: project,
+          selector: reducedEmail("bound@example.org"),
+          before: t(5),
+        });
+        expect(deleted.rowsDeleted).toBe(1);
+        expect(await a.getEvent(project, "early" as EventId)).toBeNull();
+        expect(await a.getEvent(project, "late" as EventId)).not.toBeNull();
+      },
+    );
     for (const selector of [
-      { kind: "email", value: "subject@example.org" },
+      reducedEmail("subject@example.org"),
       { kind: "eventIds", eventIds: ["a" as EventId, "b" as EventId] },
-    ] satisfies SubjectSelector[]) {
+    ] satisfies ArchiveErasureSelector[]) {
       it.skipIf(!erasure)(
         `masks and hard-erases by ${selector.kind} while preserving other rows`,
         async () => {
@@ -2639,6 +2675,7 @@ export function archiveStoreContract(
             erasureId: "erasure" as ErasureId,
             projectId: project,
             selector,
+            before: t(10),
           });
           expect(deleted.rowsDeleted).toBe(2);
           expect(deleted.files.length).toBeGreaterThan(0);

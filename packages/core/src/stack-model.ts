@@ -83,7 +83,7 @@ export const CRON_JOBS = [
   schedule: string;
   role: FunctionRole;
   archiveRole?: FunctionRole;
-}[]; // TODO(M4j): the erasure-worker handler.
+}[]; // The erasure-worker handler is `ErasureWorker` (erasure.ts); TODO(M4k): platform wiring.
 /** Cron jobs every function-compute stack schedules; the rest need the archive feature. */
 export const FUNCTION_CRON_JOBS: ReadonlySet<string> = new Set([
   "staged-recovery",

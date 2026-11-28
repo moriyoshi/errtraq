@@ -1,4 +1,5 @@
 import { isProjectId, isTimestamp } from "./domain.js";
+import type { ErasureSuppression } from "./erasure.js";
 import { RecordGroupTooLarge } from "./errors.js";
 import type {
   ActiveStore,
@@ -29,6 +30,12 @@ export class RecordHandler {
       logger: Logger;
       kv?: KV;
       rateRejection?: RateRejectionConfig;
+      /**
+       * The erasure suppression list. The consumer checks it before publishing a record, but an
+       * erasure can arrive while the record waits in the queue, so the handler checks again
+       * before any rate check or store write.
+       */
+      suppression?: ErasureSuppression;
     },
   ) {
     if (!options.store.capabilities.recordEvents)
@@ -167,6 +174,12 @@ export class RecordHandler {
             if (item.topic !== "record" || !item.message.groupKey)
               throw new PoisonRecord();
             const value = await this.decode(item);
+            if (await this.options.suppression?.matches(value.event)) {
+              // Dropped without a trace: the subject asked for erasure after this was queued.
+              actions.set(item.id, "ack");
+              index++;
+              continue;
+            }
             const size = new TextEncoder().encode(JSON.stringify(value)).length;
             if (size > 3 * 1024 * 1024) throw new PoisonRecord();
             if (prefix.length && bytes + size > 3 * 1024 * 1024) break;
@@ -193,7 +206,6 @@ export class RecordHandler {
             let admitted = prefix;
             const cap = this.options.rateRejection?.newIssueCap;
             const first = prefix[0];
-            // TODO(M4): the consumer must apply erasure suppression before any rate check or publish.
             if (rejector && cap && first) {
               groupIdentity ??= first.occurrence;
               if (

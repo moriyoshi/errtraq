@@ -1,4 +1,5 @@
 import type {
+  ArchiveErasureSelector,
   Clock,
   Cursor,
   EventPage,
@@ -6,7 +7,6 @@ import type {
   IdGen,
   Page,
   StoredEvent,
-  SubjectSelector,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -98,14 +98,32 @@ export function eventOrder(a: StoredEvent, b: StoredEvent): number {
   );
 }
 
-export function matchesSubject(
+/** The `StoredEvent.user` property a reduced key's field refers to. */
+const USER_PROPERTY = {
+  userId: "id",
+  email: "email",
+  username: "username",
+  ipAddress: "ipAddress",
+} as const;
+
+/**
+ * Whether an archive selector matches an event. The fake reducer is the identity (a reduced key's
+ * digest is the plain value), so a reduced key matches the event's field directly; `before` bounds
+ * reduced selectors only (an event-id selector names its rows).
+ */
+export function matchesArchiveSelector(
   event: StoredEvent,
-  selector: SubjectSelector,
+  selector: ArchiveErasureSelector,
+  before: Timestamp,
 ): boolean {
   if (selector.kind === "eventIds")
     return selector.eventIds.includes(event.eventId);
-  const key = selector.kind === "userId" ? "id" : selector.kind;
-  return event.user?.[key] === selector.value;
+  return (
+    event.receivedAt <= before &&
+    selector.keys.some(
+      (key) => event.user?.[USER_PROPERTY[key.field]] === key.digest,
+    )
+  );
 }
 
 export async function bytes(

@@ -6,6 +6,7 @@ import {
   parseEnvelope,
   parseEventPayload,
 } from "./envelope.js";
+import type { ErasureSuppression } from "./erasure.js";
 import type { ClaimCheck } from "./ingest.js";
 import { redactLogText } from "./log-redaction.js";
 import { normalizeEvent, normalizeEventId } from "./normalize.js";
@@ -58,6 +59,12 @@ export interface ConsumerOptions {
   logger: Logger;
   overflowBytes?: number;
   maxEnvelopeBytes?: number;
+  /**
+   * The erasure suppression list (M4j). An event of a suppressed subject received at or before
+   * the request is dropped before rate limiting and before it is stored or published, in direct
+   * and grouped mode alike.
+   */
+  suppression?: ErasureSuppression;
   shouldSuppress?: (
     event: import("./domain.js").StoredEvent,
   ) => boolean | Promise<boolean>;
@@ -379,10 +386,12 @@ export class ConsumerService {
             claim.receivedAt,
             payload,
           );
-          // TODO(M4): consult erasure suppression records before storing queued events.
           // Suppression and the direct-mode duplicate check come before symbolication so a
           // redelivered or suppressed event never pays for bundle loads. Neither depends on the
           // frames: suppression looks at identity fields and the duplicate check at the event ID.
+          // A suppression lookup failure rejects the delivery (it is retried), never drops it open.
+          if (await this.options.suppression?.matches(normalized.event))
+            continue;
           if (await this.options.shouldSuppress?.(normalized.event)) continue;
           if (
             this.options.recordMode !== "grouped" &&

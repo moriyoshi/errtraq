@@ -298,6 +298,14 @@ export class ArchiveWorker {
     lease.state = next;
   }
 
+  /**
+   * Extend the lease with a CAS (fencing): throws `ArchiveLeaseLostError` when another holder took
+   * over. Erasure calls it between pages and before every ledger transition.
+   */
+  async renew(lease: ArchiveLease): Promise<void> {
+    await this.advance(lease, () => {});
+  }
+
   /** Release the lease (clears it with a CAS); housekeeping and erasure use it after their work. */
   async release(lease: ArchiveLease): Promise<void> {
     await this.advance(lease, () => {}, false);

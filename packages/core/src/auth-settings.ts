@@ -15,8 +15,18 @@ function isLoopbackHttp(url: URL): boolean {
 }
 
 /** Scopes the API actually checks. Grants naming anything else are rejected. */
-export const API_SCOPES = ["event:read", "event:write"] as const;
+export const API_SCOPES = [
+  "event:read",
+  "event:write",
+  "erasure:read",
+  "erasure:write",
+] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
+/**
+ * What a minted token carries unless it asks for more. The erasure scopes are never implied: a
+ * request erases data for good, and its ledger names subjects until it is done.
+ */
+export const DEFAULT_API_SCOPES = ["event:read", "event:write"] as const;
 
 /** A value that may be a config reference where the stack file is written. */
 export type Refable<T> = T extends string

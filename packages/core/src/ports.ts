@@ -1,4 +1,5 @@
 import type {
+  ArchiveErasureSelector,
   ArchiveState,
   ArtifactBundle,
   BundleManifest,
@@ -20,9 +21,12 @@ import type {
   Project,
   ProjectId,
   ProjectKey,
+  ReducedSubjectKey,
   Release,
   ReleaseId,
   StoredEvent,
+  SubjectEventRef,
+  SubjectField,
   SubjectSelector,
   Timestamp,
 } from "./domain.js";
@@ -105,8 +109,9 @@ export interface IssueRepo {
 export interface EventRepo {
   readonly capabilities: {
     deleteStrategy: "explicit" | "ttl";
-    /** Subject erasure requires the M4 SubjectIndex and is unavailable in stage 1. */
-    deleteBySubject: false;
+    /** Whether `deleteBySubject` works. Every adapter reports `false` until M4k; the erasure
+     * worker (M4j) does not use it and goes through the `SubjectIndex` and `deleteBatch`. */
+    deleteBySubject: boolean;
   };
 
   get(projectId: ProjectId, eventId: EventId): Promise<StoredEvent | null>;
@@ -414,6 +419,12 @@ export interface PullSource {
 }
 
 export interface QueueCapabilities {
+  /**
+   * How long the physical main queue keeps an undelivered message, in seconds. The erasure
+   * worker (D8) does not complete a request before `requestedAt + retentionSec + margin`; absent,
+   * completion waits for an operator confirmation.
+   */
+  retentionSec?: number;
   delivery: "push" | "pull" | "both";
   maxBytes: number;
   delay: boolean;
@@ -495,10 +506,17 @@ export interface ArchiveStore {
     eventId: EventId,
     hintTs?: Timestamp,
   ): Promise<StoredEvent | null>;
+  /**
+   * Logical erasure: mask the project's rows matching the selector with `receivedAt <= before`
+   * (rows received after the request are new data, not the subject's erased data). Idempotent per
+   * `erasureId`: repeating an id returns the first result and masks nothing more. The selector is
+   * reduced (the archive stores reduced subject columns), never a plaintext field value.
+   */
   deleteWhere(request: {
     erasureId: ErasureId;
     projectId: ProjectId;
-    selector: SubjectSelector;
+    selector: ArchiveErasureSelector;
+    before: Timestamp;
   }): Promise<{
     snapshotId: string | null;
     rowsDeleted: number;
@@ -524,6 +542,48 @@ export interface ArchiveStore {
   capabilities: {
     rowDelete: "deletion-vector" | "position-delete" | "copy-on-write";
   };
+}
+
+/** The archive lease as the erasure worker holds it; the index fences its operations with it. */
+export interface ProjectLeaseToken {
+  projectId: ProjectId;
+  owner: string;
+  /** The `ArchiveState.version` the holder last wrote. */
+  version: number;
+  until: Timestamp;
+}
+
+/**
+ * Turns a subject value into the keys the subject index and the archive match on. M4j ships only
+ * a test fake (the identity); the HMAC reducer with peppers and normalization versions is M4k
+ * (SUBJECT_INDEX_DESIGN.md).
+ */
+export interface SubjectReducer {
+  /** Every key under which this value may be stored (all active read versions). */
+  reduce(
+    projectId: ProjectId,
+    field: SubjectField,
+    value: string,
+  ): Promise<readonly ReducedSubjectKey[]>;
+  /** False when the project has no way to match this field (no pepper, `none` indexing). */
+  supports(projectId: ProjectId, field: SubjectField): Promise<boolean>;
+}
+
+/**
+ * The erasure-facing part of the subject index (SUBJECT_INDEX_DESIGN.md). M4j defines this subset
+ * and an in-memory fake; the Parquet-on-BlobStore implementation, `append`, `compact` and
+ * `expire` are M4k (TODO(M4k)).
+ */
+export interface SubjectIndex {
+  /** Event references matching any key with `receivedAt <= before`; page until `nextCursor` is null. */
+  lookup(
+    projectId: ProjectId,
+    keys: readonly ReducedSubjectKey[],
+    before: Timestamp,
+    options: { lease?: ProjectLeaseToken; cursor?: Cursor; limit?: number },
+  ): Promise<Page<SubjectEventRef>>;
+  /** Idempotent: drop the entries of these events across all fields. */
+  remove(projectId: ProjectId, refs: readonly SubjectEventRef[]): Promise<void>;
 }
 
 export interface KV {

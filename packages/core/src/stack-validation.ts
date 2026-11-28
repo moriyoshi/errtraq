@@ -574,12 +574,12 @@ function deploymentFor(
   }
   // D6: on a function platform with an archive the archive jobs run on the archive role (its
   // engine, lease and grants live only there). Without an archive they are not scheduled, as
-  // before. TODO(M4j): `erasure-worker` stays unscheduled until its handler exists.
+  // before. TODO(M4k): `erasure-worker` stays unscheduled until a platform wires the worker.
   const archiveSplit =
     !!stack.archive && stack.platform.manifest.compute === "function";
   for (const job of CRON_JOBS) {
-    // TODO(M4j): schedule `erasure-worker` on function platforms once its handler exists; until
-    // then an EventBridge rule would only wake the archive image every five minutes for nothing.
+    // TODO(M4k): schedule `erasure-worker` on function platforms once the platform wires the
+    // worker (the handler exists since M4j, but it needs the real subject index); until then an EventBridge rule would only wake the archive image every five minutes for nothing.
     if (
       job.name === "erasure-worker" &&
       stack.platform.manifest.compute === "function"

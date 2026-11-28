@@ -7,6 +7,7 @@ import {
   type BundleCleanupLimits,
   runBundleCleanup,
 } from "./bundle-cleanup.js";
+import type { ErasureWorker } from "./erasure.js";
 import type {
   ActiveStore,
   BlobStore,
@@ -45,6 +46,8 @@ export function createCronHandler(
     /** Upper bound on events deleted per project per tick. */
     maxEventsPerProject?: number;
   },
+  /** The `erasure-worker` job (M4j); without it the job only logs that it is not implemented. */
+  erasure?: Pick<ErasureWorker, "run">,
 ): CronHandler {
   const jobs: ReadonlyMap<string, CronHandler> = new Map(
     CRON_JOBS.map((job) => [
@@ -69,6 +72,10 @@ export function createCronHandler(
         firedAt,
         cleanup.limits,
       );
+      return;
+    }
+    if (name === "erasure-worker" && erasure) {
+      await erasure.run(firedAt);
       return;
     }
     if (name === "archive-planner" && archival) {

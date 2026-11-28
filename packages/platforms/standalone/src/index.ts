@@ -454,7 +454,7 @@ export function create({
       cleanupTimer.unref();
       // The single process hosts the cron jobs too. An embedder may supply its own handler;
       // otherwise the core registry runs the archive planner and the retention job.
-      // TODO(M4j): erasure-worker is not scheduled until its handler exists.
+      // TODO(M4k): erasure-worker is not scheduled until the real subject index exists to wire it.
       const cronHandler =
         bindings.cronHandler ??
         createCronHandler(

@@ -3,6 +3,7 @@ import { mkdir, open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   API_SCOPES,
+  DEFAULT_API_SCOPES,
   DEFAULT_TOKEN_TTL_SEC,
   ERRTRAQ_DEFAULT_AUDIENCE,
   ERRTRAQ_ISSUER_PREFIX,
@@ -127,7 +128,7 @@ export async function mintToken(options: MintOptions): Promise<{
     typeof value === "string" ? value : undefined;
   const issuer =
     text(configured?.issuer) ?? `${ERRTRAQ_ISSUER_PREFIX}${options.stack.name}`;
-  const scopes = options.scopes ?? [...API_SCOPES];
+  const scopes = options.scopes ?? [...DEFAULT_API_SCOPES];
   for (const scope of scopes)
     if (!(API_SCOPES as readonly string[]).includes(scope))
       throw new Error(`Unknown scope ${scope}; use ${API_SCOPES.join(" or ")}`);

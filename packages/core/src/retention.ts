@@ -36,7 +36,8 @@ export const ownsOverflowBlob = (projectId: ProjectId, key: string) =>
  * This sweep runs only for stacks without an archive. With an archive selected, the archival
  * worker deletes events after commit and owns the overflow blobs (see archival.ts); the `retention`
  * cron job then leaves events alone and runs archive housekeeping instead (archive-housekeeping.ts).
- * TODO(M4j): hand blob keys to the subject-erasure hook.
+ * Subject erasure does not go through this sweep: the erasure worker (erasure.ts) deletes the
+ * overflow payloads of the events it purges itself.
  */
 export async function deleteExpiredEvents(
   options: RetentionSweepOptions,

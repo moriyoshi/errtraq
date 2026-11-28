@@ -723,6 +723,22 @@ currently available endpoint. Main-queue drain proof remains a blocker to claimi
 | `archive-erased` | `archive.hardErase(files)` rewrites just the touched data files without the deleted rows (cheap: files are one project-batch each), then `expireSnapshots` once the pre-rewrite snapshots age past the table's max snapshot age (set to 7 days) and orphan files are removed. | Cron, well inside the 30-day GDPR window |
 | `done` | Stamp completion time; replace the stored selector with a salted hash so the ledger is an audit trail that holds no PII. | — |
 
+**Ledger worker (M4j).** The `erasure-worker` job (`ErasureWorker`, core `erasure.ts`) resumes every
+unfinished request from its stored state; each transition is a CAS on the ledger version, and
+archive-touching steps run under the project's archive lease with the batch in flight driven to
+completion first. Completion follows D8: `done` only after `requestedAt` + main-queue retention
+(`Queue.capabilities.retentionSec`) + a margin, or an operator confirmation (`POST
+.../erasure-requests/{id}/confirm-drain/`, scope `erasure:write`); a queue that declares no retention
+waits for the operator. The KV suppression record (HMAC-keyed, `receivedAt <= requestedAt`, held until
+completion) is checked by the consumer in both modes and again by the record handler, and a lookup
+failure retries the delivery rather than admitting the event. At completion a final reconcile purges
+late active events and masks the archive once more under the derived id `<id>~reconcile`, catching
+rows a stale archival holder appended after the mask. `deleteWhere` takes a reduced selector plus a
+`before` bound, so field selectors never erase data received after the request. The ledger API
+exposes the selector kind only; `done` keeps a salted selector hash. The scopes `erasure:read` and
+`erasure:write` are never in a default minted token. Platform wiring, the real subject index and
+issue pointer repair are M4k; the engine's `deleteWhere`, `hardErase` and `expireSnapshots` are M4l.
+
 Taking the archive lease in `active-purged` is what closes the race where an in-flight batch
 containing the subject's rows would otherwise be committed *after* the archive was masked.
 Every step is idempotent (re-deleting matches nothing; DV snapshot carries
@@ -998,7 +1014,7 @@ need no further grants and the administrator credentials are used only for role 
 Selecting an archive on a function platform adds a seventh, always-split function role, `archive`
 (validation adds it to the platform's roles the way grouped recording adds `record`; naming it
 without an archive is an error). It runs the per-project archival worker, the archive planner and
-the archive-side housekeeping (and later, `TODO(M4j)`, erasure), because the DuckDB engine, the
+the archive-side housekeeping and erasure (the handler exists since M4j; scheduling and wiring on platforms is `TODO(M4k)`), because the DuckDB engine, the
 per-project lease and every archive write grant belong in one place. Core routes accordingly, only
 on function platforms (the single-process platform keeps hosting everything in one process):
 
@@ -1010,8 +1026,8 @@ on function platforms (the single-process platform keeps hosting everything in o
   its timeout and continues through a message to itself).
 - The `archive-planner` and `retention` cron jobs run on `archive` (the `retention` job's
   housekeeping needs the lease and the engine); `retention` without an archive stays on `cron` and,
-  as before, is not scheduled on function platforms. `erasure-worker` is not scheduled on function
-  platforms until its handler exists (`TODO(M4j)`).
+  as before, is not scheduled on function platforms. `erasure-worker` has a handler since M4j but is
+  not scheduled on function platforms until the real subject index and platform wiring exist (`TODO(M4k)`).
 - Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `write`,
   `delete`, `list` (overflow payloads and the `archive-overflow/` batch manifests) and archive
   `read`, `write`, `delete`; `api` gets archive `read` (federated queries); `consumer` and `cron`

@@ -1,0 +1,96 @@
+import type {
+  ActiveStore,
+  Cursor,
+  Page,
+  ProjectId,
+  ReducedSubjectKey,
+  SubjectEventRef,
+  SubjectField,
+  SubjectIndex,
+  SubjectReducer,
+  Timestamp,
+} from "@moriyoshi/errtraq-core";
+
+/**
+ * Test fake of the M4j subject reducer: the identity. A reduced key's digest is the plain value
+ * (`version: "identity"`), which is what `MemoryArchiveStore` matches on. The HMAC reducer is M4k.
+ */
+export class IdentitySubjectReducer implements SubjectReducer {
+  constructor(
+    private readonly unsupported: ReadonlySet<SubjectField> = new Set(),
+  ) {}
+  async reduce(
+    _projectId: ProjectId,
+    field: SubjectField,
+    value: string,
+  ): Promise<readonly ReducedSubjectKey[]> {
+    return this.unsupported.has(field)
+      ? []
+      : [{ field, version: "identity", digest: value }];
+  }
+  async supports(_projectId: ProjectId, field: SubjectField) {
+    return !this.unsupported.has(field);
+  }
+}
+
+const USER_PROPERTY = {
+  userId: "id",
+  email: "email",
+  username: "username",
+  ipAddress: "ipAddress",
+} as const;
+
+/**
+ * In-memory subject index. It derives its entries from the active store's events (the consumer's
+ * inline `append` is M4k), minus the refs `remove` was called for, so a test needs no separate
+ * indexing step. Entries removed stay removed even if an event with the same id reappears.
+ */
+export class MemorySubjectIndex implements SubjectIndex {
+  private readonly removed = new Set<string>();
+  /** Every `lookup` call, for assertions on leases and cutoffs. */
+  readonly lookups: { before: Timestamp; hasLease: boolean }[] = [];
+  constructor(private readonly store: Pick<ActiveStore, "events">) {}
+
+  async lookup(
+    projectId: ProjectId,
+    keys: readonly ReducedSubjectKey[],
+    before: Timestamp,
+    options: {
+      lease?: unknown;
+      cursor?: Cursor;
+      limit?: number;
+    },
+  ): Promise<Page<SubjectEventRef>> {
+    this.lookups.push({ before, hasLease: options.lease !== undefined });
+    const refs: SubjectEventRef[] = [];
+    let cursor: Cursor | undefined;
+    do {
+      const page = await this.store.events.scanOlderThan(
+        projectId,
+        "9999-12-31T23:59:59.999Z" as Timestamp,
+        { cursor, limit: 100 },
+      );
+      for (const event of page.items)
+        if (
+          event.receivedAt <= before &&
+          !this.removed.has(`${projectId}/${event.eventId}`) &&
+          keys.some(
+            (key) => event.user?.[USER_PROPERTY[key.field]] === key.digest,
+          )
+        )
+          refs.push({
+            projectId,
+            issueId: event.issueId,
+            eventId: event.eventId,
+            receivedAt: event.receivedAt,
+          });
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    const limit = options.limit ?? 100;
+    return { items: refs.slice(0, limit), nextCursor: null };
+  }
+
+  async remove(projectId: ProjectId, refs: readonly SubjectEventRef[]) {
+    for (const ref of refs) this.removed.add(`${projectId}/${ref.eventId}`);
+  }
+}

@@ -174,8 +174,8 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   },
   // D6: the archive role (worker, housekeeping, later erasure) holds every archive grant; on a
   // function platform it is the only role that writes the archive. Where no `archive` role exists
-  // (standalone, one process) the rows do not apply and no IAM is derived. TODO(M4j): erasure
-  // suppression rows.
+  // (standalone, one process) the rows do not apply and no IAM is derived. TODO(M4k): erasure
+  // rows (suppression KV for api, consumer and record; the ledger and the `erasure/` blobs).
   ...(["read", "write", "delete"] as const).map((capability) => ({
     kind: "store" as const,
     role: "archive" as const,

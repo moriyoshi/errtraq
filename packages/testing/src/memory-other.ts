@@ -22,7 +22,7 @@ import {
   copy,
   eventPage,
   FakeClock,
-  matchesSubject,
+  matchesArchiveSelector,
   page,
   stream,
 } from "./shared.js";
@@ -408,7 +408,7 @@ export class MemoryArchiveStore implements ArchiveStore {
         if (
           row.projectId === request.projectId &&
           !this.masked.has(this.rowKey(row)) &&
-          matchesSubject(row, request.selector)
+          matchesArchiveSelector(row, request.selector, request.before)
         ) {
           this.masked.add(this.rowKey(row));
           files.add(batch.file);

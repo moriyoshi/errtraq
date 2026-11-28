@@ -169,6 +169,29 @@ export type SubjectSelector =
   | { kind: "userId" | "email" | "username" | "ipAddress"; value: string }
   | { kind: "eventIds"; eventIds: EventId[] };
 
+/** The identity fields an erasure can target (the `StoredEvent.user` fields). */
+export type SubjectField = "userId" | "email" | "username" | "ipAddress";
+/**
+ * A subject value after the reducer: never reversible to the subject. `version` names the
+ * reducer version and pepper; `digest` is the HMAC (M4k). The M4j fake reducer is the identity.
+ */
+export type ReducedSubjectKey = {
+  field: SubjectField;
+  version: string;
+  digest: string;
+};
+/** What the archive masks: reduced subject keys, or explicit event ids. Never plaintext fields. */
+export type ArchiveErasureSelector =
+  | { kind: "reduced"; keys: readonly ReducedSubjectKey[] }
+  | { kind: "eventIds"; eventIds: readonly EventId[] };
+/** A reference to one active-store event found through the subject index. */
+export type SubjectEventRef = {
+  projectId: ProjectId;
+  issueId: IssueId;
+  eventId: EventId;
+  receivedAt: Timestamp;
+};
+
 export type ErasureStatus =
   | "received"
   | "active-purged"

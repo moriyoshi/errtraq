@@ -8,6 +8,7 @@ export * from "./faults.js";
 export * from "./federation.js";
 export * from "./memory-active.js";
 export * from "./memory-other.js";
+export * from "./memory-subject.js";
 export * from "./rate-rejection-pipeline.js";
 export { DeterministicIdGen, FakeClock } from "./shared.js";
 export * from "./test-auth.js";
