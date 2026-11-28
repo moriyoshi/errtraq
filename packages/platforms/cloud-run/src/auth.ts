@@ -37,7 +37,11 @@ export interface OidcVerifierOptions {
   /** Require `email` to be set, so a missing binding fails closed. */
   requireEmail?: boolean;
   verify?: typeof verifyGoogleIdToken;
-  logger?: { warn(message: string, fields?: Record<string, unknown>): void };
+  logger?: {
+    warn(message: string, fields?: Record<string, unknown>): void;
+    debug?(message: string): void;
+  };
+  logPushTokenAge?: boolean;
 }
 /**
  * Verify a Google-signed ID token from the `Authorization` header (signature, issuer, audience,
@@ -61,10 +65,23 @@ export function createOidcVerifier(
       return false;
     }
     try {
-      await verify(token, {
+      const claims = await verify(token, {
         audience: options.audience,
         ...(options.email ? { email: options.email } : {}),
       });
+      if (options.logPushTokenAge) {
+        const rawAge =
+          typeof claims.iat === "number" && Number.isFinite(claims.iat)
+            ? Math.floor(Date.now() / 1000 - claims.iat)
+            : null;
+        const age =
+          rawAge !== null && rawAge >= -60 && rawAge <= 31536000
+            ? rawAge
+            : null;
+        options.logger?.debug?.(
+          `Pub/Sub push token verification ${JSON.stringify({ ageSeconds: age, audienceMatch: true })};`,
+        );
+      }
       return true;
     } catch (error) {
       if (!(error instanceof GcpTokenVerificationError)) throw error;

@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FUNCTIONS, parseState } from "./iam.mjs";
 import { main, ok } from "./lib.mjs";
 
 /**
@@ -58,14 +61,16 @@ export async function listEntries(
   const names = services
     .map((fn) => `"${ctx.config.stack}-${fn}"`)
     .join(" OR ");
-  const filter = [
-    'resource.type="cloud_run_revision"',
-    `resource.labels.service_name=(${names})`,
-    `timestamp>="${options.since ?? since(ctx)}"`,
-    extra,
-  ]
-    .filter(Boolean)
-    .join(" AND ");
+  const filter =
+    options.filter ??
+    [
+      'resource.type="cloud_run_revision"',
+      `resource.labels.service_name=(${names})`,
+      `timestamp>="${options.since ?? since(ctx)}"`,
+      extra,
+    ]
+      .filter(Boolean)
+      .join(" AND ");
   const entries = [];
   const tokens = new Set();
   let pageToken;
@@ -335,7 +340,7 @@ export const ERROR_CLASSES = [
   ],
   [
     "tls",
-    /self[- ]signed|certificate|unable to verify|ERR_TLS|hostname\/IP|altnames/i,
+    /self[- ]signed|certificate|invalid instance identity|unable to verify|ERR_TLS|hostname\/IP|altnames/i,
   ],
   [
     "privilege",
@@ -366,9 +371,15 @@ export async function sqlErrors(ctx) {
   const expected = ctx.flags.expect;
   if (
     expected !== undefined &&
-    !["login", "tls", "privilege"].includes(expected)
+    !["login", "tls", "identity", "privilege"].includes(expected)
   )
-    throw new Error("--expect must be login, tls or privilege");
+    throw new Error("--expect must be login, tls, identity or privilege");
+  const isExpected = (line) =>
+    expected === "identity"
+      ? line.includes(
+          "Cloud SQL server certificate has an invalid instance identity",
+        )
+      : classify(line) === expected;
   const settle = secondsFlag(ctx.flags, "settle", 60);
   const wait = secondsFlag(ctx.flags, "wait", 120, { min: 1 });
   const windowStart = since(ctx);
@@ -395,10 +406,8 @@ export async function sqlErrors(ctx) {
       { deadline, since: windowStart },
     );
     if (!reportCheckReadable(listed, report)) return;
-    const seen = assembleEntries(listed.entries).some(
-      (entry) =>
-        classify(text(entry) || JSON.stringify(entry.jsonPayload ?? {})) ===
-        expected,
+    const seen = assembleEntries(listed.entries).some((entry) =>
+      isExpected(text(entry) || JSON.stringify(entry.jsonPayload ?? {})),
     );
     if (!expected || seen || listed.incomplete || ctx.clock.now() >= deadline)
       break;
@@ -420,9 +429,16 @@ export async function sqlErrors(ctx) {
   const sample = new Map();
   const entries = assembleEntries(listed.entries);
   let included = 0;
+  let identity = 0;
   for (const entry of entries) {
     const line = text(entry) || JSON.stringify(entry.jsonPayload ?? {});
     const kind = classify(line);
+    if (
+      line.includes(
+        "Cloud SQL server certificate has an invalid instance identity",
+      )
+    )
+      identity++;
     if (
       severityRank(entry.severity) < 400 &&
       kind === "other" &&
@@ -441,11 +457,11 @@ export async function sqlErrors(ctx) {
   );
   for (const [kind, line] of sample) report.info(`first ${kind} entry`, line);
   for (const kind of ["login", "tls", "privilege"]) {
-    if (kind === expected)
+    if (kind === expected || (kind === "tls" && expected === "identity"))
       report.check(
-        `expected ${kind} failure logged`,
-        counts[kind] > 0,
-        () => `${counts[kind]} entries`,
+        `expected ${expected} failure logged`,
+        (expected === "identity" ? identity : counts[kind]) > 0,
+        () => `${expected === "identity" ? identity : counts[kind]} entries`,
       );
     else if (listed.incomplete && counts[kind] === 0)
       report.skip(`no ${kind} failures logged`, "scan incomplete");
@@ -456,6 +472,12 @@ export async function sqlErrors(ctx) {
         () => `${counts[kind]} entries`,
       );
   }
+  if (expected === "identity")
+    report.check(
+      "no unrelated TLS failures logged",
+      counts.tls === identity,
+      () => `${counts.tls - identity} entries`,
+    );
   report.info(
     "connection errors",
     counts.connect === 0
@@ -466,8 +488,195 @@ export async function sqlErrors(ctx) {
   );
 }
 
+export function tokenAge(entry) {
+  const match = /Pub\/Sub push token verification (\{[^\n]*\});/.exec(
+    text(entry),
+  );
+  if (!match) return null;
+  try {
+    const value = JSON.parse(match[1]);
+    return Number.isInteger(value.ageSeconds) &&
+      value.ageSeconds >= -60 &&
+      value.ageSeconds <= 31536000 &&
+      value.audienceMatch === true
+      ? value.ageSeconds
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pushTokenAge(ctx) {
+  for (const fn of ["consumer", "record"]) {
+    const listed = await listEntries(
+      ctx,
+      [fn],
+      '"Pub/Sub push token verification"',
+      300,
+      true,
+    );
+    if (!reportCheckReadable(listed, ctx.report)) continue;
+    if (listed.incomplete) {
+      ctx.report.fail(`${fn}: token age`, "scan incomplete");
+      continue;
+    }
+    const values = listed.entries.map(tokenAge).filter((age) => age !== null);
+    if (!values.length)
+      ctx.report.fail(
+        `${fn}: token age`,
+        "no valid verified-token age; check debug logging and delivery",
+      );
+    else
+      ctx.report.info(
+        `${fn}: verified push token age`,
+        `${values[0]} seconds; audience matched`,
+      );
+  }
+}
+
+export async function coldStarts(ctx) {
+  for (const fn of ["consumer", "record", "cron"]) {
+    const listed = await listEntries(ctx, [fn], undefined, 500, true);
+    if (!reportCheckReadable(listed, ctx.report)) continue;
+    if (listed.incomplete) {
+      ctx.report.fail(`${fn}: cold start`, "scan incomplete");
+      continue;
+    }
+    const entries = listed.entries
+      .filter(
+        (e) => e.resource?.labels?.service_name === `${ctx.config.stack}-${fn}`,
+      )
+      .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+    const requests = entries.filter(
+      (e) =>
+        e.httpRequest?.requestMethod === "POST" &&
+        Number(e.httpRequest.status) >= 200 &&
+        Number(e.httpRequest.status) < 300 &&
+        /^\d+(?:\.\d+)?s$/.test(e.httpRequest.latency ?? ""),
+    );
+    if (!requests.length) {
+      ctx.report.fail(
+        `${fn}: first request`,
+        "no successful request with latency in window",
+      );
+      continue;
+    }
+    const first = requests[0];
+    ctx.report.info(`${fn}: first request latency`, first.httpRequest.latency);
+    if (requests[1])
+      ctx.report.info(
+        `${fn}: second request latency`,
+        requests[1].httpRequest.latency,
+      );
+    const start = entries.find(
+      (e) =>
+        text(e).includes("Starting new instance") &&
+        e.resource?.labels?.revision_name ===
+          first.resource?.labels?.revision_name &&
+        e.labels?.instanceId &&
+        e.labels.instanceId === first.labels?.instanceId &&
+        Date.parse(e.timestamp) <=
+          Date.parse(first.timestamp) +
+            Number.parseFloat(first.httpRequest.latency) * 1000,
+    );
+    if (start)
+      ctx.report.info(
+        `${fn}: startup evidence`,
+        "matching revision and instance started by request completion",
+      );
+    else
+      ctx.report.skip(
+        `${fn}: startup evidence`,
+        "no correlated instance start; latency alone does not prove a cold start",
+      );
+  }
+}
+
+export async function auditUsage(ctx) {
+  if (!ctx.config.statePath)
+    return ctx.report.fail(
+      "audit usage",
+      "pass --state <terraform show -json output>",
+    );
+  const parsed = parseState(
+    JSON.parse(
+      await (ctx.deps.readFile ?? ((path) => readFile(resolve(path), "utf8")))(
+        ctx.config.statePath,
+      ),
+    ),
+  );
+  const accounts = new Map(
+    FUNCTIONS.map((fn) => [ctx.names.serviceAccount(fn), fn]),
+  );
+  const filter = [
+    `timestamp>=${JSON.stringify(since(ctx))}`,
+    ...(typeof ctx.flags.until === "string"
+      ? [
+          `timestamp<=${JSON.stringify(new Date(ctx.flags.until).toISOString())}`,
+        ]
+      : []),
+    'logName:"%2Fdata_access"',
+    `(${[...accounts.keys()].map((email) => `protoPayload.authenticationInfo.principalEmail=${JSON.stringify(email)}`).join(" OR ")})`,
+  ].join(" AND ");
+  const listed = await listEntries(ctx, [], undefined, 500, true, { filter });
+  if (!reportCheckReadable(listed, ctx.report)) return;
+  if (listed.incomplete)
+    return ctx.report.fail("audit usage", "scan incomplete");
+  let total = 0;
+  for (const [email, fn] of accounts) {
+    const held = new Set(
+      parsed.bindings
+        .filter((b) => b.member === `serviceAccount:${email}`)
+        .flatMap((b) => parsed.roles.get(b.role) ?? []),
+    );
+    const used = new Set();
+    const denied = new Set();
+    for (const entry of listed.entries) {
+      if (entry.protoPayload?.authenticationInfo?.principalEmail !== email)
+        continue;
+      for (const auth of entry.protoPayload?.authorizationInfo ?? []) {
+        if (
+          typeof auth.permission !== "string" ||
+          !/^[A-Za-z0-9_.]{1,160}$/.test(auth.permission)
+        )
+          continue;
+        if (auth.granted === true) used.add(auth.permission);
+        if (auth.granted === false) denied.add(auth.permission);
+      }
+    }
+    total += used.size + denied.size;
+    ctx.report.info(
+      `${fn}: audit permissions`,
+      `granted [${[...used].sort().join(", ")}]; denied [${[...denied].sort().join(", ")}]; configured custom-role permissions not observed [${[
+        ...held,
+      ]
+        .filter((p) => !used.has(p))
+        .sort()
+        .join(", ")}]; granted outside custom roles [${[...used]
+        .filter((p) => !held.has(p))
+        .sort()
+        .join(", ")}]`,
+    );
+  }
+  if (!total)
+    ctx.report.fail(
+      "audit usage",
+      "no authorization permissions observed; check audit configuration and ingestion",
+    );
+  ctx.report.info(
+    "audit usage interpretation",
+    "observations are incomplete workload evidence; predefined roles and conditional grants require separate review",
+  );
+}
+
 async function run(ctx) {
-  const steps = { envelope: envelopeFields, errors: sqlErrors };
+  const steps = {
+    envelope: envelopeFields,
+    errors: sqlErrors,
+    token: pushTokenAge,
+    cold: coldStarts,
+    audit: auditUsage,
+  };
   for (const name of String(ctx.flags.only ?? "errors,envelope").split(","))
     if (steps[name]) await steps[name](ctx);
 }

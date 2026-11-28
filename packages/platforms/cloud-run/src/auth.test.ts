@@ -47,6 +47,40 @@ describe("OIDC verifier", () => {
     expect(result).toBe(false);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("tok.en.sig");
   });
+  it("logs only the bounded verified push token age and audience result", async () => {
+    const debug = vi.fn();
+    const verify = vi.fn(
+      async () =>
+        ({
+          iat: Math.floor(Date.now() / 1000) - 123,
+          sub: "secret-subject",
+          email: "secret-email",
+        }) as never,
+    );
+    const check = createOidcVerifier({
+      audience: "aud",
+      verify,
+      logger: { warn: vi.fn(), debug },
+      logPushTokenAge: true,
+    });
+    expect(await check(headers)).toBe(true);
+    expect(debug).toHaveBeenCalledWith(
+      'Pub/Sub push token verification {"ageSeconds":123,"audienceMatch":true};',
+    );
+    expect(JSON.stringify(debug.mock.calls)).not.toMatch(
+      /tok\.en\.sig|secret|authorization/i,
+    );
+    const rejected = createOidcVerifier({
+      audience: "aud",
+      verify: async () => {
+        throw new GcpTokenVerificationError("Unexpected ID token audience");
+      },
+      logger: { warn: vi.fn(), debug },
+      logPushTokenAge: true,
+    });
+    expect(await rejected(headers)).toBe(false);
+    expect(debug).toHaveBeenCalledTimes(1);
+  });
   it("fails closed on a missing token or binding", async () => {
     const verify = vi.fn();
     const call = (options: object, h: Record<string, string> = headers) =>

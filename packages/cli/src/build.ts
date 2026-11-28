@@ -382,7 +382,7 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
 const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createCloudRunLogger(process.env.ERRTRAQ_LOG_LEVEL);
 const auth=createGcpRuntimeAuth(process.env); const secretSource=createSecretManagerSource({tokens:auth.tokens});
 const audience=process.env.ERRTRAQ_OIDC_AUDIENCE;
-const verifyPush=createOidcVerifier({audience,email:process.env.ERRTRAQ_PUSH_SERVICE_ACCOUNT,requireEmail:true,logger});
+const verifyPush=createOidcVerifier({audience,email:process.env.ERRTRAQ_PUSH_SERVICE_ACCOUNT,requireEmail:true,logger,logPushTokenAge:true});
 const verifyCron=createOidcVerifier({audience,email:process.env.ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT,requireEmail:true,logger});
 const verifyOperator=createOidcVerifier({audience,logger});
 const queuePhysicals=${JSON.stringify(plan.queueConsumers.map((item) => item.physical))};

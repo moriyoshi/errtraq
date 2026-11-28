@@ -2534,3 +2534,7 @@ The infra descriptor receives a deployment view but not the stack name, so the C
 ## 2026-11-28 — Cloud SQL TCP certificate identity
 
 G8d keeps CA chain verification and checks an explicitly configured DNS name without a CN fallback; without a name it checks the leaf CN against the project and instance, including domain-scoped projects. The connector's per-instance leaf CN convention is not yet observed on a real instance. This slice does not fetch DNS names from the Cloud SQL Admin API: operators must supply `serverName` when needed. The configuration carries no CA mode, so the shared-CA name requirement is documented rather than enforced by the schema.
+
+## 2026-11-28 — G8 run 3 evidence
+
+A successful G8d private-IP connection without `serverName` indirectly confirms the per-instance leaf identity checked by the adapter; a wrong connection name must produce the specific instance-identity error, not just a generic TLS error. A SQL login failure alone does not establish an IAM condition denial. Cloud Run request latency is server-side latency, and startup evidence needs correlation to the same revision and instance. A fresh verified Pub/Sub token after an idle hour measures its age but does not prove an old token was accepted. Audit permissions describe only observed workload paths, and unobserved permissions are not automatically unnecessary.

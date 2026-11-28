@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   assembleEntries,
+  auditUsage,
   classify,
+  coldStarts,
   envelopeFields,
   fieldNames,
+  pushTokenAge,
   sqlErrors,
+  tokenAge,
 } from "./logs.mjs";
 import { routerFetch, testContext } from "./testing.mjs";
 
@@ -21,6 +25,124 @@ const logs = (entriesFor) =>
       }),
     ],
   ]);
+
+it("reads only well-formed verified token ages", async () => {
+  const entry = {
+    textPayload:
+      'Pub/Sub push token verification {"ageSeconds":12,"audienceMatch":true};',
+  };
+  expect(tokenAge(entry)).toBe(12);
+  expect(
+    tokenAge({
+      textPayload:
+        'Pub/Sub push token verification {"ageSeconds":12,"audienceMatch":false};',
+    }),
+  ).toBeNull();
+  const t = await testContext({ fetch: logs(() => [entry]) });
+  await pushTokenAge(t.ctx);
+  expect(t.output()).toContain("12 seconds; audience matched");
+});
+
+it("requires the specific Cloud SQL instance identity error for that negative control", async () => {
+  const generic = await testContext({
+    fetch: logs(() => [{ textPayload: "certificate expired" }]),
+    flags: { expect: "identity", wait: "5" },
+  });
+  await sqlErrors(generic.ctx);
+  expect(generic.output()).toContain("FAIL expected identity failure logged");
+  const specific = await testContext({
+    fetch: logs(() => [
+      {
+        textPayload:
+          "Cloud SQL server certificate has an invalid instance identity",
+      },
+    ]),
+    flags: { expect: "identity", wait: "5" },
+  });
+  await sqlErrors(specific.ctx);
+  expect(specific.output()).toContain("PASS expected identity failure logged");
+  expect(specific.ctx.report.summary().fail).toBe(0);
+});
+
+it("reports request latency and only correlates the same instance startup", async () => {
+  const t = await testContext({
+    fetch: logs((body) => {
+      const fn = ["consumer", "record", "cron"].find((name) =>
+        body.filter.includes(`-${name}`),
+      );
+      const resource = {
+        labels: { service_name: `gcp-g8-${fn}`, revision_name: "rev" },
+      };
+      return [
+        {
+          resource,
+          labels: { instanceId: "i" },
+          timestamp: "2026-11-28T00:00:01Z",
+          httpRequest: { requestMethod: "POST", status: 204, latency: "1.25s" },
+        },
+        {
+          resource,
+          labels: { instanceId: fn === "cron" ? "other" : "i" },
+          timestamp: "2026-11-28T00:00:01.5Z",
+          textPayload: "Starting new instance. Reason: AUTOSCALING",
+        },
+      ];
+    }),
+  });
+  await coldStarts(t.ctx);
+  expect(t.output()).toContain("consumer: first request latency: 1.25s");
+  expect(t.output()).toContain("consumer: startup evidence: matching revision");
+  expect(t.output()).toContain("SKIP cron: startup evidence");
+});
+
+it("scopes audit reads to accounts and compares recorded permissions with custom roles", async () => {
+  const state = {
+    values: {
+      root_module: {
+        resources: [
+          {
+            type: "google_project_iam_custom_role",
+            values: {
+              name: "projects/p/roles/r",
+              permissions: ["storage.objects.get", "storage.objects.list"],
+            },
+          },
+          {
+            type: "google_project_iam_member",
+            values: {
+              member:
+                "serviceAccount:gcp-g8-consumer@example-project.iam.gserviceaccount.com",
+              role: "projects/p/roles/r",
+            },
+          },
+        ],
+      },
+    },
+  };
+  const fetch = logs(() => [
+    {
+      protoPayload: {
+        authenticationInfo: {
+          principalEmail:
+            "gcp-g8-consumer@example-project.iam.gserviceaccount.com",
+        },
+        authorizationInfo: [
+          { permission: "storage.objects.get", granted: true },
+        ],
+      },
+    },
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { state: "state.json" },
+    deps: { readFile: async () => JSON.stringify(state) },
+  });
+  await auditUsage(t.ctx);
+  expect(t.output()).toContain("storage.objects.get");
+  expect(t.output()).toContain("storage.objects.list");
+  expect(JSON.parse(fetch.log[0].init.body).filter).toContain("principalEmail");
+  expect(t.output()).not.toContain("@example-project.iam");
+});
 
 describe("log parsing", () => {
   it("parses bounded names and dropped counts from the single-line format", () => {
