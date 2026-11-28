@@ -5,7 +5,30 @@ ARCHITECTURE.md. All Cloudflare numbers below are documented limits as consulted
 not guarantees that an emulator reproduces them. No account was accessed. Links point to primary
 Cloudflare or provider documentation; recheck them at implementation and before deployment.
 
-## Decisions and blockers
+## Owner decisions (2026-11-28)
+
+1. **Archive: keep R2 Data Catalog in M6 through a native Workers committer.** Not deferred and
+   not delegated to another runtime. Add archive slices (see "Archive slices" below) before M6i;
+   M6 closes only with a working R2 Data Catalog `ArchiveStore` that passes `archiveStoreContract`
+   and the M4 crash and erasure matrix locally. Any new library for Parquet or Iceberg needs
+   approval with reasons first.
+2. **Authorization: whole-resource bindings.** A Worker either has a binding or not; a grant the
+   model cannot enforce (read-only, prefix-scoped) is rejected or made visible, never simulated.
+   Split Workers or resources where isolation matters. The N15 type changes and the value-secret
+   model are approved for M6a; UI hosting stays the platform-owned `ui` setting.
+3. **D1: proof first.** M6b proves every atomic store operation in D1 batches on Miniflare before
+   M6c; a failed proof stops and returns to the owner with alternatives (for example Durable
+   Objects).
+
+### Archive slices
+
+| Slice | Scope | Dependencies |
+| --- | --- | --- |
+| M6j | Research and spike: a Workers-compatible Parquet writer and Iceberg v3 metadata (manifests, snapshots, deletion vectors) committed through the R2 Data Catalog REST API; what local catalog and storage stand in for it (Lakekeeper plus winterbaume as in M4, or an R2 emulation); the read path for federated queries without DuckDB; library candidates with size and Workers fit, not added. | M6a. |
+| M6k | The committer and `ArchiveStore` for Workers: archival job steps, idempotent recovery, batch event-id lookup, federated read. | M6j, M6c, M6f. |
+| M6l | Erasure on the Workers archive: deletion vectors, hard erase, snapshot expiry, raw byte scan proof; the M4 crash and erasure matrix. | M6k. |
+
+## Decisions and blockers (as proposed by the plan)
 
 The owner must resolve these before M6a implementation:
 

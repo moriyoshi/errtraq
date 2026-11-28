@@ -2522,3 +2522,7 @@ The owner decided the open G8 design questions. These are the product answers; i
 - **Cron blob purpose**: keep `cron/` in the primary purpose; the AWS per-topic cron role has no inline-policy room for a dedicated purpose. Closed.
 - **Hot KV counter**: moved out of G8 to production readiness, with run 1's numbers (p50 1.4 s, p95 2.4 s for 200 concurrent increments of one key) as the baseline.
 - **Firestore TTL lag**: measure it with a cheap long-lived check (a database and one planted document, polled for up to 24 hours), planned and reviewed like run 2 and run only with the owner's go-ahead.
+
+## 2026-11-28 — M6 Cloudflare planning and owner decisions
+
+M6-plan ([M6_PLAN.md](./M6_PLAN.md)): D1 transactional batches do not implement the SQL store's interactive transaction callbacks, so every atomic operation must be proven in batches before a D1 adapter is advertised. Cloudflare Queues does not guarantee ordering, so grouped recording is rejected on Cloudflare. Workers KV is eventually consistent with one write per key per second and cannot implement the KV port's atomic increment; a D1-backed KV is planned. Owner decisions the same day: R2 Data Catalog stays in M6 through a native Workers Iceberg committer (archive slices M6j-M6l), Cloudflare authorization is whole-resource bindings with unenforceable grants rejected or made visible, and the D1 proof (M6b) comes before the D1 store.
