@@ -33,6 +33,12 @@ export interface UiManifest {
 export const UI_BUILD_DIRECTORY = "ui";
 export const UI_SITE_DIRECTORY = "site";
 export const UI_MANIFEST_FILE = "manifest.json";
+/**
+ * The files Terraform uploads as Workers static assets: the identity copy of every manifest file
+ * and nothing else (no `.br` / `.gz` variants, no runtime manifest: Cloudflare compresses at the
+ * edge, and an uploaded variant would be a public asset of its own).
+ */
+export const UI_WORKERS_DIRECTORY = "workers";
 export const UI_RUNTIME_MANIFEST = ".errtraq-ui-manifest.json";
 /** Hashed build output (`assets/*`) never changes under one name; everything else is revalidated. */
 export const UI_IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
@@ -251,4 +257,51 @@ export async function verifyUiAssets(
       throw new Error("UI runtime manifest mismatch");
   }
   return manifest;
+}
+
+/**
+ * Copy the uploadable subset of a built UI to `<output>/ui/workers` (see `UI_WORKERS_DIRECTORY`).
+ * Run after `buildUiAssets`; it reads the verified `site` copy, never the source directory.
+ */
+export async function buildWorkersUiAssets(
+  output: string,
+  manifest: UiManifest,
+): Promise<void> {
+  const base = join(output, UI_BUILD_DIRECTORY);
+  const target = join(base, UI_WORKERS_DIRECTORY);
+  await rm(target, { recursive: true, force: true });
+  for (const asset of manifest.assets) {
+    const destination = join(target, ...asset.path.split("/"));
+    await mkdir(join(destination, ".."), { recursive: true });
+    await writeFile(
+      destination,
+      await readFile(join(base, UI_SITE_DIRECTORY, ...asset.path.split("/"))),
+    );
+  }
+}
+/** Re-check the Workers upload directory: exactly the manifest files, each matching its hash. */
+export async function verifyWorkersUiAssets(
+  buildDirectory: string,
+): Promise<void> {
+  const manifest = await verifyUiAssets(buildDirectory);
+  const root = join(buildDirectory, UI_BUILD_DIRECTORY, UI_WORKERS_DIRECTORY);
+  let found: string[];
+  try {
+    found = await collect(root, []);
+  } catch {
+    throw new Error("UI Workers assets not found: run errtraq build first");
+  }
+  const expected = manifest.assets.map((asset) => asset.path).sort();
+  if (JSON.stringify(found.sort()) !== JSON.stringify(expected))
+    throw new Error(
+      "UI Workers assets do not match the UI manifest: run errtraq build first",
+    );
+  for (const asset of manifest.assets) {
+    const bytes = await readFile(join(root, ...asset.path.split("/")));
+    if (
+      bytes.length !== asset.size ||
+      createHash("sha256").update(bytes).digest("base64") !== asset.contentHash
+    )
+      throw new Error(`UI Workers asset hash mismatch: ${asset.path}`);
+  }
 }

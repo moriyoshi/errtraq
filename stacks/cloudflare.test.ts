@@ -18,6 +18,7 @@ import archive from "./cloudflare-archive.ts";
 import bootstrap from "./cloudflare-bootstrap.ts";
 import erasure from "./cloudflare-erasure.ts";
 import perTopic from "./cloudflare-per-topic.ts";
+import ui from "./cloudflare-ui.ts";
 
 const names = (items: { binding: { name: string } }[]) =>
   items.map((item) => item.binding.name).sort();
@@ -448,5 +449,101 @@ describe("the native archive (M6k5)", () => {
       },
     });
     expect(found({ archive: existing })).toEqual([]);
+  });
+});
+
+describe("the web UI as Workers static assets (M6h)", () => {
+  const view = deriveDeployment(ui);
+  const generated = () => {
+    const result = generate(ui as ResolvedStack, options(view));
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    return JSON.parse(result.files["main.tf.json"] ?? "{}").module.platform;
+  };
+  const build = (config: Record<string, unknown>) =>
+    cloudflare({ accountId: ACCOUNT_ID, exposure, ...config } as never);
+  it("validates and gives the assets to the API Worker only, with the API and internal routes first", () => {
+    expect(validateStack(ui)).toEqual([]);
+    const platform = generated();
+    for (const id of ["ingest", "consumer", "cron"])
+      expect(platform.functions[id].assets).toBeUndefined();
+    expect(platform.functions.api.assets).toMatchObject({
+      html_handling: "auto-trailing-slash",
+      not_found_handling: "none",
+      run_worker_first: ["/api", "/api/*", "/_errtraq/*"],
+    });
+  });
+  it("sets the cache policy in the _headers rules: hashed files are immutable, HTML cannot be framed", () => {
+    const headers: string = generated().functions.api.assets.headers;
+    expect(headers).toContain(
+      "/assets/*\n  Cache-Control: public, max-age=31536000, immutable",
+    );
+    expect(headers).toContain(
+      "Content-Security-Policy: frame-ancestors 'none'",
+    );
+    expect(headers).toContain("X-Content-Type-Options: nosniff");
+    // The shell and the other files keep Cloudflare's own revalidating default.
+    expect(headers.split("/assets/*")[0]).not.toContain("Cache-Control");
+  });
+  it("delivers the sign-in settings and the CORS origins to the API Worker's module input", () => {
+    const platform = generated();
+    expect(platform.api_cors_origins).toEqual(["https://ui.example.com"]);
+    expect(platform.auth_config.proxy).toMatchObject({
+      preset: "cloudflare-access",
+      kind: "signed",
+    });
+  });
+  it("needs the API in a Worker of its own, exposed over HTTP", () => {
+    expect(() => build({ ui: { directory: "ui" }, split: ["ingest"] })).toThrow(
+      /Worker of its own/,
+    );
+    expect(() =>
+      build({
+        ui: { directory: "ui" },
+        http: ["ingest"],
+        exposure: { ingest: exposure.ingest },
+      }),
+    ).toThrow(/api role exposed over HTTP/);
+    expect(() => build({ ui: { directory: "ui" } })).not.toThrow();
+    expect(() => build({ ui: { directory: "" } })).toThrow();
+    expect(() => build({ ui: { directory: "ui", extra: 1 } })).toThrow();
+  });
+  it("accepts exact HTTP(S) origins only, and only with the API served", () => {
+    for (const origin of [
+      "*",
+      "https://ui.example.com/",
+      "https://ui.example.com/path",
+      "ftp://ui.example.com",
+      "ui.example.com",
+    ])
+      expect(() => build({ apiCorsOrigins: [origin] })).toThrow(/CORS origin/);
+    expect(() => build({ apiCorsOrigins: [] })).toThrow();
+    expect(() =>
+      build({
+        apiCorsOrigins: ["https://ui.example.com", "http://localhost:5173"],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      build({
+        apiCorsOrigins: ["https://ui.example.com"],
+        http: ["ingest"],
+        exposure: { ingest: exposure.ingest },
+      }),
+    ).toThrow(/apiCorsOrigins needs the api role/);
+  });
+  it("refuses the development issuer: it exists on the standalone platform only", () => {
+    expect(() => build({ devIssuer: true })).toThrow(/standalone/);
+    expect(() => build({ devIssuer: { port: 8787 } })).toThrow(/standalone/);
+  });
+  it("still refuses an unsigned proxy and a sign-in setting without the API", () => {
+    expect(() =>
+      build({
+        proxyAuth: {
+          kind: "unsigned",
+          preset: "oauth2-proxy",
+          trustUnsignedHeaders: true,
+          sharedSecret: { header: "x-secret", value: "s" },
+        },
+      }),
+    ).toThrow(/Unsigned identity headers/);
   });
 });

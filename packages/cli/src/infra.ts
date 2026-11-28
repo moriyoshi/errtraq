@@ -27,7 +27,7 @@ import { DEFAULT_LAMBDA_RUNTIME } from "@moriyoshi/errtraq-platform-aws-lambda/s
 import { WORKERS_ARTIFACT } from "@moriyoshi/errtraq-platform-cloudflare/stack";
 import type { BuildManifest } from "./build.js";
 import { terraformModulesPackage, vendorModules } from "./modules.js";
-import { verifyUiAssets } from "./ui-build.js";
+import { verifyUiAssets, verifyWorkersUiAssets } from "./ui-build.js";
 
 /** What a Cloud Run build artifact records (the bundle is an ES module run with Node 22). */
 export const CLOUD_RUN_ARTIFACT = { handler: "index.mjs", runtime: "node22" };
@@ -314,7 +314,8 @@ export async function generateInfra(
     artifacts[fn.id] = relative(resolve(output), full).split(sep).join("/");
   }
   if (
-    stack.platform.manifest.id === "aws-lambda" &&
+    (stack.platform.manifest.id === "aws-lambda" ||
+      stack.platform.manifest.id === "cloudflare") &&
     (stack.platform.config as { ui?: unknown }).ui
   ) {
     // Terraform finds the UI copy as `<build>/ui`, derived from the API function's artifact path.
@@ -334,7 +335,9 @@ export async function generateInfra(
         throw new Error(
           "UI build is not next to the function artifacts; run errtraq build first",
         );
-      await verifyUiAssets(buildDirectory);
+      if (stack.platform.manifest.id === "cloudflare")
+        await verifyWorkersUiAssets(buildDirectory);
+      else await verifyUiAssets(buildDirectory);
     }
   }
   const modules = await resolveModules(stack, repo, infraOptions);

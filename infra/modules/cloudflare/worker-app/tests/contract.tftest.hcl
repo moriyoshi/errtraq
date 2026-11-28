@@ -283,3 +283,91 @@ run "sign_in_settings_reach_only_the_api_workers" {
     error_message = "The sign-in settings are delivered as JSON."
   }
 }
+run "the_api_worker_serves_the_ui_as_static_assets" {
+  command = apply
+  variables {
+    api_cors_origins = ["https://ui.example.com"]
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+      api = {
+        roles    = ["api"]
+        http     = ["api"]
+        artifact = "tests/build/api/index.mjs"
+        exposure = { kind = "none" }
+        assets = {
+          run_worker_first = ["/api", "/api/*", "/_errtraq/*"]
+          headers          = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n"
+        }
+      }
+    }
+  }
+  assert {
+    condition     = cloudflare_workers_script.function["api"].assets.directory == "tests/build/ui/workers" && cloudflare_workers_script.function["ingest"].assets == null
+    error_message = "Only the API Worker gets the UI, from <build>/ui/workers beside the function directories."
+  }
+  assert {
+    condition     = jsonencode(cloudflare_workers_script.function["api"].assets.config.run_worker_first) == jsonencode(["/api", "/api/*", "/_errtraq/*"]) && cloudflare_workers_script.function["api"].assets.config.not_found_handling == "none" && cloudflare_workers_script.function["api"].assets.config.html_handling == "auto-trailing-slash"
+    error_message = "The API and internal routes run the Worker first, and Cloudflare never answers a missing file with the shell itself."
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.type == "assets" && binding.name == "ASSETS"]) == 1 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "assets"]) == 0
+    error_message = "The Worker with assets gets the ASSETS binding it serves the shell from, and no other Worker does."
+  }
+  assert {
+    condition     = can(regex("immutable", cloudflare_workers_script.function["api"].assets.config.headers))
+    error_message = "The _headers rules reach the asset configuration."
+  }
+  assert {
+    condition     = one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_UI_ASSETS_SHA256"]).text == sha256("assets/app-abc123.js:${filesha256("tests/build/ui/workers/assets/app-abc123.js")}\nindex.html:${filesha256("tests/build/ui/workers/index.html")}") && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_UI_ASSETS_SHA256"]) == 0
+    error_message = "The content hash of the uploaded files changes the script when any file changes."
+  }
+  assert {
+    condition     = jsondecode(one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_API_CORS_ORIGINS"]).text)[0] == "https://ui.example.com" && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_API_CORS_ORIGINS"]) == 0
+    error_message = "The CORS origins belong to the Worker that serves the API only."
+  }
+}
+run "rejects_assets_on_a_worker_that_also_serves_ingest" {
+  command = plan
+  variables {
+    functions = {
+      shared = {
+        roles    = ["ingest", "api"]
+        http     = ["ingest", "api"]
+        artifact = "tests/build/api/index.mjs"
+        exposure = { kind = "none" }
+        assets   = { run_worker_first = ["/api/*"] }
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_run_worker_first_rules_that_cannot_route" {
+  command = plan
+  variables {
+    functions = {
+      api = {
+        roles    = ["api"]
+        http     = ["api"]
+        artifact = "tests/build/api/index.mjs"
+        exposure = { kind = "none" }
+        assets   = { run_worker_first = ["api/*"] }
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_run_worker_first_with_only_negative_rules" {
+  command = plan
+  variables {
+    functions = {
+      api = {
+        roles    = ["api"]
+        http     = ["api"]
+        artifact = "tests/build/api/index.mjs"
+        exposure = { kind = "none" }
+        assets   = { run_worker_first = ["!/assets/*"] }
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}

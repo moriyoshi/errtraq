@@ -28,7 +28,9 @@ import {
   BOOTSTRAP_TOKEN_ENV,
   INGEST_RATE_LIMIT_ENV,
   LOG_LEVEL_ENV,
+  UI_ASSETS_BINDING,
 } from "./stack.js";
+import { isAssetsBinding } from "./ui-assets.js";
 
 /** What the generated entrypoint hands over: the deployed plan, its modules and the function's roles. */
 export interface WorkerDefinition {
@@ -143,6 +145,10 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
             : { archiveRetentionDays: definition.plan.archiveRetentionDays }),
           ...(definition.http.includes("api")
             ? cloudflareApiOptions(strings)
+            : {}),
+          ...(definition.http.includes("api") &&
+          isAssetsBinding(env[UI_ASSETS_BINDING])
+            ? { assets: env[UI_ASSETS_BINDING] }
             : {}),
           logger,
         }),

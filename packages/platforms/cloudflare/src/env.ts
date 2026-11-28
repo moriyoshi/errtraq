@@ -4,6 +4,7 @@ import {
 } from "@moriyoshi/errtraq-core/runtime";
 import { publicApiOrigin } from "@moriyoshi/errtraq-http";
 import {
+  API_CORS_ORIGINS_ENV,
   AUTH_CONFIG_ENV,
   PUBLIC_API_URL_ENV,
   PUBLIC_INGEST_URL_ENV,
@@ -66,18 +67,40 @@ export function cloudflareAuthSettings(
   }
   return parseAuthSettings(raw);
 }
+/** The API CORS origins (a JSON array of exact origins); the API app validates each one. */
+export function cloudflareApiCors(
+  value: string | undefined,
+): { origins: string[] } | undefined {
+  if (value === undefined || value === "") return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new Error("Invalid API CORS origins JSON");
+  }
+  if (
+    !Array.isArray(raw) ||
+    raw.length === 0 ||
+    !raw.every((item) => typeof item === "string")
+  )
+    throw new Error("API CORS origins must be a non-empty array of strings");
+  return { origins: raw };
+}
 /** The settings only the API Worker receives; never derived from request headers. */
 export function cloudflareApiOptions(env: Readonly<Record<string, string>>): {
   ingestUrl?: string;
   publicApiUrl?: string;
   auth?: AuthSettings;
+  cors?: { origins: string[] };
 } {
   const ingestUrl = cloudflareIngestUrl(env[PUBLIC_INGEST_URL_ENV]);
   const publicApiUrl = publicApiOrigin(env[PUBLIC_API_URL_ENV]);
   const auth = cloudflareAuthSettings(env[AUTH_CONFIG_ENV]);
+  const cors = cloudflareApiCors(env[API_CORS_ORIGINS_ENV]);
   return {
     ...(ingestUrl ? { ingestUrl } : {}),
     ...(publicApiUrl ? { publicApiUrl } : {}),
     ...(auth ? { auth } : {}),
+    ...(cors ? { cors } : {}),
   };
 }

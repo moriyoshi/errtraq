@@ -29,9 +29,14 @@ import {
   type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
-import { createApiApp, createIngestApp } from "@moriyoshi/errtraq-http";
+import {
+  createApiApp,
+  createIngestApp,
+  type FetchLike,
+} from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
 import { HEALTH_ROUTE } from "./stack.js";
+import { type AssetsBinding, uiShell } from "./ui-assets.js";
 
 /** The subset of a Workers `MessageBatch` the queue adapter's bridge reads and acts on. */
 export interface QueueBatchLike {
@@ -93,6 +98,16 @@ export interface HandlerOptions {
   publicApiUrl?: string;
   /** Sign-in settings (OIDC Bearer JWT, errtraq-signed JWTs, signed proxy assertions); none refuses every API call. */
   auth?: AuthSettings;
+  /** Exact origins allowed to call `/api/0/*` from a browser; a Worker has no URL-level CORS. */
+  cors?: { origins: string[] };
+  /**
+   * The `ASSETS` binding of the API Worker's static assets (the web UI). Files are answered by
+   * Cloudflare before this Worker runs; a navigation to an application route that matches no file
+   * gets the shell from here (see `uiShell`). Never served for `/api` or `/_errtraq`.
+   */
+  assets?: AssetsBinding;
+  /** Fetches the keys of a `jwksUri` issuer or proxy (the Worker's own `fetch`); a test injects one. */
+  authFetch?: FetchLike;
   clock?: Clock;
   logger?: Logger;
   cronHandler?: CronHandler;
@@ -197,9 +212,14 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
+        ...(options.cors ? { cors: options.cors } : {}),
+        ...(options.authFetch ? { authFetch: options.authFetch } : {}),
       }),
     );
   }
+  // Last among the routes: the API, the ingest app and health win over the shell.
+  if (options.http.includes("api") && options.assets)
+    app.get("*", uiShell(options.assets));
   // D6: the archive role hosts the per-project worker, which also supplies the lease discipline of
   // the housekeeping and erasure jobs. Its budget is the invocation it runs in (a queue consumer
   // or a scheduled run), never the 30 s of a request.

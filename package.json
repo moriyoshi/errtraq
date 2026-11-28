@@ -38,7 +38,8 @@
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",
     "emulate:aws-ui": "node scripts/aws-emulated/ui/run.mjs",
-    "emulate:gcp-ui": "node scripts/gcp-emulated/ui/run.mjs"
+    "emulate:gcp-ui": "node scripts/gcp-emulated/ui/run.mjs",
+    "emulate:cf-ui": "node scripts/cloudflare-emulated/ui/run.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",

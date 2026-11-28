@@ -689,3 +689,461 @@ describe("the archive role (M6k5)", () => {
     ).toBe(401);
   });
 });
+
+describe("Cloudflare Access and the browser origins (M6h)", () => {
+  const TEAM = "acme";
+  const AUD = "a".repeat(64);
+  const ISSUER = `https://${TEAM}.cloudflareaccess.com`;
+  const CERTS = `${ISSUER}/cdn-cgi/access/certs`;
+  const T0 = Date.parse("2026-01-01T00:00:00.000Z");
+  const encode = (value: unknown) =>
+    Buffer.from(
+      typeof value === "string" ? value : JSON.stringify(value),
+    ).toString("base64url");
+  async function accessKey(kid: string) {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const jwk = (await crypto.subtle.exportKey(
+      "jwk",
+      pair.publicKey,
+    )) as Record<string, unknown>;
+    return {
+      kid,
+      publicJwk: { ...jwk, kid, alg: "RS256", use: "sig" },
+      async sign(
+        claims: Record<string, unknown>,
+        header: Record<string, unknown> = {},
+      ) {
+        const input = `${encode({ alg: "RS256", kid, typ: "JWT", ...header })}.${encode(claims)}`;
+        const signature = await crypto.subtle.sign(
+          "RSASSA-PKCS1-v1_5",
+          pair.privateKey,
+          new TextEncoder().encode(input),
+        );
+        return `${input}.${Buffer.from(signature).toString("base64url")}`;
+      },
+    };
+  }
+  /** The claims of an Access application token: the audience is an array, as Cloudflare issues it. */
+  const claims = (nowMs: number, over: Record<string, unknown> = {}) => ({
+    iss: ISSUER,
+    aud: [AUD],
+    sub: "user-1",
+    email: "operator@example.com",
+    type: "app",
+    iat: Math.floor(nowMs / 1000),
+    exp: Math.floor(nowMs / 1000) + 3600,
+    ...over,
+  });
+  async function setup(
+    options: { cors?: { origins: string[] }; maxLifetimeSec?: number } = {},
+  ) {
+    const { maxLifetimeSec, ...handlerOptions } = options;
+    const store = new MemoryActiveStore();
+    const kv = new MemoryKV();
+    await bootstrapProject({
+      store,
+      kv,
+      ids: new DeterministicIdGen(),
+      orgSlug: "acme",
+      projectSlug: "web",
+    });
+    let now = T0;
+    const keys = [await accessKey("k1")];
+    let published = keys;
+    const fetches: string[] = [];
+    const authFetch = vi.fn(async (url: string) => {
+      fetches.push(url);
+      return Response.json(
+        { keys: published.map((key) => key.publicJwk) },
+        { headers: { "cache-control": "max-age=300" } },
+      );
+    });
+    const handler = createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters: { store, blob: new MemoryBlobStore(), kv },
+      clock: { now: () => toTimestamp(new Date(now)) },
+      authFetch,
+      ...handlerOptions,
+      auth: {
+        proxy: {
+          kind: "signed",
+          preset: "cloudflare-access",
+          team: TEAM,
+          audience: AUD,
+          ...(maxLifetimeSec ? { maxLifetimeSec } : {}),
+          grants: [
+            {
+              claim: "email",
+              value: "operator@example.com",
+              org: "acme",
+              scopes: ["event:read", "event:write"],
+            },
+          ],
+        },
+      } as never,
+    });
+    const call = (
+      assertion?: string,
+      path = "/api/0/organizations/acme/projects/",
+    ) =>
+      handler.fetch(
+        new Request(`https://api.example.com${path}`, {
+          headers:
+            assertion === undefined
+              ? {}
+              : { "cf-access-jwt-assertion": assertion },
+        }),
+      );
+    return {
+      handler,
+      call,
+      fetches,
+      authFetch,
+      advance: (ms: number) => {
+        now += ms;
+      },
+      now: () => now,
+      publish(next: Awaited<ReturnType<typeof accessKey>>[]) {
+        published = next;
+      },
+      keys,
+    };
+  }
+  it("accepts a token signed by a key of the team's certs for the application audience", async () => {
+    const t = await setup();
+    const token = await t.keys[0]?.sign(claims(t.now()));
+    expect((await t.call(token)).status).toBe(200);
+    expect(t.fetches).toEqual([CERTS]);
+  });
+  it("refuses a request without the assertion or with a forged one, and never reads another header", async () => {
+    const t = await setup();
+    expect((await t.call()).status).toBe(401);
+    expect((await t.call("not-a-jwt")).status).toBe(401);
+    const other = await accessKey("k1");
+    // A token signed by a key the team never published, under a kid it did.
+    expect((await t.call(await other.sign(claims(t.now())))).status).toBe(401);
+    // Unsigned algorithm, and a symmetric one.
+    for (const alg of ["none", "HS256"]) {
+      const body = `${encode({ alg, kid: "k1", typ: "JWT" })}.${encode(claims(t.now()))}`;
+      expect((await t.call(`${body}.${encode("x")}`)).status).toBe(401);
+    }
+    // A plain identity header is not a credential, with or without the assertion header's name.
+    const response = await t.handler.fetch(
+      new Request(
+        "https://api.example.com/api/0/organizations/acme/projects/",
+        {
+          headers: {
+            "cf-access-authenticated-user-email": "operator@example.com",
+            "x-forwarded-email": "operator@example.com",
+          },
+        },
+      ),
+    );
+    expect(response.status).toBe(401);
+  });
+  it("does not fall back to a Bearer token after a bad assertion", async () => {
+    const t = await setup();
+    const response = await t.handler.fetch(
+      new Request(
+        "https://api.example.com/api/0/organizations/acme/projects/",
+        {
+          headers: {
+            "cf-access-jwt-assertion": "a.b.c",
+            authorization: "Bearer a.b.c",
+          },
+        },
+      ),
+    );
+    expect(response.status).toBe(401);
+  });
+  it("refuses a wrong audience, a wrong issuer and an expired or over-long token", async () => {
+    const t = await setup();
+    const key = t.keys[0];
+    expect(key).toBeDefined();
+    const sign = (over: Record<string, unknown>) =>
+      key?.sign(claims(t.now(), over));
+    expect((await t.call(await sign({ aud: ["b".repeat(64)] }))).status).toBe(
+      401,
+    );
+    expect((await t.call(await sign({ aud: "b".repeat(64) }))).status).toBe(
+      401,
+    );
+    expect(
+      (await t.call(await sign({ iss: "https://evil.cloudflareaccess.com" })))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await t.call(
+          await sign({
+            iat: Math.floor(t.now() / 1000) - 7200,
+            exp: Math.floor(t.now() / 1000) - 3600,
+          }),
+        )
+      ).status,
+    ).toBe(401);
+    // Cloudflare's session duration can reach a month; the default cap is one day (maxLifetimeSec).
+    expect(
+      (
+        await t.call(
+          await sign({ exp: Math.floor(t.now() / 1000) + 30 * 24 * 3600 }),
+        )
+      ).status,
+    ).toBe(401);
+    // A token for an email without a grant is a 403, not a sign-in.
+    expect(
+      (await t.call(await sign({ email: "stranger@example.com" }))).status,
+    ).toBe(403);
+    // The right one still works.
+    expect((await t.call(await sign({}))).status).toBe(200);
+  });
+  it("accepts a month-long Access session only with maxLifetimeSec set to it", async () => {
+    const month = 30 * 24 * 3600;
+    const t = await setup({ maxLifetimeSec: month });
+    const token = await t.keys[0]?.sign(
+      claims(t.now(), { exp: Math.floor(t.now() / 1000) + month }),
+    );
+    expect((await t.call(token)).status).toBe(200);
+  });
+  it("follows a key rotation within the refetch limits and drops a retired key", async () => {
+    const t = await setup();
+    const k1 = t.keys[0];
+    const k2 = await accessKey("k2");
+    expect((await t.call(await k1?.sign(claims(t.now())))).status).toBe(200);
+    // Access publishes the next key alongside the old one; the first token of k2 refetches once.
+    t.publish([k1 as typeof k2, k2]);
+    t.advance(120_000);
+    expect((await t.call(await k2.sign(claims(t.now())))).status).toBe(200);
+    expect(t.fetches).toHaveLength(2);
+    // Forged kids cannot amplify the traffic: further unknown kids within a minute fetch nothing.
+    const stray = await accessKey("stray");
+    for (let i = 0; i < 5; i++)
+      expect((await t.call(await stray.sign(claims(t.now())))).status).toBe(
+        401,
+      );
+    expect(t.fetches.length).toBeLessThanOrEqual(3);
+    // The old key is retired: once the cached set expires, tokens it signed are refused.
+    t.publish([k2]);
+    t.advance(600_000);
+    expect((await t.call(await k2.sign(claims(t.now())))).status).toBe(200);
+    expect((await t.call(await k1?.sign(claims(t.now())))).status).toBe(401);
+  });
+  it("fails closed when the team's keys cannot be fetched", async () => {
+    const t = await setup();
+    t.authFetch.mockImplementation(
+      async () => new Response("down", { status: 503 }),
+    );
+    expect((await t.call(await t.keys[0]?.sign(claims(t.now())))).status).toBe(
+      401,
+    );
+  });
+  it("adds CORS headers to the API for the configured origins only, preflight included", async () => {
+    const t = await setup({ cors: { origins: ["https://ui.example.com"] } });
+    const preflight = await t.handler.fetch(
+      new Request("https://api.example.com/api/0/organizations/", {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://ui.example.com",
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "authorization",
+        },
+      }),
+    );
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(
+      "https://ui.example.com",
+    );
+    expect(
+      preflight.headers.get("access-control-allow-credentials"),
+    ).toBeNull();
+    const other = await t.handler.fetch(
+      new Request("https://api.example.com/api/0/organizations/", {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://evil.example.com",
+          "access-control-request-method": "GET",
+        },
+      }),
+    );
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+  });
+  it("parses the delivered CORS origins and rejects malformed ones", () => {
+    expect(cloudflareApiOptions({})).toEqual({});
+    expect(
+      cloudflareApiOptions({
+        ERRTRAQ_API_CORS_ORIGINS: JSON.stringify(["https://ui.example.com"]),
+      }),
+    ).toEqual({ cors: { origins: ["https://ui.example.com"] } });
+    for (const value of ["nope", "[]", '{"a":1}', "[1]"])
+      expect(() =>
+        cloudflareApiOptions({ ERRTRAQ_API_CORS_ORIGINS: value }),
+      ).toThrow();
+    // The API app itself refuses a wildcard or a path.
+    expect(() =>
+      createHandler({
+        roles: ["api"],
+        http: ["api"],
+        adapters: {
+          store: new MemoryActiveStore(),
+          blob: new MemoryBlobStore(),
+          kv: new MemoryKV(),
+        },
+        cors: { origins: ["*"] },
+      }),
+    ).toThrow(/Invalid CORS origin/);
+  });
+});
+
+describe("the web UI shell on the API Worker (M6h)", () => {
+  const SHELL = "<!doctype html><title>errtraq</title>";
+  const seen: Request[] = [];
+  const assets = {
+    fetch: async (request: Request) => {
+      seen.push(request);
+      if (new URL(request.url).pathname !== "/")
+        return new Response("no", { status: 404 });
+      if (request.headers.get("if-none-match") === '"shell"')
+        return new Response(null, {
+          status: 304,
+          headers: { etag: '"shell"' },
+        });
+      return new Response(request.method === "HEAD" ? null : SHELL, {
+        headers: { "content-type": "text/html", etag: '"shell"' },
+      });
+    },
+  };
+  const handler = (extra: Record<string, unknown> = {}) =>
+    createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        kv: new MemoryKV(),
+      },
+      assets,
+      ...extra,
+    });
+  const get = (
+    path: string,
+    headers: Record<string, string> = {},
+    method = "GET",
+  ) =>
+    handler().fetch(
+      new Request(`https://app.example.com${path}`, { method, headers }),
+    );
+  const html = { accept: "text/html,application/xhtml+xml" };
+  it("answers a navigation to an application route with the shell, and revalidates it", async () => {
+    seen.length = 0;
+    const response = await get("/issues/abc123", html);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(SHELL);
+    // The binding is asked for `/`, which the assets serve without the redirect `/index.html` gets.
+    expect(new URL(seen[0]?.url ?? "").pathname).toBe("/");
+    expect((await get("/auth/callback", html)).status).toBe(200);
+    const again = await get("/", { ...html, "if-none-match": '"shell"' });
+    expect(again.status).toBe(304);
+    const head = await get("/issues/1", html, "HEAD");
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+  });
+  it("never answers a missing script, an API route or an internal route with the shell", async () => {
+    // A script or fetch has no text/html in Accept: the Worker's own 404.
+    for (const accept of ["*/*", "application/json", "text/javascript"]) {
+      const response = await get("/assets/missing-0000.js", { accept });
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain("<!doctype");
+    }
+    expect((await get("/assets/missing-0000.js")).status).toBe(404);
+    // Even a navigation: the routes are the Worker's, spelled any way.
+    for (const path of [
+      "/api",
+      "/api/",
+      "/api/0/",
+      "/api/0/nope",
+      "/api/1/envelope/",
+      "/%61pi/0/",
+      "/_errtraq/other",
+    ]) {
+      const response = await get(path, html);
+      expect(await response.text(), path).not.toContain("<!doctype");
+    }
+    expect(await (await get("/_errtraq/health", html)).json()).toEqual({
+      status: "ok",
+    });
+    expect((await get("/api/0/", html)).status).toBe(401);
+  });
+  it("answers only GET and HEAD, and only while the assets have a shell", async () => {
+    for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
+      const response = await handler().fetch(
+        new Request("https://app.example.com/issues/1", {
+          method,
+          headers: html,
+        }),
+      );
+      expect(await response.text(), method).not.toContain("<!doctype");
+    }
+    const empty = createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        kv: new MemoryKV(),
+      },
+      assets: { fetch: async () => new Response("no", { status: 404 }) },
+    });
+    expect(
+      (
+        await empty.fetch(
+          new Request("https://app.example.com/x", { headers: html }),
+        )
+      ).status,
+    ).toBe(404);
+  });
+  it("serves no shell without the binding or on a Worker that does not serve the API", async () => {
+    const plain = createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        kv: new MemoryKV(),
+      },
+    });
+    expect(
+      (
+        await plain.fetch(
+          new Request("https://app.example.com/x", { headers: html }),
+        )
+      ).status,
+    ).toBe(404);
+    const ingest = createHandler({
+      roles: ["ingest"],
+      http: ["ingest"],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        queue: new MemoryQueue(),
+        kv: new MemoryKV(),
+      },
+      assets,
+    });
+    expect(
+      (
+        await ingest.fetch(
+          new Request("https://app.example.com/x", { headers: html }),
+        )
+      ).status,
+    ).toBe(404);
+  });
+});

@@ -905,6 +905,29 @@ a service with `invoker_iam_disabled` is reachable without the proxy), delivered
 (not Lambda's 4 KB total). An optional `iap: { members }` turns on Identity-Aware Proxy directly on
 the API service (`iap_enabled`, provider google 8.0.0 or later, no load balancer).
 
+On Cloudflare (M6h) the **API Worker serves the UI as Workers static assets**: `ui: { directory }` makes
+`errtraq build` copy the build to `<build>/ui/site` (as for the other platforms) and, additionally, the identity copy
+of every file, with no `.br` / `.gz` variants and no runtime manifest, to `<build>/ui/workers`; the `worker-app`
+module uploads exactly that directory through `cloudflare_workers_script.assets` (provider 5.29: `assets.directory` and
+`assets.config`). Cloudflare answers a file request from the assets **without running the Worker** (assets requests
+are not billed as Worker invocations, and the edge compresses and caches them), so the shared handler and the
+precompressed variants are not used here; the cache policy is the platform's `_headers` text (`UI_ASSET_HEADERS`,
+passed as `assets.config.headers`, never as a file in the upload): `assets/*` immutable, `nosniff`, `Referrer-Policy:
+no-referrer` and `frame-ancestors 'none'` on everything, and Cloudflare's own `ETag` with `max-age=0, must-revalidate`
+for the rest. `run_worker_first` lists `/api`, `/api/*` and `/_errtraq/*`, so no file can shadow the API, the ingest
+SDK routes or the health route; only GET and HEAD are answered from the assets. **`not_found_handling` is `none`,
+not `single-page-application`**: with `run_worker_first` rules Cloudflare's asset service answers every unmatched
+request with `index.html` (200), including a missing script (a test pins this against the Miniflare asset service), so
+the Worker takes the unmatched requests and serves the shell, through the `ASSETS` binding (`{ type = "assets" }`),
+only for a GET or HEAD whose `Accept` includes `text/html` outside `/api` and `/_errtraq` (the rule of the shared
+handler and the CloudFront function). The provider has no input that detects a changed file, so the module computes a
+content hash of the directory and delivers it as the variable `ERRTRAQ_UI_ASSETS_SHA256` of that script: a changed UI
+changes the script, and the next apply uploads the directory (this relies on the provider re-reading the directory
+on every script update; not provable without an account). `ui` needs the API in a Worker of its own (`split`);
+the same-origin UI needs no CORS, and `apiCorsOrigins` (a JSON array in `ERRTRAQ_API_CORS_ORIGINS`, applied by the
+application to `/api/0/*`) serves a UI hosted elsewhere. Workers cap the file count per version and the size of a file (documented
+25 MiB); the builder caps the UI at 2,000 files.
+
 **One rule for browser-facing settings.** Ingest authenticates differently from the UI and API: SDKs
 use the DSN public key from any origin, so ingest needs public CORS and a public invoker
 (`invoker_iam_disabled`) and cannot take part in IAP or OIDC. IAP, the invoker setting and ingress
@@ -1008,6 +1031,20 @@ and a JSON content type; credentialed CORS is never enabled. Settings are the pl
 and `proxyAuth`; on Lambda they travel as a module input `auth_config` and the
 `ERRTRAQ_AUTH_CONFIG` environment value (at most 3072 bytes, the whole environment being limited to
 4 KB). The SPA side is in `packages/ui/README.md`.
+
+**Cloudflare Access (M6h).** The `cloudflare-access` preset is verified in the Worker by the same portable verifier,
+never by `ctx.access` (which has static-asset and service-binding caveats) and never from a plain identity header:
+`Cf-Access-Jwt-Assertion`, RS256, issuer `https://<team>.cloudflareaccess.com`, keys from the team's
+`/cdn-cgi/access/certs` (rotation by the verifier's `kid` refetch and cache rules; an unreachable endpoint fails
+closed), and the application's audience tag (`aud` is an array in Access tokens; the verifier accepts containment).
+A request without the header or with a forged or wrong-audience one is a 401 and never falls back to a Bearer token;
+the Worker is also reachable on `workers.dev` or from a client that bypasses the edge, where only a signature from
+the team's keys passes. Access issues tokens for the application's session duration, which can reach a month: the
+default lifetime cap of 24 h refuses such a token, so set `proxyAuth.maxLifetimeSec` to the session duration. EdDSA
+is not implemented and fails closed. Only the API Worker is behind the Access application (ingest and bootstrap
+hostnames stay outside it). The development issuer exists on the standalone platform only (`errtraq dev`): Cloudflare
+rejects `devIssuer` like the other platforms, because it needs a key directory and its source lives in the standalone
+platform; a local Workers run signs in with the errtraq preset or the Access stand-in of `pnpm emulate:cf-ui`.
 
 ### Deployed bootstrap
 
@@ -1154,6 +1191,8 @@ expose explicitly (`exposure` per HTTP role: a custom domain on a zone or a work
 never Terraform inputs: the operator sets `secret_text` bindings on each script (the module lists them in its
 `secret_names` output and uses `keep_bindings`), and a `SecretSource` over the Worker's own bindings serves the
 erasure suppression secret and peppers, whose stack identifiers are those binding names.
+
+The web UI, Cloudflare Access and the browser origins are described under "Web UI hosting" and "Sign-in" (M6h).
 
 The optional `bootstrap` role is a Worker of its own, reachable only on a hostname the operator configures and
 only with `Authorization: Bearer <ERRTRAQ_BOOTSTRAP_TOKEN>` (at least 32 characters; absent or short fails

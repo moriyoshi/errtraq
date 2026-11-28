@@ -13,10 +13,26 @@ locals {
   ingest_urls    = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "ingest") && local.urls[id] != ""]
   api_urls       = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "api") && local.urls[id] != ""]
   bootstrap_urls = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].roles, "bootstrap") && local.urls[id] != ""]
-  # The sign-in settings reach only the Workers that serve the API.
+  # The sign-in settings and the browser origins reach only the Workers that serve the API.
   auth_vars = var.auth_config == null ? {} : { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) }
+  cors_vars = var.api_cors_origins == null ? {} : { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) }
+  # The built UI (`errtraq build` writes <build>/ui/workers: the identity copy of every file, nothing
+  # precompressed) sits beside the function directories, like the Lambda static site's copy. The
+  # provider has no input that detects a changed file, so the content hash of the directory rides in
+  # a variable of the script: a changed UI changes the script, and applying it uploads the directory.
+  asset_directories = { for id, fn in var.functions : id => "${dirname(dirname(fn.artifact))}/ui/workers" if fn.assets != null }
+  asset_hashes = {
+    for id, directory in local.asset_directories : id => sha256(join("\n", [
+      for file in sort(tolist(fileset(directory, "**"))) : "${file}:${filesha256("${directory}/${file}")}"
+    ]))
+  }
+  ui_vars = { for id, hash in local.asset_hashes : id => { ERRTRAQ_UI_ASSETS_SHA256 = hash } }
   vars = {
-    for id, fn in var.functions : id => merge(fn.vars, contains(fn.http, "api") ? local.auth_vars : {})
+    for id, fn in var.functions : id => merge(
+      fn.vars,
+      contains(fn.http, "api") ? merge(local.auth_vars, local.cors_vars) : {},
+      lookup(local.ui_vars, id, {}),
+    )
   }
   # Plain-text variables and resource bindings; secret_text bindings are deliberately absent (see
   # keep_bindings on the script).
@@ -26,6 +42,8 @@ locals {
       [for name in sort(keys(fn.d1)) : { type = "d1", name = name, id = fn.d1[name] }],
       [for name in sort(keys(fn.r2)) : { type = "r2_bucket", name = name, bucket_name = fn.r2[name] }],
       [for name in sort(keys(fn.queues)) : { type = "queue", name = name, queue_name = fn.queues[name] }],
+      # The Worker answers the navigations to application routes with the shell through this binding.
+      fn.assets == null ? [] : [{ type = "assets", name = "ASSETS" }],
     )
   }
 }
@@ -42,6 +60,21 @@ resource "cloudflare_workers_script" "function" {
   compatibility_date = var.compatibility_date
   bindings           = local.bindings[each.key]
   keep_bindings      = ["secret_text"]
+  # Static assets (the web UI) of the API Worker. Cloudflare answers a file request from the assets
+  # without running the Worker, except for the run_worker_first routes (the API and the internal
+  # routes, which no file may shadow). A request that matches no file runs the Worker, which serves
+  # index.html (through the ASSETS binding) for navigations only: not_found_handling stays "none"
+  # because the provider's single-page-application mode answers every unmatched request with the
+  # shell once run_worker_first rules exist. Provider 5.29 schema: assets.directory, assets.config.
+  assets = each.value.assets == null ? null : {
+    directory = local.asset_directories[each.key]
+    config = {
+      html_handling      = each.value.assets.html_handling
+      not_found_handling = each.value.assets.not_found_handling
+      run_worker_first   = each.value.assets.run_worker_first
+      headers            = each.value.assets.headers
+    }
+  }
   limits = each.value.cpu_ms == null && each.value.subrequests == null ? null : {
     cpu_ms      = each.value.cpu_ms
     subrequests = each.value.subrequests

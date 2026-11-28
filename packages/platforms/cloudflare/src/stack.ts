@@ -26,6 +26,15 @@ export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
 /** The sign-in settings (JSON); only the Worker that serves the API receives it. */
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+/** The origins allowed to call `/api/0/*` from a browser (a JSON array); only the API Worker receives it. */
+export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
+/**
+ * Content hash of the uploaded UI files, computed by the module and delivered as a variable of the
+ * Worker that serves them: a changed UI changes the script's bindings, so the next apply updates
+ * the script and the provider uploads the directory again (the provider exposes no input that
+ * would otherwise detect a changed file).
+ */
+export const UI_ASSETS_SHA256_ENV = "ERRTRAQ_UI_ASSETS_SHA256";
 /** Workers limit one environment variable to 5 KB (https://developers.cloudflare.com/workers/platform/limits/). */
 export const MAX_ENV_VALUE_BYTES = 5120;
 /**
@@ -34,6 +43,42 @@ export const MAX_ENV_VALUE_BYTES = 5120;
  * and `keep_bindings = ["secret_text"]` stops later applies from removing it.
  */
 export const BOOTSTRAP_TOKEN_ENV = "ERRTRAQ_BOOTSTRAP_TOKEN";
+/**
+ * Requests that always run the API Worker before the static assets (`assets.config.run_worker_first`
+ * rules of provider 5.29; https://developers.cloudflare.com/workers/static-assets/routing/worker-script/#run_worker_first).
+ * Every other request is looked up in the assets first and answered from them without running the
+ * Worker, and one that matches no file runs the Worker (`not_found_handling = "none"`: Cloudflare
+ * never answers with the shell itself, see the next constant). The routes are listed so that no
+ * file of the upload can ever shadow them.
+ */
+export const UI_WORKER_FIRST_ROUTES = [
+  "/api",
+  "/api/*",
+  "/_errtraq/*",
+] as const;
+/**
+ * `assets.config.not_found_handling` is `none`, not `single-page-application`. With a
+ * `run_worker_first` rule list Cloudflare gives `index.html` to EVERY request that matches no file
+ * (`has_static_routing` makes its asset service answer without the `Sec-Fetch-Mode: navigate`
+ * check, as the workers-shared asset service shows), so a script or stylesheet that is missing
+ * would arrive as a 200 HTML page. The Worker answers the unmatched request instead and serves the
+ * shell only for a GET whose `Accept` includes `text/html` (the rule of the shared UI handler and
+ * the CloudFront function), through this binding of the assets.
+ */
+export const UI_ASSETS_BINDING = "ASSETS";
+/**
+ * The `_headers` rules of the static assets (they apply to asset responses only; the Worker's own
+ * responses carry their own headers). The same text is the headers of the shared handler of the
+ * other platforms: hashed build output is immutable, and HTML cannot be framed. Cloudflare sends
+ * `ETag` and `Cache-Control: public, max-age=0, must-revalidate` for every other file.
+ */
+export const UI_ASSET_HEADERS = `/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: frame-ancestors 'none'
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+`;
 /** Internal routes; the bootstrap Worker serves the last two behind its bearer token. */
 export const HEALTH_ROUTE = "/_errtraq/health";
 export const BOOTSTRAP_ROUTE = "/_errtraq/bootstrap";
@@ -91,6 +136,15 @@ const exposure = z.union([
     workersDevSubdomain: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   }),
 ]);
+/** An exact CORS origin: scheme, host and optional port, no path; never a wildcard. */
+const corsOrigin = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+  } catch {
+    return false;
+  }
+}, "CORS origin must be an exact HTTP(S) origin without a path");
 const ingestPublicUrl = z.string().refine((value) => {
   try {
     const url = new URL(value);
@@ -168,6 +222,29 @@ export const configSchema = z
     publicIngestUrl: configReference(ingestPublicUrl).optional(),
     publicApiUrl: configReference(apiPublicOrigin).optional(),
     /**
+     * Origins allowed to call the API from a browser when the UI is hosted elsewhere. The
+     * application adds the CORS headers to `/api/0/*` (a Worker has no URL-level CORS); delivered
+     * as ERRTRAQ_API_CORS_ORIGINS to the API Worker. The bundled UI is same origin and needs none.
+     */
+    apiCorsOrigins: configReference(
+      z.array(corsOrigin).min(1).max(20),
+    ).optional(),
+    /**
+     * Serve the built web UI (a directory with `index.html`, relative to the stack file) as
+     * Workers static assets of the API Worker: same origin as the API. Cloudflare answers a file
+     * request from the assets without running the Worker; the Worker answers the navigations to
+     * application routes with the shell. The API role needs a Worker of its own (add it to `split`).
+     */
+    ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    /** The development issuer signs anyone in: it exists on the standalone platform only. */
+    devIssuer: z
+      .unknown()
+      .optional()
+      .refine(
+        (value) => value === undefined,
+        "devIssuer is only available on the standalone platform, bound to a loopback host",
+      ),
+    /**
      * OIDC Bearer JWT sign-in: claims map to an organization and scopes through `grants`; the
      * `errtraq` preset takes the public keys of `errtraq token mint` inline. Delivered as
      * ERRTRAQ_AUTH_CONFIG (JSON) to the API Worker; only `variable` references, and only for
@@ -192,6 +269,24 @@ export const configSchema = z
       issue(
         `The sign-in settings serialize to more than ${MAX_ENV_VALUE_BYTES} bytes; Workers limit one variable to 5 KB`,
       );
+    if (config.apiCorsOrigins !== undefined && !config.http.includes("api"))
+      issue("apiCorsOrigins needs the api role exposed over HTTP");
+    else if (
+      Array.isArray(config.apiCorsOrigins) &&
+      new TextEncoder().encode(JSON.stringify(config.apiCorsOrigins)).length >
+        MAX_ENV_VALUE_BYTES
+    )
+      issue(
+        `apiCorsOrigins serialize to more than ${MAX_ENV_VALUE_BYTES} bytes; Workers limit one variable to 5 KB`,
+      );
+    if (config.ui) {
+      if (!config.http.includes("api") || !config.roles.includes("api"))
+        issue("ui requires the api role exposed over HTTP");
+      else if (!config.split.includes("api"))
+        issue(
+          'ui needs the api role in a Worker of its own: the assets belong to one script and its hostname, and ingest (SDK clients on public routes) must not share them; add "api" to split',
+        );
+    }
     if (
       isObject(config.proxyAuth) &&
       (config.proxyAuth as { kind?: unknown }).kind === "unsigned"
@@ -262,6 +357,7 @@ export const manifest: PlatformManifest = {
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
     "proxyAuth.team": "string",
+    apiCorsOrigins: "string[]",
   },
   // No groupedRecordQueues: Cloudflare Queues gives no ordering, so grouped recording is never the
   // default, and queue-cf declares `grouping: "none"`, which validation rejects for a grouped stack.
@@ -279,6 +375,9 @@ export const manifest: PlatformManifest = {
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
     AUTH_CONFIG_ENV,
+    API_CORS_ORIGINS_ENV,
+    UI_ASSETS_SHA256_ENV,
+    UI_ASSETS_BINDING,
     BOOTSTRAP_TOKEN_ENV,
   ],
 };
@@ -420,6 +519,17 @@ function functionInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
     r2: groups.r2,
     queues: groups.queues,
     secret_names: secrets,
+    // Only the Worker that serves the API gets the UI; the module finds the files next to the build.
+    ...(config.ui && fn.http.includes("api") && fn.roles.includes("api")
+      ? {
+          assets: {
+            html_handling: "auto-trailing-slash",
+            not_found_handling: "none",
+            run_worker_first: [...UI_WORKER_FIRST_ROUTES],
+            headers: UI_ASSET_HEADERS,
+          },
+        }
+      : {}),
   };
 }
 const DEFAULT_BATCH_WAIT_SEC = 5;
@@ -444,10 +554,22 @@ export const infra: InfraDescriptor<Config, Settings> = {
           "Only variable references are supported for public URLs on Cloudflare",
         );
     const authConfig = authConfigInput(config);
+    if (
+      config.ui &&
+      !deployment.functions.some(
+        (fn) => fn.http.includes("api") && fn.roles.includes("api"),
+      )
+    )
+      throw new Error("ui needs the api role exposed over HTTP");
+    if (config.apiCorsOrigins !== undefined)
+      assertVariableReferencesOnly(config.apiCorsOrigins, "apiCorsOrigins");
     return {
       name: stackValue("name"),
       account_id: config.accountId,
       ...(authConfig ? { auth_config: authConfig } : {}),
+      ...(config.apiCorsOrigins
+        ? { api_cors_origins: config.apiCorsOrigins as InfraValue }
+        : {}),
       compatibility_date: config.compatibilityDate,
       functions: Object.fromEntries(
         deployment.functions.map((fn) => [fn.id, functionInput(fn, config)]),

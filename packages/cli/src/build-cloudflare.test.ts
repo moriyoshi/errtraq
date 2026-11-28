@@ -1,9 +1,17 @@
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { resolve } from "node:path";
 import { containsLocalPath } from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import loaded from "../../../stacks/cloudflare.js";
 import bootstrap from "../../../stacks/cloudflare-bootstrap.js";
+import uiStack from "../../../stacks/cloudflare-ui.js";
 import { buildStack } from "./build.js";
 import { generateInfra } from "./infra.js";
 import { formatValidation } from "./validation.js";
@@ -103,4 +111,99 @@ describe("Cloudflare build", () => {
       generateInfra(loaded, repo, resolve(temp, "cf-tamper-out"), build, false),
     ).rejects.toThrow("Build artifact hash mismatch for ingest");
   }, 60000);
+  it("copies the UI for the Workers upload without precompressed variants or the runtime manifest", async () => {
+    const site = resolve(temp, "ui-src/packages/ui/dist");
+    await mkdir(resolve(site, "assets"), { recursive: true });
+    await writeFile(
+      resolve(site, "index.html"),
+      "<!doctype html><title>x</title>",
+    );
+    // Large and repetitive: the build writes .br and .gz copies for the other platforms.
+    await writeFile(
+      resolve(site, "assets/app-1.js"),
+      "export const a = 1;\n".repeat(400),
+    );
+    const build = resolve(temp, "cf-ui-build");
+    const manifest = await buildStack(
+      uiStack,
+      repo,
+      build,
+      resolve(temp, "ui-src/stacks/cloudflare-ui.ts"),
+    );
+    expect(manifest.ui).toEqual({ directory: "ui", assets: 2 });
+    expect((await readdir(resolve(build, "ui/site/assets"))).sort()).toEqual([
+      "app-1.js",
+      "app-1.js.br",
+      "app-1.js.gz",
+    ]);
+    const files = async (directory: string) =>
+      (await readdir(directory, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) =>
+          resolve(entry.parentPath, entry.name).slice(directory.length + 1),
+        )
+        .sort();
+    expect(await files(resolve(build, "ui/workers"))).toEqual([
+      "assets/app-1.js",
+      "index.html",
+    ]);
+    expect(
+      await readFile(resolve(build, "ui/workers/assets/app-1.js"), "utf8"),
+    ).toBe("export const a = 1;\n".repeat(400));
+    // Only the API bundle is built for the UI stack's API Worker; nothing in it serves files.
+    expect(
+      await readFile(resolve(build, "api/index.mjs"), "utf8"),
+    ).not.toContain("ERRTRAQ_UI_DIR");
+    const out = resolve(temp, "cf-ui-infra");
+    await generateInfra(uiStack, repo, out, build, false);
+    const main = JSON.parse(
+      await readFile(resolve(out, "main.tf.json"), "utf8"),
+    );
+    const functions = main.module.platform.functions;
+    // The module finds <build>/ui/workers from the API artifact: ../cf-ui-build/api/index.mjs.
+    expect(functions.api.artifact).toBe("../cf-ui-build/api/index.mjs");
+    expect(functions.api.assets.run_worker_first).toEqual([
+      "/api",
+      "/api/*",
+      "/_errtraq/*",
+    ]);
+    expect(functions.ingest.assets).toBeUndefined();
+    expect(main.module.platform.api_cors_origins).toEqual([
+      "https://ui.example.com",
+    ]);
+    // A changed or missing upload file is caught before Terraform is generated.
+    await writeFile(resolve(build, "ui/workers/assets/app-1.js"), "tampered");
+    await expect(
+      generateInfra(
+        uiStack,
+        repo,
+        resolve(temp, "cf-ui-infra-2"),
+        build,
+        false,
+      ),
+    ).rejects.toThrow(/UI Workers asset hash mismatch/);
+    await rm(resolve(build, "ui/workers/assets/app-1.js"));
+    await expect(
+      generateInfra(
+        uiStack,
+        repo,
+        resolve(temp, "cf-ui-infra-3"),
+        build,
+        false,
+      ),
+    ).rejects.toThrow(/do not match the UI manifest/);
+  }, 90000);
+  it("requires the UI build when the stack serves one", async () => {
+    const build = resolve(temp, "cf-ui-missing");
+    await mkdir(build, { recursive: true });
+    await expect(
+      generateInfra(
+        uiStack,
+        repo,
+        resolve(temp, "cf-ui-missing-out"),
+        build,
+        false,
+      ),
+    ).rejects.toThrow(/Build manifest not found|Missing UI build/);
+  }, 30000);
 });

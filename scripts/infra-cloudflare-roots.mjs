@@ -6,6 +6,7 @@ import {
   generate,
   renderInfraValue,
 } from "../packages/infra-gen/dist/index.js";
+import { UI_ASSET_HEADERS } from "../packages/platforms/cloudflare/dist/stack.js";
 
 /**
  * Generated Cloudflare roots for `pnpm infra:validate`. Each root is the real generator output for
@@ -22,10 +23,22 @@ export const cloudflareFixtures = {
   "cloudflare-archive": await load("cloudflare-archive.ts"),
   // M4k3 / M6g: erasure by subject; the secrets are Worker secret names set outside Terraform.
   "cloudflare-erasure": await load("cloudflare-erasure.ts"),
+  // M6h: the web UI as static assets of the API Worker, Access sign-in and the browser origins.
+  "cloudflare-ui": await load("cloudflare-ui.ts"),
 };
+// The sign-in, CORS and UI-hash variables are compared by name (their values are JSON and a hash).
+const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256"]`;
 const probe = `
 output "test_bindings" {
-  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "plain_text" ? b.text : b.type == "d1" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}"]) }
+  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
+}
+output "test_generated_variables" {
+  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : b.name if contains(${generatedVariables}, b.name)]) }
+}
+# Read from the module's inputs: touching the provider's assets object as a whole reports its
+# deprecated serve_directly attribute (the module's own contract test checks the resource).
+output "test_assets" {
+  value = { for id, fn in var.functions : id => { directory = local.asset_directories[id], first = fn.assets.run_worker_first, not_found = fn.assets.not_found_handling, headers = fn.assets.headers } if fn.assets != null }
 }
 output "test_scripts" { value = { for id, script in cloudflare_workers_script.function : id => { name = script.script_name, file = script.content_file, keep = sort(tolist(script.keep_bindings)) } } }
 output "test_consumers" { value = { for key, consumer in cloudflare_queue_consumer.consumer : key => { script = consumer.script_name, dlq = consumer.dead_letter_queue, batch = consumer.settings.batch_size, wait = consumer.settings.max_wait_time_ms, retries = consumer.settings.max_retries } } }
@@ -53,6 +66,10 @@ run "generated_root" {
   assert {
     condition     = alltrue([for id, script in module.platform.test_scripts : script.name == "\${output.expected_name}-\${id}" && script.file == output.expected_files[id] && jsonencode(script.keep) == jsonencode(["secret_text"])])
     error_message = "Each script must upload its built artifact and keep the secrets set outside Terraform."
+  }
+  assert {
+    condition     = jsonencode(module.platform.test_generated_variables) == jsonencode(output.expected_generated_variables) && jsonencode(module.platform.test_assets) == jsonencode(output.expected_assets)
+    error_message = "The UI assets, the sign-in settings and the CORS origins reach only the Worker that serves the API."
   }
   assert {
     condition     = jsonencode(module.platform.test_consumers) == jsonencode(output.expected_consumers)
@@ -88,6 +105,18 @@ export function prepareCloudflareRoot(parent, name, version) {
   const view = deriveDeployment(stack);
   // The built bundles: a placeholder module per function, content-hashed by the module.
   mkdirSync(resolve(target, "artifacts"), { recursive: true });
+  // `errtraq build` writes the upload directory next to the function directories.
+  if (stack.platform.config.ui) {
+    mkdirSync(resolve(target, "ui/workers/assets"), { recursive: true });
+    writeFileSync(
+      resolve(target, "ui/workers/index.html"),
+      "<!doctype html>\n",
+    );
+    writeFileSync(
+      resolve(target, "ui/workers/assets/app-abc123.js"),
+      "export {};\n",
+    );
+  }
   const artifactPaths = Object.fromEntries(
     view.functions.map((fn) => [fn.id, `artifacts/${fn.id}.mjs`]),
   );
@@ -132,6 +161,18 @@ export function prepareCloudflareRoot(parent, name, version) {
           "plain_text",
           render(config.logLevel, "platform"),
         ],
+        ...(fn.http.includes("api") && config.ui
+          ? [["ASSETS", "assets", ""]]
+          : []),
+        ...(fn.http.includes("api") && config.publicApiUrl
+          ? [
+              [
+                "ERRTRAQ_PUBLIC_API_URL",
+                "plain_text",
+                render(config.publicApiUrl, "platform"),
+              ],
+            ]
+          : []),
         ...(fn.http.includes("api") && config.publicIngestUrl
           ? [
               [
@@ -209,6 +250,35 @@ export function prepareCloudflareRoot(parent, name, version) {
           ]),
         ].sort(),
       ]),
+    ),
+    expected_generated_variables: Object.fromEntries(
+      view.functions.map((fn) => [
+        fn.id,
+        [
+          ...(fn.http.includes("api") && (config.issuers || config.proxyAuth)
+            ? ["ERRTRAQ_AUTH_CONFIG"]
+            : []),
+          ...(fn.http.includes("api") && config.apiCorsOrigins
+            ? ["ERRTRAQ_API_CORS_ORIGINS"]
+            : []),
+          ...(fn.http.includes("api") && config.ui
+            ? ["ERRTRAQ_UI_ASSETS_SHA256"]
+            : []),
+        ].sort(),
+      ]),
+    ),
+    expected_assets: Object.fromEntries(
+      view.functions
+        .filter((fn) => config.ui && fn.http.includes("api"))
+        .map((fn) => [
+          fn.id,
+          {
+            directory: "./ui/workers",
+            first: ["/api", "/api/*", "/_errtraq/*"],
+            not_found: "none",
+            headers: UI_ASSET_HEADERS,
+          },
+        ]),
     ),
     expected_ingest_url: urlOf("ingest"),
     expected_api_url: urlOf("api"),

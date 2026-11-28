@@ -53,6 +53,7 @@ import {
 } from "./infra.js";
 import {
   buildUiAssets,
+  buildWorkersUiAssets,
   UI_BUILD_DIRECTORY,
   UI_RUNTIME_MANIFEST,
   UI_SITE_DIRECTORY,
@@ -284,9 +285,12 @@ export async function buildStack(
       : stack.platform.manifest.id === "cloud-run"
         ? (stack.platform.config as { ui?: { directory: string } }).ui
             ?.directory
-        : stack.platform.manifest.id === "standalone"
-          ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
-          : undefined;
+        : stack.platform.manifest.id === "cloudflare"
+          ? (stack.platform.config as { ui?: { directory: string } }).ui
+              ?.directory
+          : stack.platform.manifest.id === "standalone"
+            ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
+            : undefined;
   const awsUi =
     stack.platform.manifest.id === "aws-lambda"
       ? (
@@ -313,6 +317,9 @@ export async function buildStack(
           `UI file ${tooLarge.path} exceeds the 4 MB Lambda buffered response limit`,
         );
     }
+    // Workers static assets are uploaded from a directory of their own (no precompressed copies).
+    if (stack.platform.manifest.id === "cloudflare")
+      await buildWorkersUiAssets(output, built);
     manifest.ui = {
       directory: UI_BUILD_DIRECTORY,
       assets: built.assets.length,

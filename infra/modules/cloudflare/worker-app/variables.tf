@@ -36,6 +36,12 @@ variable "functions" {
       hostname  = optional(string)
       zone_id   = optional(string)
     })
+    assets = optional(object({
+      html_handling      = optional(string, "auto-trailing-slash")
+      not_found_handling = optional(string, "none")
+      run_worker_first   = list(string)
+      headers            = optional(string)
+    }))
     vars         = optional(map(string), {})
     d1           = optional(map(string), {})
     r2           = optional(map(string), {})
@@ -69,10 +75,28 @@ variable "functions" {
   }
   validation {
     condition = alltrue([for id, fn in var.functions :
+      fn.assets == null || (
+        contains(fn.http, "api") && !contains(fn.http, "ingest") &&
+        contains(["auto-trailing-slash", "force-trailing-slash", "drop-trailing-slash", "none"], fn.assets.html_handling) &&
+        contains(["none", "404-page", "single-page-application"], fn.assets.not_found_handling) &&
+        length(fn.assets.run_worker_first) > 0 &&
+        alltrue([for rule in fn.assets.run_worker_first : can(regex("^!?/", rule))]) &&
+        anytrue([for rule in fn.assets.run_worker_first : startswith(rule, "/")])
+      )
+    ])
+    error_message = "Static assets belong to a Worker that serves the API and not ingest, with a known html_handling and not_found_handling and run_worker_first rules that start with / or !/ (at least one without the !)."
+  }
+  validation {
+    condition = alltrue([for id, fn in var.functions :
       !contains(fn.roles, "bootstrap") || (contains(fn.secret_names, "ERRTRAQ_BOOTSTRAP_TOKEN") && length(fn.http) == 0)
     ])
     error_message = "The bootstrap Worker serves no ingest or API role and needs the ERRTRAQ_BOOTSTRAP_TOKEN secret."
   }
+}
+variable "api_cors_origins" {
+  type        = any
+  description = "Origins allowed to call the API from a browser (a list of exact origins); delivered as the JSON variable ERRTRAQ_API_CORS_ORIGINS to every Worker that serves the API. Null adds no CORS headers."
+  default     = null
 }
 variable "queue_consumers" {
   type = map(object({

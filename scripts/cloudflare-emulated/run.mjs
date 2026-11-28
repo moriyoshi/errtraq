@@ -55,6 +55,7 @@ const result = spawnSync(
     "vitest",
     "run",
     "scripts/cloudflare-emulated/e2e.test.mjs",
+    "scripts/cloudflare-emulated/ui.test.mjs",
     ...(archive ? ["scripts/cloudflare-emulated/archive.test.mjs"] : []),
   ],
   {
