@@ -289,3 +289,241 @@ it("fails instead of claiming a clean scan when pagination cannot complete", asy
   expect(t.output()).not.toContain("PASS no tls failures logged");
   expect(t.ctx.report.summary().fail).toBe(1);
 });
+
+it("retries rate limits on later pages and honors Retry-After", async () => {
+  const waits = [];
+  let at = 0;
+  let second = 0;
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      (_url, init) => {
+        const body = JSON.parse(init.body);
+        if (!body.pageToken)
+          return { body: { entries: [], nextPageToken: "next" } };
+        if (second++ === 0)
+          return {
+            status: 429,
+            headers: { "Retry-After": "3" },
+            body: { error: { status: "RESOURCE_EXHAUSTED" } },
+          };
+        return {
+          body: { entries: [{ textPayload: "ERR_TLS_CERT_ALTNAME_INVALID" }] },
+        };
+      },
+    ],
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { settle: "0" },
+    deps: {
+      clock: {
+        now: () => at,
+        sleep: async (ms) => {
+          waits.push(ms);
+          at += ms;
+        },
+      },
+    },
+  });
+  await sqlErrors(t.ctx);
+  expect(waits).toContain(3000);
+  expect(fetch.log).toHaveLength(3);
+  expect(t.output()).toContain("FAIL no tls failures logged");
+});
+
+it("settles clean scans and bounds repeated 429 responses", async () => {
+  let at = 0;
+  const waits = [];
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      () => ({
+        status: 429,
+        body: { error: { status: "RESOURCE_EXHAUSTED" } },
+      }),
+    ],
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { settle: "5" },
+    deps: {
+      clock: {
+        now: () => at,
+        sleep: async (ms) => {
+          waits.push(ms);
+          at += ms;
+        },
+      },
+    },
+  });
+  await sqlErrors(t.ctx);
+  expect(waits[0]).toBe(5000);
+  expect(at).toBeLessThanOrEqual(125000);
+  expect(t.output()).toMatch(
+    /(?:rate limit|quota).*(?:exhausted|timed out|gave up)/i,
+  );
+  expect(t.ctx.report.summary().fail).toBe(1);
+});
+
+it("polls negative controls until the expected error appears and fails if absent", async () => {
+  let reads = 0;
+  const found = await testContext({
+    fetch: logs(() =>
+      ++reads === 1 ? [] : [{ textPayload: "ERR_TLS_CERT_ALTNAME_INVALID" }],
+    ),
+    flags: { expect: "tls", wait: "20" },
+  });
+  await sqlErrors(found.ctx);
+  expect(reads).toBeGreaterThan(1);
+  expect(found.output()).toContain("PASS expected tls failure logged");
+  expect(found.ctx.report.summary().fail).toBe(0);
+  const absent = await testContext({
+    fetch: logs(() => []),
+    flags: { expect: "tls", wait: "20" },
+  });
+  await sqlErrors(absent.ctx);
+  expect(absent.output()).toContain("FAIL expected tls failure logged");
+});
+
+it("retries quota exhaustion for the envelope scan, including Retry-After dates", async () => {
+  let at = 0;
+  const waits = [];
+  let requests = 0;
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      () => {
+        if (requests++ === 0)
+          return {
+            status: 403,
+            headers: { "Retry-After": "Thu, 01 Jan 1970 00:00:04 GMT" },
+            body: { error: { status: "RESOURCE_EXHAUSTED" } },
+          };
+        return {
+          body: {
+            entries: [{ textPayload: inspect(["message"], ["orderingKey"]) }],
+          },
+        };
+      },
+    ],
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { wait: "20" },
+    deps: {
+      clock: {
+        now: () => at,
+        sleep: async (ms) => {
+          waits.push(ms);
+          at += ms;
+        },
+      },
+    },
+  });
+  await envelopeFields(t.ctx);
+  expect(waits).toEqual([4000]);
+  expect(t.ctx.report.summary().fail).toBe(0);
+  expect(requests).toBe(3);
+});
+
+it("fails negative controls on unrelated errors, invalid flags, and incomplete scans", async () => {
+  const unrelated = await testContext({
+    fetch: logs(() => [
+      { textPayload: "permission denied" },
+      { textPayload: "ERR_TLS_CERT_ALTNAME_INVALID" },
+    ]),
+    flags: { expect: "tls", wait: "20" },
+  });
+  await sqlErrors(unrelated.ctx);
+  expect(unrelated.output()).toContain("PASS expected tls failure logged");
+  expect(unrelated.output()).toContain("FAIL no privilege failures logged");
+  const invalid = await testContext({ flags: { expect: "other" } });
+  await expect(sqlErrors(invalid.ctx)).rejects.toThrow("--expect must be");
+  const incomplete = await testContext({
+    fetch: routerFetch([
+      [
+        "POST",
+        /entries:list/,
+        () => ({ body: { entries: [], nextPageToken: "same" } }),
+      ],
+    ]),
+    flags: { expect: "login", wait: "20" },
+  });
+  await sqlErrors(incomplete.ctx);
+  expect(incomplete.output()).toContain("FAIL expected login failure logged");
+  expect(incomplete.output()).toContain("FAIL Cloud Logging results complete");
+});
+
+it("honors long Retry-After without exceeding the scan budget", async () => {
+  let at = 0;
+  let calls = 0;
+  const fetch = routerFetch([
+    [
+      "POST",
+      /entries:list/,
+      () => {
+        calls++;
+        return { status: 429, headers: { "Retry-After": "300" } };
+      },
+    ],
+  ]);
+  const t = await testContext({
+    fetch,
+    flags: { expect: "tls", wait: "5" },
+    deps: {
+      clock: {
+        now: () => at,
+        sleep: async (ms) => {
+          at += ms;
+        },
+      },
+    },
+  });
+  await sqlErrors(t.ctx);
+  expect(calls).toBe(1);
+  expect(at).toBeLessThanOrEqual(5000);
+  expect(t.output()).toContain("rate limit retry budget exhausted");
+  expect(t.ctx.report.summary().fail).toBe(1);
+});
+
+it("settles by default without moving the three-hour query window", async () => {
+  let at = 1_000_000_000;
+  const started = at;
+  const sleeps = [];
+  const fetch = logs(() => []);
+  const t = await testContext({
+    fetch,
+    deps: {
+      clock: {
+        now: () => at,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          at += ms;
+        },
+      },
+    },
+  });
+  await sqlErrors(t.ctx);
+  expect(sleeps).toEqual([60_000]);
+  expect(t.output()).toContain("maximum 180 seconds");
+  expect(JSON.parse(fetch.log[0].init.body).filter).toContain(
+    new Date(started - 3 * 3_600_000).toISOString(),
+  );
+});
+
+it("polls at least twice within a short negative-control window", async () => {
+  let reads = 0;
+  const t = await testContext({
+    fetch: logs(() =>
+      ++reads === 1 ? [] : [{ textPayload: "permission denied" }],
+    ),
+    flags: { expect: "privilege", wait: "5" },
+  });
+  await sqlErrors(t.ctx);
+  expect(reads).toBe(2);
+  expect(t.output()).toContain("PASS expected privilege failure logged");
+});

@@ -6,7 +6,8 @@ import { main, ok } from "./lib.mjs";
  * G8 run 2: the push envelope field names (the `consumer` and `record` services log them at debug
  * level when `ERRTRAQ_LOG_LEVEL=debug` is set, names only, which is the only way to see whether a
  * real push carries `orderingKey` and `deliveryAttempt`), and a scan of warnings and errors for
- * Cloud SQL login, certificate and connection failures. Logging lags by seconds; reads poll.
+ * Cloud SQL login, certificate and connection failures. Clean error scans wait for ingestion
+ * (60 seconds by default); negative controls poll with --expect. Quota retries and scans are bounded.
  */
 export const probe = {
   name: "logs",
@@ -16,6 +17,25 @@ export const probe = {
 };
 
 const DEFAULT_WINDOW_MS = 3 * 3_600_000;
+const SCAN_BUDGET_MS = 120_000;
+const POLL_INTERVAL_MS = 10_000;
+
+function secondsFlag(flags, name, fallback, { min = 0, max = 600 } = {}) {
+  const raw = flags[name] ?? fallback;
+  const value =
+    typeof raw === "string" || typeof raw === "number" ? Number(raw) : NaN;
+  if (!Number.isFinite(value) || value < min || value > max)
+    throw new Error(`--${name} must be between ${min} and ${max} seconds`);
+  return value;
+}
+
+function retryAfterMs(response, now) {
+  const header = response.headers?.get("retry-after")?.trim();
+  if (!header) return 0;
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const date = Date.parse(header);
+  return Number.isFinite(date) ? Math.max(0, date - now) : 0;
+}
 
 const since = (ctx) =>
   typeof ctx.flags.since === "string"
@@ -29,14 +49,19 @@ export async function listEntries(
   extra,
   limit = 300,
   allPages = false,
+  options = {},
 ) {
+  const deadline = Math.min(
+    options.deadline ?? Infinity,
+    ctx.clock.now() + SCAN_BUDGET_MS,
+  );
   const names = services
     .map((fn) => `"${ctx.config.stack}-${fn}"`)
     .join(" OR ");
   const filter = [
     'resource.type="cloud_run_revision"',
     `resource.labels.service_name=(${names})`,
-    `timestamp>="${since(ctx)}"`,
+    `timestamp>="${options.since ?? since(ctx)}"`,
     extra,
   ]
     .filter(Boolean)
@@ -45,19 +70,51 @@ export async function listEntries(
   const tokens = new Set();
   let pageToken;
   for (let page = 0; page < (allPages ? 100 : 1); page++) {
-    const response = await ctx.http(
-      "POST",
-      "https://logging.googleapis.com/v2/entries:list",
-      {
-        json: {
-          resourceNames: [`projects/${ctx.config.project}`],
-          filter,
-          orderBy: "timestamp desc",
-          pageSize: limit,
-          ...(pageToken ? { pageToken } : {}),
+    let response;
+    let backoff = 1000;
+    for (;;) {
+      const remaining = deadline - ctx.clock.now();
+      if (remaining <= 0)
+        return {
+          status: 0,
+          entries: [],
+          incomplete: true,
+          reason: "scan time budget exhausted",
+        };
+      response = await ctx.http(
+        "POST",
+        "https://logging.googleapis.com/v2/entries:list",
+        {
+          timeoutMs: Math.min(30_000, remaining),
+          json: {
+            resourceNames: [`projects/${ctx.config.project}`],
+            filter,
+            orderBy: "timestamp desc",
+            pageSize: limit,
+            ...(pageToken ? { pageToken } : {}),
+          },
         },
-      },
-    );
+      );
+      const throttled =
+        response.status === 429 ||
+        response.json?.error?.status === "RESOURCE_EXHAUSTED";
+      if (!throttled) break;
+      const left = deadline - ctx.clock.now();
+      const delay = Math.max(backoff, retryAfterMs(response, ctx.clock.now()));
+      if (left <= 0 || delay >= left)
+        return {
+          status: response.status === 200 ? 429 : response.status,
+          entries: [],
+          incomplete: true,
+          reason: "rate limit retry budget exhausted",
+        };
+      ctx.report.info(
+        "Cloud Logging rate limited",
+        `retrying in ${delay / 1000} seconds`,
+      );
+      await ctx.clock.sleep(delay);
+      backoff = Math.min(backoff * 2, 30_000);
+    }
     if (!ok(response))
       return { status: response.status, entries: [], incomplete: false };
     entries.push(...(response.json?.entries ?? []));
@@ -154,34 +211,42 @@ export function fieldNames(entry, key) {
 
 export async function envelopeFields(ctx) {
   const { report } = ctx;
+  const wait = secondsFlag(ctx.flags, "wait", 120, { min: 1 });
+  const windowStart = since(ctx);
   for (const fn of ["consumer", "record"]) {
+    const deadline = ctx.clock.now() + wait * 1000;
     let found;
-    try {
-      found = await ctx.poll(
-        `${fn} envelope log`,
-        async () => {
-          const listed = await listEntries(
-            ctx,
-            [fn],
-            '(logName:"%2Fstdout" OR logName:"%2Fstderr" OR jsonPayload.message="Pub/Sub push envelope fields")',
-            300,
-          );
-          if (listed.status !== 200) return { failed: listed.status };
-          const entries = assembleEntries(listed.entries).filter((entry) =>
-            text(entry).includes("Pub/Sub push envelope fields"),
-          );
-          return entries.length ? { ...listed, entries } : undefined;
-        },
-        { timeoutMs: Number(ctx.flags.wait ?? 120) * 1000, intervalMs: 10_000 },
+    while (ctx.clock.now() < deadline) {
+      const listed = await listEntries(
+        ctx,
+        [fn],
+        '(logName:"%2Fstdout" OR logName:"%2Fstderr" OR jsonPayload.message="Pub/Sub push envelope fields")',
+        300,
+        false,
+        { deadline, since: windowStart },
       );
-    } catch {
-      found = undefined;
+      if (listed.status !== 200) {
+        found = { failed: listed.status, reason: listed.reason };
+        break;
+      }
+      const entries = assembleEntries(listed.entries).filter((entry) =>
+        text(entry).includes("Pub/Sub push envelope fields"),
+      );
+      if (entries.length) {
+        found = { ...listed, entries };
+        break;
+      }
+      const remaining = deadline - ctx.clock.now();
+      if (remaining > 0)
+        await ctx.clock.sleep(
+          Math.min(POLL_INTERVAL_MS, wait * 500, remaining),
+        );
     }
-    if (!found || found.failed) {
+    if (!found || found.failed !== undefined) {
       report.fail(
         `${fn}: push envelope field names logged`,
-        found?.failed
-          ? `Cloud Logging answered ${found.failed}`
+        found?.failed !== undefined
+          ? `Cloud Logging answered ${found.failed}${found.reason ? `; ${found.reason}` : ""}`
           : "no entry; is ERRTRAQ_LOG_LEVEL=debug set on the service and has a message been pushed since?",
       );
       continue;
@@ -242,23 +307,64 @@ export function classify(line) {
   return "other";
 }
 
+function reportCheckReadable(listed, report) {
+  return report.check(
+    "Cloud Logging is readable",
+    listed.status === 200,
+    `status ${listed.status}${listed.reason ? `; ${listed.reason}` : ""}`,
+  );
+}
+
 export async function sqlErrors(ctx) {
   const { report } = ctx;
-  const listed = await listEntries(
-    ctx,
-    ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
-    '(severity>=WARNING OR logName:"%2Fstdout" OR logName:"%2Fstderr")',
-    500,
-    true,
-  );
+  const expected = ctx.flags.expect;
   if (
-    !report.check(
-      "Cloud Logging is readable",
-      listed.status === 200,
-      `status ${listed.status}`,
-    )
+    expected !== undefined &&
+    !["login", "tls", "privilege"].includes(expected)
   )
-    return;
+    throw new Error("--expect must be login, tls or privilege");
+  const settle = secondsFlag(ctx.flags, "settle", 60);
+  const wait = secondsFlag(ctx.flags, "wait", 120, { min: 1 });
+  const windowStart = since(ctx);
+  if (!expected) {
+    report.info(
+      "Cloud Logging settle",
+      `waiting ${settle} seconds before the scan; scan budget ${SCAN_BUDGET_MS / 1000} seconds, maximum ${settle + SCAN_BUDGET_MS / 1000} seconds`,
+    );
+    if (settle) await ctx.clock.sleep(settle * 1000);
+  } else
+    report.info(
+      "Cloud Logging negative control",
+      `polling for ${expected} for up to ${wait} seconds`,
+    );
+  const deadline = ctx.clock.now() + (expected ? wait * 1000 : SCAN_BUDGET_MS);
+  let listed;
+  for (;;) {
+    listed = await listEntries(
+      ctx,
+      ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
+      '(severity>=WARNING OR logName:"%2Fstdout" OR logName:"%2Fstderr")',
+      500,
+      true,
+      { deadline, since: windowStart },
+    );
+    if (!reportCheckReadable(listed, report)) return;
+    const seen = assembleEntries(listed.entries).some(
+      (entry) =>
+        classify(text(entry) || JSON.stringify(entry.jsonPayload ?? {})) ===
+        expected,
+    );
+    if (!expected || seen || listed.incomplete || ctx.clock.now() >= deadline)
+      break;
+    const delay = Math.min(
+      POLL_INTERVAL_MS,
+      wait * 500,
+      deadline - ctx.clock.now(),
+    );
+    if (delay <= 0) break;
+    await ctx.clock.sleep(delay);
+    if (ctx.clock.now() >= deadline) break;
+  }
   if (listed.incomplete)
     report.fail(
       "Cloud Logging results complete",
@@ -289,7 +395,13 @@ export async function sqlErrors(ctx) {
   );
   for (const [kind, line] of sample) report.info(`first ${kind} entry`, line);
   for (const kind of ["login", "tls", "privilege"]) {
-    if (listed.incomplete && counts[kind] === 0)
+    if (kind === expected)
+      report.check(
+        `expected ${kind} failure logged`,
+        counts[kind] > 0,
+        () => `${counts[kind]} entries`,
+      );
+    else if (listed.incomplete && counts[kind] === 0)
       report.skip(`no ${kind} failures logged`, "scan incomplete");
     else
       report.check(

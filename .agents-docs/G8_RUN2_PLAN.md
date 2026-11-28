@@ -234,6 +234,8 @@ skips the Firestore store database. The `firestore` probe is not run. New and ch
 | bootstrap | exit 0; created everything once, "already existed" on repeat, one secret version after the concurrent run; the admin secret was read (observed only as success) |
 | inventory | the Terraform-owned categories empty after the destroy; the SQL and network pieces listed as leftovers |
 
+The error scan waits 60 seconds for log ingestion by default (`--settle` changes the delay) and gives its scan and quota retries up to 120 seconds; ingestion can still take longer. For a negative control use `logs --only errors --expect tls` (or `login` / `privilege`), with `--wait` to bound polling; it passes only when the expected failure is seen.
+
 Record for the journal: the INFO numbers, apply timing, the second plan result, any 401 and its time since the
 credentials were issued, instance creation time and the first-login latency of each variant (the first record in
 `logs`).
