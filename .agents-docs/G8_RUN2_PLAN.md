@@ -402,28 +402,113 @@ connection limit under load; this run sends no load (open question 12.4).
 
 ## 9. Destroy and leftover inventory
 
-```
-cd .agents-workspace/tmp/g8sql/root && terraform destroy
-node scripts/gcp-verify/inventory.mjs --expect empty    # with the ERRTRAQ_GCP_* variables of 1.3 exported
-```
+This order is **only for disposable run instances whose databases may be destroyed**. It implements option 3 in
+[CLOUDSQL_USER_REMOVAL.md](./CLOUDSQL_USER_REMOVAL.md): deleting an instance discards all its databases and IAM
+users. Do not use this procedure for a shared or production instance; use an owner-approved retirement and data
+preservation plan instead. Confirm the run's instance names and resources with the owner before deleting anything.
+Keep the scoped credentials and section 1.3 environment available through the final inventory and network cleanup.
 
-Terraform owns what run 1 listed (without the Firestore store database) plus the six IAM database users and the
-instance IAM bindings. Outside Terraform:
+1. From the repository root, delete each disposable Cloud SQL instance created for this run, including the second
+   instance from B2 if used. Wait for each deletion operation to finish and confirm the instance is gone before
+   continuing. The instance name may remain unavailable for reuse for a while.
 
-| Leftover | Notes |
-| --- | --- |
-| Cloud SQL instance(s) | `gcloud sql instances delete`; the name stays unusable for a while (not re-fetched); the inventory lists the instance until it is gone |
-| Built-in administrator user | goes with the instance |
-| Admin secret `$SQL_ADMIN_SECRET`, bootstrap secret `errtraq-bootstrap-gcp-g8sql` | `gcloud secrets delete`; the first holds a password, the second the DSN |
-| Private services access peering | `gcloud services vpc-peerings delete --service=servicenetworking.googleapis.com --network=$NET` after the instance is fully deleted; it can be refused for some time while Cloud SQL still holds the range (known behaviour, not re-fetched); retry later and note how long |
-| Address range `$PSA_RANGE`, subnet `$SUBNET`, network `$NET` | delete in that order; the inventory lists each |
-| Firestore database ids `gcp-g8sql-kv` | blocked for reuse, as in run 1 |
-| Soft-deleted custom roles | as run 1 (the stack's `gcp_g8sql_*` ids) |
-| Cloud Run env override | the `ERRTRAQ_LOG_LEVEL=debug` revisions die with the services |
-| Everything of run 1 section 9 that this run recreated | Artifact Registry images and repository, operator service account, token creator grants, budget alert, local images and Docker login, enabled APIs (now also `sqladmin`, `compute`, `servicenetworking`) |
-| Probe leftovers | `g8probe` documents are removed by the probes; the TTL document dies with the KV database; state files under `.agents-workspace/tmp/g8sql` are local and ignored (the `sql.env` holds the private address: delete it with the directory) |
+   ```sh
+   gcloud sql instances delete "$SQL_INSTANCE" --project "$PROJECT"
+   # Repeat with the recorded B2 instance name, if that instance was created.
+   ```
 
-Finish with `inventory.mjs --expect empty` clean for the Terraform-owned categories and the table checked off.
+2. The IAM database users hold PostgreSQL privileges, and the bootstrap user owns the migrated tables, so Terraform
+   cannot delete those users while the instance exists. Once the instance is gone, the provider's refresh of
+   `google_sql_user` returns 404; back up the state to a new protected local file, inspect the addresses, then
+   remove **only** the run's `google_sql_user` addresses for the deleted instance or instances from state. Do not
+   remove other resource addresses; state removal forgets a resource and does not delete it.
+
+   ```sh
+   (cd .agents-workspace/tmp/g8sql/root && umask 077 && set -o noclobber && terraform state pull > ../state-before-sql-user-removal.json)
+   (cd .agents-workspace/tmp/g8sql/root && terraform state list | grep 'google_sql_user')
+   # For each exact address shown above, after checking it belongs to the deleted run instance:
+   (cd .agents-workspace/tmp/g8sql/root && terraform state rm '<exact google_sql_user address>')
+   ```
+
+   Keep the backup private: state can contain sensitive values. Choose a fresh backup filename if it already exists.
+3. Generate a **new** destroy plan after state changes or any failed apply or destroy; a saved plan can be stale.
+   If the shell lost `TF_VAR_*` values, recover the required values from the previous plan JSON's `.variables`
+   (for example `CLOUD_RUN_IMAGE` and `SQL_ADMIN_SECRET`), keeping any sensitive values out of terminal output
+   and protecting the plan JSON. For example, from the repository root, restore these two values only if needed:
+
+   ```sh
+   export TF_VAR_CLOUD_RUN_IMAGE="$(jq -er '.variables.CLOUD_RUN_IMAGE.value' .agents-workspace/tmp/g8sql/plan.json)"
+   export TF_VAR_SQL_ADMIN_SECRET="$(jq -er '.variables.SQL_ADMIN_SECRET.value' .agents-workspace/tmp/g8sql/plan.json)"
+   ```
+
+   Restore any other required `TF_VAR_*` values the same way, then review the new plan with the owner before
+   executing it. Use a fresh filename for the JSON if it already exists.
+
+   ```sh
+   (cd .agents-workspace/tmp/g8sql/root && terraform plan -destroy -out=destroy.tfplan)
+   (cd .agents-workspace/tmp/g8sql/root && umask 077 && set -o noclobber && terraform show -json destroy.tfplan > ../destroy-plan.json)
+   # Show the destroy plan to the owner and proceed only after review.
+   (cd .agents-workspace/tmp/g8sql/root && terraform apply destroy.tfplan)
+   ```
+
+   If apply or destroy fails, retain credentials and state, investigate, and make and review another plan before
+   retrying. Destroy removes the Terraform-owned services, IAM bindings and other stack resources, not the
+   operator-created leftovers below.
+4. After the instance is gone, delete the private services access peering and then `$PSA_RANGE`; the run confirmed
+   this order works, although Cloud SQL can hold the range temporarily. Retry a refused deletion later and record
+   the delay. Then poll the addresses on `$SUBNET` until Direct VPC egress releases its serverless address; run 2
+   observed it persisting for more than two hours after the services were deleted. A subnet or network delete may
+   be refused while it remains. Continue the other leftover cleanup while waiting; retain credentials until the
+   subnet and network are actually gone.
+
+   ```sh
+   gcloud services vpc-peerings delete --service=servicenetworking.googleapis.com --network="$NET" --project="$PROJECT"
+   gcloud compute addresses delete "$PSA_RANGE" --global --project="$PROJECT"
+   gcloud compute addresses list --project="$PROJECT" --format='table(name,region,subnetwork,status,users)'
+   # Repeat the list and inspect all addresses on $SUBNET; only once none remain:
+   gcloud compute networks subnets delete "$SUBNET" --region="$REGION" --project="$PROJECT"
+   gcloud compute networks delete "$NET" --project="$PROJECT"
+   ```
+
+5. Account for the leftovers. A B2 shared-CA instance in section 6.6 does not itself name or create a separate CA
+   pool in this plan. If the run **separately created** a Certificate Authority Service CA and pool, identify them
+   from the run record, disable the CA, wait for the disable operation, delete the CA and wait for its deletion
+   before deleting its pool. Follow the service's deletion and retention rules; do not delete a Google-managed,
+   shared, or pre-existing CA or pool. Record any pending deletion as a leftover.
+
+   | Leftover | Action or note |
+   | --- | --- |
+   | Run Cloud SQL instance(s) and built-in administrator | Deleted in step 1; administrator goes with the instance. |
+   | Admin secret `$SQL_ADMIN_SECRET` and the run bootstrap secret | Delete the two run-specific secrets after confirming they are no longer needed; the former holds a password and the latter the DSN. |
+   | Private services access peering, `$PSA_RANGE`, `$SUBNET`, `$NET` | Remove as in step 4; track any pending address release without blocking other cleanup. |
+   | B2 Certificate Authority Service CA and pool | Only if separately created for the run; disable and delete in the order above. |
+   | Artifact Registry images and repository, operator service account and budget alert | Remove the run-created resources as in run 1 section 9. |
+   | Operator IAM grants | The owner removes the grants made to the operator's own account in section 1.3, such as a project-level token creator grant, once they are no longer needed for cleanup or inventory. |
+   | Firestore database ids and soft-deleted custom roles | May remain blocked for reuse as in run 1. |
+   | Cloud Run debug override, probe documents and TTL document | Revisions and the TTL document disappear with their services or database; the probes remove their own documents. |
+   | Enabled APIs and local probe state | Review APIs enabled for the run; local state under `.agents-workspace/tmp/g8sql` may contain sensitive values. |
+
+6. After the network is gone and before revoking the scoped credentials, run the final inventory from the repository
+   root with the section 1.3 scoped token command still configured:
+
+   ```sh
+   node scripts/gcp-verify/inventory.mjs --expect empty
+   ```
+
+   `--expect empty` is the probe's actual flag for checking Terraform-owned categories (the default); it does not
+   accept `absent` as a distinct mode. Check the outside-Terraform leftovers above separately, including CA resources,
+   network resources and operator grants not covered by that probe. The owner removes any operator grants still
+   needed for the inventory after it completes.
+7. Finally, log out of the registry with the isolated `DOCKER_CONFIG` from section 3, then remove that isolated
+   config and the run's clean build worktree. Revoke the scoped application default credentials with the same
+   `CLOUDSDK_CONFIG` used in section 1.3, then delete the scoped ADC directory last. Verify the isolated paths and
+   selected context before deleting local directories, and remove local run state and backups only after the owner
+   has decided they are no longer needed.
+
+   ```sh
+   docker --config "$DOCKER_CONFIG" logout "${REGION}-docker.pkg.dev"
+   CLOUDSDK_CONFIG="$ERRTRAQ_ADC_DIR" gcloud auth application-default revoke
+   ```
 
 ## 10. Mapping of the assigned items
 
