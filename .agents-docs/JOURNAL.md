@@ -2535,6 +2535,18 @@ The infra descriptor receives a deployment view but not the stack name, so the C
 
 G8d keeps CA chain verification and checks an explicitly configured DNS name without a CN fallback; without a name it checks the leaf CN against the project and instance, including domain-scoped projects. The connector's per-instance leaf CN convention is not yet observed on a real instance. This slice does not fetch DNS names from the Cloud SQL Admin API: operators must supply `serverName` when needed. The configuration carries no CA mode, so the shared-CA name requirement is documented rather than enforced by the schema.
 
+## 2026-11-28 — Integrated D1 contract proof
+
+The proof-only D1 store passes the shared store, statistics, federation, archival and housekeeping contracts in Miniflare. Its atomic operations use one D1 batch each; real-account concurrency and resource limits remain unverified.
+
 ## 2026-11-28 — G8 run 3 evidence
 
 A successful G8d private-IP connection without `serverName` indirectly confirms the per-instance leaf identity checked by the adapter; a wrong connection name must produce the specific instance-identity error, not just a generic TLS error. A SQL login failure alone does not establish an IAM condition denial. Cloud Run request latency is server-side latency, and startup evidence needs correlation to the same revision and instance. A fresh verified Pub/Sub token after an idle hour measures its age but does not prove an old token was accepted. Audit permissions describe only observed workload paths, and unobserved permissions are not automatically unnecessary.
+
+## 2026-11-28 — M6 Cloudflare adapters (M6a, M6c, M6d, M6e) and the Workers archive research (M6j)
+
+- M6a (`0f9b62f`): binding-presence platforms report whole-resource access instead of claiming capability-level enforcement, and reject rows or bindings that require narrower enforcement. Value secrets are runtime environment references without defaults, never secret-store reads, and never reach generated files.
+- M6c (`c5d5c20`): `store-d1` never migrates in `create()`; the bootstrap role's `store.migrate()` applies guarded batch migrations. Terraform pitfalls: splatting `cloudflare_d1_database` reads the deprecated `num_tables` and fails the deprecation gate; `prevent_destroy` must be a literal, so the module has production and disposable resources; `terraform test` shares state across runs, so the disposable run goes first.
+- M6d (`c7196e1`): `kv-d1` implements `increment` as one guarded `INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING`; a refused guard returns no row and maps to `InvalidCounterError`. SQLite has no regexp, so `^-?\d+$` is strip-one-minus, `NOT GLOB '*[^0-9]*'` and `abs(CAST) <= 2^53-1`; `by` is bound as text. The KV port has no `migrate`, so the Workers bootstrap must call `kv.migrate()` (M6g).
+- M6e (`8b59455`): Cloudflare `max_retries` counts redeliveries, so total deliveries are `max_retries + 1` (Miniflare's broker confirms; the documentation does not say it outright). The Terraform mock provider fills optional computed attributes, so null assertions on them fail. Grouped record mode is rejected by the existing per-key-serial check.
+- M6j (`a94b206`): R2 Data Catalog is now Basin Catalog (GA 2026-10-01); Cloudflare documents no Iceberg v3, deletion vector or Puffin support and its compaction and snapshot expiry are opt-in, orphans are never removed. Manifest bounds and Parquet statistics would hold PII prefixes unless disabled for those columns. Owner decisions: hyparquet and hyparquet-writer approved, local-proof closure with an owner-run probe later, M4 erasure (M4j-M4l) first.
