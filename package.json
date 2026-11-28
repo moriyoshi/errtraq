@@ -29,6 +29,7 @@
     "infra:apply-emulated": "node scripts/aws-emulated/apply-emulated.mjs",
     "test:workers-smoke": "node scripts/workers-smoke.mjs",
     "test:d1-proof": "ERRTRAQ_D1_PROOF=1 vitest run scripts/d1-proof/proof.test.mjs",
+    "test:d1": "node scripts/d1-proof/run.mjs",
     "test:postgres": "node scripts/test-postgres.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",

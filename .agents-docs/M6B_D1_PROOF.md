@@ -1,12 +1,10 @@
 # M6b: D1 batch feasibility proof
 
-Date: 2026-11-28. **Verdict: M6c remains blocked.** The local experiments prove useful D1
-primitives, not every required store operation. The simplified schema omits important contract
+Date: 2026-11-28. **M6b historical verdict: M6c remained blocked.** The original local experiments proved useful D1
+primitives, not every required store operation. The simplified schema omitted important contract
 fields and predicates. An untested design is not proof, and failure to establish a proof here
-does not establish that D1 is incapable of implementing it. Do not advertise or select a D1
-adapter on this evidence. The next proof must close the gaps below or return alternatives to the
-owner: Durable Objects with transactional storage, or a capability/contract narrowing approved
-by the owner. No cloud account was accessed.
+does not establish that D1 is incapable of implementing it. The M6b2 integrated proof and current
+verdict are recorded below; no D1 adapter is selectable. No cloud account was accessed.
 
 The corrected brief puts the new-issue cap in the KV-backed handler, not the store. It is applied
 once before group splitting, with the documented uncharged-admission exceptions; M6d owns the
@@ -42,7 +40,7 @@ wording remains in the brief's test bullet, but the correction controls.
   sends an array of prepared statements to that local Worker, which invokes the real D1 binding
   API in workerd. It uses `cf: false`, no remote bindings and no credentials.
 
-## Inventory and verdict
+## Inventory and verdict (historical M6b)
 
 `store-sql/src/store.ts` contains **11 explicit transaction callbacks**, plus **two MetaRepo CAS
 entry points** sharing one conditional-write implementation. The table distinguishes a local
@@ -97,7 +95,7 @@ must also be budgeted against real maximum event metadata and overflow, not just
 The emulator does not establish the 30-second limit, throughput, contention or production
 subrequest accounting.
 
-## Follow-up proof and real-account fidelity
+## Follow-up proof and real-account fidelity (historical M6b checklist)
 
 Before M6c, extend the integrated record schema to the actual project-qualified event and issue keys, complete
 JSON documents and status transitions, duplicate results for stored events in another issue,
@@ -113,3 +111,57 @@ verify concurrent Worker requests and retry ambiguity, serialization and isolati
 limit enforcement and 30-second failure behavior, row/response size limits, migrations and
 contention under realistic load in a disposable account. Verify transaction rollback and
 `RETURNING`/`meta.changes` against the deployed service. No such check was run here.
+
+## M6b2 integrated proof
+
+Date: 2026-11-28. **Local verdict: M6c is unblocked by the contract gate.** The unexported
+`packages/adapters/store-sql/src/d1/` proof runs the real `activeStoreContract`, including its
+statistics and facet contracts, plus the same federation, archival and housekeeping suites run
+by SQLite. These execute against the real shared SQL schema in local workerd D1; no contract
+cases are skipped in the opt-in run. This supersedes the historical M6b operation verdicts above.
+It is not a stack adapter: there is no manifest, package export, stack selection or infrastructure.
+The real-account and production limit checks below remain open.
+
+The D1 dialect uses Kysely's existing SQLite compiler for shared nontransactional queries and
+refuses interactive transactions. The original schema-builder functions generate migrations 1,
+2, 3 and 6; equivalent D1 SQL handles legacy bundle/token backfills in 4 and 5 and token removal
+in 7. Each version advances in one batch, guarded against a stale version. A concurrent loser
+receives a migration conflict and may be retried by the operator; no retry loop masquerades as an
+atomic transaction. The scratch table and triggers are in a separately versioned D1 proof
+migration. Fresh, repeated, legacy-upgrade and future-version migrations are tested. A Node-side
+binding-shaped proxy sends each `batch` as one Worker request and exactly one `env.DB.batch` call.
+A separate browser bundle test runs the proof store directly inside workerd with the real binding.
+
+| Operation | M6b2 single-batch mapping and local verdict |
+| --- | --- |
+| `recordEvent`, `recordEvents` | **Proven by contract:** ordered scratch inserts compute deduplication and transition flags against transactional state; triggers write the actual event, issue, hour and facet tables. One final SELECT returns every input's actual stored issue and flags, then scratch rows are deleted in the same batch. Parallel duplicate groups, rollback, cross-project identity, regression and unknown-outcome retry are tested. |
+| `getOrCreateActiveKey` | **Proven:** conditional INSERT RETURNING and an in-batch active-key SELECT return the inserted or existing key. Concurrent contract calls converge. |
+| `issues.update` | **Proven:** one JSON-aware UPDATE RETURNING applies the status/resolution patch and reports missing rows. Concurrent issue update and occurrence are covered by the contract. |
+| `beginBundle` | **Proven:** conditional INSERT and in-batch read distinguish new, identical replay and conflicting bundle. |
+| `putBundleDebugIds` | **Proven:** validate the supplied digest/chunk, then a trigger-backed in-batch guard checks pending state, manifest and owners before inserting deduplicated markers. A failed guard aborts all writes. |
+| `verifyAndActivateBundle` | **Proven:** one guarded UPDATE RETURNING checks digest, count and exact marker membership, then activates and removes expiry. |
+| `claimPendingBundleCleanup` | **Proven:** guarded UPDATE RETURNING assigns a claim once with `coalesce`; racing claims return the same id. |
+| `clearPendingBundleDebugIds` | **Proven:** a trigger-backed guard checks claim, manifest and marker subset, then marker deletion and cleanup state update occur in the same batch; an already-cleared claim is idempotent. |
+| `finishPendingBundleCleanup` | **Proven:** an in-batch read and guarded DELETE distinguish missing, valid and conflicting claims without a post-commit read. |
+| `deleteBundle` | **Proven:** an in-batch read and guarded marker/bundle deletes reject pending bundles and make missing deletion a no-op. |
+| `compareAndSetArchiveState`, `compareAndSetErasureRequest` | **Proven:** input version and key checks precede a single INSERT or UPDATE RETURNING batch. Racing archive-state writers produce one success and one `VersionConflictError`; both CAS contracts run. |
+
+The D1 path splits the shared indexed statistics series query into at most 97 issue IDs per
+query: project and two range parameters consume the other three of D1's 100 parameters. The
+existing event retention delete remains parameter-chunked and is not claimed to be atomic over
+multiple chunks. The new-issue cap remains outside the store and is not part of this proof.
+
+The measured maximum ten-input record group uses **one batch of 12 statements**, with at most
+**15 parameters** and **492 SQL bytes** in any statement. The test varies all seven supported
+facet keys and ten hourly buckets: the five-valued level facet plus six other distinct values per
+event produce 65 distinct facet rows. These are below D1's documented 100-parameter and
+100,000-byte per-statement limits; one batch counts as one D1 query call. The proof also rejects
+an oversized payload and a row whose separately stored tags make the complete row too large.
+The row guard budgets the entire serialized scratch, event and initial issue rows at 1,900,000
+bytes each with record overhead, and limits a group's scratch inputs to 8,000,000 bytes. The core
+consumer's payload overflow path is exercised against this store. These are conservative local
+budgets, not a measurement of D1's actual wire or index accounting.
+
+Local tests do not establish distributed D1 concurrency, production CPU/memory, the 30-second
+batch limit, the 2,000,000-byte service row limit, or production result-size behavior. An
+authorized operator must still run the real-account checks described above before deployment.

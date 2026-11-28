@@ -130,10 +130,12 @@ interface ReleaseRepo {
 - `IssueQuery` is deliberately the intersection that key-value stores can serve via GSIs /
   composite indexes; richer filters are gated on `capabilities` and rejected with a clear
   error (API returns 400 "not supported by this store") rather than silently table-scanning.
-- All SQL engines share one implementation on **Kysely** (dialects exist for pg, mysql,
-  sqlite, D1, libsql); only driver wiring + a few dialect quirks (upsert syntax, JSON columns)
-  differ. Migrations written with Kysely's schema builder, run via `errtraq migrate` or on
-  cold start for D1/SQLite.
+- SQL stores share Kysely query construction and schema definitions. SQLite and Postgres use
+  interactive transactions; the proof-only D1 implementation compiles the shared SQLite queries
+  but implements atomic operations as single D1 batches with conditional statements and
+  versioned triggers. It has no stack selection or public adapter entry yet. D1 migration steps
+  are atomic batches guarded against stale schema versions. Migrations run via `errtraq migrate`
+  or on cold start for SQLite; D1 runtime wiring belongs to M6c.
 - DynamoDB: one table with distributed `EV|project|eventId` event keys and
   `IS|project|issueId` issue keys, an issue-ID pointer, and eleven sparse keys-only GSIs.
   A durable table metadata item records the immutable project-time shard count. The
