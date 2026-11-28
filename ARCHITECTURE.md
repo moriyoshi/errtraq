@@ -131,11 +131,16 @@ interface ReleaseRepo {
   composite indexes; richer filters are gated on `capabilities` and rejected with a clear
   error (API returns 400 "not supported by this store") rather than silently table-scanning.
 - SQL stores share Kysely query construction and schema definitions. SQLite and Postgres use
-  interactive transactions; the proof-only D1 implementation compiles the shared SQLite queries
-  but implements atomic operations as single D1 batches with conditional statements and
-  versioned triggers. It has no stack selection or public adapter entry yet. D1 migration steps
-  are atomic batches guarded against stale schema versions. Migrations run via `errtraq migrate`
-  or on cold start for SQLite; D1 runtime wiring belongs to M6c.
+  interactive transactions; the D1 store (`store-sql/d1`, adapter id `store-d1`, runtime `workers`)
+  compiles the shared SQLite queries but implements atomic operations as single D1 batches with
+  conditional statements and versioned triggers. It passes the full active-store contract (statistics,
+  facets and grouped `recordEvents` included) plus the federation, archival and housekeeping suites on
+  Miniflare D1. It takes the `D1Database` binding `ERRTRAQ_STORE_D1`, a whole-database platform binding
+  with no scoped policies, and its `infra` provisions `infra/modules/cloudflare/d1`. D1 migration steps
+  are atomic batches guarded against stale schema versions. `create` never migrates: the schema is
+  created and upgraded only by `store.migrate()`, which the optional authenticated bootstrap role
+  calls (`errtraq migrate` and cold start apply to SQLite only). The Workers platform that delivers
+  the binding is M6g.
 - DynamoDB: one table with distributed `EV|project|eventId` event keys and
   `IS|project|issueId` issue keys, an issue-ID pointer, and eleven sparse keys-only GSIs.
   A durable table metadata item records the immutable project-time shard count. The

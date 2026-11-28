@@ -11,6 +11,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | --- | --- | --- | --- |
 | Active store | SQLite | `store-sql` | `sqlite` |
 | Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
+| Active store | Cloudflare D1 (binding only; no Workers platform yet, so not deployable alone) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
 | Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |
 | Active store | Firestore | `store-firestore` | `firestoreStore` |
 | Queue | In-memory | `queue-memory` | `memoryQueue` |

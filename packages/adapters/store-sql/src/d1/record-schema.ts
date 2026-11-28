@@ -5,15 +5,17 @@ import type { D1Binding } from "./kysely.js";
 export async function migrateRecordSchema(db: D1Binding): Promise<void> {
   await db.batch([
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS d1_proof_version (version INTEGER PRIMARY KEY)",
+      "CREATE TABLE IF NOT EXISTS d1_record_version (version INTEGER PRIMARY KEY)",
     ),
   ]);
   const version = await db
-    .prepare("SELECT coalesce(max(version),0) AS version FROM d1_proof_version")
+    .prepare(
+      "SELECT coalesce(max(version),0) AS version FROM d1_record_version",
+    )
     .all<{ version: number }>();
   if (Number(version.results[0]?.version ?? 0) > 1)
     throw new UnsupportedSchemaVersionError(
-      "Unsupported D1 proof schema version",
+      "Unsupported D1 record schema version",
     );
   const statements = [
     `CREATE TABLE IF NOT EXISTS d1_record (batch TEXT NOT NULL, ordinal INTEGER NOT NULL, event_pk TEXT NOT NULL, issue_pk TEXT NOT NULL, occurrence TEXT NOT NULL, event TEXT NOT NULL, initial_issue TEXT NOT NULL, hour TEXT NOT NULL, facets TEXT NOT NULL, inserted INTEGER NOT NULL, is_new INTEGER NOT NULL, is_regression INTEGER NOT NULL, PRIMARY KEY(batch,ordinal))`,
@@ -36,7 +38,7 @@ export async function migrateRecordSchema(db: D1Binding): Promise<void> {
       INSERT INTO issue_tag_totals SELECT json_extract(NEW.event,'$.projectId'),json_extract(NEW.event,'$.issueId'),json_extract(j.value,'$.key'),NOT EXISTS(SELECT 1 FROM issue_tag_counts WHERE project_id=json_extract(NEW.event,'$.projectId') AND issue_id=json_extract(NEW.event,'$.issueId') AND tag_key=json_extract(j.value,'$.key') AND tag_value=json_extract(j.value,'$.value')),1 FROM json_each(NEW.facets) j WHERE 1 ON CONFLICT(project_id,issue_id,tag_key) DO UPDATE SET total_values=total_values+excluded.total_values,total_count=total_count+1;
       INSERT INTO issue_tag_counts SELECT json_extract(NEW.event,'$.projectId'),json_extract(NEW.event,'$.issueId'),json_extract(j.value,'$.key'),json_extract(j.value,'$.value'),1 FROM json_each(NEW.facets) j WHERE 1 ON CONFLICT(project_id,issue_id,tag_key,tag_value) DO UPDATE SET count=count+1;
     END`,
-    `INSERT OR IGNORE INTO d1_proof_version VALUES(1)`,
+    `INSERT OR IGNORE INTO d1_record_version VALUES(1)`,
   ];
   await db.batch(statements.map((statement) => db.prepare(statement)));
 }

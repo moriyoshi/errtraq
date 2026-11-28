@@ -1,9 +1,13 @@
-import { createD1ProofStore } from "../../packages/adapters/store-sql/src/d1/store.ts";
+import { create } from "../../packages/adapters/store-sql/src/d1.ts";
 
 export default {
   async fetch(_request, env) {
     try {
-      const store = createD1ProofStore(env.DB);
+      const store = create({
+        config: { accountId: "0123456789abcdef0123456789abcdef" },
+        bindings: { ERRTRAQ_STORE_D1: env.DB },
+        dependencies: {},
+      });
       await store.migrate();
       const time = "2024-01-01T00:00:00.000Z";
       const base = {

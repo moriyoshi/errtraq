@@ -92,14 +92,22 @@ const families = {
     versions: ["8.0.0", "8.12.0"],
     defaultFloor: "8.0.0",
   },
+  // The Cloudflare provider is pinned with `~> 5.29` (5.x minors can change resource schemas).
+  cloudflare: {
+    label: "Cloudflare",
+    namespace: "cloudflare",
+    constraint: /version = "~> (\d+\.\d+)"/,
+    versions: ["5.29.0"],
+    defaultFloor: "5.29.0",
+  },
 };
-const observed = { aws: {}, google: {} };
+const observed = { aws: {}, google: {}, cloudflare: {} };
 const platform = `${process.platform === "win32" ? "windows" : process.platform}_${process.arch === "x64" ? "amd64" : process.arch}`;
-function cachedProvider(source, version) {
+function cachedProvider(source, version, namespace = "hashicorp") {
   const directory = resolve(
     cache,
     "registry.terraform.io",
-    "hashicorp",
+    namespace,
     source,
     version,
     platform,
@@ -128,11 +136,16 @@ try {
       withFileTypes: true,
     }).filter((entry) => entry.isDirectory())) {
       const name = `${provider.name}/${component.name}`;
-      const floor =
-        readFileSync(
-          resolve(providerRoot, component.name, "versions.tf"),
-          "utf8",
-        ).match(family.constraint)?.[1] ?? family.defaultFloor;
+      const declared = readFileSync(
+        resolve(providerRoot, component.name, "versions.tf"),
+        "utf8",
+      ).match(family.constraint)?.[1];
+      // A `~> 5.29` pin names major.minor; its floor is the first patch release.
+      const floor = declared
+        ? declared.split(".").length === 2
+          ? `${declared}.0`
+          : declared
+        : family.defaultFloor;
       const atLeastFloor = (version) => {
         const a = version.split(".").map(Number);
         const b = floor.split(".").map(Number);
@@ -171,7 +184,7 @@ try {
         console.log(
           `\nValidating ${name} with ${family.label} provider ${version}`,
         );
-        const cached = cachedProvider(provider.name, version);
+        const cached = cachedProvider(provider.name, version, family.namespace);
         const initArgs = [
           "init",
           "-backend=false",

@@ -22,6 +22,16 @@
       "development": "./src/postgres-stack.ts",
       "types": "./dist/postgres-stack.d.ts",
       "import": "./dist/postgres-stack.js"
+    },
+    "./d1": {
+      "development": "./src/d1.ts",
+      "types": "./dist/d1.d.ts",
+      "import": "./dist/d1.js"
+    },
+    "./d1/stack": {
+      "development": "./src/d1-stack.ts",
+      "types": "./dist/d1-stack.d.ts",
+      "import": "./dist/d1-stack.js"
     }
   },
   "publishConfig": {
@@ -42,6 +52,14 @@
       "./postgres/stack": {
         "types": "./dist/postgres-stack.d.ts",
         "import": "./dist/postgres-stack.js"
+      },
+      "./d1": {
+        "types": "./dist/d1.d.ts",
+        "import": "./dist/d1.js"
+      },
+      "./d1/stack": {
+        "types": "./dist/d1-stack.d.ts",
+        "import": "./dist/d1-stack.js"
       }
     }
   },
@@ -68,6 +86,7 @@
     "@types/pg": "8.15.6",
     "@moriyoshi/errtraq-core": "workspace:*"
   },
+  "errtraqWorkersRuntime": "./src/d1.ts",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/moriyoshi/errtraq.git",

@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 export const snapshotPaths = {
   aws: resolve("infra/modules/aws/output-shapes.json"),
   google: resolve("infra/modules/google/output-shapes.json"),
+  cloudflare: resolve("infra/modules/cloudflare/output-shapes.json"),
 };
 export const snapshotPath = snapshotPaths.aws;
 export const captureRuns = {
@@ -21,6 +22,7 @@ export const captureRuns = {
   "cloudsql-iam-access": "cloudsql_policies",
   "cloud-run-app": "functions_triggers_and_urls",
   "artifact-registry": "repository",
+  d1: "disposable_permits_teardown",
 };
 export function shape(value) {
   if (typeof value === "string") {
@@ -94,7 +96,9 @@ export function shapeFixture(source) {
     }
     throw new Error("Unterminated Terraform test block");
   }
-  const provider = source.search(/^mock_provider\s+"(?:aws|google)"/m);
+  const provider = source.search(
+    /^mock_provider\s+"(?:aws|google|cloudflare)"/m,
+  );
   const run = source.search(/^run\s+"/m);
   if (provider < 0 || run < 0) throw new Error("Missing mock provider or run");
   let runBlock = block(run);

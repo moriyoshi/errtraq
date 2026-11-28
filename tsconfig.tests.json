@@ -154,6 +154,12 @@
       "@moriyoshi/errtraq-store-sql/postgres/stack": [
         "packages/adapters/store-sql/src/postgres-stack.ts"
       ],
+      "@moriyoshi/errtraq-store-sql/d1": [
+        "packages/adapters/store-sql/src/d1.ts"
+      ],
+      "@moriyoshi/errtraq-store-sql/d1/stack": [
+        "packages/adapters/store-sql/src/d1-stack.ts"
+      ],
       "@moriyoshi/errtraq-core/runtime": ["packages/core/src/runtime.ts"],
       "@moriyoshi/errtraq-queue-pubsub": [
         "packages/adapters/queue-pubsub/src/index.ts"

@@ -11,10 +11,11 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { d1Store } from "../../adapters/store-sql/src/d1-stack.js";
 import { generate } from "../../infra-gen/src/index.js";
 import { bindingPlatform } from "./binding-platform.js";
 
-function example(): StackConfig {
+function example(store?: AdapterSelection): StackConfig {
   const configSchema = z.object({
     roles: z.array(z.string()),
     split: z.array(z.string()),
@@ -104,7 +105,7 @@ function example(): StackConfig {
     name: "test",
     providers: { test: { source: "example/test", version: "~> 1" } },
     platform,
-    store: adapter("store"),
+    store: store ?? adapter("store"),
     queue: adapter("queue"),
     blob: adapter("blob"),
     kv: adapter("kv"),
@@ -236,5 +237,66 @@ describe("binding presence platform", () => {
     expect(JSON.stringify(validateStack(stack))).not.toContain(
       "never-log-this-secret",
     );
+  });
+  describe("D1 store", () => {
+    const d1Example = () => {
+      const stack = example(
+        d1Store({ accountId: "0123456789abcdef0123456789abcdef" }),
+      );
+      // The other adapters in this fixture declare the test runtime.
+      stack.store.manifest = { ...stack.store.manifest, runtimes: ["test"] };
+      stack.providers = {
+        ...stack.providers,
+        cloudflare: { source: "cloudflare/cloudflare", version: "~> 5.29" },
+      };
+      return stack;
+    };
+    it("validates and reports every capability as whole-binding access", () => {
+      const stack = d1Example();
+      expect(validateStack(stack)).toEqual([]);
+      const functions = deriveDeployment(stack).functions;
+      for (const id of ["ingest", "api", "consumer", "cron"]) {
+        const fn = functions.find((item) => item.id === id);
+        expect(fn?.platformBindings).toContainEqual(
+          expect.objectContaining({
+            selection: "store",
+            binding: expect.objectContaining({
+              name: "ERRTRAQ_STORE_D1",
+              platformType: "d1",
+            }),
+          }),
+        );
+        expect(fn?.bindingGrants?.length).toBeGreaterThan(0);
+        for (const grant of fn?.bindingGrants ?? [])
+          if (grant.selection === "store")
+            expect(grant.enforcement).toBe("whole-binding");
+      }
+    });
+    it("rejects a scoped narrowing of the whole-database binding", () => {
+      const stack = d1Example();
+      const [binding] = stack.store.infra.bindings;
+      if (!binding) throw new Error("missing binding");
+      stack.store.infra = {
+        ...stack.store.infra,
+        bindings: [{ ...binding, requireScopedCapabilities: ["read"] }],
+      };
+      expect(
+        validateStack(stack).some((issue) =>
+          issue.message.includes("cannot enforce"),
+        ),
+      ).toBe(true);
+    });
+    it("renders the cloudflare/d1 module call and provider pin", () => {
+      const result = generate(resolveStack(d1Example()), {
+        outputDirectory: "infra/generated/test",
+        modulesDirectory: "infra/modules",
+        generationEnv: {},
+        artifactPaths: {},
+      });
+      const text = JSON.stringify(result);
+      expect(text).toContain("../../modules/cloudflare/d1");
+      expect(text).toContain("0123456789abcdef0123456789abcdef");
+      expect(text).toContain("~> 5.29");
+    });
   });
 });

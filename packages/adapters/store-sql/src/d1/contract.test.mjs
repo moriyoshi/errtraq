@@ -12,7 +12,7 @@ import {
 } from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { createD1Proxy } from "../../../../../scripts/d1-proof/d1-proxy.mjs";
-import { createD1ProofStore } from "./store.ts";
+import { create } from "../d1.ts";
 
 const opened = [];
 describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("D1 proof store", () => {
@@ -22,7 +22,11 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("D1 proof store", () => {
   const factory = async () => {
     const binding = createD1Proxy();
     opened.push(binding);
-    const store = createD1ProofStore(binding);
+    const store = await create({
+      config: { accountId: "0123456789abcdef0123456789abcdef" },
+      bindings: { ERRTRAQ_STORE_D1: binding },
+      dependencies: {},
+    });
     await store.migrate();
     return store;
   };

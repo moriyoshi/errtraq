@@ -6,7 +6,7 @@ import {
   SqliteDialect,
 } from "kysely";
 
-/** The subset of the Workers D1 binding used by this proof. */
+/** The subset of the Workers D1 binding used by the D1 store. */
 export interface D1Result<Row = Record<string, unknown>> {
   results: Row[];
   meta: { changes: number; last_row_id?: number };

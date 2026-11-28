@@ -12,8 +12,8 @@ import { activeKeyD1, casD1, updateIssueD1 } from "./operations.js";
 import { recordD1 } from "./record.js";
 import { migrateRecordSchema } from "./record-schema.js";
 
-/** Work-in-progress contract proof. Never exported from a package entry or stack selection. */
-export function createD1ProofStore(binding: D1Binding) {
+/** D1 store over a Workers binding. Migrations are explicit (`migrate()`), never run on construction. */
+export function createD1Store(binding: D1Binding) {
   const db: SqlDatabase = new Kysely({ dialect: new D1Dialect(binding) });
   const shared = createSqlStore({ db, dialect: d1StoreDialect });
   const sharedStats = shared.stats;

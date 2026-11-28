@@ -119,8 +119,10 @@ Date: 2026-11-28. **Local verdict: M6c is unblocked by the contract gate.** The 
 statistics and facet contracts, plus the same federation, archival and housekeeping suites run
 by SQLite. These execute against the real shared SQL schema in local workerd D1; no contract
 cases are skipped in the opt-in run. This supersedes the historical M6b operation verdicts above.
-It is not a stack adapter: there is no manifest, package export, stack selection or infrastructure.
-The real-account and production limit checks below remain open.
+M6c made it the selectable `store-d1` adapter (`store-sql/d1` and `store-sql/d1/stack`, module
+`infra/modules/cloudflare/d1`); `createD1ProofStore` is now `createD1Store`, built by the adapter's
+`create`, and the opt-in suite runs through that `create`. The proof-only schema table was renamed
+`d1_record_version` before anything shipped. The real-account and production limit checks below remain open.
 
 The D1 dialect uses Kysely's existing SQLite compiler for shared nontransactional queries and
 refuses interactive transactions. The original schema-builder functions generate migrations 1,
