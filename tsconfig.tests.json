@@ -61,6 +61,13 @@
       "@moriyoshi/errtraq-blob-s3/stack": [
         "packages/adapters/blob-s3/src/stack.ts"
       ],
+      "@moriyoshi/errtraq-kv-d1": ["packages/adapters/kv-d1/src/index.ts"],
+      "@moriyoshi/errtraq-kv-d1/stack": [
+        "packages/adapters/kv-d1/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-kv-d1/runtime": [
+        "packages/adapters/kv-d1/src/runtime.ts"
+      ],
       "@moriyoshi/errtraq-kv-dynamodb": [
         "packages/adapters/kv-dynamodb/src/index.ts"
       ],

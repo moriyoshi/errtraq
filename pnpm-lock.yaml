@@ -190,6 +190,9 @@ importers:
       '@moriyoshi/errtraq-gcp-auth':
         specifier: workspace:*
         version: link:packages/gcp-auth
+      '@moriyoshi/errtraq-kv-d1':
+        specifier: workspace:*
+        version: link:packages/adapters/kv-d1
       '@moriyoshi/errtraq-kv-dynamodb':
         specifier: workspace:*
         version: link:packages/adapters/kv-dynamodb
@@ -347,6 +350,19 @@ importers:
       fast-xml-parser:
         specifier: 5.3.8
         version: 5.3.8
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/adapters/kv-d1:
+    dependencies:
       zod:
         specifier: 4.6.7
         version: 4.6.7

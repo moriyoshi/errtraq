@@ -32,6 +32,7 @@ const result = spawnSync(
     "scripts/d1-proof/workers.test.mjs",
     "packages/adapters/store-sql/src/d1/dialect.test.mjs",
     "packages/adapters/store-sql/src/d1/contract.test.mjs",
+    "packages/adapters/kv-d1/src/contract.d1.test.mjs",
   ],
   { stdio: "inherit", env: { ...process.env, ERRTRAQ_D1: "1" } },
 );

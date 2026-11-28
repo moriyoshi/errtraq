@@ -253,6 +253,16 @@ interface ArchiveStore {
 `KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list; memory /
 Redis / DynamoDB / CF KV), `Clock`, `IdGen`, `Logger`.
 
+On Cloudflare the KV port is the D1-backed `kv-d1` adapter (runtime `workers`), not Workers KV, whose
+eventual consistency and one-write-per-key-per-second limit cannot give an atomic `increment`. It
+keeps one `errtraq_kv` table in a database of its own (`ERRTRAQ_KV_D1`, a whole-database binding;
+`infra/modules/cloudflare/d1` with `purpose = "kv"`). `increment` is a single guarded UPSERT with
+`RETURNING`: a row past its logical expiry restarts at `by` with the new TTL, a live row keeps its
+TTL, and a stored value that is not a safe-integer decimal or would overflow skips the update and
+raises `InvalidCounterError`. `get`, `put` and `delete` honour logical expiry; each write removes at
+most 16 expired rows through a partial index on the expiry. `create` never migrates: `kv.migrate()`
+creates the versioned schema and is for the Workers platform's bootstrap role to call (M6g).
+
 There is no scheduler port. On serverless platforms cron is declared in infrastructure and the
 platform delivers ticks, so core exports a static job table (`CronJob { name; schedule }`) and a
 `CronHandler (name, firedAt)`; the platform adapter turns the table into triggers (EventBridge,

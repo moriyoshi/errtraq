@@ -46,6 +46,7 @@
     "@moriyoshi/errtraq-cli": "workspace:*",
     "@moriyoshi/errtraq-core": "workspace:*",
     "@moriyoshi/errtraq-gcp-auth": "workspace:*",
+    "@moriyoshi/errtraq-kv-d1": "workspace:*",
     "@moriyoshi/errtraq-kv-dynamodb": "workspace:*",
     "@moriyoshi/errtraq-kv-firestore": "workspace:*",
     "@moriyoshi/errtraq-kv-memory": "workspace:*",

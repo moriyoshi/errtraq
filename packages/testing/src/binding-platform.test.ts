@@ -11,11 +11,12 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { d1Kv } from "../../adapters/kv-d1/src/stack.js";
 import { d1Store } from "../../adapters/store-sql/src/d1-stack.js";
 import { generate } from "../../infra-gen/src/index.js";
 import { bindingPlatform } from "./binding-platform.js";
 
-function example(store?: AdapterSelection): StackConfig {
+function example(store?: AdapterSelection, kv?: AdapterSelection): StackConfig {
   const configSchema = z.object({
     roles: z.array(z.string()),
     split: z.array(z.string()),
@@ -108,7 +109,7 @@ function example(store?: AdapterSelection): StackConfig {
     store: store ?? adapter("store"),
     queue: adapter("queue"),
     blob: adapter("blob"),
-    kv: adapter("kv"),
+    kv: kv ?? adapter("kv"),
   };
 }
 
@@ -297,6 +298,64 @@ describe("binding presence platform", () => {
       expect(text).toContain("../../modules/cloudflare/d1");
       expect(text).toContain("0123456789abcdef0123456789abcdef");
       expect(text).toContain("~> 5.29");
+    });
+  });
+  describe("D1 KV", () => {
+    const accountId = "0123456789abcdef0123456789abcdef";
+    const kvExample = (withStore = false) => {
+      const stack = example(
+        withStore ? d1Store({ accountId }) : undefined,
+        d1Kv({ accountId }),
+      );
+      // The other adapters in this fixture declare the test runtime.
+      stack.kv.manifest = { ...stack.kv.manifest, runtimes: ["test"] };
+      if (withStore)
+        stack.store.manifest = { ...stack.store.manifest, runtimes: ["test"] };
+      stack.providers = {
+        ...stack.providers,
+        cloudflare: { source: "cloudflare/cloudflare", version: "~> 5.29" },
+      };
+      return stack;
+    };
+    it("validates and reports every capability as whole-binding access", () => {
+      const stack = kvExample();
+      expect(validateStack(stack)).toEqual([]);
+      const functions = deriveDeployment(stack).functions;
+      const users = functions.filter((fn) =>
+        fn.platformBindings?.some((item) => item.selection === "kv"),
+      );
+      expect(users.length).toBeGreaterThan(0);
+      for (const fn of users) {
+        expect(fn.platformBindings).toContainEqual(
+          expect.objectContaining({
+            selection: "kv",
+            binding: expect.objectContaining({
+              name: "ERRTRAQ_KV_D1",
+              platformType: "d1",
+            }),
+          }),
+        );
+        const grants = (fn.bindingGrants ?? []).filter(
+          (grant) => grant.selection === "kv",
+        );
+        expect(grants.length).toBeGreaterThan(0);
+        for (const grant of grants)
+          expect(grant.enforcement).toBe("whole-binding");
+      }
+    });
+    it("renders a separate cloudflare/d1 module call with purpose kv", () => {
+      for (const withStore of [false, true]) {
+        const result = generate(resolveStack(kvExample(withStore)), {
+          outputDirectory: "infra/generated/test",
+          modulesDirectory: "infra/modules",
+          generationEnv: {},
+          artifactPaths: {},
+        });
+        const text = JSON.stringify(result);
+        expect(text).toContain("../../modules/cloudflare/d1");
+        expect(text).toMatch(/purpose[^a-z]+kv/);
+        if (withStore) expect(text).toMatch(/purpose[^a-z]+store/);
+      }
     });
   });
 });

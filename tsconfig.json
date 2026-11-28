@@ -59,6 +59,9 @@
       "path": "./packages/adapters/kv-dynamodb"
     },
     {
+      "path": "./packages/adapters/kv-d1"
+    },
+    {
       "path": "./packages/platforms/aws-lambda"
     },
     {
