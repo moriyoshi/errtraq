@@ -48,6 +48,8 @@ export const DEFAULT_COMPATIBILITY_DATE = "2026-01-01";
 export const WORKERS_ESBUILD_TARGET = "es2022";
 /** A Worker script may be 10 MB after gzip on a paid plan (3 MB on the Free plan). */
 export const WORKERS_MAX_COMPRESSED_BYTES = 10_000_000;
+/** CPU time of the archive Worker per invocation: Parquet encoding of an 8 MiB batch is CPU bound. */
+export const ARCHIVE_CPU_MS = 300_000;
 /** What a Workers build artifact records: one ES module uploaded as the script's main module. */
 export const WORKERS_ARTIFACT = { handler: "index.mjs", runtime: "workerd" };
 /** Names a secret binding may take: an identifier that cannot collide with `ERRTRAQ_` platform names. */
@@ -63,7 +65,14 @@ function authConfigBytes(config: {
   const { value } = withoutReferences(rawAuthSettings(config));
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
-const role = z.enum(["ingest", "api", "consumer", "cron", "bootstrap"]);
+const role = z.enum([
+  "ingest",
+  "api",
+  "consumer",
+  "cron",
+  "bootstrap",
+  "archive",
+]);
 const accountId = z.string().regex(/^[0-9a-f]{32}$/);
 const hostname = z
   .string()
@@ -258,8 +267,12 @@ export const manifest: PlatformManifest = {
   // default, and queue-cf declares `grouping: "none"`, which validation rejects for a grouped stack.
   // Redeliveries let the consumer acknowledge a missing claim a few times before dead-lettering.
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
-  // TODO(M6k5): the native archive store is wired into this platform in M6k5.
-  supportsArchive: false,
+  // The native archive (M6k5): the `archive` role is a Worker of its own (queue consumer for
+  // `archive.project`, planner and housekeeping on cron). Validation adds the role and these
+  // settings for a stack that selects an archive; a Worker has no memory or timeout setting, so
+  // only the CPU time of a batch write is raised (the 5-minute maximum of a paid plan).
+  supportsArchive: true,
+  archiveRoleSettings: { cpuMs: ARCHIVE_CPU_MS },
   reservedBindings: [
     LOG_LEVEL_ENV,
     INGEST_RATE_LIMIT_ENV,

@@ -8,11 +8,12 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import stack from "./cloudflare.ts";
+import archive from "./cloudflare-archive.ts";
 import bootstrap from "./cloudflare-bootstrap.ts";
 import erasure from "./cloudflare-erasure.ts";
 import perTopic from "./cloudflare-per-topic.ts";
 
-const stacks = { stack, bootstrap, erasure, perTopic } as Record<
+const stacks = { stack, archive, bootstrap, erasure, perTopic } as Record<
   string,
   ResolvedStack
 >;
@@ -72,6 +73,7 @@ describe.each(Object.keys(stacks))(
         selected.queue,
         selected.blob,
         selected.kv,
+        ...(selected.archive ? [selected.archive] : []),
       ]) {
         const module = selection.infra.module;
         expect(module.provider).toBe("cloudflare");
@@ -189,11 +191,17 @@ describe.each(Object.keys(stacks))(
             .map((ref) => ref.path.at(-1))
             .sort(),
         ).toEqual(["dlq_name", "id", "name"]);
+        // The snapshot has the keys of one mock run: every key has the same shape.
+        const path = (consumer.queue_id as { path: string[] }).path;
+        const keys = atPath(shapes, ["queues", "queues"]) as object;
         expect(
           atPath(shapes, [
             "queues",
             "queues",
-            ...(consumer.queue_id as { path: string[] }).path,
+            Object.hasOwn(keys, path[0] ?? "")
+              ? (path[0] as string)
+              : (Object.keys(keys)[0] as string),
+            ...path.slice(1),
           ]),
         ).toBeDefined();
       }

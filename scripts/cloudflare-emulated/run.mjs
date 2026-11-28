@@ -24,9 +24,46 @@ try {
   process.exit(0);
 }
 await preflight.dispose();
+// The archive run (M6k5) needs the local Lakekeeper stand-in for R2 Data Catalog; without it the
+// platform run still happens and the archive run says why it is skipped.
+const lakekeeper = process.env.ERRTRAQ_LAKEKEEPER_URL;
+let archive = false;
+if (!lakekeeper)
+  console.log(
+    "SKIP archive run: set ERRTRAQ_LAKEKEEPER_URL to the local Lakekeeper (docker/archive with compose.ports.yaml, then `node bootstrap.mjs` in the runner)",
+  );
+else
+  try {
+    const response = await fetch(
+      `${lakekeeper}/v1/config?warehouse=${encodeURIComponent(process.env.ERRTRAQ_LAKEKEEPER_WAREHOUSE ?? "errtraq")}`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+    archive = response.ok;
+    if (!archive)
+      console.log(
+        `SKIP archive run: Lakekeeper answered ${response.status} (is the warehouse bootstrapped?)`,
+      );
+  } catch (error) {
+    console.log(
+      `SKIP archive run: Lakekeeper at ${lakekeeper} is unreachable (${error instanceof Error ? error.name : "error"})`,
+    );
+  }
 const result = spawnSync(
   "pnpm",
-  ["exec", "vitest", "run", "scripts/cloudflare-emulated/e2e.test.mjs"],
-  { stdio: "inherit", env: { ...process.env, ERRTRAQ_CF_E2E: "1" } },
+  [
+    "exec",
+    "vitest",
+    "run",
+    "scripts/cloudflare-emulated/e2e.test.mjs",
+    ...(archive ? ["scripts/cloudflare-emulated/archive.test.mjs"] : []),
+  ],
+  {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      ERRTRAQ_CF_E2E: "1",
+      ...(archive ? { ERRTRAQ_CF_ARCHIVE_E2E: "1" } : {}),
+    },
+  },
 );
 process.exitCode = result.status ?? 1;

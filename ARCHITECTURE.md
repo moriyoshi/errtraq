@@ -243,7 +243,7 @@ interface ArchiveStore {
   Glue REST on AWS; R2 Data Catalog on Cloudflare.
 - Read/write *engine* is a sub-port because no mature pure-JS Iceberg writer exists:
   - `duckdb` engine (default for local + Lambda/Cloud Run): DuckDB iceberg extension attached to the REST catalog for both append and query.
-  - No Athena engine: Athena cannot read format-v3 tables. On Cloudflare the catalog's SQL is read-only and no in-process write path is verified, so Workers stacks query over HTTP or delegate archive writes to a function that can run DuckDB.
+  - No Athena engine: Athena cannot read format-v3 tables. On Cloudflare the catalog's SQL is read-only, so Workers stacks use the **native** engine instead (`archive-iceberg/src/native`, M6k and M6l: a pure-JS committer and reader over the REST catalog and a `BlobStore`; see "Cloudflare Workers platform (M6g)").
   - **Spike results** (2026-11, see `.agents-docs/M4_ICEBERG_SPIKE_RESEARCH.md`, `DUCKDB_LAMBDA_SPIKE.md`, `S3TABLES_DV_SPIKE.md`): DuckDB 2.0 on S3 Tables creates v3 tables, appends, prunes the batch-id probe, and writes merged deletion vectors that other readers honor. It runs on Lambda (Node 22) best as a container image with the extensions baked in (cold start 1.2 to 2.3 s at 1024 MB; `home_directory` must point at `/tmp`). It cannot set snapshot summary properties, so append idempotency stays with the `archive_batch` column and pre-check. The adapter must set `iceberg_use_metadata_log = false` (a session otherwise does not see its own commits) and retry commit conflicts. Still open: Lakekeeper + winterbaume locally, and the physical-erasure path below.
 - **Federation** (core `EventQueryService`): issues never leave the active store (small, mutable);
   only events are archived. `meta` holds a per-project `archivedThrough` watermark. The active
@@ -1115,8 +1115,37 @@ grant as whole-binding access. `fetch` serves the ingest and API apps (the apps 
 layer in front of a Worker does), `queue` hands the original `MessageBatch` to the `queue-cf` bridge (which
 acknowledges or retries each message itself) and `scheduled` runs the cron jobs the Worker hosts whose schedule
 equals the fired expression (jobs that share a schedule run together; any failure fails the invocation).
-Recording is direct only (Queues give no ordering, so grouped mode and the `record` role are rejected) and no
-archive can be selected until the native archive is wired (`TODO(M6k5)`).
+Recording is direct only (Queues give no ordering, so grouped mode and the `record` role are rejected).
+
+An archive on Workers is the native one (M6k5; the DuckDB engine needs Node, so `archive-iceberg`'s DuckDB variant
+is rejected by runtime). `r2CatalogArchive({ accountId })` selects the `archive-iceberg-native` variant
+(`@moriyoshi/errtraq-archive-iceberg/workers`): errtraq's own Iceberg committer and reader (`native/`) over a
+warehouse R2 bucket reached through a binding (`ERRTRAQ_ARCHIVE_R2`, a bucket of its own, not the blob bucket) and the
+account's R2 Data Catalog on it, v3 tables only. As on AWS, selecting an archive adds the always-split `archive` role
+(the platform's `archiveRoleSettings` replace the AWS memory and timeout defaults with `cpuMs: 300000`): it consumes
+`archive.project` from its own per-topic queue (batch size 1, so one project's budget per message), runs the
+`archive-planner` and `retention` cron jobs (`0 * * * *`, `15 * * * *`) and, with a `subjectIndex`, the
+`erasure-worker`; the `cron` Worker keeps `staged-recovery` and `bundle-cleanup`. The archive Worker's budget is
+`DEFAULT_CRON_BUDGET_MS` (300 s), so its lease lasts 600 s, and its worker selects batches within the store's own
+`batchLimits` (8 MiB of estimated event bytes, 10,000 rows; `ArchiveStore.batchLimits` is optional on the port, the
+DuckDB-era default does not fit a 128 MB isolate). The table is created by the first write (`ensureTable`), never on a
+cold start; before that every read is an empty archive. Housekeeping adds the orphan sweep (`ArchiveStore.sweepOrphans`,
+optional on the port): once per tick, inside the lease of the first project that grants one, with a grace of at least
+twice the budget plus 10 minutes (`ORPHAN_GRACE_MARGIN_MS`), because the catalog never removes the files of an attempt that
+did not commit. The grants are the requirement rows of the AWS design (the `archive` role: archive read, write and
+delete, the blob bucket's overflow and manifest rights and its queue; the `api` role: archive read), delivered as bindings:
+the warehouse bucket, `ERRTRAQ_ARCHIVE_BUCKET`, `ERRTRAQ_ARCHIVE_CATALOG_URI` and `ERRTRAQ_ARCHIVE_WAREHOUSE`, and the
+catalog's Cloudflare API token `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` as a value secret the operator sets on each such Worker (a
+token that can write the catalog on `archive`, a read-only one on `api`; it is never a Terraform input and not in
+state). A binding cannot be read-only, so the API Worker's R2 binding is whole-bucket (the binding-presence model).
+`infra/modules/cloudflare/r2-data-catalog` creates the bucket and enables the catalog
+(`cloudflare_r2_data_catalog`, provider 5.29: `account_id` and `bucket_name` only; its `credential.token` is left unset so no
+token reaches state). The provider does not export the catalog URI or the warehouse name and Cloudflare documents neither,
+so the module derives `https://catalog.cloudflarestorage.com/<account>/<bucket>` and `<account>_<bucket>` and takes
+`catalogUri` and `warehouse` as overrides; the owner-run probe (M6k0) must confirm both, the form of the locations the
+catalog writes into metadata (the native store expects `s3://<bucket>/<key>`; `locationBucket` or a `LocationMapper` binding
+adapts it) and whether the catalog accepts files written outside it. M6 closes on the local proof (Lakekeeper standing in for
+R2 Data Catalog, Miniflare R2 for the bucket).
 
 The Terraform module `cloudflare/worker-app` uploads the bundle (`cloudflare_workers_script`, `content_file`
 plus a content hash), declares plain-text variables and resource bindings, attaches each queue consumer and

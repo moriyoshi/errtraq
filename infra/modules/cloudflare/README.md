@@ -67,6 +67,19 @@ credential.
   `policies` output: a Worker either has the R2 binding or not, so every capability is whole-bucket
   access and the adapter enforces purpose prefixes itself. No public access, custom domain or
   `r2.dev` URL is configured (a bucket is private unless those are enabled).
+* `r2-data-catalog`: the warehouse of the native archive (M6k5). One R2 bucket `<stack>-archive` (no lifecycle rules:
+  nothing in a table may expire on its own) built from `cloudflare_r2_bucket`, and the R2 Data Catalog on it, built from
+  [`cloudflare_r2_data_catalog`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/r2_data_catalog)
+  (provider 5.29.0 schema: required `account_id` and `bucket_name`; optional `credential.token`, which this module never sets
+  so that no API token enters state; computed `id`, `name`, `status`, `jurisdiction` and `maintenance_config`). `protection`
+  works as for `r2` (production and disposable variants of both resources, `prevent_destroy` on production). The provider
+  exports neither the catalog URI nor the warehouse name and Cloudflare documents neither, so the outputs `catalog_uri`
+  (`https://catalog.cloudflarestorage.com/<account>/<bucket>`) and `warehouse` (`<account>_<bucket>`) are the forms the
+  owner-run probe (`.agents-docs/M6K0_PROBE_RUNBOOK.md`) must confirm; `catalog_uri` and `warehouse` inputs override
+  them. Outputs: `bucket_name`, `catalog_uri`, `warehouse`. There is no `policies` output (whole-bucket binding access). The
+  catalog's API token is set on the `archive` and `api` Workers as the `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` secret outside
+  Terraform. Catalog maintenance (compaction, snapshot expiration) stays at the service defaults, which the provider reports
+  read-only; the archive's own housekeeping expires snapshots and sweeps orphans.
 * `worker-app`: the Workers platform's compute module. One
   [`cloudflare_workers_script`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/workers_script)
   per physical function, named `<stack>-<function id>`, uploading the ES module `errtraq build` wrote (`content_file`

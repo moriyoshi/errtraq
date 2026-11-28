@@ -577,6 +577,23 @@ export interface ArchiveStore {
   capabilities: {
     rowDelete: "deletion-vector" | "position-delete" | "copy-on-write";
   };
+  /**
+   * The largest batch `append` accepts, in the terms of `BatchLimits`; the archive worker selects
+   * its batches within it. Absent: the engine takes `DEFAULT_BATCH_LIMITS`. The native Workers store
+   * declares the smaller bound its isolate memory allows.
+   */
+  readonly batchLimits?: { maxRows: number; maxBytes: number };
+  /**
+   * Housekeeping, for a store whose failed or lost attempts leave unreferenced objects the catalog
+   * never removes (the native Workers store): delete the objects of attempts that never committed
+   * that are older than `graceMs` (which must exceed the archive lease timeout, since an upload
+   * whose commit has not landed looks the same). Callers hold a project's archive lease. Absent
+   * when the engine or catalog cleans up itself.
+   */
+  sweepOrphans?(options?: {
+    graceMs?: number;
+    maxDeletes?: number;
+  }): Promise<{ deleted: readonly string[] }>;
 }
 
 /** The archive lease as the erasure worker holds it; the index fences its operations with it. */

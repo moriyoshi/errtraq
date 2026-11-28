@@ -20,6 +20,11 @@
   "r2": {
     "bucket_name": "string"
   },
+  "r2-data-catalog": {
+    "bucket_name": "string",
+    "catalog_uri": "string",
+    "warehouse": "string"
+  },
   "worker-app": {
     "api_url": "string",
     "bootstrap_url": "string",

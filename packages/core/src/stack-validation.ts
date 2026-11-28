@@ -886,7 +886,11 @@ function inspect(input: unknown): {
         roles: [...config.roles, "archive"],
         settings: {
           ...config.settings,
-          archive: { ...ARCHIVE_ROLE_DEFAULTS, ...config.settings?.archive },
+          archive: {
+            ...(stack.platform.manifest.archiveRoleSettings ??
+              ARCHIVE_ROLE_DEFAULTS),
+            ...config.settings?.archive,
+          },
         },
       };
   }

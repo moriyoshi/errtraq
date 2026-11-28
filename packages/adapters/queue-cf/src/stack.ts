@@ -75,6 +75,10 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         notifications: "notifications",
       };
   const keys = [...new Set(Object.values(physical))];
+  // The archive worker runs one project per message against its own time budget, so its queue
+  // delivers one message at a time (the SQS descriptor does the same).
+  const archiveQueue = (key: string) =>
+    config.mode === "per-topic" && key === physical["archive.project"];
   const bindings: Binding[] = keys.map((key) => ({
     name: queueBindingName(key),
     kind: "platform",
@@ -94,7 +98,7 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
       keys.map((key) => [
         key,
         {
-          batchSize: config.batchSize,
+          batchSize: archiveQueue(key) ? 1 : config.batchSize,
           ...(config.maxConcurrency === undefined
             ? {}
             : { maxConcurrency: config.maxConcurrency }),
@@ -138,7 +142,7 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         ].map((key) => [
           key,
           {
-            batch_size: config.batchSize,
+            batch_size: archiveQueue(key) ? 1 : config.batchSize,
             max_batch_timeout_sec: config.maxBatchWaitSec,
             max_concurrency: config.maxConcurrency ?? null,
             max_retries: config.maxDeliveryAttempts - 1,

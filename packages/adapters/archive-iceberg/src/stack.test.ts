@@ -6,8 +6,13 @@ import {
   applyEnvironmentBindings,
 } from "./runtime.js";
 import {
+  ARCHIVE_CATALOG_TOKEN_BINDING,
   icebergArchive,
   localInfra,
+  type NativeConfig,
+  nativeInfra,
+  nativeManifest,
+  r2CatalogArchive,
   rowDeleteModeFor,
   s3TablesArchive,
 } from "./stack.js";
@@ -277,5 +282,118 @@ describe("create", () => {
         dependencies: {},
       }),
     ).not.toThrow();
+  });
+});
+
+describe("the native archive selection (Workers, M6k5)", () => {
+  const accountId = "0123456789abcdef0123456789abcdef";
+  it("is a Workers-only archive with deletion vectors and a runtime module of its own", () => {
+    const selection = r2CatalogArchive({ accountId });
+    expect(selection.manifest).toBe(nativeManifest);
+    expect(nativeManifest).toMatchObject({
+      id: "archive-iceberg-native",
+      kind: "archive",
+      runtimes: ["workers"],
+      capabilities: { rowDelete: "deletion-vector" },
+    });
+    expect(selection.runtimeModule).toBe(
+      "@moriyoshi/errtraq-archive-iceberg/workers",
+    );
+    expect(selection.config).toMatchObject({
+      accountId,
+      namespace: "errtraq",
+      table: "events",
+      formatVersion: 3,
+      orphanGraceMinutes: 60,
+    });
+  });
+  it("accepts only v3 tables and bounds the batch", () => {
+    expect(() =>
+      r2CatalogArchive({ accountId, formatVersion: 2 } as never),
+    ).toThrow();
+    expect(() => r2CatalogArchive({ accountId: "nope" })).toThrow();
+    expect(() =>
+      r2CatalogArchive({ accountId, unknown: 1 } as never),
+    ).toThrow();
+    expect(() =>
+      r2CatalogArchive({
+        accountId,
+        batchLimits: { maxRows: 0, maxBytes: 2 ** 20 },
+      }),
+    ).toThrow();
+    expect(() =>
+      r2CatalogArchive({
+        accountId,
+        batchLimits: { maxRows: 10, maxBytes: 2 ** 30 },
+      }),
+    ).toThrow();
+    expect(
+      r2CatalogArchive({
+        accountId,
+        batchLimits: { maxRows: 5000, maxBytes: 4 * 2 ** 20 },
+      }).config,
+    ).toMatchObject({ batchLimits: { maxRows: 5000, maxBytes: 4 * 2 ** 20 } });
+  });
+  it("provisions the bucket and catalog, delivers them by binding and the token as a value secret", () => {
+    expect(nativeInfra.module).toMatchObject({
+      provider: "cloudflare",
+      component: "r2-data-catalog",
+    });
+    expect(
+      nativeInfra.bindings.map((b) => [
+        b.name,
+        b.kind,
+        b.platformType,
+        b.secretDelivery,
+      ]),
+    ).toEqual([
+      ["ERRTRAQ_ARCHIVE_R2", "platform", "r2", undefined],
+      ["ERRTRAQ_ARCHIVE_BUCKET", "env", undefined, undefined],
+      ["ERRTRAQ_ARCHIVE_CATALOG_URI", "env", undefined, undefined],
+      ["ERRTRAQ_ARCHIVE_WAREHOUSE", "env", undefined, undefined],
+      [ARCHIVE_CATALOG_TOKEN_BINDING, "secret", undefined, "value"],
+    ]);
+    // Every capability is whole-bucket access: a binding is present or not.
+    expect(nativeInfra.capabilities).toEqual({
+      read: { primary: null },
+      write: { primary: null },
+      delete: { primary: null },
+    });
+    const inputs = nativeInfra.inputs(
+      r2CatalogArchive({ accountId, location: "weur" }).config as NativeConfig,
+      { functions: [], triggers: [] },
+    );
+    expect(inputs).toMatchObject({
+      account_id: accountId,
+      location: "weur",
+      catalog_uri: null,
+      warehouse: null,
+    });
+    // No credential is an input: the token never enters Terraform.
+    expect(Object.keys(inputs).join()).not.toMatch(/token|secret|credential/);
+  });
+  it("takes the verified catalog URI and warehouse as module inputs, or an existing catalog", () => {
+    const config = r2CatalogArchive({
+      accountId,
+      catalogUri: "https://catalog.example.com/x",
+      warehouse: "w",
+    }).config;
+    expect(
+      nativeInfra.inputs(config as NativeConfig, {
+        functions: [],
+        triggers: [],
+      }),
+    ).toMatchObject({
+      catalog_uri: "https://catalog.example.com/x",
+      warehouse: "w",
+    });
+    const existing = {
+      bucket_name: "b",
+      catalog_uri: "https://c",
+      warehouse: "w",
+    };
+    expect(r2CatalogArchive({ accountId, existing }).existing).toEqual(
+      existing,
+    );
   });
 });

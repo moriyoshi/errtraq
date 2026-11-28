@@ -1,5 +1,9 @@
 import {
   type ActiveStore,
+  ARCHIVE_LEASE_FACTOR,
+  ARCHIVE_PROJECT_TOPIC,
+  type ArchiveStore,
+  ArchiveWorker,
   type AuthSettings,
   type BatchHandler,
   type BlobStore,
@@ -12,6 +16,7 @@ import {
   createLeaseHolder,
   createSubjectRuntime,
   cronJobRole,
+  DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   FUNCTION_CRON_JOBS,
   type FunctionRole,
   IngestService,
@@ -54,16 +59,34 @@ export interface HandlerOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /**
+     * Selected archive (the native one, M6k5). The `archive` role runs the per-project worker, the
+     * planner and housekeeping with it; the `api` role reads it for federated queries.
+     */
+    archive?: ArchiveStore;
   };
   /**
    * The stack's `subjectIndex` section (M4k3): the API serves `erasure-requests`, the consumer
-   * suppresses and indexes, and the cron role runs the `erasure-worker` job. Needs `secretSource`.
+   * suppresses and indexes, and the `archive` role (the `cron` role without an archive) runs the
+   * `erasure-worker` job. Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
   /** Reads the peppers and the suppression secret of `subjectIndex` (the Worker's own secrets). */
   secretSource?: Pick<SecretSource, "read">;
   /** Wall-clock budget of a scheduled invocation; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
+  /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
+  archiveRetentionDays?: number;
+  /**
+   * The archive role's invocation budget: its worker stops starting batches at 60% of it and
+   * its lease lasts twice as long. Defaults to `invocationTimeoutMs`, then `DEFAULT_CRON_BUDGET_MS`.
+   */
+  archiveInvocationTimeoutMs?: number;
+  /**
+   * Minimum age of an orphaned archive object before the sweep deletes it. Raised to the lease
+   * timeout plus a margin when lower, so an upload whose commit has not landed is never swept.
+   */
+  archiveOrphanGraceMs?: number;
   /** Public ingest URL for the DSNs of the key list (`ERRTRAQ_PUBLIC_INGEST_URL`). */
   ingestUrl?: string;
   /** Configured public origin of the API, for `Link` headers and permalinks. */
@@ -93,6 +116,8 @@ export function retryableInitialization<T>(
         throw error;
       }));
 }
+/** Added to the lease timeout to get the least age of an archive object the sweep may delete. */
+export const ORPHAN_GRACE_MARGIN_MS = 10 * 60 * 1000;
 /** The cron budget when the script sets no limit: a scheduled invocation may run for minutes. */
 export const DEFAULT_CRON_BUDGET_MS = 300_000;
 /**
@@ -103,12 +128,9 @@ export const DEFAULT_CRON_BUDGET_MS = 300_000;
  */
 export function createHandler(options: HandlerOptions): WorkerHandler {
   const { roles, adapters } = options;
-  if (roles.includes("archive") || roles.includes("record"))
-    // TODO(M6k5): the archive role arrives with the native archive store; grouped recording is
-    // never available on Cloudflare Queues (no ordering).
-    throw new Error(
-      `The ${roles.includes("archive") ? "archive" : "record"} role is not supported on Cloudflare`,
-    );
+  if (roles.includes("record"))
+    // Grouped recording is never available on Cloudflare Queues (no ordering).
+    throw new Error("The record role is not supported on Cloudflare");
   const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
   const log = options.logger ?? consoleLogger;
   const app = new Hono({ strict: false });
@@ -134,7 +156,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     );
   }
   const needsSubjects = roles.some((role) =>
-    ["api", "consumer"].includes(role),
+    ["api", "consumer", "archive"].includes(role),
   );
   const subjects = (() => {
     const config = options.subjectIndex;
@@ -170,6 +192,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         rateRejection: options.rateRejection,
         clock,
         logger: log,
+        archive: adapters.archive,
         ...(subjects ? { erasure: subjects.service } : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
@@ -177,6 +200,35 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
       }),
     );
   }
+  // D6: the archive role hosts the per-project worker, which also supplies the lease discipline of
+  // the housekeeping and erasure jobs. Its budget is the invocation it runs in (a queue consumer
+  // or a scheduled run), never the 30 s of a request.
+  const archiveTimeoutMs =
+    options.archiveInvocationTimeoutMs ??
+    options.invocationTimeoutMs ??
+    DEFAULT_CRON_BUDGET_MS;
+  const archival =
+    roles.includes("archive") &&
+    adapters.archive &&
+    adapters.store &&
+    adapters.blob &&
+    adapters.queue
+      ? new ArchiveWorker({
+          store: adapters.store,
+          blobs: adapters.blob,
+          archive: adapters.archive,
+          queue: adapters.queue.producer,
+          logger: log,
+          clock,
+          invocationTimeoutMs: archiveTimeoutMs,
+          // The store's own bound (8 MiB / 10,000 rows on Workers); the DuckDB-era default does not fit an isolate.
+          ...(adapters.archive.batchLimits
+            ? { batchLimits: adapters.archive.batchLimits }
+            : {}),
+        })
+      : undefined;
+  if (roles.includes("archive") && !archival)
+    throw new Error("Archive adapters are missing");
   // Direct recording only: Cloudflare Queues gives no per-key ordering, so there is no `record` role.
   const consumer =
     roles.includes("consumer") && adapters.blob && adapters.store
@@ -197,16 +249,17 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
             : {}),
         })
       : undefined;
-  // Without an archive the cron role hosts the erasure worker with a lease-only holder; the stack
-  // only schedules the job there when it has a subject index.
+  // The erasure worker runs on the archive role with the archival worker's lease discipline and the
+  // archive, or (no archive in the stack) on the cron role with a lease-only holder; the stack
+  // only schedules the job where it has a subject index.
   const erasureHost =
     subjects &&
     options.subjectIndex &&
-    roles.includes("cron") &&
     adapters.store &&
     adapters.blob &&
     adapters.kv &&
-    adapters.queue
+    adapters.queue &&
+    (archival || (roles.includes("cron") && !roles.includes("archive")))
       ? createErasureHost({
           config: options.subjectIndex,
           subjects,
@@ -214,19 +267,25 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
           blobs: adapters.blob,
           kv: adapters.kv,
           queue: adapters.queue,
-          leases: createLeaseHolder({
-            store: adapters.store,
-            blobs: adapters.blob,
-            queue: adapters.queue.producer,
-            logger: log,
-            clock,
-            invocationTimeoutMs:
-              options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS,
-          }),
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          leases:
+            archival ??
+            createLeaseHolder({
+              store: adapters.store,
+              blobs: adapters.blob,
+              queue: adapters.queue.producer,
+              logger: log,
+              clock,
+              invocationTimeoutMs:
+                options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS,
+            }),
           logger: log,
           clock,
-          invocationTimeoutMs:
-            options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS,
+          invocationTimeoutMs: archival
+            ? archiveTimeoutMs
+            : (options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS),
         })
       : undefined;
   const dispatch: BatchHandler = async (batch) => {
@@ -241,28 +300,48 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
               action: "retry" as const,
             }))),
       );
-    // Other topics (notifications; archive.project until M6k5) have no consumer here: retry until
-    // the dead-letter policy takes them.
+    const archive = batch.filter(
+      (delivery) => delivery.topic === ARCHIVE_PROJECT_TOPIC,
+    );
+    if (archive.length)
+      results.push(
+        ...(archival
+          ? await archival.handle(archive)
+          : archive.map((delivery) => ({
+              deliveryId: delivery.id,
+              action: "retry" as const,
+            }))),
+      );
+    // Other topics (notifications) have no consumer here: retry until the dead-letter policy takes them.
     for (const delivery of batch)
-      if (delivery.topic !== "ingest")
+      if (
+        delivery.topic !== "ingest" &&
+        delivery.topic !== ARCHIVE_PROJECT_TOPIC
+      )
         results.push({ deliveryId: delivery.id, action: "retry" });
     return results;
   };
-  // The jobs a function platform schedules without an archive.
-  const hosted = roles.includes("cron")
-    ? CRON_JOBS.filter(
-        (job) =>
-          cronJobRole(job, false) === "cron" &&
-          (FUNCTION_CRON_JOBS.has(job.name) ||
-            (job.name === "erasure-worker" && !!erasureHost)),
-      )
-    : [];
-  const cron = options.cronHandler ?? defaultCron(options, log, erasureHost);
+  // The jobs this Worker's schedules can fire: the archive role hosts the archive jobs (planner,
+  // retention housekeeping, erasure worker), the cron role the function-platform jobs and, with no
+  // archive in the stack, the erasure worker.
+  const hosted = CRON_JOBS.filter((job) => {
+    if (roles.includes("archive") && cronJobRole(job, true) === "archive")
+      return job.name !== "erasure-worker" || !!erasureHost;
+    return (
+      roles.includes("cron") &&
+      cronJobRole(job, roles.includes("archive")) === "cron" &&
+      (FUNCTION_CRON_JOBS.has(job.name) ||
+        (job.name === "erasure-worker" && !!erasureHost))
+    );
+  });
+  const cron =
+    options.cronHandler ??
+    defaultCron(options, log, erasureHost, archival, archiveTimeoutMs);
   return {
     fetch: async (request) => app.fetch(request),
     async queue(batch) {
       const push = adapters.queue?.push;
-      if (!push || !consumer)
+      if (!push || (!consumer && !archival))
         // A throw retries the whole batch; a Worker without the consumer role is misdeployed.
         throw new Error("This Worker has no queue consumer");
       await push.handle(batch, dispatch);
@@ -297,9 +376,20 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
 function defaultCron(
   options: HandlerOptions,
   log: Logger,
-  erasureHost?: ReturnType<typeof createErasureHost>,
+  erasureHost: ReturnType<typeof createErasureHost> | undefined,
+  archival: ArchiveWorker | undefined,
+  archiveTimeoutMs: number,
 ): CronHandler {
   const { adapters } = options;
+  const { archive } = adapters;
+  // The sweep is safe only past the lease timeout: an upload of another project whose commit has
+  // not landed yet is as old as the batch run that wrote it, and a run holds its lease for twice
+  // its budget. The margin covers clock skew and a run that overshoots.
+  const sweepOrphans = archive?.sweepOrphans?.bind(archive);
+  const graceMs = Math.max(
+    options.archiveOrphanGraceMs ?? 0,
+    ARCHIVE_LEASE_FACTOR * archiveTimeoutMs + ORPHAN_GRACE_MARGIN_MS,
+  );
   return createCronHandler(
     log,
     adapters.blob && adapters.queue
@@ -312,9 +402,36 @@ function defaultCron(
           blobs: adapters.blob,
         }
       : undefined,
-    undefined,
+    // The archive role runs the planner on the queue it consumes from (a continuation is a message
+    // to itself).
+    archival && adapters.store && adapters.queue
+      ? { projects: adapters.store.projects, queue: adapters.queue.producer }
+      : undefined,
     adapters.blob && adapters.store
-      ? { store: adapters.store, blobs: adapters.blob, archived: false }
+      ? {
+          store: adapters.store,
+          blobs: adapters.blob,
+          archived: !!archival,
+          ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
+          // The lease and the store live here, so housekeeping runs on this role (D6): hard
+          // retention, snapshot expiry and the orphan sweep of the native archive.
+          housekeeping:
+            archival && archive
+              ? {
+                  store: adapters.store,
+                  blobs: adapters.blob,
+                  archive,
+                  worker: archival,
+                  ...(options.archiveRetentionDays === undefined
+                    ? {}
+                    : { archiveRetentionDays: options.archiveRetentionDays }),
+                  snapshotExpiryDays: DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+                  ...(sweepOrphans
+                    ? { sweepOrphans: { graceMs, run: sweepOrphans } }
+                    : {}),
+                }
+              : undefined,
+        }
       : undefined,
     erasureHost?.worker,
   );

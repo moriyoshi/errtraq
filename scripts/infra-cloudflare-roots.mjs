@@ -18,6 +18,8 @@ export const cloudflareFixtures = {
   cloudflare: await load("cloudflare.ts"),
   "cloudflare-bootstrap": await load("cloudflare-bootstrap.ts"),
   "cloudflare-per-topic": await load("cloudflare-per-topic.ts"),
+  // M6k5: the native archive (R2 Data Catalog on a warehouse bucket) and the `archive` Worker.
+  "cloudflare-archive": await load("cloudflare-archive.ts"),
   // M4k3 / M6g: erasure by subject; the secrets are Worker secret names set outside Terraform.
   "cloudflare-erasure": await load("cloudflare-erasure.ts"),
 };
@@ -199,6 +201,8 @@ export function prepareCloudflareRoot(parent, name, version) {
         [
           ...new Set([
             ...fn.secretReads.map((item) => item.identifier),
+            // Value secrets (the archive catalog token) are set on the script like the others.
+            ...fn.secretBindings.map((item) => item.binding.name),
             ...(fn.roles.includes("bootstrap")
               ? ["ERRTRAQ_BOOTSTRAP_TOKEN"]
               : []),

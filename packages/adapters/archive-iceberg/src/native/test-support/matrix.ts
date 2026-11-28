@@ -10,6 +10,8 @@
 //   2. native injection points the port cannot reach: every object write, object delete, catalog
 //      load and catalog commit (`rig.ts`), before and after, in an archival run and in a full
 //      erasure (DV commit, rewrite, expiry), each ending clean, physically erased and sound;
+//   2c. (M6k5) the housekeeping tick as the platform runs it, with the orphan sweep under the project
+//      lease, crashed at every native injection point the sweep reaches and finished by the next tick;
 //   3. the commit outcomes (409 under interleaving, exhausted retries, a lost response);
 //   4. Verification "Erasure (M4)" (a) to (e) read off the native table;
 //   5. maintenance interaction (erasure against an archival batch, a stale holder's late append,
@@ -26,6 +28,7 @@ import type {
   StoredEvent,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
+import { runArchiveHousekeeping } from "@moriyoshi/errtraq-core";
 import {
   archivalSuite,
   erasureScenario,
@@ -54,7 +57,7 @@ export interface MatrixLane {
   /** The store runs in this process, so the warehouse and the catalog can be inspected and steered. */
   local: boolean;
   /** Expected least number of cells, so a vacuous matrix cannot pass. */
-  minCells?: { archival: number; erasure: number };
+  minCells?: { archival: number; erasure: number; sweep?: number };
 }
 
 const projectId = "1" as ProjectId;
@@ -297,6 +300,99 @@ export function registerMatrix(lane: MatrixLane) {
       console.log(
         `native archival matrix (${lane.name}): ${cells} cells passed, ${orphans} orphan objects swept`,
       );
+    }, 900_000);
+  });
+
+  // ------------------------- 2c. housekeeping: the orphan sweep under the lease (M6k5)
+
+  describe(`housekeeping orphan sweep fault matrix (${lane.name})`, () => {
+    const GRACE_MS = 3_600_000;
+    const quiet = { info() {}, warn() {}, error() {} };
+    /** A project's archive with the orphans of a crashed append, a grace past them. */
+    async function orphanedRig() {
+      const { s, rig } = await archivalRig();
+      await resetFaults(rig);
+      await armCell(rig, { op: "catalog.commit", nth: 1, when: "before" });
+      await s
+        .worker({ faults: rig.faults })
+        .run(projectId)
+        .catch((error: unknown) => tolerate(rig, error));
+      await disarmFaults(rig);
+      await recover(s, rig.faults);
+      s.clock.advance(3 * GRACE_MS);
+      await resetFaults(rig);
+      return { s, rig };
+    }
+    /** The housekeeping tick the Cloudflare platform runs: retention and expiry off, the sweep on. */
+    const tick = (
+      s: Awaited<ReturnType<typeof archivalRig>>["s"],
+      rig: NativeRig,
+    ) =>
+      runArchiveHousekeeping(
+        {
+          store: s.store,
+          blobs: s.blobs,
+          archive: s.archive,
+          worker: s.worker({ owner: "housekeeper" }),
+          logger: quiet,
+          sweepOrphans: {
+            graceMs: GRACE_MS,
+            run: (options) => rig.store.sweepOrphans(options),
+          },
+        },
+        NOW as Timestamp,
+      );
+
+    it("sweeps the orphans of a crashed append once, and survives a crash at every object read, list, delete and catalog load of the sweep", async () => {
+      const dry = await orphanedRig();
+      const first = await tick(dry.s, dry.rig);
+      expect(first.orphansDeleted).toBeGreaterThan(0);
+      const calls = await callsOf(dry.rig);
+      for (const op of ["store.blob.list", "store.blob.delete", "catalog.load"])
+        expect(calls[op], op).toBeGreaterThan(0);
+      // a second tick has nothing left, and the archive is as it was
+      expect((await tick(dry.s, dry.rig)).orphansDeleted).toBe(0);
+      await expectArchivedExactlyOnce(
+        dry.s,
+        dry.s.fixture.old.map((e) => e.eventId),
+      );
+      let cells = 0;
+      for (const cell of cellsOf(
+        Object.fromEntries(
+          Object.entries(calls).filter(([op]) => isNativeOp(op)),
+        ),
+      )) {
+        const label = `${cell.op}#${cell.nth} ${cell.when}`;
+        try {
+          const { s, rig } = await orphanedRig();
+          await armCell(rig, cell);
+          await tick(s, rig).catch((error: unknown) => tolerate(rig, error));
+          expect(await firedCount(rig)).toBe(1);
+          await disarmFaults(rig);
+          // the crashed tick's lease expires; the next tick finishes the sweep
+          s.clock.advance(2 * 60_000 + 1);
+          await tick(s, rig);
+          expect(
+            (await rig.store.sweepOrphans({ graceMs: GRACE_MS })).deleted,
+            label,
+          ).toEqual([]);
+          await expectArchivedExactlyOnce(
+            s,
+            s.fixture.old.map((e) => e.eventId),
+          );
+          await expectTableSound(rig);
+          expect(
+            (await s.store.meta.getArchiveState(projectId))?.lease,
+          ).toBeUndefined();
+          cells++;
+        } catch (error) {
+          throw new Error(`sweep cell ${label}: ${String(error)}`, {
+            cause: error,
+          });
+        }
+      }
+      expect(cells).toBeGreaterThanOrEqual(lane.minCells?.sweep ?? 10);
+      console.log(`native sweep matrix (${lane.name}): ${cells} cells passed`);
     }, 900_000);
   });
 

@@ -2,6 +2,7 @@ export {
   createHandler,
   DEFAULT_CRON_BUDGET_MS,
   type HandlerOptions,
+  ORPHAN_GRACE_MARGIN_MS,
   type QueueBatchLike,
   retryableInitialization,
   type ScheduledControllerLike,

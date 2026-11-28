@@ -469,6 +469,36 @@ describe("stack", () => {
       },
     });
   });
+  it("delivers the archive queue one message at a time, as the archive worker's budget is per project", () => {
+    const { infra: per } = cloudflareQueue({
+      accountId,
+      mode: "per-topic",
+      batchSize: 25,
+    });
+    expect(per.topics?.settings?.ingest?.batchSize).toBe(25);
+    expect(per.topics?.settings?.archive_project?.batchSize).toBe(1);
+    const inputs = per.inputs(
+      { accountId },
+      {
+        functions: [],
+        triggers: ["ingest", "archive_project"].map((physical) => ({
+          kind: "queue" as const,
+          functionId: "consumer",
+          physical,
+          resource: null,
+          topics: [],
+          settings: {},
+        })),
+      },
+    ) as { physical_queues: Record<string, { batch_size: number }> };
+    expect(inputs.physical_queues.ingest?.batch_size).toBe(25);
+    expect(inputs.physical_queues.archive_project?.batch_size).toBe(1);
+    // One shared queue carries the archive topic with the rest: no special size applies.
+    expect(
+      cloudflareQueue({ accountId, mode: "shared", batchSize: 25 }).infra.topics
+        ?.settings?.shared?.batchSize,
+    ).toBe(25);
+  });
   it("requires nothing at construction and builds from a create context", () => {
     const fake = new FakeCfQueue();
     const queue = create({

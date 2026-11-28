@@ -1,6 +1,8 @@
 import {
   type AdapterManifest,
   type AdapterSelection,
+  type Binding,
+  env,
   type InfraDescriptor,
   type InfraValue,
   out,
@@ -336,5 +338,182 @@ export function s3TablesArchive(
     infra,
     config,
     runtimeModule: "@moriyoshi/errtraq-archive-iceberg",
+  };
+}
+
+/** Native (Workers) variant bindings: the warehouse bucket, its S3 name, and the catalog token. */
+export const ARCHIVE_R2_BINDING = "ERRTRAQ_ARCHIVE_R2";
+export const ARCHIVE_BUCKET_BINDING = "ERRTRAQ_ARCHIVE_BUCKET";
+/**
+ * The Cloudflare API token that authenticates catalog calls, a `secret_text` binding the operator
+ * sets on each Worker that holds an archive grant (Terraform never sees it). The archive Worker
+ * needs a token that can write the catalog; the API Worker only reads, so give it a read-only
+ * token under the same name.
+ */
+export const ARCHIVE_CATALOG_TOKEN_BINDING = "ERRTRAQ_ARCHIVE_CATALOG_TOKEN";
+
+/**
+ * The native archive on Cloudflare Workers (M6k5): the table is written and read by errtraq's own
+ * Iceberg committer (`native/`), with data files in an R2 bucket reached through a binding and
+ * the catalog being the account's R2 Data Catalog (Basin Catalog) on that bucket.
+ */
+export const nativeConfigSchema = z.strictObject({
+  /** Cloudflare account that owns the warehouse bucket (32 lowercase hexadecimal characters). */
+  accountId: z.string().regex(/^[0-9a-f]{32}$/),
+  /** Best-effort location hint, honored only when the bucket is first created. */
+  location: z.enum(["apac", "eeur", "enam", "weur", "wnam", "oc"]).optional(),
+  /**
+   * Terraform input only: the catalog URI when it is not `https://catalog.cloudflarestorage.com/
+   * <account>/<bucket>` (the form the M6k0 probe has to confirm; the module delivers whichever
+   * applies as `ERRTRAQ_ARCHIVE_CATALOG_URI`).
+   */
+  catalogUri: z.url().optional(),
+  /** Terraform input only: the warehouse name when it is not `<account>_<bucket>` (unverified). */
+  warehouse: z.string().min(1).optional(),
+  /** Iceberg namespace holding the table. */
+  namespace: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .default("errtraq"),
+  table: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .default("events"),
+  /** v3 only: the native committer writes deletion vectors, and no v2 position-delete writer exists. */
+  formatVersion: z.literal(3).default(3),
+  /**
+   * The bucket name in the table locations the catalog hands out (`s3://<bucket>/<key>`) when it
+   * is not the R2 bucket's own name. The form of an R2 Data Catalog location is unverified until
+   * the owner-run probe (M6k0); a catalog that returns another URI form needs a `LocationMapper`
+   * (the store's `locations` binding) instead.
+   */
+  locationBucket: z.string().min(1).optional(),
+  /** `ignoreServerUri`, `requestTimeoutMs` as for the catalog client. */
+  requestTimeoutMs: z.number().int().min(1).max(300000).optional(),
+  ignoreServerUri: z.boolean().default(false),
+  /**
+   * Bound of one `append` and of the batches the archive worker selects (`store.batchLimits`).
+   * Absent: the measured Workers bound (8 MiB of estimated event bytes, 10,000 rows).
+   */
+  batchLimits: z
+    .strictObject({
+      maxRows: z.number().int().min(1).max(100000),
+      maxBytes: z
+        .number()
+        .int()
+        .min(1024 * 1024)
+        .max(64 * 1024 * 1024),
+    })
+    .optional(),
+  /**
+   * Orphan removal: an object no snapshot reaches is deleted once it is this old. The platform
+   * raises it above the archive lease timeout when it is lower.
+   */
+  orphanGraceMinutes: z.number().int().min(1).max(10080).default(60),
+  retry: engineConfigSchema.shape.retry.optional(),
+});
+export type NativeConfig = z.input<typeof nativeConfigSchema>;
+export type ParsedNativeConfig = z.output<typeof nativeConfigSchema>;
+
+export const nativeManifest: AdapterManifest<NativeConfig> = {
+  id: "archive-iceberg-native",
+  kind: "archive",
+  configSchema: nativeConfigSchema,
+  runtimes: ["workers"],
+  requires: [],
+  capabilities: { rowDelete: "deletion-vector" },
+};
+
+/**
+ * Cloudflare: a warehouse R2 bucket with an R2 Data Catalog on it (`infra/modules/cloudflare/
+ * r2-data-catalog`). A Worker either has the R2 binding or not, so every capability is
+ * whole-bucket access and the stack's requirement rows decide which roles get the bindings: the
+ * `archive` role (read, write, delete) and the `api` role (read). The catalog token is a value
+ * secret the operator sets per Worker; it is not a Terraform input and is not in state.
+ */
+export const nativeInfra: InfraDescriptor<NativeConfig> = {
+  module: {
+    provider: "cloudflare",
+    component: "r2-data-catalog",
+    outputs: {
+      bucket_name: "string",
+      catalog_uri: "string",
+      warehouse: "string",
+    },
+  },
+  inputs: (config) => ({
+    name: stackValue("name"),
+    protection: stackValue("protection"),
+    account_id: config.accountId,
+    location: config.location ?? null,
+    catalog_uri: config.catalogUri ?? null,
+    warehouse: config.warehouse ?? null,
+  }),
+  resources: { primary: out("bucket_name") },
+  capabilities: Object.fromEntries(
+    ["read", "write", "delete"].map((capability) => [
+      capability,
+      { primary: null },
+    ]),
+  ),
+  bindings: [
+    {
+      name: ARCHIVE_R2_BINDING,
+      kind: "platform",
+      platformType: "r2",
+      purpose: "primary",
+      value: out("bucket_name"),
+    },
+    {
+      name: ARCHIVE_BUCKET_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("bucket_name"),
+    },
+    {
+      name: ARCHIVE_CATALOG_URI_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("catalog_uri"),
+    },
+    {
+      name: ARCHIVE_WAREHOUSE_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("warehouse"),
+    },
+    {
+      name: ARCHIVE_CATALOG_TOKEN_BINDING,
+      kind: "secret",
+      secretDelivery: "value",
+      purpose: "primary",
+      value: env(ARCHIVE_CATALOG_TOKEN_BINDING),
+    },
+  ] satisfies Binding[],
+};
+
+export interface R2CatalogArchiveOptions extends NativeConfig {
+  /**
+   * An operator promise that the bucket and its catalog exist: no module is generated and these
+   * outputs (`bucket_name`, `catalog_uri`, `warehouse`) are used as they are.
+   */
+  existing?: Record<string, InfraValue>;
+}
+
+/**
+ * Cloudflare Workers: `archive: r2CatalogArchive({ accountId })`. The archive runs from the
+ * `archive` Worker (queue consumer for `archive.project`, planner and housekeeping on cron) and
+ * is read by the `api` Worker for federated queries.
+ */
+export function r2CatalogArchive(
+  options: R2CatalogArchiveOptions,
+): AdapterSelection<NativeConfig> {
+  const { existing, ...input } = options;
+  return {
+    manifest: nativeManifest,
+    infra: nativeInfra,
+    config: nativeConfigSchema.parse(input),
+    runtimeModule: "@moriyoshi/errtraq-archive-iceberg/workers",
+    ...(existing ? { existing } : {}),
   };
 }

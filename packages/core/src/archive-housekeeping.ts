@@ -65,6 +65,21 @@ export interface ArchiveHousekeepingOptions {
   snapshotExpiryDays?: number;
   /** Upper bound on manifests examined per tick. */
   maxManifests?: number;
+  /**
+   * Orphan sweep of an archive that never cleans up after itself (the native Workers archive, M6k5:
+   * data files of a batch whose commit never happened, manifest lists of 409 retries). Absent:
+   * not called. It is table-wide, so it runs once per tick, inside the lease of the first project
+   * that grants one (no batch of that project can be in flight meanwhile), and deletes only
+   * objects older than `graceMs`, which the platform sets above the lease timeout so an upload
+   * of any other project whose commit has not landed yet is never taken for an orphan.
+   */
+  sweepOrphans?: {
+    run(options: { graceMs: number; maxDeletes?: number }): Promise<{
+      deleted: readonly string[];
+    }>;
+    graceMs: number;
+    maxDeletes?: number;
+  };
 }
 
 export interface ArchiveHousekeepingResult {
@@ -78,6 +93,8 @@ export interface ArchiveHousekeepingResult {
   /** Orphan `archive-overflow/` manifests deleted. */
   manifestsDeleted: number;
   snapshotsExpired: boolean;
+  /** Archive objects the orphan sweep deleted (0 without `sweepOrphans`). */
+  orphansDeleted: number;
 }
 
 /** Run `work` under the project's lease with no batch in flight; null when the lease is busy or lost. */
@@ -188,6 +205,42 @@ async function sweepManifests(
 }
 
 /**
+ * The table-wide orphan sweep, under the lease of the first project that grants one. A tick where
+ * every lease is busy skips it (next tick); a failure is the caller's to report.
+ */
+async function sweepArchiveOrphans(
+  options: ArchiveHousekeepingOptions,
+  result: ArchiveHousekeepingResult,
+): Promise<void> {
+  const sweep = options.sweepOrphans;
+  if (!sweep) return;
+  if (!Number.isSafeInteger(sweep.graceMs) || sweep.graceMs < 1)
+    throw new RangeError("sweepOrphans.graceMs must be a positive integer");
+  let cursor: Cursor | undefined;
+  do {
+    const page = await options.store.projects.list(cursor, PAGE);
+    for (const project of page.items) {
+      const swept = await withLease(options, project.id, () =>
+        sweep.run({
+          graceMs: sweep.graceMs,
+          ...(sweep.maxDeletes === undefined
+            ? {}
+            : { maxDeletes: sweep.maxDeletes }),
+        }),
+      );
+      if (!swept) continue;
+      result.orphansDeleted += swept.deleted.length;
+      if (swept.deleted.length)
+        options.logger.info("Archive orphan sweep", {
+          deleted: swept.deleted.length,
+        });
+      return;
+    }
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+}
+
+/**
  * The housekeeping tick: lag alarm and hard retention per project, orphan manifest sweep, and
  * snapshot expiry when configured. Idempotent; a failure in one project is logged and the tick
  * moves on (the error is rethrown at the end so the scheduler still sees it).
@@ -212,6 +265,7 @@ export async function runArchiveHousekeeping(
     lagAlarms: 0,
     manifestsDeleted: 0,
     snapshotsExpired: false,
+    orphansDeleted: 0,
   };
   const failures: unknown[] = [];
   let cursor: Cursor | undefined;
@@ -277,6 +331,12 @@ export async function runArchiveHousekeeping(
     await sweepManifests(options, result);
   } catch (error) {
     logger.error("Archive manifest sweep failed", { error: String(error) });
+    failures.push(error);
+  }
+  try {
+    await sweepArchiveOrphans(options, result);
+  } catch (error) {
+    logger.error("Archive orphan sweep failed", { error: String(error) });
     failures.push(error);
   }
   if (options.snapshotExpiryDays !== undefined) {

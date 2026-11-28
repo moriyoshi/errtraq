@@ -9,5 +9,5 @@ registerMatrix({
   name: "Node, fake catalog, memory objects",
   local: true,
   open: openFakeRig,
-  minCells: { archival: 50, erasure: 100 },
+  minCells: { archival: 50, erasure: 100, sweep: 14 },
 });

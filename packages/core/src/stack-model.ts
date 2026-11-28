@@ -167,6 +167,11 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   deliversIngestRateLimit?: boolean;
   /** False when the platform cannot host the archive tier yet; absent means it can. */
   supportsArchive?: boolean;
+  /**
+   * Settings validation gives the `archive` role it adds for a stack with an archive, instead of
+   * `ARCHIVE_ROLE_DEFAULTS` (memory and timeout, which a Worker does not have).
+   */
+  archiveRoleSettings?: Record<string, unknown>;
 }
 export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;

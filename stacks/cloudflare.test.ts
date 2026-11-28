@@ -1,4 +1,7 @@
-import { icebergArchive } from "@moriyoshi/errtraq-archive-iceberg/stack";
+import {
+  icebergArchive,
+  r2CatalogArchive,
+} from "@moriyoshi/errtraq-archive-iceberg/stack";
 import {
   deriveDeployment,
   type ResolvedStack,
@@ -7,9 +10,11 @@ import {
   validateStack,
 } from "@moriyoshi/errtraq-core";
 import { cloudflare } from "@moriyoshi/errtraq-platform-cloudflare/stack";
+import { cloudflareQueue } from "@moriyoshi/errtraq-queue-cf/stack";
 import { describe, expect, it } from "vitest";
 import { generate } from "../packages/infra-gen/src/index.js";
 import stack, { ACCOUNT_ID, exposure, ZONE_ID } from "./cloudflare.ts";
+import archive from "./cloudflare-archive.ts";
 import bootstrap from "./cloudflare-bootstrap.ts";
 import erasure from "./cloudflare-erasure.ts";
 import perTopic from "./cloudflare-per-topic.ts";
@@ -105,14 +110,14 @@ describe("the Cloudflare example stack", () => {
       /grouped/i,
     );
   });
-  it("rejects an archive selection until the native archive is wired (M6k5)", () => {
+  it("rejects the DuckDB archive: it needs Node, and a Worker has no engine", () => {
     const found = issues(() => ({
       archive: icebergArchive({
         catalog: { uri: "http://catalog.invalid", warehouse: "w" },
         engine: {},
       } as never),
     })).join("\n");
-    expect(found).toMatch(/archive/i);
+    expect(found).toMatch(/runtime workers/);
   });
   it("rejects a queue trigger extra the platform does not own", () => {
     const found = issues((base) => ({
@@ -174,7 +179,6 @@ describe("Cloudflare platform configuration", () => {
   });
   it("rejects roles and settings Cloudflare cannot honour", () => {
     expect(() => build({ roles: ["ingest", "record"] })).toThrow();
-    expect(() => build({ roles: ["ingest", "archive"] })).toThrow();
     expect(() => build({ settings: { api: { memoryMb: 512 } } })).toThrow();
     expect(() => build({ settings: { api: { cpuMs: 0 } } })).toThrow();
     expect(() => build({ unknown: true })).toThrow();
@@ -331,5 +335,118 @@ describe("erasure by subject", () => {
         },
       } as StackConfig),
     ).toThrow(/literal Worker secret name/);
+  });
+});
+
+describe("the native archive (M6k5)", () => {
+  const view = deriveDeployment(archive);
+  const base = Object.fromEntries(Object.entries(archive)) as StackConfig;
+  const found = (change: Partial<StackConfig>) =>
+    validateStack({ ...base, ...change }).map(
+      (issue) => `${issue.path}: ${issue.message}`,
+    );
+  it("validates and adds the archive Worker with the CPU budget of a batch write", () => {
+    expect(found({})).toEqual([]);
+    expect(view.functions.map((item) => item.id).sort()).toEqual([
+      "api",
+      "archive",
+      "consumer",
+      "cron",
+      "ingest",
+    ]);
+    expect(fn(view, "archive").roles).toEqual(["archive"]);
+    // No memory or timeout setting exists on a Worker: only the CPU time is set.
+    expect(fn(view, "archive").settings).toEqual({ cpuMs: 300_000 });
+  });
+  it("gives the archive Worker the store, both buckets, its queue and the catalog token", () => {
+    const item = fn(view, "archive");
+    expect(names(item.platformBindings)).toEqual([
+      "ERRTRAQ_ARCHIVE_R2",
+      "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_QUEUE_ARCHIVE_PROJECT",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    expect(names(item.envBindings)).toEqual([
+      "ERRTRAQ_ARCHIVE_BUCKET",
+      "ERRTRAQ_ARCHIVE_CATALOG_URI",
+      "ERRTRAQ_ARCHIVE_WAREHOUSE",
+      "ERRTRAQ_QUEUE_SOURCE_ARCHIVE_PROJECT",
+    ]);
+    expect(names(item.secretBindings)).toEqual([
+      "ERRTRAQ_ARCHIVE_CATALOG_TOKEN",
+    ]);
+  });
+  it("gives the API Worker archive reads and no other Worker an archive grant", () => {
+    expect(names(fn(view, "api").platformBindings)).toContain(
+      "ERRTRAQ_ARCHIVE_R2",
+    );
+    expect(names(fn(view, "api").secretBindings)).toEqual([
+      "ERRTRAQ_ARCHIVE_CATALOG_TOKEN",
+    ]);
+    for (const id of ["ingest", "consumer", "cron"]) {
+      expect(names(fn(view, id).platformBindings)).not.toContain(
+        "ERRTRAQ_ARCHIVE_R2",
+      );
+      expect(fn(view, id).secretBindings).toEqual([]);
+    }
+  });
+  it("consumes archive.project on the archive Worker one message at a time, and hosts the archive jobs there", () => {
+    const queues = view.triggers.flatMap((item) =>
+      item.kind === "queue"
+        ? [[item.functionId, item.physical, item.settings.batchSize]]
+        : [],
+    );
+    expect(queues).toContainEqual(["archive", "archive_project", 1]);
+    expect(
+      view.triggers.flatMap((item) =>
+        item.kind === "cron" ? [`${item.functionId}:${item.name}`] : [],
+      ),
+    ).toEqual([
+      "cron:staged-recovery",
+      "cron:bundle-cleanup",
+      "archive:archive-planner",
+      "archive:retention",
+    ]);
+  });
+  it("rejects a queue that would share archive.project with another Worker's topic", () => {
+    expect(
+      found({
+        queue: cloudflareQueue({ accountId: ACCOUNT_ID, mode: "shared" }),
+      }).join("\n"),
+    ).toMatch(/consumed by different functions/);
+  });
+  it("lists the catalog token as a secret to set outside Terraform, never as a variable or a value", () => {
+    const result = generate(archive as ResolvedStack, options(view));
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    const functions = root.module.platform.functions;
+    expect(functions.archive.secret_names).toEqual([
+      "ERRTRAQ_ARCHIVE_CATALOG_TOKEN",
+    ]);
+    expect(functions.api.secret_names).toEqual([
+      "ERRTRAQ_ARCHIVE_CATALOG_TOKEN",
+    ]);
+    expect(functions.archive.r2.ERRTRAQ_ARCHIVE_R2).toBeDefined();
+    expect(
+      functions.archive.vars.ERRTRAQ_ARCHIVE_CATALOG_TOKEN,
+    ).toBeUndefined();
+    expect(result.files["main.tf.json"]).not.toMatch(/secret_text/);
+    // The module that enables the catalog takes no credential.
+    expect(root.module.archive.source).toContain("r2-data-catalog");
+    expect(Object.keys(root.module.archive)).not.toContain("token");
+  });
+  it("is the only archive variant a Worker accepts: v3 tables, and BYO outputs without a module", () => {
+    expect(() =>
+      r2CatalogArchive({ accountId: ACCOUNT_ID, formatVersion: 2 } as never),
+    ).toThrow();
+    const existing = r2CatalogArchive({
+      accountId: ACCOUNT_ID,
+      existing: {
+        bucket_name: "b",
+        catalog_uri: "https://c.example.com/a/b",
+        warehouse: "w",
+      },
+    });
+    expect(found({ archive: existing })).toEqual([]);
   });
 });

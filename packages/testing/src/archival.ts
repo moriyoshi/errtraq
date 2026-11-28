@@ -876,6 +876,54 @@ export function housekeepingSuite(
       ).toBe(false);
     });
 
+    it("sweeps archive orphans once per tick under a project's lease, past the grace, and skips when every lease is busy", async () => {
+      const s = await fresh();
+      await s.worker().run(projectId);
+      const calls: { graceMs: number; leased: boolean }[] = [];
+      const sweepOrphans = {
+        graceMs: 3 * TIMEOUT_MS,
+        run: async ({ graceMs }: { graceMs: number }) => {
+          const state = await s.store.meta.getArchiveState(projectId);
+          calls.push({ graceMs, leased: state?.lease !== undefined });
+          return { deleted: ["data/a.parquet", "metadata/b.avro"] };
+        },
+      };
+      const run = options(s, { sweepOrphans });
+      expect(await runArchiveHousekeeping(run.options, FIRED)).toMatchObject({
+        orphansDeleted: 2,
+      });
+      expect(calls).toEqual([{ graceMs: 3 * TIMEOUT_MS, leased: true }]);
+      expect(
+        (await s.store.meta.getArchiveState(projectId))?.lease,
+      ).toBeUndefined();
+      // Every lease busy: nothing is swept this tick, and the tick still succeeds.
+      const holder = s.worker({ owner: "other" });
+      const lease = await holder.acquire(projectId);
+      expect(await runArchiveHousekeeping(run.options, FIRED)).toMatchObject({
+        orphansDeleted: 0,
+      });
+      expect(calls).toHaveLength(1);
+      if (lease) await holder.release(lease);
+      // A failing sweep is logged and rethrown after the rest of the tick ran.
+      const failing = options(s, {
+        archiveRetentionDays: 90,
+        sweepOrphans: {
+          graceMs: 1,
+          run: async () => {
+            throw new Error("sweep failed");
+          },
+        },
+      });
+      await expect(
+        runArchiveHousekeeping(failing.options, FIRED),
+      ).rejects.toBeInstanceOf(AggregateError);
+      expect(
+        failing.log.entries.some(
+          (entry) => entry.message === "Archive orphan sweep failed",
+        ),
+      ).toBe(true);
+    });
+
     it("purges a deleted project's archive rows under its lease and refuses while it is busy", async () => {
       const s = await fresh();
       await s.worker().run(projectId);

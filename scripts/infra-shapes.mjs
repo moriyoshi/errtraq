@@ -25,6 +25,7 @@ export const captureRuns = {
   d1: "disposable_permits_teardown",
   queues: "queues_and_consumers",
   r2: "disposable_permits_teardown",
+  "r2-data-catalog": "disposable_permits_teardown",
   "worker-app": "functions_triggers_and_urls",
 };
 export function shape(value) {

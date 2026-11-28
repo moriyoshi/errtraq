@@ -15,7 +15,8 @@ export const exposure = {
 
 /**
  * Cloudflare Workers, D1 (store and KV in two databases), Queues push delivery and R2 through
- * bindings. No archive tier (M6k5) and direct recording only: Queues give no ordering.
+ * bindings. No archive tier (see `cloudflare-archive.ts` for the native archive of M6k5) and direct recording
+ * only: Queues give no ordering.
  */
 export default defineStack({
   name: "cloudflare",

@@ -1,5 +1,6 @@
 import {
   type ActiveStore,
+  type ArchiveStore,
   type BlobStore,
   constructDeployedPlan,
   createLevelLogger,
@@ -94,6 +95,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
         blob?: BlobStore;
         queue?: Queue;
         kv?: MigratableKv & KV;
+        archive?: ArchiveStore;
       };
       if (definition.bootstrap) {
         if (!adapters.store || !adapters.kv)
@@ -136,6 +138,9 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           ...(definition.plan.subjectIndex
             ? { subjectIndex: definition.plan.subjectIndex, secretSource }
             : {}),
+          ...(definition.plan.archiveRetentionDays === undefined
+            ? {}
+            : { archiveRetentionDays: definition.plan.archiveRetentionDays }),
           ...(definition.http.includes("api")
             ? cloudflareApiOptions(strings)
             : {}),

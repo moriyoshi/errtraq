@@ -115,6 +115,7 @@ export const platformSchema = manifestSchema.extend({
   deliversConfigBindings: z.boolean().optional(),
   deliversIngestRateLimit: z.boolean().optional(),
   supportsArchive: z.boolean().optional(),
+  archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
 });
 const descriptorSchema = z.strictObject({
   module: z.strictObject({

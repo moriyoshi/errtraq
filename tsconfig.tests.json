@@ -145,6 +145,9 @@
       "@moriyoshi/errtraq-archive-iceberg/native": [
         "packages/adapters/archive-iceberg/src/native/index.ts"
       ],
+      "@moriyoshi/errtraq-archive-iceberg/workers": [
+        "packages/adapters/archive-iceberg/src/workers.ts"
+      ],
       "@moriyoshi/errtraq-blob-s3/runtime": [
         "packages/adapters/blob-s3/src/runtime.ts"
       ],

@@ -8,12 +8,18 @@ import {
   createTestAuth,
   DeterministicIdGen,
   MemoryActiveStore,
+  MemoryArchiveStore,
   MemoryBlobStore,
   MemoryKV,
   MemoryQueue,
+  scenario,
 } from "@moriyoshi/errtraq-testing";
 import { describe, expect, it, vi } from "vitest";
-import { createHandler, retryableInitialization } from "./app.js";
+import {
+  createHandler,
+  ORPHAN_GRACE_MARGIN_MS,
+  retryableInitialization,
+} from "./app.js";
 import {
   createBootstrapFetch,
   kvBootstrapVault,
@@ -284,7 +290,7 @@ describe("worker handler", () => {
   it("refuses the roles Cloudflare cannot host and missing adapters", () => {
     expect(() =>
       createHandler({ roles: ["archive"], http: [], adapters: {} }),
-    ).toThrow("archive role is not supported");
+    ).toThrow("Archive adapters are missing");
     expect(() =>
       createHandler({ roles: ["record"], http: [], adapters: {} }),
     ).toThrow("record role is not supported");
@@ -490,5 +496,196 @@ describe("erasure by subject (M4k3)", () => {
     expect((await runtime.service.get(boot.project.id, second.id))?.state).toBe(
       "received",
     );
+  });
+});
+
+describe("the archive role (M6k5)", () => {
+  const TIMEOUT = 120_000;
+  /** A Worker with the `archive` role over the archival scenario's ports. */
+  async function archiveWorker(
+    options: {
+      archive?: Partial<MemoryArchiveStore> & Record<string, unknown>;
+      old?: number;
+      extra?: Record<string, unknown>;
+    } = {},
+  ) {
+    const s = await scenario(async () => new MemoryActiveStore(), {
+      old: options.old ?? 5,
+    });
+    const archive = Object.assign(new MemoryArchiveStore(), options.archive);
+    const queue = new MemoryQueue();
+    const handle = vi.fn(
+      async (_batch: unknown, _handler: (d: Delivery[]) => Promise<unknown>) =>
+        undefined,
+    );
+    Object.assign(queue, { push: { handle } });
+    const handler = createHandler({
+      roles: ["archive"],
+      http: [],
+      adapters: { store: s.store, blob: s.blobs, queue, archive },
+      clock: s.clock,
+      archiveInvocationTimeoutMs: TIMEOUT,
+      archiveRetentionDays: 90,
+      ...options.extra,
+    });
+    const deliver = async (body: unknown) => {
+      await handler.queue({ queue: "example-archive-project", messages: [] });
+      const dispatch = handle.mock.calls.at(-1)?.[1];
+      return (await dispatch?.([
+        {
+          id: "d1",
+          topic: "archive.project",
+          message: { key: "k", body },
+          attempt: 1,
+        },
+      ])) as { deliveryId: string; action: string }[];
+    };
+    return { s, archive, handler, deliver };
+  }
+
+  it("consumes archive.project with the archival worker, within the store's batch bound", async () => {
+    const batches: number[] = [];
+    const { s, deliver, archive } = await archiveWorker({
+      archive: { batchLimits: { maxRows: 2, maxBytes: 1 << 30 } },
+    });
+    const append = archive.append.bind(archive);
+    archive.append = async (batch) => {
+      batches.push(batch.rows.length);
+      return append(batch);
+    };
+    expect(await deliver({ projectId: "1" })).toEqual([
+      { deliveryId: "d1", action: "ack" },
+    ]);
+    // Five old events went out two rows at a time, and nothing of the DuckDB-era default size.
+    expect(batches.every((rows) => rows <= 2)).toBe(true);
+    expect(batches.reduce((a, b) => a + b, 0)).toBe(5);
+    expect(await s.activeOldIds()).toEqual([]);
+  });
+
+  it("acknowledges a malformed archive message and retries the topics it does not serve", async () => {
+    const { handler, deliver } = await archiveWorker();
+    expect(await deliver({ nope: true })).toEqual([
+      { deliveryId: "d1", action: "ack" },
+    ]);
+    // The archive Worker takes a queue batch although it has no consumer role.
+    await expect(
+      handler.queue({ queue: "q", messages: [] }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("hosts the planner and the retention housekeeping, and none of the function-platform jobs", async () => {
+    const cronHandler = vi.fn(async (_job: string, _firedAt: string) => {});
+    const { handler } = await archiveWorker({ extra: { cronHandler } });
+    await handler.scheduled({ cron: "0 * * * *", scheduledTime: 0 });
+    await handler.scheduled({ cron: "15 * * * *", scheduledTime: 0 });
+    expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
+      "archive-planner",
+      "retention",
+    ]);
+    cronHandler.mockClear();
+    // staged-recovery and bundle-cleanup belong to the cron Worker; erasure-worker needs a subject index.
+    await handler.scheduled({ cron: "*/5 * * * *" });
+    await handler.scheduled({ cron: "*/15 * * * *" });
+    expect(cronHandler).not.toHaveBeenCalled();
+  });
+
+  it("keeps the function-platform jobs on the cron Worker of an archive stack", async () => {
+    const cronHandler = vi.fn(async (_job: string, _firedAt: string) => {});
+    const handler = createHandler({
+      roles: ["cron"],
+      http: [],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        queue: new MemoryQueue(),
+      },
+      cronHandler,
+    });
+    await handler.scheduled({ cron: "*/5 * * * *" });
+    await handler.scheduled({ cron: "15 * * * *" });
+    expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
+      "staged-recovery",
+    ]);
+  });
+
+  it("runs the housekeeping: hard retention, the orphan sweep under the lease with a grace past the lease timeout, and snapshot expiry", async () => {
+    const calls: string[] = [];
+    let graceMs = 0;
+    let leased = false;
+    const holder: { s?: Awaited<ReturnType<typeof scenario>> } = {};
+    const { s, handler } = await archiveWorker({
+      old: 2,
+      archive: {
+        sweepOrphans: async (options?: { graceMs?: number }) => {
+          graceMs = options?.graceMs ?? 0;
+          leased =
+            (await holder.s?.store.meta.getArchiveState("1" as never))
+              ?.lease !== undefined;
+          calls.push("sweep");
+          return { deleted: ["data/x.parquet"] };
+        },
+        expireSnapshots: async () => {
+          calls.push("expire");
+        },
+      },
+    });
+    holder.s = s;
+    await handler.scheduled({
+      cron: "15 * * * *",
+      scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
+    });
+    expect(calls).toEqual(["sweep", "expire"]);
+    expect(leased).toBe(true);
+    // The lease lasts twice the invocation budget: the sweep must wait longer than that.
+    expect(graceMs).toBeGreaterThanOrEqual(
+      2 * TIMEOUT + ORPHAN_GRACE_MARGIN_MS,
+    );
+    expect(
+      (await s.store.meta.getArchiveState("1" as never))?.lease,
+    ).toBeUndefined();
+  });
+
+  it("raises a configured grace to the lease timeout plus a margin, and keeps a larger one", async () => {
+    const graces: number[] = [];
+    for (const archiveOrphanGraceMs of [1, 24 * 3_600_000]) {
+      const { s, handler } = await archiveWorker({
+        old: 1,
+        extra: { archiveOrphanGraceMs },
+        archive: {
+          sweepOrphans: async (options?: { graceMs?: number }) => {
+            graces.push(options?.graceMs ?? 0);
+            return { deleted: [] };
+          },
+        },
+      });
+      void s;
+      await handler.scheduled({
+        cron: "15 * * * *",
+        scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
+      });
+    }
+    expect(graces).toEqual([
+      2 * TIMEOUT + ORPHAN_GRACE_MARGIN_MS,
+      24 * 3_600_000,
+    ]);
+  });
+
+  it("reads the archive from the API role for federated queries", async () => {
+    const { s } = await archiveWorker();
+    const handler = createHandler({
+      roles: ["api"],
+      http: ["api"],
+      adapters: {
+        store: s.store,
+        blob: s.blobs,
+        archive: new MemoryArchiveStore(),
+      },
+      auth: undefined,
+    });
+    // Without sign-in settings every API call is refused, but the app is built with the archive.
+    expect(
+      (await handler.fetch(new Request("https://api.example.com/api/0/")))
+        .status,
+    ).toBe(401);
   });
 });
