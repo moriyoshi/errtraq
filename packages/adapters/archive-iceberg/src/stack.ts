@@ -111,6 +111,12 @@ export const engineConfigSchema = z.strictObject({
     .enum(["runtime-install", "preinstalled"])
     .default("runtime-install"),
   s3: engineS3Schema.prefault({}),
+  /**
+   * Orphan removal (`expireSnapshots`, S3-compatible object stores only): a file no snapshot
+   * references is deleted once it is this old. Files a committed snapshot dropped are deleted at
+   * once; this grace protects an upload whose commit has not landed yet.
+   */
+  orphanGraceMinutes: z.number().int().min(1).max(10080).default(60),
   /** Commit-conflict retry: attempts (including the first) and the jittered backoff bounds. */
   retry: z
     .strictObject({

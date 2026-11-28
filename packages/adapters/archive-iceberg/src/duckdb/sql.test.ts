@@ -12,14 +12,22 @@ import {
   appendStatement,
   batchEventIdsStatement,
   dayRangeBounds,
+  deletedFilesStatement,
   deleteOlderThanStatement,
   deleteProjectStatement,
+  ensureErasureTableStatement,
   ensureTableStatements,
+  erasureDeleteStatement,
+  erasureLookupStatement,
+  erasurePredicate,
+  erasureRecordStatement,
+  expireSnapshotsStatement,
   getEventStatement,
   hasBatchStatement,
   queryStatement,
   quoteIdentifier,
   quoteLiteral,
+  rewriteStatement,
   snapshotsStatement,
   tableRef,
 } from "./sql.js";
@@ -66,7 +74,7 @@ describe("identifiers and literals", () => {
 describe("DDL", () => {
   it("creates the table with the promoted columns, partition, D13 sort order and merge-on-read", () => {
     const statements = ensureTableStatements("errtraq", 3);
-    expect(statements).toHaveLength(5);
+    expect(statements).toHaveLength(10);
     expect(statements[0]).toBe('CREATE SCHEMA IF NOT EXISTS lake."errtraq"');
     expect(statements[1]).toContain(`WITH ('format-version' = 3)`);
     for (const column of [
@@ -87,6 +95,13 @@ describe("DDL", () => {
     );
     expect(statements[4]).toBe(
       `ALTER TABLE lake."errtraq"."events" SET ('write.delete.mode' = 'merge-on-read')`,
+    );
+    // no column bound for a subject column or the event payload (nothing of them in manifests)
+    expect(statements.slice(5)).toEqual(
+      ["user_id", "user_email", "user_name", "user_ip", "event"].map(
+        (name) =>
+          `ALTER TABLE lake."errtraq"."events" SET ('write.metadata.metrics.column.${name}' = 'none')`,
+      ),
     );
     expect(ensureTableStatements("errtraq", 2)[1]).toContain(
       "'format-version' = 2",
@@ -339,6 +354,88 @@ describe("engine settings", () => {
     const bearer = settings({}, { auth: { type: "bearer", tokenSecret: "t" } });
     expect(() => attachSql(bearer.catalog, bearer.engine)).toThrow(
       /without authentication/,
+    );
+  });
+});
+
+describe("erasure statements", () => {
+  const before = "2024-03-05T00:00:00.000Z" as Timestamp;
+  it("selects reduced keys by their subject column, bounded by project and time", () => {
+    const predicate = erasurePredicate(
+      project,
+      {
+        kind: "reduced",
+        keys: [
+          { field: "email", version: "n1.p1", digest: "d1" },
+          { field: "ipAddress", version: "n1.p1", digest: "d2" },
+          { field: "userId", version: "n1.p1", digest: "d3" },
+          { field: "username", version: "n1.p1", digest: "d4" },
+        ],
+      },
+      before,
+    );
+    expect(predicate.where).toBe(
+      "project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ) AND (user_email = ? OR user_ip = ? OR user_id = ? OR user_name = ?)",
+    );
+    expect(predicate.params).toEqual([project, before, "d1", "d2", "d3", "d4"]);
+    expect(erasureDeleteStatement("errtraq", predicate).sql).toBe(
+      `DELETE FROM lake."errtraq"."events" WHERE ${predicate.where}`,
+    );
+  });
+  it("selects event ids with bound parameters and matches nothing for an empty selector", () => {
+    const predicate = erasurePredicate(
+      project,
+      { kind: "eventIds", eventIds: ["a" as EventId, "b'; DROP" as EventId] },
+      before,
+    );
+    expect(predicate.where).toContain("event_id IN (?, ?)");
+    expect(predicate.where).not.toContain("DROP");
+    expect(predicate.params.slice(2)).toEqual(["a", "b'; DROP"]);
+    expect(
+      erasurePredicate(project, { kind: "eventIds", eventIds: [] }, before),
+    ).toEqual({ where: "FALSE", params: [] });
+    expect(
+      erasurePredicate(project, { kind: "reduced", keys: [] }, before).where,
+    ).toBe("FALSE");
+  });
+  it("keeps the erasure records in an append-only table, done before pending", () => {
+    expect(ensureErasureTableStatement("errtraq", 3)).toContain(
+      `CREATE TABLE lake."errtraq"."erasures"`,
+    );
+    const record = erasureRecordStatement("errtraq", {
+      erasureId: "e1",
+      state: "done",
+      snapshotId: "7",
+      rowsDeleted: 2,
+      files: ["s3://b/f"],
+    });
+    expect(record.params).toEqual(["e1", "done", "7", 2, '["s3://b/f"]']);
+    expect(erasureLookupStatement("errtraq", "e1").sql).toContain(
+      "ORDER BY state ASC LIMIT 1",
+    );
+  });
+  it("derives the touched files from the delete entries of given snapshots only", () => {
+    expect(deletedFilesStatement("errtraq", ["2", "5"]).sql).toContain(
+      "m.data_sequence_number IN (2, 5)",
+    );
+    expect(() => deletedFilesStatement("errtraq", ["2) OR (1"])).toThrow(
+      TypeError,
+    );
+  });
+  it("validates the expiry bound and rewrites with one input file as the threshold", () => {
+    expect(
+      expireSnapshotsStatement(
+        "errtraq",
+        "2026-11-28T10:00:00.123Z" as Timestamp,
+      ).sql,
+    ).toBe(
+      `CALL iceberg_expire_snapshots(lake."errtraq"."events", older_than := TIMESTAMP '2026-11-28 10:00:00.123')`,
+    );
+    expect(() =>
+      expireSnapshotsStatement("errtraq", "x'); DROP" as Timestamp),
+    ).toThrow(TypeError);
+    expect(rewriteStatement("errtraq").sql).toBe(
+      `CALL iceberg_rewrite_data_files(lake."errtraq"."events", min_input_files := 1)`,
     );
   });
 });

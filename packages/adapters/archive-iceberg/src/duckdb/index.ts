@@ -4,6 +4,7 @@ import type { CreateContext } from "@moriyoshi/errtraq-core";
 import type { ArchiveIcebergBindings, AwsCredentials } from "../runtime.js";
 import { type Config, configSchema } from "../stack.js";
 import { openDuckDbSession } from "./engine.js";
+import { createS3ObjectStorage } from "./objects.js";
 import {
   EngineConfigurationError,
   type S3Credentials,
@@ -18,9 +19,22 @@ export {
   s3SecretSql,
 } from "./attach.js";
 export { openDuckDbSession } from "./engine.js";
+export {
+  createS3ObjectStorage,
+  normalizeS3Uri,
+  type ObjectStorageOptions,
+  parseListPage,
+  parseS3Uri,
+} from "./objects.js";
 export * from "./session.js";
 export * from "./sql.js";
 export { backoffDelay, DuckDbArchiveStore, isCommitConflict } from "./store.js";
+export {
+  type ScanHit,
+  type ScanOptions,
+  type ScanReport,
+  scanForSubject,
+} from "./verify.js";
 
 export type DuckDbArchiveStoreInstance = DuckDbArchiveStore;
 
@@ -81,5 +95,9 @@ export function create({
     namespace: parsed.namespace,
     engine,
     openSession,
+    // S3 Tables has no object API for the table bucket: its own maintenance removes the files.
+    ...(engine.catalogType === "lakekeeper"
+      ? { objects: createS3ObjectStorage({ engine, region, credentials }) }
+      : {}),
   });
 }

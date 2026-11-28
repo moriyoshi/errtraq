@@ -16,24 +16,44 @@ import {
   UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core";
 import { rowDeleteModeFor } from "../stack.js";
+import { normalizeS3Uri } from "./objects.js";
 import { CREDENTIAL_REFRESH_SKEW_MS, isS3AuthFailure } from "./recovery.js";
 import type {
   EngineSession,
   EngineSettings,
+  ObjectStorage,
   SessionFactory,
 } from "./session.js";
 import {
   appendStatement,
   batchEventIdsStatement,
+  currentDataFilesStatement,
+  deletedFilesStatement,
   deleteOlderThanStatement,
   deleteProjectStatement,
+  ERASURES_TABLE,
+  type ErasureRecord,
+  ensureErasureTableStatement,
   ensureTableStatements,
+  erasureDeleteStatement,
+  erasureLookupStatement,
+  erasurePredicate,
+  erasureRecordStatement,
+  expireSnapshotsStatement,
   getEventStatement,
   hasBatchStatement,
+  manifestEntriesStatement,
+  manifestListsStatement,
+  manifestsOfListStatement,
+  matchingCountStatement,
+  matchingFilesStatement,
   queryStatement,
+  rewriteStatement,
   type Statement,
+  snapshotDetailsStatement,
   snapshotsStatement,
   tableExistsStatement,
+  tableInfoStatement,
 } from "./sql.js";
 
 /**
@@ -57,7 +77,30 @@ export interface StoreOptions {
   random?: () => number;
   /** Injectable for tests; defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * The object store under the table location. With it, `expireSnapshots` also deletes the files
+   * no snapshot references any more (nothing else deletes them: DuckDB's expiry edits metadata
+   * only, and Lakekeeper has no maintenance queue). Absent on S3 Tables, whose bucket-level
+   * unreferenced-file removal does that.
+   */
+  objects?: ObjectStorage;
 }
+
+type ErasureResult = {
+  snapshotId: string | null;
+  rowsDeleted: number;
+  files: string[];
+};
+
+/** What the committed snapshots reference: live files, and files a snapshot removed (status 2). */
+interface References {
+  location: string;
+  live: Set<string>;
+  removed: Set<string>;
+}
+
+/** Only these objects are ever deleted: data and delete files, manifests and manifest lists. */
+const DELETABLE = /\.(?:parquet|puffin|orc)$|\.avro$/;
 
 /** Full-jitter exponential backoff. */
 export function backoffDelay(
@@ -72,6 +115,7 @@ export function backoffDelay(
 export class DuckDbArchiveStore implements ArchiveStore {
   readonly capabilities: ArchiveStore["capabilities"];
   private session: Promise<EngineSession> | undefined;
+  private erasuresReady = false;
   private tail: Promise<unknown> = Promise.resolve();
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
@@ -173,13 +217,15 @@ export class DuckDbArchiveStore implements ArchiveStore {
     try {
       const exists = tableExistsStatement(this.namespace);
       const rows = await session.all(exists.sql, exists.params);
-      if (Number(rows[0]?.c ?? 0) > 0) return { created: false };
-      for (const sql of ensureTableStatements(
-        this.namespace,
-        this.options.engine.formatVersion,
-      ))
-        await this.withRetry(() => session.run(sql));
-      return { created: true };
+      const created = Number(rows[0]?.c ?? 0) === 0;
+      if (created)
+        for (const sql of ensureTableStatements(
+          this.namespace,
+          this.options.engine.formatVersion,
+        ))
+          await this.withRetry(() => session.run(sql));
+      await this.ensureErasureTable(session);
+      return { created };
     } finally {
       session.close();
     }
@@ -362,13 +408,18 @@ export class DuckDbArchiveStore implements ArchiveStore {
   }
 
   /** DELETE under commit-conflict retry; the statement's single row carries the affected count. */
+  private async deleteWithin(
+    session: EngineSession,
+    statement: Statement,
+  ): Promise<{ rowsDeleted: number }> {
+    const rows = await this.withRetry(() =>
+      session.all(statement.sql, statement.params),
+    );
+    return { rowsDeleted: Number(rows[0]?.Count ?? 0) };
+  }
+
   private deleteRows(statement: Statement): Promise<{ rowsDeleted: number }> {
-    return this.exclusive(async (session) => {
-      const rows = await this.withRetry(() =>
-        session.all(statement.sql, statement.params),
-      );
-      return { rowsDeleted: Number(rows[0]?.Count ?? 0) };
-    });
+    return this.exclusive((session) => this.deleteWithin(session, statement));
   }
 
   deleteOlderThan(
@@ -384,26 +435,277 @@ export class DuckDbArchiveStore implements ArchiveStore {
     return this.deleteRows(deleteProjectStatement(this.namespace, projectId));
   }
 
-  // TODO(M4l): row-level erasure (deletion vectors), physical erasure and snapshot expiry.
-  deleteWhere(): Promise<never> {
-    return Promise.reject(
-      new UnsupportedQueryError(
-        "archive-iceberg: deleteWhere is not implemented yet (TODO(M4l))",
+  /** The erasure record table, created on first need (no partition spec or sort order to wait for). */
+  private async ensureErasureTable(session: EngineSession): Promise<void> {
+    if (this.erasuresReady) return;
+    const exists = tableExistsStatement(this.namespace, ERASURES_TABLE);
+    const rows = await session.all(exists.sql, exists.params);
+    if (Number(rows[0]?.c ?? 0) === 0)
+      try {
+        await this.withRetry(() =>
+          session.run(
+            ensureErasureTableStatement(
+              this.namespace,
+              this.options.engine.formatVersion,
+            ),
+          ),
+        );
+      } catch (error) {
+        // Another process created it between the check and the CREATE.
+        const again = await session.all(exists.sql, exists.params);
+        if (Number(again[0]?.c ?? 0) === 0) throw error;
+      }
+    this.erasuresReady = true;
+  }
+
+  private async currentSnapshotId(
+    session: EngineSession,
+  ): Promise<string | null> {
+    const statement = snapshotDetailsStatement(this.namespace);
+    const rows = await session.all(statement.sql, statement.params);
+    const last = rows.at(-1);
+    return last ? String(last.snapshot_id) : null;
+  }
+
+  /**
+   * Logical erasure: DELETE the project's matching rows (a deletion vector on v3, a positional
+   * delete on v2). Idempotent per erasure id through the `erasures` table: the intent (matching
+   * files and count) is recorded before the DELETE and the result after, so a rerun after a crash
+   * at any point returns the first result with the full file list.
+   */
+  deleteWhere(
+    request: Parameters<ArchiveStore["deleteWhere"]>[0],
+  ): Promise<ErasureResult> {
+    return this.exclusive(async (session) => {
+      await this.ensureErasureTable(session);
+      const id = request.erasureId;
+      const lookup = erasureLookupStatement(this.namespace, id);
+      const recorded = (await session.all(lookup.sql, lookup.params))[0];
+      const memo = recorded
+        ? {
+            state: String(recorded.state),
+            snapshotId:
+              recorded.snapshot_id === null ||
+              recorded.snapshot_id === undefined
+                ? null
+                : String(recorded.snapshot_id),
+            rowsDeleted: Number(recorded.rows_deleted),
+            files: JSON.parse(String(recorded.files)) as string[],
+          }
+        : undefined;
+      if (memo?.state === "done")
+        return {
+          snapshotId: memo.snapshotId,
+          rowsDeleted: memo.rowsDeleted,
+          files: memo.files,
+        };
+      const predicate = erasurePredicate(
+        request.projectId,
+        request.selector,
+        request.before,
+      );
+      const record = (entry: ErasureRecord) => {
+        const statement = erasureRecordStatement(this.namespace, entry);
+        return this.withRetry(() =>
+          session.run(statement.sql, statement.params),
+        );
+      };
+      let intended = memo?.files ?? [];
+      let expected = memo?.rowsDeleted ?? 0;
+      if (!memo) {
+        const count = matchingCountStatement(this.namespace, predicate);
+        expected = Number(
+          (await session.all(count.sql, count.params))[0]?.n ?? 0,
+        );
+        if (expected > 0) {
+          const named = matchingFilesStatement(this.namespace, predicate);
+          intended = (await session.all(named.sql, named.params)).map((row) =>
+            String(row.file),
+          );
+          await record({
+            erasureId: id,
+            state: "pending",
+            snapshotId: null,
+            rowsDeleted: expected,
+            files: intended,
+          });
+        }
+      }
+      const detail = snapshotDetailsStatement(this.namespace);
+      const known = new Set(
+        (await session.all(detail.sql, detail.params)).map((row) =>
+          String(row.snapshot_id),
+        ),
+      );
+      const { rowsDeleted } = await this.deleteWithin(
+        session,
+        erasureDeleteStatement(this.namespace, predicate),
+      );
+      const after = await session.all(detail.sql, detail.params);
+      const added = after.filter((row) => !known.has(String(row.snapshot_id)));
+      const written = added.filter((row) =>
+        ["delete", "overwrite"].includes(String(row.operation)),
+      );
+      const total = Math.max(rowsDeleted, expected);
+      let files = intended;
+      if (written.length) {
+        const named = deletedFilesStatement(
+          this.namespace,
+          written.map((row) => String(row.sequence_number)),
+        );
+        files = [
+          ...new Set([
+            ...intended,
+            ...(await session.all(named.sql, named.params)).map((row) =>
+              String(row.file),
+            ),
+          ]),
+        ].sort();
+      }
+      const snapshotId =
+        total === 0
+          ? null
+          : String((written.at(-1) ?? after.at(-1))?.snapshot_id ?? "");
+      const result = {
+        snapshotId: snapshotId || null,
+        rowsDeleted: total,
+        files,
+      };
+      await record({
+        erasureId: id,
+        state: "done",
+        snapshotId: result.snapshotId,
+        rowsDeleted: total,
+        files,
+      });
+      return result;
+    });
+  }
+
+  /** The table's location and format version, as the catalog reports them. */
+  async tableInfo(): Promise<{ location: string; formatVersion: 2 | 3 }> {
+    return this.repeatable((session) => this.readTableInfo(session));
+  }
+
+  private async readTableInfo(
+    session: EngineSession,
+  ): Promise<{ location: string; formatVersion: 2 | 3 }> {
+    const statement = tableInfoStatement(this.namespace);
+    const row = (await session.all(statement.sql, statement.params))[0];
+    const version = Number(row?.format_version);
+    if (!row?.location || (version !== 2 && version !== 3))
+      throw new Error("archive-iceberg: cannot read the events table's format");
+    return { location: String(row.location), formatVersion: version };
+  }
+
+  private async currentFiles(session: EngineSession): Promise<Set<string>> {
+    const statement = currentDataFilesStatement(this.namespace);
+    return new Set(
+      (await session.all(statement.sql, statement.params)).map((row) =>
+        String(row.file),
       ),
     );
   }
-  hardErase(): Promise<never> {
-    return Promise.reject(
-      new UnsupportedQueryError(
-        "archive-iceberg: hardErase is not implemented yet (TODO(M4l))",
-      ),
-    );
+
+  /**
+   * Physical erasure of the data files a `deleteWhere` named. A v2 table: DuckDB's
+   * `iceberg_rewrite_data_files` applies the positional deletes (it merges every small file too;
+   * there is no way to scope it to files). A v3 table: DuckDB 2.0.1 refuses to rewrite one, and
+   * errtraq has no committer of its own (D3, D4), so the only way a deletion vector's data file
+   * leaves the table is catalog maintenance that applies it. This call then verifies instead:
+   * it succeeds once none of the files is in the current snapshot, and rejects until then. Never
+   * a silent success.
+   */
+  hardErase(request: Parameters<ArchiveStore["hardErase"]>[0]): Promise<{
+    snapshotId: string;
+  }> {
+    return this.exclusive(async (session) => {
+      const finish = async () => {
+        const snapshotId = await this.currentSnapshotId(session);
+        if (snapshotId === null)
+          throw new Error("archive-iceberg: the events table has no snapshot");
+        return { snapshotId };
+      };
+      const pending = (current: Set<string>) =>
+        request.files.filter((file) => current.has(file));
+      if (pending(await this.currentFiles(session)).length === 0)
+        return finish();
+      const { formatVersion } = await this.readTableInfo(session);
+      if (formatVersion === 3)
+        throw new UnsupportedQueryError(
+          "archive-iceberg: the data files of this erasure are still referenced; DuckDB cannot rewrite an Iceberg v3 table, so they leave it only when catalog maintenance applies the deletion vectors (D3, M4l gap)",
+        );
+      const rewrite = rewriteStatement(this.namespace);
+      await this.withRetry(() => session.run(rewrite.sql, rewrite.params));
+      const left = pending(await this.currentFiles(session));
+      if (left.length)
+        throw new Error(
+          `archive-iceberg: hardErase left ${left.length} file(s) in the table after the rewrite`,
+        );
+      return finish();
+    });
   }
-  expireSnapshots(): Promise<never> {
-    return Promise.reject(
-      new UnsupportedQueryError(
-        "archive-iceberg: expireSnapshots is not implemented yet (TODO(M4l))",
-      ),
-    );
+
+  /**
+   * Drop every snapshot older than `olderThan` (the current one stays), then, with an object
+   * store, delete the files no snapshot references: those a committed snapshot dropped at once,
+   * any other unreferenced file once it is older than the orphan grace (an upload whose commit
+   * has not landed yet looks the same).
+   */
+  expireSnapshots(olderThan: Timestamp): Promise<void> {
+    const statement = expireSnapshotsStatement(this.namespace, olderThan);
+    return this.exclusive(async (session) => {
+      const { objects } = this.options;
+      const before = objects ? await this.references(session) : undefined;
+      await this.withRetry(() => session.run(statement.sql, statement.params));
+      if (objects && before) await this.removeOrphans(session, objects, before);
+    });
+  }
+
+  private async references(session: EngineSession): Promise<References> {
+    const { location } = await this.readTableInfo(session);
+    const live = new Set<string>();
+    const removed = new Set<string>();
+    const lists = manifestListsStatement(this.namespace);
+    for (const row of await session.all(lists.sql, lists.params)) {
+      const list = String(row.manifest_list);
+      live.add(normalizeS3Uri(list));
+      const manifests = manifestsOfListStatement(list);
+      for (const entry of await session.all(manifests.sql, manifests.params)) {
+        const manifest = String(entry.manifest_path);
+        live.add(normalizeS3Uri(manifest));
+        const entries = manifestEntriesStatement(manifest);
+        for (const file of await session.all(entries.sql, entries.params))
+          (Number(file.status) === 2 ? removed : live).add(
+            normalizeS3Uri(String(file.file)),
+          );
+      }
+    }
+    return { location: normalizeS3Uri(location), live, removed };
+  }
+
+  private async removeOrphans(
+    session: EngineSession,
+    objects: ObjectStorage,
+    before: References,
+  ): Promise<void> {
+    const after = await this.references(session);
+    const dropped = new Set([
+      ...before.live,
+      ...before.removed,
+      ...after.removed,
+    ]);
+    const cutoff = this.now() - this.options.engine.orphanGraceMinutes * 60_000;
+    const doomed: string[] = [];
+    for (const area of ["data/", "metadata/"]) {
+      const prefix = `${after.location.replace(/\/+$/, "")}/${area}`;
+      for (const object of await objects.list(prefix)) {
+        const uri = normalizeS3Uri(object.uri);
+        if (after.live.has(uri) || !DELETABLE.test(uri)) continue;
+        if (area === "metadata/" && !uri.endsWith(".avro")) continue;
+        if (dropped.has(uri) || object.lastModified <= cutoff) doomed.push(uri);
+      }
+    }
+    if (doomed.length) await objects.delete(doomed);
   }
 }

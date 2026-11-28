@@ -4,6 +4,7 @@ export {
   createAwsTestNamespace,
 } from "./aws-emulator.js";
 export * from "./contracts.js";
+export { erasureScenario, erasureSuite } from "./erasure.js";
 export * from "./faults.js";
 export * from "./federation.js";
 export * from "./memory-active.js";

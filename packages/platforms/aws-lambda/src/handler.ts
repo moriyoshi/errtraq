@@ -22,6 +22,7 @@ import {
   type CronHandler,
   createCronHandler,
   cronJobRole,
+  DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   type FunctionRole,
   IngestService,
   type KV,
@@ -369,7 +370,7 @@ export function createHandler(
                               archiveRetentionDays:
                                 options.archiveRetentionDays,
                             }),
-                        // TODO(M4l): snapshotExpiryDays once the engine has a verified expiry path.
+                        snapshotExpiryDays: DEFAULT_SNAPSHOT_EXPIRY_DAYS,
                       }
                     : undefined,
               }

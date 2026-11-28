@@ -35,6 +35,16 @@ export interface S3Credentials {
   expiration?: Date | string | number;
 }
 
+/**
+ * The object store under the table location, for what DuckDB cannot do: list with modification
+ * times, read a whole object, delete. Keys are full `s3://bucket/key` URIs as the catalog writes them.
+ */
+export interface ObjectStorage {
+  list(prefix: string): Promise<{ uri: string; lastModified: number }[]>;
+  get(uri: string): Promise<Uint8Array>;
+  delete(uris: readonly string[]): Promise<void>;
+}
+
 export class EngineConfigurationError extends Error {
   override name = "EngineConfigurationError";
 }

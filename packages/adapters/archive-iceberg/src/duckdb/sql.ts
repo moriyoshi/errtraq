@@ -4,6 +4,7 @@
 // snapshot ids validated as integers, and (c) literals in DDL and ATTACH/SECRET statements, where
 // DuckDB accepts no parameters and the values are operator configuration (never event data).
 import {
+  type ArchiveErasureSelector,
   archiveRow,
   type Day,
   type EventId,
@@ -22,6 +23,8 @@ export interface Statement {
 /** Name the catalog is ATTACHed under inside the DuckDB instance. */
 export const CATALOG_ALIAS = "lake";
 export const EVENTS_TABLE = "events";
+/** Append-only record of erasure requests the engine has served (idempotency per erasure id). */
+export const ERASURES_TABLE = "erasures";
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -68,10 +71,28 @@ export const EVENT_COLUMNS = [
 export const SORT_ORDER = ["project_id", "issue_id", "received_at"] as const;
 export const PARTITION_EXPRESSION = "day(received_at)";
 
-export function tableExistsStatement(namespace: string): Statement {
+/**
+ * Columns that carry (or contain) subject data. No Iceberg column bounds are written for them
+ * (`write.metadata.metrics.column.* = none`), so a manifest never holds an email, a user id, an
+ * address or an event prefix; a data file that was physically erased leaves nothing behind in the
+ * metadata that outlives it. Parquet statistics inside the data files cannot be switched off in
+ * DuckDB; they go away with the file.
+ */
+export const UNINDEXED_COLUMNS = [
+  "user_id",
+  "user_email",
+  "user_name",
+  "user_ip",
+  "event",
+] as const;
+
+export function tableExistsStatement(
+  namespace: string,
+  table: string = EVENTS_TABLE,
+): Statement {
   return {
     sql: "SELECT count(*) AS c FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? AND table_name = ?",
-    params: [CATALOG_ALIAS, namespace, EVENTS_TABLE],
+    params: [CATALOG_ALIAS, namespace, table],
   };
 }
 
@@ -93,7 +114,225 @@ export function ensureTableStatements(
     `ALTER TABLE ${table} SET PARTITIONED BY (${PARTITION_EXPRESSION})`,
     `ALTER TABLE ${table} SET SORTED BY (${SORT_ORDER.join(", ")})`,
     `ALTER TABLE ${table} SET ('write.delete.mode' = 'merge-on-read')`,
+    ...UNINDEXED_COLUMNS.map(
+      (name) =>
+        `ALTER TABLE ${table} SET ('write.metadata.metrics.column.${name}' = 'none')`,
+    ),
   ];
+}
+
+export const ERASURE_COLUMNS = [
+  ["erasure_id", "VARCHAR"],
+  ["state", "VARCHAR"],
+  ["snapshot_id", "VARCHAR"],
+  ["rows_deleted", "BIGINT"],
+  ["files", "VARCHAR"],
+] as const;
+
+/** The erasure record table: unpartitioned, no subject data (opaque ids and file paths only). */
+export function ensureErasureTableStatement(
+  namespace: string,
+  formatVersion: 2 | 3,
+): string {
+  const columns = ERASURE_COLUMNS.map(
+    ([name, type]) => `${quoteIdentifier(name)} ${type}`,
+  ).join(", ");
+  return `CREATE TABLE ${tableRef(namespace, ERASURES_TABLE)} (${columns}) WITH ('format-version' = ${formatVersion})`;
+}
+
+export type ErasureRecord = {
+  erasureId: string;
+  state: "pending" | "done";
+  snapshotId: string | null;
+  rowsDeleted: number;
+  files: string[];
+};
+
+export function erasureRecordStatement(
+  namespace: string,
+  record: ErasureRecord,
+): Statement {
+  return {
+    sql: `INSERT INTO ${tableRef(namespace, ERASURES_TABLE)} VALUES (?, ?, ?, ?, ?)`,
+    params: [
+      record.erasureId,
+      record.state,
+      record.snapshotId,
+      record.rowsDeleted,
+      JSON.stringify(record.files),
+    ],
+  };
+}
+
+/** `done` rows sort before `pending` ones (`state` ascending), so the first row is the best record. */
+export function erasureLookupStatement(
+  namespace: string,
+  erasureId: string,
+): Statement {
+  return {
+    sql: `SELECT state, snapshot_id, CAST(rows_deleted AS VARCHAR) AS rows_deleted, files FROM ${tableRef(namespace, ERASURES_TABLE)} WHERE erasure_id = ? ORDER BY state ASC LIMIT 1`,
+    params: [erasureId],
+  };
+}
+
+const SUBJECT_COLUMN = {
+  userId: "user_id",
+  email: "user_email",
+  username: "user_name",
+  ipAddress: "user_ip",
+} as const;
+
+/**
+ * The WHERE clause of an erasure: one project, rows received at or before the bound, and either
+ * rows whose subject column equals a reduced digest (the archive stores the reduced value, the
+ * identity reduction until the HMAC reducer lands in the archive path) or explicit event ids. An
+ * empty selector matches nothing.
+ */
+export function erasurePredicate(
+  projectId: ProjectId,
+  selector: ArchiveErasureSelector,
+  before: Timestamp,
+): { where: string; params: unknown[] } {
+  const base = `project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ)`;
+  const params: unknown[] = [projectId, before];
+  if (selector.kind === "eventIds") {
+    if (selector.eventIds.length === 0) return { where: "FALSE", params: [] };
+    params.push(...selector.eventIds);
+    return {
+      where: `${base} AND event_id IN (${selector.eventIds.map(() => "?").join(", ")})`,
+      params,
+    };
+  }
+  if (selector.keys.length === 0) return { where: "FALSE", params: [] };
+  const terms = selector.keys.map((key) => {
+    params.push(key.digest);
+    return `${SUBJECT_COLUMN[key.field]} = ?`;
+  });
+  return { where: `${base} AND (${terms.join(" OR ")})`, params };
+}
+
+export function erasureDeleteStatement(
+  namespace: string,
+  predicate: { where: string; params: unknown[] },
+): Statement {
+  return {
+    sql: `DELETE FROM ${tableRef(namespace)} WHERE ${predicate.where}`,
+    params: predicate.params,
+  };
+}
+
+/** The data files holding rows the predicate matches (the intent recorded before the DELETE). */
+export function matchingFilesStatement(
+  namespace: string,
+  predicate: { where: string; params: unknown[] },
+): Statement {
+  return {
+    sql: `SELECT DISTINCT filename AS file FROM ${tableRef(namespace)} WHERE ${predicate.where} ORDER BY 1`,
+    params: predicate.params,
+  };
+}
+
+export function matchingCountStatement(
+  namespace: string,
+  predicate: { where: string; params: unknown[] },
+): Statement {
+  return {
+    sql: `SELECT CAST(count(*) AS VARCHAR) AS n FROM ${tableRef(namespace)} WHERE ${predicate.where}`,
+    params: predicate.params,
+  };
+}
+
+/** Snapshots with their sequence numbers and operations, oldest first. */
+export function snapshotDetailsStatement(namespace: string): Statement {
+  return {
+    sql: `SELECT CAST(snapshot_id AS VARCHAR) AS snapshot_id, CAST(sequence_number AS VARCHAR) AS sequence_number, operation FROM iceberg_snapshots(${tableRef(namespace)}) ORDER BY sequence_number`,
+    params: [],
+  };
+}
+
+const SEQUENCE_NUMBER = /^\d{1,15}$/;
+/**
+ * The data files the delete entries added by the given snapshots point at (a v3 deletion vector
+ * or a v2 positional delete file names the one data file it applies to).
+ */
+export function deletedFilesStatement(
+  namespace: string,
+  sequenceNumbers: readonly string[],
+): Statement {
+  for (const sequence of sequenceNumbers)
+    if (!SEQUENCE_NUMBER.test(sequence))
+      throw new TypeError("Invalid sequence number");
+  const table = tableRef(namespace);
+  return {
+    sql: `SELECT DISTINCT f.referenced_data_file AS file FROM iceberg_files(${table}) f JOIN iceberg_metadata(${table}) m ON m.file_path = f.file_path WHERE f.content = 1 AND m.status = 'ADDED' AND m.data_sequence_number IN (${sequenceNumbers.length ? sequenceNumbers.join(", ") : "NULL"}) AND f.referenced_data_file IS NOT NULL ORDER BY 1`,
+    params: [],
+  };
+}
+
+export function currentDataFilesStatement(namespace: string): Statement {
+  return {
+    sql: `SELECT file_path AS file FROM iceberg_files(${tableRef(namespace)}) WHERE content = 0`,
+    params: [],
+  };
+}
+
+/** Apply the delete files and merge small files; v2 only (DuckDB refuses a v3 table). */
+export function rewriteStatement(namespace: string): Statement {
+  return {
+    sql: `CALL iceberg_rewrite_data_files(${tableRef(namespace)}, min_input_files := 1)`,
+    params: [],
+  };
+}
+
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+/**
+ * Drop every snapshot older than the bound (the current one always stays). DuckDB's expiry only
+ * edits the table metadata; it deletes no file. The bound is a validated UTC instant: DuckDB
+ * takes a literal here.
+ */
+export function expireSnapshotsStatement(
+  namespace: string,
+  olderThan: Timestamp,
+): Statement {
+  if (!ISO_TIMESTAMP.test(olderThan))
+    throw new TypeError(`Invalid timestamp: ${JSON.stringify(olderThan)}`);
+  const literal = olderThan.replace("T", " ").replace("Z", "");
+  return {
+    sql: `CALL iceberg_expire_snapshots(${tableRef(namespace)}, older_than := TIMESTAMP '${literal}')`,
+    params: [],
+  };
+}
+
+/** The table's location and format version as the catalog reports them. */
+export function tableInfoStatement(namespace: string): Statement {
+  return {
+    sql: `SELECT iceberg_load_table_response.metadata.location AS location, CAST(iceberg_load_table_response.metadata."format-version" AS VARCHAR) AS format_version FROM iceberg_load_table_response(${tableRef(namespace)})`,
+    params: [],
+  };
+}
+
+/** Every manifest list of every retained snapshot. */
+export function manifestListsStatement(namespace: string): Statement {
+  return {
+    sql: `SELECT manifest_list FROM iceberg_snapshots(${tableRef(namespace)})`,
+    params: [],
+  };
+}
+
+/** The manifests one manifest list names. The path comes from the catalog's own metadata. */
+export function manifestsOfListStatement(manifestList: string): Statement {
+  return {
+    sql: `SELECT manifest_path FROM read_avro(${quoteLiteral(manifestList)})`,
+    params: [],
+  };
+}
+
+/** The entries of one manifest: status 2 is a file the snapshot removed. */
+export function manifestEntriesStatement(manifest: string): Statement {
+  return {
+    sql: `SELECT status, data_file.file_path AS file FROM read_avro(${quoteLiteral(manifest)})`,
+    params: [],
+  };
 }
 
 const STRUCT_SPEC = JSON.stringify([

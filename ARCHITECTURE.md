@@ -744,19 +744,30 @@ issue pointer repair are M4k; the engine's `deleteWhere`, `hardErase` and `expir
 
 Taking the archive lease in `active-purged` is what closes the race where an in-flight batch
 containing the subject's rows would otherwise be committed *after* the archive was masked.
-Every step is idempotent (re-deleting matches nothing; DV snapshot carries
-`errtraq.erasure-id` in its summary), so the same resume-from-state worker pattern as archival applies.
+Every step is idempotent (re-deleting matches nothing; DuckDB cannot set snapshot summary
+properties, so idempotency per erasure id is recorded in the engine's append-only `erasures` table,
+pending before the DELETE and done after it), so the same resume-from-state worker pattern as archival applies.
 
 **Engine support** (extends the M4 spike; this is the least-certain part of the plan)
 
-- **Open problem: `hardErase` on v3.** DuckDB 2.0 refuses `iceberg_rewrite_data_files` on
-  format-v3 tables ("does not yet support V3 tables"; it works on v2), and after a
-  deletion-vector-only delete the rows are still readable in the data files. S3 Tables
-  maintenance was not observed to remove them within the spike, and its retention minimums
-  (1 hour for snapshots, 1 day for unreferenced files) put a floor under any erasure deadline.
-  Candidates, to be decided in M4: rely on catalog maintenance once it is shown to apply
-  deletion vectors; copy-forward the affected partitions into new files and drop the old ones;
-  keep the archive at format v2 (position deletes, DuckDB rewrite works); or a native rewrite.
+- **`hardErase` on v3: verified, not forced (M4l).** DuckDB 2.0.1 refuses
+  `iceberg_rewrite_data_files` on format-v3 tables, a v3 DELETE or TRUNCATE only writes merged
+  Puffin deletion vectors, v3 rejects `write.delete.mode = copy-on-write`, and Lakekeeper OSS has
+  no maintenance that applies them. So a v3 `hardErase` checks that the named data files have left
+  the current snapshot, which only catalog maintenance (S3 Tables compaction, to be measured in
+  M4m) can do, and rejects with `UnsupportedQueryError` until then: v3 requests wait in
+  `archive-masked` and no v3 erasure deadline is promised. v2 tables use
+  `iceberg_rewrite_data_files` (whole-table, not scoped to files). Not tried: copy-forward into a
+  new table (needs a table-wide quiesce) and a native committer.
+- **Snapshot expiry and orphans (M4l).** `iceberg_expire_snapshots` only edits metadata. On
+  S3-compatible stores errtraq then deletes the files no remaining snapshot references: files an
+  expired snapshot dropped at once, other unreferenced `data/` and `metadata/*.avro` objects only
+  after `orphanGraceMinutes` (default 60), never `*.metadata.json`. On S3 Tables the bucket's
+  unreferenced-file removal does it.
+- **No subject bounds in metadata.** The engine sets `write.metadata.metrics.column.<col> = none`
+  for the subject columns and the event payload, so manifests carry no bounds for them. Parquet
+  row-group statistics inside the data files cannot be disabled in DuckDB; they leave with the
+  data file.
 
 - Verify which engines can *write* v3 DVs through a REST catalog and *honor* them on read:
   DuckDB's iceberg extension, Athena / S3 Tables, R2 Data Catalog. Lakekeeper is catalog-only
@@ -1104,8 +1115,9 @@ First implementation round = **M0–M2** (plus `git init`).
 - **Erasure (M4)**: seed events for two users across both tiers, submit an erasure request for
   one; assert (a) federated queries return nothing for that user right after `archive-masked`,
   (b) the snapshot contains Puffin DVs and no rewritten data files, (c) after `hardErase` +
-  snapshot expiry, a raw byte scan of every object under the table location finds no occurrence
-  of the user's email, (d) the other user's events are intact, (e) an erasure racing an in-flight
+  snapshot expiry, a decoding scan of every object under the table location (Parquet rows and
+  statistics, Avro manifests, Puffin, table metadata) finds no occurrence of the user's email
+  (on v3 only after catalog maintenance has rewritten the data files), (d) the other user's events are intact, (e) an erasure racing an in-flight
   archive batch still ends clean.
 - **Archive (M4)**: seed events, run archival with a short cutoff, assert rows in Iceberg (query via DuckDB against Lakekeeper), assert a cross-watermark `listByIssue` returns a gapless, duplicate-free, correctly ordered page sequence.
 - **Sourcemaps (M5)**: `sentry-cli sourcemaps inject/upload` against the local server, send a minified-stack error, assert symbolicated frames.

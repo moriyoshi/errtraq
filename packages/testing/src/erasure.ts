@@ -63,6 +63,9 @@ export interface ErasureScenario {
   ): Promise<ErasureRequest>;
 }
 
+const scenarioOf = (...args: Parameters<typeof erasureScenario>) =>
+  erasureScenario(...args);
+
 /** An archive whose `append` pauses on `gate` after announcing itself through `entered`. */
 function gatedArchive(
   inner: ArchiveStore,
@@ -271,7 +274,25 @@ export async function expectNoPii(e: ErasureScenario, id: string) {
   ).toBe(false);
 }
 
-export function erasureSuite(factory: () => Promise<ActiveStore>) {
+/**
+ * The M4j erasure ledger suite. With `archive`, every scenario runs against that archive (a fresh
+ * one per call) instead of the in-memory fake, for example the DuckDB engine; the archive must be
+ * able to run `hardErase` to completion for the suite to reach `archive-erased`.
+ */
+export function erasureSuite(
+  factory: () => Promise<ActiveStore>,
+  suiteOptions: { archive?: () => Promise<ArchiveStore> } = {},
+) {
+  const erasureScenario = async (
+    f: () => Promise<ActiveStore>,
+    options: { archive?: ArchiveStore; seedArchive?: boolean } = {},
+  ) =>
+    scenarioOf(f, {
+      ...options,
+      ...(suiteOptions.archive
+        ? { archive: await suiteOptions.archive() }
+        : {}),
+    });
   describe("erasure ledger (M4j)", () => {
     it("walks received to done, masking both tiers and keeping the other subject intact", async () => {
       const e = await erasureScenario(factory);
@@ -343,13 +364,17 @@ export function erasureSuite(factory: () => Promise<ActiveStore>) {
           expect(
             await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
           ).toBeNull();
-          expect(next.maskSnapshotId).toBe(`mask-${created.id}`);
+          if (suiteOptions.archive)
+            expect(next.maskSnapshotId).toEqual(expect.any(String));
+          else expect(next.maskSnapshotId).toBe(`mask-${created.id}`);
           expect(next.filesBlobKey).toBe(
             `erasure/${projectId}/${created.id}/files.json`,
           );
         }
         if (next.state === "archive-erased")
-          expect(next.rewriteSnapshotId).toBe(`rewrite-${created.id}`);
+          if (suiteOptions.archive)
+            expect(next.rewriteSnapshotId).toEqual(expect.any(String));
+          else expect(next.rewriteSnapshotId).toBe(`rewrite-${created.id}`);
         current = next;
         if (next.state === "archive-erased") break;
       }

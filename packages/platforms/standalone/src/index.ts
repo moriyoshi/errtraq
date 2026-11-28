@@ -15,6 +15,7 @@ import {
   type CronHandler,
   createCronHandler,
   createLevelLogger,
+  DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   IngestService,
   type IssuerSettings,
   type KV,
@@ -485,7 +486,7 @@ export function create({
                             archiveRetentionDays ?? cfg.archiveRetentionDays,
                         }
                       : {}),
-                    // TODO(M4l): snapshotExpiryDays once the engine has a verified expiry path.
+                    snapshotExpiryDays: DEFAULT_SNAPSHOT_EXPIRY_DAYS,
                   }
                 : undefined,
           },

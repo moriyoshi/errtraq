@@ -39,5 +39,6 @@ queueContract(() => new MemoryQueue(clock), {
 });
 archiveStoreContract(() => new MemoryArchiveStore(), {
   rowDelete: "deletion-vector",
+  scan: async (store, needle) => (store as MemoryArchiveStore).scan(needle),
 });
 subjectIndexContract("memory", () => new InMemorySubjectIndex());

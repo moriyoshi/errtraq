@@ -434,6 +434,14 @@ export class MemoryArchiveStore implements ArchiveStore {
   ) {
     /* The fake retains no historical snapshots. */
   }
+  /** Where `needle` still appears in the retained rows, masked or not (the physical-removal check). */
+  scan(needle: string): string[] {
+    return [...this.batches.entries()].flatMap(([id, batch]) =>
+      batch.rows
+        .filter((row) => JSON.stringify(row).includes(needle))
+        .map((row) => `${batch.file}#${id}/${row.eventId}`),
+    );
+  }
   private removeRows(drop: (row: StoredEvent) => boolean): number {
     let rowsDeleted = 0;
     for (const batch of this.batches.values()) {

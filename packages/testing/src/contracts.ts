@@ -2339,6 +2339,19 @@ export interface ArchiveContractOptions extends ContractOptions {
    * implemented them yet passes `false`; the cases are skipped, not weakened.
    */
   erasure?: boolean;
+  /**
+   * What `hardErase` can do. `supported` (default): it physically removes the masked rows' files.
+   * `awaits-maintenance` (an Iceberg v3 table on an engine that cannot rewrite one): it rejects
+   * with `UnsupportedQueryError` while the files are still referenced and the rows are only
+   * masked. The cases then assert that honest rejection instead of a physical removal.
+   */
+  hardErase?: "supported" | "awaits-maintenance";
+  /**
+   * Decode everything the store keeps (data files, delete files, manifests, metadata) and return
+   * where `needle` still appears, one entry per place; empty when nothing holds it. Required for
+   * the physical-removal case, which runs unconditionally on the fake and opt-in on real engines.
+   */
+  scan?: (store: ArchiveStore, needle: string) => Promise<string[]>;
 }
 
 /**
@@ -2759,6 +2772,7 @@ export function archiveStoreContract(
         expect(await a.getEvent(project, "late" as EventId)).not.toBeNull();
       },
     );
+    const awaitsMaintenance = options.hardErase === "awaits-maintenance";
     for (const selector of [
       reducedEmail("subject@example.org"),
       { kind: "eventIds", eventIds: ["a" as EventId, "b" as EventId] },
@@ -2784,10 +2798,13 @@ export function archiveStoreContract(
               )
             ).map((e) => e.eventId),
           ).toEqual(["c", "d"]);
-          await a.hardErase({
+          const erase = a.hardErase({
             erasureId: "erasure" as ErasureId,
             files: deleted.files,
           });
+          if (awaitsMaintenance)
+            await expect(erase).rejects.toBeInstanceOf(UnsupportedQueryError);
+          else await erase;
           await a.expireSnapshots(t(5));
           expect(
             (
@@ -2800,6 +2817,49 @@ export function archiveStoreContract(
         },
       );
     }
+    it.skipIf(!erasure || !options.scan)(
+      "is masked at once and holds no trace of the subject after hardErase and expireSnapshots",
+      async () => {
+        const scan = options.scan;
+        if (!scan) return;
+        const subject = "subject@example.org";
+        const a = await setup();
+        await a.append(batch);
+        // the scan must be able to see the value before the erasure, or it proves nothing
+        expect((await scan(a, subject)).length).toBeGreaterThan(0);
+        const deleted = await a.deleteWhere({
+          erasureId: "physical" as ErasureId,
+          projectId: project,
+          selector: reducedEmail(subject),
+          before: t(10),
+        });
+        expect(deleted.rowsDeleted).toBe(2);
+        // masked immediately, whatever the engine does about the bytes
+        expect(await a.getEvent(project, "a" as EventId)).toBeNull();
+        expect(await a.getEvent(project, "b" as EventId)).toBeNull();
+        const erase = a.hardErase({
+          erasureId: "physical" as ErasureId,
+          files: deleted.files,
+        });
+        if (awaitsMaintenance) {
+          await expect(erase).rejects.toBeInstanceOf(UnsupportedQueryError);
+          await a.expireSnapshots(new Date().toISOString() as Timestamp);
+          // the data file still holds the rows until maintenance rewrites it
+          expect((await scan(a, subject)).length).toBeGreaterThan(0);
+        } else {
+          await erase;
+          await a.expireSnapshots(new Date().toISOString() as Timestamp);
+          expect(await scan(a, subject)).toEqual([]);
+        }
+        expect(
+          (
+            await collectEvents((after) =>
+              a.query({ projectId: project, after, limit: 2, order: "asc" }),
+            )
+          ).map((e) => e.eventId),
+        ).toEqual(["c", "d"]);
+      },
+    );
   });
 }
 

@@ -747,8 +747,9 @@ export class ErasureWorker {
     return this.withLease(request.projectId, async (lease) => {
       let rewriteSnapshotId: string | null = null;
       if (archive && request.filesBlobKey) {
-        // TODO(M4l): the DuckDB engine has no verified hardErase on v3; until then the request
-        // waits here (the engine's rejection is logged by `run`), never pretending to be erased.
+        // A v3 table the engine cannot rewrite rejects here until catalog maintenance applied the
+        // deletion vectors (D3): the request waits (the rejection is logged by `run`), never
+        // pretending to be erased.
         const files = await this.readFiles(request.filesBlobKey);
         rewriteSnapshotId = (
           await archive.hardErase({ erasureId: request.id, files })

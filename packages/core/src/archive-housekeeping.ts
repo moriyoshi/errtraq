@@ -28,6 +28,12 @@ const HOUR_MS = 3_600_000;
 const PAGE = 100;
 /** Default lag alarm: the archive planner runs hourly, so three missed runs is an incident. */
 export const DEFAULT_ARCHIVE_LAG_ALARM_MS = 3 * HOUR_MS;
+/**
+ * Default age of the archive snapshots housekeeping drops (the 7-day maximum snapshot age of the
+ * erasure design). Time travel past it is gone; a v2 erasure is physically complete only after
+ * the next expiry that follows its rewrite.
+ */
+export const DEFAULT_SNAPSHOT_EXPIRY_DAYS = 7;
 /** Default bound on manifests examined per tick (the rest waits for the next tick). */
 export const DEFAULT_MAX_MANIFESTS = 1_000;
 
@@ -52,8 +58,9 @@ export interface ArchiveHousekeepingOptions {
   /** A project whose oldest un-archived row lags the hot cutoff by more than this raises the alarm. */
   lagAlarmMs?: number;
   /**
-   * Age of the snapshots `expireSnapshots` may drop. Absent: not called. TODO(M4l): the DuckDB
-   * engine has no verified expiry path yet, so the standalone wiring leaves this unset.
+   * Age of the snapshots `expireSnapshots` may drop (the engine also deletes the files no
+   * remaining snapshot references). Absent: not called. The platform wiring passes
+   * `DEFAULT_SNAPSHOT_EXPIRY_DAYS`.
    */
   snapshotExpiryDays?: number;
   /** Upper bound on manifests examined per tick. */
