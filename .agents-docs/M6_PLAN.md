@@ -26,7 +26,8 @@ The refined archive slices are in [M6J_WORKERS_ARCHIVE.md](./M6J_WORKERS_ARCHIVE
 
 4. **Dependencies:** `hyparquet-writer` 0.18.1 and `hyparquet` 1.33.2 (MIT) are approved as runtime
    dependencies of the Workers archive adapter, pinned exactly. Avro, Puffin and roaring are
-   hand-written. `icebird` is not approved.
+   hand-written. `icebird` is not approved. On 2026-11-28 the owner also approved both for `packages/core`, for the
+   Parquet-on-BlobStore `SubjectIndex` (M4k2), pinned exactly and checked to bundle for Workers.
 5. **Closure:** M6 closes on the local proof (the Workers committer against Lakekeeper and
    winterbaume, read back by host DuckDB, plus the contract and matrices). The real-account probe
    M6k0 is prepared as a script and runbook for the owner and stays an open TODO; agents do not run it.
