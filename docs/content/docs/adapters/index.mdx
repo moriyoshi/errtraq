@@ -20,6 +20,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Queue | Cloudflare Queues (push, unordered; no grouped mode; binding only, no Workers platform yet) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
 | Blob store | Amazon S3 | `blob-s3` | `s3Blob` |
+| Blob store | Cloudflare R2 binding (no presign; use `blob-s3` for presigned URLs; binding only, no Workers platform yet) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
 | Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |
 | Archive | Iceberg (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |
 | KV | In-memory | `kv-memory` | `memoryKv` |

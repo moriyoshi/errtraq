@@ -24,6 +24,7 @@ export const captureRuns = {
   "artifact-registry": "repository",
   d1: "disposable_permits_teardown",
   queues: "queues_and_consumers",
+  r2: "disposable_permits_teardown",
 };
 export function shape(value) {
   if (typeof value === "string") {

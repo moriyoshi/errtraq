@@ -65,6 +65,9 @@
       "path": "./packages/adapters/queue-cf"
     },
     {
+      "path": "./packages/adapters/blob-r2-binding"
+    },
+    {
       "path": "./packages/platforms/aws-lambda"
     },
     {

@@ -11,6 +11,7 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { r2Blob } from "../../adapters/blob-r2-binding/src/stack.js";
 import { d1Kv } from "../../adapters/kv-d1/src/stack.js";
 import { cloudflareQueue } from "../../adapters/queue-cf/src/stack.js";
 import { d1Store } from "../../adapters/store-sql/src/d1-stack.js";
@@ -21,6 +22,7 @@ function example(
   store?: AdapterSelection,
   kv?: AdapterSelection,
   queue?: AdapterSelection,
+  blob?: AdapterSelection,
 ): StackConfig {
   const configSchema = z.object({
     roles: z.array(z.string()),
@@ -113,7 +115,7 @@ function example(
     platform,
     store: store ?? adapter("store"),
     queue: queue ?? adapter("queue"),
-    blob: adapter("blob"),
+    blob: blob ?? adapter("blob"),
     kv: kv ?? adapter("kv"),
   };
 }
@@ -438,6 +440,73 @@ describe("binding presence platform", () => {
       expect(text).toContain("../../modules/cloudflare/queues");
       expect(text).toContain(accountId);
       expect(text).toContain("max_retries");
+    });
+  });
+  describe("R2 blob", () => {
+    const accountId = "0123456789abcdef0123456789abcdef";
+    const blobExample = () => {
+      const stack = example(
+        undefined,
+        undefined,
+        undefined,
+        r2Blob({ accountId }),
+      );
+      stack.blob.manifest = { ...stack.blob.manifest, runtimes: ["test"] };
+      stack.providers = {
+        ...stack.providers,
+        cloudflare: { source: "cloudflare/cloudflare", version: "~> 5.29" },
+      };
+      return stack;
+    };
+    it("validates, with the bucket binding reported as whole-binding access", () => {
+      const stack = blobExample();
+      expect(validateStack(stack)).toEqual([]);
+      const functions = deriveDeployment(stack).functions;
+      const users = functions.filter((fn) =>
+        fn.platformBindings?.some((item) => item.selection === "blob"),
+      );
+      expect(users.length).toBeGreaterThan(0);
+      for (const fn of users) {
+        expect(fn.platformBindings).toContainEqual(
+          expect.objectContaining({
+            selection: "blob",
+            binding: expect.objectContaining({
+              name: "ERRTRAQ_BLOB_R2",
+              platformType: "r2",
+            }),
+          }),
+        );
+        for (const grant of (fn.bindingGrants ?? []).filter(
+          (item) => item.selection === "blob",
+        ))
+          expect(grant.enforcement).toBe("whole-binding");
+      }
+    });
+    it("rejects a scoped narrowing of the whole-bucket binding", () => {
+      const stack = blobExample();
+      const [binding] = stack.blob.infra.bindings;
+      if (!binding) throw new Error("missing binding");
+      stack.blob.infra = {
+        ...stack.blob.infra,
+        bindings: [{ ...binding, requireScopedCapabilities: ["read"] }],
+      };
+      expect(
+        validateStack(stack).some((issue) =>
+          issue.message.includes("cannot enforce"),
+        ),
+      ).toBe(true);
+    });
+    it("renders the cloudflare/r2 module call with account and retention", () => {
+      const result = generate(resolveStack(blobExample()), {
+        outputDirectory: "infra/generated/test",
+        modulesDirectory: "infra/modules",
+        generationEnv: {},
+        artifactPaths: {},
+      });
+      const text = JSON.stringify(result);
+      expect(text).toContain("../../modules/cloudflare/r2");
+      expect(text).toContain(accountId);
+      expect(text).toContain("raw_retention_days");
     });
   });
 });

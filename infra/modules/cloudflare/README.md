@@ -41,3 +41,27 @@ credential.
   `dlq_retention_sec` sets the retention of dead-letter queues (above one day needs a paid plan).
   Output `queues`: per key `name`, `id` and, with a DLQ, `dlq_name` and `dlq_id`. No `policies`
   output: a Worker either has the queue binding or not, so every capability is whole-binding access.
+* `r2`: one R2 bucket named `<stack>-blob` and its lifecycle rules, for the `blob-r2-binding` adapter.
+  Built from
+  [`cloudflare_r2_bucket`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/r2_bucket)
+  (provider 5.29.0 schema: required `account_id` and `name`; optional `location` of `apac`, `eeur`,
+  `enam`, `weur`, `wnam`, `oc`, honored only the first time a bucket of that name is created and
+  best effort; optional `jurisdiction` of `default`, `eu`, `fedramp`, `us`; optional `storage_class`
+  of `Standard` or `InfrequentAccess`) and
+  [`cloudflare_r2_bucket_lifecycle`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/r2_bucket_lifecycle)
+  (required `account_id`, `bucket_name`; optional `jurisdiction`; `rules` with `id`, `enabled`,
+  `conditions.prefix` and either `abort_multipart_uploads_transition` or
+  `delete_objects_transition`, each with an `Age` condition in seconds). `protection` works as for
+  `d1` (two resources, exactly one exists, `prevent_destroy` on the production one).
+
+  Lifecycle keeps the meaning of `infra/modules/aws/s3`: incomplete multipart uploads abort after 7
+  days (whole bucket; R2 also auto-aborts after 7 days); `envelopes/` expires after
+  `raw_retention_days` (14), `payloads/records/` after `record_claim_retention_days` (30, at least
+  15), `artifacts/chunks/` after `artifact_chunk_retention_days` (7), and orphaned overflow
+  payloads (`payloads/0` to `payloads/9`, one rule per leading project digit so `payloads/records/`
+  is left to its own rule) after `max_event_retention_days + overflow_orphan_margin_days` (37). Live
+  artifacts, `archive-overflow/` and `cron/` have no expiry, and R2 has no versioning, so erasure
+  deletes bytes directly and lifecycle never stands in for it. Output `bucket_name`. There is no
+  `policies` output: a Worker either has the R2 binding or not, so every capability is whole-bucket
+  access and the adapter enforces purpose prefixes itself. No public access, custom domain or
+  `r2.dev` URL is configured (a bucket is private unless those are enabled).

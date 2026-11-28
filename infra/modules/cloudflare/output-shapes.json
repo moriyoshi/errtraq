@@ -16,5 +16,8 @@
         "name": "string"
       }
     }
+  },
+  "r2": {
+    "bucket_name": "string"
   }
 }

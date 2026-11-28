@@ -61,6 +61,15 @@
       "@moriyoshi/errtraq-blob-s3/stack": [
         "packages/adapters/blob-s3/src/stack.ts"
       ],
+      "@moriyoshi/errtraq-blob-r2-binding": [
+        "packages/adapters/blob-r2-binding/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-blob-r2-binding/stack": [
+        "packages/adapters/blob-r2-binding/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-blob-r2-binding/runtime": [
+        "packages/adapters/blob-r2-binding/src/runtime.ts"
+      ],
       "@moriyoshi/errtraq-queue-cf": [
         "packages/adapters/queue-cf/src/index.ts"
       ],

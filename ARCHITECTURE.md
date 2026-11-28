@@ -203,8 +203,22 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
 ### BlobStore
 `put / get (stream, optional byte range) / head / list(prefix, cursor, limit) / delete / presign?` — used for raw envelopes,
 event payload overflow, sourcemap artifact bundles, and Iceberg data files. One `blob-s3`
-adapter (aws4fetch-based, Workers-safe) covers S3, R2, winterbaume and GCS interop; native R2
-binding, GCS and Azure adapters are thin additions.
+adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
+GCS and Azure adapters are thin additions.
+- `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
+  binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
+  (binding presence, no scoped policy), so the adapter enforces the port itself: the key rules, the
+  purpose prefixes (`envelopes/ payloads/ artifacts/ archive-overflow/ cron/`, as `blob-s3` does),
+  ascending UTF-8 listing over R2's cursor (up to 1000 keys per R2 call, any port limit up to
+  10 000), ranges (an unsatisfiable range reads empty) and idempotent delete. `put` is
+  unconditional (the port has no create-only write); streams are buffered into 8 MiB parts and
+  go through R2 multipart (parts of equal size, at least 5 MiB but the last, at most 10 000), which
+  is aborted on any failure, because R2 `put` cannot take a stream of unknown length. It has no
+  `presign` (a binding cannot sign): users who need presigned URLs select `blob-s3` against the R2
+  S3 endpoint. `infra/modules/cloudflare/r2` creates the bucket and lifecycle rules with the
+  retention meaning of `infra/modules/aws/s3` (incomplete uploads, abandoned envelopes, record
+  claims, unassembled chunks and orphaned overflow payloads expire; live artifacts never do, and
+  lifecycle never replaces erasure, which deletes objects directly).
 
 ### ArchiveStore — Iceberg over REST catalog
 ```ts
