@@ -35,6 +35,7 @@ import {
   writeManifest,
   writeManifestList,
 } from "./manifest.js";
+import { objectNonce } from "./names.js";
 import { UNINDEXED_COLUMNS } from "./table.js";
 
 /** Object IO for metadata files, addressed by the absolute location the table metadata uses. */
@@ -331,6 +332,8 @@ export interface PrepareAppendOptions {
   summary?: Properties;
   /** Keep the snapshot id across retries (the manifest names it). */
   snapshotId?: bigint;
+  /** Clock for the object name's creation time (the orphan sweep reads it). */
+  now?: () => number;
 }
 
 /**
@@ -354,7 +357,7 @@ export async function prepareAppend(
     partitionSpecId: layout.specId,
     entries: files.map((f) => entryFor(layout, snapshotId, f)),
   });
-  const manifestPath = `${metadataDir(metadata)}/${crypto.randomUUID()}-m0.avro`;
+  const manifestPath = `${metadataDir(metadata)}/${objectNonce((options.now ?? Date.now)())}-m0.avro`;
   await options.io.write(manifestPath, bytes);
   const addedRows = files.reduce((n, f) => n + f.recordCount, 0n);
   const addedBytes = files.reduce((n, f) => n + f.sizeBytes, 0n);
@@ -483,7 +486,7 @@ export async function buildAppendCommit(
       if (id !== null && id !== undefined) m.firstRowId = id;
     });
   }
-  const manifestListPath = `${metadataDir(metadata)}/snap-${prepared.snapshotId}-${crypto.randomUUID()}.avro`;
+  const manifestListPath = `${metadataDir(metadata)}/snap-${prepared.snapshotId}-${objectNonce(now())}.avro`;
   await io.write(
     manifestListPath,
     writeManifestList({

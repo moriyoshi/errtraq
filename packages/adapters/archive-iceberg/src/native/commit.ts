@@ -137,6 +137,7 @@ export async function appendBatch(
         batchId: options.batchId,
         ...(options.summary ? { summary: options.summary } : {}),
         ...(prepared ? { snapshotId: prepared.snapshotId } : {}),
+        ...(options.now ? { now: options.now } : {}),
       });
     const commit = await buildAppendCommit(
       prepared,

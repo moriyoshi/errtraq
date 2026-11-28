@@ -1,9 +1,15 @@
 export * from "./append.js";
 export * from "./avro.js";
+export * from "./batch-probe.js";
+export * from "./blob-io.js";
 export * from "./commit.js";
 export { crc32 } from "./crc32.js";
 export * from "./create.js";
 export * from "./manifest.js";
+export * from "./names.js";
+export * from "./parquet.js";
 export * from "./puffin.js";
 export * from "./roaring.js";
+export * from "./store.js";
+export * from "./sweep.js";
 export * from "./table.js";

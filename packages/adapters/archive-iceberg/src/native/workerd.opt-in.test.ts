@@ -106,7 +106,8 @@ describe.skipIf(!enabled)("codecs in workerd", () => {
       logLevel: "silent",
     });
     const code = result.outputFiles[0]?.text ?? "";
-    expect(code).not.toMatch(/node:|require\(/);
+    // No Node built-ins: an esbuild `__require` shim for a bundled UMD helper (core's barrel) is fine.
+    expect(code).not.toMatch(/node:|\brequire\("/);
     const mf = new Miniflare({
       modules: true,
       compatibilityDate: "2025-01-01",

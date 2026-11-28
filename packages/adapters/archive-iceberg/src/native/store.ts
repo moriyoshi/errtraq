@@ -1,0 +1,404 @@
+/**
+ * The native `ArchiveStore` (M6k3): the Workers-safe write path of the Iceberg archive. Rows are
+ * split by UTC day (one `received_at_day` partition per file), each slice is written as one sorted
+ * Parquet file through the `BlobStore` port (R2 binding in production, S3 in the emulator lane),
+ * and one snapshot commits all of them through the REST catalog, tagged `errtraq.batch-id`.
+ * `hasBatch` and `batchEventIds` read the tagged snapshot's manifest. Workers-safe.
+ *
+ * Not yet here (they reject with the TODO named in the error): the read path (`query`,
+ * `getEvent`, M6k4) and erasure, retention and housekeeping deletes (M6l).
+ */
+import {
+  type ArchiveRow,
+  type ArchiveStore,
+  archiveRow,
+  type BatchLimits,
+  type BlobStore,
+  type Day,
+  type EventId,
+  type EventPage,
+  type EventQuery,
+  type ProjectId,
+  type StoredEvent,
+  type Timestamp,
+} from "@moriyoshi/errtraq-core";
+import { parquetReadObjects } from "hyparquet/src/index.js";
+import type { IcebergRestCatalog } from "../catalog/client.js";
+import { CatalogNotFoundError } from "../catalog/errors.js";
+import type { Namespace, TableMetadata } from "../catalog/types.js";
+import {
+  type AppendFile,
+  dayOfMicros,
+  type TableLayout,
+  tableLayout,
+} from "./append.js";
+import {
+  collectBatchFiles,
+  columnBoundsExclude,
+  dayNumber,
+  dayWindow,
+} from "./batch-probe.js";
+import {
+  blobAsyncBuffer,
+  blobMetadataIO,
+  type LocationMapper,
+} from "./blob-io.js";
+import {
+  appendBatch,
+  type CommitRetryOptions,
+  findBatchSnapshot,
+} from "./commit.js";
+import { ensureArchiveTable } from "./create.js";
+import { objectNonce } from "./names.js";
+import {
+  type ArchiveParquetOptions,
+  compareArchiveRows,
+  timestampMicros,
+  writeArchiveParquet,
+} from "./parquet.js";
+import { type SweepResult, sweepOrphans } from "./sweep.js";
+
+/**
+ * The batch bound for a Workers isolate (128 MB, shared by concurrent invocations). The batch is
+ * alive as event objects (about 3 to 4 times their JSON size), archive rows, column arrays, one
+ * row group of page buffers and the compressed file at once. Measured (M6k3): a 16 MiB batch needs
+ * an old-space heap above 48 MB just to hold its events and about 64 MB to write them, and a
+ * 32 MiB batch does not fit in 96 MB; an 8 MiB batch fits in 32 MB, which leaves room for
+ * concurrent invocations. Estimated bytes follow `estimateEventBytes` (JSON plus 256 per row).
+ */
+export const WORKERS_BATCH_LIMITS: Readonly<BatchLimits> = {
+  maxRows: 10_000,
+  maxBytes: 8 * 1024 * 1024,
+};
+
+/** A port operation that a later slice implements; the message names it. */
+export class NativeArchiveNotImplementedError extends Error {
+  override name = "NativeArchiveNotImplementedError";
+  constructor(
+    readonly slice: string,
+    operation: string,
+  ) {
+    super(
+      `archive-iceberg native store: ${operation} is not implemented yet (TODO(${slice}))`,
+    );
+  }
+}
+
+export class BatchTooLargeError extends Error {
+  override name = "BatchTooLargeError";
+}
+
+export interface NativeArchiveStoreOptions {
+  catalog: IcebergRestCatalog;
+  namespace: Namespace;
+  /** Defaults to `events`. */
+  table?: string;
+  /** Scoped to the warehouse bucket; the table's data and metadata live under its location. */
+  blobs: BlobStore;
+  locations: LocationMapper;
+  /** Used by `ensureTable` and to declare `capabilities.rowDelete`; default 3. */
+  formatVersion?: 2 | 3;
+  /** Warehouse-relative location for a table `ensureTable` creates (the catalog chooses by default). */
+  tableLocation?: string;
+  /** `append` rejects larger batches (see `WORKERS_BATCH_LIMITS`); callers select prefixes with it. */
+  batchLimits?: BatchLimits;
+  /** Rows per Parquet file; a day with more rows is split into several files. Default `maxRows`. */
+  fileRows?: number;
+  parquet?: ArchiveParquetOptions;
+  retry?: CommitRetryOptions;
+  now?: () => number;
+}
+
+const encoder = new TextEncoder();
+const ROW_OVERHEAD_BYTES = 256;
+
+function rowBytes(row: ArchiveRow): number {
+  return encoder.encode(row.event).length + ROW_OVERHEAD_BYTES;
+}
+
+export class NativeArchiveStore implements ArchiveStore {
+  readonly capabilities: ArchiveStore["capabilities"];
+  readonly batchLimits: BatchLimits;
+  private readonly table: string;
+  private readonly now: () => number;
+
+  constructor(private readonly options: NativeArchiveStoreOptions) {
+    this.table = options.table ?? "events";
+    this.batchLimits = options.batchLimits ?? { ...WORKERS_BATCH_LIMITS };
+    this.now = options.now ?? Date.now;
+    this.capabilities = {
+      rowDelete:
+        options.formatVersion === 2 ? "position-delete" : "deletion-vector",
+    };
+  }
+
+  private get io() {
+    return blobMetadataIO(this.options.blobs, this.options.locations);
+  }
+
+  /** Create the namespace and table when absent (explicit field ids); returns whether it did. */
+  async ensureTable(): Promise<{ created: boolean }> {
+    const exists = await this.options.catalog
+      .loadTable(this.options.namespace, this.table, { snapshots: "refs" })
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof CatalogNotFoundError) return false;
+          throw error;
+        },
+      );
+    if (exists) return { created: false };
+    await ensureArchiveTable(this.options.catalog, this.options.namespace, {
+      table: this.table,
+      ...(this.options.formatVersion
+        ? { formatVersion: this.options.formatVersion }
+        : {}),
+      ...(this.options.tableLocation
+        ? { location: this.options.tableLocation }
+        : {}),
+    });
+    return { created: true };
+  }
+
+  private async load(): Promise<TableMetadata> {
+    return (
+      await this.options.catalog.loadTable(this.options.namespace, this.table, {
+        snapshots: "all",
+      })
+    ).metadata;
+  }
+
+  async append(batch: {
+    batchId: string;
+    dayRange: [Day, Day];
+    rows: StoredEvent[];
+  }): Promise<{ snapshotId: string; rowCount: number }> {
+    const { batchId, rows } = batch;
+    if (!batchId) throw new Error("Missing batch id");
+    if (rows.length === 0) throw new Error("Empty batch");
+    const window = dayWindow(batch.dayRange);
+    if (rows.length > this.batchLimits.maxRows)
+      throw new BatchTooLargeError(
+        `Batch of ${rows.length} rows exceeds ${this.batchLimits.maxRows}`,
+      );
+    const archive = rows.map((event) => archiveRow(batchId, event));
+    for (const row of archive) {
+      const day = dayNumber(row.received_at.slice(0, 10));
+      if (day < window.from || day > window.to)
+        throw new Error(
+          `Event ${row.event_id} was received on ${row.received_at.slice(0, 10)}, outside the batch day range`,
+        );
+    }
+    const bytes = archive.reduce((sum, row) => sum + rowBytes(row), 0);
+    if (rows.length > 1 && bytes > this.batchLimits.maxBytes)
+      throw new BatchTooLargeError(
+        `Batch of about ${bytes} bytes exceeds ${this.batchLimits.maxBytes}`,
+      );
+    const metadata = await this.load();
+    // A repeated or concurrent append of the same batch writes nothing.
+    const existing = findBatchSnapshot(metadata, batchId);
+    if (existing)
+      return {
+        snapshotId: existing.snapshotId,
+        rowCount: Number(existing.rowCount ?? BigInt(rows.length)),
+      };
+    const layout = tableLayout(metadata);
+    const files = await this.writeFiles(metadata, layout, archive);
+    const result = await appendBatch({
+      catalog: this.options.catalog,
+      namespace: this.options.namespace,
+      table: this.table,
+      io: this.io,
+      batchId,
+      files,
+      ...(this.options.retry ? { retry: this.options.retry } : {}),
+      ...(this.options.now ? { now: this.options.now } : {}),
+    });
+    return { snapshotId: result.snapshotId, rowCount: Number(result.rowCount) };
+  }
+
+  /** One sorted Parquet file per (UTC day, `fileRows` slice), each under a nonce name. */
+  private async writeFiles(
+    metadata: TableMetadata,
+    layout: TableLayout,
+    rows: readonly ArchiveRow[],
+  ): Promise<AppendFile[]> {
+    const dayField = layout.specFields.find((f) => f.transform === "day");
+    if (!dayField)
+      throw new Error("The table is not partitioned by a day field");
+    const source = [...layout.columns.entries()].find(
+      ([, column]) => column.id === dayField.sourceId,
+    )?.[0];
+    if (source !== "received_at")
+      throw new Error("The day partition is not on received_at");
+    if (!metadata.location) throw new Error("Table metadata has no location");
+    const base = metadata.location.replace(/\/+$/, "");
+    const byDay = new Map<string, ArchiveRow[]>();
+    for (const row of rows) {
+      const day = row.received_at.slice(0, 10);
+      const group = byDay.get(day);
+      if (group) group.push(row);
+      else byDay.set(day, [row]);
+    }
+    const fileRows = this.options.fileRows ?? this.batchLimits.maxRows;
+    const files: AppendFile[] = [];
+    for (const [day, group] of [...byDay.entries()].sort(([a], [b]) =>
+      a < b ? -1 : 1,
+    )) {
+      const dayValue = dayOfMicros(timestampMicros(`${day}T00:00:00.000Z`));
+      group.sort(compareArchiveRows);
+      for (let offset = 0; offset < group.length; offset += fileRows) {
+        const slice = group.slice(offset, offset + fileRows);
+        const written = writeArchiveParquet(
+          slice,
+          layout,
+          this.options.parquet,
+        );
+        const path = `${base}/data/${dayField.name}=${day}/${objectNonce(this.now())}.parquet`;
+        await this.options.blobs.put(
+          this.options.locations.toKey(path),
+          written.bytes,
+          {
+            contentType: "application/octet-stream",
+            size: written.bytes.byteLength,
+          },
+        );
+        files.push({
+          path,
+          sizeBytes: BigInt(written.bytes.byteLength),
+          recordCount: written.recordCount,
+          partition: { [dayField.name]: dayValue },
+          columns: written.columns,
+          splitOffsets: written.splitOffsets,
+          sortedByDefaultOrder: written.sortedByDefaultOrder,
+        });
+      }
+    }
+    return files;
+  }
+
+  async hasBatch(batchId: string, dayRange: [Day, Day]): Promise<boolean> {
+    const window = dayWindow(dayRange);
+    const metadata = await this.load();
+    const found = await collectBatchFiles({
+      metadata,
+      io: this.io,
+      batchId,
+      window,
+    });
+    if (found.via === "summary") return found.files.length > 0;
+    for (const file of found.files) {
+      const rows = await this.readColumns(file.filePath, ["archive_batch"]);
+      if (rows.some((row) => row.archive_batch === batchId)) return true;
+    }
+    return false;
+  }
+
+  async batchEventIds(
+    projectId: ProjectId,
+    batchId: string,
+    dayRange: [Day, Day],
+  ): Promise<EventId[]> {
+    const window = dayWindow(dayRange);
+    const metadata = await this.load();
+    const found = await collectBatchFiles({
+      metadata,
+      io: this.io,
+      batchId,
+      window,
+    });
+    const projectColumn = tableLayout(metadata).columns.get("project_id")?.id;
+    const ids: EventId[] = [];
+    const seen = new Set<string>();
+    for (const file of found.files) {
+      if (columnBoundsExclude(file, projectColumn, projectId)) continue;
+      const rows = await this.readColumns(
+        file.filePath,
+        found.via === "scan"
+          ? ["project_id", "event_id", "archive_batch"]
+          : ["project_id", "event_id"],
+      );
+      for (const row of rows) {
+        if (row.project_id !== projectId) continue;
+        if (found.via === "scan" && row.archive_batch !== batchId) continue;
+        const id = String(row.event_id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id as EventId);
+      }
+    }
+    return ids;
+  }
+
+  private async readColumns(
+    location: string,
+    columns: string[],
+  ): Promise<Array<Record<string, unknown>>> {
+    const file = await blobAsyncBuffer(
+      this.options.blobs,
+      this.options.locations.toKey(location),
+    );
+    return (await parquetReadObjects({ file, columns })) as Array<
+      Record<string, unknown>
+    >;
+  }
+
+  /**
+   * Delete the objects of attempts that never committed (see `sweep.ts`). The caller holds the
+   * project's archive lease and passes a grace longer than the lease timeout.
+   */
+  async sweepOrphans(
+    options: { graceMs?: number; maxDeletes?: number } = {},
+  ): Promise<SweepResult> {
+    return sweepOrphans({
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      metadata: await this.load(),
+      now: this.now,
+      ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+      ...(options.maxDeletes === undefined
+        ? {}
+        : { maxDeletes: options.maxDeletes }),
+    });
+  }
+
+  query(_query: EventQuery): Promise<EventPage> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6k4", "query"),
+    );
+  }
+  getEvent(
+    _projectId: ProjectId,
+    _eventId: EventId,
+    _hintTs?: Timestamp,
+  ): Promise<StoredEvent | null> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6k4", "getEvent"),
+    );
+  }
+  deleteWhere(): Promise<never> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6l", "deleteWhere"),
+    );
+  }
+  hardErase(): Promise<never> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6l", "hardErase"),
+    );
+  }
+  expireSnapshots(): Promise<never> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6l", "expireSnapshots"),
+    );
+  }
+  deleteOlderThan(): Promise<never> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6l", "deleteOlderThan"),
+    );
+  }
+  deleteProject(): Promise<never> {
+    return Promise.reject(
+      new NativeArchiveNotImplementedError("M6l", "deleteProject"),
+    );
+  }
+}
