@@ -112,3 +112,30 @@ export async function updateIssueD1(
   if (!row) throw new NotFoundError("Issue not found");
   return JSON.parse(String(row.data)) as Issue;
 }
+
+/**
+ * One atomic batch (D1 has no interactive transaction): move the latest-event pointer to the
+ * newest remaining event when the event it names is gone, then read the issue back.
+ */
+export async function repairIssueD1(
+  db: D1Binding,
+  projectId: ProjectId,
+  issueId: IssueId,
+): Promise<Issue> {
+  const [updated, current] = await db.batch([
+    db
+      .prepare(
+        `UPDATE issues SET data=json_set(issues.data,'$.lastEventId',e.event_id,'$.lastEventReceivedAt',e.received_at)
+FROM (SELECT event_id,received_at FROM events WHERE project_id=? AND issue_id=? ORDER BY received_at DESC,event_id DESC LIMIT 1) AS e
+WHERE issues.pk=? AND NOT EXISTS(SELECT 1 FROM events WHERE project_id=? AND event_id=json_extract(issues.data,'$.lastEventId'))
+RETURNING issues.data AS data`,
+      )
+      .bind(projectId, issueId, pk(projectId, issueId), projectId),
+    db
+      .prepare("SELECT data FROM issues WHERE pk=?")
+      .bind(pk(projectId, issueId)),
+  ]);
+  const row = updated?.results[0] ?? current?.results[0];
+  if (!row) throw new NotFoundError("Issue not found");
+  return JSON.parse(String(row.data)) as Issue;
+}

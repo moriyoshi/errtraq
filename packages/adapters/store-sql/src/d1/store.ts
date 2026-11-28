@@ -8,7 +8,12 @@ import { createSqlStore } from "../store.js";
 import { bundleOperations } from "./bundles.js";
 import { type D1Binding, D1Dialect } from "./kysely.js";
 import { d1StoreDialect, migrateD1 } from "./migrate.js";
-import { activeKeyD1, casD1, updateIssueD1 } from "./operations.js";
+import {
+  activeKeyD1,
+  casD1,
+  repairIssueD1,
+  updateIssueD1,
+} from "./operations.js";
 import { recordD1 } from "./record.js";
 import { migrateRecordSchema } from "./record-schema.js";
 
@@ -38,6 +43,8 @@ export function createD1Store(binding: D1Binding) {
       ...shared.issues,
       update: (projectId, issueId, patch) =>
         updateIssueD1(binding, projectId, issueId, patch),
+      repairAfterErasure: (projectId, issueId) =>
+        repairIssueD1(binding, projectId, issueId),
     },
     releases: { ...shared.releases, ...bundleOperations(binding) },
     meta: {

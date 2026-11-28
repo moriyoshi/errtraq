@@ -31,11 +31,15 @@ import {
   type ProjectId,
   type ProjectKey,
   type ProjectKeyId,
+  type ProjectLeaseToken,
   type Queue,
   RecordGroupTooLarge,
+  type ReducedSubjectKey,
   type Release,
   type ReleaseId,
   type StoredEvent,
+  type SubjectEntry,
+  type SubjectIndex,
   type SubjectSelector,
   type Timestamp,
   UnsupportedQueryError,
@@ -574,24 +578,117 @@ export function activeStoreContract(
       expect(await s.events.get(project, "a" as EventId)).not.toBeNull();
       expect(await s.events.get(otherProject, "z" as EventId)).not.toBeNull();
     });
-    it("rejects subject erasure and preserves all-time issue counts", async () => {
+    it("deletes by subject where the store can, and rejects honestly where it cannot", async () => {
       const s = await factory();
-      await seed(s, event("target", 1));
-      expect(s.events.capabilities.deleteBySubject).toBe(false);
+      const user = (email: string) => ({ user: { email } });
+      await seed(s, event("a1", 1, user("a@example.com")));
+      await seed(
+        s,
+        event("a2", 2, {
+          ...user("a@example.com"),
+          payloadBlobKey: "overflow/a2",
+        }),
+      );
+      await seed(s, event("b1", 3, user("b@example.com")));
+      await seed(s, event("a3", 5, user("a@example.com")));
+      await seed(
+        s,
+        event("z1", 1, { ...user("a@example.com"), projectId: otherProject }),
+      );
+      const selector: SubjectSelector = {
+        kind: "email",
+        value: "a@example.com",
+      };
+      if (!s.events.capabilities.deleteBySubject) {
+        // A store that would have to scan its event table must say so instead.
+        await expect(
+          s.events.deleteBySubject(project, selector, t(4), 10),
+        ).rejects.toBeInstanceOf(UnsupportedQueryError);
+        expect(await s.events.get(project, "a1" as EventId)).not.toBeNull();
+        return;
+      }
+      const first = await s.events.deleteBySubject(project, selector, t(4), 1);
+      expect(first).toEqual({
+        deleted: 1,
+        hasMore: true,
+        issueCounts: [{ issueId, count: 1 }],
+        payloadBlobKeys: [],
+      });
+      expect(await s.events.get(project, "a1" as EventId)).toBeNull();
+      const second = await s.events.deleteBySubject(project, selector, t(4), 5);
+      expect(second).toEqual({
+        deleted: 1,
+        hasMore: false,
+        issueCounts: [{ issueId, count: 1 }],
+        payloadBlobKeys: ["overflow/a2"],
+      });
+      const again = await s.events.deleteBySubject(project, selector, t(4), 5);
+      expect(again).toEqual({
+        deleted: 0,
+        hasMore: false,
+        issueCounts: [],
+        payloadBlobKeys: [],
+      });
+      // `before` is inclusive; later events, other subjects and other projects survive.
+      expect(await s.events.get(project, "a3" as EventId)).not.toBeNull();
+      expect(await s.events.get(project, "b1" as EventId)).not.toBeNull();
+      expect(await s.events.get(otherProject, "z1" as EventId)).not.toBeNull();
+      const inclusive = await s.events.deleteBySubject(
+        project,
+        selector,
+        t(5),
+        5,
+      );
+      expect(inclusive.deleted).toBe(1);
+      // An eventIds selector names its rows and ignores `before`.
+      const named = await s.events.deleteBySubject(
+        project,
+        { kind: "eventIds", eventIds: ["b1", "absent"] as EventId[] },
+        t(0),
+        5,
+      );
+      expect(named.deleted).toBe(1);
+      expect(await s.events.get(project, "b1" as EventId)).toBeNull();
+      expect((await s.issues.get(project, issueId))?.count).toBe(4);
+    });
+    it("repairs the latest-event pointer without touching counts or seen times", async () => {
+      const s = await factory();
+      for (const [id, time] of [
+        ["e1", 1],
+        ["e2", 2],
+        ["e3", 3],
+      ] as const)
+        await seed(s, event(id, time));
+      await seed(s, event("o1", 1, { projectId: otherProject }));
+      const before = await s.issues.get(project, issueId);
+      expect(before?.lastEventId).toBe("e3");
+      // The pointer's event still exists: nothing moves.
+      expect(await s.issues.repairAfterErasure(project, issueId)).toEqual(
+        before,
+      );
+      await s.events.deleteBatch(project, ["e3" as EventId]);
+      const repaired = await s.issues.repairAfterErasure(project, issueId);
+      expect(repaired).toMatchObject({
+        count: 3,
+        firstSeen: t(1),
+        lastSeen: t(3),
+        lastEventId: "e2",
+        lastEventReceivedAt: t(2),
+        status: "unresolved",
+      });
+      expect(await s.issues.get(project, issueId)).toEqual(repaired);
+      expect(await s.issues.repairAfterErasure(project, issueId)).toEqual(
+        repaired,
+      );
+      // No event remains: the pointer stays, and the count still does not move.
+      await s.events.deleteBatch(project, ["e1", "e2"] as EventId[]);
+      expect(await s.issues.repairAfterErasure(project, issueId)).toEqual(
+        repaired,
+      );
       await expect(
-        s.events.deleteBySubject(
-          project,
-          { kind: "userId", value: "x" },
-          t(2),
-          1,
-        ),
-      ).rejects.toBeInstanceOf(UnsupportedQueryError);
-      await expect(
-        s.issues.repairAfterErasure(project, issueId, 1),
-      ).rejects.toBeInstanceOf(UnsupportedQueryError);
-      expect(await s.events.get(project, "target" as EventId)).not.toBeNull();
-      await s.events.deleteBatch(project, ["target" as EventId]);
-      expect((await s.issues.get(project, issueId))?.count).toBe(1);
+        s.issues.repairAfterErasure(project, "absent" as IssueId),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect((await s.issues.get(otherProject, issueId))?.count).toBe(1);
     });
     it("uses compare-and-set for creation and competing writers, and lists erasures", async () => {
       const s = await factory();
@@ -2703,5 +2800,184 @@ export function archiveStoreContract(
         },
       );
     }
+  });
+}
+
+/**
+ * The `SubjectIndex` contract (SUBJECT_INDEX_DESIGN.md): idempotent append, exact reduced-key
+ * lookup with paging and a cutoff, logical removal that outlives a retried append, project
+ * isolation. Implementations may add stronger lease checks of their own.
+ */
+export function subjectIndexContract(
+  name: string,
+  factory: Factory<SubjectIndex>,
+): void {
+  const key = (
+    field: ReducedSubjectKey["field"],
+    digest: string,
+    version = "n1.p1",
+  ): ReducedSubjectKey => ({ field, version, digest });
+  const email = key("email", "d-email");
+  const entry = (
+    id: string,
+    time: number,
+    subject: ReducedSubjectKey = email,
+    projectId = project,
+  ): SubjectEntry => ({
+    projectId,
+    subject,
+    issueId,
+    eventId: id as EventId,
+    receivedAt: t(time),
+  });
+  const ref = (id: string, time: number, projectId = project) => ({
+    projectId,
+    issueId,
+    eventId: id as EventId,
+    receivedAt: t(time),
+  });
+  const lease = (projectId: ProjectId): ProjectLeaseToken => ({
+    projectId,
+    owner: "contract",
+    version: 1,
+    until: t(59),
+  });
+  const ids = async (
+    index: SubjectIndex,
+    keys: readonly ReducedSubjectKey[],
+    before: Timestamp,
+    limit = 100,
+    projectId = project,
+  ) =>
+    (
+      await collect((cursor) =>
+        index.lookup(projectId, keys, before, { cursor, limit }),
+      )
+    ).map((r) => r.eventId);
+  describe(`${name} SubjectIndex contract`, () => {
+    it("looks up by exact key up to an inclusive cutoff, ascending", async () => {
+      const index = await factory();
+      await index.append(
+        [
+          entry("c", 3),
+          entry("a", 1),
+          entry("b", 2),
+          entry("late", 9),
+          entry("other", 2, key("email", "d-other")),
+          entry("version", 2, key("email", "d-email", "n1.p2")),
+          entry("field", 2, key("userId", "d-email")),
+        ],
+        ["d1"],
+      );
+      expect(await ids(index, [email], t(3))).toEqual(["a", "b", "c"]);
+      expect(await ids(index, [email], t(2))).toEqual(["a", "b"]);
+      expect(await ids(index, [email], t(0))).toEqual([]);
+      const page = await index.lookup(project, [email], t(3), {});
+      expect(page.items[0]).toEqual(ref("a", 1));
+      // Every active version of the same subject is asked for together.
+      expect(
+        await ids(index, [email, key("email", "d-email", "n1.p2")], t(3)),
+      ).toEqual(["a", "b", "version", "c"]);
+    });
+    it("is idempotent per logical entry however deliveries are regrouped", async () => {
+      const index = await factory();
+      await index.append([entry("a", 1), entry("b", 2)], ["d1", "d2"]);
+      await index.append([entry("a", 1)], ["d1"]);
+      await index.append([entry("b", 2), entry("a", 1)], ["d2", "d9"]);
+      await index.append([], []);
+      expect(await ids(index, [email], t(9))).toEqual(["a", "b"]);
+    });
+    it("reports an event once across fields and versions", async () => {
+      const index = await factory();
+      const user = key("userId", "d-user");
+      await index.append([entry("a", 1), entry("a", 1, user)], ["d1"]);
+      expect(await ids(index, [email, user], t(9))).toEqual(["a"]);
+    });
+    it("pages with scoped cursors", async () => {
+      const index = await factory();
+      await index.append(
+        ["a", "b", "c", "d", "e"].map((id, n) => entry(id, n + 1)),
+        ["d1"],
+      );
+      const first = await index.lookup(project, [email], t(9), { limit: 2 });
+      expect(first.items.map((r) => r.eventId)).toEqual(["a", "b"]);
+      expect(first.nextCursor).not.toBeNull();
+      expect(await ids(index, [email], t(9), 2)).toEqual([
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+      ]);
+      const cursor = first.nextCursor ?? undefined;
+      await expect(
+        index.lookup(project, [key("email", "d-other")], t(9), { cursor }),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+      await expect(
+        index.lookup(project, [email], t(8), { cursor }),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+      await expect(
+        index.lookup(otherProject, [email], t(9), { cursor }),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+      await expect(
+        index.lookup(project, [email], t(9), { cursor: "junk" as Cursor }),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+    });
+    it("removes logically, idempotently, and keeps removed events masked", async () => {
+      const index = await factory();
+      const user = key("userId", "d-user");
+      await index.append(
+        [entry("a", 1), entry("b", 2), entry("b", 2, user)],
+        ["d1"],
+      );
+      await index.remove(project, [ref("b", 2)]);
+      await index.remove(project, [ref("b", 2), ref("absent", 5)]);
+      expect(await ids(index, [email, user], t(9))).toEqual(["a"]);
+      // A retried delivery appends the removed event again; it must not come back.
+      await index.append([entry("b", 2), entry("b", 2, user)], ["d1"]);
+      expect(await ids(index, [email, user], t(9))).toEqual(["a"]);
+    });
+    it("isolates projects", async () => {
+      const index = await factory();
+      await index.append(
+        [
+          entry("a", 1),
+          entry("a", 1, email, otherProject),
+          entry("x", 2, email, otherProject),
+        ],
+        ["d1"],
+      );
+      expect(await ids(index, [email], t(9))).toEqual(["a"]);
+      expect(await ids(index, [email], t(9), 100, otherProject)).toEqual([
+        "a",
+        "x",
+      ]);
+      await index.remove(otherProject, [ref("a", 1, otherProject)]);
+      expect(await ids(index, [email], t(9))).toEqual(["a"]);
+      expect(await ids(index, [email], t(9), 100, otherProject)).toEqual(["x"]);
+    });
+    it("keeps lookups stable across compaction and drops expired days", async () => {
+      const index = await factory();
+      const old = (id: string): SubjectEntry => ({
+        ...entry(id, 1),
+        receivedAt: "2023-12-30T00:00:01.000Z" as Timestamp,
+      });
+      await index.append([old("old"), entry("a", 1)], ["d1"]);
+      await index.compact(project, day, lease(project));
+      expect(await ids(index, [email], t(9))).toEqual(["old", "a"]);
+      await index.expire(project, "2023-12-31" as Day, lease(project));
+      expect(await ids(index, [email], t(9))).toEqual(["a"]);
+      await index.expire(project, "2023-12-31" as Day, lease(project));
+      expect(await ids(index, [email], t(9))).toEqual(["a"]);
+    });
+    it("rejects a lease of another project", async () => {
+      const index = await factory();
+      await expect(
+        index.compact(project, day, lease(otherProject)),
+      ).rejects.toThrow();
+      await expect(
+        index.lookup(project, [email], t(9), { lease: lease(otherProject) }),
+      ).rejects.toThrow();
+    });
   });
 }

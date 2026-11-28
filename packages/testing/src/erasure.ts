@@ -3,11 +3,11 @@ import {
   type ArchiveStore,
   type ErasureRequest,
   ErasureService,
+  type ErasureSubjectIndex,
   ErasureSuppression,
   ErasureWorker,
   type EventId,
   type ProjectId,
-  type SubjectIndex,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
@@ -143,7 +143,7 @@ export async function erasureScenario(
         : faults
           ? faultyArchiveStore(raw, faults)
           : raw;
-      const guarded: SubjectIndex = faults
+      const guarded: ErasureSubjectIndex = faults
         ? {
             lookup: (...a) =>
               faults.run("index.lookup", () => index.lookup(...a)),
@@ -290,6 +290,12 @@ export function erasureSuite(factory: () => Promise<ActiveStore>) {
         }),
       ).toBe(true);
 
+      const issuesOf = async () =>
+        (await e.s.store.issues.list({ projectId, sort: "count", limit: 100 }))
+          .items;
+      const issuesBefore = await issuesOf();
+      expect(issuesBefore.length).toBeGreaterThan(0);
+
       const states: string[] = [];
       const worker = e.worker();
       let current: ErasureRequest | null = created;
@@ -308,6 +314,29 @@ export function erasureSuite(factory: () => Promise<ActiveStore>) {
           expect(
             await e.s.archive.getEvent(projectId, "arch-s1" as EventId),
           ).not.toBeNull();
+          // Count-preserving repair: every all-time count and seen time is unchanged, and a
+          // pointer that named a purged event moved to one that still exists (or stayed when
+          // none remained).
+          for (const before of issuesBefore) {
+            const after = await e.s.store.issues.get(projectId, before.id);
+            expect(after).toMatchObject({
+              count: before.count,
+              firstSeen: before.firstSeen,
+              lastSeen: before.lastSeen,
+            });
+            const remaining = await e.s.store.events.listByIssue({
+              projectId,
+              issueId: before.id,
+              limit: 1,
+            });
+            if (remaining.items[0])
+              expect(
+                await e.s.store.events.get(
+                  projectId,
+                  after?.lastEventId as EventId,
+                ),
+              ).not.toBeNull();
+          }
         }
         if (next.state === "archive-masked") {
           // Verification (a): the federated read returns nothing right after the mask.

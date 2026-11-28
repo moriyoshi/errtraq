@@ -1,4 +1,4 @@
-import type { Issue, IssueRepo } from "@moriyoshi/errtraq-core";
+import type { Issue, IssueRepo, StoredEvent } from "@moriyoshi/errtraq-core";
 import {
   NotFoundError,
   UnsupportedQueryError,
@@ -9,6 +9,7 @@ import {
   type Query,
 } from "@moriyoshi/errtraq-firestore-rest";
 import { entityData, entityFields, pageQuery, segment, set } from "./base.js";
+import { eventPath } from "./events.js";
 
 export const issuePath = (projectId: string, issueId: string) =>
   `projects/${segment(projectId)}/issues/${segment(issueId)}`;
@@ -102,11 +103,42 @@ export function issueRepository(client: FirestoreClient): IssueRepo {
         read: entityData<Issue>,
       });
     },
-    repairAfterErasure: async () => {
-      throw new UnsupportedQueryError(
-        "Subject erasure is unavailable until M4",
-      );
-    },
+    // Pointer repair inside one transaction: the pointer moves only while the event it names is
+    // gone, and a concurrent record that moved it commits first or makes this retry.
+    repairAfterErasure: async (projectId, issueId) =>
+      client.runTransaction(async (tx) => {
+        const path = issuePath(projectId, issueId);
+        const doc = await tx.get(path);
+        if (!doc) throw new NotFoundError("Issue not found");
+        const issue = entityData<Issue>(doc);
+        if (await tx.get(eventPath(projectId, issue.lastEventId))) return issue;
+        const [newest] = await tx.runQuery({
+          parent: `projects/${segment(projectId)}`,
+          collection: "events",
+          where: [
+            {
+              field: "issueId",
+              op: "EQUAL",
+              value: { stringValue: issueId },
+            },
+          ],
+          orderBy: [
+            { field: "receivedAt", direction: "DESC" },
+            { field: NAME_FIELD, direction: "DESC" },
+          ],
+          limit: 1,
+        });
+        if (!newest) return issue;
+        // The body without the payload is enough; the payload bytes are not decoded.
+        const event = entityData<Omit<StoredEvent, "payload">>(newest);
+        const next: Issue = {
+          ...issue,
+          lastEventId: event.eventId,
+          lastEventReceivedAt: event.receivedAt,
+        };
+        await tx.commit([set(path, issueFields(next))]);
+        return next;
+      }),
     update: async (projectId, issueId, patch) =>
       client.runTransaction(async (tx) => {
         const path = issuePath(projectId, issueId);

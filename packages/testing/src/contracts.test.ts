@@ -4,6 +4,7 @@ import {
   blobStoreContract,
   kvContract,
   queueContract,
+  subjectIndexContract,
 } from "./contracts.js";
 import { MemoryActiveStore } from "./memory-active.js";
 import {
@@ -12,6 +13,7 @@ import {
   MemoryKV,
   MemoryQueue,
 } from "./memory-other.js";
+import { InMemorySubjectIndex } from "./memory-subject-index.js";
 import { FakeClock } from "./shared.js";
 
 activeStoreContract(() => new MemoryActiveStore());
@@ -38,3 +40,4 @@ queueContract(() => new MemoryQueue(clock), {
 archiveStoreContract(() => new MemoryArchiveStore(), {
   rowDelete: "deletion-vector",
 });
+subjectIndexContract("memory", () => new InMemorySubjectIndex());

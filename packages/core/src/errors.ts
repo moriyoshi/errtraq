@@ -101,3 +101,8 @@ export class KVInvalidKeyError extends KVError {
 export class InvalidIdentifierError extends Error {
   override name = "InvalidIdentifierError";
 }
+
+/** A subject value cannot be normalized for its field. Never carries the value. */
+export class InvalidSubjectValueError extends Error {
+  override name = "InvalidSubjectValueError";
+}

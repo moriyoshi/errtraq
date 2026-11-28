@@ -172,7 +172,7 @@ describe("DynamoDB store runtime", () => {
     expect(error).toBeInstanceOf(DynamoStoreError);
     expect(JSON.stringify(error)).not.toContain("secret-value");
   });
-  it("validates construction and clearly rejects unavailable ports", async () => {
+  it("validates construction and clearly rejects subject deletion", async () => {
     expect(() =>
       create({ config: {}, bindings: {}, dependencies: {} }),
     ).toThrow("table binding");
@@ -189,9 +189,6 @@ describe("DynamoDB store runtime", () => {
         "2025-01-01T00:00:00.000Z" as never,
         1,
       ),
-    ).rejects.toBeInstanceOf(UnsupportedQueryError);
-    await expect(
-      store.issues.repairAfterErasure("p" as never, "i" as never, 1),
     ).rejects.toBeInstanceOf(UnsupportedQueryError);
   });
 });

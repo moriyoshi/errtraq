@@ -1,12 +1,12 @@
 import type {
   ActiveStore,
   Cursor,
+  ErasureSubjectIndex,
   Page,
   ProjectId,
   ReducedSubjectKey,
   SubjectEventRef,
   SubjectField,
-  SubjectIndex,
   SubjectReducer,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
@@ -19,7 +19,7 @@ export class IdentitySubjectReducer implements SubjectReducer {
   constructor(
     private readonly unsupported: ReadonlySet<SubjectField> = new Set(),
   ) {}
-  async reduce(
+  async readKeys(
     _projectId: ProjectId,
     field: SubjectField,
     value: string,
@@ -27,6 +27,13 @@ export class IdentitySubjectReducer implements SubjectReducer {
     return this.unsupported.has(field)
       ? []
       : [{ field, version: "identity", digest: value }];
+  }
+  async writeKey(
+    projectId: ProjectId,
+    field: SubjectField,
+    value: string,
+  ): Promise<ReducedSubjectKey | null> {
+    return (await this.readKeys(projectId, field, value))[0] ?? null;
   }
   async supports(_projectId: ProjectId, field: SubjectField) {
     return !this.unsupported.has(field);
@@ -41,11 +48,11 @@ const USER_PROPERTY = {
 } as const;
 
 /**
- * In-memory subject index. It derives its entries from the active store's events (the consumer's
+ * Erasure-test subject index. It derives its entries from the active store's events (the consumer's
  * inline `append` is M4k), minus the refs `remove` was called for, so a test needs no separate
  * indexing step. Entries removed stay removed even if an event with the same id reappears.
  */
-export class MemorySubjectIndex implements SubjectIndex {
+export class MemorySubjectIndex implements ErasureSubjectIndex {
   private readonly removed = new Set<string>();
   /** Every `lookup` call, for assertions on leases and cutoffs. */
   readonly lookups: { before: Timestamp; hasLease: boolean }[] = [];

@@ -298,9 +298,12 @@ export function eventRepository(
           );
       }
     },
+    // The events table has no subject-addressable index (a field GSI would store the plaintext
+    // or digest as a key and hot-partition on common values); finding a subject's rows without
+    // one is a table scan. Erasure goes through the SubjectIndex and `deleteBatch` instead.
     deleteBySubject: async () => {
       throw new UnsupportedQueryError(
-        "Subject erasure is unavailable until M4",
+        "Subject deletion needs a table scan on DynamoDB; erase through the subject index",
       );
     },
   };

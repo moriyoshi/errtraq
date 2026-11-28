@@ -25,6 +25,7 @@ import type {
   Release,
   ReleaseId,
   StoredEvent,
+  SubjectEntry,
   SubjectEventRef,
   SubjectField,
   SubjectSelector,
@@ -92,12 +93,15 @@ export interface IssueRepo {
    * Range with a non-lastSeen sort throws UnsupportedQueryError unless supported by capability.
    * Keysets do not provide a snapshot: changes crossing the cursor can be missed or repeated. */
   list(query: IssueQuery): Promise<Page<Issue>>;
-  /** Unavailable until the M4 subject index; always throws UnsupportedQueryError. */
-  repairAfterErasure(
-    projectId: ProjectId,
-    issueId: IssueId,
-    removedCount: number,
-  ): Promise<Issue>;
+  /**
+   * Best-effort, idempotent pointer repair after erasure removed events of the issue. When the
+   * event named by `lastEventId` no longer exists in the store, `lastEventId` and
+   * `lastEventReceivedAt` move to the newest remaining event (by receivedAt, then eventId); when
+   * none remains the pointer is left as it is (readers tolerate a missing event). It never
+   * changes `count`, `firstSeen`, `lastSeen` or the status, and never decrements anything.
+   * Throws NotFoundError if the project/issue pair is absent.
+   */
+  repairAfterErasure(projectId: ProjectId, issueId: IssueId): Promise<Issue>;
   /** Throws NotFoundError if the project/issue pair is absent. */
   update(
     projectId: ProjectId,
@@ -109,8 +113,10 @@ export interface IssueRepo {
 export interface EventRepo {
   readonly capabilities: {
     deleteStrategy: "explicit" | "ttl";
-    /** Whether `deleteBySubject` works. Every adapter reports `false` until M4k; the erasure
-     * worker (M4j) does not use it and goes through the `SubjectIndex` and `deleteBatch`. */
+    /** Whether `deleteBySubject` works. A store reports `false` when it would have to scan the
+     * event table to find a subject's rows (DynamoDB, Firestore); the call then rejects with
+     * UnsupportedQueryError and the erasure worker goes through the `SubjectIndex` and
+     * `deleteBatch` instead. */
     deleteBySubject: boolean;
   };
 
@@ -126,7 +132,16 @@ export interface EventRepo {
     options?: { cursor?: Cursor; limit?: number },
   ): Promise<Page<StoredEvent>>;
   deleteBatch(projectId: ProjectId, ids: EventId[]): Promise<void>;
-  /** Unavailable until the M4 subject index; always throws UnsupportedQueryError. */
+  /**
+   * Delete up to `limit` events matching the selector, ascending by (receivedAt, eventId), so
+   * repeated calls drain the subject. A field selector matches the stored identity field exactly
+   * (the plaintext under raw storage, the digest under reduced storage) and only events with
+   * `receivedAt <= before`; an `eventIds` selector names its rows and ignores `before`.
+   * `hasMore` is true when matching rows remain; `issueCounts` is the number of events removed
+   * per issue (informational: `Issue.count` is never decremented); `payloadBlobKeys` are the
+   * overflow keys of the removed events, for the caller to delete. Idempotent. Rejects with
+   * UnsupportedQueryError when `capabilities.deleteBySubject` is false (no table scan).
+   */
   deleteBySubject(
     projectId: ProjectId,
     selector: SubjectSelector,
@@ -554,37 +569,75 @@ export interface ProjectLeaseToken {
 }
 
 /**
- * Turns a subject value into the keys the subject index and the archive match on. M4j ships only
- * a test fake (the identity); the HMAC reducer with peppers and normalization versions is M4k
- * (SUBJECT_INDEX_DESIGN.md).
+ * Turns a subject value into the keys the subject index and the archive match on. The read and
+ * write selections are separate methods so ingestion can never be given the erasure fan-out.
  */
 export interface SubjectReducer {
-  /** Every key under which this value may be stored (all active read versions). */
-  reduce(
+  /** Every key under which this value may be stored (all active read versions), for erasure
+   * selectors and lookups. Empty when the field is unsupported. Rejects an invalid value. */
+  readKeys(
     projectId: ProjectId,
     field: SubjectField,
     value: string,
   ): Promise<readonly ReducedSubjectKey[]>;
+  /** The single key (current write version) ingestion stores and indexes; null when the field is
+   * not indexed. Rejects an invalid value. */
+  writeKey(
+    projectId: ProjectId,
+    field: SubjectField,
+    value: string,
+  ): Promise<ReducedSubjectKey | null>;
   /** False when the project has no way to match this field (no pepper, `none` indexing). */
   supports(projectId: ProjectId, field: SubjectField): Promise<boolean>;
 }
 
 /**
- * The erasure-facing part of the subject index (SUBJECT_INDEX_DESIGN.md). M4j defines this subset
- * and an in-memory fake; the Parquet-on-BlobStore implementation, `append`, `compact` and
- * `expire` are M4k (TODO(M4k)).
+ * The subject index (SUBJECT_INDEX_DESIGN.md): reduced identity keys per event, written inline by
+ * the consumer and read by the erasure worker. Entries are personal data to erase and carry only
+ * digests. M4k ships the contract and an in-memory implementation; the Parquet-on-BlobStore
+ * implementation is M4k2 (TODO(M4k2)).
  */
 export interface SubjectIndex {
-  /** Event references matching any key with `receivedAt <= before`; page until `nextCursor` is null. */
+  /**
+   * Idempotent by logical entry `(project, field, version, digest, eventId)`, even when queue
+   * batches are regrouped on retry; `deliveryIds` name the source deliveries (they are not an
+   * idempotency key by themselves). An entry whose event was `remove`d stays removed.
+   */
+  append(
+    entries: readonly SubjectEntry[],
+    deliveryIds: readonly string[],
+  ): Promise<void>;
+  /**
+   * Event references matching any key (exact field, version and digest) with
+   * `receivedAt <= before`, deduplicated by event across fields and versions, ascending by
+   * (receivedAt, eventId); page until `nextCursor` is null. A cursor is scoped to project, keys
+   * and cutoff, and a malformed or foreign cursor raises InvalidCursorError. `lease` is the
+   * archive lease the caller holds; implementations that serialize with compaction validate it.
+   */
   lookup(
     projectId: ProjectId,
     keys: readonly ReducedSubjectKey[],
     before: Timestamp,
     options: { lease?: ProjectLeaseToken; cursor?: Cursor; limit?: number },
   ): Promise<Page<SubjectEventRef>>;
-  /** Idempotent: drop the entries of these events across all fields. */
+  /** Idempotent logical removal of these events across all fields and versions. */
   remove(projectId: ProjectId, refs: readonly SubjectEventRef[]): Promise<void>;
+  /** Publish compacted output for a closed UTC day. May be a no-op for implementations without files. */
+  compact(
+    projectId: ProjectId,
+    day: Day,
+    lease: ProjectLeaseToken,
+  ): Promise<void>;
+  /** Drop days strictly older than `beforeDay`. */
+  expire(
+    projectId: ProjectId,
+    beforeDay: Day,
+    lease: ProjectLeaseToken,
+  ): Promise<void>;
 }
+
+/** The part of the index the erasure worker (M4j) uses. */
+export type ErasureSubjectIndex = Pick<SubjectIndex, "lookup" | "remove">;
 
 export interface KV {
   /** Atomically add by and return the new safe integer; TTL applies on creation.

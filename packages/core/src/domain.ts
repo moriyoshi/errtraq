@@ -184,6 +184,14 @@ export type ReducedSubjectKey = {
 export type ArchiveErasureSelector =
   | { kind: "reduced"; keys: readonly ReducedSubjectKey[] }
   | { kind: "eventIds"; eventIds: readonly EventId[] };
+/** One subject index row: a reduced identity field of one event. Never carries a plaintext value. */
+export type SubjectEntry = {
+  projectId: ProjectId;
+  subject: ReducedSubjectKey;
+  issueId: IssueId;
+  eventId: EventId;
+  receivedAt: Timestamp;
+};
 /** A reference to one active-store event found through the subject index. */
 export type SubjectEventRef = {
   projectId: ProjectId;

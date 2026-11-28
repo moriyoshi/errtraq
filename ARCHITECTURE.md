@@ -88,15 +88,15 @@ interface IssueRepo {
   get(projectId, issueId): Promise<Issue | null>;
   list(q: IssueQuery): Promise<Page<Issue>>;   // project, status, [from, to) on lastSeen, sort ∈ {lastSeen, firstSeen, count} descending, cursor
   update(projectId, issueId, patch): Promise<Issue>;
-  repairAfterErasure(...): Promise<Issue>;   // unavailable until M4; no count-decrement path
+  repairAfterErasure(projectId, issueId): Promise<Issue>;   // best-effort latest-event pointer repair; never changes count or seen times
 }
 interface EventRepo {
-  capabilities: { deleteStrategy: 'explicit' | 'ttl'; deleteBySubject: false };
+  capabilities: { deleteStrategy: 'explicit' | 'ttl'; deleteBySubject: boolean };   // false where a subject lookup would be a table scan (DynamoDB, Firestore)
   get(projectId, eventId): Promise<StoredEvent | null>;
   listByIssue(q: EventQuery): Promise<EventPage>;                          // keyset paging, see Federation
   scanOlderThan(projectId, cutoff, { cursor?, limit? }): Promise<Page<StoredEvent>>;   // archival source, ascending, cutoff exclusive
   deleteBatch(projectId, ids): Promise<void>;
-  deleteBySubject(...): Promise<{ deleted; hasMore; issueCounts; payloadBlobKeys }>; // always throws until M4
+  deleteBySubject(...): Promise<{ deleted; hasMore; issueCounts; payloadBlobKeys }>; // SQL and memory; rejects UnsupportedQueryError when the capability is false
 }
 interface ReleaseRepo {
   getBundle(projectId, bundleId): Promise<ArtifactBundle | null>; // any state; lets a retry adopt the stored row
@@ -690,6 +690,9 @@ request path.
 queries use reduced subject-key columns. See `.agents-docs/SUBJECT_INDEX_DESIGN.md`; proving
 completion in the presence of a committed but unindexed event still in the main queue is an M4
 blocker. Dropping a promoted field does not scrub a raw value from the nested payload.
+M4k1 ships the `SubjectReducer` (HMAC-SHA-256, normalization `n1`, `readKeys` for every pepper
+and `writeKey` for the current one) and the `SubjectIndex` contract with an in-memory implementation;
+the Parquet implementation and the consumer's inline append are M4k2.
 
 **Port additions**
 

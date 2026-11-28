@@ -1,4 +1,9 @@
-import type { Issue, IssueQuery, IssueRepo } from "@moriyoshi/errtraq-core";
+import type {
+  Issue,
+  IssueQuery,
+  IssueRepo,
+  StoredEvent,
+} from "@moriyoshi/errtraq-core";
 import {
   decodeCursor,
   encodeCursor,
@@ -10,7 +15,11 @@ import {
 import { DynamoStoreError } from "./errors.js";
 import { issueFromItem, issueMutableAttributes } from "./issue-item.js";
 import { issueTimeSort, partition, sortKey } from "./keys.js";
-import { issueAttributes, issueStatusPartition } from "./record-event.js";
+import {
+  eventKey,
+  issueAttributes,
+  issueStatusPartition,
+} from "./record-event.js";
 import {
   assertItemSize,
   type Driver,
@@ -322,17 +331,81 @@ async function updateIssue(
     true,
   );
 }
-export function issueRepository(d: Driver): IssueRepo {
+/**
+ * Move the latest-event pointer to the newest remaining event when the event it names is gone.
+ * The newest event comes from the issue-time GSI (eventually consistent, validated against the
+ * base item), so this is best effort and repeatable; a conditional update on the old pointer
+ * means a concurrent record (which moves the pointer to an existing event) wins. The count and
+ * the seen times are never touched.
+ */
+async function repairIssue(
+  d: Driver,
+  newestEvent: (project: string, issue: string) => Promise<StoredEvent | null>,
+  project: string,
+  id: string,
+): Promise<Issue> {
+  const key = issueKey(project, id);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const old = await get(d, key),
+      issue = issueFromItem(old);
+    if (!issue || !old) throw new NotFoundError("Issue not found");
+    if (await get(d, eventKey(project, issue.lastEventId))) return issue;
+    const newest = await newestEvent(project, id);
+    if (!newest) return issue;
+    if (!old.issueStatus?.S) {
+      // A legacy item keeps the pointer inside `data`; the no-op update rewrites it in the
+      // narrow-attribute form this repair needs.
+      await updateIssue(d, project, id, {});
+      continue;
+    }
+    try {
+      const result = await d.request("UpdateItem", {
+        TableName: d.table,
+        Key: primary(key),
+        UpdateExpression: "SET #id = :id, #at = :at",
+        ConditionExpression: "#id = :old",
+        ExpressionAttributeNames: {
+          "#id": "lastEventId",
+          "#at": "lastEventReceivedAt",
+        },
+        ExpressionAttributeValues: {
+          ":id": s(newest.eventId),
+          ":at": s(newest.receivedAt),
+          ":old": s(issue.lastEventId),
+        },
+        ReturnValues: "ALL_NEW",
+      });
+      return issueFromItem(result.Attributes as Item | undefined) ?? issue;
+    } catch (error) {
+      if (
+        !(error instanceof DynamoStoreError) ||
+        error.providerCode !== "ConditionalCheckFailedException"
+      )
+        throw error;
+    }
+  }
+  throw new DynamoStoreError(
+    "DynamoDB issue repair contention limit reached",
+    "TransactionConflict",
+    true,
+  );
+}
+export function issueRepository(
+  d: Driver,
+  newestEvent: (
+    project: string,
+    issue: string,
+  ) => Promise<StoredEvent | null> = async () => {
+    throw new UnsupportedQueryError("The newest-event lookup is not wired");
+  },
+): IssueRepo {
   return {
     get: async (project, id) =>
       issueFromItem(await get(d, issueKey(project, id))),
     getById: (id) => getIssuesById(d, id),
     list: (query) => listIssues(d, query),
     update: (project, id, patch) => updateIssue(d, project, id, patch),
-    repairAfterErasure: async () => {
-      throw new UnsupportedQueryError(
-        "Subject erasure is unavailable until M4",
-      );
-    },
+    repairAfterErasure: (project, id) =>
+      repairIssue(d, newestEvent, project, id),
   };
 }

@@ -41,6 +41,12 @@ export interface SqlStoreOptions {
   dialect: SqlStoreDialect;
 }
 const pk = (...parts: string[]) => JSON.stringify(parts);
+const SUBJECT_COLUMNS = {
+  userId: "user_id",
+  email: "user_email",
+  username: "user_name",
+  ipAddress: "user_ip",
+} as const;
 const decode = <T>(data: unknown): T => JSON.parse(String(data)) as T;
 const limitOf = pageLimit;
 const encoder = new TextEncoder();
@@ -700,14 +706,47 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
             throw new VersionConflictError("Issue changed concurrently");
           return issue;
         }),
-      repairAfterErasure: async () => {
-        throw new UnsupportedQueryError(
-          "Subject erasure is unavailable until M4",
-        );
-      },
+      repairAfterErasure: (projectId, id) =>
+        transaction(async (trx) => {
+          await dialect.lock(trx, `issue:${pk(projectId, id)}`);
+          const row = await trx
+            .selectFrom("issues")
+            .select("data")
+            .where("pk", "=", pk(projectId, id))
+            .executeTakeFirst();
+          if (!row) throw new NotFoundError("Issue not found");
+          const issue = decode<Issue>(row.data);
+          const pointer = await trx
+            .selectFrom("events")
+            .select("event_id")
+            .where("project_id", "=", projectId)
+            .where("event_id", "=", issue.lastEventId)
+            .executeTakeFirst();
+          if (pointer) return issue;
+          const newest = await trx
+            .selectFrom("events")
+            .select(["event_id", "received_at"])
+            .where("project_id", "=", projectId)
+            .where("issue_id", "=", id)
+            .orderBy("received_at", "desc")
+            .orderBy("event_id", "desc")
+            .limit(1)
+            .executeTakeFirst();
+          if (!newest) return issue;
+          issue.lastEventId = String(newest.event_id) as Issue["lastEventId"];
+          issue.lastEventReceivedAt = String(
+            newest.received_at,
+          ) as Issue["lastEventReceivedAt"];
+          await trx
+            .updateTable("issues")
+            .set({ data: JSON.stringify(issue) })
+            .where("pk", "=", pk(projectId, id))
+            .execute();
+          return issue;
+        }),
     },
     events: {
-      capabilities: { deleteStrategy: "explicit", deleteBySubject: false },
+      capabilities: { deleteStrategy: "explicit", deleteBySubject: true },
       get: (projectId, id) => byKey("events", pk(projectId, id)),
       listByIssue: async (q) => {
         let query = db
@@ -807,10 +846,70 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
               .execute(),
           );
       },
-      deleteBySubject: async () => {
-        throw new UnsupportedQueryError(
-          "Subject erasure is unavailable until M4",
+      deleteBySubject: async (projectId, selector, before, limit) => {
+        const size = limitOf(limit);
+        // Events are immutable once written, so selecting and then deleting by id needs no
+        // transaction (D1 has none); a concurrent delete only makes the second step a no-op.
+        let rows: StoredEvent[];
+        if (selector.kind === "eventIds") {
+          const ids = [...new Set(selector.eventIds)];
+          rows = [];
+          for (let i = 0; i < ids.length; i += dialect.maxParameters - 1)
+            rows.push(
+              ...(
+                await db
+                  .selectFrom("events")
+                  .select("data")
+                  .where("project_id", "=", projectId)
+                  .where(
+                    "event_id",
+                    "in",
+                    ids.slice(i, i + dialect.maxParameters - 1),
+                  )
+                  .execute()
+              ).map((r) => decode<StoredEvent>(r.data)),
+            );
+          rows.sort(
+            (a, b) =>
+              compareUtf8(a.receivedAt, b.receivedAt) ||
+              compareUtf8(a.eventId, b.eventId),
+          );
+        } else {
+          rows = (
+            await db
+              .selectFrom("events")
+              .select("data")
+              .where("project_id", "=", projectId)
+              .where(SUBJECT_COLUMNS[selector.kind], "=", selector.value)
+              .where("received_at", "<=", before)
+              .orderBy("received_at")
+              .orderBy("event_id")
+              .limit(size + 1)
+              .execute()
+          ).map((r) => decode<StoredEvent>(r.data));
+        }
+        const removed = rows.slice(0, size);
+        const issueCounts = new Map<string, number>();
+        for (const event of removed)
+          issueCounts.set(
+            event.issueId,
+            (issueCounts.get(event.issueId) ?? 0) + 1,
+          );
+        await store.events.deleteBatch(
+          projectId,
+          removed.map((event) => event.eventId),
         );
+        return {
+          deleted: removed.length,
+          hasMore: rows.length > removed.length,
+          issueCounts: [...issueCounts].map(([issueId, count]) => ({
+            issueId: issueId as Issue["id"],
+            count,
+          })),
+          payloadBlobKeys: removed.flatMap((event) =>
+            event.payloadBlobKey ? [event.payloadBlobKey] : [],
+          ),
+        };
       },
     },
     releases: {

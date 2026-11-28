@@ -12,6 +12,7 @@ import {
   FACET_KEYS,
   type FacetKey,
   type Issue,
+  type IssueId,
   type IssueStatsRepo,
   NotFoundError,
   type Org,
@@ -430,10 +431,22 @@ export class MemoryActiveStore implements ActiveStore {
           compareKeys([a[1] ?? ""], [b[1] ?? ""]),
       );
     },
-    repairAfterErasure: async () => {
-      throw new UnsupportedQueryError(
-        "Subject erasure is unavailable until M4",
+    repairAfterErasure: async (projectId, id) => {
+      const issue = [...this.issueRows.values()].find(
+        (i) => i.projectId === projectId && i.id === id,
       );
+      if (!issue) throw new NotFoundError("Issue not found");
+      if (!this.eventRows.has(this.key(projectId, issue.lastEventId))) {
+        const newest = [...this.eventRows.values()]
+          .filter((e) => e.projectId === projectId && e.issueId === id)
+          .sort(eventOrder)
+          .at(-1);
+        if (newest) {
+          issue.lastEventId = newest.eventId;
+          issue.lastEventReceivedAt = newest.receivedAt;
+        }
+      }
+      return copy(issue);
     },
     update: async (projectId, id, patch) => {
       const issue = [...this.issueRows.values()].find(
@@ -445,7 +458,7 @@ export class MemoryActiveStore implements ActiveStore {
     },
   };
   events: ActiveStore["events"] = {
-    capabilities: { deleteStrategy: "explicit", deleteBySubject: false },
+    capabilities: { deleteStrategy: "explicit", deleteBySubject: true },
     get: async (projectId, eventId) => {
       this.purgeExpired();
       return copy(this.eventRows.get(this.key(projectId, eventId)) ?? null);
@@ -479,10 +492,40 @@ export class MemoryActiveStore implements ActiveStore {
     deleteBatch: async (projectId, ids) => {
       for (const id of ids) this.eventRows.delete(this.key(projectId, id));
     },
-    deleteBySubject: async () => {
-      throw new UnsupportedQueryError(
-        "Subject erasure is unavailable until M4",
-      );
+    deleteBySubject: async (projectId, selector, before, limit) => {
+      const property = {
+        userId: "id",
+        email: "email",
+        username: "username",
+        ipAddress: "ipAddress",
+      } as const;
+      const matching = [...this.eventRows.values()]
+        .filter(
+          (e) =>
+            e.projectId === projectId &&
+            (selector.kind === "eventIds"
+              ? selector.eventIds.includes(e.eventId)
+              : e.receivedAt <= before &&
+                e.user?.[property[selector.kind]] === selector.value),
+        )
+        .sort(eventOrder);
+      const removed = matching.slice(0, limit);
+      const issueCounts = new Map<IssueId, number>();
+      for (const e of removed) {
+        this.eventRows.delete(this.key(projectId, e.eventId));
+        issueCounts.set(e.issueId, (issueCounts.get(e.issueId) ?? 0) + 1);
+      }
+      return {
+        deleted: removed.length,
+        hasMore: matching.length > removed.length,
+        issueCounts: [...issueCounts].map(([issueId, count]) => ({
+          issueId,
+          count,
+        })),
+        payloadBlobKeys: removed.flatMap((e) =>
+          e.payloadBlobKey ? [e.payloadBlobKey] : [],
+        ),
+      };
     },
   };
   releases: ActiveStore["releases"] = {

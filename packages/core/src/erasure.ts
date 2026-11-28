@@ -21,19 +21,23 @@ import {
   type Timestamp,
   toTimestamp,
 } from "./domain.js";
-import { UnsupportedQueryError, VersionConflictError } from "./errors.js";
+import {
+  NotFoundError,
+  UnsupportedQueryError,
+  VersionConflictError,
+} from "./errors.js";
 import type {
   ActiveStore,
   ArchiveStore,
   BlobStore,
   Clock,
+  ErasureSubjectIndex,
   IdGen,
   KV,
   Logger,
   MetaRepo,
   ProjectLeaseToken,
   Queue,
-  SubjectIndex,
   SubjectReducer,
 } from "./ports.js";
 import { ownsOverflowBlob } from "./retention.js";
@@ -324,7 +328,7 @@ export class ErasureService {
 }
 
 export interface ErasureWorkerOptions {
-  store: Pick<ActiveStore, "events" | "meta">;
+  store: Pick<ActiveStore, "events" | "issues" | "meta">;
   blobs: BlobStore;
   /** Absent: an active-store-only stack; the archive states pass through without side effects. */
   archive?: ArchiveStore;
@@ -334,7 +338,7 @@ export interface ErasureWorkerOptions {
     "acquire" | "renew" | "release" | "driveBatchToCompletion"
   >;
   reducer: SubjectReducer;
-  index: SubjectIndex;
+  index: ErasureSubjectIndex;
   suppression: ErasureSuppression;
   kv: Pick<KV, "get" | "delete">;
   /** Main queue: `capabilities.retentionSec` feeds the D8 completion deadline. */
@@ -555,7 +559,7 @@ export class ErasureWorker {
   ): Promise<readonly ReducedSubjectKey[] | null> {
     const { selector } = request;
     if (selector.kind === "eventIds") return null;
-    const keys = await this.options.reducer.reduce(
+    const keys = await this.options.reducer.readKeys(
       request.projectId,
       selector.kind,
       selector.value,
@@ -613,10 +617,16 @@ export class ErasureWorker {
         }
         await store.events.deleteBatch(projectId, [event.eventId]);
         deleted++;
-        // TODO(M4k): count-preserving `IssueRepo.repairAfterErasure(projectId, event.issueId,
-        // removed)` after each issue's events are gone; until then a latest-event pointer can
-        // reference a deleted event.
       }
+      // Count-preserving: only the latest-event pointer of each touched issue moves. The issues
+      // come from the refs, not from the events deleted here, so a retry after a failed repair
+      // (the index still returns the refs) repairs again. Idempotent end to end.
+      for (const issueId of new Set(refs.map((ref) => ref.issueId)))
+        try {
+          await store.issues.repairAfterErasure(projectId, issueId);
+        } catch (error) {
+          if (!(error instanceof NotFoundError)) throw error;
+        }
       await this.options.index.remove(projectId, refs);
     };
     if (selector.kind === "eventIds") {

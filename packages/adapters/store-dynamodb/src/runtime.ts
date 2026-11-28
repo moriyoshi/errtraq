@@ -3,8 +3,10 @@ import type {
   ActiveStore,
   Clock,
   CreateContext,
+  IssueId,
   IssueStatsRepo,
   Logger,
+  ProjectId,
 } from "@moriyoshi/errtraq-core";
 import { withIdentifierLimits } from "@moriyoshi/errtraq-core/store";
 import { backfillBundleIndexes } from "./bundles.js";
@@ -237,7 +239,18 @@ export class DynamoStore implements ActiveStore {
   );
   recordEvents = recordEvents(this, () => this.loadShards());
   projects: ActiveStore["projects"] = projectRepository(this);
-  issues: ActiveStore["issues"] = issueRepository(this);
+  issues: ActiveStore["issues"] = issueRepository(
+    this,
+    async (projectId, issueId) =>
+      (
+        await this.events.listByIssue({
+          projectId: projectId as ProjectId,
+          issueId: issueId as IssueId,
+          order: "desc",
+          limit: 1,
+        })
+      ).items[0] ?? null,
+  );
   events: ActiveStore["events"] = eventRepository(this, () =>
     this.loadShards(),
   );
