@@ -1401,6 +1401,86 @@ describe("in-process ingest pipeline", () => {
     });
     expect(unsupported.status).toBe(415);
   });
+  it.each([false, true])(
+    "accepts raw deflate and enqueues an event (split first byte: %s)",
+    async (split) => {
+      const c = await setup();
+      const payload = body(id(60), "raw deflate");
+      const compressed = new Uint8Array(
+        await new Response(
+          new Blob([payload])
+            .stream()
+            .pipeThrough(new CompressionStream("deflate-raw")),
+        ).arrayBuffer(),
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (split) {
+            controller.enqueue(compressed.subarray(0, 1));
+            controller.enqueue(compressed.subarray(1));
+          } else controller.enqueue(compressed);
+          controller.close();
+        },
+      });
+      const request = new Request(
+        `http://localhost/api/${c.project.project.id}/envelope/?sentry_key=${c.project.key.publicKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Encoding": "deflate" },
+          body: stream,
+          duplex: "half",
+        } as RequestInit,
+      );
+      expect((await c.app.request(request)).status).toBe(200);
+      expect(c.sent).toHaveLength(1);
+      await withConsumer(c.queue, c.consumer.handle, async () => {
+        await vi.waitFor(async () => {
+          const event = await c.store.events.get(
+            c.project.project.id,
+            id(60) as EventId,
+          );
+          expect(event?.payload.message).toBe("raw deflate");
+        });
+      });
+    },
+  );
+  it("rejects empty and corrupt deflate bodies as invalid compressed bodies", async () => {
+    const c = await setup();
+    for (const bytes of [new Uint8Array(), new Uint8Array([255, 255, 255])]) {
+      const response = await c.app.request(
+        `/api/${c.project.project.id}/envelope/?sentry_key=${c.project.key.publicKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Encoding": "deflate" },
+          body: bytes,
+        },
+      );
+      expect(response.status).toBe(400);
+      expect(response.headers.get("x-sentry-error")).toBe(
+        "Invalid compressed body",
+      );
+    }
+    expect(c.sent).toHaveLength(0);
+  });
+  it("enforces the decompressed size limit on raw deflate", async () => {
+    const c = await setup({ maxBytes: 256 });
+    const compressed = await new Response(
+      new Blob([body(id(61), "x".repeat(2048))])
+        .stream()
+        .pipeThrough(new CompressionStream("deflate-raw")),
+    ).arrayBuffer();
+    expect(compressed.byteLength).toBeLessThan(256);
+    const response = await c.app.request(
+      `/api/${c.project.project.id}/envelope/?sentry_key=${c.project.key.publicKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Encoding": "deflate" },
+        body: compressed,
+      },
+    );
+    expect(response.status).toBe(413);
+    expect(c.sent).toHaveLength(0);
+  });
   it("enforces payload limits and rejects malformed input", async () => {
     const c = await setup({ maxBytes: 128 });
     expect((await c.send("x".repeat(129))).status).toBe(413);

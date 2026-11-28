@@ -37,10 +37,68 @@ async function readBounded(
   }
   return result;
 }
-function bodyStream(
+async function detectDeflate(source: ReadableStream<Uint8Array>): Promise<{
+  stream: ReadableStream<Uint8Array>;
+  format: "deflate" | "deflate-raw";
+}> {
+  const reader = source.getReader();
+  const prefix: Uint8Array[] = [];
+  const first: number[] = [];
+  try {
+    while (first.length < 2) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (next.value.length === 0) continue;
+      prefix.push(next.value);
+      for (const byte of next.value.subarray(0, 2 - first.length))
+        first.push(byte);
+    }
+  } catch (error) {
+    reader.releaseLock();
+    throw error;
+  }
+  const cmf = first[0];
+  const flg = first[1];
+  const format =
+    cmf !== undefined &&
+    flg !== undefined &&
+    (cmf & 15) === 8 &&
+    cmf >> 4 <= 7 &&
+    (cmf * 256 + flg) % 31 === 0
+      ? "deflate"
+      : "deflate-raw";
+  let index = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (index < prefix.length) {
+        controller.enqueue(prefix[index++] as Uint8Array);
+        return;
+      }
+      try {
+        const next = await reader.read();
+        if (next.done) {
+          reader.releaseLock();
+          controller.close();
+        } else controller.enqueue(next.value);
+      } catch (error) {
+        reader.releaseLock();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  });
+  return { stream, format };
+}
+async function bodyStream(
   request: Request,
   limit: number,
-): ReadableStream<Uint8Array> | null {
+): Promise<ReadableStream<Uint8Array> | null> {
   const encoding = (request.headers.get("content-encoding") ?? "identity")
     .trim()
     .toLowerCase();
@@ -60,17 +118,19 @@ function bodyStream(
     }),
   );
   if (encoding === "identity") return source;
+  const selected =
+    encoding === "deflate"
+      ? await detectDeflate(source)
+      : { stream: source, format: encoding as CompressionFormat };
   try {
-    const compressed = source.pipeThrough(
+    const compressed = selected.stream.pipeThrough(
       new TransformStream<Uint8Array, BufferSource>({
         transform(chunk, controller) {
           controller.enqueue(new Uint8Array(chunk));
         },
       }),
     );
-    return compressed.pipeThrough(
-      new DecompressionStream(encoding as CompressionFormat),
-    );
+    return compressed.pipeThrough(new DecompressionStream(selected.format));
   } catch {
     throw new IngestError(415, "Unsupported content encoding");
   }
@@ -188,9 +248,9 @@ export function createIngestApp(
       if (Number.isFinite(length) && length > service.maxBytes)
         throw new IngestError(413, "Envelope too large");
       if (key || legacy) await service.authenticate(projectId, key);
-      const stream = bodyStream(c.req.raw, service.maxBytes);
       let body: Uint8Array;
       try {
+        const stream = await bodyStream(c.req.raw, service.maxBytes);
         if (key) body = await readBounded(stream, service.maxBytes);
         else {
           body = await headerAndBody(stream, service, projectId);
