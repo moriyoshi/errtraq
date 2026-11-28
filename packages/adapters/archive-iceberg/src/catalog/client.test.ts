@@ -328,6 +328,54 @@ describe("tables and namespaces", () => {
     expect(requests[1]?.headers.get("content-type")).toBe("application/json");
   });
 
+  it("commit writes add-snapshot ids and row lineage as exact 64-bit literals", async () => {
+    const { fetch, requests } = lakekeeper(
+      route(
+        "POST",
+        `/catalog/v1/${PREFIX}/namespaces/errtraq/tables/events`,
+        () =>
+          json(
+            JSON.stringify({
+              "metadata-location": "s3://b/m.json",
+              metadata: { "format-version": 3, "table-uuid": "u" },
+            }),
+          ),
+      ),
+    );
+    const catalog = new IcebergRestCatalog({ uri: BASE, fetch });
+    await catalog.commit(["errtraq"], "events", {
+      requirements: [],
+      updates: [
+        {
+          action: "add-snapshot",
+          snapshot: {
+            "snapshot-id": 8272731873417586179n,
+            "parent-snapshot-id": "5418930217356184321",
+            "sequence-number": 2,
+            "timestamp-ms": 1,
+            "manifest-list": "s3://b/l.avro",
+            summary: {
+              operation: "append",
+              "errtraq.batch-id": "9007199254740993",
+            },
+            "first-row-id": 9007199254740993n,
+            "added-rows": 5,
+          },
+        },
+        { action: "upgrade-format-version", "format-version": 3 },
+      ],
+    });
+    const body = requests[1]?.body ?? "";
+    expect(body).toContain('"snapshot-id":8272731873417586179');
+    expect(body).toContain('"parent-snapshot-id":5418930217356184321');
+    expect(body).toContain('"first-row-id":9007199254740993');
+    expect(body).toContain('"added-rows":5');
+    expect(body).toContain('"errtraq.batch-id":"9007199254740993"');
+    expect(body).toContain(
+      '{"action":"upgrade-format-version","format-version":3}',
+    );
+  });
+
   it("maps a commit 409 to a retryable conflict and 5xx to an unknown commit state", async () => {
     let status = 409;
     const { fetch } = lakekeeper(

@@ -347,6 +347,29 @@ function wireRequirement(requirement: TableRequirement): unknown {
 
 function wireUpdate(update: TableUpdate): unknown {
   switch (update.action) {
+    case "add-snapshot": {
+      const snapshot = update.snapshot;
+      return {
+        ...update,
+        snapshot: {
+          ...snapshot,
+          "snapshot-id": new Long(snapshot["snapshot-id"]),
+          ...(snapshot["parent-snapshot-id"] == null
+            ? {}
+            : {
+                "parent-snapshot-id": new Long(snapshot["parent-snapshot-id"]),
+              }),
+          ...(snapshot["first-row-id"] === undefined
+            ? {}
+            : { "first-row-id": new Long(snapshot["first-row-id"]) }),
+          ...(snapshot["added-rows"] === undefined
+            ? {}
+            : { "added-rows": new Long(snapshot["added-rows"]) }),
+        },
+      };
+    }
+    case "upgrade-format-version":
+      return update;
     case "remove-snapshots":
       return {
         ...update,

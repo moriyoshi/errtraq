@@ -34,6 +34,15 @@ export interface TableMetadata {
   snapshots?: IcebergSnapshot[];
   refs?: Record<string, IcebergSnapshotRef>;
   properties?: Properties;
+  "last-sequence-number"?: number;
+  /** v3 row lineage: the next `first-row-id` a snapshot gets. */
+  "next-row-id"?: LongId;
+  schemas?: Array<Record<string, unknown>>;
+  "current-schema-id"?: number;
+  "partition-specs"?: Array<Record<string, unknown>>;
+  "default-spec-id"?: number;
+  "sort-orders"?: Array<Record<string, unknown>>;
+  "default-sort-order-id"?: number;
   [key: string]: unknown;
 }
 export interface LoadTableResult {
@@ -59,8 +68,26 @@ export type TableRequirement =
   | { type: "assert-default-spec-id"; "default-spec-id": number }
   | { type: "assert-default-sort-order-id"; "default-sort-order-id": number };
 
-/** The only table updates errtraq itself issues; the engine writes data on its own. */
+/**
+ * The snapshot of an `add-snapshot` update (REST `AddSnapshotUpdate.snapshot`, spec "Snapshots").
+ * `first-row-id` and `added-rows` are required on a v3 table.
+ */
+export interface NewSnapshot {
+  "snapshot-id": LongId;
+  "parent-snapshot-id"?: LongId | null;
+  "sequence-number": number;
+  "timestamp-ms": number;
+  "manifest-list": string;
+  summary: { operation: string } & Properties;
+  "schema-id"?: number;
+  "first-row-id"?: LongId;
+  "added-rows"?: LongId;
+}
+
+/** The table updates errtraq itself issues. */
 export type TableUpdate =
+  | { action: "add-snapshot"; snapshot: NewSnapshot }
+  | { action: "upgrade-format-version"; "format-version": number }
   | { action: "set-properties"; updates: Properties }
   | { action: "remove-snapshots"; "snapshot-ids": readonly LongId[] }
   | {

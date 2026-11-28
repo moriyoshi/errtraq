@@ -22,6 +22,11 @@
       "development": "./src/duckdb/index.ts",
       "types": "./dist/duckdb/index.d.ts",
       "import": "./dist/duckdb/index.js"
+    },
+    "./native": {
+      "development": "./src/native/index.ts",
+      "types": "./dist/native/index.d.ts",
+      "import": "./dist/native/index.js"
     }
   },
   "publishConfig": {
@@ -42,6 +47,10 @@
       "./duckdb": {
         "types": "./dist/duckdb/index.d.ts",
         "import": "./dist/duckdb/index.js"
+      },
+      "./native": {
+        "types": "./dist/native/index.d.ts",
+        "import": "./dist/native/index.js"
       }
     }
   },

@@ -133,6 +133,9 @@
       "@moriyoshi/errtraq-archive-iceberg/duckdb": [
         "packages/adapters/archive-iceberg/src/duckdb/index.ts"
       ],
+      "@moriyoshi/errtraq-archive-iceberg/native": [
+        "packages/adapters/archive-iceberg/src/native/index.ts"
+      ],
       "@moriyoshi/errtraq-blob-s3/runtime": [
         "packages/adapters/blob-s3/src/runtime.ts"
       ],
