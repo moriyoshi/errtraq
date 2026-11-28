@@ -20,7 +20,22 @@ Cloudflare or provider documentation; recheck them at implementation and before 
    M6c; a failed proof stops and returns to the owner with alternatives (for example Durable
    Objects).
 
-### Archive slices
+### Archive decisions after M6j (2026-11-28)
+
+The refined archive slices are in [M6J_WORKERS_ARCHIVE.md](./M6J_WORKERS_ARCHIVE.md) section 8.
+
+4. **Dependencies:** `hyparquet-writer` 0.18.1 and `hyparquet` 1.33.2 (MIT) are approved as runtime
+   dependencies of the Workers archive adapter, pinned exactly. Avro, Puffin and roaring are
+   hand-written. `icebird` is not approved.
+5. **Closure:** M6 closes on the local proof (the Workers committer against Lakekeeper and
+   winterbaume, read back by host DuckDB, plus the contract and matrices). The real-account probe
+   M6k0 is prepared as a script and runbook for the owner and stays an open TODO; agents do not run it.
+6. **Erasure order:** the M4 erasure slices (M4j erasure, M4k, M4l `expireSnapshots` and table
+   maintenance) are finished on the DuckDB engine first, building the engine-agnostic erasure
+   contract and crash and erasure matrix in `packages/testing`; M6l then runs the same matrix
+   against the Workers archive.
+
+### Archive slices (original; superseded by M6J section 8)
 
 | Slice | Scope | Dependencies |
 | --- | --- | --- |
