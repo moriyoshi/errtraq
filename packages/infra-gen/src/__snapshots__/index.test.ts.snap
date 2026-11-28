@@ -71,6 +71,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
             "ERRTRAQ_ARCHIVE_REGION": "\${module.archive.region}",
             "ERRTRAQ_ARCHIVE_WAREHOUSE": "\${module.archive.table_bucket_arn}",
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
           "ephemeral_storage_mb": 2048,
@@ -102,6 +103,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
             "ERRTRAQ_ARCHIVE_REGION": "\${module.archive.region}",
             "ERRTRAQ_ARCHIVE_WAREHOUSE": "\${module.archive.table_bucket_arn}",
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_ARCHIVE_PROJECT_URL": "\${module.queue.queues[\\"archive_project\\"][\\"url\\"]}",
             "ERRTRAQ_QUEUE_SOURCE_ARCHIVE_PROJECT": "\${module.queue.queues[\\"archive_project\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
@@ -137,6 +139,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_RECORD_URL": "\${module.queue.queues[\\"record\\"][\\"url\\"]}",
             "ERRTRAQ_QUEUE_SOURCE_INGEST": "\${module.queue.queues[\\"ingest\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
@@ -166,6 +169,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_INGEST_URL": "\${module.queue.queues[\\"ingest\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -198,6 +202,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_TABLE": "\${module.kv.table_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_INGEST_URL": "\${module.queue.queues[\\"ingest\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -228,6 +233,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -429,6 +435,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
           "ephemeral_storage_mb": 512,
@@ -456,6 +463,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_RECORD_URL": "\${module.queue.queues[\\"record\\"][\\"url\\"]}",
             "ERRTRAQ_QUEUE_SOURCE_INGEST": "\${module.queue.queues[\\"ingest\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
@@ -485,6 +493,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_INGEST_URL": "\${module.queue.queues[\\"ingest\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -517,6 +526,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_TABLE": "\${module.kv.table_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_INGEST_URL": "\${module.queue.queues[\\"ingest\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -547,6 +557,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -723,6 +734,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
           "ephemeral_storage_mb": 512,
@@ -750,6 +762,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_RECORD_URL": "\${module.queue.queues[\\"record\\"][\\"url\\"]}",
             "ERRTRAQ_QUEUE_SOURCE_SHARED": "\${module.queue.queues[\\"shared\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
@@ -779,6 +792,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_SHARED_URL": "\${module.queue.queues[\\"shared\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -811,6 +825,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_TABLE": "\${module.kv.table_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_SHARED_URL": "\${module.queue.queues[\\"shared\\"][\\"url\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },
@@ -841,6 +856,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "auth_type": "NONE",
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"arn\\"]}",
             "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}"
           },

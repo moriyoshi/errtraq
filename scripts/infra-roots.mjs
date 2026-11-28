@@ -754,6 +754,10 @@ export function prepareRoot(parent, name, version) {
     view.functions.map((fn) => [
       fn.id,
       {
+        ERRTRAQ_LOG_LEVEL: render(
+          stack.platform.config.logLevel ?? "info",
+          "platform",
+        ),
         ...Object.fromEntries(
           [...fn.envBindings, ...fn.secretBindings].map((b) => [
             b.binding.name,

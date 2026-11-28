@@ -308,7 +308,7 @@ describe("push source", () => {
     // The generated Cloud Run logger calls console.debug(message, fields ?? {}).
     expect(format(line, fields ?? {})).not.toContain("\n");
     expect(line).toBe(
-      'Pub/Sub push envelope fields {"envelopeFields":["deliveryAttempt","message","subscription"],"messageFields":["attributes","data","messageId","orderingKey","publishTime"]};',
+      'Pub/Sub push envelope fields {"envelopeFields":["deliveryAttempt","message","subscription"],"messageFields":["attributes","data","messageId","orderingKey","publishTime"],"envelopeDropped":0,"messageDropped":0};',
     );
     const text = JSON.stringify(debug.mock.calls);
     for (const value of ["secret-ordering-key", "m1", sub, "ingest"])
@@ -321,8 +321,45 @@ describe("push source", () => {
     );
     expect(bad.status).toBe(400);
     expect(debug.mock.calls[0]?.[0]).toBe(
-      'Pub/Sub push envelope fields {"envelopeFields":[],"messageFields":[]};',
+      'Pub/Sub push envelope fields {"envelopeFields":[],"messageFields":[],"envelopeDropped":0,"messageDropped":0};',
     );
+  });
+  it("bounds untrusted names and preserves known fields when crowded", async () => {
+    const debug = vi.fn();
+    const extras = Object.fromEntries(
+      Array.from({ length: 40 }, (_, i) => [`a${i}`, "secret"]),
+    );
+    await handle(
+      { logger: { warn: vi.fn(), error: vi.fn(), debug } },
+      request(
+        envelope(
+          {
+            ...extras,
+            orderingKey: "secret",
+            "invalid!": "secret",
+            ["x".repeat(65)]: "secret",
+            message_id: "secret",
+          },
+          { ...extras, "bad name": "secret" },
+        ),
+      ),
+    );
+    const line = debug.mock.calls[0]?.[0] as string;
+    const data = JSON.parse(
+      line.slice("Pub/Sub push envelope fields ".length, -1),
+    );
+    expect(data.envelopeFields).toHaveLength(32);
+    expect(data.messageFields).toHaveLength(32);
+    expect(data.envelopeFields).toEqual(
+      expect.arrayContaining(["message", "subscription"]),
+    );
+    expect(data.messageFields).toEqual(
+      expect.arrayContaining(["data", "orderingKey", "message_id"]),
+    );
+    expect(data.envelopeDropped).toBe(11);
+    expect(data.messageDropped).toBe(16);
+    expect(line).not.toContain("secret");
+    expect(line).not.toContain("invalid!");
   });
   it("defaults the attempt to 1 without a dead-letter policy and accepts a parsed body", async () => {
     const seen: number[] = [];

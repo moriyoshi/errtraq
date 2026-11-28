@@ -20,6 +20,40 @@ it("selects CloudFront for each CDN-specific setting", () => {
   ])
     expect(uiServedByCdn(ui)).toBe(true);
 });
+it("validates log levels and reserves their environment binding", () => {
+  expect(awsLambda().config).toMatchObject({ logLevel: "info" });
+  for (const level of ["debug", "info", "warn", "error"] as const)
+    expect(awsLambda({ logLevel: level }).config).toMatchObject({
+      logLevel: level,
+    });
+  expect(awsLambda({ logLevel: variable("LOG_LEVEL") }).config).toMatchObject({
+    logLevel: variable("LOG_LEVEL"),
+  });
+  for (const level of ["trace", "DEBUG", "", 1])
+    expect(() => awsLambda({ logLevel: level as never })).toThrow();
+  const stack = {
+    ...Object.fromEntries(Object.entries(shared)),
+    blob: {
+      ...shared.blob,
+      infra: {
+        ...shared.blob.infra,
+        bindings: [
+          {
+            name: "ERRTRAQ_LOG_LEVEL",
+            kind: "env" as const,
+            purpose: "primary",
+            value: "debug",
+          },
+        ],
+      },
+    },
+  };
+  expect(
+    validateStack(stack).some((issue) =>
+      issue.message.includes("Reserved binding name ERRTRAQ_LOG_LEVEL"),
+    ),
+  ).toBe(true);
+});
 it("defaults to nodejs26.x, keeps nodejs22.x selectable and rejects other runtimes", () => {
   const view = { functions: [], triggers: [] } as never;
   expect(awsLambda().config).toMatchObject({ runtime: "nodejs26.x" });
@@ -188,6 +222,32 @@ const direct = (platform: ReturnType<typeof awsLambda>, variables = {}) =>
       variables,
     }),
   );
+it("delivers the selected level to every function and counts it in each environment", () => {
+  const platform = awsLambda({ logLevel: "debug" });
+  const view = direct(platform);
+  const inputs = platform.infra.inputs(platform.config, view) as {
+    functions: Record<string, { environment: Record<string, unknown> }>;
+  };
+  for (const fn of Object.values(inputs.functions))
+    expect(fn.environment.ERRTRAQ_LOG_LEVEL).toBe("debug");
+  const consumer = view.functions.find((fn) => fn.roles.includes("consumer"));
+  if (!consumer) throw new Error("missing consumer");
+  consumer.envBindings.push({
+    binding: { name: "X", kind: "env", value: "x".repeat(4080) },
+  } as never);
+  expect(() => platform.infra.inputs(platform.config, view)).toThrow(/4096/);
+});
+it("delivers a string variable reference to every function", () => {
+  const platform = awsLambda({ logLevel: variable("LOG_LEVEL") });
+  const view = direct(platform, {
+    LOG_LEVEL: { type: "string", sensitive: false, default: "warn" },
+  });
+  const inputs = platform.infra.inputs(platform.config, view) as {
+    functions: Record<string, { environment: Record<string, unknown> }>;
+  };
+  for (const fn of Object.values(inputs.functions))
+    expect(fn.environment.ERRTRAQ_LOG_LEVEL).toEqual(variable("LOG_LEVEL"));
+});
 it("passes the public ingest URL and API CORS origins to the module, never to the app", () => {
   const plain = awsLambda();
   expect(plain.infra.inputs(plain.config, direct(plain))).not.toHaveProperty(

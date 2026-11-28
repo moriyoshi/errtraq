@@ -14,6 +14,7 @@ import {
   type CreateContext,
   type CronHandler,
   createCronHandler,
+  createLevelLogger,
   IngestService,
   type IssuerSettings,
   type KV,
@@ -78,12 +79,6 @@ export interface Bindings {
   archive?: ArchiveStore;
   maxEnvelopeBytes?: number;
 }
-const defaultLogger: Logger = {
-  debug: () => {},
-  info: (m, f) => console.info(m, f ?? ""),
-  warn: (m, f) => console.warn(m, f ?? ""),
-  error: (m, f) => console.error(m, f ?? ""),
-};
 /** Five-field UTC cron matching: wildcards, steps, comma lists and integer values. */
 export function cronMatches(schedule: string, date: Date): boolean {
   const fields = schedule.trim().split(/\s+/);
@@ -154,7 +149,8 @@ export function create({
   const bindings = { ...dependencies, ...runtimeBindings };
   const cfg = configSchema.parse(config);
   const clock = bindings.clock ?? { now: () => toTimestamp(new Date()) };
-  const logger = bindings.logger ?? defaultLogger;
+  const logger =
+    bindings.logger ?? createLevelLogger(cfg.logLevel, console, "");
   let closeCurrent: (() => Promise<void>) | undefined;
   let devRequested = false;
   /** The development issuers, set up once per process (keys live in the token directory). */

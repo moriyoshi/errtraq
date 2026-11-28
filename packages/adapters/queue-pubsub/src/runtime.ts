@@ -357,10 +357,43 @@ export class PubsubQueue
     // content and the subscription and message ids identify resources.
     // Encode the names in the message itself: console.inspect can split a fields object across
     // Cloud Run entries, leaving a truncated capture at a log page or ingestion boundary.
+    const bounded = (
+      input: Record<string, unknown> | undefined,
+      important: readonly string[],
+    ) => {
+      const keys = Object.keys(input ?? {});
+      const allowed = keys.filter((key) =>
+        /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key),
+      );
+      allowed.sort(
+        (a, b) =>
+          Number(important.includes(b)) - Number(important.includes(a)) ||
+          (a < b ? -1 : a > b ? 1 : 0),
+      );
+      const names = allowed.slice(0, 32).sort();
+      return { names, dropped: keys.length - names.length };
+    };
+    const envelopeNames = bounded(envelope, [
+      "message",
+      "subscription",
+      "deliveryAttempt",
+    ]);
+    const messageNames = bounded(message, [
+      "data",
+      "attributes",
+      "messageId",
+      "publishTime",
+      "orderingKey",
+      "message_id",
+      "publish_time",
+      "ordering_key",
+    ]);
     this.logger.debug?.(
       `Pub/Sub push envelope fields ${JSON.stringify({
-        envelopeFields: envelope ? Object.keys(envelope).sort() : [],
-        messageFields: message ? Object.keys(message).sort() : [],
+        envelopeFields: envelopeNames.names,
+        messageFields: messageNames.names,
+        envelopeDropped: envelopeNames.dropped,
+        messageDropped: messageNames.dropped,
       })};`,
     );
     const subscription = envelope?.subscription;

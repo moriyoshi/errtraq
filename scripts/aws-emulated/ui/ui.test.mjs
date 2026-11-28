@@ -160,6 +160,7 @@ it("resolves the actual generated Lambda module environment", async () => {
   expect(functionEnvironment(platform, "api", outputs)).toEqual({
     ERRTRAQ_STORE_TABLE: "local-store",
     ERRTRAQ_BLOB_BUCKET: "local-blob",
+    ERRTRAQ_LOG_LEVEL: "info",
     ERRTRAQ_PUBLIC_INGEST_URL: "http://127.0.0.1:1234",
   });
 });

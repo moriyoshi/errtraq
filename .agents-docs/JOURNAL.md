@@ -2500,6 +2500,10 @@ CR-log (`c8c80ad`): the Cloud Run log level is the platform setting `logLevel`, 
 
 FS-txsize (`340cc69`): an executable estimate from the real encoders, exemptions and composite indexes gives 670 changed index entries and 435,117 bytes for a pessimistic 99-document record group, because event payloads and issue data are exempt text and bytes fields. Firestore says transaction size counts changed index entries but does not give the formula, so the 9 MiB wire budget is not proven sufficient; a real-service probe remains open. The local document guard omitted 33 bytes of documented name and document overhead and the 1 MiB - 89 bytes field-value limit; both are fixed and the issue document is now checked too. The pinned Firestore emulator rejected a 1,050,000-character document but accepted an 11 MB commit and a document with 20,001 scalar fields.
 
+## 2026-11-28 — Lambda and standalone log levels
+
+LOG-b uses the same application-side threshold filter as Cloud Run. Lambda's advanced application log-level controls require JSON log format, but the current module does not configure JSON logging; changing its format and adding a second filter would alter existing logs. The reserved environment setting keeps the existing format and is testable locally. AWS documents the [Node.js log-level behavior](https://docs.aws.amazon.com/lambda/latest/dg/nodejs-logging.html). Pub/Sub debug field names are limited to 32 per object and a 64-character ASCII identifier pattern; dropped counts are recorded. Valid-looking names are still untrusted text, so this is a bound, not a guarantee that no secret can appear in a forged field name.
+
 ## 2026-11-28 — Ingest deflate framing
 
 The locally installed Sentry Node SDK 11.15.0 transport sends gzip for bodies above 32 KiB and otherwise sends uncompressed bodies; it does not establish which deflate framing other SDKs use. No local Sentry server source established what that server accepts. Ingest now selects zlib or raw deflate from the first two bytes; this is a header heuristic, so it cannot distinguish a raw stream whose first two bytes happen to form a valid zlib header.

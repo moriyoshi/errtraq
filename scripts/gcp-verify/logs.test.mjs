@@ -23,6 +23,17 @@ const logs = (entriesFor) =>
   ]);
 
 describe("log parsing", () => {
+  it("parses bounded names and dropped counts from the single-line format", () => {
+    const entry = {
+      textPayload:
+        'Pub/Sub push envelope fields {"envelopeFields":["message","subscription"],"messageFields":["data","message_id"],"envelopeDropped":2,"messageDropped":3};',
+    };
+    expect(fieldNames(entry, "envelopeFields")).toEqual([
+      "message",
+      "subscription",
+    ]);
+    expect(fieldNames(entry, "messageFields")).toEqual(["data", "message_id"]);
+  });
   it("reads field names from inspect text and from structured payloads", () => {
     const entry = {
       textPayload: inspect(

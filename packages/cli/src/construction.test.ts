@@ -1,4 +1,9 @@
-import { constructionOrder, selections } from "@moriyoshi/errtraq-core";
+import {
+  constructionOrder,
+  env,
+  resolveStack,
+  selections,
+} from "@moriyoshi/errtraq-core";
 import { expect, it } from "vitest";
 import local from "../../../stacks/local.js";
 import { constructStack } from "./construction.js";
@@ -11,6 +16,37 @@ const selected = selections(local);
 const pathByModule = new Map(
   [...selected].map(([path, selection]) => [selection.runtimeModule, path]),
 );
+
+it("resolves the standalone log level from the runtime environment", async () => {
+  const stack = resolveStack({
+    ...copyStack(local),
+    platform: {
+      ...local.platform,
+      config: {
+        ...(local.platform.config as Record<string, unknown>),
+        logLevel: env("LOCAL_LOG_LEVEL"),
+      },
+    },
+  });
+  let received: unknown;
+  const built = await constructStack(
+    stack,
+    roles,
+    { LOCAL_LOG_LEVEL: "warn" },
+    async (specifier) => ({
+      create(context: { config: unknown }) {
+        if (specifier === stack.platform.runtimeModule)
+          received = context.config;
+        return {};
+      },
+    }),
+  );
+  try {
+    expect(received).toMatchObject({ logLevel: "warn" });
+  } finally {
+    await built.close();
+  }
+});
 
 it("passes queue mappings only to the queue and closes all instances in reverse order", async () => {
   const events: string[] = [];

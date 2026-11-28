@@ -1,6 +1,7 @@
 import {
   bootstrapProject,
   type EventId,
+  env,
   type IssueId,
   readDropped,
   type Timestamp,
@@ -27,6 +28,43 @@ const create = (
 import { configSchema, standalone } from "./stack.js";
 
 describe("standalone platform", () => {
+  it("validates log levels and accepts a runtime environment reference", () => {
+    expect(configSchema.parse({}).logLevel).toBe("info");
+    for (const logLevel of ["debug", "info", "warn", "error"] as const)
+      expect(configSchema.parse({ logLevel }).logLevel).toBe(logLevel);
+    expect(() => configSchema.parse({ logLevel: "trace" })).toThrow();
+    expect(standalone({ logLevel: env("LOG_LEVEL") }).config).toMatchObject({
+      logLevel: env("LOG_LEVEL"),
+    });
+  });
+  it("keeps an injected logger when a level is configured", async () => {
+    const store = new MemoryActiveStore();
+    store.projects.list = async () => {
+      throw new Error("test cleanup failure");
+    };
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const queue = Object.assign(new MemoryQueue(), { idle: async () => true });
+    const platform = create(
+      { port: 0, logLevel: "error" },
+      { store, blob: new MemoryBlobStore(), kv: new MemoryKV(), queue, logger },
+    );
+    try {
+      await platform.start();
+      await vi.waitFor(() =>
+        expect(logger.error).toHaveBeenCalledWith(
+          "Bundle cleanup failed",
+          expect.any(Object),
+        ),
+      );
+    } finally {
+      await platform.close();
+    }
+  });
   it("exposes only the configured HTTP apps", async () => {
     for (const http of [["ingest"], ["api"]] as const) {
       const queue = Object.assign(new MemoryQueue(), {

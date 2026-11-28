@@ -45,6 +45,7 @@ export const corsOrigins = z
 const isObject = (value: unknown) =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const baseConfigSchema = z.strictObject({
+  logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   host: z.string().min(1).default("127.0.0.1"),
   publicUrl: publicUrl.optional(),
   port: z.number().int().min(0).max(65535).default(8787),
@@ -162,6 +163,9 @@ export const configSchema = baseConfigSchema
 export type StandaloneConfig = z.input<typeof configSchema>;
 const stackConfigSchema = baseConfigSchema
   .extend({
+    logLevel: configReference(
+      z.enum(["debug", "info", "warn", "error"]),
+    ).default("info"),
     host: configReference(z.string().min(1)).default("127.0.0.1"),
     publicUrl: configReference(publicUrl).optional(),
     port: portWithReference,

@@ -14,6 +14,7 @@ import {
   type PlatformSelection,
   rawAuthSettings,
   stackValue,
+  type VariableRef,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -169,6 +170,12 @@ export const configSchema = z
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
     http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
+    logLevel: z
+      .union([
+        z.enum(["debug", "info", "warn", "error"]),
+        z.custom<VariableRef>(isVariableRef),
+      ])
+      .default("info"),
     vpcSubnetIds: configReference(
       z.array(z.string().regex(/^subnet-[a-f0-9]{8}(?:[a-f0-9]{9})?$/)).max(16),
     ).default([]),
@@ -411,6 +418,7 @@ export const manifest: PlatformManifest = {
   groupedRecordQueues: ["queue-sqs"],
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   infrastructureConfigReferences: {
+    logLevel: "string",
     artifactBucket: "string",
     imageUri: "string",
     publicIngestUrl: "string",
@@ -429,6 +437,7 @@ export const manifest: PlatformManifest = {
     vpcSecurityGroupIds: "string[]",
   },
   reservedBindings: [
+    "ERRTRAQ_LOG_LEVEL",
     "ERRTRAQ_INGEST_RATE_LIMIT",
     BOOTSTRAP_SECRET_ENV,
     PUBLIC_INGEST_URL_ENV,
@@ -471,7 +480,10 @@ function effectivePublicApiUrl(config: Config): unknown {
 }
 /** Bytes an environment variable takes: a literal's length, a reference assumed at its maximum. */
 function envBytes(name: string, value: unknown): number {
-  return name.length + (typeof value === "string" ? value.length : 256);
+  return (
+    new TextEncoder().encode(name).length +
+    (typeof value === "string" ? new TextEncoder().encode(value).length : 256)
+  );
 }
 /**
  * Lambda limits all environment variables of a function together to 4 KB (names included). The
@@ -481,26 +493,34 @@ function envBytes(name: string, value: unknown): number {
 function assertEnvironmentFits(
   config: Config,
   apiFunction: DeploymentFunction | undefined,
+  functions: readonly DeploymentFunction[],
 ): void {
-  if (!apiFunction) return;
-  const known = [
-    ...apiFunction.envBindings.map((item) => item.binding),
-    ...apiFunction.secretBindings.map((item) => item.binding),
-  ].reduce((sum, binding) => sum + envBytes(binding.name, binding.value), 0);
-  const publicApi = effectivePublicApiUrl(config);
-  const total =
-    known +
-    (hasAuthSettings(config)
-      ? AUTH_CONFIG_ENV.length + authConfigBytes(config)
-      : 0) +
-    (config.publicIngestUrl
-      ? envBytes(PUBLIC_INGEST_URL_ENV, config.publicIngestUrl)
-      : 0) +
-    (publicApi ? envBytes(PUBLIC_API_URL_ENV, publicApi) : 0);
-  if (total > LAMBDA_ENVIRONMENT_LIMIT_BYTES)
-    throw new Error(
-      `The ${apiFunction.id} function's environment would be about ${total} bytes with the sign-in settings and public URLs; Lambda allows 4096 in total`,
-    );
+  for (const fn of functions) {
+    const known = [
+      ...fn.envBindings.map((item) => item.binding),
+      ...fn.secretBindings.map((item) => item.binding),
+    ].reduce((sum, binding) => sum + envBytes(binding.name, binding.value), 0);
+    const publicApi = effectivePublicApiUrl(config);
+    const total =
+      known +
+      envBytes("ERRTRAQ_LOG_LEVEL", config.logLevel ?? "info") +
+      (fn.roles.includes("bootstrap") && config.bootstrapSecretName
+        ? envBytes(BOOTSTRAP_SECRET_ENV, config.bootstrapSecretName)
+        : 0) +
+      (fn === apiFunction && hasAuthSettings(config)
+        ? AUTH_CONFIG_ENV.length + authConfigBytes(config)
+        : 0) +
+      (fn === apiFunction && config.publicIngestUrl
+        ? envBytes(PUBLIC_INGEST_URL_ENV, config.publicIngestUrl)
+        : 0) +
+      (fn === apiFunction && publicApi
+        ? envBytes(PUBLIC_API_URL_ENV, publicApi)
+        : 0);
+    if (total > LAMBDA_ENVIRONMENT_LIMIT_BYTES)
+      throw new Error(
+        `The ${fn.id} function's environment would be about ${total} bytes with the sign-in settings and public URLs; Lambda allows 4096 in total`,
+      );
+  }
 }
 /** The module input for the sign-in settings, after the checks that need the deployment. */
 function authConfigInput(
@@ -590,7 +610,7 @@ export const infra: InfraDescriptor<Config> = {
         );
     }
     const authConfig = authConfigInput(config, apiFunction);
-    assertEnvironmentFits(config, apiFunction);
+    assertEnvironmentFits(config, apiFunction, deployment.functions);
     const publicApiUrl = effectivePublicApiUrl(config) as
       | InfraValue
       | undefined;
@@ -669,12 +689,15 @@ export const infra: InfraDescriptor<Config> = {
             ...(typeof fn.settings.reservedConcurrency !== "number"
               ? {}
               : { reserved_concurrency: fn.settings.reservedConcurrency }),
-            environment: Object.fromEntries(
-              fn.envBindings.map((item) => [
-                item.binding.name,
-                item.binding.value,
-              ]),
-            ),
+            environment: {
+              ...Object.fromEntries(
+                fn.envBindings.map((item) => [
+                  item.binding.name,
+                  item.binding.value,
+                ]),
+              ),
+              ERRTRAQ_LOG_LEVEL: config.logLevel ?? "info",
+            },
             secrets: Object.fromEntries(
               fn.secretBindings.map((item) => [
                 item.binding.name,
