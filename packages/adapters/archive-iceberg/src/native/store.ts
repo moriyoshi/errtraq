@@ -6,7 +6,8 @@
  * `hasBatch` and `batchEventIds` read the tagged snapshot's manifest. Workers-safe.
  *
  * The read path (`query`, `getEvent`, M6k4) is in `read.ts`. Not yet here (they reject with the
- * TODO named in the error): erasure, retention and housekeeping deletes (M6l).
+ * TODO named in the error): `hardErase` and `expireSnapshots` (M6l2). Deletes (`deleteWhere`,
+ * `deleteOlderThan`, `deleteProject`, M6l1) write deletion vectors (`delete.ts`).
  */
 import {
   type ArchiveRow,
@@ -21,6 +22,7 @@ import {
   type ProjectId,
   type StoredEvent,
   type Timestamp,
+  UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core";
 import { parquetReadObjects } from "hyparquet/src/index.js";
 import type { IcebergRestCatalog } from "../catalog/client.js";
@@ -42,6 +44,7 @@ import {
   blobAsyncBuffer,
   blobMetadataIO,
   type LocationMapper,
+  readAllBytes,
 } from "./blob-io.js";
 import {
   appendBatch,
@@ -49,6 +52,13 @@ import {
   findBatchSnapshot,
 } from "./commit.js";
 import { ensureArchiveTable } from "./create.js";
+import {
+  commitDeletes,
+  erasureResultOf,
+  findErasureSnapshot,
+  PROJECT_ID_PROPERTY,
+} from "./delete.js";
+import { type DeleteSelector, scanMatches } from "./delete-scan.js";
 import { objectNonce } from "./names.js";
 import {
   type ArchiveParquetOptions,
@@ -394,29 +404,184 @@ export class NativeArchiveStore implements ArchiveStore {
       trace: this.options.trace,
     };
   }
-  deleteWhere(): Promise<never> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l", "deleteWhere"),
+  /**
+   * Logical erasure through deletion vectors (M6l1). Idempotent per erasure id, and the id's first
+   * result survives snapshot expiry: three layers, cheapest first. (1) The result record, a small
+   * JSON object at `<table location>/errtraq/erasures/<id>.json` (outside `data/` and `metadata/`,
+   * so neither the orphan sweep nor snapshot expiry touches it, and nothing in it names a subject:
+   * opaque id, snapshot id, count, data file paths). (2) The snapshot tagged `errtraq.erasure-id`,
+   * which answers a retry after a crash between the commit and the record, or a commit whose
+   * outcome was unknown. (3) The selector itself: after both are gone it matches nothing new.
+   */
+  async deleteWhere(
+    request: Parameters<ArchiveStore["deleteWhere"]>[0],
+  ): Promise<{
+    snapshotId: string | null;
+    rowsDeleted: number;
+    files: string[];
+  }> {
+    const metadata = await this.load();
+    const recordKey = this.erasureRecordKey(metadata, request.erasureId);
+    const recorded = await this.readErasureRecord(recordKey);
+    if (recorded) return recorded;
+    this.assertDeletable(metadata);
+    const probed = findErasureSnapshot(metadata, request.erasureId);
+    if (probed) {
+      const result = await erasureResultOf(
+        probed,
+        this.options.blobs,
+        this.options.locations,
+      );
+      await this.writeErasureRecord(recordKey, result);
+      return result;
+    }
+    const result = await this.deleteMatching(
+      metadata,
+      request.projectId,
+      request.selector,
+      timestampMicros(request.before),
+      { erasureId: request.erasureId },
+    );
+    const outcome = {
+      snapshotId: result.snapshotId,
+      rowsDeleted: result.rowsDeleted,
+      files: result.files,
+    };
+    await this.writeErasureRecord(recordKey, outcome);
+    return outcome;
+  }
+
+  async deleteOlderThan(
+    projectId: ProjectId,
+    cutoff: Timestamp,
+  ): Promise<{ rowsDeleted: number }> {
+    const metadata = await this.load();
+    this.assertDeletable(metadata);
+    // Exclusive: a row received exactly at the cutoff survives.
+    const { rowsDeleted } = await this.deleteMatching(
+      metadata,
+      projectId,
+      { kind: "project" },
+      timestampMicros(cutoff) - 1n,
+      {},
+    );
+    return { rowsDeleted };
+  }
+
+  async deleteProject(projectId: ProjectId): Promise<{ rowsDeleted: number }> {
+    const metadata = await this.load();
+    this.assertDeletable(metadata);
+    const { rowsDeleted } = await this.deleteMatching(
+      metadata,
+      projectId,
+      { kind: "project" },
+      undefined,
+      {},
+    );
+    return { rowsDeleted };
+  }
+
+  /**
+   * The native committer writes deletion vectors, which exist on v3 tables only. A v2 table would
+   * need position-delete Parquet files, which it does not write: reject, never degrade silently.
+   */
+  private assertDeletable(metadata: TableMetadata): void {
+    if (metadata["format-version"] !== 3)
+      throw new UnsupportedQueryError(
+        `archive-iceberg native store: row deletes need an Iceberg v3 table (deletion vectors); this table is v${metadata["format-version"]} and the native committer does not write v2 position deletes`,
+      );
+  }
+
+  private async deleteMatching(
+    metadata: TableMetadata,
+    projectId: ProjectId,
+    selector: DeleteSelector,
+    high: bigint | undefined,
+    tag: { erasureId?: string },
+  ): Promise<{
+    snapshotId: string | null;
+    rowsDeleted: number;
+    files: string[];
+  }> {
+    const matches = await scanMatches(
+      {
+        metadata,
+        blobs: this.options.blobs,
+        locations: this.options.locations,
+        trace: this.options.trace,
+      },
+      { projectId, selector, high },
+    );
+    if (matches.size === 0)
+      return { snapshotId: null, rowsDeleted: 0, files: [] };
+    const result = await commitDeletes({
+      catalog: this.options.catalog,
+      namespace: this.options.namespace,
+      table: this.table,
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      targets: [...matches.values()],
+      summary: { [PROJECT_ID_PROPERTY]: projectId },
+      ...(tag.erasureId === undefined ? {} : { erasureId: tag.erasureId }),
+      ...(this.options.retry ? { retry: this.options.retry } : {}),
+      ...(this.options.now ? { now: this.options.now } : {}),
+    });
+    return {
+      snapshotId: result.snapshotId,
+      rowsDeleted: result.rowsDeleted,
+      files: result.files,
+    };
+  }
+
+  private erasureRecordKey(metadata: TableMetadata, erasureId: string): string {
+    if (!metadata.location) throw new Error("Table metadata has no location");
+    const base = metadata.location.replace(/\/+$/, "");
+    return this.options.locations.toKey(
+      `${base}/errtraq/erasures/${encodeURIComponent(erasureId)}.json`,
     );
   }
+
+  private async readErasureRecord(
+    key: string,
+  ): Promise<
+    | { snapshotId: string | null; rowsDeleted: number; files: string[] }
+    | undefined
+  > {
+    const body = await this.options.blobs.get(key);
+    if (!body) return undefined;
+    const parsed = JSON.parse(
+      new TextDecoder().decode(await readAllBytes(body)),
+    ) as {
+      snapshotId: string | null;
+      rowsDeleted: number;
+      files: string[];
+    };
+    return {
+      snapshotId: parsed.snapshotId,
+      rowsDeleted: parsed.rowsDeleted,
+      files: parsed.files,
+    };
+  }
+
+  private async writeErasureRecord(
+    key: string,
+    result: { snapshotId: string | null; rowsDeleted: number; files: string[] },
+  ): Promise<void> {
+    const bytes = encoder.encode(JSON.stringify(result));
+    await this.options.blobs.put(key, bytes, {
+      contentType: "application/json",
+      size: bytes.byteLength,
+    });
+  }
+
   hardErase(): Promise<never> {
     return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l", "hardErase"),
+      new NativeArchiveNotImplementedError("M6l2", "hardErase"),
     );
   }
   expireSnapshots(): Promise<never> {
     return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l", "expireSnapshots"),
-    );
-  }
-  deleteOlderThan(): Promise<never> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l", "deleteOlderThan"),
-    );
-  }
-  deleteProject(): Promise<never> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6l", "deleteProject"),
+      new NativeArchiveNotImplementedError("M6l2", "expireSnapshots"),
     );
   }
 }

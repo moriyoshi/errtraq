@@ -245,9 +245,9 @@ function metadataDir(metadata: TableMetadata): string {
   return `${metadata.location.replace(/\/+$/, "")}/metadata`;
 }
 
-function partitionSummaries(
+export function partitionSummaries(
   layout: TableLayout,
-  files: readonly AppendFile[],
+  files: ReadonlyArray<Pick<AppendFile, "partition">>,
 ): NonNullable<ManifestFileMeta["partitions"]> {
   return layout.specFields.map((field, index) => {
     const avro = layout.partitionFields[index]?.avroType;

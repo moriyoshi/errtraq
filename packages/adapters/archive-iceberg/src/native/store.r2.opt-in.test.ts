@@ -275,14 +275,14 @@ describe.skipIf(!enabled)(
       await mf?.dispose();
     });
 
-    describe("archive contract through the Worker (retention cases pending until M6l)", () => {
+    describe("archive contract through the Worker (hardErase and expireSnapshots cases pending until M6l2)", () => {
       archiveStoreContract(
         async () => {
           const store = new RemoteStore(dispatch, unique());
           expect(await store.ensureTable()).toEqual({ created: true });
           return store;
         },
-        { rowDelete: "deletion-vector", erasure: false },
+        { rowDelete: "deletion-vector" },
       );
     });
 

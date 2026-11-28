@@ -13,9 +13,9 @@
 // 127.0.0.1:15555), ERRTRAQ_ARCHIVE_BUCKET (default `errtraq-archive`) and ERRTRAQ_DUCKDB_HOME
 // are as for the other opt-in tests.
 //
-// The read cases of `archiveStoreContract` run for real (M6k4). The retention cases need
-// `deleteOlderThan` and `deleteProject` (M6l): the store rejects those with a `TODO(M6l)` error, and
-// this file reports each case that reaches one as SKIPPED (vitest's pending mechanism), never passed.
+// The read, retention and `deleteWhere` cases of `archiveStoreContract` run for real (M6k4, M6l1). The
+// cases that reach `hardErase` or `expireSnapshots` (M6l2) get a `TODO(M6l2)` rejection from the store,
+// and this file reports each as SKIPPED (vitest's pending mechanism), never passed.
 import { awsRequest } from "@moriyoshi/errtraq-aws-signing";
 import type {
   ArchiveStore,
@@ -35,7 +35,9 @@ import { IcebergRestCatalog } from "../catalog/client.js";
 import { openDuckDbSession } from "../duckdb/index.js";
 import type { EngineSession } from "../duckdb/session.js";
 import { configSchema } from "../stack.js";
+import { mainSnapshotId } from "./append.js";
 import { s3LocationMapper } from "./blob-io.js";
+import { readManifest, readManifestList } from "./manifest.js";
 import { nonceTimestamp, objectNonce } from "./names.js";
 import type { ReadEvent } from "./read.js";
 import {
@@ -133,7 +135,7 @@ export function s3BlobStore(endpoint: string, name: string): BlobStore {
   };
 }
 
-/** The contract's retention cases that this slice cannot serve are pending, not passed. */
+/** The contract's cases that need `hardErase` or `expireSnapshots` (M6l2) are pending, not passed. */
 export function honestPending(store: NativeArchiveStore): ArchiveStore {
   return new Proxy(store, {
     get(target, property) {
@@ -212,10 +214,9 @@ afterAll(() => {
 });
 
 describe.skipIf(!uri || !duck)("native write path over winterbaume", () => {
-  describe("archive contract (retention cases pending until M6l)", () => {
+  describe("archive contract (hardErase and expireSnapshots cases pending until M6l2)", () => {
     archiveStoreContract(async () => honestPending((await open()).store), {
       rowDelete: "deletion-vector",
-      erasure: false,
     });
   });
 
@@ -330,6 +331,122 @@ describe.skipIf(!uri || !duck)("native write path over winterbaume", () => {
       expect(reads.filter((r) => r.kind === "data-file")).toHaveLength(0);
       expect(reads.filter((r) => r.kind === "manifest-list")).toHaveLength(1);
     });
+
+  it("host DuckDB honours the deletion vectors the native committer writes, and vectors merge across engines", async () => {
+    const reads: ReadEvent[] = [];
+    const { namespace, blobs, catalog, store } = await open(3, (e) =>
+      reads.push(e),
+    );
+    const subject = (id: string, n: number, who: string) =>
+      event(id, n, { user: { email: who } });
+    await store.append({
+      batchId: "dv-1",
+      dayRange: [day, day],
+      rows: [
+        subject("e1", 1, "s@example.org"),
+        subject("e2", 2, "other@example.org"),
+        subject("e3", 3, "s@example.org"),
+        subject("e4", 4, "other@example.org"),
+        subject("e5", 5, "s@example.org"),
+        subject("e6", 6, "other@example.org"),
+      ],
+    });
+    const config = parsedConfig(namespace, 3);
+    const duckSession = await openDuckDbSession({
+      catalog: config.catalog,
+      engine: config.engine,
+      credentials: async () => credentials,
+      region: "us-east-1",
+    });
+    sessions.push(duckSession);
+    const table = `lake."${namespace}".events`;
+    const duckIds = async () =>
+      (
+        await duckSession.all(
+          `SELECT event_id FROM ${table} ORDER BY received_at, event_id`,
+        )
+      ).map((r) => String(r.event_id));
+    const nativeIds = async () =>
+      (
+        await store.query({
+          projectId: "1" as ProjectId,
+          order: "asc",
+          limit: 100,
+        })
+      ).items.map((e) => e.eventId);
+    const request = (
+      erasureId: string,
+      selector: Parameters<ArchiveStore["deleteWhere"]>[0]["selector"],
+    ) => ({
+      erasureId: erasureId as never,
+      projectId: "1" as ProjectId,
+      selector,
+      before: t(59),
+    });
+    // Native DV first: DuckDB honours it.
+    const first = await store.deleteWhere(
+      request("dv-a", {
+        kind: "reduced",
+        keys: [
+          { field: "email", version: "identity", digest: "s@example.org" },
+        ],
+      }),
+    );
+    expect(first.rowsDeleted).toBe(3);
+    expect(await duckIds()).toEqual(["e2", "e4", "e6"]);
+    expect(await nativeIds()).toEqual(["e2", "e4", "e6"]);
+    // DuckDB deletes one more row of the same data file: its DV merges ours.
+    await duckSession.run(`DELETE FROM ${table} WHERE event_id = 'e2'`);
+    expect(await duckIds()).toEqual(["e4", "e6"]);
+    expect(await nativeIds()).toEqual(["e4", "e6"]);
+    // The native committer merges into DuckDB's DV, and DuckDB agrees on the result.
+    const second = await store.deleteWhere(
+      request("dv-b", { kind: "eventIds", eventIds: ["e4" as EventId] }),
+    );
+    expect(second.rowsDeleted).toBe(1);
+    expect(await duckIds()).toEqual(["e6"]);
+    expect(await nativeIds()).toEqual(["e6"]);
+    // At most one live DV per data file, whichever engine wrote it.
+    const loaded = await catalog.loadTable([namespace], "events", {
+      snapshots: "all",
+    });
+    const head = loaded.metadata.snapshots?.find(
+      (x) => String(x["snapshot-id"]) === mainSnapshotId(loaded.metadata),
+    );
+    const bytes = async (location: string) => {
+      const body = await blobs.get(location.replace(`s3://${bucket}/`, ""));
+      return new Uint8Array(
+        await new Response(body as ReadableStream).arrayBuffer(),
+      );
+    };
+    const list = await readManifestList(
+      await bytes(head?.["manifest-list"] as string),
+    );
+    const live = new Map<string, number>();
+    for (const manifest of list.manifests.filter((m) => m.content === 1))
+      for (const entry of (
+        await readManifest(await bytes(manifest.manifestPath))
+      ).entries)
+        if (entry.status !== 2)
+          live.set(
+            entry.dataFile.referencedDataFile as string,
+            (live.get(entry.dataFile.referencedDataFile as string) ?? 0) + 1,
+          );
+    expect(live.size).toBeGreaterThan(0);
+    expect([...live.values()].every((n) => n === 1)).toBe(true);
+    // A repeated erasure id is a no-op that returns the first result.
+    expect(
+      await store.deleteWhere(
+        request("dv-a", {
+          kind: "reduced",
+          keys: [
+            { field: "email", version: "identity", digest: "s@example.org" },
+          ],
+        }),
+      ),
+    ).toEqual(first);
+    expect(await duckIds()).toEqual(["e6"]);
+  });
 
   for (const version of [3, 2] as const)
     it(`host DuckDB reads the Workers-written v${version} table, and the files carry no PII statistics`, async () => {

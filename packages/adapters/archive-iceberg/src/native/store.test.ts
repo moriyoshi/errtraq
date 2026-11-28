@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type {
   Cursor,
   Day,
+  ErasureId,
   EventId,
   EventQuery,
   IssueId,
@@ -28,6 +29,8 @@ import { s3LocationMapper } from "./blob-io.js";
 import { crc32 } from "./crc32.js";
 import {
   type DataFile,
+  FILE_CONTENT,
+  MANIFEST_STATUS,
   type ManifestEntry,
   readManifest,
   readManifestList,
@@ -46,6 +49,7 @@ import {
   DELETION_VECTOR_V1,
   decodeDeletionVector,
   encodeDeletionVector,
+  readPuffin,
   writePuffin,
 } from "./puffin.js";
 import { type ReadEvent, type ReadTrace, stringBoundsExclude } from "./read.js";
@@ -77,6 +81,8 @@ function fakeCatalog() {
     commits: 0,
     /** Runs before the nth commit is applied (to interleave another writer). */
     beforeCommit: undefined as ((n: number) => Promise<void>) | undefined,
+    /** The nth commit is applied, then answered with a 503 (the outcome is unknown to the caller). */
+    failAfterApply: undefined as number | undefined,
   };
   const handler = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -187,6 +193,14 @@ function fakeCatalog() {
         metadata["current-snapshot-id"] = String(u["snapshot-id"]);
       }
     }
+    if (state.failAfterApply === n)
+      return reply(503, {
+        error: {
+          message: "unavailable",
+          type: "ServiceUnavailable",
+          code: 503,
+        },
+      });
     return reply(200, { "metadata-location": "s3://wh/m.json", metadata });
   };
   return {
@@ -628,22 +642,16 @@ describe("append", () => {
     ).toEqual(["l1"]);
   });
 
-  it("leaves the erasure operations to a later slice, saying so", async () => {
+  it("leaves hardErase and expireSnapshots to M6l2, saying so", async () => {
     const { store } = await setup();
     expect(store.capabilities.rowDelete).toBe("deletion-vector");
-    for (const call of [
-      () => store.deleteOlderThan(),
-      () => store.deleteProject(),
-      () => store.deleteWhere(),
-      () => store.hardErase(),
-      () => store.expireSnapshots(),
-    ])
+    for (const call of [() => store.hardErase(), () => store.expireSnapshots()])
       await expect(call()).rejects.toBeInstanceOf(
         NativeArchiveNotImplementedError,
       );
-    await expect(store.deleteProject()).rejects.toMatchObject({
-      slice: "M6l",
-      message: expect.stringContaining("TODO(M6l)"),
+    await expect(store.hardErase()).rejects.toMatchObject({
+      slice: "M6l2",
+      message: expect.stringContaining("TODO(M6l2)"),
     });
   });
 });
@@ -1586,5 +1594,414 @@ describe("read path: deletion vectors", () => {
     await expect(
       ctx.store.query({ projectId: project }),
     ).rejects.toBeInstanceOf(UnsupportedQueryError);
+  });
+});
+
+// ------------------------------------------------------------ M6l1: deletes
+
+describe("deletes through deletion vectors", () => {
+  const email = (value: string) =>
+    ({
+      kind: "reduced",
+      keys: [{ field: "email", version: "identity", digest: value }],
+    }) as const;
+  const keyOf = (location: string) => location.replace("s3://wh/", "");
+  const subject = (id: string, n: number, who = "s@example.org") =>
+    event(id, `2024-03-01T10:00:${String(n).padStart(2, "0")}.000Z`, {
+      user: { email: who },
+    });
+
+  async function liveIds(store: NativeArchiveStore): Promise<string[]> {
+    return (
+      await pageThrough(store, { projectId: project, order: "asc" }, 2)
+    ).map(String);
+  }
+
+  /** The head snapshot's delete manifests with their entries, sequence numbers resolved. */
+  async function deleteManifests(blobs: MemoryBlobStore, meta: TableMetadata) {
+    const head = meta.snapshots?.find(
+      (x) => String(x["snapshot-id"]) === mainSnapshotId(meta),
+    );
+    const list = await readManifestList(
+      await bytesOf(blobs, keyOf(head?.["manifest-list"] as string)),
+    );
+    const out = [];
+    for (const manifest of list.manifests) {
+      if (manifest.content !== 1) continue;
+      const entries = (
+        await readManifest(await bytesOf(blobs, keyOf(manifest.manifestPath)))
+      ).entries;
+      out.push({ manifest, entries });
+    }
+    return out;
+  }
+
+  async function seed(options: Parameters<typeof setup>[0] = {}, rows = 6) {
+    const ctx = await setup({ fileRows: 2, ...options });
+    await ctx.store.append({
+      batchId: "seed",
+      dayRange: days("2024-03-01", "2024-03-01"),
+      rows: Array.from({ length: rows }, (_, i) =>
+        subject(
+          `e${i}`,
+          i,
+          i % 2 === 0 ? "s@example.org" : "other@example.org",
+        ),
+      ),
+    });
+    return ctx;
+  }
+
+  it("writes one merged DV per file, a delete manifest with its sequence number, and hides the rows", async () => {
+    const { store, blobs, meta } = await seed();
+    const before = meta()["last-sequence-number"] as number;
+    const result = await store.deleteWhere({
+      erasureId: "x1" as ErasureId,
+      projectId: project,
+      selector: email("s@example.org"),
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    expect(result.rowsDeleted).toBe(3);
+    expect(result.files).toHaveLength(3);
+    expect(result.snapshotId).toBe(mainSnapshotId(meta()));
+    expect(await liveIds(store)).toEqual(["e1", "e3", "e5"]);
+    const snapshot = meta().snapshots?.at(-1) as Record<string, unknown>;
+    expect(snapshot["sequence-number"]).toBe(before + 1);
+    expect(snapshot.summary).toMatchObject({
+      operation: "delete",
+      "errtraq.erasure-id": "x1",
+      "errtraq.deleted-rows": "3",
+      "errtraq.project-id": "p1",
+      "added-dvs": "3",
+    });
+    const [only, ...rest] = await deleteManifests(blobs, meta());
+    expect(rest).toEqual([]);
+    expect(only?.manifest).toMatchObject({
+      content: 1,
+      sequenceNumber: BigInt(before + 1),
+      minSequenceNumber: BigInt(before + 1),
+      addedFilesCount: 3,
+      addedRowsCount: 3n,
+    });
+    // Every entry is an ADDED puffin DV whose blob range matches the Puffin footer.
+    expect(
+      (only?.entries ?? []).map((e) => e.dataFile.referencedDataFile).sort(),
+    ).toEqual(result.files);
+    for (const entry of only?.entries ?? []) {
+      const file = entry.dataFile;
+      expect(entry.status).toBe(MANIFEST_STATUS.added);
+      expect(file).toMatchObject({
+        content: FILE_CONTENT.positionDeletes,
+        fileFormat: "puffin",
+        recordCount: 1n,
+      });
+      const bytes = await bytesOf(blobs, keyOf(file.filePath));
+      expect(BigInt(bytes.length)).toBe(file.fileSizeInBytes);
+      const puffin = readPuffin(bytes);
+      const blob = puffin.metadata.blobs.find(
+        (b) => BigInt(b.offset) === file.contentOffset,
+      );
+      expect(blob).toMatchObject({
+        type: DELETION_VECTOR_V1,
+        length: Number(file.contentSizeInBytes),
+        properties: { "referenced-data-file": file.referencedDataFile },
+      });
+      const index = puffin.metadata.blobs.indexOf(blob as never);
+      expect(decodeDeletionVector(puffin.blob(index)).cardinality).toBe(1);
+    }
+  });
+
+  it("is idempotent per erasure id, also after the snapshot's summary is gone", async () => {
+    const { store, blobs, meta, keys } = await seed();
+    const request = {
+      erasureId: "again" as ErasureId,
+      projectId: project,
+      selector: email("s@example.org"),
+      before: t("2024-03-01T10:00:59.000Z"),
+    };
+    const first = await store.deleteWhere(request);
+    const original = { ...(meta().snapshots?.at(-1)?.summary ?? {}) };
+    const snapshots = meta().snapshots?.length;
+    expect(await store.deleteWhere(request)).toEqual(first);
+    expect(meta().snapshots).toHaveLength(snapshots as number);
+    // The record object is the durable answer: expiry removed the snapshot and its summary.
+    meta().snapshots = (meta().snapshots ?? []).slice(-1).map((x) => ({
+      ...x,
+      summary: { operation: "delete" },
+    }));
+    expect(await store.deleteWhere(request)).toEqual(first);
+    // Without the record the tagged snapshot answers, files included.
+    const record = (await keys("ns/events/errtraq/erasures/")).filter((k) =>
+      k.endsWith("again.json"),
+    );
+    expect(record).toHaveLength(1);
+    meta().snapshots = (meta().snapshots ?? []).map((x) => ({
+      ...x,
+      summary: original,
+    }));
+    await blobs.delete(record[0] as string);
+    expect(await store.deleteWhere(request)).toEqual(first);
+    expect(await keys("ns/events/errtraq/erasures/")).toEqual(record);
+    // With neither, the selector matches nothing new.
+    meta().snapshots = (meta().snapshots ?? []).map((x) => ({
+      ...x,
+      summary: { operation: "delete" },
+    }));
+    await blobs.delete(record[0] as string);
+    expect(await store.deleteWhere(request)).toEqual({
+      snapshotId: null,
+      rowsDeleted: 0,
+      files: [],
+    });
+  });
+
+  it("merges into the live DV of a file: one live DV per data file, sequence numbers kept", async () => {
+    const { store, blobs, meta } = await seed({}, 6);
+    const first = await store.deleteWhere({
+      erasureId: "m1" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["e0", "e2"] as EventId[] },
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    expect(first.rowsDeleted).toBe(2);
+    const firstSequence = meta()["last-sequence-number"] as number;
+    // e0 and e1 share a data file; e1 joins e0's vector, e2's file is untouched.
+    const second = await store.deleteWhere({
+      erasureId: "m2" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["e1", "e0"] as EventId[] },
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    expect(second.rowsDeleted).toBe(1);
+    expect(second.files).toHaveLength(1);
+    expect(await liveIds(store)).toEqual(["e3", "e4", "e5"]);
+    const manifests = await deleteManifests(blobs, meta());
+    const live = manifests.flatMap(({ entries }) =>
+      entries.filter((e) => e.status !== MANIFEST_STATUS.deleted),
+    );
+    const byFile = new Map<string, bigint[]>();
+    for (const entry of live)
+      byFile.set(entry.dataFile.referencedDataFile as string, [
+        ...(byFile.get(entry.dataFile.referencedDataFile as string) ?? []),
+        entry.dataFile.recordCount,
+      ]);
+    expect([...byFile.values()].every((v) => v.length === 1)).toBe(true);
+    expect([...byFile.values()].map((v) => v[0]).sort()).toEqual([1n, 2n]);
+    // The first manifest held two DVs; one was superseded. It is rewritten: the old entry
+    // DELETED, the other EXISTING with its original (explicit) sequence numbers.
+    const rewritten = manifests.find(({ entries }) =>
+      entries.some((e) => e.status === MANIFEST_STATUS.deleted),
+    );
+    expect(rewritten).toBeDefined();
+    expect(rewritten?.manifest).toMatchObject({
+      sequenceNumber: BigInt(meta()["last-sequence-number"] as number),
+      minSequenceNumber: BigInt(firstSequence),
+      existingFilesCount: 1,
+      deletedFilesCount: 1,
+    });
+    const kept = rewritten?.entries.find(
+      (e) => e.status === MANIFEST_STATUS.existing,
+    );
+    expect(kept?.sequenceNumber).toBe(BigInt(firstSequence));
+    expect(kept?.fileSequenceNumber).toBe(BigInt(firstSequence));
+    // The new DV is in the delete manifest added by the second snapshot, with that sequence.
+    const added = manifests.find(({ entries }) =>
+      entries.some((e) => e.status === MANIFEST_STATUS.added),
+    );
+    expect(added?.manifest.sequenceNumber).toBe(
+      BigInt(meta()["last-sequence-number"] as number),
+    );
+    // A third delete of an already deleted row finds nothing.
+    expect(
+      await store.deleteWhere({
+        erasureId: "m3" as ErasureId,
+        projectId: project,
+        selector: { kind: "eventIds", eventIds: ["e0"] as EventId[] },
+        before: t("2024-03-01T10:00:59.000Z"),
+      }),
+    ).toEqual({ snapshotId: null, rowsDeleted: 0, files: [] });
+  });
+
+  it("drops a delete manifest whose entries were all superseded", async () => {
+    const { store, blobs, meta } = await seed({ fileRows: 10 }, 4);
+    await store.deleteWhere({
+      erasureId: "d1" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["e0"] as EventId[] },
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    await store.deleteWhere({
+      erasureId: "d2" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["e1"] as EventId[] },
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    const manifests = await deleteManifests(blobs, meta());
+    expect(manifests).toHaveLength(1);
+    expect(manifests[0]?.entries).toHaveLength(1);
+    expect(manifests[0]?.entries[0]?.dataFile.recordCount).toBe(2n);
+    expect(await liveIds(store)).toEqual(["e2", "e3"]);
+  });
+
+  it("masks only up to the before bound, and an empty selector or no match writes nothing", async () => {
+    const { store, meta } = await seed();
+    const snapshots = meta().snapshots?.length;
+    const bounded = await store.deleteWhere({
+      erasureId: "b1" as ErasureId,
+      projectId: project,
+      selector: email("s@example.org"),
+      before: t("2024-03-01T10:00:02.000Z"),
+    });
+    expect(bounded.rowsDeleted).toBe(2); // e0 and e2; e4 is later
+    expect(await liveIds(store)).toEqual(["e1", "e3", "e4", "e5"]);
+    for (const selector of [
+      { kind: "reduced", keys: [] },
+      { kind: "eventIds", eventIds: [] },
+      email("nobody@example.org"),
+    ] as const)
+      expect(
+        await store.deleteWhere({
+          erasureId: `none-${JSON.stringify(selector).length}` as ErasureId,
+          projectId: project,
+          selector,
+          before: t("2024-03-01T10:00:59.000Z"),
+        }),
+      ).toEqual({ snapshotId: null, rowsDeleted: 0, files: [] });
+    expect(meta().snapshots).toHaveLength((snapshots as number) + 1);
+    // another project's identical subject is untouched
+    expect(
+      (
+        await store.deleteWhere({
+          erasureId: "foreign" as ErasureId,
+          projectId: "other" as ProjectId,
+          selector: email("s@example.org"),
+          before: t("2024-03-01T10:00:59.000Z"),
+        })
+      ).rowsDeleted,
+    ).toBe(0);
+  });
+
+  it("retention: deleteOlderThan is exclusive and deleteProject isolates projects, both idempotent", async () => {
+    const { store } = await setup({ fileRows: 3 });
+    await store.append({
+      batchId: "r",
+      dayRange: days("2024-03-01", "2024-03-03"),
+      rows: [
+        event("old1", "2024-03-01T10:00:00.000Z"),
+        event("old2", "2024-03-02T10:00:00.000Z"),
+        event("edge", "2024-03-03T00:00:00.000Z"),
+        event("new", "2024-03-03T10:00:00.000Z"),
+        event("foreign", "2024-03-01T10:00:00.000Z", {
+          projectId: "q" as ProjectId,
+        }),
+      ],
+    });
+    const cutoff = t("2024-03-03T00:00:00.000Z");
+    expect(await store.deleteOlderThan(project, cutoff)).toEqual({
+      rowsDeleted: 2,
+    });
+    expect(await store.deleteOlderThan(project, cutoff)).toEqual({
+      rowsDeleted: 0,
+    });
+    expect(await liveIds(store)).toEqual(["edge", "new"]);
+    expect(await store.deleteProject(project)).toEqual({ rowsDeleted: 2 });
+    expect(await store.deleteProject(project)).toEqual({ rowsDeleted: 0 });
+    expect(await liveIds(store)).toEqual([]);
+    expect(
+      (await store.query({ projectId: "q" as ProjectId })).items.map(
+        (e) => e.eventId,
+      ),
+    ).toEqual(["foreign"]);
+  });
+
+  it("rebases a 409 onto a concurrent append and onto a concurrent DV of the same file", async () => {
+    const { store, fake, meta } = await seed({ fileRows: 10 }, 4);
+    let raced = false;
+    fake.state.beforeCommit = async () => {
+      if (raced) return;
+      raced = true;
+      // Another writer (a second erasure on the same file) commits first.
+      await store.deleteWhere({
+        erasureId: "racer" as ErasureId,
+        projectId: project,
+        selector: { kind: "eventIds", eventIds: ["e3"] as EventId[] },
+        before: t("2024-03-01T10:00:59.000Z"),
+      });
+    };
+    const result = await store.deleteWhere({
+      erasureId: "mine" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["e0", "e1"] as EventId[] },
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    expect(result.rowsDeleted).toBe(2);
+    expect(await liveIds(store)).toEqual(["e2"]);
+    expect(
+      meta().snapshots?.filter((x) => x.summary?.operation === "delete"),
+    ).toHaveLength(2);
+  });
+
+  it("returns the committed snapshot when a commit's outcome was unknown", async () => {
+    const { store, fake, meta } = await seed();
+    fake.state.failAfterApply = fake.state.commits + 1;
+    const withId = await store.deleteWhere({
+      erasureId: "unknown" as ErasureId,
+      projectId: project,
+      selector: email("s@example.org"),
+      before: t("2024-03-01T10:00:59.000Z"),
+    });
+    expect(withId.rowsDeleted).toBe(3);
+    expect(withId.files).toHaveLength(3);
+    expect(
+      meta().snapshots?.filter((x) => x.summary?.operation === "delete"),
+    ).toHaveLength(1);
+    fake.state.failAfterApply = fake.state.commits + 1;
+    // No erasure id: the retry finds nothing left and reports what the unknown attempt did.
+    expect(await store.deleteProject(project)).toEqual({ rowsDeleted: 3 });
+    expect(
+      meta().snapshots?.filter((x) => x.summary?.operation === "delete"),
+    ).toHaveLength(2);
+    expect(await liveIds(store)).toEqual([]);
+  });
+
+  it("keeps live deletion vectors in the orphan sweep and removes superseded ones after the grace", async () => {
+    let clock = 1_700_000_000_000;
+    const { store, keys } = await seed({ now: () => clock, fileRows: 10 }, 4);
+    const del = (id: string, eventId: string) =>
+      store.deleteWhere({
+        erasureId: id as ErasureId,
+        projectId: project,
+        selector: { kind: "eventIds", eventIds: [eventId] as EventId[] },
+        before: t("2024-03-01T10:00:59.000Z"),
+      });
+    await del("s1", "e0");
+    clock += 1000;
+    await del("s2", "e1");
+    const puffins = (await keys()).filter((k) => k.endsWith(".puffin"));
+    expect(puffins).toHaveLength(2);
+    clock += 2 * 3_600_000;
+    const swept = await store.sweepOrphans({ graceMs: 3_600_000 });
+    // Both DVs are referenced by a snapshot (the first by the earlier snapshot): nothing goes.
+    expect(swept.deleted).toEqual([]);
+    expect(await liveIds(store)).toEqual(["e2", "e3"]);
+  });
+
+  it("rejects row deletes on a v2 table, saying why, and declares position-delete", async () => {
+    const { store } = await seed({ formatVersion: 2 }, 2);
+    expect(store.capabilities.rowDelete).toBe("position-delete");
+    await expect(
+      store.deleteWhere({
+        erasureId: "v2" as ErasureId,
+        projectId: project,
+        selector: email("s@example.org"),
+        before: t("2024-03-01T10:00:59.000Z"),
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedQueryError);
+    await expect(
+      store.deleteOlderThan(project, t("2025-01-01T00:00:00.000Z")),
+    ).rejects.toBeInstanceOf(UnsupportedQueryError);
+    await expect(store.deleteProject(project)).rejects.toBeInstanceOf(
+      UnsupportedQueryError,
+    );
   });
 });

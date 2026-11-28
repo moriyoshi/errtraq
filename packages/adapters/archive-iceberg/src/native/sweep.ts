@@ -111,7 +111,10 @@ export async function sweepOrphans(
     } while (cursor !== undefined);
   }
   if (candidates.length === 0) return { scanned, candidates: 0, deleted: [] };
-  const needsData = candidates.some((key) => key.endsWith(".parquet"));
+  // Data files and deletion vectors are named by manifest entries; manifests and lists by lists.
+  const needsData = candidates.some(
+    (key) => key.endsWith(".parquet") || key.endsWith(".puffin"),
+  );
   const reachable = await reachableKeys(options, needsData);
   const deleted: string[] = [];
   for (const key of candidates) {

@@ -354,7 +354,7 @@ export async function planFiles(
 
 // ------------------------------------------------------------ file access
 
-interface OpenFile {
+export interface OpenFile {
   planned: PlannedFile;
   buffer: AsyncBuffer;
   metadata: FileMetaData;
@@ -363,7 +363,7 @@ interface OpenFile {
   deleted?: Promise<RoaringPositionBitmap | undefined>;
 }
 
-async function openFile(
+export async function openFile(
   ctx: ReadContext,
   planned: PlannedFile,
 ): Promise<OpenFile> {
@@ -382,7 +382,7 @@ async function openFile(
   return { planned, buffer, metadata, starts };
 }
 
-async function readGroup(
+export async function readGroup(
   open: OpenFile,
   index: number,
   columns: string[],
@@ -412,7 +412,7 @@ function normalized(ctx: ReadContext, location: string): string {
   }
 }
 
-async function loadDeleted(
+export async function loadDeleted(
   ctx: ReadContext,
   planned: PlannedFile,
 ): Promise<RoaringPositionBitmap | undefined> {
@@ -457,7 +457,7 @@ async function loadDeleted(
   return positions;
 }
 
-function groupExcluded(group: RowGroup, filter: FileFilter): boolean {
+export function groupExcluded(group: RowGroup, filter: FileFilter): boolean {
   if (Number(group.num_rows) === 0) return true;
   const stats = (name: string) =>
     group.columns.find(

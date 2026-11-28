@@ -5,6 +5,8 @@ export * from "./blob-io.js";
 export * from "./commit.js";
 export { crc32 } from "./crc32.js";
 export * from "./create.js";
+export * from "./delete.js";
+export * from "./delete-scan.js";
 export * from "./manifest.js";
 export * from "./names.js";
 export * from "./parquet.js";
