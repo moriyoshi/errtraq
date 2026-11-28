@@ -17,6 +17,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Queue | In-memory | `queue-memory` | `memoryQueue` |
 | Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
 | Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
+| Queue | Cloudflare Queues (push, unordered; no grouped mode; binding only, no Workers platform yet) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
 | Blob store | Amazon S3 | `blob-s3` | `s3Blob` |
 | Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |

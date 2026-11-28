@@ -185,6 +185,16 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   Cloudflare Queues ack / retry are methods on the original batch.
 - Delivery is at-least-once; queues with grouped delivery preserve order per group during a
   live lease, with the visibility-timeout limits below. Other queues are unordered.
+- `queue-cf` (Cloudflare Queues, runtime `workers`, push only) declares `grouping: "none"`: the
+  service gives no ordering guarantee, so grouped record mode is rejected at stack resolution
+  ("Grouped recording requires per-key serial delivery") and never emulated. Its bridge acks or
+  retries each message through the original batch's `message.ack()` / `message.retry()`; a missing
+  result or a throwing handler retries. Producers send text envelopes, so limits are exact: 128 KB
+  per message less about 100 bytes of metadata (`maxBytes` 127 900), 100 messages or 256 KB per
+  `sendBatch`, delays up to 24 h. `max_retries` counts redeliveries (deliveries in all = retries
+  + 1); after that a message goes to the dead-letter queue `<queue>-dlq` or is deleted when none is
+  configured. The queue and consumer come from `infra/modules/cloudflare/queues`; the consumer
+  script is supplied by the Workers platform (M6g).
 - Push sources are driven by the platform entrypoint; pull sources need a long-lived process
   (standalone / container). Stack validation rejects pull-only queue + function-only compute.
 - **Claim-check**: ingest writes the raw envelope to BlobStore and enqueues a small reference,

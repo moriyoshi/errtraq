@@ -12,11 +12,16 @@ import {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { d1Kv } from "../../adapters/kv-d1/src/stack.js";
+import { cloudflareQueue } from "../../adapters/queue-cf/src/stack.js";
 import { d1Store } from "../../adapters/store-sql/src/d1-stack.js";
 import { generate } from "../../infra-gen/src/index.js";
 import { bindingPlatform } from "./binding-platform.js";
 
-function example(store?: AdapterSelection, kv?: AdapterSelection): StackConfig {
+function example(
+  store?: AdapterSelection,
+  kv?: AdapterSelection,
+  queue?: AdapterSelection,
+): StackConfig {
   const configSchema = z.object({
     roles: z.array(z.string()),
     split: z.array(z.string()),
@@ -107,7 +112,7 @@ function example(store?: AdapterSelection, kv?: AdapterSelection): StackConfig {
     providers: { test: { source: "example/test", version: "~> 1" } },
     platform,
     store: store ?? adapter("store"),
-    queue: adapter("queue"),
+    queue: queue ?? adapter("queue"),
     blob: adapter("blob"),
     kv: kv ?? adapter("kv"),
   };
@@ -356,6 +361,83 @@ describe("binding presence platform", () => {
         expect(text).toMatch(/purpose[^a-z]+kv/);
         if (withStore) expect(text).toMatch(/purpose[^a-z]+store/);
       }
+    });
+  });
+  describe("Cloudflare Queues", () => {
+    const accountId = "0123456789abcdef0123456789abcdef";
+    const queueExample = (mode: "shared" | "per-topic" = "shared") => {
+      const stack = example(
+        undefined,
+        undefined,
+        cloudflareQueue({ accountId, mode }),
+      );
+      stack.queue.manifest = { ...stack.queue.manifest, runtimes: ["test"] };
+      stack.providers = {
+        ...stack.providers,
+        cloudflare: { source: "cloudflare/cloudflare", version: "~> 5.29" },
+      };
+      return stack;
+    };
+    it("validates, with queue bindings reported as whole-binding access", () => {
+      for (const mode of ["shared", "per-topic"] as const) {
+        const stack = queueExample(mode);
+        expect(validateStack(stack)).toEqual([]);
+        const functions = deriveDeployment(stack).functions;
+        const users = functions.filter((fn) =>
+          fn.platformBindings?.some((item) => item.selection === "queue"),
+        );
+        expect(users.length).toBeGreaterThan(0);
+        for (const fn of users)
+          for (const grant of (fn.bindingGrants ?? []).filter(
+            (item) => item.selection === "queue",
+          ))
+            expect(grant.enforcement).toBe("whole-binding");
+      }
+    });
+    it("rejects queue trigger extras the platform does not own", () => {
+      const stack = queueExample();
+      const setting = stack.queue.infra.topics?.settings?.shared;
+      if (!setting) throw new Error("missing settings");
+      setting.extras = { maxBatchWaitSec: 61 };
+      expect(
+        validateStack(stack).some((issue) =>
+          issue.message.includes("trigger extras"),
+        ),
+      ).toBe(true);
+    });
+    it("rejects grouped record mode: Cloudflare Queues has no per-key ordering", () => {
+      const stack = queueExample();
+      stack.recordMode = "grouped";
+      stack.store.manifest = {
+        ...stack.store.manifest,
+        capabilities: {
+          ...stack.store.manifest.capabilities,
+          recordEvents: true,
+        },
+      };
+      const issues = validateStack(stack);
+      expect(
+        issues.some((issue) =>
+          issue.message.includes("Grouped recording requires per-key serial"),
+        ),
+      ).toBe(true);
+    });
+    it("is never selected as grouped by a platform that lists it", () => {
+      const stack = queueExample();
+      expect(stack.queue.manifest.capabilities.grouping).toBe("none");
+      expect(stack.queue.infra.topics?.routes.record).toBeUndefined();
+    });
+    it("renders a cloudflare/queues module call and provider pin", () => {
+      const result = generate(resolveStack(queueExample("per-topic")), {
+        outputDirectory: "infra/generated/test",
+        modulesDirectory: "infra/modules",
+        generationEnv: {},
+        artifactPaths: {},
+      });
+      const text = JSON.stringify(result);
+      expect(text).toContain("../../modules/cloudflare/queues");
+      expect(text).toContain(accountId);
+      expect(text).toContain("max_retries");
     });
   });
 });

@@ -23,6 +23,7 @@ export const captureRuns = {
   "cloud-run-app": "functions_triggers_and_urls",
   "artifact-registry": "repository",
   d1: "disposable_permits_teardown",
+  queues: "queues_and_consumers",
 };
 export function shape(value) {
   if (typeof value === "string") {

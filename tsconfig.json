@@ -62,6 +62,9 @@
       "path": "./packages/adapters/kv-d1"
     },
     {
+      "path": "./packages/adapters/queue-cf"
+    },
+    {
       "path": "./packages/platforms/aws-lambda"
     },
     {

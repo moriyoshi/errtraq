@@ -2,5 +2,19 @@
   "d1": {
     "database_id": "string",
     "database_name": "string"
+  },
+  "queues": {
+    "queues": {
+      "ingest": {
+        "id": "string",
+        "name": "string"
+      },
+      "shared": {
+        "dlq_id": "string",
+        "dlq_name": "string",
+        "id": "string",
+        "name": "string"
+      }
+    }
   }
 }

@@ -211,6 +211,9 @@ importers:
       '@moriyoshi/errtraq-platform-standalone':
         specifier: workspace:*
         version: link:packages/platforms/standalone
+      '@moriyoshi/errtraq-queue-cf':
+        specifier: workspace:*
+        version: link:packages/adapters/queue-cf
       '@moriyoshi/errtraq-queue-memory':
         specifier: workspace:*
         version: link:packages/adapters/queue-memory
@@ -407,6 +410,19 @@ importers:
         version: link:../../testing
 
   packages/adapters/kv-memory:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/adapters/queue-cf:
     dependencies:
       zod:
         specifier: 4.6.7
