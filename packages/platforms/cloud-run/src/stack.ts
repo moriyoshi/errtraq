@@ -547,15 +547,11 @@ function authConfigInput(
 }
 
 function functionInput(
-  fn: DeploymentFunction,
+  fn: DeploymentFunction<z.infer<typeof settings>>,
   config: Resolved,
   cloudSql: boolean,
 ): Record<string, InfraValue> {
   const s = fn.settings;
-  const num = (key: string, fallback: number) =>
-    typeof s[key] === "number" ? (s[key] as number) : fallback;
-  const text = (key: string, fallback: string) =>
-    typeof s[key] === "string" ? (s[key] as string) : fallback;
   const consumes = fn.roles.includes("consumer") || fn.roles.includes("record");
   const alone = fn.roles.every(
     (item) => item === "cron" || item === "bootstrap",
@@ -581,29 +577,28 @@ function functionInput(
     // API service behind IAP is not public: IAP, not the app alone, is its front door.
     public: fn.http.length > 0 && !(config.iap && fn.http.includes("api")),
     command: ["node", `/app/${fn.id}/index.mjs`],
-    memory_mb: num("memoryMb", FUNCTION_DEFAULTS.memoryMb),
-    cpu: num("cpu", FUNCTION_DEFAULTS.cpu),
-    timeout_sec: num("timeoutSec", FUNCTION_DEFAULTS.timeoutSec),
-    concurrency: num(
-      "concurrency",
-      alone
+    memory_mb: s.memoryMb ?? FUNCTION_DEFAULTS.memoryMb,
+    cpu: s.cpu ?? FUNCTION_DEFAULTS.cpu,
+    timeout_sec: s.timeoutSec ?? FUNCTION_DEFAULTS.timeoutSec,
+    concurrency:
+      s.concurrency ??
+      (alone
         ? FUNCTION_DEFAULTS.singleConcurrency
         : consumes
           ? FUNCTION_DEFAULTS.consumerConcurrency
-          : FUNCTION_DEFAULTS.concurrency,
-    ),
-    min_instances: num("minInstances", FUNCTION_DEFAULTS.minInstances),
-    max_instances: num(
-      "maxInstances",
-      cloudSql
+          : FUNCTION_DEFAULTS.concurrency),
+    min_instances: s.minInstances ?? FUNCTION_DEFAULTS.minInstances,
+    max_instances:
+      s.maxInstances ??
+      (cloudSql
         ? FUNCTION_DEFAULTS.cloudSqlMaxInstances
-        : FUNCTION_DEFAULTS.maxInstances,
-    ),
-    ingress: text(
-      "ingress",
-      fn.http.length > 0 || fn.roles.includes("bootstrap") ? "all" : "internal",
-    ),
-    vpc_egress: text("vpcEgress", FUNCTION_DEFAULTS.vpcEgress),
+        : FUNCTION_DEFAULTS.maxInstances),
+    ingress:
+      s.ingress ??
+      (fn.http.length > 0 || fn.roles.includes("bootstrap")
+        ? "all"
+        : "internal"),
+    vpc_egress: s.vpcEgress ?? FUNCTION_DEFAULTS.vpcEgress,
     environment,
     secrets: Object.fromEntries(
       fn.secretBindings.map((item) => [item.binding.name, item.binding.value]),
@@ -619,7 +614,7 @@ const pushEmail = (config: Resolved, stackName: string) =>
   `${config.pushServiceAccountId ?? `${stackName}-push`}@${config.projectId}.iam.gserviceaccount.com`;
 const schedulerEmail = (config: Resolved, stackName: string) =>
   `${config.schedulerServiceAccountId ?? `${stackName}-scheduler`}@${config.projectId}.iam.gserviceaccount.com`;
-export const infra: InfraDescriptor<Config> = {
+export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
   module: {
     // The HCL module is infra/modules/google/cloud-run-app; this descriptor is its contract.
     provider: "google",

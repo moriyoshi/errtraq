@@ -721,6 +721,19 @@ functions, bindings, policies, triggers and build artifact references to descrip
 selections inherit parent-port access, and deployed functions construct only their required
 adapters using delivered binding names. Platform manifests declare supported config references.
 
+Function and deployment settings carry a platform-owned type in addition to portable memory,
+timeout and architecture settings. Queue trigger extras are validated by the owning platform;
+topic-route construction supplies all required topics. A binding-presence platform reports each
+capability delivered by a resource or secret binding as whole-resource access in the deployment view. The
+binding selects which functions receive a resource, but does not enforce read-only, metadata-only
+or prefix restrictions; a requirement row or binding can require scope enforcement for a capability, in which case
+such a platform rejects the stack. Queue consumers can instead receive messages via a trigger.
+Platforms may explicitly accept literal queue names against their own validated pattern. A value
+secret is distinguished from an identifier resolved by SecretSource: it must be an externally
+supplied runtime environment reference with no embedded default or suffix, and is rejected unless
+the platform declares external delivery. Values do not enter generated Terraform; platforms must
+provision them outside generated files. Secret identifier bindings retain their existing semantics.
+
 Symbol-tagged references distinguish module outputs, provider values, Terraform variables,
 runtime or generation-time environment values, and build artifacts. Existing resources supply
 only reachable outputs. Validation checks supported capabilities, reference types, queue timing,

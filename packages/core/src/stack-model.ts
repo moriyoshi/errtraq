@@ -131,6 +131,14 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   stackNameStartsWithLetter?: boolean;
   provides: EnvironmentFeature[];
   authorization: "iam" | "bindings" | "none";
+  /** Binding grants carry the whole resource, not individual capabilities. */
+  bindingAuthorization?: "presence";
+  /** Platform validates literal physical queue names against this anchored pattern. */
+  literalQueueNamePattern?: string;
+  /** Secret values can be supplied without embedding them in generated infrastructure. */
+  valueSecrets?: "external";
+  /** Adapter-owned schema for additional queue trigger settings. */
+  queueTriggerExtrasSchema?: z.ZodType<Record<string, unknown>>;
   bindingKinds: Binding["kind"][];
   /** Config reference kinds the platform supplies to runtime; absent means none. */
   configReferenceKinds?: ("env" | "variable")[];
@@ -158,22 +166,21 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   /** False when the platform cannot host the archive tier yet; absent means it can. */
   supportsArchive?: boolean;
 }
-export interface FunctionSettings {
+export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;
   timeoutSec?: number;
   architecture?: "x86_64" | "arm64";
-  [key: string]: unknown;
-}
-export interface PhysicalFunction {
+} & S;
+export interface PhysicalFunction<S extends object = Record<string, unknown>> {
   id: string;
   roles: FunctionRole[];
-  settings: FunctionSettings;
+  settings: FunctionSettings<S>;
 }
-export interface PlatformConfig {
+export interface PlatformConfig<S extends object = Record<string, unknown>> {
   roles: FunctionRole[];
   split: FunctionRole[];
   http?: FunctionRole[];
-  settings?: Partial<Record<FunctionRole, FunctionSettings>>;
+  settings?: Partial<Record<FunctionRole, FunctionSettings<S>>>;
 }
 /** In-process reference tag; generators must render references, not JSON-serialize them. */
 export const REF = Symbol.for("@moriyoshi/errtraq-infra-reference");
@@ -365,8 +372,12 @@ export interface Binding {
   purpose: string;
   /** Capabilities that need this binding; omitted means all uses of the purpose. */
   capabilities?: string[];
+  /** Capabilities whose narrower scope must be enforced by the platform. */
+  requireScopedCapabilities?: string[];
   value: InfraValue;
   platformType?: string;
+  /** Defaults to identifier for compatibility; value is supplied externally, not generated. */
+  secretDelivery?: "identifier" | "value";
 }
 export interface DerivedGrant {
   functionId: string;
@@ -374,6 +385,7 @@ export interface DerivedGrant {
   capability: string;
   purpose: string;
   policyOutput?: OutputRef;
+  enforcement?: "whole-binding";
 }
 export interface ScopedBinding {
   functionId: string;
@@ -397,6 +409,18 @@ export interface TopicMapping {
     Partial<Record<"record", TopicRoute>>;
   settings?: Record<string, QueueTriggerSettings>;
 }
+/** Build all required routes without asserting that dynamically generated keys are complete. */
+export function mapTopicRoutes(
+  route: (topic: RoutedTopic) => TopicRoute,
+  options: { record?: boolean } = {},
+): TopicMapping["routes"] {
+  return {
+    ingest: route("ingest"),
+    "archive.project": route("archive.project"),
+    notifications: route("notifications"),
+    ...(options.record ? { record: route("record") } : {}),
+  };
+}
 export interface QueueTriggerSettings {
   batchSize?: number;
   maxConcurrency?: number;
@@ -405,8 +429,10 @@ export interface QueueTriggerSettings {
   /** Redelivery backoff of a push queue; absent where the queue has no such policy. */
   retryBackoffSec?: { min: number; max: number };
   dlq?: { enabled: boolean; maxReceiveCount?: number };
+  extras?: Record<string, unknown>;
 }
-export interface DeploymentFunction extends PhysicalFunction {
+export interface DeploymentFunction<S extends object = Record<string, unknown>>
+  extends PhysicalFunction<S> {
   artifact: ArtifactRef;
   http: FunctionRole[];
   envBindings: ScopedBinding[];
@@ -414,6 +440,8 @@ export interface DeploymentFunction extends PhysicalFunction {
   platformBindings: ScopedBinding[];
   policies: DerivedGrant[];
   secretReads: SecretReadRequirement[];
+  /** Grants delivered by a whole-resource binding, including widened access. */
+  bindingGrants?: DerivedGrant[];
 }
 export type DeploymentTrigger =
   | {
@@ -427,13 +455,16 @@ export type DeploymentTrigger =
       settings: QueueTriggerSettings;
     }
   | { kind: "cron"; functionId: string; name: string; schedule: string };
-export interface DeploymentView {
-  functions: DeploymentFunction[];
+export interface DeploymentView<S extends object = Record<string, unknown>> {
+  functions: DeploymentFunction<S>[];
   triggers: DeploymentTrigger[];
 }
-export interface InfraDescriptor<C> {
+export interface InfraDescriptor<
+  C,
+  S extends object = Record<string, unknown>,
+> {
   module: ModuleDescriptor;
-  inputs(config: C, deployment: DeploymentView): Record<string, InfraValue>;
+  inputs(config: C, deployment: DeploymentView<S>): Record<string, InfraValue>;
   bindings: Binding[];
   /** A null policy means the capability needs no IAM policy on this adapter. */
   capabilities: Record<string, Record<string, OutputRef | null>>;

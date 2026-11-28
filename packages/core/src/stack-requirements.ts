@@ -10,6 +10,8 @@ export interface PortRequirement {
   role: FunctionRole;
   capability: string;
   purpose: string;
+  /** The capability's narrower access must be enforced by the platform. */
+  requireScoped?: boolean;
   feature?:
     | "archive"
     | "notifications"

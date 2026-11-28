@@ -545,7 +545,7 @@ function authConfigInput(
       : { proxy: config.proxyAuth as InfraValue }),
   };
 }
-export const infra: InfraDescriptor<Config> = {
+export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
   module: {
     provider: "aws",
     component: "lambda-app",
@@ -677,16 +677,10 @@ export const infra: InfraDescriptor<Config> = {
               ? imageArchitecture
               : (fn.settings.architecture ?? "x86_64"),
             ephemeral_storage_mb:
-              typeof fn.settings.ephemeralStorageMb === "number"
-                ? fn.settings.ephemeralStorageMb
-                : isImageFunction(fn)
-                  ? IMAGE_EPHEMERAL_STORAGE_MB
-                  : 512,
-            auth_type:
-              typeof fn.settings.urlAuth === "string"
-                ? fn.settings.urlAuth
-                : "NONE",
-            ...(typeof fn.settings.reservedConcurrency !== "number"
+              fn.settings.ephemeralStorageMb ??
+              (isImageFunction(fn) ? IMAGE_EPHEMERAL_STORAGE_MB : 512),
+            auth_type: fn.settings.urlAuth ?? "NONE",
+            ...(fn.settings.reservedConcurrency === undefined
               ? {}
               : { reserved_concurrency: fn.settings.reservedConcurrency }),
             environment: {

@@ -1,0 +1,240 @@
+import {
+  type AdapterSelection,
+  deriveDeployment,
+  env,
+  mapTopicRoutes,
+  out,
+  PORT_REQUIREMENTS,
+  resolveStack,
+  type StackConfig,
+  validateStack,
+} from "@moriyoshi/errtraq-core";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { generate } from "../../infra-gen/src/index.js";
+import { bindingPlatform } from "./binding-platform.js";
+
+function example(): StackConfig {
+  const configSchema = z.object({
+    roles: z.array(z.string()),
+    split: z.array(z.string()),
+  });
+  const extraSchema = z.strictObject({
+    maxBatchWaitSec: z.number().int().min(0).max(60),
+  });
+  const platform = bindingPlatform(configSchema, extraSchema);
+  const adapter = (
+    kind: "store" | "blob" | "kv" | "queue",
+  ): AdapterSelection => {
+    const capabilities =
+      kind === "store"
+        ? ["key-read", "read", "write", "metadata-delete"]
+        : kind === "blob"
+          ? ["read", "write", "delete", "list"]
+          : kind === "kv"
+            ? ["read", "write"]
+            : ["produce", "consume"];
+    const purpose = kind === "queue" ? "shared" : "primary";
+    return {
+      manifest: {
+        id: kind,
+        kind,
+        configSchema: z.object({}),
+        runtimes: ["test"],
+        requires: [],
+        capabilities:
+          kind === "store"
+            ? {
+                textSearch: false,
+                recordEvents: false,
+                issueStats: true,
+                tagFacets: true,
+                lastSeenRangeOnOtherSort: false,
+                deleteStrategy: "explicit",
+              }
+            : kind === "queue"
+              ? {
+                  delivery: "push",
+                  grouping: "none",
+                  maxBytes: 100,
+                  delay: true,
+                  dlq: false,
+                  visibilityTimeout: false,
+                }
+              : {},
+      },
+      config: {},
+      runtimeModule: `test-${kind}`,
+      infra: {
+        module: {
+          provider: "test",
+          component: kind,
+          outputs: { id: "string" },
+        },
+        inputs: () => ({}),
+        resources: { [purpose]: kind === "queue" ? "my-queue" : out("id") },
+        capabilities: Object.fromEntries(
+          capabilities.map((key) => [key, { [purpose]: null }]),
+        ),
+        bindings: [
+          {
+            name: kind.toUpperCase(),
+            kind: "platform",
+            platformType: kind,
+            purpose,
+            value: out("id"),
+          },
+        ],
+        ...(kind === "queue"
+          ? {
+              topics: {
+                mode: "shared" as const,
+                routes: mapTopicRoutes(() => ({
+                  physical: "shared",
+                  producerBinding: "QUEUE",
+                })),
+                settings: { shared: { extras: { maxBatchWaitSec: 10 } } },
+              },
+            }
+          : {}),
+      },
+    };
+  };
+  return {
+    name: "test",
+    providers: { test: { source: "example/test", version: "~> 1" } },
+    platform,
+    store: adapter("store"),
+    queue: adapter("queue"),
+    blob: adapter("blob"),
+    kv: adapter("kv"),
+  };
+}
+
+describe("binding presence platform", () => {
+  it("reports whole-resource grants and accepts valid literal queues and owned trigger extras", () => {
+    const stack = example();
+    expect(validateStack(stack)).toEqual([]);
+    const api = deriveDeployment(stack).functions.find(
+      (item) => item.id === "api",
+    );
+    expect(api?.bindingGrants).toContainEqual(
+      expect.objectContaining({
+        selection: "store",
+        capability: "metadata-delete",
+        enforcement: "whole-binding",
+      }),
+    );
+  });
+  it("rejects an explicitly required narrow grant", () => {
+    const stack = example();
+    stack.store.infra.bindings[0].requireScopedCapabilities = [
+      "metadata-delete",
+    ];
+    expect(
+      validateStack(stack).some((issue) =>
+        issue.message.includes("cannot enforce"),
+      ),
+    ).toBe(true);
+  });
+  it("rejects a requirement row that mandates scoped enforcement", () => {
+    const row = PORT_REQUIREMENTS.find(
+      (item) =>
+        item.kind === "store" &&
+        item.role === "api" &&
+        item.capability === "metadata-delete",
+    );
+    if (!row) throw new Error("missing requirement");
+    try {
+      row.requireScoped = true;
+      expect(
+        validateStack(example()).some((issue) =>
+          issue.message.includes("cannot enforce"),
+        ),
+      ).toBe(true);
+    } finally {
+      delete row.requireScoped;
+    }
+  });
+  it("rejects an enforced narrow capability on a child binding", () => {
+    const stack = example();
+    const child = example().store;
+    child.infra.bindings[0].name = "CHILD_STORE";
+    child.infra.bindings[0].requireScopedCapabilities = ["metadata-delete"];
+    stack.store.manifest.childKinds = { child: "store" };
+    stack.store.children = { child };
+    expect(
+      validateStack(stack).some((issue) =>
+        issue.message.includes("Child capability requires enforced scope"),
+      ),
+    ).toBe(true);
+  });
+  it("rejects invalid literal queues and trigger extras", () => {
+    const stack = example();
+    stack.queue.infra.resources.shared = "bad/queue";
+    if (stack.queue.infra.topics?.settings?.shared)
+      stack.queue.infra.topics.settings.shared.extras = { maxBatchWaitSec: 61 };
+    const issues = validateStack(stack);
+    expect(
+      issues.some((issue) => issue.message.includes("output reference")),
+    ).toBe(true);
+    expect(
+      issues.some((issue) => issue.message.includes("trigger extras")),
+    ).toBe(true);
+  });
+  it("rejects literal secret values and platforms that cannot keep them external", () => {
+    const stack = example();
+    stack.store.infra.bindings.push({
+      name: "SECRET",
+      kind: "secret",
+      purpose: "primary",
+      value: "never-snapshot-this",
+      secretDelivery: "value",
+    });
+    let issues = validateStack(stack);
+    expect(
+      issues.some((issue) =>
+        issue.message.includes("runtime environment reference"),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(issues)).not.toContain("never-snapshot-this");
+    expect(() => resolveStack(stack)).toThrow();
+    stack.store.infra.bindings[1].value = env("VALUE_SECRET");
+    expect(validateStack(stack)).toEqual([]);
+    const result = generate(resolveStack(stack), {
+      outputDirectory: "infra/generated/test",
+      modulesDirectory: "infra/modules",
+      generationEnv: { VALUE_SECRET: "never-snapshot-this" },
+      artifactPaths: {},
+    });
+    expect(JSON.stringify(result)).not.toContain("never-snapshot-this");
+    expect(
+      deriveDeployment(stack).functions.flatMap((fn) => fn.secretReads),
+    ).toEqual([]);
+    stack.platform.manifest.valueSecrets = undefined;
+    issues = validateStack(stack);
+    expect(
+      issues.some((issue) => issue.message.includes("generated files")),
+    ).toBe(true);
+  });
+  it("scrubs descriptor exceptions while value secrets are selected", () => {
+    const stack = example();
+    stack.store.infra.bindings.push({
+      name: "SECRET",
+      kind: "secret",
+      purpose: "primary",
+      value: env("SECRET"),
+      secretDelivery: "value",
+    });
+    stack.store.infra.inputs = () => {
+      throw new Error("never-log-this-secret");
+    };
+    expect(JSON.stringify(validateStack(stack))).not.toContain(
+      "never-log-this-secret",
+    );
+    stack.store.infra.bindings[1].kind = "env";
+    expect(JSON.stringify(validateStack(stack))).not.toContain(
+      "never-log-this-secret",
+    );
+  });
+});

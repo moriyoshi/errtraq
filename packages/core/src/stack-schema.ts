@@ -81,6 +81,23 @@ export const platformSchema = manifestSchema.extend({
   compute: z.enum(["function", "long-lived"]),
   provides: z.array(z.enum(ENVIRONMENT_FEATURES)),
   authorization: z.enum(["iam", "bindings", "none"]),
+  bindingAuthorization: z.literal("presence").optional(),
+  literalQueueNamePattern: z
+    .string()
+    .refine((pattern) => {
+      if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false;
+      try {
+        new RegExp(pattern);
+        return true;
+      } catch {
+        return false;
+      }
+    })
+    .optional(),
+  valueSecrets: z.literal("external").optional(),
+  queueTriggerExtrasSchema: z
+    .custom<z.ZodType<Record<string, unknown>>>((v) => v instanceof z.ZodType)
+    .optional(),
   bindingKinds: z.array(z.enum(["env", "secret", "platform"])),
   configReferenceKinds: z.array(z.enum(["env", "variable"])).optional(),
   infrastructureConfigReferences: z
@@ -115,8 +132,10 @@ const descriptorSchema = z.strictObject({
       kind: z.enum(["env", "secret", "platform"]),
       purpose: name,
       capabilities: z.array(name).min(1).optional(),
+      requireScopedCapabilities: z.array(name).min(1).optional(),
       value: infraValue,
       platformType: z.string().min(1).optional(),
+      secretDelivery: z.enum(["identifier", "value"]).optional(),
     }),
   ),
   capabilities: z.record(
@@ -155,6 +174,7 @@ const descriptorSchema = z.strictObject({
                 maxReceiveCount: z.number().int().positive().optional(),
               })
               .optional(),
+            extras: z.record(z.string(), z.unknown()).optional(),
           }),
         )
         .optional(),

@@ -4,6 +4,17 @@ function ownValue<T>(
 ): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
+function literalQueueName(
+  value: unknown,
+  pattern: string | undefined,
+): boolean {
+  if (typeof value !== "string" || !pattern) return false;
+  try {
+    return new RegExp(pattern).exec(value)?.[0] === value;
+  } catch {
+    return false;
+  }
+}
 
 import {
   type AdapterSelection,
@@ -159,6 +170,7 @@ interface AccessRequirement {
   role: FunctionRole;
   capability: string;
   purpose: string;
+  requireScoped?: boolean;
 }
 function accessRequirements(
   stack: StackConfig,
@@ -173,6 +185,7 @@ function accessRequirements(
     role: row.role,
     capability: row.capability,
     purpose: row.purpose,
+    ...(row.requireScoped ? { requireScoped: true } : {}),
   }));
   const mapping = stack.queue.infra.topics;
   if (mapping)
@@ -306,7 +319,11 @@ function deriveAccessFor(
     grants,
     bindings,
     secretReads: bindings
-      .filter((item) => item.binding.kind === "secret")
+      .filter(
+        (item) =>
+          item.binding.kind === "secret" &&
+          item.binding.secretDelivery !== "value",
+      )
       .map((item) => ({
         functionId: item.functionId,
         selection: item.selection,
@@ -391,6 +408,29 @@ function deploymentFor(
           ...item,
           identifier: qualifyValue(item.identifier, item.selection),
         })),
+      ...(stack.platform.manifest.bindingAuthorization === "presence"
+        ? {
+            bindingGrants: access.grants
+              .filter(
+                (grant) =>
+                  grant.functionId === fn.id &&
+                  bindings.some(
+                    (item) =>
+                      item.functionId === fn.id &&
+                      item.selection === grant.selection &&
+                      (item.binding.kind === "platform" ||
+                        item.binding.kind === "secret") &&
+                      item.binding.purpose === grant.purpose &&
+                      (!item.binding.capabilities ||
+                        item.binding.capabilities.includes(grant.capability)),
+                  ),
+              )
+              .map((grant) => ({
+                ...grant,
+                enforcement: "whole-binding" as const,
+              })),
+          }
+        : {}),
     })),
     triggers: [],
   };
@@ -855,6 +895,11 @@ function inspect(input: unknown): {
           "Unsafe infrastructure object key",
         );
   const all = selections(stack);
+  const hasValueSecrets = [...all.values()].some((selection) =>
+    selection.infra.bindings.some(
+      (binding) => binding.secretDelivery === "value",
+    ),
+  );
   const moduleNames = new Map<string, string>();
   for (const path of all.keys()) {
     const name = moduleName(path);
@@ -916,7 +961,12 @@ function inspect(input: unknown): {
         else sel.config = config.data;
       }
     } catch (error) {
-      fail(`${path}.config`, `Config validation failed: ${String(error)}`);
+      fail(
+        `${path}.config`,
+        hasValueSecrets
+          ? "Config validation failed"
+          : `Config validation failed: ${String(error)}`,
+      );
     }
     if (
       sel.infra.module.provider !== "local" &&
@@ -1614,13 +1664,24 @@ function inspect(input: unknown): {
         `Output ${name} requires the ${urlRole} role in platform.config.http`,
       );
   }
-  for (const key of Object.keys(stack.queue.infra.topics?.settings ?? {}))
+  for (const [key, setting] of Object.entries(
+    stack.queue.infra.topics?.settings ?? {},
+  )) {
     if (
       !Object.values(stack.queue.infra.topics?.routes ?? {}).some(
         (route) => route.physical === key,
       )
     )
       fail(`queue.infra.topics.settings.${key}`, "Unknown physical queue");
+    if (
+      setting.extras !== undefined &&
+      !platform.queueTriggerExtrasSchema?.safeParse(setting.extras).success
+    )
+      fail(
+        `queue.infra.topics.settings.${key}.extras`,
+        "Invalid or unsupported queue trigger extras",
+      );
+  }
   for (const trigger of deployment.triggers) {
     if (trigger.kind !== "queue") continue;
     if (trigger.eventSourceBinding) {
@@ -1732,6 +1793,14 @@ function inspect(input: unknown): {
       "platform.manifest.authorization",
       "No authorization requires a single long-lived process",
     );
+  if (
+    platform.bindingAuthorization === "presence" &&
+    platform.authorization !== "bindings"
+  )
+    fail(
+      "platform.manifest.bindingAuthorization",
+      "Binding presence requires binding authorization",
+    );
   for (const [path, sel] of all) {
     for (const feature of sel.manifest.requires) {
       if (
@@ -1786,7 +1855,10 @@ function inspect(input: unknown): {
             sel.infra.module.sensitiveInputs?.includes(key) ?? false,
           );
     } catch (error) {
-      fail(`${path}.infra.inputs`, String(error));
+      fail(
+        `${path}.infra.inputs`,
+        hasValueSecrets ? "Descriptor input failed" : String(error),
+      );
     }
     if (sel.existing) {
       for (const [name, val] of Object.entries(sel.existing)) {
@@ -1813,6 +1885,17 @@ function inspect(input: unknown): {
     }
     for (const [i, binding] of sel.infra.bindings.entries()) {
       const loc = `${path}.infra.bindings.${i}`;
+      if (binding.secretDelivery && binding.kind !== "secret")
+        fail(loc, "Secret delivery is valid only on a secret binding");
+      for (const capability of binding.requireScopedCapabilities ?? [])
+        if (
+          !Object.hasOwn(sel.infra.capabilities, capability) ||
+          (binding.capabilities && !binding.capabilities.includes(capability))
+        )
+          fail(
+            loc,
+            `Scoped capability ${capability} is not delivered by this binding`,
+          );
       if (!platform.bindingKinds.includes(binding.kind))
         fail(loc, `Platform does not support ${binding.kind} bindings`);
       if (
@@ -1856,7 +1939,24 @@ function inspect(input: unknown): {
       }
       if (binding.kind === "secret") {
         const value = binding.value;
-        if (!isOutputRef(value) && !isVariableRef(value))
+        if (binding.secretDelivery === "value") {
+          if (platform.valueSecrets !== "external")
+            fail(
+              loc,
+              "Platform cannot keep secret values out of generated files",
+            );
+          if (
+            !isEnvRef(value) ||
+            value.phase !== "runtime" ||
+            value.defaultValue !== undefined ||
+            value.suffix !== undefined ||
+            value.valueType !== undefined
+          )
+            fail(
+              loc,
+              "Value secret requires a runtime environment reference without a default",
+            );
+        } else if (!isOutputRef(value) && !isVariableRef(value))
           fail(loc, "Secret binding must reference a secret-store identifier");
         else if (isOutputRef(value)) {
           const target = value.selection ?? path;
@@ -1975,6 +2075,33 @@ function inspect(input: unknown): {
         `Role ${row.role} requires ${row.selection} resource ${row.purpose}`,
       );
     const resource = ownValue(sel.infra.resources, row.purpose);
+    if (platform.bindingAuthorization === "presence") {
+      const matching = sel.infra.bindings.filter(
+        (binding) =>
+          (binding.kind === "platform" || binding.kind === "secret") &&
+          binding.purpose === row.purpose &&
+          (!binding.capabilities ||
+            binding.capabilities.includes(row.capability)),
+      );
+      if (
+        !matching.length &&
+        !(
+          row.selection === "queue" &&
+          row.capability === QUEUE_CAPABILITIES.consumer
+        )
+      )
+        fail(loc, `Role ${row.role} requires a binding for ${row.capability}`);
+      if (
+        row.requireScoped ||
+        matching.some((binding) =>
+          binding.requireScopedCapabilities?.includes(row.capability),
+        )
+      )
+        fail(
+          loc,
+          `Role ${row.role} requires enforced scope for ${row.capability}; whole-resource binding cannot enforce it`,
+        );
+    }
     if (resource !== undefined)
       checkValue(
         resource,
@@ -2008,7 +2135,7 @@ function inspect(input: unknown): {
           `${path}.infra.capabilities.${capability}`,
           "Child capability has no active parent-role requirement and cannot be delivered",
         );
-    for (const [index, binding] of child.infra.bindings.entries())
+    for (const [index, binding] of child.infra.bindings.entries()) {
       if (
         !derivedChildren.bindings.some(
           (item) => item.selection === path && item.binding === binding,
@@ -2018,6 +2145,20 @@ function inspect(input: unknown): {
           `${path}.infra.bindings.${index}`,
           "Child binding has no active parent-role requirement and cannot be delivered",
         );
+      if (
+        platform.bindingAuthorization === "presence" &&
+        (binding.requireScopedCapabilities ?? []).some((capability) =>
+          derivedChildren.grants.some(
+            (grant) =>
+              grant.selection === path && grant.capability === capability,
+          ),
+        )
+      )
+        fail(
+          `${path}.infra.bindings.${index}`,
+          "Child capability requires enforced scope; whole-resource binding cannot enforce it",
+        );
+    }
   }
   for (const grant of deriveAccessFor(stack, groups).grants) {
     if (
@@ -2093,7 +2234,11 @@ function inspect(input: unknown): {
         );
       else if (
         platform.authorization !== "none" &&
-        !isOutputRef(ownValue(stack.queue.infra.resources, route.physical))
+        !isOutputRef(ownValue(stack.queue.infra.resources, route.physical)) &&
+        !literalQueueName(
+          ownValue(stack.queue.infra.resources, route.physical),
+          platform.literalQueueNamePattern,
+        )
       )
         fail(
           `queue.infra.topics.${topic}`,

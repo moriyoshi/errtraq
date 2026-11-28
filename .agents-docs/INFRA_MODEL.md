@@ -506,7 +506,7 @@ The validated view has three queue triggers. Ingest gets only
 each physical queue and the producer policies required by the core topic table. The AWS modules
 provide policy documents, and the generator renders Terraform for selected stacks.
 
-## Cloudflare fit (types only)
+## Cloudflare fit (model only)
 
 The following type sketch is copied from the same compiling test file; it is not an implementation:
 
@@ -530,20 +530,14 @@ by a `DeploymentTrigger` queue variant, while a cron trigger uses the cron varia
 binding payloads, consumer handling, provider modules, CPU settings and policy semantics remain
 future platform / adapter work; this sketch does not establish that they are implemented.
 
-Known gaps for the M6 Cloudflare platform (recorded from the M2 review, not implemented):
-
-- Binding authorization is all-or-nothing per binding: a Workers binding grants everything the
-  bound resource allows, so capability-scoped grants (`read` vs `write`) cannot be enforced by the
-  platform and policy outputs have no Cloudflare equivalent. The access derivation still decides
-  which roles receive a binding, but not what they may do with it.
-- A literal queue name is rejected as a queue resource: queue resources must be output
-  references, while a Workers queue is addressed by a plain name in configuration.
-- Secrets are values, not identifiers: a Workers secret is delivered as the value itself, whereas
-  the `secret` binding kind assumes an identifier (an ARN-like reference) that the function
-  resolves at run time.
-- Queue trigger settings are a closed set (`batchSize`, `maxConcurrency`, `visibilityTimeoutSec`,
-  `dlq`), so a Cloudflare batch timeout is rejected; the platform or queue schema needs to own
-  extra trigger settings.
+M6a prepares the model: typed platform function settings, typed construction of required routes,
+and platform-owned validation of queue trigger extras; whole-binding authorization is visible in
+the deployment view, and a requirement row or binding can require scoped enforcement instead of allowing widening.
+Platforms may accept literal queue names with an anchored validated pattern. Secret bindings
+distinguish identifier lookup from value delivery; value delivery requires an external runtime
+reference without embedded value and an explicitly supporting platform. Actual external secret
+provisioning and Workers runtime delivery remain platform work. The model does not claim that
+Cloudflare bindings enforce read-only or prefix-scoped access.
 
 ## M2b / M2c handoff
 
