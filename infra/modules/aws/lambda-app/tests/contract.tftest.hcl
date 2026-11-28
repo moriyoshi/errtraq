@@ -424,6 +424,30 @@ run "inline_policy_limit" {
   expect_failures = [aws_iam_role.function["ingest"]]
 }
 
+run "inline_policy_budget_without_bootstrap_secret" {
+  command = apply
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { worker = { roles = ["consumer"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [jsonencode({ Version = "2012-10-17", Statement = [], Extra = join("", [for i in range(1000) : "xxxxxxxxxx"]) })] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+}
+
+run "inline_policy_budget_with_bootstrap_secret" {
+  command = apply
+  variables {
+    name                  = "example"
+    tags                  = {}
+    bootstrap_secret_name = "errtraq/bootstrap/example"
+    functions             = { bootstrap = { roles = ["bootstrap"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [jsonencode({ Version = "2012-10-17", Statement = [], Extra = join("", [for i in range(1000) : "xxxxxxxxxx"]) })] } }
+    queue_triggers        = {}
+    cron_triggers         = {}
+  }
+  expect_failures = [aws_iam_role.function["bootstrap"]]
+}
+
 run "vpc_configuration" {
   command = apply
   variables {
