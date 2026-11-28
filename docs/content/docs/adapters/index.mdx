@@ -10,30 +10,36 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Port | Adapter | Package | Helper |
 | --- | --- | --- | --- |
 | Active store | SQLite | `store-sql` | `sqlite` |
-| Active store | PostgreSQL (password secret or RDS IAM) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
+| Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
 | Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |
+| Active store | Firestore | `store-firestore` | `firestoreStore` |
 | Queue | In-memory | `queue-memory` | `memoryQueue` |
 | Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
+| Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
 | Blob store | Amazon S3 | `blob-s3` | `s3Blob` |
+| Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |
+| Archive | Iceberg (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |
 | KV | In-memory | `kv-memory` | `memoryKv` |
 | KV | DynamoDB | `kv-dynamodb` | `dynamoKv` |
+| KV | Firestore | `kv-firestore` | `firestoreKv` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
+| Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |
 
 Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps), `cli` (the `errtraq` command),
-`infra-gen` (Terraform generator) and `aws-signing`.
+`infra-gen` (Terraform generator), `ui` (the web UI), `aws-signing`, `gcp-auth` and `firestore-rest`.
 
 ## Planned
 
 | Area | Planned | Milestone |
 | --- | --- | --- |
-| Archive | Iceberg via the REST catalog protocol, federated query, PII erasure with deletion vectors | M4 |
+| Archive | PII erasure with deletion vectors; an archive tier on Google Cloud | M4 |
 | Cloudflare | Workers platform, D1 store, Cloudflare Queues, R2 | M6 |
-| Further stores | MySQL, libSQL (Turso), Supabase, Firestore | M7 and later |
-| Further queues | Redis, NATS, Pub/Sub, Cloud Tasks, Service Bus | M7 and later |
-| Further blobs | GCS, Azure Blob | M7 and later |
-| Further platforms | Cloud Run, Vercel | M7 and later |
+| Further stores | MySQL, libSQL (Turso), Supabase | M7 and later |
+| Further queues | Redis, NATS, Cloud Tasks, Service Bus | M7 and later |
+| Further blobs | Azure Blob | M7 and later |
+| Further platforms | Vercel | M7 and later |
 
 Planned items have no package yet, and the dates are not committed. The authoritative list is the Milestones section of
 ARCHITECTURE.md in the repository.

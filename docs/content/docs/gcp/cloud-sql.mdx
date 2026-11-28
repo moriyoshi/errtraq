@@ -1,0 +1,71 @@
+---
+title: Cloud SQL
+description: Use an existing Cloud SQL for PostgreSQL instance as the store, with IAM database authentication.
+---
+
+```ts
+import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
+
+store: postgres({
+  mode: "cloudsql-iam",
+  instanceConnectionName: "<project>:<region>:<instance>",
+  region: "<region>",
+  database: "errtraq",
+  adminSecret: variable("SQL_ADMIN_SECRET"), // optional
+}),
+```
+
+errtraq does not create the instance: it must exist, with the `cloudsql.iam_authentication` flag on, in the
+project you deploy to. `stacks/gcp-cloudsql.ts` is the example.
+
+## Identity and privileges
+
+Every function runs as its own service account and logs in as that account's IAM database user, with a short-lived
+login token fetched for each new connection. The generated root creates one `CLOUD_IAM_SERVICE_ACCOUNT` database
+user per function and grants `roles/cloudsql.instanceUser`, conditioned on the instance (plus `roles/cloudsql.client`
+for the unix socket). A configured shared user is not accepted, because a function can only log in as itself.
+
+Terraform creates the users; SQL privileges are the bootstrap service's job. With `adminSecret` (a Secret Manager
+secret holding `{ "username": ..., "password": ... }` of a built-in user in `cloudsqlsuperuser`), the bootstrap
+service grants the bootstrap user what migrations need, runs the migrations as that user, which therefore owns the
+tables, and grants each function user access to them. Only the bootstrap service receives the secret. Use
+[remote bootstrap](/docs/gcp/bootstrap#remote-bootstrap---remote): your machine usually has no route to the instance.
+
+## Connection
+
+The default connection is the Cloud SQL unix socket that Cloud Run mounts into each service, which needs no network
+setup and no certificate handling.
+
+A private IP connection uses TCP to the instance's private address through Direct VPC egress (`vpc` and
+`vpcEgress` on `cloudRun`), with `connection: { kind: "tcp", host, port, serverCa, serverName }`. `serverCa` is the
+PEM of the instance's server CA (`serverCaCert.cert` in the Admin API), inline or from a stack variable. TLS always
+verifies the certificate chain against it, and checks the hostname against `serverName` when it is set:
+
+- With a shared (Google-managed CAS) or customer-managed server CA, `serverName` is required. Use the DNS name the
+  Admin API reports for the instance (`dnsName`, without the trailing dot). Without it, any instance under the same
+  CA would be trusted.
+- With a per-instance CA, trusting that one CA identifies the instance, so `serverName` may be left unset; the
+  certificate does not name the IP address.
+
+A wrong `serverName` fails the connection with `ERR_TLS_CERT_ALTNAME_INVALID`.
+
+errtraq creates no VPC, subnet or private services access range. The services need Direct VPC egress into a subnet
+that can reach the instance. Cloud Run keeps a serverless address in that subnet for a while after its services are
+deleted, which delays deleting the subnet.
+
+## Connection limits
+
+Each function holds a small pool per instance, so the total number of connections grows with the number of
+functions and their maximum instance counts. A shared-core instance allows few connections; size `maxInstances` in
+the per-role `settings` so the total stays under the instance's `max_connections`.
+
+## Removing a stack
+
+Cloud SQL refuses to delete an IAM database user that still owns objects or holds privileges, so `terraform destroy`
+fails on the bootstrap user, which owns the migrated tables. Before removing a stack or a function from an instance
+you keep, retire those users first: reassign or drop what they own and revoke their grants and default privileges in
+every database, then apply the Terraform change. Do not run `DROP OWNED` or `REASSIGN OWNED` without checking
+exactly what they affect.
+
+For a disposable instance whose data you do not need, delete the instance first, remove the `google_sql_user`
+resources of that instance from the Terraform state (`terraform state rm`), and then destroy.

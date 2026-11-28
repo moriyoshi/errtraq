@@ -21,12 +21,13 @@ them, so the application and its infrastructure cannot drift.
 
 ## Status
 
-errtraq is under active development. The local standalone stack and the AWS stack (Lambda, DynamoDB or PostgreSQL,
-SQS, S3) are implemented, as are releases and JavaScript sourcemap symbolication. Archiving to Iceberg and
-Cloudflare Workers are planned. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
+errtraq is under active development. The local standalone stack, the AWS stack (Lambda, DynamoDB or PostgreSQL,
+SQS, S3) and the Google Cloud stack (Cloud Run, Firestore or Cloud SQL, Pub/Sub, Cloud Storage) are implemented, as
+are releases, JavaScript sourcemap symbolication and the web UI. Archiving older events to Iceberg works on the
+standalone and AWS platforms. PII erasure and Cloudflare Workers are planned. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
 
 ## Where to go next
 
 - New here: [run it locally](/docs/getting-started/local) and [send your first event](/docs/getting-started/send-an-event).
-- Operating errtraq in production: read the [concepts](/docs/concepts) and then [deploy to AWS](/docs/aws).
+- Operating errtraq in production: read the [concepts](/docs/concepts) and then deploy to [AWS](/docs/aws) or [Google Cloud](/docs/gcp).
 - Looking something up: the [stack reference](/docs/stack-config) and the [CLI reference](/docs/cli).

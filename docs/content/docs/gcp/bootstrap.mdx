@@ -1,0 +1,81 @@
+---
+title: Bootstrap
+description: Run migrations and create the first organization, project and DSN.
+---
+
+After `terraform apply`, bootstrap runs migrations and creates the first organization, project and DSN key. The DSN
+is written to a Secret Manager secret, outside Terraform state and outputs. As on AWS, there are two paths that share
+one idempotent implementation; rerun with the same arguments if interrupted.
+
+## Direct bootstrap
+
+Runs on your machine with your application default credentials and needs network access to the store, which a
+Firestore store always has. Provide the deployed binding names in the environment; `errtraq validate` lists them.
+
+```sh
+pnpm exec errtraq bootstrap --stack stacks/gcp-firestore.ts \
+  --secret-name errtraq-bootstrap-example \
+  --ingest-url https://<ingest-service-url>/ \
+  --org my-org --project my-project
+```
+
+The command prints only the secret name. Read the latest version of the secret to get the DSN, and treat it as a
+credential. The API takes JWTs only, so no API token is created; see [signing in to the API](/docs/auth).
+
+You need the store and KV access of the selected adapters plus permission to create the secret and add and access
+its versions.
+
+## Remote bootstrap (`--remote`)
+
+When the store is reachable only from Cloud Run (a Cloud SQL instance, for example), enable the optional `bootstrap`
+role. It becomes a private Cloud Run service with no queue or schedule, which may write exactly one secret, the
+`bootstrapSecretName`, and only `operatorMembers` may invoke it.
+
+```ts
+platform: cloudRun({
+  projectId,
+  region,
+  image: variable("CLOUD_RUN_IMAGE"),
+  roles: ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
+  bootstrapSecretName: "errtraq-bootstrap-example",
+  operatorMembers: ["serviceAccount:<operator service account email>"],
+}),
+```
+
+After `terraform apply`:
+
+```sh
+pnpm exec errtraq bootstrap --remote --stack stacks/gcp-cloudsql.ts \
+  --service-url "$(terraform -chdir=infra/generated/gcp-cloudsql output -raw bootstrap_url)" \
+  --ingest-url https://<ingest-service-url>/ --org my-org --project my-project
+```
+
+The command calls `<service url>/_errtraq/bootstrap` with a Google ID token for the stack's OIDC audience
+(`oidcAudience`, `errtraq-push` by default) and prints ids, slugs and whether each record was created or already
+existed. The DSN goes to the secret and is never returned or logged. `--secret-name` and `--function-name` are not
+accepted with `--remote` on Cloud Run.
+
+### The operator's ID token
+
+A user account cannot mint an ID token for a custom audience, so the operator member is normally a service
+account that you impersonate. Either point `GOOGLE_APPLICATION_CREDENTIALS` at a key of that service account, or
+mint the token with impersonation and pass it alone:
+
+```sh
+export ERRTRAQ_GCP_ID_TOKEN="$(gcloud auth print-identity-token \
+  --impersonate-service-account=<operator service account email> --audiences=errtraq-push)"
+```
+
+Impersonation needs `roles/iam.serviceAccountTokenCreator` on that service account for your own account. The token
+expires after an hour.
+
+## Flags
+
+| Flag | Direct | Remote |
+| --- | --- | --- |
+| `--stack` | required | required |
+| `--ingest-url` | required | required |
+| `--org`, `--project` | required | required |
+| `--secret-name` | required | not accepted |
+| `--service-url` | not accepted | required |
+| `--issue-events`, `--new-issues` | optional | optional |

@@ -42,7 +42,7 @@ jobs:
           SENTRY_AUTH_TOKEN=$TOKEN sentry-cli sourcemaps upload --release "$GITHUB_SHA" ./dist
 ```
 
-Documentation: <https://docs.github.com/en/actions/reference/security/oidc> (issuer, claims such as `repository`,
+Documentation: [https://docs.github.com/en/actions/reference/security/oidc](https://docs.github.com/en/actions/reference/security/oidc) (issuer, claims such as `repository`,
 `repository_owner`, `ref`, `environment`, `workflow_ref`, the `id-token: write` permission and the
 `ACTIONS_ID_TOKEN_REQUEST_URL` / `ACTIONS_ID_TOKEN_REQUEST_TOKEN` variables with `&audience=`). That page does not state
 the signing algorithm, the key URL or the token lifetime; the preset assumes RS256 and discovery, which you can override
@@ -72,7 +72,7 @@ upload-sourcemaps:
       SENTRY_AUTH_TOKEN=$ERRTRAQ_TOKEN sentry-cli sourcemaps upload --release "$CI_COMMIT_SHA" ./dist
 ```
 
-Documentation: <https://docs.gitlab.com/ci/secrets/id_token_authentication/>: the issuer is the GitLab instance domain,
+Documentation: [https://docs.gitlab.com/ci/secrets/id_token_authentication/](https://docs.gitlab.com/ci/secrets/id_token_authentication/): the issuer is the GitLab instance domain,
 tokens are RS256, the `aud` is set per token in `id_tokens`, and the claims include `project_path`, `namespace_path`,
 `ref`, `ref_type`, `ref_protected` and `environment`. The token expires at the job timeout when one is set, otherwise
 after 5 minutes. That page does not name the key URL; the preset uses OpenID discovery on the issuer.

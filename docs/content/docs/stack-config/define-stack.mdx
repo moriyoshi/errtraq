@@ -29,7 +29,7 @@ export default defineStack({
 | `queue` | yes | `memoryQueue` or `sqsQueue({ mode: "shared" or "per-topic" })`. |
 | `blob` | yes | `fsBlob` or `s3Blob`. |
 | `kv` | yes | `memoryKv` or `dynamoKv`. |
-| `archive` | no | Reserved for the planned Iceberg archive (milestone M4); no adapter exists yet. |
+| `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone and AWS Lambda only; Cloud Run rejects it. |
 | `providers` | for cloud | Terraform providers: `source`, `version`, optional `region` and `tags`. |
 | `backend` | no | Terraform backend: `{ type, config }`. |
 | `variables` | no | Terraform input variables (see [variables](/docs/stack-config/variables-and-outputs)). |

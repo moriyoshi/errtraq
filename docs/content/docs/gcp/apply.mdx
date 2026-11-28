@@ -1,0 +1,52 @@
+---
+title: Plan and apply
+description: Run the generated Terraform root and the credentials it uses.
+---
+
+errtraq generates the Terraform; you run it.
+
+```sh
+cd infra/generated/gcp-firestore
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
+terraform output
+```
+
+Review the plan before applying it. In particular, check which services are public: only the ingest and API
+services take unauthenticated requests (Cloud Run's invoker check is disabled on them, without an `allUsers`
+binding, so organization policies that restrict IAM members to a domain still allow the deployment). Every other
+service is invoked only by the push service account (consumer, record), the scheduler service account (cron) or
+the operator members (bootstrap).
+
+Use your own backend and state handling, as on AWS. Generated state stays out of version control.
+
+## Credentials
+
+Terraform's `google` provider uses application default credentials. For a long apply prefer
+`gcloud auth application-default login` to an exported `GOOGLE_OAUTH_ACCESS_TOKEN`, which expires after an hour and
+cannot be refreshed. Keep both unset when using application default credentials, since an exported token takes
+precedence.
+
+The CLI resolves operator credentials the same way: `GOOGLE_APPLICATION_CREDENTIALS` (a service account key or an
+authorized user file), then the gcloud application default credentials file. Deployed services never read either; they
+use the metadata server.
+
+## Firestore indexes
+
+A Firestore store creates many composite indexes. If the apply fails on Firestore's limit of concurrent index
+builds, make a new plan and apply with `terraform apply -parallelism=1`. Index builds can take several minutes.
+
+## Outputs
+
+`ingest_url` and `api_url` are the service URLs. The ingest URL is the base of your DSN host; do not include a DSN
+key in it. Stacks with the bootstrap role also output `bootstrap_url`, which [bootstrap](/docs/gcp/bootstrap)
+needs.
+
+## Destroy
+
+`terraform destroy` removes what the root manages. Things created outside it stay: the Artifact Registry repository
+and images, the bootstrap secret (created by the bootstrap command), and the enabled APIs. Deleted custom roles are
+soft-deleted for a while, and a new apply with the same stack name restores them. Firestore database ids stay
+blocked for a while after deletion, so pick a new stack name to redeploy immediately. For a Cloud SQL store, see
+[Cloud SQL](/docs/gcp/cloud-sql#removing-a-stack).

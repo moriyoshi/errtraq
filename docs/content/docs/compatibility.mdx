@@ -17,7 +17,8 @@ errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 | Issue and event read and update API under `/api/0/` | Minimal subset, in progress |
 | Releases, chunk upload, artifact bundles (`sentry-cli sourcemaps upload`, debug IDs) | Available |
 | JavaScript sourcemap symbolication (debug-ID artifact bundles) | Available |
-| Archiving old events to Iceberg, PII erasure | Planned (milestone M4), not yet available |
+| Archiving old events to Iceberg | Supported on the standalone and AWS Lambda platforms; queries read both tiers |
+| PII erasure | Planned (milestone M4); `erasure-requests` returns 501 |
 | Notifications and alerts | Not implemented |
 
 ## What "accepted and dropped" means

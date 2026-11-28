@@ -1,0 +1,63 @@
+---
+title: Build, push and generate
+description: Build the container image, push it by digest and generate the Terraform root.
+---
+
+```sh
+export ERRTRAQ_GCP_PROJECT=<project> ERRTRAQ_GCP_REGION=<region>
+pnpm exec errtraq validate --stack stacks/gcp-firestore.ts
+pnpm exec errtraq build --stack stacks/gcp-firestore.ts
+```
+
+## build
+
+Writes one bundle per function, `<function id>/index.mjs`, and a `Dockerfile` to `dist/<stack name>`. A single image
+carries every function's bundle; each Cloud Run service sets its container command to its own bundle. The image is
+non-root and Node-based, and needs no build step inside the container.
+
+Build from a clean checkout at a commit: the bundles include the workspace sources as they are on disk.
+
+## Build and push the image
+
+Cloud Run runs `linux/amd64`. Build for that platform even on an arm64 machine, push to your Artifact Registry
+repository, and pass the image **by digest**:
+
+```sh
+IMAGE=<region>-docker.pkg.dev/<project>/<repository>/errtraq-app:<tag>
+docker build --platform linux/amd64 -t "$IMAGE" dist/gcp-firestore
+docker push "$IMAGE"
+export TF_VAR_CLOUD_RUN_IMAGE="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+```
+
+The example stacks take the image from the `CLOUD_RUN_IMAGE` stack variable. A literal `image` in the stack must be a
+`name@sha256:<digest>` reference; a tag alone is rejected. Pass a digest through the variable too, so a deployment
+always names the exact image it runs.
+
+To log in to the registry, `gcloud auth configure-docker <region>-docker.pkg.dev` adds a credential helper to your
+Docker configuration. If you would rather not change it, pipe `gcloud auth print-access-token` into
+`docker login -u oauth2accesstoken --password-stdin <region>-docker.pkg.dev` with a separate `DOCKER_CONFIG`: a
+`credHelpers` entry for the registry overrides a token login.
+
+## infra generate
+
+```sh
+pnpm exec errtraq infra generate --stack stacks/gcp-firestore.ts
+```
+
+Writes a Terraform root to `infra/generated/<stack name>`, with the same flags as on AWS (see
+[build and generate](/docs/aws/build-and-generate)). The root uses the `hashicorp/google` provider 8.x.
+
+## Web UI hosting
+
+Set `ui: { directory: "../packages/ui/dist" }` on `cloudRun` and `errtraq build` copies the built UI into the image;
+the API service serves it on the same origin, so no CORS is needed. The api role must be in a service of its own (not
+shared with ingest). `stacks/gcp-firestore-ui.ts` is the example.
+
+To put the UI and API behind Identity-Aware Proxy without a load balancer, set `iap: { members: [...] }` together
+with `proxyAuth` using the `google-iap` preset. IAP then also blocks DSN clients, JWT API clients such as
+`sentry-cli`, and Pub/Sub and Scheduler calls, so ingest, consumer and cron must be split away from the API service.
+
+## Emulate locally
+
+`pnpm emulate:gcp-ui` builds the generated Cloud Run UI stack and runs it against local emulators. It does not
+prove IAM, IAP, Cloud Run limits or cold starts.

@@ -1,0 +1,65 @@
+---
+title: Deploying to Google Cloud
+description: Overview of the Google Cloud stack and the deployment flow.
+---
+
+The Google Cloud stack runs every function as a Cloud Run service from one container image. Pub/Sub push
+subscriptions deliver the queue, Cloud Scheduler triggers the cron jobs, Cloud Storage holds raw envelopes, and the
+store is either Firestore or an existing Cloud SQL for PostgreSQL instance. Firestore also serves the KV (rate
+counters). The shipped examples are `stacks/gcp-firestore.ts` and `stacks/gcp-cloudsql.ts`.
+
+<Callout type="warn">
+The Google Cloud adapters have passed two real deployments (Firestore, and Cloud SQL over the unix socket and private
+IP), but errtraq is pre-release software. Test your own configuration in a non-production project first. There is
+no archive tier on Google Cloud yet.
+</Callout>
+
+## The flow
+
+<Steps>
+<Step>
+### Write or copy a stack file
+
+See [defineStack](/docs/stack-config/define-stack) and the Cloud Run settings in
+[platforms](/docs/stack-config/platforms). The examples read the project and region from `ERRTRAQ_GCP_PROJECT` and
+`ERRTRAQ_GCP_REGION` and have no default for either.
+</Step>
+<Step>
+### Build, push the image and generate Terraform
+
+`errtraq build`, `docker build` and `docker push`, then `errtraq infra generate`. See
+[build and push](/docs/gcp/build-and-push).
+</Step>
+<Step>
+### Plan and apply
+
+Run Terraform yourself. See [plan and apply](/docs/gcp/apply).
+</Step>
+<Step>
+### Bootstrap
+
+Create the first organization, project and DSN. See [bootstrap](/docs/gcp/bootstrap).
+</Step>
+</Steps>
+
+## Prerequisites
+
+- Terraform 1.9 or newer, the `gcloud` CLI, and Docker (or another OCI builder) on the operator machine.
+- Node.js `^22.18.0` or `>=23.6.0` on the machine that runs the CLI.
+- A Google Cloud project you control, with these APIs enabled. errtraq does not enable APIs for you.
+
+| API | Used for |
+| --- | --- |
+| `run.googleapis.com` | the Cloud Run services |
+| `pubsub.googleapis.com` | topics, push subscriptions and dead-letter topics |
+| `cloudscheduler.googleapis.com` | the cron jobs |
+| `firestore.googleapis.com` | the Firestore store and KV databases |
+| `secretmanager.googleapis.com` | the bootstrap secret holding the DSN |
+| `storage.googleapis.com` | the blob bucket |
+| `iam.googleapis.com`, `iamcredentials.googleapis.com` | service accounts, custom roles and operator ID tokens |
+| `cloudresourcemanager.googleapis.com` | project IAM bindings |
+| `artifactregistry.googleapis.com` | the image repository |
+| `sqladmin.googleapis.com` | only with a Cloud SQL store |
+| `compute.googleapis.com`, `servicenetworking.googleapis.com` | only with a private IP Cloud SQL connection and Direct VPC egress |
+
+- An Artifact Registry Docker repository for the image. It is yours to create and keep: no generated root manages it.
