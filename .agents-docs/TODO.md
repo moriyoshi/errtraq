@@ -285,7 +285,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] AUTH-a: run the real-cloud verification with the new auth: GCP run 1 and run 2 (`G8_RUN1_PLAN.md` 1.3, `G8_RUN2_PLAN.md` section 1: generate the key, set `ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE` / `ERRTRAQ_GCP_ERRTRAQ_KEY`) and the AWS real-deployment runs (mint a token with `errtraq token mint` after bootstrap). None of it was run by AUTH-a.
 - [ ] AUTH-a: run the opt-in real `sentry-cli` e2e (`ERRTRAQ_SENTRY_CLI`) with the JWT; AUTH-a checked the client's source only (Bearer token sent unchanged, chunk upload forced onto the same header), the CLI is not installed on the host.
 - [ ] AUTH-a: GitHub Actions' token lifetime, signing algorithm and key URL are not stated on the page the preset follows (it assumes RS256 and discovery); GitLab's key URL is not on its page either (discovery assumed). Confirm against a real workflow / instance.
-- [ ] AUTH-a: the UI e2e covers sign-in through the fake provider and the pasted `errtraq dev` JWT, not the built-in development issuer in a browser (it is covered by Node tests of the PKCE flow). Add a Playwright case that uses `.env.development`-style config against `errtraq dev`.
+- [x] AUTH-a: exercise the built-in development issuer in Playwright using the Vite development configuration against `errtraq dev`.
 - [ ] AUTH-a: the Cloud Run and Lambda `issuers.*.jwks` as a stack variable of type `json` validates and is delivered, but no example stack uses it; add one when the first real deployment trusts an errtraq key.
 
 ## UI-h follow-ups

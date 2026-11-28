@@ -7,7 +7,7 @@ import {
 } from "node:http";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { build, preview } from "vite";
+import { build, createServer as createViteServer, preview } from "vite";
 import { type FakeIdp, startFakeIdp } from "./fake-idp.ts";
 import { seed } from "./seed.mjs";
 
@@ -56,6 +56,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let errors = "";
   const idp: FakeIdp = await startFakeIdp(await freePort());
   const serverPort = await freePort();
+  const devUiPort = await freePort();
   const server: ChildProcess = spawn(
     process.execPath,
     [
@@ -75,6 +76,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         // The key list builds DSNs from this origin, so the settings page shows a real one.
         ERRTRAQ_PUBLIC_URL: `http://127.0.0.1:${serverPort}`,
         ERRTRAQ_OIDC_ISSUER: idp.issuer,
+        ERRTRAQ_DEV_UI_ORIGIN: `http://127.0.0.1:${devUiPort}`,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -88,11 +90,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let previewServer: Awaited<ReturnType<typeof preview>> | undefined;
   let ssoServer: Awaited<ReturnType<typeof preview>> | undefined;
   let proxyUi: Awaited<ReturnType<typeof preview>> | undefined;
+  let devUi: Awaited<ReturnType<typeof createViteServer>> | undefined;
   let signingProxy: HttpServer | undefined;
   const teardown = async () => {
     await previewServer?.close();
     await ssoServer?.close();
     await proxyUi?.close();
+    await devUi?.close();
     await new Promise((r) => (signingProxy ? signingProxy.close(r) : r(0)));
     await idp.close();
     if (server.exitCode === null) {
@@ -224,6 +228,24 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     process.env.ERRTRAQ_PROXY_UI_URL = `http://127.0.0.1:${proxyPort}`;
     process.env.ERRTRAQ_PROXY_DIRECT_URL = `http://127.0.0.1:${proxyUiPort}`;
     process.env.ERRTRAQ_TOKEN = token;
+    // Load .env.development as the normal Vite dev command does; only the issuer's port
+    // differs because this run uses a free port. The client ID comes from that file.
+    const previousIssuer = process.env.VITE_ERRTRAQ_OIDC_ISSUER;
+    process.env.VITE_ERRTRAQ_OIDC_ISSUER = `${origin}/_dev/oidc`;
+    try {
+      devUi = await createViteServer({
+        root: uiRoot,
+        logLevel: "error",
+        server: { host: "127.0.0.1", port: devUiPort, strictPort: true },
+      });
+      await devUi.listen();
+    } finally {
+      if (previousIssuer === undefined)
+        delete process.env.VITE_ERRTRAQ_OIDC_ISSUER;
+      else process.env.VITE_ERRTRAQ_OIDC_ISSUER = previousIssuer;
+    }
+    process.env.ERRTRAQ_DEV_UI_URL = `http://127.0.0.1:${devUiPort}`;
+    process.env.ERRTRAQ_DEV_ISSUER = `${origin}/_dev/oidc`;
     return teardown;
   } catch (error) {
     await teardown();

@@ -20,6 +20,10 @@ export default defineStack({
     publicUrl: env("ERRTRAQ_PUBLIC_URL", {
       defaultValue: "http://127.0.0.1:8787",
     }),
+    // Register the independently allocated Vite development origin with the dev issuer.
+    apiCorsOrigins: [
+      process.env.ERRTRAQ_DEV_UI_ORIGIN ?? "http://127.0.0.1:5173",
+    ],
     rateLimit: 10000,
     roles: ["ingest", "api", "consumer", "cron"],
     split: [],

@@ -105,6 +105,7 @@ single sign-on (below). For a local server:
    `http://127.0.0.1:8787/_dev/oidc`, so the "Sign in with single sign-on" button works with no
    identity provider and no password (it signs in as the fixed local user "Local developer").
    This issuer exists on loopback standalone servers only.
+   `pnpm e2e:ui` also exercises this flow against a loopback Vite dev server and `errtraq dev`.
 3. A deployed stack: mint one with your errtraq key (`errtraq token mint --key ... --stack ...
    --org ...`), or sign in through your identity provider. See `ARCHITECTURE.md`.
 
