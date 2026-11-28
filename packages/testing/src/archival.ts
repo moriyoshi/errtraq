@@ -93,6 +93,24 @@ export interface Scenario {
   activeOldIds(): Promise<EventId[]>;
 }
 
+/**
+ * Builds the archive of one scenario from the scenario's clock, so an external archive (the native
+ * Iceberg store, for example) stamps its snapshots on the same time the suites advance.
+ */
+export type ScenarioArchive = (clock: FakeClock) => Promise<ArchiveStore>;
+
+/** `scenario` over a fresh clock and, when given, a fresh external archive built from that clock. */
+export async function freshScenario(
+  factory: () => Promise<ActiveStore>,
+  archive?: ScenarioArchive,
+): Promise<Scenario> {
+  const clock = new FakeClock(NOW);
+  return scenario(factory, {
+    clock,
+    ...(archive ? { archive: await archive(clock) } : {}),
+  });
+}
+
 export async function scenario(
   factory: () => Promise<ActiveStore>,
   options: {
@@ -101,10 +119,12 @@ export async function scenario(
     maxRows?: number;
     /** An external ArchiveStore (for example the real engine) instead of the in-memory one. */
     archive?: ArchiveStore;
+    /** The clock the scenario's workers run on; pass the one an external archive follows. */
+    clock?: FakeClock;
   } = {},
 ): Promise<Scenario> {
   const store = await factory();
-  const clock = new FakeClock(NOW);
+  const clock = options.clock ?? new FakeClock(NOW);
   const blobs = new MemoryBlobStore();
   const archive = options.archive ?? new MemoryArchiveStore();
   const sent: Scenario["sent"] = [];
@@ -292,10 +312,14 @@ class GatedInjector extends FaultInjector {
 }
 
 /** The archival crash-safety suite, parameterized by the active store under test. */
-export function archivalSuite(factory: () => Promise<ActiveStore>) {
+export function archivalSuite(
+  factory: () => Promise<ActiveStore>,
+  suiteOptions: { archive?: ScenarioArchive } = {},
+) {
+  const fresh = () => freshScenario(factory, suiteOptions.archive);
   describe("archival worker (M4b)", () => {
     it("archives everything below the cutoff, re-inlines and deletes overflow payloads", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const result = await s.worker().run(projectId);
       expect(result).toMatchObject({ status: "done", batches: 3, rows: 5 });
       expect(result.lagMs).toBeGreaterThan(0);
@@ -314,21 +338,21 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("is a no-op on a second run and reports no lag", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const again = await s.worker().run(projectId);
       expect(again).toMatchObject({ status: "done", batches: 0, lagMs: 0 });
     });
 
     it("skips an unknown project", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       expect((await s.worker().run("999" as ProjectId)).status).toBe(
         "missing-project",
       );
     });
 
     it("archives a late event inserted below the watermark on the next run", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const before = await s.store.meta.getArchiveState(projectId);
       const late = await s.addOld("late");
@@ -345,7 +369,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("leaves a live lease alone and takes over an expired one", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const faults = new FaultInjector().arm({
         op: "events.deleteBatch",
         nth: 1,
@@ -366,7 +390,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("stops at 60% of the time budget and sends a keyed continuation", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const slow = withAppend(s.archive, async (batch) => {
         s.clock.advance(0.61 * TIMEOUT_MS);
         return s.archive.append(batch);
@@ -396,7 +420,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("handles an archive.project delivery and rejects malformed ones", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const results = await s.worker().handle([
         {
           id: "1",
@@ -422,7 +446,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("retries a delivery whose run failed", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const faults = new FaultInjector().arm({
         op: "archive.append",
         nth: 1,
@@ -440,7 +464,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("stops a stale holder at its next CAS after the new owner finished the batch", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       // A stalls in DELETE of batch 0 (after MARK); B takes over once A's lease expired.
       const gated = new GatedInjector("events.deleteBatch", 1);
       const a = s.worker({ faults: gated, owner: "A" }).run(projectId);
@@ -465,7 +489,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("fences a stale holder at the committing CAS, so it cannot append", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       // A scanned its rows but stalls before the CAS that records `committing`.
       const gated = new GatedInjector("meta.compareAndSetArchiveState", 2);
       const appended: string[] = [];
@@ -496,7 +520,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("catches an append racing a takeover with the same batch id", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       // A recorded `committing` and stalls right before its append; B abandons and re-commits the
       // batch under the same id; A's late append is then a no-op and its MARK CAS fails.
       const gated = new GatedInjector("archive.append", 1);
@@ -521,7 +545,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
 
     it("survives a crash before and after every operation of the six-step machine", async () => {
       const dry = new FaultInjector();
-      const probe = await scenario(factory);
+      const probe = await fresh();
       await probe.worker({ faults: dry }).run(projectId);
       const calls = dry.calls();
       const cells: { op: string; nth: number; when: "before" | "after" }[] = [];
@@ -544,7 +568,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
       for (const cell of cells) {
         const label = `${cell.op}#${cell.nth} ${cell.when}`;
         try {
-          const s = await scenario(factory);
+          const s = await fresh();
           const faults = new FaultInjector().arm(cell);
           await s
             .worker({ faults })
@@ -568,7 +592,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
 
     it("probes hasBatch when it resumes a committing batch, crashing around the probe", async () => {
       for (const when of ["before", "after"] as const) {
-        const s = await scenario(factory);
+        const s = await fresh();
         // the append took effect but the worker died before MARK: state is `committing`
         const first = new FaultInjector().arm({
           op: "archive.append",
@@ -603,7 +627,7 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("abandons a committing batch the archive never saw and rebuilds it under the same id", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const first = new FaultInjector().arm({
         op: "archive.append",
         nth: 1,
@@ -628,7 +652,11 @@ export function archivalSuite(factory: () => Promise<ActiveStore>) {
 }
 
 /** Archive-side housekeeping (M4h) over the archival scenario; `factory` supplies the active store. */
-export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
+export function housekeepingSuite(
+  factory: () => Promise<ActiveStore>,
+  suiteOptions: { archive?: ScenarioArchive } = {},
+) {
+  const fresh = () => freshScenario(factory, suiteOptions.archive);
   const FIRED = NOW as Timestamp;
   function logs() {
     const entries: { level: string; message: string; fields?: unknown }[] = [];
@@ -661,7 +689,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
 
   describe("archive housekeeping (M4h)", () => {
     it("hard retention deletes archive rows past archiveRetentionDays and keeps younger ones", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const keep = options(s, { archiveRetentionDays: 90 });
       expect(await runArchiveHousekeeping(keep.options, FIRED)).toMatchObject({
@@ -683,7 +711,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("skips hard retention for a project whose retentionDays is not below archiveRetentionDays", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const run = options(s, { archiveRetentionDays: 1 });
       expect(await runArchiveHousekeeping(run.options, FIRED)).toMatchObject({
@@ -694,7 +722,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("rejects a non-positive archiveRetentionDays", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await expect(
         runArchiveHousekeeping(
           options(s, { archiveRetentionDays: 0 }).options,
@@ -704,7 +732,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("leaves a project alone while another holder has a live lease", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const holder = s.worker({ owner: "other" });
       const lease = await holder.acquire(projectId);
@@ -723,7 +751,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("finishes a batch a crashed worker left in flight before deleting, never racing it", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const faults = new FaultInjector().arm({
         op: "archive.append",
         nth: 1,
@@ -759,7 +787,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("sweeps orphan overflow manifests under the lease, not the payloads, and not a busy project's", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const enc = (id: string) => encodeURIComponent(id);
       const orphan = `archive-overflow/${enc(`${projectId}/7`)}-w9-0.json`;
       const busyOrphan = `archive-overflow/${enc("2/1")}-w9-0.json`;
@@ -793,7 +821,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("raises the lag alarm for an un-archived backlog and not after archival", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const lagging = options(s, { lagAlarmMs: 60_000 });
       expect(
         await runArchiveHousekeeping(lagging.options, FIRED),
@@ -813,7 +841,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("expires snapshots only when configured and tolerates engines without support", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       const calls: Timestamp[] = [];
       const archive: ArchiveStore = {
         ...s.archive,
@@ -849,7 +877,7 @@ export function housekeepingSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("purges a deleted project's archive rows under its lease and refuses while it is busy", async () => {
-      const s = await scenario(factory);
+      const s = await fresh();
       await s.worker().run(projectId);
       const run = options(s);
       const holder = s.worker({ owner: "other" });

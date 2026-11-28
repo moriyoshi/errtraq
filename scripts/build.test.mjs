@@ -35,6 +35,17 @@ describe("build output freshness", () => {
       "nested/old.ts",
     ]);
   });
+  it("ignores test-support directories, which package builds exclude", async () => {
+    expect(
+      await staleOutputs(
+        await fixture({
+          "src/a.ts": 100,
+          "dist/a.js": 200,
+          "src/native/test-support/rig.ts": 300,
+        }),
+      ),
+    ).toEqual([]);
+  });
   it("accepts an output emitted in the same instant as its source", async () => {
     expect(
       await staleOutputs(await fixture({ "src/a.ts": 100, "dist/a.js": 100 })),

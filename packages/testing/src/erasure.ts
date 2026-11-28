@@ -11,7 +11,7 @@ import {
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
-import { type Scenario, scenario } from "./archival.js";
+import { type Scenario, type ScenarioArchive, scenario } from "./archival.js";
 import {
   FaultInjector,
   faultyActiveStore,
@@ -24,9 +24,11 @@ import {
   IdentitySubjectReducer,
   MemorySubjectIndex,
 } from "./memory-subject.js";
+import { FakeClock } from "./shared.js";
 
 const projectId = "1" as ProjectId;
 const TIMEOUT_MS = 60_000;
+const NOW = "2024-03-01T00:00:00.000Z";
 const SUBJECT = "subject@example.org";
 const OTHER = "bystander@example.org";
 const day = (iso: string) => iso as Timestamp;
@@ -99,12 +101,20 @@ const isInjected = (error: unknown): boolean =>
  */
 export async function erasureScenario(
   factory: () => Promise<ActiveStore>,
-  options: { archive?: ArchiveStore; seedArchive?: boolean } = {},
+  options: {
+    archive?: ArchiveStore | ScenarioArchive;
+    seedArchive?: boolean;
+  } = {},
 ): Promise<ErasureScenario> {
+  const clock = new FakeClock(NOW);
   const s = await scenario(factory, {
     old: 0,
     maxRows: 10,
-    archive: options.archive,
+    clock,
+    archive:
+      typeof options.archive === "function"
+        ? await options.archive(clock)
+        : options.archive,
   });
   const kv = new MemoryKV(s.clock);
   const reducer = new IdentitySubjectReducer();
@@ -216,7 +226,10 @@ export async function erasureScenario(
         try {
           await self.worker({ ...o, ...(faults ? { faults } : {}) }).run();
         } catch (error) {
-          if (!isInjected(error)) throw error;
+          // An archive that does its own IO (the native Iceberg store) wraps a fault injected below
+          // the port in its own error; once the injector fired, that error is the fault's effect.
+          if (!isInjected(error) && !(faults && faults.fired.length > 0))
+            throw error;
         }
         const request = await self.request(id);
         if (request.state === "done") return request;
@@ -276,12 +289,12 @@ export async function expectNoPii(e: ErasureScenario, id: string) {
 
 /**
  * The M4j erasure ledger suite. With `archive`, every scenario runs against that archive (a fresh
- * one per call) instead of the in-memory fake, for example the DuckDB engine; the archive must be
+ * one per scenario, built from the scenario's clock) instead of the in-memory fake, for example the DuckDB engine; the archive must be
  * able to run `hardErase` to completion for the suite to reach `archive-erased`.
  */
 export function erasureSuite(
   factory: () => Promise<ActiveStore>,
-  suiteOptions: { archive?: () => Promise<ArchiveStore> } = {},
+  suiteOptions: { archive?: ScenarioArchive } = {},
 ) {
   const erasureScenario = async (
     f: () => Promise<ActiveStore>,
@@ -289,9 +302,7 @@ export function erasureSuite(
   ) =>
     scenarioOf(f, {
       ...options,
-      ...(suiteOptions.archive
-        ? { archive: await suiteOptions.archive() }
-        : {}),
+      ...(suiteOptions.archive ? { archive: suiteOptions.archive } : {}),
     });
   describe("erasure ledger (M4j)", () => {
     it("walks received to done, masking both tiers and keeping the other subject intact", async () => {

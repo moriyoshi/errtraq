@@ -16,8 +16,10 @@ export async function staleOutputs(packageDirectory) {
     });
     for (const entry of entries) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await walk(path);
-      else if (
+      // `test-support/` holds test-only modules that package tsconfigs exclude from the build.
+      if (entry.isDirectory()) {
+        if (entry.name !== "test-support") await walk(path);
+      } else if (
         entry.name.endsWith(".ts") &&
         !entry.name.endsWith(".test.ts") &&
         !entry.name.endsWith(".testing.ts") &&
