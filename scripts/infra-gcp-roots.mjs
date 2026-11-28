@@ -57,6 +57,7 @@ const delivered = [
   "ERRTRAQ_AUTH_CONFIG",
   "ERRTRAQ_API_CORS_ORIGINS",
   "ERRTRAQ_UI_DIR",
+  "ERRTRAQ_LOG_LEVEL",
 ];
 const test = `mock_provider "google" {
   mock_data "google_client_config" { defaults = { project = "example-project" } }
@@ -80,6 +81,10 @@ run "generated_root" {
   assert {
     condition = alltrue([for id, env in module.platform.test_env : length(setsubtract(keys(env), setunion(keys(output.expected_env[id]), toset(${JSON.stringify(delivered)})))) == 0])
     error_message = "A function received an environment variable the deployment view does not give it."
+  }
+  assert {
+    condition = alltrue([for id, env in module.platform.test_env : lookup(env, "ERRTRAQ_LOG_LEVEL", null) == output.expected_log_level])
+    error_message = "Every service must receive the configured log level."
   }
   assert {
     condition = alltrue([for id, documents in output.expected_policies : toset(module.platform.test_bindings[id]) == toset(flatten([for document in documents : [for binding in jsondecode(document) : "\${binding.role}|\${binding.resource}"]]))])
@@ -226,6 +231,7 @@ export function prepareGcpRoot(parent, name, version) {
       : [];
   const expectations = {
     expected_env: env,
+    expected_log_level: render(stack.platform.config.logLevel, "platform"),
     expected_policies: policies,
     expected_secret_reads: secretReads,
     expected_queues: queues,

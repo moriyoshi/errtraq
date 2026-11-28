@@ -120,8 +120,8 @@ describe("Cloud Run build", () => {
     expect(bundle).toContain("ERRTRAQ_PUSH_SERVICE_ACCOUNT");
     expect(bundle).toContain("ERRTRAQ_HOST");
     expect(bundle).not.toContain("GOOGLE_APPLICATION_CREDENTIALS");
-    // Debug logging (the push envelope field names) is off unless ERRTRAQ_LOG_LEVEL=debug.
-    expect(bundle).toMatch(/ERRTRAQ_LOG_LEVEL\s*===\s*"debug"/);
+    expect(bundle).toContain("ERRTRAQ_LOG_LEVEL");
+    expect(bundle).toContain("createCloudRunLogger");
     // The platform's grant user list reaches the store through the host bindings (G8 run 2).
     expect(bundle).toMatch(
       /gcpHostBindings\(\s*auth,\s*\(request\)\s*=>\s*verifyPush\(request\.headers\),\s*process\.env\s*\)/,

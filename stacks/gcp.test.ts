@@ -178,6 +178,11 @@ describe.each(Object.keys(stacks) as (keyof typeof stacks)[])("%s", (name) => {
     const { stack, generate } = await fresh(name);
     const result = generate(stack, options);
     if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    for (const fn of Object.values(root.module.platform.functions) as {
+      environment: Record<string, string>;
+    }[])
+      expect(fn.environment.ERRTRAQ_LOG_LEVEL).toBe("info");
     expect(result.files["providers.tf.json"]).toMatchSnapshot("providers");
     expect(result.files["main.tf.json"]).toMatchSnapshot("main");
     const providers = JSON.parse(result.files["providers.tf.json"] ?? "{}");
@@ -231,6 +236,44 @@ const platform = (extra: Record<string, unknown> = {}) =>
     ...extra,
   } as never);
 describe("GCP stack validation", () => {
+  it("rejects an adapter binding that collides with the log level", async () => {
+    const found = await issues((base) => ({
+      blob: {
+        ...base.blob,
+        infra: {
+          ...base.blob.infra,
+          bindings: [
+            {
+              name: "ERRTRAQ_LOG_LEVEL",
+              kind: "env",
+              purpose: "primary",
+              value: "debug",
+            },
+          ],
+        },
+      },
+    }));
+    expect(found.join("\n")).toContain("Reserved binding name");
+  });
+  it("renders a log level stack variable into every service", async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const { stack, core, generate } = await fresh("gcp-firestore");
+    const modified = core.resolveStack({
+      ...Object.fromEntries(Object.entries(stack)),
+      platform: platform({ logLevel: core.variable("LOG_LEVEL") }),
+      variables: {
+        ...stack.variables,
+        LOG_LEVEL: { type: "string", default: "warn", sensitive: false },
+      },
+    });
+    const result = generate(modified, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    for (const fn of Object.values(root.module.platform.functions) as {
+      environment: Record<string, string>;
+    }[])
+      expect(fn.environment.ERRTRAQ_LOG_LEVEL).toBe(`\${var.LOG_LEVEL}`);
+  });
   it("accepts the unmodified variant", async () => {
     expect(await issues(() => ({}))).toEqual([]);
   });

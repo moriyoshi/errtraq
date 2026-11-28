@@ -780,7 +780,9 @@ behind an injected `UiFileReader`, and each Node platform keeps a small director
 `packages/testing` runs against each). UI and API are one origin, so there is no CORS, and scale to
 zero keeps the idle cost at nothing; a Cloud Run instance serves many concurrent requests, so asset
 requests do not each start a container. Cloud Run entries bind `0.0.0.0` by default; the validated
-`ERRTRAQ_HOST` override allows loopback binding for local emulation. Rejected: an external HTTPS load balancer with Cloud CDN
+`ERRTRAQ_HOST` override allows loopback binding for local emulation. The `logLevel` platform setting
+delivers the reserved `ERRTRAQ_LOG_LEVEL` binding to every service, defaulting to `info`.
+Rejected: an external HTTPS load balancer with Cloud CDN
 and a serverless NEG (a forwarding
 rule is billed all month, breaking "no cost while idle"), and Firebase Hosting with uploaded files
 (Terraform cannot upload Hosting files, so the Firebase CLI would be a deploy step outside the

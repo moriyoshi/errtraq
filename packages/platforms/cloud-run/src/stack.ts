@@ -23,6 +23,7 @@ export const PUSH_SERVICE_ACCOUNT_ENV = "ERRTRAQ_PUSH_SERVICE_ACCOUNT";
 export const SCHEDULER_SERVICE_ACCOUNT_ENV =
   "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT";
 export const INGEST_RATE_LIMIT_ENV = "ERRTRAQ_INGEST_RATE_LIMIT";
+export const LOG_LEVEL_ENV = "ERRTRAQ_LOG_LEVEL";
 export const BOOTSTRAP_SECRET_ENV = "ERRTRAQ_BOOTSTRAP_SECRET_NAME";
 /** Delivered to the API service only; the same names the AWS Lambda platform uses. */
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
@@ -192,6 +193,13 @@ export const configSchema = z
     settings: z.partialRecord(role, settings).default({}),
     /** Container image of every function (built by `errtraq build`, pushed by the operator, D12). */
     image: configReference(z.string().regex(IMAGE_REFERENCE)),
+    /** Logging threshold, delivered by Terraform to every service. */
+    logLevel: z
+      .union([
+        z.enum(["debug", "info", "warn", "error"]),
+        z.custom<import("@moriyoshi/errtraq-core").VariableRef>(isVariableRef),
+      ])
+      .default("info"),
     /** Optional Direct VPC egress network; per-role `vpcEgress` selects how much traffic uses it. */
     vpc: z
       .strictObject({
@@ -393,6 +401,7 @@ export const manifest: PlatformManifest = {
   deliversConfigBindings: true,
   infrastructureConfigReferences: {
     image: "string",
+    logLevel: "string",
     publicIngestUrl: "string",
     publicApiUrl: "string",
     "oidc.issuer": "string",
@@ -415,6 +424,7 @@ export const manifest: PlatformManifest = {
   reservedBindings: [
     "PORT",
     "ERRTRAQ_HOST",
+    LOG_LEVEL_ENV,
     "K_SERVICE",
     "K_REVISION",
     "K_CONFIGURATION",
@@ -552,6 +562,7 @@ function functionInput(
   environment[OIDC_AUDIENCE_ENV] = config.oidcAudience;
   environment[PUSH_SERVICE_ACCOUNT_ENV] = pushEmail(config);
   environment[SCHEDULER_SERVICE_ACCOUNT_ENV] = schedulerEmail(config);
+  environment[LOG_LEVEL_ENV] = config.logLevel;
   if (fn.http.includes("ingest"))
     environment[INGEST_RATE_LIMIT_ENV] =
       config.rateLimit === null ? "disabled" : String(config.rateLimit);

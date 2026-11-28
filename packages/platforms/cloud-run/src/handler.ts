@@ -25,6 +25,7 @@ export {
   cloudRunAuthSettings,
   cloudRunIngestUrl,
 } from "./env.js";
+export { createCloudRunLogger } from "./logger.js";
 export {
   createSecretManagerSource,
   SecretReadError,

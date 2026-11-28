@@ -73,6 +73,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -111,6 +112,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "environment": {
             "ERRTRAQ_BOOTSTRAP_SECRET_NAME": "errtraq-bootstrap-gcp-cloudsql",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -151,6 +153,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -191,6 +194,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -233,6 +237,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -274,6 +279,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
             "ERRTRAQ_POSTGRES_INSTANCE": "example-project:europe-west1:example-sql",
@@ -484,6 +490,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com",
@@ -520,6 +527,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_RECORD_TOPIC": "\${module.queue.queues[\\"record\\"][\\"topic\\"]}",
@@ -558,6 +566,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -599,6 +608,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -638,6 +648,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"subscription\\"]}",
@@ -1059,6 +1070,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com",
@@ -1096,6 +1108,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "environment": {
             "ERRTRAQ_BOOTSTRAP_SECRET_NAME": "errtraq-bootstrap-gcp-firestore",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com",
@@ -1130,6 +1143,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SOURCE_SHARED": "\${module.queue.queues[\\"shared\\"][\\"subscription\\"]}",
@@ -1167,6 +1181,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -1208,6 +1223,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -1612,6 +1628,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com",
@@ -1648,6 +1665,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_RECORD_TOPIC": "\${module.queue.queues[\\"record\\"][\\"topic\\"]}",
@@ -1686,6 +1704,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_INGEST_TOPIC": "\${module.queue.queues[\\"ingest\\"][\\"topic\\"]}",
@@ -1727,6 +1746,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_INGEST_TOPIC": "\${module.queue.queues[\\"ingest\\"][\\"topic\\"]}",
@@ -1766,6 +1786,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"subscription\\"]}",
@@ -2204,6 +2225,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT": "errtraq-scheduler@example-project.iam.gserviceaccount.com",
@@ -2241,6 +2263,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_RECORD_TOPIC": "\${module.queue.queues[\\"record\\"][\\"topic\\"]}",
@@ -2279,6 +2302,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -2320,6 +2344,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
             "ERRTRAQ_INGEST_RATE_LIMIT": "60",
             "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SHARED_TOPIC": "\${module.queue.queues[\\"shared\\"][\\"topic\\"]}",
@@ -2359,6 +2384,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BLOB_BUCKET": "\${module.blob.bucket_name}",
+            "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_PUSH_SERVICE_ACCOUNT": "errtraq-push@example-project.iam.gserviceaccount.com",
             "ERRTRAQ_QUEUE_SOURCE_RECORD": "\${module.queue.queues[\\"record\\"][\\"subscription\\"]}",

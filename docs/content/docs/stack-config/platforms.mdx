@@ -1,6 +1,6 @@
 ---
 title: Platforms
-description: standalone and awsLambda options.
+description: standalone, awsLambda and cloudRun options.
 ---
 
 ## standalone
@@ -37,3 +37,11 @@ errtraq creates no VPC, subnets, security groups, NAT gateway or endpoints; it o
 name.
 
 {/* TODO(docs): document cron retry options, the lambda-app alarms, and per-role queue trigger settings. */}
+
+## cloudRun
+
+`cloudRun({ logLevel: "info", ... })` sets the minimum log level for every service. The default is
+`info`; `debug`, `warn`, and `error` are also accepted. A declared string `variable("LOG_LEVEL")`
+can supply the level through Terraform. Unknown runtime values warn once and fall back to `info`.
+`ERRTRAQ_LOG_LEVEL` is reserved for the platform. Debug logging includes Pub/Sub envelope field
+names; enable it only when needed.

@@ -81,7 +81,7 @@ variables {
       max_instances = 20
       ingress       = "all"
       vpc_egress    = "private-ranges-only"
-      environment   = { ERRTRAQ_BLOB_BUCKET = "bucket" }
+      environment   = { ERRTRAQ_BLOB_BUCKET = "bucket", ERRTRAQ_LOG_LEVEL = "debug" }
       secrets       = {}
       policies = [
         jsonencode([{ role = "projects/example-project/roles/example_blob_write", resource = "projects/_/buckets/bucket" }]),
@@ -227,6 +227,10 @@ run "functions_triggers_and_urls" {
       alltrue([for id, service in google_cloud_run_v2_service.function : join(" ", service.template[0].containers[0].command) == "node /app/${id}/index.mjs"]),
     ])
     error_message = "Ingress, concurrency, scaling, resources, timeout and command come from the function settings."
+  }
+  assert {
+    condition     = one([for env in google_cloud_run_v2_service.function["ingest"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_LOG_LEVEL"]) == "debug"
+    error_message = "The service receives the log level from its generated environment."
   }
   assert {
     condition     = alltrue([for id, service in google_cloud_run_v2_service.function : service.template[0].service_account == google_service_account.function[id].email])

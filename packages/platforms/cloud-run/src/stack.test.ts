@@ -32,6 +32,16 @@ describe("cloud-run config", () => {
       cloudRun({ ...base, image: "registry.example/team/app:latest" }),
     ).toThrow();
   });
+  it("validates the log level and permits a Terraform string variable", () => {
+    expect(configSchema.parse(base).logLevel).toBe("info");
+    for (const logLevel of ["debug", "info", "warn", "error"] as const)
+      expect(configSchema.parse({ ...base, logLevel }).logLevel).toBe(logLevel);
+    expect(
+      configSchema.parse({ ...base, logLevel: variable("LOG_LEVEL") }).logLevel,
+    ).toEqual(variable("LOG_LEVEL"));
+    for (const logLevel of ["trace", "DEBUG", "", 42, null])
+      expect(() => configSchema.parse({ ...base, logLevel })).toThrow();
+  });
   it("defaults the roles like the AWS platform and the consumer timeout to 30 s", () => {
     const config = configSchema.parse(base);
     expect(config.roles).toEqual(["ingest", "api", "consumer", "cron"]);
@@ -153,6 +163,7 @@ describe("cloud-run manifest", () => {
     expect(manifest.provides).toContain("ambient-credentials");
     expect(manifest.reservedBindings).toContain("PORT");
     expect(manifest.reservedBindings).toContain("ERRTRAQ_HOST");
+    expect(manifest.reservedBindings).toContain("ERRTRAQ_LOG_LEVEL");
   });
   it("describes functions for the module", () => {
     const selection = cloudRun({
@@ -190,6 +201,8 @@ describe("cloud-run manifest", () => {
       concurrency: FUNCTION_DEFAULTS.consumerConcurrency,
     });
     expect(inputs.functions.cron).toMatchObject({ concurrency: 1 });
+    for (const fn of Object.values(inputs.functions))
+      expect(fn.environment).toMatchObject({ ERRTRAQ_LOG_LEVEL: "info" });
     expect(inputs.functions.ingest?.environment).toMatchObject({
       ERRTRAQ_INGEST_RATE_LIMIT: "60",
       ERRTRAQ_OIDC_AUDIENCE: "errtraq-push",
