@@ -15,8 +15,8 @@ import type { ActiveStore } from "./ports.js";
  * The only tag keys that are counted. A fixed allow-list keeps facets free of personal data:
  * facets are not reached by subject erasure, so `user.*`, URLs, IPs and every other key are
  * never counted. `level`, `environment` and `release` come from the stored event's fields; the
- * rest come from an explicit event tag of that name (the normalizer does not derive them from
- * contexts, so a client that sends no such tag simply has no facet for the key).
+ * rest come from event tags, including values derived by the normalizer from contexts and
+ * server_name.
  */
 export const FACET_KEYS = [
   "level",

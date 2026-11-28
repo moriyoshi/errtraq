@@ -26,6 +26,7 @@ export async function seed(dsn) {
     sendDefaultPii: false,
   });
   Sentry.setTag("suite", "ui-e2e");
+  Sentry.setContext("browser", { name: "Firefox" });
   Sentry.addBreadcrumb({
     category: "ui",
     message: "clicked checkout",

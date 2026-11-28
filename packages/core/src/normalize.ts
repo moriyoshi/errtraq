@@ -197,6 +197,26 @@ export async function normalizeEvent(
     for (const [key, value] of Object.entries(object(event.tags)))
       if (["string", "number", "boolean"].includes(typeof value))
         tags[key] = String(value);
+  // Prefer the standard context; an unambiguous typed alias is a fallback.
+  // Context-derived values, like Sentry's interface tags, replace SDK tags.
+  const contexts = object(event.contexts);
+  for (const kind of ["browser", "os", "runtime"] as const) {
+    const standard = object(contexts[kind]);
+    const matches = Object.entries(contexts)
+      .filter(([key, value]) => key !== kind && object(value).type === kind)
+      .map(([, value]) => object(value));
+    const selected =
+      (standard.type === undefined || standard.type === kind) &&
+      Object.keys(standard).length > 0
+        ? standard
+        : matches.length === 1
+          ? matches[0]
+          : undefined;
+    const name = string(selected?.name)?.trim();
+    if (name) tags[`${kind}.name`] = name;
+  }
+  const serverName = string(event.server_name);
+  if (serverName) tags.server_name = serverName;
   const rawUser = object(event.user);
   const user = {
     id: ["string", "number", "boolean"].includes(typeof rawUser.id)

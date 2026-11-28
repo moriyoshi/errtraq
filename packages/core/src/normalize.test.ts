@@ -1,11 +1,81 @@
 import { describe, expect, it } from "vitest";
 import { type EventId, type ProjectId, toTimestamp } from "./domain.js";
 import { groupEvent, normalizeEvent, normalizeEventId } from "./normalize.js";
+import { facetsOf } from "./stats.js";
 
 const project = "1" as ProjectId;
 const eventId = "0123456789abcdef0123456789abcdef" as EventId;
 const now = toTimestamp(new Date("2024-01-02T00:00:00Z"));
 describe("grouping and event normalization", () => {
+  it("derives allowed context and server facets over explicit tags without changing the payload", async () => {
+    const payload = {
+      tags: {
+        "browser.name": "old",
+        "os.name": "old",
+        "runtime.name": "old",
+        server_name: "old",
+      },
+      contexts: {
+        browser: { name: " Chrome ", version: "1" },
+        os: { name: "Linux" },
+        runtime: { name: "Node" },
+        device: { name: "secret" },
+      },
+      server_name: "host",
+    };
+    const result = await normalizeEvent(project, eventId, now, payload);
+    expect(result.event.tags).toEqual({
+      "browser.name": "Chrome",
+      "os.name": "Linux",
+      "runtime.name": "Node",
+      server_name: "host",
+    });
+    expect(result.event.payload).toEqual(payload);
+    expect(
+      (await normalizeEvent(project, eventId, now, payload)).event.tags,
+    ).toEqual(result.event.tags);
+  });
+  it("selects typed aliases only when unambiguous and honours standard context types", async () => {
+    const result = await normalizeEvent(project, eventId, now, {
+      contexts: {
+        browser: { name: "standard" },
+        alt: { type: "browser", name: "alternate" },
+        other: { type: "os", name: "Linux" },
+        runtime: { type: "other", name: "wrong" },
+        a: { type: "runtime", name: "one" },
+        b: { type: "runtime", name: "two" },
+      },
+    });
+    expect(result.event.tags).toEqual({
+      "browser.name": "standard",
+      "os.name": "Linux",
+    });
+  });
+  it("ignores empty and non-string sources and applies existing facet limits", async () => {
+    const long = "😀".repeat(300);
+    const result = await normalizeEvent(project, eventId, now, {
+      tags: { "runtime.name": long },
+      contexts: {
+        browser: { name: long },
+        os: { name: 42 },
+        runtime: { name: "  " },
+      },
+      server_name: false,
+    });
+    expect(result.event.tags).toEqual({
+      "browser.name": long,
+      "runtime.name": long,
+    });
+    const facets = facetsOf(result.event);
+    expect(facets.find((f) => f.key === "browser.name")?.value).toBe(
+      facets.find((f) => f.key === "runtime.name")?.value,
+    );
+    expect(
+      new TextEncoder().encode(
+        facets.find((f) => f.key === "browser.name")?.value,
+      ).length,
+    ).toBeLessThanOrEqual(255);
+  });
   it("groups exceptions by type and in-app frames, ignoring non-app frames", async () => {
     const sample = {
       exception: {

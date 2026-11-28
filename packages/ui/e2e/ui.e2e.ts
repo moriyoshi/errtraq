@@ -105,6 +105,8 @@ test("shows the histogram and the tags panel on the issue page", async ({
   await expect(tags).toContainText("e2e");
   await expect(tags).toContainText("ui-e2e@1.0.0");
   await expect(tags).toContainText("Level");
+  await expect(tags).toContainText("Browser");
+  await expect(tags).toContainText("Firefox");
   // Never personal data: the seed sets no user tags and none may appear.
   await expect(tags).not.toContainText(/user/i);
   await tags.getByRole("link", { name: "Environment" }).click();

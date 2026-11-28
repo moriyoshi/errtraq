@@ -3,6 +3,7 @@ import {
   type Cursor,
   type EventId,
   type IssueId,
+  normalizeEvent,
   type Occurrence,
   type ProjectId,
   type RecordInput,
@@ -99,6 +100,44 @@ const series = async (
 /** Hourly counts and tag facets (UI-d). Capability-gated: a store declaring false only has to reject. */
 export function issueStatsContract(factory: Factory<ActiveStore>): void {
   describe("issue statistics", () => {
+    it("counts normalized context and server facets once per accepted event", async () => {
+      const store = await factory();
+      if (!store.capabilities.tagFacets || !store.stats) return;
+      const payload = {
+        message: "context facets",
+        contexts: {
+          browser: { name: "Firefox" },
+          os: { name: "Linux" },
+          runtime: { name: "Node" },
+        },
+        server_name: "host",
+      };
+      const first = await normalizeEvent(
+        project,
+        "context-1" as EventId,
+        at(1),
+        payload,
+      );
+      const second = await normalizeEvent(
+        project,
+        "context-2" as EventId,
+        at(1),
+        payload,
+      );
+      await put(store, first);
+      await put(store, first);
+      await put(store, second);
+      for (const [key, value] of [
+        ["browser.name", "Firefox"],
+        ["os.name", "Linux"],
+        ["runtime.name", "Node"],
+        ["server_name", "host"],
+      ] as const) {
+        expect(await allValues(store, first.event.issueId, key, 10)).toEqual([
+          { value, count: 2 },
+        ]);
+      }
+    });
     it("declares the capabilities and rejects when they are false", async () => {
       const store = await factory();
       const caps = store.capabilities;

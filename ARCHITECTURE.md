@@ -264,6 +264,10 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
    issue/event list/get/update for a later UI.
 4. **Cron** — archival, retention of raw envelopes, release-artifact GC.
 
+Normalization promotes top-level `server_name` and browser, OS and runtime context names into
+the corresponding allow-listed event tags, so the event API and facet counters share their values.
+Only newly recorded events gain these derived tags; existing events and counters are not backfilled.
+
 ### Release and sourcemap upload (M5a)
 
 The API app serves what `sentry-cli releases new|finalize|list`, `deploys new` and
