@@ -1096,6 +1096,36 @@ cannot exist before the repository: apply the repository first (`-target`), push
 rest. Nothing is built or pushed by Terraform. The S3 Tables table bucket and namespace come from
 the `s3tables` module (`s3TablesArchive`); the engine creates the `events` table.
 
+### Cloudflare Workers platform (M6g)
+
+`packages/platforms/cloudflare` runs each physical function as one module Worker (`fetch`, `queue` and
+`scheduled` handlers) built by `errtraq build` into a single ES module per function (esbuild for workerd:
+no Node builtins resolve, so a dependency that needs one fails the build). The platform declares `authorization:
+"bindings"` with binding-presence grants: a Worker has a D1, R2 or Queue binding (`ERRTRAQ_STORE_D1`,
+`ERRTRAQ_KV_D1`, `ERRTRAQ_BLOB_R2`, `ERRTRAQ_QUEUE_<KEY>`) or does not, and the deployment view reports every
+grant as whole-binding access. `fetch` serves the ingest and API apps (the apps add the SDK CORS headers; no
+layer in front of a Worker does), `queue` hands the original `MessageBatch` to the `queue-cf` bridge (which
+acknowledges or retries each message itself) and `scheduled` runs the cron jobs the Worker hosts whose schedule
+equals the fired expression (jobs that share a schedule run together; any failure fails the invocation).
+Recording is direct only (Queues give no ordering, so grouped mode and the `record` role are rejected) and no
+archive can be selected until the native archive is wired (`TODO(M6k5)`).
+
+The Terraform module `cloudflare/worker-app` uploads the bundle (`cloudflare_workers_script`, `content_file`
+plus a content hash), declares plain-text variables and resource bindings, attaches each queue consumer and
+cron trigger beside its script, and turns the workers.dev route off for every script that the stack did not
+expose explicitly (`exposure` per HTTP role: a custom domain on a zone or a workers.dev subdomain). Secrets are
+never Terraform inputs: the operator sets `secret_text` bindings on each script (the module lists them in its
+`secret_names` output and uses `keep_bindings`), and a `SecretSource` over the Worker's own bindings serves the
+erasure suppression secret and peppers, whose stack identifiers are those binding names.
+
+The optional `bootstrap` role is a Worker of its own, reachable only on a hostname the operator configures and
+only with `Authorization: Bearer <ERRTRAQ_BOOTSTRAP_TOKEN>` (at least 32 characters; absent or short fails
+closed with 503, and the token is compared through SHA-256 digests). `POST /_errtraq/migrate` creates or upgrades
+the store and KV schemas (`store.migrate()` and `kv.migrate()`, never on a cold start) and
+`POST /_errtraq/bootstrap` does that and the idempotent project bootstrap, answering with the summary and the
+DSN (the DSN document is kept in the D1 KV). `errtraq bootstrap --remote --service-url ...` and `errtraq migrate
+--service-url ...` call these routes.
+
 ## Milestones
 
 | | Scope | Proves |

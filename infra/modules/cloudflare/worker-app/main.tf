@@ -1,0 +1,88 @@
+locals {
+  script_names = { for id in keys(var.functions) : id => "${var.name}-${id}" }
+  custom_domains = {
+    for id, fn in var.functions : id => fn.exposure if fn.exposure.kind == "custom_domain"
+  }
+  urls = {
+    for id, fn in var.functions : id => (
+      fn.exposure.kind == "custom_domain" ? "https://${fn.exposure.hostname}" :
+      fn.exposure.kind == "workers_dev" ? "https://${local.script_names[id]}.${fn.exposure.subdomain}.workers.dev" :
+      ""
+    )
+  }
+  ingest_urls    = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "ingest") && local.urls[id] != ""]
+  api_urls       = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "api") && local.urls[id] != ""]
+  bootstrap_urls = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].roles, "bootstrap") && local.urls[id] != ""]
+  # The sign-in settings reach only the Workers that serve the API.
+  auth_vars = var.auth_config == null ? {} : { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) }
+  vars = {
+    for id, fn in var.functions : id => merge(fn.vars, contains(fn.http, "api") ? local.auth_vars : {})
+  }
+  # Plain-text variables and resource bindings; secret_text bindings are deliberately absent (see
+  # keep_bindings on the script).
+  bindings = {
+    for id, fn in var.functions : id => concat(
+      [for name in sort(keys(local.vars[id])) : { type = "plain_text", name = name, text = local.vars[id][name] }],
+      [for name in sort(keys(fn.d1)) : { type = "d1", name = name, id = fn.d1[name] }],
+      [for name in sort(keys(fn.r2)) : { type = "r2_bucket", name = name, bucket_name = fn.r2[name] }],
+      [for name in sort(keys(fn.queues)) : { type = "queue", name = name, queue_name = fn.queues[name] }],
+    )
+  }
+}
+# The script is the uploaded ES module built by `errtraq build`. Secret values never pass through
+# Terraform: the operator sets each secret_text binding named in `secret_names` with the Workers
+# API or dashboard, and keep_bindings stops the next apply from removing it.
+resource "cloudflare_workers_script" "function" {
+  for_each           = var.functions
+  account_id         = var.account_id
+  script_name        = local.script_names[each.key]
+  main_module        = "index.mjs"
+  content_file       = each.value.artifact
+  content_sha256     = filesha256(each.value.artifact)
+  compatibility_date = var.compatibility_date
+  bindings           = local.bindings[each.key]
+  keep_bindings      = ["secret_text"]
+  limits = each.value.cpu_ms == null && each.value.subrequests == null ? null : {
+    cpu_ms      = each.value.cpu_ms
+    subrequests = each.value.subrequests
+  }
+}
+# Every script states its workers.dev route explicitly, so a Worker without an exposure entry is
+# not reachable by accident (the bootstrap Worker above all).
+resource "cloudflare_workers_script_subdomain" "function" {
+  for_each         = var.functions
+  account_id       = var.account_id
+  script_name      = cloudflare_workers_script.function[each.key].script_name
+  enabled          = each.value.exposure.kind == "workers_dev"
+  previews_enabled = false
+}
+resource "cloudflare_workers_custom_domain" "function" {
+  for_each   = local.custom_domains
+  account_id = var.account_id
+  hostname   = each.value.hostname
+  service    = cloudflare_workers_script.function[each.key].script_name
+  zone_id    = each.value.zone_id
+}
+# The consumer is attached here, beside its script: a consumer needs an existing script, and the
+# queues module cannot depend on this one (the script's producer bindings need the queue names).
+resource "cloudflare_queue_consumer" "consumer" {
+  for_each          = var.queue_consumers
+  account_id        = var.account_id
+  queue_id          = each.value.queue_id
+  type              = "worker"
+  script_name       = cloudflare_workers_script.function[each.value.function_id].script_name
+  dead_letter_queue = each.value.dlq_name
+  settings = {
+    batch_size       = each.value.batch_size
+    max_wait_time_ms = each.value.max_batch_wait_sec * 1000
+    max_concurrency  = each.value.max_concurrency
+    max_retries      = each.value.max_retries
+    retry_delay      = each.value.retry_delay_sec
+  }
+}
+resource "cloudflare_workers_cron_trigger" "function" {
+  for_each    = var.cron_schedules
+  account_id  = var.account_id
+  script_name = cloudflare_workers_script.function[each.key].script_name
+  schedules   = [for cron in each.value : { cron = cron }]
+}

@@ -17,6 +17,7 @@ import {
   manifest,
   R2_BLOB_BINDING,
   R2_BLOB_PREFIXES,
+  R2_SUBJECT_INDEX_BINDING,
   r2Blob,
 } from "./stack.js";
 
@@ -67,7 +68,7 @@ describe("R2 blob adapter triple", () => {
     });
     expect("presign" in store).toBe(false);
   });
-  it("describes the cloudflare/r2 module and one whole-bucket platform binding", () => {
+  it("describes the cloudflare/r2 module and its whole-bucket platform bindings", () => {
     expect(infra.module).toEqual({
       provider: "cloudflare",
       component: "r2",
@@ -79,6 +80,12 @@ describe("R2 blob adapter triple", () => {
         kind: "platform",
         platformType: "r2",
         purpose: "primary",
+      }),
+      expect.objectContaining({
+        name: R2_SUBJECT_INDEX_BINDING,
+        kind: "platform",
+        platformType: "r2",
+        purpose: "subject-index",
       }),
     ]);
     for (const capability of ["read", "write", "delete", "list"])

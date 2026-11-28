@@ -32,6 +32,11 @@ export function formatValidation(stack: ResolvedStack): string {
           .join(", ") || "none"
       }`,
     );
+    // A binding-presence platform (Cloudflare) cannot narrow a grant: say so rather than imply it.
+    if (fn.bindingGrants?.length)
+      lines.push(
+        "  Whole-resource access (a binding cannot scope a capability): every capability above is delivered by a binding that reaches the whole resource",
+      );
   }
   for (const trigger of view.triggers)
     lines.push(

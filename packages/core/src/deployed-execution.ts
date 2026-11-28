@@ -166,18 +166,27 @@ export async function constructDeployedPlan(
         typeof module.create !== "function"
       )
         throw new Error(`Invalid adapter: ${selection.id}`);
-      if (selection.bindings.some((binding) => binding.kind === "platform"))
-        throw new Error(
-          "Platform bindings require a platform-specific deployed runtime",
-        );
+      const extra = await extraBindings?.(selection);
+      // A platform binding is a host object (a Workers D1, R2 or Queue binding), not a string in
+      // the environment: only the host can supply it, through `extraBindings`.
+      for (const binding of selection.bindings)
+        if (
+          binding.kind === "platform" &&
+          (extra === undefined || !Object.hasOwn(extra, binding.name))
+        )
+          throw new Error(
+            "Platform bindings require a platform-specific deployed runtime",
+          );
       const bindings = {
         ...Object.fromEntries(
-          selection.bindings.map((binding) => [
-            binding.name,
-            delivered(binding.name, binding.allowEmpty),
-          ]),
+          selection.bindings
+            .filter((binding) => binding.kind !== "platform")
+            .map((binding) => [
+              binding.name,
+              delivered(binding.name, binding.allowEmpty),
+            ]),
         ),
-        ...(await extraBindings?.(selection)),
+        ...extra,
       };
       const dependencies = Object.fromEntries(
         Object.entries(selection.dependsOn).map(([alias, target]) => {

@@ -1,0 +1,219 @@
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { deriveDeployment } from "../packages/core/dist/index.js";
+import {
+  generate,
+  renderInfraValue,
+} from "../packages/infra-gen/dist/index.js";
+
+/**
+ * Generated Cloudflare roots for `pnpm infra:validate`. Each root is the real generator output for
+ * an example stack, with the worker-app module's resources read back through a probe so the root
+ * test can compare them with the deployment view the platform derived.
+ */
+const load = async (file) =>
+  (await import(pathToFileURL(resolve("stacks", file)).href)).default;
+export const cloudflareFixtures = {
+  cloudflare: await load("cloudflare.ts"),
+  "cloudflare-bootstrap": await load("cloudflare-bootstrap.ts"),
+  "cloudflare-per-topic": await load("cloudflare-per-topic.ts"),
+  // M4k3 / M6g: erasure by subject; the secrets are Worker secret names set outside Terraform.
+  "cloudflare-erasure": await load("cloudflare-erasure.ts"),
+};
+const probe = `
+output "test_bindings" {
+  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "plain_text" ? b.text : b.type == "d1" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}"]) }
+}
+output "test_scripts" { value = { for id, script in cloudflare_workers_script.function : id => { name = script.script_name, file = script.content_file, keep = sort(tolist(script.keep_bindings)) } } }
+output "test_consumers" { value = { for key, consumer in cloudflare_queue_consumer.consumer : key => { script = consumer.script_name, dlq = consumer.dead_letter_queue, batch = consumer.settings.batch_size, wait = consumer.settings.max_wait_time_ms, retries = consumer.settings.max_retries } } }
+output "test_crons" { value = { for id, trigger in cloudflare_workers_cron_trigger.function : id => sort([for schedule in trigger.schedules : schedule.cron]) } }
+output "test_domains" { value = { for id, domain in cloudflare_workers_custom_domain.function : id => "\${domain.hostname}|\${domain.service}" } }
+output "test_workers_dev" { value = sort([for id, subdomain in cloudflare_workers_script_subdomain.function : id if subdomain.enabled]) }
+`;
+const test = `mock_provider "cloudflare" {
+  mock_resource "cloudflare_d1_database" { defaults = { id = "11111111-2222-3333-4444-555555555555" } }
+  mock_resource "cloudflare_queue" { defaults = { queue_id = "0123456789abcdef0123456789abcdef" } }
+}
+variables {
+  public_ingest_url = "https://ingest.example.com"
+}
+# A plan needs every binding to be known: the script bindings derive from module outputs.
+run "bindings_known_at_plan" {
+  command = plan
+}
+run "generated_root" {
+  command = apply
+  assert {
+    condition     = alltrue([for id, expected in output.expected_bindings : jsonencode(sort(expected)) == jsonencode(module.platform.test_bindings[id])]) && toset(keys(output.expected_bindings)) == toset(keys(module.platform.test_bindings))
+    error_message = "Worker bindings differ from the deployment view: the variables, the D1, R2 and queue bindings by name, and no secret binding."
+  }
+  assert {
+    condition     = alltrue([for id, script in module.platform.test_scripts : script.name == "\${output.expected_name}-\${id}" && script.file == output.expected_files[id] && jsonencode(script.keep) == jsonencode(["secret_text"])])
+    error_message = "Each script must upload its built artifact and keep the secrets set outside Terraform."
+  }
+  assert {
+    condition     = jsonencode(module.platform.test_consumers) == jsonencode(output.expected_consumers)
+    error_message = "Queue consumers differ from the deployment view."
+  }
+  assert {
+    condition     = jsonencode(module.platform.test_crons) == jsonencode(output.expected_crons)
+    error_message = "Cron triggers differ from the deployment view."
+  }
+  assert {
+    condition     = jsonencode(module.platform.test_domains) == jsonencode(output.expected_domains) && jsonencode(module.platform.test_workers_dev) == jsonencode(output.expected_workers_dev)
+    error_message = "Only the configured exposures are routed."
+  }
+  assert {
+    condition     = jsonencode(module.platform.secret_names) == jsonencode(output.expected_secret_names)
+    error_message = "The secrets the operator must set differ from the deployment view."
+  }
+  assert {
+    condition     = output.ingest_url == output.expected_ingest_url && output.api_url == output.expected_api_url
+    error_message = "Stack HTTP outputs must be the exposed Worker URLs."
+  }
+}
+`;
+export function prepareCloudflareRoot(parent, name, version) {
+  const stack = cloudflareFixtures[name];
+  if (!stack)
+    throw new Error(`Unknown generated Cloudflare root fixture ${name}`);
+  const target = resolve(parent, name);
+  const modules = resolve(parent, `modules-${name}`);
+  mkdirSync(target, { recursive: true });
+  cpSync(resolve("infra/modules"), modules, { recursive: true });
+  writeFileSync(resolve(modules, "cloudflare/worker-app/probe.tf"), probe);
+  const view = deriveDeployment(stack);
+  // The built bundles: a placeholder module per function, content-hashed by the module.
+  mkdirSync(resolve(target, "artifacts"), { recursive: true });
+  const artifactPaths = Object.fromEntries(
+    view.functions.map((fn) => [fn.id, `artifacts/${fn.id}.mjs`]),
+  );
+  for (const [id, path] of Object.entries(artifactPaths))
+    writeFileSync(
+      resolve(target, path),
+      `export default { fetch() { return new Response(${JSON.stringify(id)}); } };\n`,
+    );
+  const options = {
+    outputDirectory: target,
+    modulesDirectory: modules,
+    generationEnv: {},
+    artifactPaths,
+  };
+  const generated = generate(stack, options);
+  if (generated.kind !== "terraform") throw new Error(generated.reason);
+  for (const [file, content] of Object.entries(generated.files))
+    writeFileSync(resolve(target, file), content);
+  const providerPath = resolve(target, "providers.tf.json");
+  const provider = JSON.parse(readFileSync(providerPath, "utf8"));
+  provider.terraform.required_providers.cloudflare.version = `= ${version}`;
+  writeFileSync(providerPath, `${JSON.stringify(provider, null, 2)}\n`);
+  const render = (value, owner) =>
+    renderInfraValue(value, owner, stack, options);
+  const config = stack.platform.config;
+  const bindingType = { d1: "d1", r2: "r2_bucket", queue: "queue" };
+  const expectedBindings = Object.fromEntries(
+    view.functions.map((fn) => {
+      const items = [
+        ...fn.envBindings.map((b) => [
+          b.binding.name,
+          "plain_text",
+          render(b.binding.value, b.selection),
+        ]),
+        ...fn.platformBindings.map((b) => [
+          b.binding.name,
+          bindingType[b.binding.platformType],
+          render(b.binding.value, b.selection),
+        ]),
+        [
+          "ERRTRAQ_LOG_LEVEL",
+          "plain_text",
+          render(config.logLevel, "platform"),
+        ],
+        ...(fn.http.includes("api") && config.publicIngestUrl
+          ? [
+              [
+                "ERRTRAQ_PUBLIC_INGEST_URL",
+                "plain_text",
+                render(config.publicIngestUrl, "platform"),
+              ],
+            ]
+          : []),
+      ];
+      return [fn.id, items.map(([n, t, v]) => `${n}|${t}|${v}`)];
+    }),
+  );
+  const queues = Object.fromEntries(
+    view.triggers
+      .filter((t) => t.kind === "queue")
+      .map((t) => [
+        t.physical,
+        {
+          script: `${stack.name}-${t.functionId}`,
+          dlq: t.settings.dlq?.enabled
+            ? render({ ...t.resource, path: [t.physical, "dlq_name"] }, "queue")
+            : null,
+          batch: t.settings.batchSize ?? 10,
+          wait: (t.settings.extras?.maxBatchWaitSec ?? 5) * 1000,
+          retries:
+            (t.settings.extras?.maxDeliveryAttempts ??
+              t.settings.dlq?.maxReceiveCount ??
+              5) - 1,
+        },
+      ]),
+  );
+  const crons = {};
+  for (const t of view.triggers.filter((item) => item.kind === "cron"))
+    crons[t.functionId] = [
+      ...new Set([...(crons[t.functionId] ?? []), t.schedule]),
+    ].sort();
+  const exposed = (fn) =>
+    fn.roles
+      .filter((role) => fn.http.includes(role) || role === "bootstrap")
+      .map((role) => config.exposure[role])
+      .find(Boolean);
+  const domains = Object.fromEntries(
+    view.functions.flatMap((fn) => {
+      const item = exposed(fn);
+      return item?.hostname
+        ? [[fn.id, `${item.hostname}|${stack.name}-${fn.id}`]]
+        : [];
+    }),
+  );
+  const urlOf = (role) => {
+    const fn = view.functions.find((item) => item.http.includes(role));
+    const item = fn && exposed(fn);
+    return item?.hostname ? `https://${item.hostname}` : "";
+  };
+  const expectations = {
+    expected_name: stack.name,
+    expected_files: artifactPaths,
+    expected_bindings: expectedBindings,
+    expected_consumers: queues,
+    expected_crons: crons,
+    expected_domains: domains,
+    expected_workers_dev: [],
+    expected_secret_names: Object.fromEntries(
+      view.functions.map((fn) => [
+        fn.id,
+        [
+          ...new Set([
+            ...fn.secretReads.map((item) => item.identifier),
+            ...(fn.roles.includes("bootstrap")
+              ? ["ERRTRAQ_BOOTSTRAP_TOKEN"]
+              : []),
+          ]),
+        ].sort(),
+      ]),
+    ),
+    expected_ingest_url: urlOf("ingest"),
+    expected_api_url: urlOf("api"),
+  };
+  writeFileSync(
+    resolve(target, "expectations.tf.json"),
+    `${JSON.stringify({ output: Object.fromEntries(Object.entries(expectations).map(([key, value]) => [key, { value }])) }, null, 2)}\n`,
+  );
+  mkdirSync(resolve(target, "tests"), { recursive: true });
+  writeFileSync(resolve(target, "tests/root.tftest.hcl"), test);
+  return target;
+}

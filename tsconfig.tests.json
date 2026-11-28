@@ -110,6 +110,15 @@
       "@moriyoshi/errtraq-platform-cloud-run/stack": [
         "packages/platforms/cloud-run/src/stack.ts"
       ],
+      "@moriyoshi/errtraq-platform-cloudflare": [
+        "packages/platforms/cloudflare/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-platform-cloudflare/handler": [
+        "packages/platforms/cloudflare/src/handler.ts"
+      ],
+      "@moriyoshi/errtraq-platform-cloudflare/stack": [
+        "packages/platforms/cloudflare/src/stack.ts"
+      ],
       "@moriyoshi/errtraq-aws-signing": ["packages/aws-signing/src/index.ts"],
       "@moriyoshi/errtraq-gcp-auth": ["packages/gcp-auth/src/index.ts"],
       "@moriyoshi/errtraq-blob-gcs": [

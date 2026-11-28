@@ -27,6 +27,9 @@
       "path": "../platforms/cloud-run"
     },
     {
+      "path": "../platforms/cloudflare"
+    },
+    {
       "path": "../gcp-auth"
     },
     {

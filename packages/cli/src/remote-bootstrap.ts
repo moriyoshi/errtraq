@@ -267,6 +267,129 @@ export async function invokeCloudRunBootstrap(
   }
   return parseRemoteBootstrapResponse(body);
 }
+/** The environment variable that carries the operator's bearer token for the bootstrap Worker. */
+export const WORKERS_BOOTSTRAP_TOKEN_ENV = "ERRTRAQ_BOOTSTRAP_TOKEN";
+function workersOrigin(stack: StackConfig, serviceUrl: string): URL {
+  if (stack.platform.manifest.id !== "cloudflare")
+    throw new Error("Expected a Cloudflare stack");
+  if (
+    !deriveDeployment(stack).functions.some((fn) =>
+      fn.roles.includes("bootstrap"),
+    )
+  )
+    throw new Error(
+      'This stack does not deploy the bootstrap role; add "bootstrap" to the platform roles (and an exposure.bootstrap entry), redeploy, and set the ERRTRAQ_BOOTSTRAP_TOKEN secret on the script',
+    );
+  let origin: URL;
+  try {
+    origin = new URL(serviceUrl);
+  } catch {
+    throw new Error("Invalid --service-url");
+  }
+  if (
+    origin.protocol !== "https:" ||
+    origin.username ||
+    origin.password ||
+    origin.search ||
+    origin.hash ||
+    origin.pathname !== "/"
+  )
+    throw new Error("--service-url must be the bare https URL of the Worker");
+  return origin;
+}
+function workersToken(
+  environment: Readonly<Record<string, string | undefined>>,
+): string {
+  const token = environment[WORKERS_BOOTSTRAP_TOKEN_ENV];
+  if (!token)
+    throw new Error(
+      `Set ${WORKERS_BOOTSTRAP_TOKEN_ENV} to the bearer token set on the bootstrap Worker`,
+    );
+  return token;
+}
+/** Status and a short reason only: the Worker never returns provider text, and neither do we. */
+function workersFailure(status: number): Error {
+  return new Error(
+    `Bootstrap Worker request failed (${status})${status === 401 ? "; the bearer token was refused" : status === 503 ? "; the Worker has no ERRTRAQ_BOOTSTRAP_TOKEN secret (or one shorter than 32 characters)" : ""}`,
+  );
+}
+/**
+ * The deployed bootstrap Worker: `POST <url>/_errtraq/bootstrap` with the operator's bearer token
+ * (`ERRTRAQ_BOOTSTRAP_TOKEN`). The Worker migrates the store and KV, runs the idempotent
+ * bootstrap and answers with the summary and the DSN (the project key is public by design). The URL
+ * is the `bootstrap_url` output of the generated Terraform; the Worker has no route unless the
+ * operator configured one.
+ */
+export async function invokeWorkersBootstrap(
+  stack: StackConfig,
+  environment: Readonly<Record<string, string | undefined>>,
+  input: Omit<RemoteBootstrapInput, "functionName"> & { serviceUrl: string },
+  fetcher: typeof fetch = fetch,
+): Promise<{ response: RemoteBootstrapResponse; dsn?: string }> {
+  const origin = workersOrigin(stack, input.serviceUrl);
+  const token = workersToken(environment);
+  if (input.rateLimits) assertProjectLimitsAllowed(stack, input.rateLimits);
+  const payload: RemoteBootstrapRequest = {
+    version: REMOTE_BOOTSTRAP_VERSION,
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    ingestUrl: input.ingestUrl,
+    ...(input.rateLimits && Object.keys(input.rateLimits).length
+      ? { rateLimits: input.rateLimits }
+      : {}),
+  };
+  let response: Response;
+  try {
+    response = await fetcher(`${origin.origin}/_errtraq/bootstrap`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(300_000),
+    });
+  } catch {
+    throw new Error("Bootstrap Worker request failed");
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw workersFailure(response.status);
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error("Unexpected bootstrap function response");
+  }
+  const dsn = obj(body)?.dsn;
+  return {
+    response: parseRemoteBootstrapResponse(body),
+    ...(typeof dsn === "string" && dsn.length <= 2048 ? { dsn } : {}),
+  };
+}
+/** Create or upgrade the store and KV schemas through the bootstrap Worker. */
+export async function invokeWorkersMigrate(
+  stack: StackConfig,
+  environment: Readonly<Record<string, string | undefined>>,
+  serviceUrl: string,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  const origin = workersOrigin(stack, serviceUrl);
+  const token = workersToken(environment);
+  let response: Response;
+  try {
+    response = await fetcher(`${origin.origin}/_errtraq/migrate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(300_000),
+    });
+  } catch {
+    throw new Error("Bootstrap Worker request failed");
+  }
+  await response.body?.cancel();
+  if (!response.ok) throw workersFailure(response.status);
+}
 /** Operator-facing summary: ids, slugs and what was created, never the DSN. */
 export function formatRemoteBootstrap(
   result: Extract<RemoteBootstrapResponse, { ok: true }>,

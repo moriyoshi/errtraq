@@ -101,8 +101,15 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
           dlq: config.dlq
             ? { enabled: true, maxReceiveCount: config.maxDeliveryAttempts }
             : { enabled: false },
-          // Validated by the Workers platform's queueTriggerExtrasSchema (TODO(M6g)).
-          extras: { maxBatchWaitSec: config.maxBatchWaitSec },
+          // Validated by the Workers platform's queueTriggerExtrasSchema; the platform's worker-app
+          // module attaches the consumer from these settings (it owns the script).
+          extras: {
+            maxBatchWaitSec: config.maxBatchWaitSec,
+            maxDeliveryAttempts: config.maxDeliveryAttempts,
+            ...(config.retryDelaySec === undefined
+              ? {}
+              : { retryDelaySec: config.retryDelaySec }),
+          },
         },
       ]),
     ),
@@ -118,8 +125,9 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
       account_id: config.accountId,
       jurisdiction: config.jurisdiction ?? null,
       dlq_retention_sec: config.dlqRetentionSec ?? null,
-      // TODO(M6g): the Workers platform supplies consumer_script_name; until then no consumer is
-      // attached by this module.
+      // No consumer_script_name: the Workers platform attaches the consumers in its worker-app
+      // module, beside the script (a consumer needs an existing script, and this module cannot
+      // depend on the platform without a module cycle).
       physical_queues: Object.fromEntries(
         [
           ...new Set(

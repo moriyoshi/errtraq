@@ -427,7 +427,11 @@ describe("stack", () => {
       batchSize: 10,
       maxConcurrency: 4,
       dlq: { enabled: true, maxReceiveCount: 7 },
-      extras: { maxBatchWaitSec: 5 },
+      extras: {
+        maxBatchWaitSec: 5,
+        maxDeliveryAttempts: 7,
+        retryDelaySec: 20,
+      },
     });
     expect(Object.values(per.capabilities.produce ?? {})).toEqual([
       null,

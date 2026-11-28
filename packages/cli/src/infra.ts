@@ -24,6 +24,7 @@ import {
   vendorModuleDirectory,
 } from "@moriyoshi/errtraq-infra-gen";
 import { DEFAULT_LAMBDA_RUNTIME } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
+import { WORKERS_ARTIFACT } from "@moriyoshi/errtraq-platform-cloudflare/stack";
 import type { BuildManifest } from "./build.js";
 import { terraformModulesPackage, vendorModules } from "./modules.js";
 import { verifyUiAssets } from "./ui-build.js";
@@ -144,6 +145,10 @@ export function validateLambdaArtifactSize(
       "Lambda ZIP exceeds the direct upload limit; configure artifactBucket for S3 deployment",
     );
 }
+/** The path generated Terraform names when `--allow-missing-artifacts` stands in for a build. */
+function placeholderArtifact(stack: ResolvedStack, id: string): string {
+  return `build/${id}.${stack.platform.manifest.id === "cloudflare" ? "mjs" : "zip"}`;
+}
 export interface InfraOptions {
   /** Defaults to `relative` when the modules directory is inside the project root and not in node_modules, else `vendor`. */
   moduleSource?: "relative" | "vendor" | "remote";
@@ -243,7 +248,7 @@ export async function generateInfra(
         throw new Error(
           `Missing build artifact for ${fn.id}; run errtraq build first`,
         );
-      artifacts[fn.id] = `build/${fn.id}.zip`;
+      artifacts[fn.id] = placeholderArtifact(stack, fn.id);
       placeholders = true;
       continue;
     }
@@ -267,7 +272,7 @@ export async function generateInfra(
         throw new Error(
           `Build artifact missing for ${fn.id}; run errtraq build first`,
         );
-      artifacts[fn.id] = `build/${fn.id}.zip`;
+      artifacts[fn.id] = placeholderArtifact(stack, fn.id);
       placeholders = true;
       continue;
     }
@@ -282,7 +287,10 @@ export async function generateInfra(
       artifactBucket?: unknown;
     };
     // A container-image bundle is copied into the image, so the ZIP upload limit does not apply.
-    if (artifact.packaging !== "image")
+    if (
+      artifact.packaging !== "image" &&
+      stack.platform.manifest.id === "aws-lambda"
+    )
       validateLambdaArtifactSize(
         bytes.byteLength,
         config.artifactBucket !== undefined,
@@ -290,10 +298,12 @@ export async function generateInfra(
     const expected =
       stack.platform.manifest.id === "cloud-run"
         ? CLOUD_RUN_ARTIFACT
-        : {
-            handler: config.handler ?? "index.handler",
-            runtime: config.runtime ?? DEFAULT_LAMBDA_RUNTIME,
-          };
+        : stack.platform.manifest.id === "cloudflare"
+          ? WORKERS_ARTIFACT
+          : {
+              handler: config.handler ?? "index.handler",
+              runtime: config.runtime ?? DEFAULT_LAMBDA_RUNTIME,
+            };
     if (
       artifact.handler !== expected.handler ||
       artifact.runtime !== expected.runtime

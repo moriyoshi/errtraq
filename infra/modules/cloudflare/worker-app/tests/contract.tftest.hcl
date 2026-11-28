@@ -1,0 +1,285 @@
+mock_provider "cloudflare" {}
+variables {
+  name       = "example"
+  account_id = "0123456789abcdef0123456789abcdef"
+}
+run "functions_triggers_and_urls" {
+  command = apply
+  variables {
+    functions = {
+      ingest = {
+        roles    = ["ingest"]
+        http     = ["ingest"]
+        artifact = "tests/index.mjs"
+        exposure = { kind = "custom_domain", hostname = "ingest.example.com", zone_id = "fedcba9876543210fedcba9876543210" }
+        vars     = { ERRTRAQ_LOG_LEVEL = "info", ERRTRAQ_INGEST_RATE_LIMIT = "60" }
+        d1       = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111", ERRTRAQ_KV_D1 = "22222222-2222-2222-2222-222222222222" }
+        r2       = { ERRTRAQ_BLOB_R2 = "example-blob" }
+        queues   = { ERRTRAQ_QUEUE_SHARED = "example-shared" }
+      }
+      api = {
+        roles        = ["api"]
+        http         = ["api"]
+        artifact     = "tests/index.mjs"
+        cpu_ms       = 60000
+        subrequests  = 5000
+        exposure     = { kind = "workers_dev", subdomain = "operator" }
+        d1           = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111" }
+        r2           = { ERRTRAQ_BLOB_R2 = "example-blob" }
+        secret_names = ["ERRTRAQ_SECRET_PEPPER"]
+      }
+      consumer = {
+        roles    = ["consumer"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+        vars     = { ERRTRAQ_QUEUE_SOURCE_SHARED = "example-shared" }
+        d1       = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111" }
+        r2       = { ERRTRAQ_BLOB_R2 = "example-blob" }
+      }
+      cron = {
+        roles    = ["cron"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+        r2       = { ERRTRAQ_BLOB_R2 = "example-blob" }
+        queues   = { ERRTRAQ_QUEUE_SHARED = "example-shared" }
+      }
+      bootstrap = {
+        roles        = ["bootstrap"]
+        http         = []
+        artifact     = "tests/index.mjs"
+        exposure     = { kind = "none" }
+        d1           = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111", ERRTRAQ_KV_D1 = "22222222-2222-2222-2222-222222222222" }
+        secret_names = ["ERRTRAQ_BOOTSTRAP_TOKEN"]
+      }
+    }
+    queue_consumers = {
+      shared = {
+        function_id        = "consumer"
+        queue_id           = "33333333333333333333333333333333"
+        queue_name         = "example-shared"
+        dlq_name           = "example-shared-dlq"
+        batch_size         = 25
+        max_batch_wait_sec = 2
+        max_concurrency    = 4
+        max_retries        = 4
+        retry_delay_sec    = 30
+      }
+    }
+    cron_schedules = {
+      cron = ["*/5 * * * *", "*/15 * * * *"]
+    }
+  }
+  assert {
+    condition     = alltrue([for id in ["ingest", "api", "consumer", "cron", "bootstrap"] : cloudflare_workers_script.function[id].script_name == "example-${id}"])
+    error_message = "One script per function, named <stack>-<function id>."
+  }
+  assert {
+    condition     = alltrue([for id, script in cloudflare_workers_script.function : script.main_module == "index.mjs" && script.content_file == "tests/index.mjs" && script.content_sha256 == filesha256("tests/index.mjs") && script.compatibility_date == "2026-01-01"])
+    error_message = "Each script uploads the built ES module as its main module, with its hash and the compatibility date."
+  }
+  assert {
+    condition     = alltrue([for id, script in cloudflare_workers_script.function : contains(script.keep_bindings, "secret_text")])
+    error_message = "Secret bindings are set outside Terraform and must survive every apply."
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "plain_text"]) == 2 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "d1"]) == 2 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "r2_bucket"]) == 1 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "queue"]) == 1
+    error_message = "Variables and the D1, R2 and queue bindings reach the script."
+  }
+  assert {
+    condition     = one([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_STORE_D1"]).id == "11111111-1111-1111-1111-111111111111" && one([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_BLOB_R2"]).bucket_name == "example-blob" && one([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_QUEUE_SHARED"]).queue_name == "example-shared"
+    error_message = "D1 bindings carry the database id, R2 the bucket name and queues the queue name."
+  }
+  assert {
+    condition     = cloudflare_workers_script.function["api"].limits.cpu_ms == 60000 && cloudflare_workers_script.function["api"].limits.subrequests == 5000 && cloudflare_workers_script.function["ingest"].limits == null
+    error_message = "Limits are set only when configured."
+  }
+  assert {
+    condition     = toset(keys(cloudflare_workers_custom_domain.function)) == toset(["ingest"]) && cloudflare_workers_custom_domain.function["ingest"].hostname == "ingest.example.com" && cloudflare_workers_custom_domain.function["ingest"].service == "example-ingest" && cloudflare_workers_custom_domain.function["ingest"].zone_id == "fedcba9876543210fedcba9876543210"
+    error_message = "Only a custom-domain exposure creates a custom domain."
+  }
+  assert {
+    condition     = cloudflare_workers_script_subdomain.function["api"].enabled == true && alltrue([for id in ["ingest", "consumer", "cron", "bootstrap"] : cloudflare_workers_script_subdomain.function[id].enabled == false]) && alltrue([for id, subdomain in cloudflare_workers_script_subdomain.function : subdomain.previews_enabled == false])
+    error_message = "workers.dev is on only for an explicit workers_dev exposure and explicitly off for every other script, previews included."
+  }
+  assert {
+    condition     = cloudflare_queue_consumer.consumer["shared"].script_name == "example-consumer" && cloudflare_queue_consumer.consumer["shared"].type == "worker" && cloudflare_queue_consumer.consumer["shared"].queue_id == "33333333333333333333333333333333" && cloudflare_queue_consumer.consumer["shared"].dead_letter_queue == "example-shared-dlq"
+    error_message = "The consumer attaches the consuming script to its queue and dead-letter queue."
+  }
+  assert {
+    condition     = cloudflare_queue_consumer.consumer["shared"].settings.batch_size == 25 && cloudflare_queue_consumer.consumer["shared"].settings.max_wait_time_ms == 2000 && cloudflare_queue_consumer.consumer["shared"].settings.max_concurrency == 4 && cloudflare_queue_consumer.consumer["shared"].settings.max_retries == 4 && cloudflare_queue_consumer.consumer["shared"].settings.retry_delay == 30
+    error_message = "Consumer settings reach the resource (wait time in milliseconds)."
+  }
+  assert {
+    condition     = toset(keys(cloudflare_workers_cron_trigger.function)) == toset(["cron"]) && cloudflare_workers_cron_trigger.function["cron"].script_name == "example-cron" && toset([for schedule in cloudflare_workers_cron_trigger.function["cron"].schedules : schedule.cron]) == toset(["*/5 * * * *", "*/15 * * * *"])
+    error_message = "One cron trigger per script lists its distinct schedules."
+  }
+  assert {
+    condition     = output.ingest_url == "https://ingest.example.com" && output.api_url == "https://example-api.operator.workers.dev" && output.bootstrap_url == ""
+    error_message = "URLs are the custom domain or the workers.dev address; an unrouted Worker has none."
+  }
+  assert {
+    condition     = output.script_names["bootstrap"] == "example-bootstrap" && jsonencode(output.secret_names["bootstrap"]) == jsonencode(["ERRTRAQ_BOOTSTRAP_TOKEN"]) && jsonencode(output.secret_names["api"]) == jsonencode(["ERRTRAQ_SECRET_PEPPER"]) && length(output.secret_names["cron"]) == 0
+    error_message = "Outputs name the scripts and the secrets the operator sets."
+  }
+}
+run "no_consumer_or_cron_without_inputs" {
+  command = apply
+  variables {
+    functions = {
+      ingest = {
+        roles    = ["ingest"]
+        http     = ["ingest"]
+        artifact = "tests/index.mjs"
+        exposure = { kind = "workers_dev", subdomain = "operator" }
+      }
+    }
+  }
+  assert {
+    condition     = length(cloudflare_queue_consumer.consumer) == 0 && length(cloudflare_workers_cron_trigger.function) == 0 && length(cloudflare_workers_custom_domain.function) == 0
+    error_message = "Consumers, cron triggers and domains exist only when asked for."
+  }
+  assert {
+    condition     = length(cloudflare_workers_script.function["ingest"].bindings) == 0
+    error_message = "A script with no variables or resources has no bindings."
+  }
+}
+run "a_bootstrap_worker_is_reachable_only_when_the_operator_says_so" {
+  command = apply
+  variables {
+    functions = {
+      bootstrap = {
+        roles        = ["bootstrap"]
+        http         = []
+        artifact     = "tests/index.mjs"
+        exposure     = { kind = "custom_domain", hostname = "bootstrap.example.com", zone_id = "fedcba9876543210fedcba9876543210" }
+        secret_names = ["ERRTRAQ_BOOTSTRAP_TOKEN"]
+      }
+    }
+  }
+  assert {
+    condition     = output.bootstrap_url == "https://bootstrap.example.com" && output.ingest_url == "" && output.api_url == ""
+    error_message = "The bootstrap URL is its configured hostname."
+  }
+}
+run "rejects_a_bootstrap_worker_without_the_token" {
+  command = plan
+  variables {
+    functions = {
+      bootstrap = {
+        roles    = ["bootstrap"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_a_bootstrap_worker_that_serves_http" {
+  command = plan
+  variables {
+    functions = {
+      bootstrap = {
+        roles        = ["bootstrap"]
+        http         = ["api"]
+        artifact     = "tests/index.mjs"
+        exposure     = { kind = "none" }
+        secret_names = ["ERRTRAQ_BOOTSTRAP_TOKEN"]
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_invalid_account" {
+  command = plan
+  variables {
+    account_id = "nope"
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  expect_failures = [var.account_id]
+}
+run "rejects_a_malformed_exposure" {
+  command = plan
+  variables {
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "custom_domain", hostname = "ingest.example.com" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_unusable_binding_names_and_duplicates" {
+  command = plan
+  variables {
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" }, vars = { "bad-name" = "x" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_a_binding_name_used_twice" {
+  command = plan
+  variables {
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" }, vars = { SAME = "x" }, r2 = { SAME = "bucket" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_a_consumer_of_an_unknown_function" {
+  command = plan
+  variables {
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+    queue_consumers = {
+      shared = { function_id = "missing", queue_id = "q", queue_name = "example-shared" }
+    }
+  }
+  expect_failures = [var.queue_consumers]
+}
+run "rejects_out_of_range_consumer_settings" {
+  command = plan
+  variables {
+    functions = {
+      consumer = { roles = ["consumer"], http = [], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+    queue_consumers = {
+      shared = { function_id = "consumer", queue_id = "q", queue_name = "example-shared", batch_size = 101 }
+    }
+  }
+  expect_failures = [var.queue_consumers]
+}
+run "rejects_cron_for_an_unknown_function_and_bad_expressions" {
+  command = plan
+  variables {
+    functions = {
+      cron = { roles = ["cron"], http = [], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+    cron_schedules = { cron = ["every minute"] }
+  }
+  expect_failures = [var.cron_schedules]
+}
+run "sign_in_settings_reach_only_the_api_workers" {
+  command = apply
+  variables {
+    auth_config = {
+      issuers = [{ preset = "errtraq", issuer = "errtraq:example", jwks = { keys = [] } }]
+    }
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+      api    = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_AUTH_CONFIG"]) == 1 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_AUTH_CONFIG"]) == 0
+    error_message = "ERRTRAQ_AUTH_CONFIG belongs to the Worker that serves the API only."
+  }
+  assert {
+    condition     = jsondecode(one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_AUTH_CONFIG"]).text).issuers[0].issuer == "errtraq:example"
+    error_message = "The sign-in settings are delivered as JSON."
+  }
+}

@@ -9,6 +9,13 @@ import { z } from "zod";
 
 /** Runtime binding name of the `R2Bucket`, delivered by the platform. */
 export const R2_BLOB_BINDING = "ERRTRAQ_BLOB_R2";
+/**
+ * The same bucket under the `subject-index` purpose. A binding-presence platform delivers a
+ * purpose only through a binding that names it, so erasure (the subject index lives in this
+ * bucket under `subject-index/` and `erasure/`) needs its own; the runtime serves both purposes
+ * through the primary binding, and both reach the whole bucket.
+ */
+export const R2_SUBJECT_INDEX_BINDING = "ERRTRAQ_BLOB_R2_SUBJECT_INDEX";
 /** Purpose prefixes the adapter serves; the binding is the whole bucket and cannot scope them. */
 export const R2_BLOB_PREFIXES = [
   "envelopes/",
@@ -90,6 +97,13 @@ export const infra: InfraDescriptor<Config> = {
       kind: "platform",
       platformType: "r2",
       purpose: "primary",
+      value: out("bucket_name"),
+    },
+    {
+      name: R2_SUBJECT_INDEX_BINDING,
+      kind: "platform",
+      platformType: "r2",
+      purpose: "subject-index",
       value: out("bucket_name"),
     },
   ],

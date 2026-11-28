@@ -539,6 +539,19 @@ reference without embedded value and an explicitly supporting platform. Actual e
 provisioning and Workers runtime delivery remain platform work. The model does not claim that
 Cloudflare bindings enforce read-only or prefix-scoped access.
 
+### Cloudflare Workers (M6g)
+
+The Workers platform (`packages/platforms/cloudflare`, module `infra/modules/cloudflare/worker-app`) implements
+the fit described above: `authorization: "bindings"` with `bindingAuthorization: "presence"`, platform bindings
+of type `d1`, `r2` and `queue` rendered as the script's `d1`, `r2_bucket` and `queue` bindings, env bindings
+(including `ERRTRAQ_QUEUE_SOURCE_<KEY>`, the queue name the consumer compares with `batch.queue`) as `plain_text`
+variables, `valueSecrets: "external"` (secret names the operator sets outside Terraform) and
+`queueTriggerExtrasSchema` (`maxBatchWaitSec`, `maxDeliveryAttempts`, `retryDelaySec`). The queue consumers
+and cron triggers are created by `worker-app` from the platform's `queue_consumers` and `cron_schedules`
+inputs, not by the queues module (no `consumer_script_name`): the consumer needs the script, and the script's
+producer bindings need the queue names. `blob-r2-binding` declares a second binding for the `subject-index`
+purpose (same bucket) because a presence platform delivers a purpose only through a binding that names it.
+
 ## M2b / M2c handoff
 
 `@moriyoshi/errtraq-infra-gen` turns a resolved stack into deterministic Terraform JSON files without I/O.

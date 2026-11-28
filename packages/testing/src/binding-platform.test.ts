@@ -28,8 +28,11 @@ function example(
     roles: z.array(z.string()),
     split: z.array(z.string()),
   });
+  // The extras the queue-cf descriptor hands to a Workers platform (see its queueTriggerExtrasSchema).
   const extraSchema = z.strictObject({
     maxBatchWaitSec: z.number().int().min(0).max(60),
+    maxDeliveryAttempts: z.number().int().min(1).max(101).optional(),
+    retryDelaySec: z.number().int().min(0).optional(),
   });
   const platform = bindingPlatform(configSchema, extraSchema);
   const adapter = (

@@ -1,0 +1,335 @@
+import { icebergArchive } from "@moriyoshi/errtraq-archive-iceberg/stack";
+import {
+  deriveDeployment,
+  type ResolvedStack,
+  resolveStack,
+  type StackConfig,
+  validateStack,
+} from "@moriyoshi/errtraq-core";
+import { cloudflare } from "@moriyoshi/errtraq-platform-cloudflare/stack";
+import { describe, expect, it } from "vitest";
+import { generate } from "../packages/infra-gen/src/index.js";
+import stack, { ACCOUNT_ID, exposure, ZONE_ID } from "./cloudflare.ts";
+import bootstrap from "./cloudflare-bootstrap.ts";
+import erasure from "./cloudflare-erasure.ts";
+import perTopic from "./cloudflare-per-topic.ts";
+
+const names = (items: { binding: { name: string } }[]) =>
+  items.map((item) => item.binding.name).sort();
+const fn = (view: ReturnType<typeof deriveDeployment>, id: string) => {
+  const found = view.functions.find((item) => item.id === id);
+  if (!found) throw new Error(`No function ${id}`);
+  return found;
+};
+const options = (view: ReturnType<typeof deriveDeployment>) => ({
+  outputDirectory: "infra/generated/example",
+  modulesDirectory: "infra/modules",
+  generationEnv: {},
+  artifactPaths: Object.fromEntries(
+    view.functions.map((item) => [item.id, `build/${item.id}.mjs`]),
+  ),
+});
+/** Messages of the issues validation reports for a variant of the base stack. */
+function issues(change: (base: StackConfig) => Partial<StackConfig>): string[] {
+  const base = Object.fromEntries(Object.entries(stack)) as StackConfig;
+  return validateStack({ ...base, ...change(base) }).map(
+    (issue) => `${issue.path}: ${issue.message}`,
+  );
+}
+describe("the Cloudflare example stack", () => {
+  const view = deriveDeployment(stack);
+  it("validates, records directly and has one Worker per role", () => {
+    expect(stack.recordMode).toBe("direct");
+    expect(view.functions.map((item) => item.id).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+    ]);
+    expect(issues(() => ({}))).toEqual([]);
+  });
+  it("delivers the resource bindings by name, whole-resource, to the Workers that need them", () => {
+    expect(names(fn(view, "ingest").platformBindings)).toEqual([
+      "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_KV_D1",
+      "ERRTRAQ_QUEUE_SHARED",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    expect(names(fn(view, "api").platformBindings)).toEqual([
+      "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    expect(names(fn(view, "consumer").platformBindings)).toEqual([
+      "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    expect(names(fn(view, "cron").platformBindings)).toEqual([
+      "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_QUEUE_SHARED",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    // The grants are reported as whole-binding access, never as a scoped policy.
+    for (const item of view.functions) {
+      expect(item.policies).toEqual([]);
+      expect(item.bindingGrants?.length).toBeGreaterThan(0);
+      for (const grant of item.bindingGrants ?? [])
+        expect(grant.enforcement).toBe("whole-binding");
+    }
+  });
+  it("attaches the queue consumer with the event-source name and validated extras", () => {
+    expect(
+      fn(view, "consumer").envBindings.map((b) => b.binding.name),
+    ).toContain("ERRTRAQ_QUEUE_SOURCE_SHARED");
+    const triggers = view.triggers.filter((item) => item.kind === "queue");
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toMatchObject({
+      functionId: "consumer",
+      physical: "shared",
+      topics: ["ingest"],
+      settings: {
+        batchSize: 10,
+        dlq: { enabled: true, maxReceiveCount: 5 },
+        extras: { maxBatchWaitSec: 5, maxDeliveryAttempts: 5 },
+      },
+    });
+  });
+  it("schedules the function-platform jobs on the cron Worker", () => {
+    expect(
+      view.triggers.flatMap((item) =>
+        item.kind === "cron" ? [`${item.functionId}:${item.name}`] : [],
+      ),
+    ).toEqual(["cron:staged-recovery", "cron:bundle-cleanup"]);
+  });
+  it("rejects grouped recording: Cloudflare Queues give no ordering", () => {
+    expect(issues(() => ({ recordMode: "grouped" })).join("\n")).toMatch(
+      /grouped/i,
+    );
+  });
+  it("rejects an archive selection until the native archive is wired (M6k5)", () => {
+    const found = issues(() => ({
+      archive: icebergArchive({
+        catalog: { uri: "http://catalog.invalid", warehouse: "w" },
+        engine: {},
+      } as never),
+    })).join("\n");
+    expect(found).toMatch(/archive/i);
+  });
+  it("rejects a queue trigger extra the platform does not own", () => {
+    const found = issues((base) => ({
+      queue: {
+        ...base.queue,
+        infra: {
+          ...base.queue.infra,
+          topics: {
+            ...(base.queue.infra.topics as NonNullable<
+              typeof base.queue.infra.topics
+            >),
+            settings: {
+              shared: { extras: { maxBatchWaitSec: 5, surprise: true } },
+            },
+          },
+        },
+      },
+    })).join("\n");
+    expect(found).toContain("Invalid or unsupported queue trigger extras");
+  });
+  it("rejects a stack name that leaves no room for the script name", () => {
+    expect(issues(() => ({ name: "n".repeat(41) })).join("\n")).toContain(
+      "name",
+    );
+  });
+  it("rejects an adapter binding that collides with a platform name", () => {
+    const found = issues((base) => ({
+      blob: {
+        ...base.blob,
+        infra: {
+          ...base.blob.infra,
+          bindings: [
+            {
+              name: "ERRTRAQ_BOOTSTRAP_TOKEN",
+              kind: "env",
+              purpose: "primary",
+              value: "x",
+            },
+          ],
+        },
+      },
+    }));
+    expect(found.join("\n")).toContain("Reserved binding name");
+  });
+});
+describe("Cloudflare platform configuration", () => {
+  const build = (config: Record<string, unknown>) =>
+    cloudflare({ accountId: ACCOUNT_ID, exposure, ...config } as never);
+  it("requires an exposure for every HTTP role, and the Workers it names", () => {
+    expect(() => cloudflare({ accountId: ACCOUNT_ID })).toThrow(
+      /exposure\.ingest is required/,
+    );
+    expect(() => build({ exposure: { ingest: exposure.ingest } })).toThrow(
+      /exposure\.api is required/,
+    );
+    expect(() =>
+      build({ exposure: { ...exposure, bootstrap: exposure.api } }),
+    ).toThrow(/needs the bootstrap role/);
+  });
+  it("rejects roles and settings Cloudflare cannot honour", () => {
+    expect(() => build({ roles: ["ingest", "record"] })).toThrow();
+    expect(() => build({ roles: ["ingest", "archive"] })).toThrow();
+    expect(() => build({ settings: { api: { memoryMb: 512 } } })).toThrow();
+    expect(() => build({ settings: { api: { cpuMs: 0 } } })).toThrow();
+    expect(() => build({ unknown: true })).toThrow();
+  });
+  it("makes two HTTP roles that share a Worker agree on their exposure", () => {
+    expect(() => build({ split: ["consumer", "cron"] })).toThrow(
+      /same exposure/,
+    );
+    expect(() =>
+      build({
+        split: ["consumer", "cron"],
+        exposure: { ingest: exposure.api, api: exposure.api },
+      }),
+    ).not.toThrow();
+  });
+  it("accepts a workers.dev subdomain or a custom domain, nothing else", () => {
+    expect(() =>
+      build({
+        exposure: {
+          ingest: { workersDevSubdomain: "operator" },
+          api: { hostname: "api.example.com", zoneId: ZONE_ID },
+        },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      build({
+        exposure: { ingest: { hostname: "https://nope" }, api: exposure.api },
+      }),
+    ).toThrow();
+    expect(() =>
+      build({
+        exposure: {
+          ingest: { hostname: "i.example.com", zoneId: ZONE_ID, extra: 1 },
+          api: exposure.api,
+        },
+      }),
+    ).toThrow();
+  });
+});
+describe("the bootstrap Worker", () => {
+  const view = deriveDeployment(bootstrap);
+  it("has a script of its own that holds only what bootstrapping needs", () => {
+    expect(view.functions.map((item) => item.id).sort()).toEqual([
+      "api",
+      "bootstrap",
+      "consumer",
+      "cron",
+      "ingest",
+    ]);
+    const item = fn(view, "bootstrap");
+    expect(item.roles).toEqual(["bootstrap"]);
+    expect(item.http).toEqual([]);
+    expect(names(item.platformBindings)).toEqual([
+      "ERRTRAQ_KV_D1",
+      "ERRTRAQ_STORE_D1",
+    ]);
+    expect(view.triggers.some((t) => t.functionId === "bootstrap")).toBe(false);
+  });
+  it("generates a route only where the operator asked for one and declares the token secret", () => {
+    const result = generate(bootstrap as ResolvedStack, options(view));
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    const functions = root.module.platform.functions;
+    expect(functions.bootstrap.exposure).toEqual({
+      kind: "custom_domain",
+      hostname: "bootstrap.example.com",
+      zone_id: ZONE_ID,
+    });
+    expect(functions.bootstrap.secret_names).toEqual([
+      "ERRTRAQ_BOOTSTRAP_TOKEN",
+    ]);
+    expect(functions.bootstrap.http).toEqual([]);
+    expect(functions.cron.exposure).toEqual({ kind: "none" });
+    expect(functions.consumer.exposure).toEqual({ kind: "none" });
+    // No secret value, or any binding for one, is ever generated.
+    expect(result.files["main.tf.json"]).not.toMatch(/secret_text/);
+  });
+  it("keeps the bootstrap role out of the shared Worker", () => {
+    const shared = resolveStack({
+      ...Object.fromEntries(Object.entries(bootstrap)),
+      platform: cloudflare({
+        accountId: ACCOUNT_ID,
+        roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
+        split: [],
+        exposure: {
+          ingest: exposure.api,
+          api: exposure.api,
+          bootstrap: exposure.api,
+        },
+      }),
+    } as StackConfig);
+    expect(
+      deriveDeployment(shared)
+        .functions.map((item) => [item.id, item.roles])
+        .sort(),
+    ).toEqual([
+      ["bootstrap", ["bootstrap"]],
+      ["shared", ["ingest", "api", "consumer", "cron"]],
+    ]);
+  });
+});
+describe("per-topic queues", () => {
+  it("binds a producer per queue and attaches the consumer of each", () => {
+    const view = deriveDeployment(perTopic);
+    const queues = view.triggers.filter((item) => item.kind === "queue");
+    expect(queues.map((item) => item.physical)).toEqual(["ingest"]);
+    expect(names(fn(view, "ingest").platformBindings)).toContain(
+      "ERRTRAQ_QUEUE_INGEST",
+    );
+  });
+});
+describe("erasure by subject", () => {
+  const view = deriveDeployment(erasure);
+  it("delivers the subject-index bucket purpose and the secret names, whole-binding", () => {
+    // Only the consumer (index entries) and the cron Worker (the erasure worker) hold the purpose.
+    for (const id of ["consumer", "cron"])
+      expect(names(fn(view, id).platformBindings)).toContain(
+        "ERRTRAQ_BLOB_R2_SUBJECT_INDEX",
+      );
+    for (const id of ["ingest", "api"])
+      expect(names(fn(view, id).platformBindings)).not.toContain(
+        "ERRTRAQ_BLOB_R2_SUBJECT_INDEX",
+      );
+    expect(names(fn(view, "api").platformBindings)).toContain("ERRTRAQ_KV_D1");
+    expect(
+      fn(view, "api")
+        .secretReads.map((item) => item.identifier)
+        .sort(),
+    ).toEqual(["ERRTRAQ_SECRET_ERASURE", "ERRTRAQ_SECRET_PEPPER_1"]);
+    expect(
+      view.triggers.flatMap((t) =>
+        t.kind === "cron" ? [`${t.functionId}:${t.name}`] : [],
+      ),
+    ).toContain("cron:erasure-worker");
+  });
+  it("lists the secrets the operator sets on each Worker, and rejects an identifier it cannot name", () => {
+    const result = generate(erasure as ResolvedStack, options(view));
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const functions = JSON.parse(result.files["main.tf.json"] ?? "{}").module
+      .platform.functions;
+    for (const id of ["api", "consumer", "cron"])
+      expect(functions[id].secret_names).toEqual([
+        "ERRTRAQ_SECRET_ERASURE",
+        "ERRTRAQ_SECRET_PEPPER_1",
+      ]);
+    expect(functions.ingest.secret_names).toEqual([]);
+    expect(() =>
+      resolveStack({
+        ...Object.fromEntries(Object.entries(erasure)),
+        subjectIndex: {
+          suppressionSecretId: "arn:aws:secretsmanager:eu:1:secret:x",
+          peppers: [{ id: "p1", secretId: "ERRTRAQ_SECRET_PEPPER_1" }],
+          writePepper: "p1",
+        },
+      } as StackConfig),
+    ).toThrow(/literal Worker secret name/);
+  });
+});

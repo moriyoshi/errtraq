@@ -372,6 +372,38 @@ try {
   console.log(
     `Generated Google roots: ${Object.keys(gcpFixtures).length} variants passed at both pinned provider versions.`,
   );
+  const { cloudflareFixtures, prepareCloudflareRoot } = await import(
+    "./infra-cloudflare-roots.mjs"
+  );
+  for (const version of families.cloudflare.versions) {
+    for (const name of Object.keys(cloudflareFixtures)) {
+      const target = prepareCloudflareRoot(
+        resolve(temporary, `cloudflare-roots-${version}`),
+        name,
+        version,
+      );
+      console.log(
+        `\nValidating generated ${name} with Cloudflare provider ${version}`,
+      );
+      run(["fmt", "-check"], target);
+      run(
+        [
+          "init",
+          "-backend=false",
+          "-input=false",
+          "-no-color",
+          `-plugin-dir=${cache}`,
+        ],
+        target,
+        true,
+      );
+      run(["validate", "-no-color"], target);
+      run(["test", "-no-color"], target);
+    }
+  }
+  console.log(
+    `Generated Cloudflare roots: ${Object.keys(cloudflareFixtures).length} variants passed at the pinned provider version.`,
+  );
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

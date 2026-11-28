@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { gzipSync } from "node:zlib";
 import {
   DUCKDB_EXTENSIONS,
   IMAGE_EXTENSION_DIRECTORY,
@@ -38,6 +39,11 @@ import {
   CLOUD_RUN_NODE_IMAGE,
   UI_IMAGE_DIRECTORY,
 } from "@moriyoshi/errtraq-platform-cloud-run/stack";
+import {
+  WORKERS_ARTIFACT,
+  WORKERS_ESBUILD_TARGET,
+  WORKERS_MAX_COMPRESSED_BYTES,
+} from "@moriyoshi/errtraq-platform-cloudflare/stack";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
 import {
@@ -394,6 +400,28 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
 const server=createServer(async(request)=>{ try { return (await getHandler()).handler(request); } catch(error) { logger.error("Initialization failed",{reason:error instanceof Error?error.name:"Error"}); return new Response(null,{status:503}); } },process.env);
 for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.close().then(async()=>{ try { await (await getHandler()).close(); } catch {} }).finally(()=>process.exit(0)); });
 `;
+    } else if (stack.platform.manifest.id === "cloudflare") {
+      const plan = deployedPlan(stack, fn.id);
+      const specs = [
+        ...new Set(plan.selections.map((item) => item.runtimeModule)),
+      ];
+      const imports = specs
+        .map((spec, i) => `import * as m${i} from ${JSON.stringify(spec)};`)
+        .join("\n");
+      const modules = specs
+        .map((spec, i) => `${JSON.stringify(spec)}:m${i}`)
+        .join(",");
+      const kinds = Object.fromEntries(
+        plan.selections
+          .filter((item) => !item.path.includes("."))
+          .map((item) => [item.kind, item.path]),
+      );
+      const bootstrapOptions = fn.roles.includes("bootstrap")
+        ? `,bootstrap:{stackName:${JSON.stringify(stack.name)},secretName:${JSON.stringify((stack.platform.config as { bootstrapSecretName: string }).bootstrapSecretName)},...${JSON.stringify(bootstrapRetentionPolicy(stack))}}`
+        : "";
+      // One module Worker per function: the platform's `defineWorker` builds the adapters from the
+      // first `env` and serves fetch, queue and scheduled; nothing here touches a binding.
+      entry = `${imports}\nimport { env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { defineWorker } from "@moriyoshi/errtraq-platform-cloudflare/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)};\nexport default defineWorker({plan,modules,kinds,roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)}${bootstrapOptions}});\n`;
     } else if (stack.platform.manifest.id === "standalone") {
       const localImport = (path: string) => {
         const location = relative(repo, path).split(sep).join("/");
@@ -434,7 +462,10 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
           )
         : stack.platform.manifest.id === "cloud-run"
           ? CLOUD_RUN_ESBUILD_TARGET
-          : "node22";
+          : stack.platform.manifest.id === "cloudflare"
+            ? WORKERS_ESBUILD_TARGET
+            : "node22";
+    const workers = stack.platform.manifest.id === "cloudflare";
     const result = await build({
       stdin: {
         contents: entry,
@@ -445,17 +476,23 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       bundle: true,
       external:
         stack.archive?.manifest.id === "archive-iceberg" ? ["@duckdb/*"] : [],
-      platform: "node",
+      // A Worker bundle targets workerd: no Node builtins resolve, so a dependency that needs one
+      // fails the build instead of the first request.
+      platform: workers ? "browser" : "node",
       format: "esm",
       // CommonJS dependencies (pg) call require() for Node builtins; an ESM bundle has no
       // require, so esbuild's shim throws "Dynamic require of ... is not supported" at load.
-      banner: {
-        js: 'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire(import.meta.url);',
-      },
+      ...(workers
+        ? {}
+        : {
+            banner: {
+              js: 'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire(import.meta.url);',
+            },
+          }),
       target: esbuildTarget,
-      minify: stack.platform.manifest.id === "aws-lambda",
+      minify: stack.platform.manifest.id === "aws-lambda" || workers,
       keepNames: true,
-      conditions,
+      conditions: workers ? ["workerd", "worker", ...conditions] : conditions,
       write: false,
       metafile: true,
       outfile: "index.mjs",
@@ -480,7 +517,28 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       join(directory, "meta.json"),
       `${JSON.stringify(result.metafile, null, 2)}\n`,
     );
-    if (stack.platform.manifest.id === "cloud-run") {
+    if (workers) {
+      // Workers limit a script to 10 MB after gzip on a paid plan (3 MB on Free): refuse a bundle
+      // that Cloudflare would reject at upload.
+      const compressed = gzipSync(file.contents).byteLength;
+      if (compressed > WORKERS_MAX_COMPRESSED_BYTES)
+        throw new Error(
+          `The ${fn.id} Worker bundle is ${compressed} bytes gzipped; Workers allow ${WORKERS_MAX_COMPRESSED_BYTES}`,
+        );
+      await rm(join(directory, "bundle.zip"), { force: true });
+      manifest.artifacts[fn.id] = {
+        path: relative(repo, join(directory, "index.mjs")).split(sep).join("/"),
+        handler: WORKERS_ARTIFACT.handler,
+        runtime: WORKERS_ARTIFACT.runtime,
+        contentHash: createHash("sha256")
+          .update(file.contents)
+          .digest("base64"),
+      };
+      await writeFile(
+        join(directory, "manifest.json"),
+        `${JSON.stringify(manifest.artifacts[fn.id], null, 2)}\n`,
+      );
+    } else if (stack.platform.manifest.id === "cloud-run") {
       // The bundle is copied into the container image; there is no ZIP.
       imageFunctions.push(fn.id);
       await rm(join(directory, "bundle.zip"), { force: true });

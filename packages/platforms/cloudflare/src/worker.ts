@@ -1,0 +1,182 @@
+import {
+  type ActiveStore,
+  type BlobStore,
+  constructDeployedPlan,
+  createLevelLogger,
+  type DeployedPlan,
+  type FunctionRole,
+  type KV,
+  type Queue,
+} from "@moriyoshi/errtraq-core/runtime";
+import {
+  createHandler,
+  type QueueBatchLike,
+  type ScheduledControllerLike,
+  type WorkerHandler,
+} from "./app.js";
+import { createBootstrapFetch, type MigratableKv } from "./bootstrap.js";
+import {
+  cloudflareApiOptions,
+  cloudflareRateLimit,
+  resourceBindings,
+  stringEnvironment,
+  type WorkerEnv,
+} from "./env.js";
+import { createWorkerSecretSource } from "./secrets.js";
+import {
+  BOOTSTRAP_TOKEN_ENV,
+  INGEST_RATE_LIMIT_ENV,
+  LOG_LEVEL_ENV,
+} from "./stack.js";
+
+/** What the generated entrypoint hands over: the deployed plan, its modules and the function's roles. */
+export interface WorkerDefinition {
+  plan: DeployedPlan;
+  /** Runtime module specifier to its statically imported namespace. */
+  modules: Readonly<Record<string, unknown>>;
+  /** Port kind to the selection path of its root adapter. */
+  kinds: Readonly<Record<string, string>>;
+  roles: readonly FunctionRole[];
+  http: readonly FunctionRole[];
+  /** Present on the bootstrap Worker only. */
+  bootstrap?: {
+    stackName: string;
+    secretName: string;
+    retentionDays?: number;
+    maxRetentionDays?: number;
+  };
+}
+/** The module Worker object Cloudflare calls (`export default`). */
+export interface WorkerEntry {
+  fetch(request: Request, env: WorkerEnv, ctx?: unknown): Promise<Response>;
+  queue(batch: QueueBatchLike, env: WorkerEnv, ctx?: unknown): Promise<void>;
+  scheduled(
+    controller: ScheduledControllerLike,
+    env: WorkerEnv,
+    ctx?: unknown,
+  ): Promise<void>;
+}
+interface Ready {
+  handler: Pick<WorkerHandler, "fetch" | "queue" | "scheduled">;
+  close(): Promise<void>;
+}
+/**
+ * Build the Worker's handlers lazily from its first `env`, once per isolate (a failed
+ * initialization is retried by the next invocation). No schema is touched here: migrations run
+ * only through the bootstrap Worker's authenticated routes, never on a cold start.
+ */
+export function defineWorker(definition: WorkerDefinition): WorkerEntry {
+  let pending: Promise<Ready> | undefined;
+  const build = async (env: WorkerEnv): Promise<Ready> => {
+    const strings = stringEnvironment(env);
+    const logger = createLevelLogger(strings[LOG_LEVEL_ENV], console);
+    const secretSource = createWorkerSecretSource(env);
+    const built = await constructDeployedPlan(
+      definition.plan,
+      strings,
+      async (name) => {
+        if (!Object.hasOwn(definition.modules, name))
+          throw new Error(`Unknown module ${name}`);
+        return definition.modules[name];
+      },
+      logger,
+      secretSource,
+      () => resourceBindings(env),
+    );
+    try {
+      const adapters = Object.fromEntries(
+        Object.entries(definition.kinds).map(([kind, path]) => [
+          kind,
+          built.instances.get(path),
+        ]),
+      ) as {
+        store?: ActiveStore;
+        blob?: BlobStore;
+        queue?: Queue;
+        kv?: MigratableKv & KV;
+      };
+      if (definition.bootstrap) {
+        if (!adapters.store || !adapters.kv)
+          throw new Error("The bootstrap Worker needs the store and the KV");
+        const fetchHandler = createBootstrapFetch({
+          stackName: definition.bootstrap.stackName,
+          store: adapters.store,
+          kv: adapters.kv,
+          token: strings[BOOTSTRAP_TOKEN_ENV],
+          secretName: definition.bootstrap.secretName,
+          ...(definition.bootstrap.retentionDays === undefined
+            ? {}
+            : { retentionDays: definition.bootstrap.retentionDays }),
+          ...(definition.bootstrap.maxRetentionDays === undefined
+            ? {}
+            : { maxRetentionDays: definition.bootstrap.maxRetentionDays }),
+          ...(definition.plan.rateRejection
+            ? { rateRejection: definition.plan.rateRejection }
+            : {}),
+          logger,
+        });
+        return {
+          handler: {
+            fetch: fetchHandler,
+            queue: async () => {
+              throw new Error("The bootstrap Worker has no queue consumer");
+            },
+            scheduled: async () => {},
+          },
+          close: () => built.close(),
+        };
+      }
+      return {
+        handler: createHandler({
+          roles: definition.roles,
+          http: definition.http,
+          rateRejection: definition.plan.rateRejection,
+          rateLimit: cloudflareRateLimit(strings[INGEST_RATE_LIMIT_ENV]),
+          adapters,
+          ...(definition.plan.subjectIndex
+            ? { subjectIndex: definition.plan.subjectIndex, secretSource }
+            : {}),
+          ...(definition.http.includes("api")
+            ? cloudflareApiOptions(strings)
+            : {}),
+          logger,
+        }),
+        close: () => built.close(),
+      };
+    } catch (error) {
+      try {
+        await built.close();
+      } catch (cleanup) {
+        throw new AggregateError(
+          [error, cleanup],
+          "Handler creation and cleanup failed",
+        );
+      }
+      throw error;
+    }
+  };
+  const ready = (env: WorkerEnv): Promise<Ready> =>
+    (pending ??= build(env).catch((error) => {
+      pending = undefined;
+      throw error;
+    }));
+  return {
+    async fetch(request, env) {
+      try {
+        return await (await ready(env)).handler.fetch(request);
+      } catch (error) {
+        // Only the class: a provider message can carry binding details.
+        console.error("Initialization failed", {
+          reason: error instanceof Error ? error.name : "Error",
+        });
+        return new Response(null, { status: 503 });
+      }
+    },
+    async queue(batch, env) {
+      await (await ready(env)).handler.queue(batch);
+    },
+    async scheduled(controller, env) {
+      await (await ready(env)).handler.scheduled(controller);
+    },
+  };
+}

@@ -31,8 +31,10 @@ credential.
   [`cloudflare_queue_consumer`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/queue_consumer)
   (required `account_id`, `queue_id`, `type`; optional `script_name`, `dead_letter_queue`, and
   `settings` with `batch_size`, `max_wait_time_ms`, `max_concurrency`, `max_retries`,
-  `retry_delay`). The consumer is created only when `consumer_script_name` is set: the Workers
-  platform (M6g) supplies the script, so until then the queues exist without consumers.
+  `retry_delay`). The consumer is created only when `consumer_script_name` is set. The generated
+  stacks leave it unset: the `worker-app` module attaches the consumers beside the script (a consumer needs an
+  existing script, and this module cannot take the script name from `worker-app` without a module cycle,
+  because the script's producer bindings need the queue names).
   `max_retries` counts redeliveries (a message is delivered at most `max_retries + 1` times); once
   exhausted it goes to the dead-letter queue, or is deleted when there is none. Limits are those of
   the [Queues limits](https://developers.cloudflare.com/queues/platform/limits/) page (batch 1-100,
@@ -65,3 +67,31 @@ credential.
   `policies` output: a Worker either has the R2 binding or not, so every capability is whole-bucket
   access and the adapter enforces purpose prefixes itself. No public access, custom domain or
   `r2.dev` URL is configured (a bucket is private unless those are enabled).
+* `worker-app`: the Workers platform's compute module. One
+  [`cloudflare_workers_script`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/workers_script)
+  per physical function, named `<stack>-<function id>`, uploading the ES module `errtraq build` wrote (`content_file`
+  with `content_sha256 = filesha256(...)`, `main_module = "index.mjs"`, the stack's `compatibility_date`). Its
+  `bindings` are `plain_text` variables, `d1` (database id), `r2_bucket` (bucket name) and `queue` (queue name)
+  bindings, named as the adapters name them (`ERRTRAQ_STORE_D1`, `ERRTRAQ_KV_D1`, `ERRTRAQ_BLOB_R2`,
+  `ERRTRAQ_QUEUE_<KEY>`). `limits` (`cpu_ms`, `subrequests`) are set only when configured.
+
+  Secrets never pass through Terraform. `secret_names` (a variable of each function, an output of the module)
+  lists the `secret_text` bindings the operator sets on each script (the Workers script secrets API or the dashboard);
+  `keep_bindings = ["secret_text"]` stops the next apply from removing them. They are the bootstrap Worker's
+  `ERRTRAQ_BOOTSTRAP_TOKEN` and, with erasure by subject, the suppression secret and the peppers (the stack's
+  `subjectIndex` secret ids are these names).
+
+  Exposure is explicit. Every script has `cloudflare_workers_script_subdomain` with `enabled = false` (previews off)
+  unless its exposure is `workers_dev`; a `custom_domain` exposure creates a
+  [`cloudflare_workers_custom_domain`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/workers_custom_domain)
+  for a zone. A function without either is not reachable at all, which is the default of the bootstrap Worker (it
+  serves no ingest or API role and always needs its bearer token). Consumers are
+  [`cloudflare_queue_consumer`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/queue_consumer)
+  resources (`batch_size`, `max_wait_time_ms`, `max_concurrency`, `max_retries`, `retry_delay`, the dead-letter
+  queue) attached to the consuming script; cron triggers are one
+  [`cloudflare_workers_cron_trigger`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/workers_cron_trigger)
+  per script listing its distinct schedules (the Worker runs every hosted job whose schedule fired). `auth_config`
+  (the sign-in settings) is delivered as the JSON variable `ERRTRAQ_AUTH_CONFIG` to the Workers that serve the API
+  only. Outputs: `ingest_url`, `api_url`, `bootstrap_url` (a custom domain or `https://<script>.<subdomain>.workers.dev`;
+  empty when unrouted), `script_names` and `secret_names`. There is no `policies` output: a Worker either has a
+  binding or not, so every capability is whole-resource access.

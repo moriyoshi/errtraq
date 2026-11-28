@@ -185,6 +185,33 @@ describe("declared Workers runtime graph", () => {
     }
   });
 
+  it("lets a Workers platform runtime import the HTTP package but no other workspace package", () => {
+    const name = "packages/platforms/cloudflare/src/app.ts";
+    const check = (code) => {
+      const options = { noLib: true };
+      const host = ts.createCompilerHost(options);
+      const original = host.getSourceFile;
+      host.getSourceFile = (file, ...args) =>
+        file === name
+          ? ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
+          : original(file, ...args);
+      const program = ts.createProgram([name], options, host);
+      return findLayeringViolations(
+        program,
+        program.getSourceFile(name),
+        {},
+        { workers: true },
+      );
+    };
+    expect(
+      check(
+        'import "@moriyoshi/errtraq-http"; import "@moriyoshi/errtraq-core/runtime"; import "hono";',
+      ),
+    ).toEqual([]);
+    expect(check('import "@moriyoshi/errtraq-store-sql";')).toHaveLength(1);
+    expect(check('import "node:crypto";')).toHaveLength(1);
+  });
+
   it("checks transitive value imports and excludes type-only helpers", () => {
     mkdirSync(".agents-workspace/tmp", { recursive: true });
     const dir = mkdtempSync(".agents-workspace/tmp/layering-");

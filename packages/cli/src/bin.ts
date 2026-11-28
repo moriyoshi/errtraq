@@ -32,6 +32,8 @@ import {
   formatRemoteBootstrap,
   invokeCloudRunBootstrap,
   invokeRemoteBootstrap,
+  invokeWorkersBootstrap,
+  invokeWorkersMigrate,
 } from "./remote-bootstrap.js";
 import { generateKeys, mintToken, publicKeysOf } from "./token.js";
 import { formatValidation } from "./validation.js";
@@ -214,7 +216,9 @@ export async function main(args: string[]): Promise<void> {
             ]
           : projectLimits
             ? ["--org", "--project", "--issue-events", "--new-issues"]
-            : []),
+            : command === "migrate"
+              ? ["--service-url"]
+              : []),
       ].includes(flag) ||
       !rest[i + 1] ||
       options[flag]
@@ -265,21 +269,27 @@ export async function main(args: string[]): Promise<void> {
   }
   if (command === "bootstrap") {
     const remote = options["--remote"] === "true";
+    const urlStack = ["cloud-run", "cloudflare"].includes(
+      stack.platform.manifest.id,
+    );
+    if (stack.platform.manifest.id === "cloudflare" && !remote)
+      throw new Error(
+        "A Cloudflare stack is bootstrapped through its bootstrap Worker: use --remote with --service-url (the bootstrap_url output) and set ERRTRAQ_BOOTSTRAP_TOKEN",
+      );
     if (
       !options["--ingest-url"] ||
       !options["--org"] ||
       !options["--project"] ||
       (remote ? !!options["--secret-name"] : !options["--secret-name"]) ||
       (!remote && options["--function-name"]) ||
-      (options["--service-url"] !== undefined &&
-        !(remote && stack.platform.manifest.id === "cloud-run")) ||
+      (options["--service-url"] !== undefined && !(remote && urlStack)) ||
       (remote &&
-        stack.platform.manifest.id === "cloud-run" &&
+        urlStack &&
         (!options["--service-url"] || options["--function-name"]))
     )
       throw new Error(
         remote
-          ? "Remote bootstrap requires --ingest-url, --org and --project (the secret name is fixed by the deployment); a Cloud Run stack also needs --service-url (the bootstrap_url output)"
+          ? "Remote bootstrap requires --ingest-url, --org and --project (the secret name is fixed by the deployment); a Cloud Run or Cloudflare stack also needs --service-url (the bootstrap_url output)"
           : "Bootstrap requires --secret-name, --ingest-url, --org and --project",
       );
     const issueEvents = parseLimit("--issue-events", options["--issue-events"]);
@@ -289,6 +299,26 @@ export async function main(args: string[]): Promise<void> {
         "Bootstrap sets limits only; use project rate-limits to clear them",
       );
     const bootstrapLimits = limitsFromInput({ issueEvents, newIssues }).set;
+    if (remote && stack.platform.manifest.id === "cloudflare") {
+      const { response: result, dsn } = await invokeWorkersBootstrap(
+        stack,
+        process.env,
+        {
+          orgSlug: options["--org"],
+          projectSlug: options["--project"],
+          ingestUrl: options["--ingest-url"],
+          rateLimits: bootstrapLimits,
+          serviceUrl: options["--service-url"] ?? "",
+        },
+      );
+      if (!result.ok)
+        throw new Error(
+          `Bootstrap failed (${result.error.code}): ${result.error.message}`,
+        );
+      console.log(formatRemoteBootstrap(result, "the Worker response"));
+      if (dsn) console.log(`DSN: ${dsn}`);
+      return;
+    }
     if (remote && stack.platform.manifest.id === "cloud-run") {
       const result = await invokeCloudRunBootstrap(
         stack,
@@ -396,6 +426,19 @@ export async function main(args: string[]): Promise<void> {
       );
     return;
   }
+  if (command === "migrate" && stack.platform.manifest.id === "cloudflare") {
+    // D1 is reachable only from inside Cloudflare: the bootstrap Worker migrates the store and
+    // the KV (its schema is created by `kv.migrate()`) behind the operator's bearer token.
+    if (!options["--service-url"])
+      throw new Error(
+        "A Cloudflare stack is migrated through its bootstrap Worker: pass --service-url (the bootstrap_url output) and set ERRTRAQ_BOOTSTRAP_TOKEN",
+      );
+    await invokeWorkersMigrate(stack, process.env, options["--service-url"]);
+    console.log("Active store and KV migrated");
+    return;
+  }
+  if (options["--service-url"] !== undefined && command === "migrate")
+    throw new Error("--service-url is only valid for a Cloudflare stack");
   const platformSelection = [...selections(stack)].find(
     ([path, selection]) =>
       !path.includes(".") && selection.manifest.kind === "platform",

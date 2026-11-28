@@ -1,0 +1,119 @@
+variable "name" {
+  type        = string
+  description = "Stack name; each Worker script is named <name>-<function id>."
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,39}$", var.name))
+    error_message = "name must be 1-40 lowercase letters, digits or hyphens and start with a letter."
+  }
+}
+variable "account_id" {
+  type        = string
+  description = "Cloudflare account identifier (32 hexadecimal characters) that owns the Workers."
+  validation {
+    condition     = can(regex("^[0-9a-f]{32}$", var.account_id))
+    error_message = "account_id must be a 32-character lowercase hexadecimal Cloudflare account identifier."
+  }
+}
+variable "compatibility_date" {
+  type        = string
+  description = "compatibility_date of every script."
+  default     = "2026-01-01"
+  validation {
+    condition     = can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.compatibility_date))
+    error_message = "compatibility_date must be a YYYY-MM-DD date."
+  }
+}
+variable "functions" {
+  type = map(object({
+    roles       = list(string)
+    http        = list(string)
+    artifact    = string
+    cpu_ms      = optional(number)
+    subrequests = optional(number)
+    exposure = object({
+      kind      = string
+      subdomain = optional(string)
+      hostname  = optional(string)
+      zone_id   = optional(string)
+    })
+    vars         = optional(map(string), {})
+    d1           = optional(map(string), {})
+    r2           = optional(map(string), {})
+    queues       = optional(map(string), {})
+    secret_names = optional(list(string), [])
+  }))
+  description = "Workers keyed by physical function id: roles, HTTP exposure, the uploaded ES module (artifact path), limits, plain-text variables and the D1, R2 and queue bindings (binding name to database id, bucket name and queue name). secret_names lists the secret_text bindings the operator sets outside Terraform."
+  validation {
+    condition = length(var.functions) > 0 && alltrue([for id, fn in var.functions :
+      can(regex("^[a-z][a-z0-9_-]{0,19}$", id)) &&
+      contains(["none", "workers_dev", "custom_domain"], fn.exposure.kind) &&
+      (fn.exposure.kind != "workers_dev" || (fn.exposure.subdomain != null && can(regex("^[a-z0-9][a-z0-9-]{0,62}$", coalesce(fn.exposure.subdomain, "-"))))) &&
+      (fn.exposure.kind != "custom_domain" || (fn.exposure.hostname != null && fn.exposure.zone_id != null && can(regex("^[0-9a-f]{32}$", coalesce(fn.exposure.zone_id, "-"))))) &&
+      (fn.cpu_ms == null || (coalesce(fn.cpu_ms, 1) >= 1 && coalesce(fn.cpu_ms, 1) <= 300000 && floor(coalesce(fn.cpu_ms, 1)) == coalesce(fn.cpu_ms, 1))) &&
+      (fn.subrequests == null || (coalesce(fn.subrequests, 1) >= 1 && floor(coalesce(fn.subrequests, 1)) == coalesce(fn.subrequests, 1)))
+    ])
+    error_message = "functions need lowercase identifier keys (a script name <name>-<id> is then at most 61 characters), an exposure of none, workers_dev (with a subdomain) or custom_domain (with a hostname and a 32-character zone_id), cpu_ms of 1-300000 and a positive integer subrequests."
+  }
+  validation {
+    condition = alltrue(flatten([for id, fn in var.functions : [
+      for name in concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names) : can(regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$", name))
+    ]]))
+    error_message = "Binding names must be identifiers of at most 64 characters."
+  }
+  validation {
+    condition = alltrue([for id, fn in var.functions :
+      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names)) == length(distinct(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names))) &&
+      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names)) <= 128
+    ])
+    error_message = "A Worker's binding names must be distinct and at most 128 in all (variables, secrets, D1, R2 and queue bindings)."
+  }
+  validation {
+    condition = alltrue([for id, fn in var.functions :
+      !contains(fn.roles, "bootstrap") || (contains(fn.secret_names, "ERRTRAQ_BOOTSTRAP_TOKEN") && length(fn.http) == 0)
+    ])
+    error_message = "The bootstrap Worker serves no ingest or API role and needs the ERRTRAQ_BOOTSTRAP_TOKEN secret."
+  }
+}
+variable "queue_consumers" {
+  type = map(object({
+    function_id        = string
+    queue_id           = string
+    queue_name         = string
+    dlq_name           = optional(string)
+    batch_size         = optional(number, 10)
+    max_batch_wait_sec = optional(number, 5)
+    max_concurrency    = optional(number)
+    max_retries        = optional(number, 4)
+    retry_delay_sec    = optional(number)
+  }))
+  description = "Queue consumers keyed by physical queue: the Worker that consumes it, the queue id and name (queue_name is informational), the dead-letter queue name and the consumer settings. max_retries counts redeliveries."
+  default     = {}
+  validation {
+    condition = alltrue([for key, consumer in var.queue_consumers :
+      contains(keys(var.functions), consumer.function_id) &&
+      consumer.batch_size >= 1 && consumer.batch_size <= 100 && floor(consumer.batch_size) == consumer.batch_size &&
+      consumer.max_batch_wait_sec >= 0 && consumer.max_batch_wait_sec <= 60 && floor(consumer.max_batch_wait_sec) == consumer.max_batch_wait_sec &&
+      (consumer.max_concurrency == null || (coalesce(consumer.max_concurrency, 1) >= 1 && coalesce(consumer.max_concurrency, 1) <= 250 && floor(coalesce(consumer.max_concurrency, 1)) == coalesce(consumer.max_concurrency, 1))) &&
+      consumer.max_retries >= 0 && consumer.max_retries <= 100 && floor(consumer.max_retries) == consumer.max_retries &&
+      (consumer.retry_delay_sec == null || (coalesce(consumer.retry_delay_sec, 0) >= 0 && coalesce(consumer.retry_delay_sec, 0) <= 86400 && floor(coalesce(consumer.retry_delay_sec, 0)) == coalesce(consumer.retry_delay_sec, 0)))
+    ])
+    error_message = "Each consumer must name an existing function, a batch size of 1-100, a batch wait of 0-60 s, concurrency of 1-250, 0-100 retries and a retry delay of 0-86400 s."
+  }
+}
+variable "cron_schedules" {
+  type        = map(list(string))
+  description = "Cron expressions (UTC) per function id. One trigger resource per script lists them; the Worker runs every hosted job whose schedule fired."
+  default     = {}
+  validation {
+    condition = alltrue([for id, schedules in var.cron_schedules :
+      contains(keys(var.functions), id) && length(schedules) > 0 && length(schedules) == length(distinct(schedules)) &&
+      alltrue([for cron in schedules : can(regex("^[0-9*/,-]+( [0-9*/,A-Za-z?#LW-]+){4}$", cron))])
+    ])
+    error_message = "cron_schedules must name existing functions and list distinct five-field cron expressions."
+  }
+}
+variable "auth_config" {
+  type        = any
+  description = "Sign-in settings (issuers and proxy) of the API; delivered as the JSON variable ERRTRAQ_AUTH_CONFIG to every Worker that serves the API. Null leaves the API refusing every request."
+  default     = null
+}

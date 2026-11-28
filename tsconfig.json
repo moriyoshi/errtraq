@@ -74,6 +74,9 @@
       "path": "./packages/platforms/cloud-run"
     },
     {
+      "path": "./packages/platforms/cloudflare"
+    },
+    {
       "path": "./packages/adapters/queue-pubsub"
     },
     {

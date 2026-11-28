@@ -59,6 +59,7 @@ export function findLayeringViolations(
           (!coreRestricted &&
             options.workers &&
             (specifier.startsWith("@moriyoshi/errtraq-core/") ||
+              specifier === "@moriyoshi/errtraq-http" ||
               specifier === "@moriyoshi/errtraq-aws-signing" ||
               specifier === "@moriyoshi/errtraq-gcp-auth" ||
               specifier === "@moriyoshi/errtraq-firestore-rest" ||
