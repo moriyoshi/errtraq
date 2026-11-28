@@ -35,6 +35,9 @@ export class IdentitySubjectReducer implements SubjectReducer {
   ): Promise<ReducedSubjectKey | null> {
     return (await this.readKeys(projectId, field, value))[0] ?? null;
   }
+  async writeVersion(_projectId: ProjectId, field: SubjectField) {
+    return this.unsupported.has(field) ? null : "identity";
+  }
   async supports(_projectId: ProjectId, field: SubjectField) {
     return !this.unsupported.has(field);
   }

@@ -22,6 +22,7 @@ import {
   toTimestamp,
 } from "./domain.js";
 import {
+  InvalidSubjectValueError,
   NotFoundError,
   UnsupportedQueryError,
   VersionConflictError,
@@ -84,10 +85,13 @@ const hex = (bytes: ArrayBuffer) =>
   ).join("");
 
 /** HMAC-SHA-256 over a length-framed message; the secret is the salt of the ledger and KV keys. */
-async function hmacHex(secret: string, parts: readonly string[]) {
+async function hmacHex(
+  secret: string | Promise<string>,
+  parts: readonly string[],
+) {
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(secret),
+    encoder.encode(await secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -141,32 +145,60 @@ export function parseSubjectSelector(value: unknown): SubjectSelector {
 }
 
 /**
- * The durable KV suppression list. Entries are keyed by an HMAC of the subject value (the secret
- * is the deployment's erasure salt), so neither a KV key nor a value carries the subject. A
- * lookup is exact on the stored identity fields; TODO(M4k): the reducer's normalization and
- * pepper versions replace the plain value once the real `SubjectReducer` exists.
+ * The durable KV suppression list. Entries are keyed by the reducer's keys: a field selector is
+ * reduced with `readKeys` (every active pepper version), an event is matched with its own write
+ * keys, and the pair `(field, version, digest)` is hashed once more with the deployment's erasure
+ * secret, so a KV key neither carries the subject nor links to an index digest.
  */
 export class ErasureSuppression {
   constructor(
     private readonly kv: Pick<KV, "get" | "put" | "delete">,
-    private readonly secret: string,
+    secret: string | (() => Promise<string>),
+    private readonly reducer: Pick<SubjectReducer, "readKeys" | "writeKey">,
   ) {
     if (!secret) throw new Error("The erasure secret must not be empty");
+    // A function reads the secret from the secret store on first use (and again after a failure).
+    this.source = secret;
+  }
+  private readonly source: string | (() => Promise<string>);
+  private cached: Promise<string> | undefined;
+  private get secret(): Promise<string> {
+    if (typeof this.source === "string") return Promise.resolve(this.source);
+    if (!this.cached) {
+      const read = this.source().then((value) => {
+        if (!value) throw new Error("The erasure secret must not be empty");
+        return value;
+      });
+      this.cached = read;
+      read.catch(() => {
+        if (this.cached === read) this.cached = undefined;
+      });
+    }
+    return this.cached;
   }
 
   private async keyFor(
     projectId: ProjectId,
     kind: SubjectField | "eventId",
-    value: string,
+    ...value: string[]
   ) {
-    return `${SUPPRESSION_PREFIX}${projectId}/${kind}/${await hmacHex(this.secret, ["suppress", projectId, kind, value])}`;
+    return `${SUPPRESSION_PREFIX}${projectId}/${kind}/${await hmacHex(this.secret, ["suppress", projectId, kind, ...value])}`;
   }
   private async keysOf(projectId: ProjectId, selector: SubjectSelector) {
-    return selector.kind === "eventIds"
-      ? Promise.all(
-          selector.eventIds.map((id) => this.keyFor(projectId, "eventId", id)),
-        )
-      : [await this.keyFor(projectId, selector.kind, selector.value)];
+    if (selector.kind === "eventIds")
+      return Promise.all(
+        selector.eventIds.map((id) => this.keyFor(projectId, "eventId", id)),
+      );
+    const keys = await this.reducer.readKeys(
+      projectId,
+      selector.kind,
+      selector.value,
+    );
+    return Promise.all(
+      keys.map((key) =>
+        this.keyFor(projectId, key.field, key.version, key.digest),
+      ),
+    );
   }
   private static parse(value: string | null): string | null {
     if (!value) return null;
@@ -207,30 +239,55 @@ export class ErasureSuppression {
     }
   }
 
-  /** True when the event belongs to a suppressed subject and was received before the request. */
+  /**
+   * True when the event belongs to a suppressed subject and was received before the request.
+   * `keys` are the event's write keys when the caller already has them (the stored event may hold
+   * only a digest or nothing); otherwise they are derived from the event's identity fields.
+   */
   async matches(
     event: Pick<StoredEvent, "projectId" | "eventId" | "receivedAt" | "user">,
+    keys?: readonly ReducedSubjectKey[],
   ): Promise<boolean> {
+    const derived = keys ?? (await this.writeKeysOf(event));
     const probes: Promise<boolean>[] = [
       this.keyFor(event.projectId, "eventId", event.eventId).then(
         async (key) => (await this.kv.get(key)) !== null,
       ),
     ];
-    for (const [kind, field] of Object.entries(FIELD_BY_KIND)) {
-      const value = event.user?.[field];
-      if (!value) continue;
+    for (const key of derived)
       probes.push(
-        this.keyFor(event.projectId, kind as SubjectField, value).then(
-          async (key) => {
+        this.keyFor(event.projectId, key.field, key.version, key.digest).then(
+          async (kvKey) => {
             const requestedAt = ErasureSuppression.parse(
-              await this.kv.get(key),
+              await this.kv.get(kvKey),
             );
             return requestedAt !== null && event.receivedAt <= requestedAt;
           },
         ),
       );
-    }
     return (await Promise.all(probes)).some(Boolean);
+  }
+
+  private async writeKeysOf(
+    event: Pick<StoredEvent, "projectId" | "user">,
+  ): Promise<ReducedSubjectKey[]> {
+    const keys: ReducedSubjectKey[] = [];
+    for (const [field, property] of Object.entries(FIELD_BY_KIND)) {
+      const value = event.user?.[property];
+      if (!value) continue;
+      try {
+        const key = await this.reducer.writeKey(
+          event.projectId,
+          field as SubjectField,
+          value,
+        );
+        if (key) keys.push(key);
+      } catch (error) {
+        // A value the reducer rejects was never indexed, so no selector can name it.
+        if (!(error instanceof InvalidSubjectValueError)) throw error;
+      }
+    }
+    return keys;
   }
 
   /** Salted audit hash that replaces the selector when a request is done. */

@@ -107,8 +107,8 @@ export async function erasureScenario(
     archive: options.archive,
   });
   const kv = new MemoryKV(s.clock);
-  const suppression = new ErasureSuppression(kv, "test-secret");
   const reducer = new IdentitySubjectReducer();
+  const suppression = new ErasureSuppression(kv, "test-secret", reducer);
   const index = new MemorySubjectIndex(s.store);
   const service = new ErasureService({
     meta: s.store.meta,

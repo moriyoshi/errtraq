@@ -148,3 +148,33 @@ it("requires a group key for grouped topic mappings", async () => {
     ]),
   ).resolves.toBeUndefined();
 });
+
+it("declares its retention only when configured, and enforces it", async () => {
+  expect(create().capabilities.retentionSec).toBeUndefined();
+  const retained = new FakeClock();
+  const queue = create({ retentionSec: 60 }, { clock: retained });
+  expect(queue.capabilities.retentionSec).toBe(60);
+  const errors = vi.fn();
+  const logged = createAdapter({
+    config: { retentionSec: 60 },
+    bindings: { clock: retained, logger: { error: errors } },
+    dependencies: {},
+    topics: {},
+  });
+  await logged.producer.send("ingest", [{ key: "old", body: 1 }]);
+  retained.advance(61_000);
+  await logged.producer.send("ingest", [{ key: "new", body: 2 }]);
+  const seen: string[] = [];
+  const controller = new AbortController();
+  const running = logged.pull.run(async (batch) => {
+    for (const delivery of batch) seen.push(delivery.message.key);
+    controller.abort();
+    return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+  }, controller.signal);
+  await running;
+  expect(seen).toEqual(["new"]);
+  expect(errors).toHaveBeenCalledWith(
+    "Dropping queue message past its retention",
+    expect.anything(),
+  );
+});

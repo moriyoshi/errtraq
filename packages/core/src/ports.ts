@@ -28,6 +28,7 @@ import type {
   SubjectEntry,
   SubjectEventRef,
   SubjectField,
+  SubjectManifestRef,
   SubjectSelector,
   Timestamp,
 } from "./domain.js";
@@ -260,6 +261,25 @@ export interface MetaRepo {
     id: ErasureId,
     expectedVersion: number | null,
     next: ErasureRequest,
+  ): Promise<void>;
+  /** The published manifest reference of one project and UTC day of the subject index. */
+  getSubjectManifest(
+    projectId: ProjectId,
+    day: Day,
+  ): Promise<SubjectManifestRef | null>;
+  /**
+   * Compare-and-set the manifest reference, fenced by the archive lease: in the same atomic step
+   * the project's `ArchiveState` must still be at `lease.version` and held by `lease.owner`,
+   * otherwise SubjectLeaseLostError (checked first); then CAS creates at version 0 with expected
+   * null and updates require next.version = expected + 1 (VersionConflictError). A manifest
+   * CAS alone cannot fence a stale holder after a lease takeover.
+   */
+  compareAndSetSubjectManifest(
+    projectId: ProjectId,
+    day: Day,
+    expectedVersion: number | null,
+    next: SubjectManifestRef,
+    lease: ProjectLeaseToken,
   ): Promise<void>;
 }
 
@@ -587,6 +607,12 @@ export interface SubjectReducer {
     field: SubjectField,
     value: string,
   ): Promise<ReducedSubjectKey | null>;
+  /** The version `writeKey` stamps on this field, or null when it is not indexed. Lets a
+   * reduced stored value (a bare digest) be re-indexed without the plaintext. */
+  writeVersion(
+    projectId: ProjectId,
+    field: SubjectField,
+  ): Promise<string | null>;
   /** False when the project has no way to match this field (no pepper, `none` indexing). */
   supports(projectId: ProjectId, field: SubjectField): Promise<boolean>;
 }
@@ -594,8 +620,8 @@ export interface SubjectReducer {
 /**
  * The subject index (SUBJECT_INDEX_DESIGN.md): reduced identity keys per event, written inline by
  * the consumer and read by the erasure worker. Entries are personal data to erase and carry only
- * digests. M4k ships the contract and an in-memory implementation; the Parquet-on-BlobStore
- * implementation is M4k2 (TODO(M4k2)).
+ * digests. The default implementation is `ParquetSubjectIndex` (subject-index.ts); the in-memory
+ * one lives in the testing package.
  */
 export interface SubjectIndex {
   /**

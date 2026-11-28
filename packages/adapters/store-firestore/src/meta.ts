@@ -2,8 +2,12 @@ import type {
   ArchiveState,
   ErasureRequest,
   MetaRepo,
+  SubjectManifestRef,
 } from "@moriyoshi/errtraq-core";
-import { VersionConflictError } from "@moriyoshi/errtraq-core/store";
+import {
+  SubjectLeaseLostError,
+  VersionConflictError,
+} from "@moriyoshi/errtraq-core/store";
 import {
   type FirestoreClient,
   NAME_FIELD,
@@ -21,6 +25,9 @@ import {
 const archivePath = (projectId: string) => `meta/archive|${segment(projectId)}`;
 const erasurePath = (projectId: string, id: string) =>
   `erasures/${segment(projectId)}|${segment(id)}`;
+
+const manifestPath = (projectId: string, day: string) =>
+  `subject-manifests/${segment(projectId)}|${segment(day)}`;
 
 export function metaRepository(client: FirestoreClient): MetaRepo {
   /** Compare-and-set on the stored `version`, as one transaction. */
@@ -42,6 +49,44 @@ export function metaRepository(client: FirestoreClient): MetaRepo {
     });
   }
   return {
+    getSubjectManifest: async (projectId, day) => {
+      const doc = await client.get(manifestPath(projectId, day));
+      return doc ? entityData<SubjectManifestRef>(doc) : null;
+    },
+    compareAndSetSubjectManifest: async (
+      projectId,
+      day,
+      expected,
+      next,
+      lease,
+    ) => {
+      const path = manifestPath(projectId, day);
+      await client.runTransaction(async (tx) => {
+        // Reading the archive state in the same transaction makes the lease fence atomic.
+        const stateDoc = await tx.get(archivePath(projectId));
+        const state = stateDoc ? entityData<ArchiveState>(stateDoc) : null;
+        if (
+          lease.projectId !== projectId ||
+          !state ||
+          state.version !== lease.version ||
+          state.lease?.owner !== lease.owner
+        )
+          throw new SubjectLeaseLostError("The archive lease is not current");
+        const doc = await tx.get(path);
+        const current = doc
+          ? entityData<SubjectManifestRef>(doc).version
+          : null;
+        if (
+          current !== expected ||
+          next.projectId !== projectId ||
+          next.day !== day ||
+          next.version !== (expected === null ? 0 : expected + 1)
+        )
+          throw new VersionConflictError("Subject manifest version conflict");
+        const fields = entityFields({ version: next.version, projectId }, next);
+        await tx.commit([doc ? set(path, fields) : create(path, fields)]);
+      });
+    },
     getArchiveState: async (projectId) => {
       const doc = await client.get(archivePath(projectId));
       return doc ? entityData<ArchiveState>(doc) : null;

@@ -27,6 +27,8 @@ import {
   type RecordResult,
   type StatsIncrements,
   type StoredEvent,
+  SubjectLeaseLostError,
+  type SubjectManifestRef,
   statsIncrements,
   UnsupportedQueryError,
   VersionConflictError,
@@ -1227,6 +1229,48 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
         list<ErasureRequest>("erasures", { projectId, state, cursor, limit }),
       compareAndSetErasureRequest: async (projectId, id, expected, next) =>
         cas("erasures", pk(projectId, id), projectId, expected, next),
+      getSubjectManifest: (projectId, day) =>
+        byKey("subject_manifests", pk(projectId, day)),
+      compareAndSetSubjectManifest: async (
+        projectId,
+        day,
+        expected,
+        next,
+        lease,
+      ) => {
+        if (
+          next.projectId !== projectId ||
+          next.day !== day ||
+          next.version !== (expected === null ? 0 : expected + 1)
+        )
+          throw new VersionConflictError("Invalid version");
+        // The fence and the write share one transaction; Postgres also locks the archive-state
+        // row against a concurrent takeover until the commit.
+        await transaction(async (trx) => {
+          let query = trx
+            .selectFrom("archive_states")
+            .select("data")
+            .where("pk", "=", projectId);
+          if (dialect.kind === "postgres") query = query.forShare();
+          const row = await query.executeTakeFirst();
+          const state = row ? decode<ArchiveState>(row.data) : null;
+          if (
+            lease.projectId !== projectId ||
+            !state ||
+            state.version !== lease.version ||
+            state.lease?.owner !== lease.owner
+          )
+            throw new SubjectLeaseLostError("The archive lease is not current");
+          await cas(
+            "subject_manifests",
+            pk(projectId, day),
+            projectId,
+            expected,
+            next,
+            trx,
+          );
+        });
+      },
     },
   };
   async function cas(
@@ -1234,7 +1278,8 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
     key: string,
     projectId: ProjectId,
     expected: number | null,
-    next: ArchiveState | ErasureRequest,
+    next: ArchiveState | ErasureRequest | SubjectManifestRef,
+    conn: SqlDatabase = db,
   ) {
     if (
       next.projectId !== projectId ||
@@ -1249,12 +1294,15 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
       state: "state" in next ? next.state : null,
       data: JSON.stringify(next),
     };
+    // Inside a caller's transaction the caller retries the whole unit.
+    const run =
+      conn === db ? retryBusy : <T>(operation: () => Promise<T>) => operation();
     if (expected === null) {
-      if (!(await retryBusy(() => dialect.insertIfAbsent(db, table, values))))
+      if (!(await run(() => dialect.insertIfAbsent(conn, table, values))))
         throw new VersionConflictError("Already exists");
     } else {
-      const r = await retryBusy(() =>
-        db
+      const r = await run(() =>
+        conn
           .updateTable(table)
           .set(values)
           .where("pk", "=", key)

@@ -12,6 +12,7 @@ export {
   InvalidIdentifierError,
   NotFoundError,
   RecordGroupTooLarge,
+  SubjectLeaseLostError,
   UnsupportedQueryError,
   VersionConflictError,
 } from "./errors.js";

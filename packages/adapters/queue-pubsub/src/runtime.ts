@@ -9,6 +9,7 @@ import { validateQueueBody } from "@moriyoshi/errtraq-core/queue";
 import {
   KEY_ATTRIBUTE,
   PUBSUB_ENTRY_OVERHEAD_BYTES,
+  PUBSUB_MAIN_RETENTION_SEC,
   PUBSUB_MAX_ATTRIBUTE_VALUE_BYTES,
   PUBSUB_MAX_BYTES,
   PUBSUB_MAX_ORDERING_KEY_BYTES,
@@ -60,6 +61,8 @@ export const PUSH_UNAUTHENTICATED = 401;
 export const PUSH_METHOD_NOT_ALLOWED = 405;
 
 export interface PubsubOptions {
+  /** Retention of subscriptions the stack did not create with the module's value (default 604800). */
+  retentionSec?: number;
   projectId: string;
   region: string;
   topics: Record<string, Route>;
@@ -149,6 +152,7 @@ export class PubsubQueue
     for (const route of options.consumers)
       physicalQueues[route.physical] ??= { grouping: "none", delay: false };
     this.capabilities = {
+      retentionSec: options.retentionSec ?? PUBSUB_MAIN_RETENTION_SEC,
       delivery: "push",
       maxBytes: PUBSUB_MAX_BYTES,
       delay: false,

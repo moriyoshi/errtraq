@@ -7,6 +7,9 @@ import {
   NotFoundError,
   type ProjectId,
   type ProjectKey,
+  type ProjectLeaseToken,
+  SubjectLeaseLostError,
+  type SubjectManifestRef,
   VersionConflictError,
 } from "@moriyoshi/errtraq-core";
 import type { D1Binding, D1Result } from "./kysely.js";
@@ -79,6 +82,56 @@ export async function casD1(
     throw new VersionConflictError(
       expected === null ? "Already exists" : "Version mismatch",
     );
+}
+
+/**
+ * Compare-and-set one subject manifest reference as a single statement: the archive-state fence
+ * (version and holder) is part of the write's condition, so a stale lease holder never publishes.
+ */
+export async function casSubjectManifestD1(
+  db: D1Binding,
+  projectId: ProjectId,
+  day: string,
+  expected: number | null,
+  next: SubjectManifestRef,
+  lease: ProjectLeaseToken,
+): Promise<void> {
+  if (
+    next.projectId !== projectId ||
+    next.day !== day ||
+    next.version !== (expected === null ? 0 : expected + 1)
+  )
+    throw new VersionConflictError("Invalid version");
+  const key = pk(projectId, day);
+  const fence =
+    "EXISTS(SELECT 1 FROM archive_states WHERE pk=? AND version=? AND json_extract(data,'$.lease.owner')=?)";
+  const fenceValues = [projectId, lease.version, lease.owner];
+  const data = JSON.stringify(next);
+  const statement =
+    expected === null
+      ? db
+          .prepare(
+            `INSERT INTO subject_manifests(pk,project_id,version,data) SELECT ?,?,?,? WHERE ${fence} ON CONFLICT(pk) DO NOTHING RETURNING version`,
+          )
+          .bind(key, projectId, next.version, data, ...fenceValues)
+      : db
+          .prepare(
+            `UPDATE subject_manifests SET version=?,data=? WHERE pk=? AND version=? AND ${fence} RETURNING version`,
+          )
+          .bind(next.version, data, key, expected, ...fenceValues);
+  const [result] = await db.batch([statement]);
+  if (result?.results.length) return;
+  const state = await db
+    .prepare(
+      "SELECT 1 AS ok FROM archive_states WHERE pk=? AND version=? AND json_extract(data,'$.lease.owner')=?",
+    )
+    .bind(...fenceValues)
+    .all();
+  if (lease.projectId !== projectId || !state.results.length)
+    throw new SubjectLeaseLostError("The archive lease is not current");
+  throw new VersionConflictError(
+    expected === null ? "Already exists" : "Version mismatch",
+  );
 }
 
 export async function updateIssueD1(

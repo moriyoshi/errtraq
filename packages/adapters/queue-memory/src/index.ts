@@ -13,6 +13,8 @@ export { infra, manifest } from "./stack.js";
 
 interface Pending {
   delivery: Delivery;
+  /** Epoch milliseconds (queue clock) at which the message was sent. */
+  born: number;
   available: number;
   retryAfterReal?: number;
 }
@@ -25,6 +27,7 @@ export class MemoryQueue implements Queue {
   private readonly clock: Clock;
   private readonly systemClock: boolean;
   private readonly maxAttempts: number;
+  private readonly retentionMs?: number;
   private readonly logger: Pick<Logger, "error">;
   private readonly topicMap:
     | Record<string, { physical: string; grouping?: "none" | "per-key-serial" }>
@@ -51,9 +54,12 @@ export class MemoryQueue implements Queue {
     this.topicMap = topics && Object.keys(topics).length ? topics : undefined;
     this.systemClock = clock === undefined;
     this.clock = clock ?? { now: () => toTimestamp(new Date()) };
-    this.maxAttempts = configSchema.parse(config).maxAttempts;
+    const parsed = configSchema.parse(config);
+    this.maxAttempts = parsed.maxAttempts;
+    if (parsed.retentionSec) this.retentionMs = parsed.retentionSec * 1000;
     this.logger = logger;
     this.capabilities = {
+      ...(parsed.retentionSec ? { retentionSec: parsed.retentionSec } : {}),
       delivery: "pull",
       delay: true,
       dlq: false,
@@ -67,6 +73,21 @@ export class MemoryQueue implements Queue {
   }
   async idle(): Promise<boolean> {
     return this.pending.length === 0 && this.running.size === 0;
+  }
+  /** Drop messages older than the configured retention, as the managed queues do. */
+  private expire(): void {
+    if (this.retentionMs === undefined) return;
+    const now = Date.parse(this.clock.now());
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const item = this.pending[i];
+      if (item && now - item.born > this.retentionMs) {
+        this.pending.splice(i, 1);
+        this.logger.error("Dropping queue message past its retention", {
+          id: item.delivery.id,
+          topic: item.delivery.topic,
+        });
+      }
+    }
   }
   producer: Queue["producer"] = {
     send: async (topic, messages, options) => {
@@ -101,6 +122,7 @@ export class MemoryQueue implements Queue {
       for (const message of copied)
         this.pending.push({
           delivery: { id: String(++this.nextId), topic, message, attempt: 1 },
+          born: Date.parse(this.clock.now()),
           available,
         });
       for (const wake of [...this.waiters]) wake();
@@ -109,6 +131,7 @@ export class MemoryQueue implements Queue {
   pull: NonNullable<Queue["pull"]> = {
     run: async (handler, signal) => {
       while (!signal.aborted) {
+        this.expire();
         const index = this.pending.findIndex(
           (item) =>
             item.available <= Date.parse(this.clock.now()) &&

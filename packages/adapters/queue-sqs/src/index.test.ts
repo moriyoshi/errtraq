@@ -521,3 +521,20 @@ describe("SQS alarm topic", () => {
       expect(() => sqsQueue({ alarmTopicArn: bad })).toThrow();
   });
 });
+
+describe("SQS retention", () => {
+  it("declares the retention of the module's main queues, or the configured one", () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    // aws/sqs sets message_retention_seconds = 345600 on every main queue.
+    expect(make(fetcher).capabilities.retentionSec).toBe(345600);
+    const custom = new SqsQueue({
+      region: "us-east-1",
+      environment: env,
+      bindings: { URL: "https://sqs.us-east-1.amazonaws.com/1/q" },
+      topics: { ingest: { physical: "shared", producerBinding: "URL" } },
+      consumers: [],
+      retentionSec: 86400,
+    });
+    expect(custom.capabilities.retentionSec).toBe(86400);
+  });
+});

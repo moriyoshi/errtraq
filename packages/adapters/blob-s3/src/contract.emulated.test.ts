@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
-import { blobStoreContract } from "@moriyoshi/errtraq-testing";
+import {
+  blobStoreContract,
+  fixtureLease,
+  parquetIndexFixture,
+  subjectIndexContract,
+} from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { S3BlobStore } from "./runtime.js";
 
@@ -50,6 +55,46 @@ describe.skipIf(!endpoint)("S3 emulator", () => {
     }
   });
   blobStoreContract(makeStore);
+  // The Parquet subject index over real S3 semantics: whole-object puts, listing and range reads.
+  subjectIndexContract(
+    "parquet on S3",
+    async () =>
+      (await parquetIndexFixture(undefined, { blobs: await makeStore() }))
+        .index,
+  );
+  it("lists, compacts and reads back concurrent subject index appends", async () => {
+    const { index } = await parquetIndexFixture(undefined, {
+      blobs: await makeStore(),
+    });
+    const project = "1" as never;
+    const key = { field: "email" as const, version: "n1.p1", digest: "d" };
+    const entry = (n: number) => ({
+      projectId: project,
+      subject: key,
+      issueId: "i" as never,
+      eventId: `e${String(n).padStart(3, "0")}` as never,
+      receivedAt: "2024-01-01T00:00:01.000Z" as never,
+    });
+    await Promise.all(
+      Array.from({ length: 40 }, (_, n) =>
+        index.append([entry(n)], [`delivery-${n}`]),
+      ),
+    );
+    const read = async () =>
+      (
+        await index.lookup(
+          project,
+          [key],
+          "2024-01-02T00:00:00.000Z" as never,
+          {
+            limit: 100,
+          },
+        )
+      ).items.length;
+    expect(await read()).toBe(40);
+    await index.compact(project, "2024-01-01" as never, fixtureLease(project));
+    expect(await read()).toBe(40);
+  }, 30000);
   it("uploads unknown-length multipart and empty streams", async () => {
     const store = await makeStore();
     const chunk = new Uint8Array(5 * 1024 * 1024).fill(7);

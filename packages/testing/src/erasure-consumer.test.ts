@@ -15,6 +15,7 @@ import { createIngestApp } from "@moriyoshi/errtraq-http";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryBlobStore, MemoryKV, MemoryQueue } from "./memory-other.js";
+import { IdentitySubjectReducer } from "./memory-subject.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
 
 const id = (value: number) => value.toString(16).padStart(32, "0");
@@ -49,7 +50,11 @@ async function setup(mode: "direct" | "grouped") {
     warn: vi.fn(),
     error: vi.fn(),
   };
-  const suppression = new ErasureSuppression(kv, "secret");
+  const suppression = new ErasureSuppression(
+    kv,
+    "secret",
+    new IdentitySubjectReducer(),
+  );
   const rateRejection = { issueRateLimit: { events: 100, windowSec: 60 } };
   const consumer = new ConsumerService({
     store,

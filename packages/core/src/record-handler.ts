@@ -1,4 +1,4 @@
-import { isProjectId, isTimestamp } from "./domain.js";
+import { isProjectId, isTimestamp, type ReducedSubjectKey } from "./domain.js";
 import type { ErasureSuppression } from "./erasure.js";
 import { RecordGroupTooLarge } from "./errors.js";
 import type {
@@ -16,6 +16,28 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+const FIELDS = ["userId", "email", "username", "ipAddress"];
+/** The optional `subjectKeys` of a record message: reduced keys the consumer derived. */
+function subjectKeys(value: unknown): ReducedSubjectKey[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new PoisonRecord();
+  return value.map((item) => {
+    const key = object(item);
+    if (
+      !key ||
+      typeof key.field !== "string" ||
+      !FIELDS.includes(key.field) ||
+      typeof key.version !== "string" ||
+      typeof key.digest !== "string"
+    )
+      throw new PoisonRecord();
+    return {
+      field: key.field,
+      version: key.version,
+      digest: key.digest,
+    } as ReducedSubjectKey;
+  });
+}
 class PoisonRecord extends Error {}
 /** The claim check expired or was never written; no retry can recover it. */
 class MissingClaim extends PoisonRecord {}
@@ -50,6 +72,11 @@ export class RecordHandler {
       });
     }
   }
+  /** The subject keys the consumer put in each decoded record. */
+  private readonly keys = new WeakMap<
+    RecordInput,
+    ReducedSubjectKey[] | undefined
+  >();
   private async decode(delivery: Delivery): Promise<RecordInput> {
     let value = object(delivery.message.body);
     if (value?.version !== 1) throw new PoisonRecord();
@@ -130,7 +157,9 @@ export class RecordHandler {
       !object(event.payload)
     )
       throw new PoisonRecord();
-    return { occurrence, event } as unknown as RecordInput;
+    const input = { occurrence, event } as unknown as RecordInput;
+    this.keys.set(input, subjectKeys(value?.subjectKeys));
+    return input;
   }
   handle: BatchHandler = async (batch) => {
     const scope = this.rejector?.batch();
@@ -174,7 +203,12 @@ export class RecordHandler {
             if (item.topic !== "record" || !item.message.groupKey)
               throw new PoisonRecord();
             const value = await this.decode(item);
-            if (await this.options.suppression?.matches(value.event)) {
+            if (
+              await this.options.suppression?.matches(
+                value.event,
+                this.keys.get(value),
+              )
+            ) {
               // Dropped without a trace: the subject asked for erasure after this was queued.
               actions.set(item.id, "ack");
               index++;

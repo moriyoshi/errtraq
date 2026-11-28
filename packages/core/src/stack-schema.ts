@@ -193,6 +193,10 @@ const selectionSchema: z.ZodType<AdapterSelection> = z.lazy(() =>
     existing: z.record(refName, infraValue).optional(),
   }),
 ) as z.ZodType<AdapterSelection>;
+const subjectFieldSchema = z.strictObject({
+  index: z.enum(["hmac", "none"]).optional(),
+  storage: z.enum(["raw", "reduced", "drop"]).optional(),
+});
 export const rootSchema = z.strictObject({
   name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   protection: z.enum(["production", "disposable"]).default("production"),
@@ -221,6 +225,30 @@ export const rootSchema = z.strictObject({
         })
         .optional(),
       onKvFailure: z.enum(["allow", "retry"]).default("allow"),
+    })
+    .optional(),
+  subjectIndex: z
+    .strictObject({
+      suppressionSecretId: z.string().min(1).max(512),
+      peppers: z
+        .array(
+          z.strictObject({
+            id: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
+            secretId: z.string().min(1).max(512),
+          }),
+        )
+        .min(1)
+        .max(8),
+      writePepper: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
+      fields: z
+        .strictObject({
+          userId: subjectFieldSchema.optional(),
+          email: subjectFieldSchema.optional(),
+          username: subjectFieldSchema.optional(),
+          ipAddress: subjectFieldSchema.optional(),
+        })
+        .optional(),
+      expiryMarginDays: z.number().int().min(0).max(366).optional(),
     })
     .optional(),
   outputs: z.record(refName, z.custom(isOutputRef)).optional(),

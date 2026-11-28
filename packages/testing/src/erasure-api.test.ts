@@ -31,7 +31,11 @@ async function setup() {
     projectSlug: "project",
   });
   const ta = await createTestAuth();
-  const suppression = new ErasureSuppression(kv, "secret");
+  const suppression = new ErasureSuppression(
+    kv,
+    "secret",
+    new IdentitySubjectReducer(),
+  );
   const erasure = new ErasureService({
     meta: store.meta,
     suppression,

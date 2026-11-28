@@ -20,3 +20,11 @@ export const PUBSUB_MAX_ORDERING_KEY_BYTES = 1024;
 export const PUBSUB_MAX_ATTRIBUTE_VALUE_BYTES = 1024;
 export const TOPIC_ATTRIBUTE = "errtraq-topic";
 export const KEY_ATTRIBUTE = "errtraq-key";
+
+/**
+ * `message_retention_duration` of the push subscriptions the `google/cloud-run-app` module creates
+ * (604800 s, the service default of 7 days; the service allows 10 minutes to 31 days:
+ * https://cloud.google.com/pubsub/docs/subscription-properties#message_retention_duration).
+ * An unacknowledged message older than this is dropped from the subscription.
+ */
+export const PUBSUB_MAIN_RETENTION_SEC = 604800;

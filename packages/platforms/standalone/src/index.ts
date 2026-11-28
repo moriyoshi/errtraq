@@ -15,11 +15,14 @@ import {
   type CronHandler,
   createCronHandler,
   createLevelLogger,
+  createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+  ErasureWorker,
   IngestService,
   type IssuerSettings,
   type KV,
   type Logger,
+  maintainSubjectIndex,
   mintErrtraqJwt,
   parseAuthSettings,
   projectReader,
@@ -30,6 +33,7 @@ import {
   recoverStagedEnvelopes,
   releaseReader,
   runBundleCleanup,
+  type Timestamp,
   toTimestamp,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
@@ -80,6 +84,15 @@ export interface Bindings {
   archive?: ArchiveStore;
   maxEnvelopeBytes?: number;
 }
+/**
+ * The archive worker's lease methods never touch the archive; a stack with a subject index but no
+ * archive uses them to fence the index, and this stands in for the archive it does not have.
+ */
+const unavailableArchive = new Proxy({} as ArchiveStore, {
+  get: () => () => {
+    throw new Error("No archive is selected");
+  },
+});
 /** Five-field UTC cron matching: wildcards, steps, comma lists and integer values. */
 export function cronMatches(schedule: string, date: Date): boolean {
   const fields = schedule.trim().split(/\s+/);
@@ -145,6 +158,8 @@ export function create({
   recordMode = "direct",
   rateRejection,
   archiveRetentionDays,
+  subjectIndex,
+  secretSource,
   environment,
 }: CreateContext<StandaloneConfig, Partial<Bindings>, Bindings>) {
   const bindings = { ...dependencies, ...runtimeBindings };
@@ -303,6 +318,22 @@ export function create({
         rateLimit: cfg.rateLimit,
         rateWindowSec: cfg.rateWindowSec,
       });
+      // Erasure by subject (M4k2): the reducer, the Parquet index on the blob store, the
+      // suppression list and the request service, only when the stack configures them.
+      if (subjectIndex && !secretSource)
+        throw new Error("A subject index needs a secret source");
+      const subjects =
+        subjectIndex && secretSource
+          ? createSubjectRuntime({
+              config: subjectIndex,
+              secrets: secretSource,
+              store: bindings.store,
+              blobs: bindings.blob,
+              kv: bindings.kv,
+              clock,
+              logger,
+            })
+          : undefined;
       const consumer = new ConsumerService({
         ...(recordMode === "grouped"
           ? {
@@ -319,6 +350,12 @@ export function create({
         rateRejection,
         logger,
         maxEnvelopeBytes: limit,
+        ...(subjects
+          ? {
+              suppression: subjects.suppression,
+              subjects: { indexer: subjects.indexer, index: subjects.index },
+            }
+          : {}),
       });
       await recoverStagedEnvelopes(
         bindings.blob,
@@ -354,6 +391,7 @@ export function create({
             rateRejection,
             logger,
             archive: bindings.archive,
+            ...(subjects ? { erasure: subjects.service } : {}),
             ...(cfg.publicUrl ? { ingestUrl: cfg.publicUrl } : {}),
             ...(cfg.apiCorsOrigins
               ? { cors: { origins: cfg.apiCorsOrigins } }
@@ -391,6 +429,7 @@ export function create({
               kv: bindings.kv,
               rateRejection,
               logger,
+              ...(subjects ? { suppression: subjects.suppression } : {}),
             })
           : undefined;
       // The single process hosts every handler; AWS routes this topic to the archive role (M4i).
@@ -454,8 +493,51 @@ export function create({
       const cleanupTimer = setInterval(() => void cleanupJob(), 15 * 60 * 1000);
       cleanupTimer.unref();
       // The single process hosts the cron jobs too. An embedder may supply its own handler;
-      // otherwise the core registry runs the archive planner and the retention job.
-      // TODO(M4k): erasure-worker is not scheduled until the real subject index exists to wire it.
+      // otherwise the core registry runs the archive planner, the retention job and, with a
+      // subject index, the erasure worker and the index maintenance.
+      // The archive lease discipline also fences the index; without an archive the worker only
+      // needs its lease methods (acquire, renew and release read and write the ledger state).
+      const leases =
+        archival ??
+        (subjects
+          ? new ArchiveWorker({
+              store: bindings.store,
+              blobs: bindings.blob,
+              archive: unavailableArchive,
+              queue: bindings.queue.producer,
+              logger,
+              clock,
+            })
+          : undefined);
+      const erasureWorker =
+        subjects && leases
+          ? new ErasureWorker({
+              store: bindings.store,
+              blobs: bindings.blob,
+              ...(bindings.archive ? { archive: bindings.archive } : {}),
+              leases,
+              reducer: subjects.reducer,
+              index: subjects.index,
+              suppression: subjects.suppression,
+              kv: bindings.kv,
+              queue: bindings.queue,
+              logger,
+              clock,
+            })
+          : undefined;
+      const maintenance = subjects
+        ? (firedAt: Timestamp) =>
+            maintainSubjectIndex(
+              {
+                index: subjects.index,
+                store: bindings.store,
+                leases: leases as ArchiveWorker,
+                logger,
+                expiryMarginDays: subjectIndex?.expiryMarginDays,
+              },
+              firedAt,
+            )
+        : undefined;
       const cronHandler =
         bindings.cronHandler ??
         createCronHandler(
@@ -472,6 +554,7 @@ export function create({
             store: bindings.store,
             blobs: bindings.blob,
             archived: !!bindings.archive,
+            ...(maintenance ? { subjectIndex: maintenance } : {}),
             housekeeping:
               bindings.archive && archival
                 ? {
@@ -490,9 +573,11 @@ export function create({
                   }
                 : undefined,
           },
+          erasureWorker,
         );
       const scheduled = jobs.filter(
-        (job) => bindings.cronHandler || job.name !== "erasure-worker",
+        (job) =>
+          bindings.cronHandler || subjects || job.name !== "erasure-worker",
       );
       const running_ = new Set<string>();
       const runJob = (name: string, at: Date) => {

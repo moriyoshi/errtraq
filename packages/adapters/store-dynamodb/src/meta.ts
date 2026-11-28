@@ -2,11 +2,16 @@ import type {
   ArchiveState,
   ErasureRequest,
   MetaRepo,
+  SubjectManifestRef,
 } from "@moriyoshi/errtraq-core";
-import { VersionConflictError } from "@moriyoshi/errtraq-core/store";
-import { DynamoStoreError } from "./errors.js";
+import {
+  SubjectLeaseLostError,
+  VersionConflictError,
+} from "@moriyoshi/errtraq-core/store";
+import { DynamoStoreError, DynamoTransactionCanceledError } from "./errors.js";
 import { partition, sortKey } from "./keys.js";
 import {
+  contentionDelay,
   type Driver,
   dataItem,
   get,
@@ -18,6 +23,8 @@ import {
 const archivePk = (projectId: string) => partition("ARCHIVE", projectId);
 const erasurePk = (projectId: string, id: string) =>
   partition("ERASURE", projectId, id);
+const manifestPk = (projectId: string, day: string) =>
+  partition("SUBJECTMANIFEST", projectId, day);
 const globalHash = partition("ERASUREIDX", "all");
 const projectHash = (projectId: string) =>
   partition("ERASUREIDX", "project", projectId);
@@ -67,6 +74,94 @@ async function cas<T extends { version: number }>(
 }
 export function metaRepository(driver: Driver): MetaRepo {
   return {
+    getSubjectManifest: async (projectId, day) =>
+      itemData<SubjectManifestRef>(
+        await get(driver, manifestPk(projectId, day)),
+      ),
+    compareAndSetSubjectManifest: async (
+      projectId,
+      day,
+      expected,
+      next,
+      lease,
+    ) => {
+      if (
+        next.projectId !== projectId ||
+        next.day !== day ||
+        next.version !== (expected === null ? 0 : expected + 1) ||
+        lease.projectId !== projectId
+      )
+        throw new VersionConflictError("Version conflict");
+      // The owner lives in the stored state; the transaction below fences on the version, which
+      // every takeover and renewal advances.
+      const state = itemData<ArchiveState>(
+        await get(driver, archivePk(projectId)),
+      );
+      if (
+        !state ||
+        state.version !== lease.version ||
+        state.lease?.owner !== lease.owner
+      )
+        throw new SubjectLeaseLostError("The archive lease is not current");
+      const item = {
+        ...dataItem(manifestPk(projectId, day), next),
+        version: { N: String(next.version) },
+      };
+      for (let attempt = 0; attempt < 12; attempt++) {
+        try {
+          await driver.request("TransactWriteItems", {
+            TransactItems: [
+              {
+                ConditionCheck: {
+                  TableName: driver.table,
+                  Key: { PK: s(archivePk(projectId)), SK: s("DATA") },
+                  ConditionExpression: "#v = :lease",
+                  ExpressionAttributeNames: { "#v": "version" },
+                  ExpressionAttributeValues: {
+                    ":lease": { N: String(lease.version) },
+                  },
+                },
+              },
+              {
+                Put: {
+                  TableName: driver.table,
+                  Item: item,
+                  ...(expected === null
+                    ? { ConditionExpression: "attribute_not_exists(PK)" }
+                    : {
+                        ConditionExpression: "#v = :expected",
+                        ExpressionAttributeNames: { "#v": "version" },
+                        ExpressionAttributeValues: {
+                          ":expected": { N: String(expected) },
+                        },
+                      }),
+                },
+              },
+            ],
+            ClientRequestToken: crypto.randomUUID(),
+          });
+          return;
+        } catch (error) {
+          if (!(error instanceof DynamoTransactionCanceledError)) throw error;
+          const codes = error.reasons.map((reason) => reason.code);
+          if (codes[0] === "ConditionalCheckFailed")
+            throw new SubjectLeaseLostError("The archive lease is not current");
+          if (codes[1] === "ConditionalCheckFailed")
+            throw new VersionConflictError("Version conflict");
+          if (
+            !codes.some(
+              (code) =>
+                code === "TransactionConflict" ||
+                code === "ProvisionedThroughputExceeded" ||
+                code === "ThrottlingError",
+            ) ||
+            attempt === 11
+          )
+            throw error;
+          await contentionDelay(attempt);
+        }
+      }
+    },
     getArchiveState: async (projectId) =>
       itemData<ArchiveState>(await get(driver, archivePk(projectId))),
     compareAndSetArchiveState: async (projectId, expected, next) => {

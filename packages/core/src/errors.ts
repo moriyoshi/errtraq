@@ -5,6 +5,11 @@ export class VersionConflictError extends Error {
   override name = "VersionConflictError";
 }
 
+/** A fenced operation was refused because the caller's archive lease is no longer current. */
+export class SubjectLeaseLostError extends Error {
+  override name = "SubjectLeaseLostError";
+}
+
 export class NotFoundError extends Error {
   override name = "NotFoundError";
 }

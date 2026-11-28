@@ -40,6 +40,8 @@ import {
   type StoredEvent,
   type SubjectEntry,
   type SubjectIndex,
+  SubjectLeaseLostError,
+  type SubjectManifestRef,
   type SubjectSelector,
   type Timestamp,
   UnsupportedQueryError,
@@ -689,6 +691,119 @@ export function activeStoreContract(
         s.issues.repairAfterErasure(project, "absent" as IssueId),
       ).rejects.toBeInstanceOf(NotFoundError);
       expect((await s.issues.get(otherProject, issueId))?.count).toBe(1);
+    });
+    it("publishes the subject manifest by compare-and-set fenced with the archive lease", async () => {
+      const s = await factory();
+      const lease = (version: number, owner = "holder") => ({
+        projectId: project,
+        owner,
+        version,
+        until: t(59),
+      });
+      const manifest = (
+        version: number,
+        blobKey = "m",
+      ): SubjectManifestRef => ({
+        projectId: project,
+        day,
+        version,
+        blobKey,
+      });
+      expect(await s.meta.getSubjectManifest(project, day)).toBeNull();
+      // No archive state at all: nobody holds a lease.
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          null,
+          manifest(0),
+          lease(1),
+        ),
+      ).rejects.toBeInstanceOf(SubjectLeaseLostError);
+      const base: ArchiveState = {
+        projectId: project,
+        version: 0,
+        archivedThrough: t(0),
+        seq: 0,
+      };
+      await s.meta.compareAndSetArchiveState(project, null, base);
+      await s.meta.compareAndSetArchiveState(project, 0, {
+        ...base,
+        version: 1,
+        lease: { owner: "holder", until: t(59) },
+      });
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          null,
+          manifest(0),
+          lease(0),
+        ),
+      ).rejects.toBeInstanceOf(SubjectLeaseLostError);
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          null,
+          manifest(0),
+          lease(1, "stranger"),
+        ),
+      ).rejects.toBeInstanceOf(SubjectLeaseLostError);
+      await s.meta.compareAndSetSubjectManifest(
+        project,
+        day,
+        null,
+        manifest(0),
+        lease(1),
+      );
+      expect(await s.meta.getSubjectManifest(project, day)).toEqual(
+        manifest(0),
+      );
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          null,
+          manifest(0, "other"),
+          lease(1),
+        ),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          0,
+          manifest(2),
+          lease(1),
+        ),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+      // A takeover moves the fence: the old token can no longer publish.
+      await s.meta.compareAndSetArchiveState(project, 1, {
+        ...base,
+        version: 2,
+        lease: { owner: "next", until: t(59) },
+      });
+      await expect(
+        s.meta.compareAndSetSubjectManifest(
+          project,
+          day,
+          0,
+          manifest(1),
+          lease(1),
+        ),
+      ).rejects.toBeInstanceOf(SubjectLeaseLostError);
+      await s.meta.compareAndSetSubjectManifest(
+        project,
+        day,
+        0,
+        manifest(1, "next"),
+        lease(2, "next"),
+      );
+      expect((await s.meta.getSubjectManifest(project, day))?.blobKey).toBe(
+        "next",
+      );
+      expect(await s.meta.getSubjectManifest(otherProject, day)).toBeNull();
     });
     it("uses compare-and-set for creation and competing writers, and lists erasures", async () => {
       const s = await factory();

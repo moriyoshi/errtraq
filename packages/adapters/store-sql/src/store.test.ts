@@ -151,7 +151,7 @@ describe("SQLite migrations and indexes", () => {
     await migrate(db, sqliteStoreDialect);
     await migrate(db, sqliteStoreDialect);
     const rows = await db.selectFrom("schema_version").selectAll().execute();
-    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
   it("adds the statistics tables at version 6 and serves top-N and ranges from indexes", async () => {
     const db = database(":memory:");
@@ -184,7 +184,7 @@ describe("SQLite migrations and indexes", () => {
     await sql`drop table issue_tag_totals`.execute(db);
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [6, 7])
+      .where("version", "in", [6, 7, 8])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -238,8 +238,8 @@ describe("SQLite migrations and indexes", () => {
           .orderBy("version")
           .execute()
       ).map((r) => r.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    await db.insertInto("schema_version").values({ version: 8 }).execute();
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    await db.insertInto("schema_version").values({ version: 9 }).execute();
     await expect(migrate(db, sqliteStoreDialect)).rejects.toMatchObject({
       name: "UnsupportedSchemaVersionError",
     });

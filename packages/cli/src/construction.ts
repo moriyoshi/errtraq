@@ -117,6 +117,9 @@ export async function constructStack(
           ? {
               recordMode: stack.recordMode ?? "direct",
               rateRejection: stack.rateRejection,
+              ...(stack.subjectIndex
+                ? { subjectIndex: stack.subjectIndex }
+                : {}),
               ...(stack.archiveRetentionDays === undefined
                 ? {}
                 : { archiveRetentionDays: stack.archiveRetentionDays }),

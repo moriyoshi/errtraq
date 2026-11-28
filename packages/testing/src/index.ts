@@ -13,5 +13,6 @@ export * from "./memory-subject.js";
 export * from "./memory-subject-index.js";
 export * from "./rate-rejection-pipeline.js";
 export { DeterministicIdGen, FakeClock } from "./shared.js";
+export * from "./subject-index-parquet.js";
 export * from "./test-auth.js";
 export { uiFileReaderContract } from "./ui-files.js";

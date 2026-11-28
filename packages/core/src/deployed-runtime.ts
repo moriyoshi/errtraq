@@ -105,6 +105,7 @@ export function deployedPlan(
   return {
     recordMode: stack.recordMode ?? "direct",
     ...(stack.rateRejection ? { rateRejection: stack.rateRejection } : {}),
+    ...(stack.subjectIndex ? { subjectIndex: stack.subjectIndex } : {}),
     ...(stack.archiveRetentionDays === undefined
       ? {}
       : { archiveRetentionDays: stack.archiveRetentionDays }),

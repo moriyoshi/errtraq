@@ -574,12 +574,13 @@ function deploymentFor(
   }
   // D6: on a function platform with an archive the archive jobs run on the archive role (its
   // engine, lease and grants live only there). Without an archive they are not scheduled, as
-  // before. TODO(M4k): `erasure-worker` stays unscheduled until a platform wires the worker.
+  // before. TODO(M4k3): `erasure-worker` stays unscheduled on function platforms until they wire the worker.
   const archiveSplit =
     !!stack.archive && stack.platform.manifest.compute === "function";
   for (const job of CRON_JOBS) {
-    // TODO(M4k): schedule `erasure-worker` on function platforms once the platform wires the
-    // worker (the handler exists since M4j, but it needs the real subject index); until then an EventBridge rule would only wake the archive image every five minutes for nothing.
+    // TODO(M4k3): schedule `erasure-worker` on function platforms once they wire the worker and
+    // the subject index (the standalone platform does since M4k2); until then an EventBridge rule
+    // would only wake the archive image every five minutes for nothing.
     if (
       job.name === "erasure-worker" &&
       stack.platform.manifest.compute === "function"
@@ -588,7 +589,10 @@ function deploymentFor(
     if (
       (FUNCTION_CRON_JOBS.has(job.name) &&
         stack.platform.manifest.compute === "function") ||
-      (!FUNCTION_CRON_JOBS.has(job.name) && stack.archive)
+      (!FUNCTION_CRON_JOBS.has(job.name) &&
+        (stack.archive ||
+          // A single-process stack with a subject index runs the erasure worker without an archive.
+          (job.name === "erasure-worker" && stack.subjectIndex)))
     ) {
       const jobRole = cronJobRole(job, archiveSplit);
       const fn = functions.find((item) => item.roles.includes(jobRole));
@@ -1063,6 +1067,7 @@ function inspect(input: unknown): {
   if (stack.archive && platform.supportsArchive === false)
     // TODO(G-archive): the archive tier on GCP is deferred (GCP_PLAN D14).
     fail("archive", `Platform ${platform.id} does not support an archive yet`);
+  validateSubjectIndex(stack, fail);
   if (
     stack.archiveRetentionDays !== undefined &&
     !stack.archive &&
@@ -2494,4 +2499,27 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
       ),
     };
   });
+}
+
+/** Cross-field rules of `subjectIndex` that the schema cannot express. */
+function validateSubjectIndex(
+  stack: StackConfig,
+  fail: (path: string, message: string) => void,
+): void {
+  const config = stack.subjectIndex;
+  if (!config) return;
+  const ids = new Set<string>();
+  for (const [index, pepper] of config.peppers.entries()) {
+    if (ids.has(pepper.id))
+      fail(`subjectIndex.peppers.${index}.id`, "Duplicate pepper id");
+    ids.add(pepper.id);
+  }
+  if (!ids.has(config.writePepper))
+    fail("subjectIndex.writePepper", "The write pepper must be one of peppers");
+  for (const [field, mode] of Object.entries(config.fields ?? {}))
+    if (mode.storage === "reduced" && mode.index === "none")
+      fail(
+        `subjectIndex.fields.${field}`,
+        "Reduced storage needs the hmac index: a digest that is not indexed cannot be matched",
+      );
 }

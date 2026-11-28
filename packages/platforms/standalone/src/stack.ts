@@ -93,11 +93,11 @@ const baseConfigSchema = z.strictObject({
   http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
   /**
    * Run a cron job every N seconds instead of on its UTC schedule (the schedules are hourly, which
-   * is too slow for local archive runs and tests). Only the archive jobs are overridable.
+   * is too slow for local archive runs and tests). Only the archive and erasure jobs are overridable.
    */
   cronIntervalSec: z
     .partialRecord(
-      z.enum(["archive-planner", "retention"]),
+      z.enum(["archive-planner", "retention", "erasure-worker"]),
       z.number().int().positive(),
     )
     .optional(),

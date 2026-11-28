@@ -693,6 +693,14 @@ blocker. Dropping a promoted field does not scrub a raw value from the nested pa
 M4k1 ships the `SubjectReducer` (HMAC-SHA-256, normalization `n1`, `readKeys` for every pepper
 and `writeKey` for the current one) and the `SubjectIndex` contract with an in-memory implementation;
 the Parquet implementation and the consumer's inline append are M4k2.
+M4k2 ships them: the default `SubjectIndex` is Parquet on the BlobStore (`subject-index/v1/p/<project>/d/<day>/`
+append, compact and tombstone files; a per-day manifest in `MetaRepo` whose CAS is fenced by the
+project's archive lease), appended inline by the consumer before ack (in grouped mode before the
+record is published, since the record handler commits after the ingest ack). The stack section
+`subjectIndex` names the suppression secret, the peppers and the write pepper, and per field the
+index (`hmac` / `none`) and storage mode (`raw` default, `reduced` stores the digest, `drop`).
+`ErasureSuppression` is keyed by the reducer's keys. Queues declare `retentionSec` for the D8 rule.
+The standalone platform wires erasure end to end; AWS Lambda and Cloud Run follow in M4k3.
 
 **Port additions**
 

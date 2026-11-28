@@ -11,6 +11,7 @@ import { d1StoreDialect, migrateD1 } from "./migrate.js";
 import {
   activeKeyD1,
   casD1,
+  casSubjectManifestD1,
   repairIssueD1,
   updateIssueD1,
 } from "./operations.js";
@@ -60,6 +61,8 @@ export function createD1Store(binding: D1Binding) {
           expected,
           next,
         ),
+      compareAndSetSubjectManifest: (projectId, day, expected, next, lease) =>
+        casSubjectManifestD1(binding, projectId, day, expected, next, lease),
     },
     stats: {
       ...sharedStats,

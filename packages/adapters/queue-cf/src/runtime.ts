@@ -10,6 +10,7 @@ import { validateQueueBody } from "@moriyoshi/errtraq-core/queue";
 import {
   CF_MAX_DELAY_SEC,
   CF_METADATA_BYTES,
+  CF_QUEUE_MAIN_RETENTION_SEC,
   CF_QUEUE_MAX_BYTES,
   CF_SEND_BATCH_BYTES,
   CF_SEND_BATCH_MESSAGES,
@@ -72,21 +73,25 @@ export class QueueSendError extends Error {
 }
 
 export interface CfQueueOptions {
+  /** Retention of queues the stack did not create with the module's default (345600). */
+  retentionSec?: number;
   bindings: Record<string, unknown>;
   topics: Record<string, Route>;
   consumers: readonly ConsumerRoute[];
   logger?: Pick<Logger, "warn" | "error">;
 }
 export class CfQueue implements Queue<CfMessageBatch, void> {
-  readonly capabilities: Queue["capabilities"] = {
-    delivery: "push",
-    maxBytes: CF_QUEUE_MAX_BYTES,
-    delay: true,
-    dlq: true,
-    grouping: "none",
-  };
+  readonly capabilities: Queue["capabilities"];
   private readonly logger: Pick<Logger, "warn" | "error">;
   constructor(private readonly options: CfQueueOptions) {
+    this.capabilities = {
+      retentionSec: options.retentionSec ?? CF_QUEUE_MAIN_RETENTION_SEC,
+      delivery: "push",
+      maxBytes: CF_QUEUE_MAX_BYTES,
+      delay: true,
+      dlq: true,
+      grouping: "none",
+    };
     this.logger = options.logger ?? {
       warn: (message, fields) => console.warn(message, fields ?? {}),
       error: (message, fields) => console.error(message, fields ?? {}),

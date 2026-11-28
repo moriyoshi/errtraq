@@ -1,6 +1,8 @@
 import type { z } from "zod";
+import type { SubjectField } from "./domain.js";
 import type { Logger, SecretSource } from "./ports.js";
 import type { RateRejectionConfig } from "./rate-rejection.js";
+import type { SubjectStorageMode } from "./subject-storage.js";
 
 export type PortKind =
   | "platform"
@@ -83,7 +85,7 @@ export const CRON_JOBS = [
   schedule: string;
   role: FunctionRole;
   archiveRole?: FunctionRole;
-}[]; // The erasure-worker handler is `ErasureWorker` (erasure.ts); TODO(M4k): platform wiring.
+}[]; // The erasure-worker handler is `ErasureWorker` (erasure.ts); The standalone platform wires it (M4k2); TODO(M4k3): the function platforms.
 /** Cron jobs every function-compute stack schedules; the rest need the archive feature. */
 export const FUNCTION_CRON_JOBS: ReadonlySet<string> = new Set([
   "staged-recovery",
@@ -481,6 +483,8 @@ export interface CreateContext<
   dependencies: D;
   recordMode?: "direct" | "grouped";
   rateRejection?: RateRejectionConfig;
+  /** Supplied only to a platform: the stack's subject index configuration. */
+  subjectIndex?: SubjectIndexStackConfig;
   /** Runtime environment supplied by the host; the adapter may read refreshed credentials lazily. */
   environment?: Readonly<Record<string, string | undefined>>;
   /** Resolve secret identifiers only when an adapter needs the secret bytes. */
@@ -523,6 +527,33 @@ export interface AdapterSelection<C = unknown> {
 export interface PlatformSelection extends AdapterSelection {
   manifest: PlatformManifest;
 }
+/**
+ * Erasure by subject (M4k2). Declared once per stack, not per project: the peppers are
+ * deployment secrets (the digest is already domain-separated by project, field and version), and a
+ * per-project field would touch every store's schema. Absent, erasure by `userId`, `email`,
+ * `username` or `ipAddress` is unavailable (selectors by event id still work) and no identity
+ * data is reduced.
+ */
+export interface SubjectIndexStackConfig {
+  /** `SecretSource` identifier of the secret that salts the suppression keys and audit hashes. */
+  suppressionSecretId: string;
+  /** Every pepper whose keys must stay findable; the secret itself lives in the secret store. */
+  peppers: { id: string; secretId: string }[];
+  /** The pepper id new data is indexed under; one of `peppers`. */
+  writePepper: string;
+  /**
+   * Per field: `index` `hmac` (default) or `none`; `storage` `raw` (default), `reduced` or `drop`.
+   * `reduced` needs `hmac`. None of them scrubs nested payloads, overflow blobs or envelopes.
+   */
+  fields?: Partial<
+    Record<
+      SubjectField,
+      { index?: "hmac" | "none"; storage?: SubjectStorageMode }
+    >
+  >;
+  /** Days an index day is kept beyond a project's hot retention before it expires (default 1). */
+  expiryMarginDays?: number;
+}
 export interface StackConfig {
   name: string;
   /** Production protection is the default; disposable permits resource teardown. */
@@ -537,6 +568,8 @@ export interface StackConfig {
   archiveRetentionDays?: number;
   /** Stack-wide fixed-window limits; unset limits are disabled. */
   rateRejection?: RateRejectionConfig;
+  /** Subject index, reducer and storage modes; see `SubjectIndexStackConfig`. */
+  subjectIndex?: SubjectIndexStackConfig;
   outputs?: Record<string, OutputRef>;
   providers?: Record<
     string,

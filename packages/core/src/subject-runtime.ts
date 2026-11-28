@@ -1,0 +1,178 @@
+import type { ArchiveLease, ArchiveWorker } from "./archival.js";
+import type { Day, ProjectId, Timestamp } from "./domain.js";
+import { ErasureService, ErasureSuppression } from "./erasure.js";
+import type {
+  ActiveStore,
+  BlobStore,
+  Clock,
+  KV,
+  Logger,
+  ProjectLeaseToken,
+  SecretSource,
+} from "./ports.js";
+import type { SubjectIndexStackConfig } from "./stack-model.js";
+import { ParquetSubjectIndex } from "./subject-index.js";
+import {
+  HmacSubjectReducer,
+  type SubjectReducerConfig,
+} from "./subject-reducer.js";
+import {
+  SUBJECT_FIELDS,
+  SubjectIndexer,
+  type SubjectStoragePolicy,
+} from "./subject-storage.js";
+
+const DAY_MS = 86_400_000;
+
+/** The reducer configuration a stack's `subjectIndex` section describes. */
+export function reducerConfigOf(
+  config: SubjectIndexStackConfig,
+): SubjectReducerConfig {
+  return {
+    fields: Object.fromEntries(
+      SUBJECT_FIELDS.map((field) => [
+        field,
+        config.fields?.[field]?.index ?? "hmac",
+      ]),
+    ),
+    peppers: config.peppers,
+    writePepper: config.writePepper,
+  };
+}
+
+/** The per-field storage modes of a stack's `subjectIndex` section (absent fields are raw). */
+export function storagePolicyOf(
+  config: SubjectIndexStackConfig,
+): SubjectStoragePolicy {
+  return Object.fromEntries(
+    SUBJECT_FIELDS.flatMap((field) => {
+      const storage = config.fields?.[field]?.storage;
+      return storage ? [[field, storage]] : [];
+    }),
+  );
+}
+
+export interface SubjectRuntimeOptions {
+  config: SubjectIndexStackConfig;
+  secrets: Pick<SecretSource, "read">;
+  store: Pick<ActiveStore, "meta">;
+  /** The primary blob store; the index lives under `subject-index/`. */
+  blobs: BlobStore;
+  kv: KV;
+  clock: Clock;
+  logger?: Pick<Logger, "warn">;
+}
+
+/**
+ * The erasure side of a stack with a `subjectIndex` section: reducer, Parquet index, indexer (the
+ * consumer's view), suppression list and the request service the API serves. Every platform
+ * builds the same set from the same configuration.
+ */
+export function createSubjectRuntime(options: SubjectRuntimeOptions) {
+  const { config } = options;
+  const reducer = new HmacSubjectReducer({
+    secrets: options.secrets,
+    config: reducerConfigOf(config),
+  });
+  const index = new ParquetSubjectIndex({
+    blobs: options.blobs,
+    meta: options.store.meta,
+  });
+  const indexer = new SubjectIndexer({
+    reducer,
+    storage: storagePolicyOf(config),
+    logger: options.logger,
+  });
+  const suppression = new ErasureSuppression(
+    options.kv,
+    () => options.secrets.read(config.suppressionSecretId),
+    reducer,
+  );
+  const service = new ErasureService({
+    meta: options.store.meta,
+    suppression,
+    reducer,
+    kv: options.kv,
+    clock: options.clock,
+  });
+  return { reducer, index, indexer, suppression, service };
+}
+
+/** The fencing token of a held archive lease (what the index validates). */
+export function leaseTokenOf(lease: ArchiveLease): ProjectLeaseToken | null {
+  if (!lease.state.lease) return null;
+  return {
+    projectId: lease.state.projectId,
+    owner: lease.owner,
+    version: lease.state.version,
+    until: lease.state.lease.until,
+  };
+}
+
+export interface SubjectIndexMaintenanceOptions {
+  index: ParquetSubjectIndex;
+  store: Pick<ActiveStore, "projects">;
+  leases: Pick<ArchiveWorker, "acquire" | "release" | "renew">;
+  logger: Pick<Logger, "info" | "warn">;
+  /** Days kept beyond a project's hot retention (default 1). */
+  expiryMarginDays?: number;
+}
+
+/**
+ * Compact every closed UTC day of every project's index and expire the days that no event can
+ * still belong to (older than the project's hot retention plus a margin). Runs under the project's
+ * archive lease, so it serializes with the erasure worker's lookups; a busy lease is skipped.
+ */
+export async function maintainSubjectIndex(
+  options: SubjectIndexMaintenanceOptions,
+  now: Timestamp,
+): Promise<{ compacted: number; expired: number; busy: number }> {
+  const result = { compacted: 0, expired: 0, busy: 0 };
+  const today = now.slice(0, 10) as Day;
+  let cursor: Parameters<ActiveStore["projects"]["list"]>[0];
+  do {
+    const page = await options.store.projects.list(cursor, 100);
+    for (const project of page.items) {
+      const lease = await options.leases.acquire(project.id as ProjectId);
+      if (!lease) {
+        result.busy++;
+        continue;
+      }
+      try {
+        const days = await options.index.days(project.id);
+        const cutoff = new Date(
+          Date.parse(now) -
+            (project.retentionDays + (options.expiryMarginDays ?? 1)) * DAY_MS,
+        )
+          .toISOString()
+          .slice(0, 10) as Day;
+        for (const day of days) {
+          if (day >= today) continue;
+          await options.leases.renew(lease);
+          const token = leaseTokenOf(lease);
+          if (!token) throw new Error("The archive lease has no holder");
+          if (day < cutoff) continue;
+          await options.index.compact(project.id, day, token);
+          result.compacted++;
+        }
+        await options.leases.renew(lease);
+        const token = leaseTokenOf(lease);
+        if (!token) throw new Error("The archive lease has no holder");
+        const before = (await options.index.days(project.id)).length;
+        await options.index.expire(project.id, cutoff, token);
+        result.expired +=
+          before - (await options.index.days(project.id)).length;
+      } catch (error) {
+        options.logger.warn("Subject index maintenance failed", {
+          projectId: project.id,
+          error: String(error),
+        });
+      } finally {
+        await options.leases.release(lease).catch(() => undefined);
+      }
+    }
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  options.logger.info("Subject index maintenance finished", { ...result });
+  return result;
+}

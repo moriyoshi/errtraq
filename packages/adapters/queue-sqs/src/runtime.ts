@@ -43,7 +43,16 @@ export interface SqsEvent {
 export interface SqsResponse {
   batchItemFailures: { itemIdentifier: string }[];
 }
+/**
+ * `MessageRetentionPeriod` of the main queues the `aws/sqs` module creates (345600 s, SQS's own
+ * default of 4 days; the service allows 60 s to 14 days:
+ * https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-parameters.html).
+ * A message not received within this period is deleted by SQS.
+ */
+export const SQS_MAIN_RETENTION_SEC = 345600;
 export interface SqsOptions {
+  /** Retention of queues the stack did not create with the module's value (default 345600). */
+  retentionSec?: number;
   region: string;
   environment: Environment;
   bindings: Record<string, unknown>;
@@ -86,6 +95,7 @@ export class SqsQueue implements Queue<SqsEvent, SqsResponse> {
       physicalQueues[route.physical] = { grouping, delay: grouping === "none" };
     }
     this.capabilities = {
+      retentionSec: options.retentionSec ?? SQS_MAIN_RETENTION_SEC,
       delivery: "push",
       maxBytes: SQS_MAX_BYTES,
       delay: true,

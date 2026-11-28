@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-const LATEST_VERSION = 7;
+const LATEST_VERSION = 8;
 
 /** Apply numbered migrations transactionally; reject databases newer than this code. */
 export async function migrate(
@@ -135,6 +135,11 @@ async function migrateLocked(
       run: async (db: SqlDatabase) => {
         await db.schema.dropTable("tokens").ifExists().execute();
       },
+    },
+    {
+      version: 8,
+      // M4k2: the per-day subject index manifest reference, compare-and-set on `version`.
+      run: (db: SqlDatabase) => createSubjectManifestSchema(db, dialect),
     },
   ];
   for (const step of steps) {
@@ -394,5 +399,22 @@ export async function createStatsSchema(
       "issue_id",
       "tag_key",
     ])
+    .execute();
+}
+
+/** Version 8: one manifest reference per project and UTC day for the Parquet subject index. */
+export async function createSubjectManifestSchema(
+  db: SqlDatabase,
+  dialect: SqlStoreDialect,
+): Promise<void> {
+  const { keyType, jsonType, integerType } = dialect;
+  await db.schema
+    .createTable("subject_manifests")
+    .ifNotExists()
+    .addColumn("pk", keyType, (c) => c.primaryKey())
+    .addColumn("project_id", keyType)
+    .addColumn("version", integerType)
+    .addColumn("state", keyType)
+    .addColumn("data", jsonType, (c) => c.notNull())
     .execute();
 }

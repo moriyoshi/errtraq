@@ -8,6 +8,12 @@ import { z } from "zod";
 export const QUEUE_MAX_BYTES = 262144;
 export const configSchema = z.strictObject({
   maxAttempts: z.number().int().positive().default(10),
+  /**
+   * Drop a message that is still undelivered this long after it was sent, and declare the bound as
+   * `capabilities.retentionSec`. Absent, messages never expire and the erasure drain (D8) waits
+   * for an operator confirmation.
+   */
+  retentionSec: z.number().int().positive().optional(),
 });
 export type QueueConfig = z.input<typeof configSchema>;
 export const manifest: AdapterManifest = {

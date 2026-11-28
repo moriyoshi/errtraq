@@ -200,6 +200,18 @@ export type SubjectEventRef = {
   receivedAt: Timestamp;
 };
 
+/**
+ * The published state of one project's subject index for one UTC day: an immutable manifest
+ * object in the blob store (`blobKey`) that names the day's compacted files. `version` is the
+ * compare-and-set counter (0 on creation).
+ */
+export type SubjectManifestRef = {
+  projectId: ProjectId;
+  day: Day;
+  version: number;
+  blobKey: string;
+};
+
 export type ErasureStatus =
   | "received"
   | "active-purged"

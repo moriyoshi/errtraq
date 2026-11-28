@@ -1780,6 +1780,52 @@ describe("infrastructure model", () => {
     expect(validateStack(w)).toEqual([]);
     expect(deployedPlan(w, "archive").archiveRetentionDays).toBe(365);
   });
+  it("validates the subject index section and carries it into the deployed plan", () => {
+    const section = {
+      suppressionSecretId: "ERASURE_SECRET",
+      peppers: [{ id: "p1", secretId: "PEPPER_1" }],
+      writePepper: "p1",
+    };
+    const ok = { ...stack(), subjectIndex: section };
+    expect(validateStack(ok)).toEqual([]);
+    expect(deployedPlan(resolveStack(ok), "consumer").subjectIndex).toEqual(
+      section,
+    );
+    expect(
+      validateStack({
+        ...stack(),
+        subjectIndex: { ...section, writePepper: "p2" },
+      }),
+    ).toContainEqual({
+      path: "subjectIndex.writePepper",
+      message: "The write pepper must be one of peppers",
+    });
+    expect(
+      validateStack({
+        ...stack(),
+        subjectIndex: {
+          ...section,
+          peppers: [...section.peppers, { id: "p1", secretId: "PEPPER_2" }],
+        },
+      }),
+    ).toContainEqual({
+      path: "subjectIndex.peppers.1.id",
+      message: "Duplicate pepper id",
+    });
+    expect(
+      validateStack({
+        ...stack(),
+        subjectIndex: {
+          ...section,
+          fields: { email: { index: "none", storage: "reduced" } },
+        },
+      }),
+    ).toContainEqual({
+      path: "subjectIndex.fields.email",
+      message:
+        "Reduced storage needs the hmac index: a digest that is not indexed cannot be matched",
+    });
+  });
   it("merges shared-function grants and requires an IAM policy when appropriate", () => {
     const v = stack();
     (v.platform.config as { split: string[] }).split = [];

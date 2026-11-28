@@ -94,6 +94,7 @@ function configValue(
 export interface DeployedPlan {
   recordMode?: "direct" | "grouped";
   rateRejection?: StackConfig["rateRejection"];
+  subjectIndex?: StackConfig["subjectIndex"];
   archiveRetentionDays?: number;
   variables: StackConfig["variables"];
   selections: {

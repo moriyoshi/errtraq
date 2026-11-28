@@ -34,5 +34,8 @@ export * from "./recover-ingest.js";
 export * from "./retention.js";
 export * from "./stack.js";
 export * from "./stats.js";
+export * from "./subject-index.js";
 export * from "./subject-reducer.js";
+export * from "./subject-runtime.js";
+export * from "./subject-storage.js";
 export * from "./symbolication.js";

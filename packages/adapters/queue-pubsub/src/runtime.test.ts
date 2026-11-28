@@ -228,6 +228,15 @@ describe("producer", () => {
   });
 });
 
+describe("retention", () => {
+  it("declares the push subscriptions' retention (604800 s), or the configured one", () => {
+    expect(new PubsubQueue(base()).capabilities.retentionSec).toBe(604800);
+    expect(
+      new PubsubQueue(base({ retentionSec: 3600 })).capabilities.retentionSec,
+    ).toBe(3600);
+  });
+});
+
 describe("capabilities", () => {
   it("states the truth about this transport", () => {
     const q = new PubsubQueue(base());

@@ -20,6 +20,8 @@ import {
   type ProjectKey,
   type Release,
   type StoredEvent,
+  SubjectLeaseLostError,
+  type SubjectManifestRef,
   statsIncrements,
   UnsupportedQueryError,
   VersionConflictError,
@@ -50,6 +52,7 @@ export class MemoryActiveStore implements ActiveStore {
   private bundleMarkers = new Map<string, string>();
   private states = new Map<string, ArchiveState>();
   private erasures = new Map<string, ErasureRequest>();
+  private manifests = new Map<string, SubjectManifestRef>();
   private key(...parts: string[]) {
     return JSON.stringify(parts);
   }
@@ -756,6 +759,33 @@ export class MemoryActiveStore implements ActiveStore {
       )
         throw new VersionConflictError("Erasure version conflict");
       this.erasures.set(key, copy(next));
+    },
+    getSubjectManifest: async (projectId, day) =>
+      copy(this.manifests.get(this.key(projectId, day)) ?? null),
+    compareAndSetSubjectManifest: async (
+      projectId,
+      day,
+      expected,
+      next,
+      lease,
+    ) => {
+      const state = this.states.get(projectId);
+      if (
+        lease.projectId !== projectId ||
+        !state ||
+        state.version !== lease.version ||
+        state.lease?.owner !== lease.owner
+      )
+        throw new SubjectLeaseLostError("The archive lease is not current");
+      const key = this.key(projectId, day);
+      if (
+        (this.manifests.get(key)?.version ?? null) !== expected ||
+        next.projectId !== projectId ||
+        next.day !== day ||
+        next.version !== (expected === null ? 0 : expected + 1)
+      )
+        throw new VersionConflictError("Subject manifest version conflict");
+      this.manifests.set(key, copy(next));
     },
   };
 }

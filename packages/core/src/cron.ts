@@ -7,6 +7,7 @@ import {
   type BundleCleanupLimits,
   runBundleCleanup,
 } from "./bundle-cleanup.js";
+import type { Timestamp } from "./domain.js";
 import type { ErasureWorker } from "./erasure.js";
 import type {
   ActiveStore,
@@ -45,6 +46,8 @@ export function createCronHandler(
     housekeeping?: Omit<ArchiveHousekeepingOptions, "logger">;
     /** Upper bound on events deleted per project per tick. */
     maxEventsPerProject?: number;
+    /** Subject index compaction and expiry (`maintainSubjectIndex`), run on every tick. */
+    subjectIndex?: (firedAt: Timestamp) => Promise<unknown>;
   },
   /** The `erasure-worker` job (M4j); without it the job only logs that it is not implemented. */
   erasure?: Pick<ErasureWorker, "run">,
@@ -104,6 +107,7 @@ export function createCronHandler(
           statsCursor = page.nextCursor ?? undefined;
         } while (statsCursor);
       }
+      await retention.subjectIndex?.(firedAt);
       if (retention.archived) {
         if (retention.housekeeping)
           await runArchiveHousekeeping(

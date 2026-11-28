@@ -1,5 +1,11 @@
 import { CONSUMER_MAX_MISSING_ATTEMPTS } from "./consumer-policy.js";
-import type { EventId, ProjectId, Timestamp } from "./domain.js";
+import type {
+  EventId,
+  ProjectId,
+  ReducedSubjectKey,
+  SubjectEntry,
+  Timestamp,
+} from "./domain.js";
 import { isProjectId, isTimestamp } from "./domain.js";
 import {
   InvalidEnvelopeError,
@@ -7,6 +13,7 @@ import {
   parseEventPayload,
 } from "./envelope.js";
 import type { ErasureSuppression } from "./erasure.js";
+import { NotFoundError } from "./errors.js";
 import type { ClaimCheck } from "./ingest.js";
 import { redactLogText } from "./log-redaction.js";
 import { normalizeEvent, normalizeEventId } from "./normalize.js";
@@ -21,6 +28,11 @@ import type {
   ReleaseRepo,
 } from "./ports.js";
 import { type RateRejectionConfig, RateRejector } from "./rate-rejection.js";
+import { ownsOverflowBlob } from "./retention.js";
+import type {
+  ConsumerSubjectIndex,
+  SubjectIndexer,
+} from "./subject-storage.js";
 import { type SymbolicationLimits, Symbolicator } from "./symbolication.js";
 
 /** Narrow a project repository to the single read the grouped consumer is granted. */
@@ -65,6 +77,14 @@ export interface ConsumerOptions {
    * and grouped mode alike.
    */
   suppression?: ErasureSuppression;
+  /**
+   * The subject index (M4k2). Every accepted event's reduced identity keys are appended before
+   * the delivery is acknowledged (direct mode: after the commit, with the duplicate-repair path;
+   * grouped mode: before the record is published, since the record handler commits later), the
+   * `storage` mode of the indexer decides what identity data the stored event keeps, and a
+   * suppressed delivery whose event already exists purges it (direct mode) and its entries.
+   */
+  subjects?: { indexer: SubjectIndexer; index: ConsumerSubjectIndex };
   shouldSuppress?: (
     event: import("./domain.js").StoredEvent,
   ) => boolean | Promise<boolean>;
@@ -122,6 +142,10 @@ interface PendingEvent {
   item: { payload: Uint8Array };
   eventId: EventId;
   normalized: Awaited<ReturnType<typeof normalizeEvent>>;
+  /** The subject index entries of this event (empty without a subject index). */
+  entries: SubjectEntry[];
+  /** The subject keys, carried in the record message so the record handler can match them. */
+  keys?: ReducedSubjectKey[];
 }
 /** Process each claim independently; only malformed data is acknowledged as poison. */
 export class ConsumerService {
@@ -217,6 +241,46 @@ export class ConsumerService {
       throw new Error("Rate rejection failed");
     }
   }
+  /**
+   * A suppressed delivery whose event was already committed (before the erasure request): delete
+   * it, its overflow payload and its index entries before the delivery is acknowledged. Only the
+   * direct mode holds a store; in grouped mode the erasure worker finds the committed event
+   * through the index entries appended before the record was published.
+   */
+  private async purgeSuppressed(
+    event: import("./domain.js").StoredEvent,
+    subjects?: ConsumerOptions["subjects"],
+  ): Promise<void> {
+    const store = this.options.store;
+    if (!store || this.options.recordMode === "grouped") return;
+    const existing = await store.events.get(event.projectId, event.eventId);
+    if (!existing) return;
+    if (existing.payloadBlobKey) {
+      if (ownsOverflowBlob(existing.projectId, existing.payloadBlobKey))
+        await this.options.blobs.delete(existing.payloadBlobKey);
+      else
+        this.options.logger.warn("Skipping unexpected overflow payload key", {
+          eventId: existing.eventId,
+        });
+    }
+    await store.events.deleteBatch(existing.projectId, [existing.eventId]);
+    try {
+      await store.issues.repairAfterErasure(
+        existing.projectId,
+        existing.issueId,
+      );
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+    }
+    await subjects?.index.remove(existing.projectId, [
+      {
+        projectId: existing.projectId,
+        issueId: existing.issueId,
+        eventId: existing.eventId,
+        receivedAt: existing.receivedAt,
+      },
+    ]);
+  }
   handle: BatchHandler = async (batch) => {
     const scope = this.rejector?.batch();
     try {
@@ -285,8 +349,17 @@ export class ConsumerService {
         let dropped = 0;
         let eventIndex = 0;
         const pending: PendingEvent[] = [];
+        const subjects = this.options.subjects;
+        const appendEntries = async (entries: SubjectEntry[]) => {
+          if (subjects && entries.length)
+            await subjects.index.append(entries, [delivery.id]);
+        };
         const processEvents = async (events: PendingEvent[]) => {
-          for (const { item, eventId, normalized } of events) {
+          // Grouped mode commits in the record handler, after this delivery is acknowledged, so
+          // the entries must already exist when the record is published.
+          if (this.options.recordMode === "grouped")
+            await appendEntries(events.flatMap((event) => event.entries));
+          for (const { item, eventId, normalized, keys } of events) {
             let overflowKey: string | undefined;
             if (item.payload.byteLength > this.overflowBytes) {
               overflowKey = `payloads/${claim.projectId}/${eventId}`;
@@ -317,6 +390,7 @@ export class ConsumerService {
                   version: 1,
                   occurrence: normalized.occurrence,
                   event: normalized.event,
+                  ...(keys ? { subjectKeys: keys } : {}),
                 }),
               );
               let message = {
@@ -357,6 +431,10 @@ export class ConsumerService {
               await store.recordEvent(normalized.occurrence, normalized.event);
             }
           }
+          // Direct mode: the event is committed, now index it. A crash before this append is
+          // repaired by the redelivery, which finds the committed duplicate and indexes it.
+          if (this.options.recordMode !== "grouped")
+            await appendEntries(events.flatMap((event) => event.entries));
         };
         for (const item of envelope.items) {
           if (item.headers.type !== "event") {
@@ -390,14 +468,33 @@ export class ConsumerService {
           // redelivered or suppressed event never pays for bundle loads. Neither depends on the
           // frames: suppression looks at identity fields and the duplicate check at the event ID.
           // A suppression lookup failure rejects the delivery (it is retried), never drops it open.
-          if (await this.options.suppression?.matches(normalized.event))
+          // The raw identity values give the subject keys before any storage mode strips them.
+          const keys = subjects
+            ? await subjects.indexer.keysOf(normalized.event)
+            : undefined;
+          if (await this.options.suppression?.matches(normalized.event, keys)) {
+            await this.purgeSuppressed(normalized.event, subjects);
             continue;
+          }
           if (await this.options.shouldSuppress?.(normalized.event)) continue;
-          if (
-            this.options.recordMode !== "grouped" &&
-            (await this.options.store?.events.get(claim.projectId, eventId))
-          )
-            continue;
+          if (this.options.recordMode !== "grouped") {
+            const existing = await this.options.store?.events.get(
+              claim.projectId,
+              eventId,
+            );
+            if (existing) {
+              // A committed duplicate: index what is persisted, in case the first attempt
+              // crashed between the commit and the append.
+              if (subjects)
+                await appendEntries(
+                  subjects.indexer.entries(
+                    existing,
+                    await subjects.indexer.keysOfStored(existing, keys ?? []),
+                  ),
+                );
+              continue;
+            }
+          }
           // Symbolicate before grouping so fingerprints use the original in-app frames. The
           // payload that overflows to the blob store must carry the rewritten frames too. A
           // transient failure rejects the delivery (it is retried) rather than falling back to
@@ -421,7 +518,19 @@ export class ConsumerService {
               );
             }
           }
-          const event = { item: eventItem, eventId, normalized };
+          if (subjects) {
+            // Persist only what the storage mode keeps; the keys were taken from the raw values.
+            subjects.indexer.applyStorage(normalized.event, keys ?? []);
+          }
+          const event: PendingEvent = {
+            item: eventItem,
+            eventId,
+            normalized,
+            keys,
+            entries: subjects
+              ? subjects.indexer.entries(normalized.event, keys ?? [])
+              : [],
+          };
           if (this.rejector) pending.push(event);
           else await processEvents([event]);
         }

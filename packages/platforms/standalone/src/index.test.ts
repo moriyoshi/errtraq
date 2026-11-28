@@ -1,10 +1,12 @@
 import {
   bootstrapProject,
+  createSubjectRuntime,
   type EventId,
   env,
   type IssueId,
   readDropped,
   type Timestamp,
+  toTimestamp,
 } from "@moriyoshi/errtraq-core";
 import {
   DeterministicIdGen,
@@ -418,4 +420,102 @@ describe("standalone archive tier", () => {
       await platform.close();
     }
   });
+});
+
+describe("standalone erasure by subject", () => {
+  it("indexes inline, wires the request service and runs the erasure worker", async () => {
+    const store = new MemoryActiveStore();
+    const kv = new MemoryKV();
+    const blob = new MemoryBlobStore();
+    const queue = Object.assign(new MemoryQueue(), { idle: async () => true });
+    const boot = await bootstrapProject({
+      store,
+      kv,
+      ids: new DeterministicIdGen(),
+      orgSlug: "default",
+      projectSlug: "default",
+    });
+    const subjectIndex = {
+      suppressionSecretId: "ERASURE_SECRET",
+      peppers: [{ id: "p1", secretId: "PEPPER_1" }],
+      writePepper: "p1",
+      fields: { email: { storage: "reduced" as const } },
+    };
+    const secretSource = { read: async (id: string) => `value-of-${id}` };
+    const platform = createAdapter({
+      config: { port: 0, cronIntervalSec: { "erasure-worker": 1 } },
+      dependencies: { store, blob, kv, queue },
+      bindings: {},
+      topics: {},
+      cronJobs: ["erasure-worker"],
+      subjectIndex,
+      secretSource,
+    });
+    const server = await platform.start();
+    const runtime = createSubjectRuntime({
+      config: subjectIndex,
+      secrets: secretSource,
+      store,
+      blobs: blob,
+      kv,
+      clock: { now: () => toTimestamp(new Date()) },
+    });
+    try {
+      const send = (eventId: string, email: string) =>
+        fetch(
+          `http://127.0.0.1:${server.port}/api/${boot.project.id}/envelope/?sentry_key=${boot.key.publicKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/x-sentry-envelope" },
+            body: `${JSON.stringify({ event_id: eventId })}\n${JSON.stringify({ type: "event" })}\n${JSON.stringify({ event_id: eventId, message: "boom", user: { email } })}\n`,
+          },
+        );
+      const mine = "1".repeat(32);
+      const theirs = "2".repeat(32);
+      expect((await send(mine, "me@example.org")).status).toBe(200);
+      expect((await send(theirs, "you@example.org")).status).toBe(200);
+      const until = async (done: () => Promise<boolean>) => {
+        const deadline = Date.now() + 15000;
+        while (!(await done()) && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await done()).toBe(true);
+      };
+      const has = async (id: string) =>
+        (await store.events.get(boot.project.id, id as EventId)) !== null;
+      await until(async () => (await has(mine)) && (await has(theirs)));
+      // The reduced storage mode: no plaintext email on the stored event.
+      expect(
+        (await store.events.get(boot.project.id, mine as EventId))?.user?.email,
+      ).toMatch(/^[0-9a-f]{64}$/);
+      const keys = await runtime.reducer.readKeys(
+        boot.project.id,
+        "email",
+        "me@example.org",
+      );
+      expect(
+        (
+          await runtime.index.lookup(
+            boot.project.id,
+            keys,
+            "9999-12-31T23:59:59.999Z" as Timestamp,
+            {},
+          )
+        ).items.map((ref) => ref.eventId),
+      ).toEqual([mine]);
+      const request = await runtime.service.request(boot.project.id, {
+        kind: "email",
+        value: "me@example.org",
+      });
+      await runtime.service.confirmDrain(boot.project.id, request.id);
+      await until(
+        async () =>
+          (await runtime.service.get(boot.project.id, request.id))?.state ===
+          "done",
+      );
+      expect(await has(mine)).toBe(false);
+      expect(await has(theirs)).toBe(true);
+    } finally {
+      await platform.close();
+    }
+  }, 30000);
 });

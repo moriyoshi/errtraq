@@ -246,6 +246,12 @@ export class HmacSubjectReducer implements SubjectReducer {
     return (await this.configOf(projectId))?.fields[field] === "hmac";
   }
 
+  async writeVersion(projectId: ProjectId, field: SubjectField) {
+    const config = await this.configOf(projectId);
+    if (config?.fields[field] !== "hmac") return null;
+    return `${SUBJECT_NORMALIZATION_VERSION}.${config.writePepper}`;
+  }
+
   async readKeys(projectId: ProjectId, field: SubjectField, value: string) {
     const config = await this.configOf(projectId);
     if (config?.fields[field] !== "hmac") return [];

@@ -12,3 +12,11 @@ export const CF_SEND_BATCH_MESSAGES = 100;
 export const CF_SEND_BATCH_BYTES = 256_000;
 /** Send and retry delay: up to 24 hours. */
 export const CF_MAX_DELAY_SEC = 86_400;
+
+/**
+ * Message retention of the main Cloudflare queues: the `cloudflare/queues` module sets none, so
+ * the service default of 4 days applies (configurable from 60 seconds to 14 days):
+ * https://developers.cloudflare.com/queues/platform/limits/ (message retention).
+ * A message not delivered within this period is deleted.
+ */
+export const CF_QUEUE_MAIN_RETENTION_SEC = 345600;

@@ -480,3 +480,17 @@ describe("stack", () => {
     expect((queue as { pull?: unknown }).pull).toBeUndefined();
   });
 });
+
+describe("Cloudflare queue retention", () => {
+  it("declares the service default of 4 days, or the configured one", () => {
+    expect(setup().queue.capabilities.retentionSec).toBe(345600);
+    expect(
+      new CfQueue({
+        bindings: {},
+        topics: {},
+        consumers: [],
+        retentionSec: 7200,
+      }).capabilities.retentionSec,
+    ).toBe(7200);
+  });
+});

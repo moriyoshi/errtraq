@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { erasureSuite } from "./erasure.js";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryKV } from "./memory-other.js";
+import { IdentitySubjectReducer } from "./memory-subject.js";
 import { FakeClock } from "./shared.js";
 
 erasureSuite(async () => new MemoryActiveStore());
@@ -19,7 +20,10 @@ const at = (iso: string) => iso as Timestamp;
 describe("erasure suppression list", () => {
   const setup = () => {
     const kv = new MemoryKV(new FakeClock());
-    return { kv, list: new ErasureSuppression(kv, "secret") };
+    return {
+      kv,
+      list: new ErasureSuppression(kv, "secret", new IdentitySubjectReducer()),
+    };
   };
   const event = (receivedAt: string, user: object = {}, id = "e1") => ({
     projectId,
@@ -118,7 +122,11 @@ describe("erasure suppression list", () => {
 
   it("hashes a selector with the secret, per request", async () => {
     const { list } = setup();
-    const other = new ErasureSuppression(new MemoryKV(), "other-secret");
+    const other = new ErasureSuppression(
+      new MemoryKV(),
+      "other-secret",
+      new IdentitySubjectReducer(),
+    );
     const selector = { kind: "email" as const, value: "a@example.org" };
     const a = await list.hashSelector(projectId, "r1" as never, selector);
     expect(a).toMatch(/^[0-9a-f]{64}$/);
