@@ -1212,7 +1212,7 @@ DSN (the DSN document is kept in the D1 KV). `errtraq bootstrap --remote --servi
 | **M3** | AWS runtime adapters, postgres dialect, deployed secrets and real deployment | First cloud target |
 | **M4** | Archive: REST catalog client, DuckDB engine, archival job, federated query, erasure requests with v3 deletion vectors; Lakekeeper+winterbaume in compose; engine spike | Hot/cold tiering |
 | **M5** | Releases, chunk upload, artifact bundles, JS symbolication. M5a (done): the sentry-cli upload path. M5b (done): JS symbolication, bundle-cleanup cron. Cloudflare moves to M6 | sentry-cli compatibility |
-| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog | Most constrained runtime |
+| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the real-account probe M6k0 and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 are owner-run and open | Most constrained runtime |
 | **M7+** | Remaining adapters (mysql, turso, supabase, firestore, redis, nats, pubsub, cloud tasks, service bus, gcs, azure), Cloud Run/Vercel platforms, web UI, alerts | Breadth |
 
 First implementation round = **M0–M2** (plus `git init`).

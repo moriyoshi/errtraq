@@ -1,0 +1,217 @@
+# Cloudflare Workers deployment runbook (operator)
+
+Status: prepared in M6i (2026-11-28), not yet run. **No agent runs anything in this document**: it touches a real Cloudflare
+account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
+(section 11) that the emulated run (`CLOUDFLARE_EMULATOR_GAPS.md`) cannot give. It is the Cloudflare analogue of
+`M3H_RUN3_PLAN.md` and `G8_RUN1_PLAN.md`. Use a disposable account or zone first.
+
+Example stack files: `stacks/cloudflare.ts` (base), `cloudflare-bootstrap.ts` (adds the bootstrap Worker), `cloudflare-erasure.ts`,
+`cloudflare-ui.ts` and `cloudflare-archive.ts`. Copy one into your own project and replace the placeholder `accountId`,
+hostnames and zone ids; the examples validate with placeholders only.
+
+## 1. Prerequisites
+
+- A Cloudflare account on a plan that allows Workers, D1, R2 and Queues (Queues needs the Workers Paid plan), and a zone whose
+  DNS Cloudflare serves for the custom hostnames (or `workers_dev` exposure with an account subdomain).
+- An API token for Terraform in `CLOUDFLARE_API_TOKEN`, with Workers Scripts Write, D1 Write, Workers R2 Storage Write, Queues
+  Write, Workers Routes or custom domain edit on the zone and, for the UI, Access edit; plus, for the archive, R2 Data Catalog
+  write. The modules take no credential themselves. Terraform state and the token are yours to keep safe.
+- Node `^22.18.0 || >=23.6.0`, pnpm, Terraform (the modules are validated at provider `cloudflare/cloudflare` 5.29.0, pinned `~> 5.29`).
+- Decide up front, because they are immutable in practice: D1 `primary_location_hint` or `jurisdiction`, the R2 `location` and
+  `jurisdiction`, the stack name (resource names derive from it), and `protection = "production"` (default, `prevent_destroy`) or
+  `disposable`.
+
+## 2. Build
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+# For a stack with the UI (cloudflare-ui.ts): build the UI first; the proxy sign-in needs VITE_ERRTRAQ_AUTH=proxy.
+VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+pnpm exec errtraq build --stack <your-stack>.ts
+```
+
+`errtraq build` writes one ES module bundle per Worker role under `dist/<stack>/` (and copies the UI next to them). Check each
+bundle is under the Workers size limit (the emulated run prints "Worker bundles (bytes, gzipped)").
+
+## 3. Generate and validate the Terraform root
+
+```sh
+pnpm exec errtraq infra generate --stack <your-stack>.ts
+pnpm infra:validate          # offline: terraform validate and test with mock providers
+cd infra/generated/<stack>
+terraform init
+terraform plan -out plan.tfplan -var public_ingest_url=https://ingest.example.com   # plus the stack's other variables
+```
+
+Read the plan before applying. Expect: D1 databases (`store`, `kv`), the R2 bucket and its lifecycle rules, queues (and DLQs),
+Worker scripts, custom domains or `workers.dev` routes, cron triggers. Nothing in the plan should contain a secret value.
+
+## 4. Apply order
+
+One root, one `terraform apply`; Terraform orders the dependencies itself: D1 and R2 and queues first, then the Worker
+scripts (their bindings need the database ids, bucket names and queue names), then the consumers (which need an existing
+script), domains and cron triggers. If you want a staged first apply on a fresh account (recommended once, to surface the
+unverified ordering items of section 11):
+
+1. `terraform apply -target=module.<d1 modules> -target=module.<r2 module> -target=module.<queues module>` for the
+   stateful resources (find the module addresses in the plan).
+2. A full `terraform apply`.
+3. Record the outputs: `ingest_url`, `api_url`, `bootstrap_url` (when the bootstrap role is deployed), `script_names` and
+   `secret_names`.
+
+Stateful resources are created with `prevent_destroy` in production mode. Terraform sets no `secret_text` binding;
+`keep_bindings = ["secret_text"]` on each script stops later applies from removing the ones you set below.
+
+## 5. Set the secret bindings (not Terraform)
+
+`terraform output -json secret_names` lists, per Worker, the `secret_text` bindings that Worker needs. The Worker script name is
+`<stack>-<function id>` (the `script_names` output). Set each binding with `wrangler` or the Workers API, never in a file in the
+repository, and never echoing the value into shell history (read it from a prompt or a secrets manager):
+
+```sh
+npx wrangler secret put <NAME> --name <script-name>
+# or: PUT /accounts/<account>/workers/scripts/<script-name>/secrets  with {"name", "text", "type": "secret_text"}
+```
+
+| Secret | Set on | Value |
+| --- | --- | --- |
+| `ERRTRAQ_BOOTSTRAP_TOKEN` | the `bootstrap` Worker | A random bearer token of at least 32 characters (for example `openssl rand -base64 48`). Keep a copy for section 7: the CLI reads it from the environment. Without it (or shorter) the Worker answers 503. |
+| Pepper secrets (for example `ERRTRAQ_SECRET_PEPPER_1`) | every Worker named in `secret_names` (erasure stacks) | A random secret per pepper id declared in `subjectIndex.peppers`; the name is that pepper's `secretId`. Losing or changing a pepper makes existing subject-index entries unreadable: rotate by adding a pepper id, never by editing one. |
+| Suppression secret (for example `ERRTRAQ_SECRET_ERASURE`) | every Worker named in `secret_names` | A random secret; the name is `suppressionSecretId`. |
+| `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` | `archive` (a token that can write the catalog) and `api` (a read-only token) | R2 Data Catalog API tokens (section 8). Set a different token per Worker. |
+
+Auth configuration (`ERRTRAQ_AUTH_CONFIG`, from the stack's `issuers` and `proxyAuth`) is a plain variable, not a secret: it
+carries public keys and rules only. Check that `secret_names` lists no binding you have not set: a missing secret fails at the
+first request that needs it. Re-run `terraform plan` after setting them: it must show no change to bindings.
+
+## 6. Health
+
+```sh
+curl -i https://<ingest host>/_errtraq/health        # 200
+curl -i -X POST https://<bootstrap host>/_errtraq/migrate    # 401 without the token
+```
+
+## 7. Migrate and bootstrap
+
+D1 is reachable only from inside Cloudflare, so migration and bootstrap run through the bootstrap Worker, which migrates the
+store and the KV (`store.migrate()` and `kv.migrate()`) and then bootstraps idempotently. Both calls use the bearer token of
+section 5 from `ERRTRAQ_BOOTSTRAP_TOKEN` and the bare HTTPS URL of the bootstrap Worker (`bootstrap_url`).
+
+```sh
+export ERRTRAQ_BOOTSTRAP_TOKEN=<the token>        # from your secrets manager, not typed into history
+pnpm exec errtraq migrate --stack <your-stack>.ts --service-url <bootstrap_url>
+pnpm exec errtraq bootstrap --remote --stack <your-stack>.ts --service-url <bootstrap_url> \
+  --org <org slug> --project <project slug> --ingest-url <public ingest origin, https>
+```
+
+The bootstrap prints the project's DSN (the project key is public by design). A deployment has exactly one bootstrap identity: a
+second run with the same inputs returns the same DSN; different inputs are rejected ("Bootstrap secret does not match this
+deployment"). Re-running `migrate` is the recovery for an interrupted first migration. After bootstrap you may remove the
+`bootstrap` role (and its Worker) from the stack, or keep it on an operator-only hostname.
+
+## 8. The first SDK event
+
+Use the printed DSN in any Sentry SDK, then read the issue through the API Worker with a JWT from one of the stack's issuers
+(`errtraq token mint`, see the README) or through the UI:
+
+```sh
+# Node, for example: Sentry.init({ dsn }); Sentry.captureException(new Error("first event")); await Sentry.flush(5000)
+curl -H "authorization: Bearer $TOKEN" https://<api host>/api/0/projects/<org>/<project>/issues/
+```
+
+Expect the issue within a few seconds (queue batch wait plus consumer). If none appears, check in order: the ingest Worker's
+logs (`wrangler tail`), the queue's backlog and DLQ in the dashboard, the consumer Worker's logs, then D1.
+
+### Enabling the UI and Access
+
+With a stack that sets `ui` (see `cloudflare-ui.ts`): the UI is served as static assets of the API Worker. Create a Cloudflare
+Access application for the API hostname (Zero Trust), copy its AUD tag and your team name into the stack variables
+`access_audience` and `access_team`, and set `proxyAuth.maxLifetimeSec` to match the Access session length (Access sessions can
+last a month; the limit is 30 days). Re-apply. The Worker verifies `Cf-Access-Jwt-Assertion` against
+`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`. Without Access, drop `proxyAuth` and sign in with a JWT issuer.
+List every browser origin in `apiCorsOrigins` if the UI is served from another origin. Programmatic API clients behind an
+Access application need an Access service token or a bypass policy; the platform has no separate split.
+
+### Enabling the archive
+
+With a stack that sets `archive: r2CatalogArchive(...)` (see `cloudflare-archive.ts`): the apply creates the `<stack>-archive`
+bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
+
+1. Run the owner-run probe (`M6K0_PROBE_RUNBOOK.md`) once, to confirm the catalog URI, warehouse and location forms. If they
+   differ from the module's derived defaults, set `catalog_uri`, `warehouse`, `locationBucket` or the `locations` mapper and
+   re-apply.
+2. Create two catalog API tokens (write for `archive`, read-only for `api`) and set `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` on each
+   Worker (section 5).
+3. Give the project a `retentionDays` shorter than the age of some events (see the retention setting in `ARCHITECTURE.md`),
+   so that they move to the archive; confirm a federated read through the API returns an archived event.
+
+## 9. Operations
+
+- Re-deploy: `pnpm build`, `errtraq build`, `errtraq infra generate`, `terraform plan`, `terraform apply`. A bundle change updates
+  the script (the `content_sha256` changes); a UI change with an unchanged bundle needs the `ERRTRAQ_UI_ASSETS_SHA256`
+  variable to change (the module computes it).
+- Rotating the bootstrap token: `wrangler secret put ERRTRAQ_BOOTSTRAP_TOKEN` again; the CLI's environment variable follows.
+- Logs: `ERRTRAQ_LOG_LEVEL` is a plain variable; use `wrangler tail <script-name>`.
+
+## 10. Teardown
+
+Production-mode D1 databases and R2 buckets carry `prevent_destroy`; destroying needs the stack changed to `disposable` (a
+replacement, so only on an empty store) or the resources removed from state deliberately. For a disposable account:
+
+```sh
+terraform destroy      # buckets must be empty: delete objects first (wrangler r2 object delete / the dashboard)
+```
+
+Then delete the Access application, the catalog tokens and the Terraform API token, and any `wrangler` login.
+
+## 11. Real-account verification list (the M3h / G8 analogue)
+
+Items the emulated run cannot prove (from the M6g, M6h and M6k5 follow-ups in `TODO.md` and `CLOUDFLARE_EMULATOR_GAPS.md`).
+Record each outcome as a dated `JOURNAL.md` entry; expected results are in the right column.
+
+### 11.1 Terraform and provider (M6g)
+
+| Check | Pass |
+| --- | --- |
+| First apply on a disposable account, staged as in section 4 | Applies cleanly; no consumer or DLQ ordering error; a second plan is empty. |
+| `keep_bindings = ["secret_text"]` | After setting a secret and re-applying with a changed bundle, the secret is still bound (the Worker still authenticates the bootstrap call). |
+| `content_sha256` format | The provider accepts `filesha256` output as given; an unchanged bundle plans no change. |
+| `workers.dev` and custom-domain exposure | Both route to the right Worker; hostnames in `*_url` outputs resolve. |
+| Provider 5.29 behaviours: `cloudflare_d1_database` `num_tables` deprecation, `prevent_destroy` literals | No new deprecation failure on `plan`. |
+| Startup CPU and bundle size of the roughly 1 MB bundles | No "script startup exceeded CPU time limit" on any Worker; record `cpu_ms` headroom. |
+
+### 11.2 Data plane (M6c to M6g)
+
+| Check | Pass |
+| --- | --- |
+| 500 concurrent events for one issue through the ingest URL (Node SDK or a script), both `direct` queue mode | Issue `count` is exactly 500; no lost events; D1 batch conflicts, if any, are retried. |
+| Queue redelivery: stop the consumer (a bad deploy or paused delivery), send events, resume | Every event recorded once; redeliveries idempotent on `eventId`; nothing stuck in the DLQ. |
+| Queue consumer concurrency and cron wall time | Tune `max_concurrency`, `maxBatchWaitSec` and `DEFAULT_CRON_BUDGET_MS` from the observed values; record them. |
+| Large envelope (over the queue message limit) | Goes through R2 overflow; recorded; the R2 object is deleted by retention or erasure. |
+| Duplicate event id replay | Count unchanged. |
+| D1 limits: a very large event, many statements in one batch | Within the documented limits or rejected with a clear error, never silently truncated. |
+| Cron jobs | Each schedule fires on time; retention and housekeeping run once per tick under the lease. |
+
+### 11.3 UI, Access and CORS (M6h)
+
+| Check | Pass |
+| --- | --- |
+| A changed UI file with an unchanged bundle | New assets are uploaded after the `ERRTRAQ_UI_ASSETS_SHA256` variable changes (and, if possible, whether the provider re-reads the directory without it). |
+| `assets.config.headers` on the shell fetched through the `ASSETS` binding | The security headers are present on the served `index.html`. |
+| Missing static file | A 404 for `/assets/missing.js`; the shell only for `Accept: text/html` navigations. |
+| Access key rotation | Rotating the Access signing key leaves existing sessions valid and new ones work (the Worker refetches `/cdn-cgi/access/certs`). |
+| Access session length | A session older than `proxyAuth.maxLifetimeSec` is refused. |
+| CORS preflight from `apiCorsOrigins` through Access | The preflight succeeds or the documented bypass is needed; record which. |
+
+### 11.4 Archive (M6k5, with the M6k0 probe)
+
+| Check | Pass |
+| --- | --- |
+| The probe's answers recorded (catalog URI, warehouse, location URI form, commit validation, stale requirement, v3 and DV support) | `M6J_WORKERS_ARCHIVE.md` section 1.5 and `M6_PLAN.md` updated; add a `LocationMapper` if the URI is not `s3://<bucket>/...`. |
+| `cloudflare-archive` apply on a disposable account | Catalog enabling, `secret_text` keeping and the archive queue consumer order work in one apply. |
+| End to end | An event past `retentionDays` moves to the archive and is served by the API from there. |
+| Erasure by subject | The subject index finds the events; `hardErase` removes them from the archive; verify by reading the data files. |
+| Catalog maintenance | Enabling R2's own compaction and expiry does not break reads, deletes or the sweep (the probe's `stale-requirement` and `commit-validation` answers decide fencing). |
+| Orphan grace | The store's grace (fixed at creation) exceeds the Workers invocation budget plus the lease; nothing in-flight is swept. |
+| Cost | Record Class A and B operations and catalog operations for a day of traffic. |

@@ -1,70 +1,69 @@
-import { spawnSync } from "node:child_process";
-import { Miniflare } from "miniflare";
+import { spawn } from "node:child_process";
 
-// The suite is opt-in. Skip only a failed local-runtime preflight; failures after startup fail tests.
-const preflight = new Miniflare({
-  modules: true,
-  script:
-    "export default { async fetch(_request, env) { await env.Q.send('x'); await env.DB.prepare('select 1').all(); await env.BUCKET.put('k', 'v'); return new Response('ok'); }, async queue(batch) { batch.ackAll(); } }",
-  compatibilityDate: "2026-01-01",
-  cf: false,
-  queueProducers: { Q: "preflight" },
-  queueConsumers: { preflight: { maxBatchTimeout: 0 } },
-  d1Databases: { DB: "preflight" },
-  r2Buckets: { BUCKET: "preflight" },
-});
-try {
-  const response = await preflight.dispatchFetch("http://localhost/");
-  if (!response.ok) throw new Error("Workers preflight failed");
-} catch (error) {
-  console.log(
-    `SKIP: local Miniflare could not start (${error instanceof Error ? error.name : "error"})`,
-  );
-  await preflight.dispose();
-  process.exit(0);
-}
-await preflight.dispose();
-// The archive run (M6k5) needs the local Lakekeeper stand-in for R2 Data Catalog; without it the
-// platform run still happens and the archive run says why it is skipped.
-const lakekeeper = process.env.ERRTRAQ_LAKEKEEPER_URL;
-let archive = false;
-if (!lakekeeper)
-  console.log(
-    "SKIP archive run: set ERRTRAQ_LAKEKEEPER_URL to the local Lakekeeper (docker/archive with compose.ports.yaml, then `node bootstrap.mjs` in the runner)",
-  );
-else
-  try {
-    const response = await fetch(
-      `${lakekeeper}/v1/config?warehouse=${encodeURIComponent(process.env.ERRTRAQ_LAKEKEEPER_WAREHOUSE ?? "errtraq")}`,
-      { signal: AbortSignal.timeout(5000) },
-    );
-    archive = response.ok;
-    if (!archive)
-      console.log(
-        `SKIP archive run: Lakekeeper answered ${response.status} (is the warehouse bootstrapped?)`,
-      );
-  } catch (error) {
-    console.log(
-      `SKIP archive run: Lakekeeper at ${lakekeeper} is unreachable (${error instanceof Error ? error.name : "error"})`,
-    );
-  }
-const result = spawnSync(
-  "pnpm",
-  [
-    "exec",
-    "vitest",
-    "run",
-    "scripts/cloudflare-emulated/e2e.test.mjs",
-    "scripts/cloudflare-emulated/ui.test.mjs",
-    ...(archive ? ["scripts/cloudflare-emulated/archive.test.mjs"] : []),
-  ],
+// The single Cloudflare opt-in entry point: every Miniflare suite, then a summary of what ran, what
+// skipped and why. Each suite script preflights its own tool: an absent tool prints a `SKIP` line
+// and exits 0; a tool that starts but misbehaves fails the suite (and this run).
+const suites = [
   {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      ERRTRAQ_CF_E2E: "1",
-      ...(archive ? { ERRTRAQ_CF_ARCHIVE_E2E: "1" } : {}),
-    },
+    name: "D1 store, kv-d1 contracts and the D1 proof",
+    script: "scripts/d1-proof/run.mjs",
   },
-);
-process.exitCode = result.status ?? 1;
+  {
+    name: "queue-cf contract (Cloudflare Queues)",
+    script: "scripts/cf-queue/run.mjs",
+  },
+  {
+    name: "blob-r2-binding contract (R2)",
+    script: "scripts/r2/run.mjs",
+  },
+  {
+    name: "platform end-to-end, real Sentry SDKs, UI routing and archive",
+    script: "scripts/cloudflare-emulated/platform-run.mjs",
+  },
+];
+
+function run(script) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    let text = "";
+    const take = (stream, sink) =>
+      stream.on("data", (chunk) => {
+        text += chunk;
+        sink.write(chunk);
+      });
+    take(child.stdout, process.stdout);
+    take(child.stderr, process.stderr);
+    child.on("close", (code) => resolve({ code: code ?? 1, text }));
+  });
+}
+
+const results = [];
+for (const suite of suites) {
+  console.log(`\n=== ${suite.name} ===`);
+  const started = Date.now();
+  const { code, text } = await run(suite.script);
+  const skips = [...text.matchAll(/^SKIP[^\n]*/gm)].map((m) => m[0]);
+  const tests = text.match(/^\s*Tests\s+(.+?)\s+\(\d+\)\s*$/m)?.[1];
+  const files = text.match(/^\s*Test Files\s+(.+?)\s+\(\d+\)\s*$/m)?.[1];
+  results.push({
+    name: suite.name,
+    status: code !== 0 ? "FAILED" : tests || files ? "passed" : "skipped",
+    detail: tests ?? files ?? "",
+    skips,
+    seconds: Math.round((Date.now() - started) / 1000),
+  });
+}
+console.log("\n=== Cloudflare emulated summary ===");
+for (const r of results)
+  console.log(
+    `${r.status.padEnd(7)} ${r.name} (${r.seconds}s)${r.detail ? `: ${r.detail}` : ""}`,
+  );
+const skipped = results.flatMap((r) => r.skips);
+if (skipped.length) {
+  console.log("Skipped parts:");
+  for (const line of skipped) console.log(`  ${line}`);
+}
+process.exitCode = results.some((r) => r.status === "FAILED") ? 1 : 0;
