@@ -1,3 +1,6 @@
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { PeerCertificate } from "node:tls";
 import { validateStack, variable } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
 import { create } from "./postgres.js";
@@ -21,6 +24,15 @@ import { postgres } from "./postgres-stack.js";
 const ICN = "project:region:instance";
 const CA = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----";
 const SA = "app-store@project.iam.gserviceaccount.com";
+// Public test-only self-signed certificates created with `openssl req -x509 -newkey rsa:2048`:
+// instance.pem uses CN=project:instance and SAN=DNS:sql.example.test; domain.pem uses
+// CN=domain:project:instance; no-cn.pem uses O=Fixture and no common name.
+const cert = (name: string) =>
+  new X509Certificate(
+    readFileSync(
+      new URL(`./fixtures/cloudsql-tls/${name}.pem`, import.meta.url),
+    ),
+  ).toLegacyObject() as PeerCertificate;
 
 describe("Cloud SQL IAM user name", () => {
   it("drops the .gserviceaccount.com suffix and nothing else", () => {
@@ -70,7 +82,7 @@ describe("Cloud SQL pool configuration", () => {
       }),
     ).toThrow("108");
   });
-  it("pins the server CA over TCP and skips only the hostname check without a server name", () => {
+  it("pins the server CA and checks the leaf CN when no server name is configured", () => {
     const perInstance = cloudSqlIamPoolConfig({
       instanceConnectionName: ICN,
       database: "db",
@@ -82,13 +94,42 @@ describe("Cloud SQL pool configuration", () => {
     const ssl = perInstance.ssl as {
       ca: string;
       rejectUnauthorized: boolean;
-      checkServerIdentity: () => unknown;
+      checkServerIdentity: (
+        host: string,
+        certificate: PeerCertificate,
+      ) => Error | undefined;
       servername?: string;
     };
     expect(ssl.rejectUnauthorized).toBe(true);
     expect(ssl.ca).toBe(CA);
-    expect(ssl.checkServerIdentity()).toBeUndefined();
+    expect(
+      ssl.checkServerIdentity("10.0.0.5", cert("instance")),
+    ).toBeUndefined();
+    for (const bad of [cert("domain"), cert("no-cn")]) {
+      const error = ssl.checkServerIdentity("10.0.0.5", bad);
+      expect(error?.message).toBe(
+        "Cloud SQL server certificate has an invalid instance identity",
+      );
+      expect(error).not.toHaveProperty("cert");
+    }
     expect(ssl.servername).toBeUndefined();
+  });
+  it("checks the full domain-scoped project in the leaf CN", () => {
+    const ssl = cloudSqlTransport({
+      instanceConnectionName: "domain:project:region:instance",
+      connection: { kind: "tcp", host: "10.0.0.5", serverCa: CA },
+    }).ssl as {
+      checkServerIdentity: (
+        host: string,
+        certificate: PeerCertificate,
+      ) => Error | undefined;
+    };
+    expect(ssl.checkServerIdentity("10.0.0.5", cert("domain"))).toBeUndefined();
+    expect(
+      ssl.checkServerIdentity("10.0.0.5", cert("instance")),
+    ).toBeInstanceOf(Error);
+  });
+  it("checks a normalized server hostname and never falls back to the matching CN", () => {
     const named = cloudSqlIamPoolConfig({
       instanceConnectionName: ICN,
       database: "db",
@@ -99,15 +140,43 @@ describe("Cloud SQL pool configuration", () => {
         host: "10.0.0.5",
         port: 6543,
         serverCa: CA,
-        serverName: "uid.label.region.sql-psa.goog",
+        serverName: "sql.example.test.",
       },
     });
     expect(named.port).toBe(6543);
     expect(named.ssl).toMatchObject({
       rejectUnauthorized: true,
-      servername: "uid.label.region.sql-psa.goog",
+      servername: "sql.example.test",
     });
-    expect(named.ssl).not.toHaveProperty("checkServerIdentity");
+    const check = (
+      named.ssl as {
+        checkServerIdentity: (
+          host: string,
+          certificate: PeerCertificate,
+        ) => Error | undefined;
+      }
+    ).checkServerIdentity;
+    expect(check("ignored", cert("instance"))).toBeUndefined();
+    const mismatch = cloudSqlTransport({
+      instanceConnectionName: ICN,
+      connection: {
+        kind: "tcp",
+        host: "10.0.0.5",
+        serverCa: CA,
+        serverName: "other.example.test",
+      },
+    }).ssl as {
+      checkServerIdentity: (
+        host: string,
+        certificate: PeerCertificate,
+      ) => Error | undefined;
+    };
+    const error = mismatch.checkServerIdentity("ignored", cert("instance"));
+    expect(error).toMatchObject({
+      message: "Cloud SQL server hostname does not match certificate",
+      code: "ERR_TLS_CERT_ALTNAME_INVALID",
+    });
+    expect(error).not.toHaveProperty("cert");
   });
   it("refuses a missing CA instead of disabling verification", () => {
     expect(() =>
@@ -116,6 +185,12 @@ describe("Cloud SQL pool configuration", () => {
         connection: { kind: "tcp", host: "10.0.0.5", serverCa: "" },
       }),
     ).toThrow("Invalid Cloud SQL server CA");
+    expect(() =>
+      cloudSqlTransport({
+        instanceConnectionName: "invalid",
+        connection: { kind: "tcp", host: "10.0.0.5", serverCa: CA },
+      }),
+    ).toThrow("Invalid Cloud SQL instance connection name");
   });
   it("asks for a fresh token on every call and hides token errors", async () => {
     let n = 0;
@@ -191,7 +266,7 @@ describe("Cloud SQL stack selection", () => {
         kind: "tcp",
         host: "10.0.0.5",
         serverCa: variable("server_ca"),
-        serverName: "uid.label.region.sql-psa.goog",
+        serverName: "uid.label.region.sql-psa.goog.",
       },
       adminSecret: variable("admin"),
     });

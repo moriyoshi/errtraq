@@ -1,3 +1,4 @@
+import { checkServerIdentity } from "node:tls";
 import {
   type Binding,
   type EnvRef,
@@ -22,8 +23,7 @@ import { z } from "zod";
  *   file is `.s.PGSQL.5432` inside it, the socket is encrypted by the platform without client
  *   TLS, and socket paths over 108 characters cannot connect (Cloud Run to Cloud SQL page);
  * - a private IP connection is plain TCP to the instance (no proxy), so the client verifies the
- *   server certificate itself; a per-instance CA identifies the instance by itself, shared and
- *   customer-managed CAs need the DNS name checked too (server certificate page).
+ *   server certificate itself, including its hostname or the instance identity in its CN.
  */
 
 /** The OAuth scope of the login token. Not stated on the pages above; this is the scope the Cloud SQL connectors and `gcloud sql generate-login-token` use (to confirm in G8). */
@@ -89,12 +89,15 @@ const tcp = z.strictObject({
   serverCa: z.union([z.string().min(1), stringRef]),
   /**
    * The DNS name the server certificate carries, to check the hostname as well. Required for
-   * shared and customer-managed server CAs; leave unset only with a per-instance CA, where
-   * trusting that one CA identifies the instance (the certificate does not name the IP).
+   * shared and customer-managed server CAs; leave unset only with a per-instance CA, where the
+   * leaf certificate's CN must identify the project and instance.
    */
   serverName: z
     .string()
-    .regex(/^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/)
+    .regex(/^(?=.{1,254}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.?$/)
+    .refine((v) => !v.includes(".."))
+    .transform((v) => v.replace(/\.$/, ""))
+    .refine((v) => v.length <= 253)
     .optional(),
 });
 export const connectionSchema = z.discriminatedUnion("kind", [unixSocket, tcp]);
@@ -191,19 +194,35 @@ export function cloudSqlTransport(
   }
   if (!connection.serverCa.includes("-----BEGIN CERTIFICATE-----"))
     throw new Error("Invalid Cloud SQL server CA");
+  if (!instanceConnectionName.safeParse(options.instanceConnectionName).success)
+    throw new Error("Invalid Cloud SQL instance connection name");
+  const parts = options.instanceConnectionName.split(":");
+  const expectedCn = `${parts.slice(0, -2).join(":")}:${parts.at(-1)}`;
+  const serverName = connection.serverName?.replace(/\.$/, "");
+  if (connection.serverName && !serverName)
+    throw new Error("Invalid Cloud SQL server name");
   return {
     host: connection.host,
     port: connection.port ?? 5432,
     ssl: {
       ca: connection.serverCa,
       rejectUnauthorized: true,
-      ...(connection.serverName
-        ? { servername: connection.serverName }
-        : {
-            // Chain verification against the one pinned per-instance CA remains in force; only
-            // the hostname comparison is skipped, because the certificate does not name the IP.
-            checkServerIdentity: () => undefined,
-          }),
+      ...(serverName ? { servername: serverName } : {}),
+      checkServerIdentity: (_host, cert) => {
+        if (serverName) {
+          if (!checkServerIdentity(serverName, cert)) return undefined;
+          return Object.assign(
+            new Error("Cloud SQL server hostname does not match certificate"),
+            {
+              code: "ERR_TLS_CERT_ALTNAME_INVALID",
+            },
+          );
+        }
+        if (cert.subject?.CN === expectedCn) return undefined;
+        return new Error(
+          "Cloud SQL server certificate has an invalid instance identity",
+        );
+      },
     },
   };
 }

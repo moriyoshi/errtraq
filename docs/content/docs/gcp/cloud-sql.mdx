@@ -44,10 +44,12 @@ verifies the certificate chain against it, and checks the hostname against `serv
 - With a shared (Google-managed CAS) or customer-managed server CA, `serverName` is required. Use the DNS name the
   Admin API reports for the instance (`dnsName`, without the trailing dot). Without it, any instance under the same
   CA would be trusted.
-- With a per-instance CA, trusting that one CA identifies the instance, so `serverName` may be left unset; the
-  certificate does not name the IP address.
+- With a per-instance CA, `serverName` may be left unset. The leaf certificate's subject CN must then equal
+  `<project>:<instance>` (including the domain for a domain-scoped project). This follows the Cloud SQL connector;
+  errtraq has not yet observed the per-instance leaf CN on a real instance.
 
-A wrong `serverName` fails the connection with `ERR_TLS_CERT_ALTNAME_INVALID`.
+A trailing dot in `serverName` is removed. A wrong `serverName` fails the connection with
+`ERR_TLS_CERT_ALTNAME_INVALID`, even if the CN matches the instance.
 
 errtraq creates no VPC, subnet or private services access range. The services need Direct VPC egress into a subnet
 that can reach the instance. Cloud Run keeps a serverless address in that subnet for a while after its services are

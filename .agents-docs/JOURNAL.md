@@ -2530,3 +2530,7 @@ M6-plan ([M6_PLAN.md](./M6_PLAN.md)): D1 transactional batches do not implement 
 ## 2026-11-28 — G8c Cloud Run defaults
 
 The infra descriptor receives a deployment view but not the stack name, so the Cloud Run HCL module derives the invoker account IDs and injects those same IDs into the verifier environment. The platform's 20-character stack-name limit leaves enough room for `-scheduler` without truncation; Cloud Run also requires names to start with a letter for its resources. Bootstrap defaults to `all` ingress so operators can call it from outside the network; `operatorMembers` and the token verifier still restrict invocation. Consumer, record and cron default to internal ingress. The Cloud SQL default of two instances for six roles permits up to 48 pooled connections at four per instance, before administrator connections; it is not a guarantee that every small tier has capacity.
+
+## 2026-11-28 — Cloud SQL TCP certificate identity
+
+G8d keeps CA chain verification and checks an explicitly configured DNS name without a CN fallback; without a name it checks the leaf CN against the project and instance, including domain-scoped projects. The connector's per-instance leaf CN convention is not yet observed on a real instance. This slice does not fetch DNS names from the Cloud SQL Admin API: operators must supply `serverName` when needed. The configuration carries no CA mode, so the shared-CA name requirement is documented rather than enforced by the schema.
