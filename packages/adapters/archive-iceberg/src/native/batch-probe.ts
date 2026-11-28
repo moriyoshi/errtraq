@@ -55,13 +55,16 @@ export interface BatchFiles {
 
 const decoder = new TextDecoder();
 
-function dayOfPartition(file: DataFile, fieldName: string): number | undefined {
+export function dayOfPartition(
+  file: DataFile,
+  fieldName: string,
+): number | undefined {
   const value = file.partition[fieldName];
   return typeof value === "number" ? value : undefined;
 }
 
 /** The manifest list's day summary of one manifest, when it was written under the current spec. */
-function manifestOverlaps(
+export function manifestOverlaps(
   manifest: ManifestFileMeta,
   layout: TableLayout,
   dayIndex: number,

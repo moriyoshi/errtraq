@@ -9,6 +9,7 @@ export * from "./manifest.js";
 export * from "./names.js";
 export * from "./parquet.js";
 export * from "./puffin.js";
+export * from "./read.js";
 export * from "./roaring.js";
 export * from "./store.js";
 export * from "./sweep.js";

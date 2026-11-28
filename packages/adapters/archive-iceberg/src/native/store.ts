@@ -5,8 +5,8 @@
  * and one snapshot commits all of them through the REST catalog, tagged `errtraq.batch-id`.
  * `hasBatch` and `batchEventIds` read the tagged snapshot's manifest. Workers-safe.
  *
- * Not yet here (they reject with the TODO named in the error): the read path (`query`,
- * `getEvent`, M6k4) and erasure, retention and housekeeping deletes (M6l).
+ * The read path (`query`, `getEvent`, M6k4) is in `read.ts`. Not yet here (they reject with the
+ * TODO named in the error): erasure, retention and housekeeping deletes (M6l).
  */
 import {
   type ArchiveRow,
@@ -56,6 +56,7 @@ import {
   timestampMicros,
   writeArchiveParquet,
 } from "./parquet.js";
+import { type ReadTrace, readEvent, readPage } from "./read.js";
 import { type SweepResult, sweepOrphans } from "./sweep.js";
 
 /**
@@ -107,6 +108,8 @@ export interface NativeArchiveStoreOptions {
   parquet?: ArchiveParquetOptions;
   retry?: CommitRetryOptions;
   now?: () => number;
+  /** Told of every object the read path reads (manifests, footers, row groups); for tests. */
+  trace?: ReadTrace;
 }
 
 const encoder = new TextEncoder();
@@ -362,19 +365,34 @@ export class NativeArchiveStore implements ArchiveStore {
     });
   }
 
-  query(_query: EventQuery): Promise<EventPage> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6k4", "query"),
-    );
+  /** The table as the read path needs it: the refs' snapshots only, current as of the call. */
+  private async loadHead(): Promise<TableMetadata> {
+    return (
+      await this.options.catalog.loadTable(this.options.namespace, this.table, {
+        snapshots: "refs",
+      })
+    ).metadata;
   }
-  getEvent(
-    _projectId: ProjectId,
-    _eventId: EventId,
-    _hintTs?: Timestamp,
+
+  async query(query: EventQuery): Promise<EventPage> {
+    return readPage(await this.readContext(), query);
+  }
+
+  async getEvent(
+    projectId: ProjectId,
+    eventId: EventId,
+    hintTs?: Timestamp,
   ): Promise<StoredEvent | null> {
-    return Promise.reject(
-      new NativeArchiveNotImplementedError("M6k4", "getEvent"),
-    );
+    return readEvent(await this.readContext(), projectId, eventId, hintTs);
+  }
+
+  private async readContext() {
+    return {
+      metadata: await this.loadHead(),
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      trace: this.options.trace,
+    };
   }
   deleteWhere(): Promise<never> {
     return Promise.reject(

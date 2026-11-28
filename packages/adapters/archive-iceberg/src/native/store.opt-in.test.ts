@@ -13,9 +13,9 @@
 // 127.0.0.1:15555), ERRTRAQ_ARCHIVE_BUCKET (default `errtraq-archive`) and ERRTRAQ_DUCKDB_HOME
 // are as for the other opt-in tests.
 //
-// The read cases of `archiveStoreContract` need `query` and `getEvent` (M6k4), and the retention
-// cases need `deleteOlderThan` (M6l): the store rejects those with a `TODO(...)` error, and this
-// file reports each case that reaches one as SKIPPED (vitest's pending mechanism), never passed.
+// The read cases of `archiveStoreContract` run for real (M6k4). The retention cases need
+// `deleteOlderThan` and `deleteProject` (M6l): the store rejects those with a `TODO(M6l)` error, and
+// this file reports each case that reaches one as SKIPPED (vitest's pending mechanism), never passed.
 import { awsRequest } from "@moriyoshi/errtraq-aws-signing";
 import type {
   ArchiveStore,
@@ -37,6 +37,7 @@ import type { EngineSession } from "../duckdb/session.js";
 import { configSchema } from "../stack.js";
 import { s3LocationMapper } from "./blob-io.js";
 import { nonceTimestamp, objectNonce } from "./names.js";
+import type { ReadEvent } from "./read.js";
 import {
   NativeArchiveNotImplementedError,
   NativeArchiveStore,
@@ -132,7 +133,7 @@ export function s3BlobStore(endpoint: string, name: string): BlobStore {
   };
 }
 
-/** The contract's read and retention cases that this slice cannot serve are pending, not passed. */
+/** The contract's retention cases that this slice cannot serve are pending, not passed. */
 export function honestPending(store: NativeArchiveStore): ArchiveStore {
   return new Proxy(store, {
     get(target, property) {
@@ -190,7 +191,7 @@ function parsedConfig(namespace: string, version: 2 | 3) {
   });
 }
 
-async function open(version: 2 | 3 = 3) {
+async function open(version: 2 | 3 = 3, trace?: (event: ReadEvent) => void) {
   const namespace = `m6k3_${Date.now().toString(36)}_${(counter++).toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const blobs = s3BlobStore(s3Endpoint, bucket);
   const catalog = new IcebergRestCatalog({ uri: uri ?? "", warehouse });
@@ -200,6 +201,7 @@ async function open(version: 2 | 3 = 3) {
     blobs,
     locations: s3LocationMapper({ bucket }),
     formatVersion: version,
+    ...(trace ? { trace } : {}),
   });
   expect((await store.ensureTable()).created).toBe(true);
   return { namespace, blobs, catalog, store };
@@ -210,12 +212,124 @@ afterAll(() => {
 });
 
 describe.skipIf(!uri || !duck)("native write path over winterbaume", () => {
-  describe("archive contract (append and batch cases; read and retention cases pending)", () => {
+  describe("archive contract (retention cases pending until M6l)", () => {
     archiveStoreContract(async () => honestPending((await open()).store), {
       rowDelete: "deletion-vector",
       erasure: false,
     });
   });
+
+  for (const version of [3, 2] as const)
+    it(`the native reader reads DuckDB-written files and honours DuckDB's v${version} deletes`, async () => {
+      const reads: ReadEvent[] = [];
+      const { namespace, store } = await open(version, (e) => reads.push(e));
+      await store.append({
+        batchId: "n1",
+        dayRange: [day, day],
+        rows: [
+          event("e1", 10),
+          event("e2", 20),
+          event("e3", 30),
+          event("e4", 40),
+        ],
+      });
+      const config = parsedConfig(namespace, version);
+      const duckSession = await openDuckDbSession({
+        catalog: config.catalog,
+        engine: config.engine,
+        credentials: async () => credentials,
+        region: "us-east-1",
+      });
+      sessions.push(duckSession);
+      const table = `lake."${namespace}".events`;
+      const insert = (id: string, n: number) =>
+        duckSession.run(
+          `INSERT INTO ${table} VALUES ('1','${id}','issue',TIMESTAMPTZ '2024-03-01 00:01:${String(n).padStart(2, "0")}+00',TIMESTAMPTZ '2024-03-01 00:01:${String(n).padStart(2, "0")}+00','error',NULL,NULL,MAP {},NULL,NULL,NULL,NULL,'${JSON.stringify(
+            event(id, 0, {
+              receivedAt:
+                `2024-03-01T00:01:${String(n).padStart(2, "0")}.000Z` as Timestamp,
+              timestamp:
+                `2024-03-01T00:01:${String(n).padStart(2, "0")}.000Z` as Timestamp,
+              tags: {},
+            }),
+          )}','duck-${id}')`,
+        );
+      await insert("duck1", 1);
+      await insert("duck2", 2);
+      const ids = async (order: "asc" | "desc") => {
+        const out: string[] = [];
+        let cursor: Cursor | undefined;
+        for (let i = 0; i < 50; i++) {
+          const page = await store.query({
+            projectId: "1" as ProjectId,
+            order,
+            limit: 2,
+            ...(cursor ? { cursor } : {}),
+          });
+          out.push(...page.items.map((e) => e.eventId));
+          if (!page.hasMore) break;
+          cursor = page.nextCursor as Cursor;
+        }
+        return out;
+      };
+      // DuckDB-written data files are read, including their Parquet statistics and codec.
+      expect(await ids("asc")).toEqual([
+        "e1",
+        "e2",
+        "e3",
+        "e4",
+        "duck1",
+        "duck2",
+      ]);
+      expect(
+        await store.getEvent(
+          "1" as ProjectId,
+          "duck1" as EventId,
+          `2024-03-01T00:01:01.000Z` as Timestamp,
+        ),
+      ).toMatchObject({
+        eventId: "duck1",
+        payload: { id: "duck1" },
+      });
+      // DuckDB's DELETE writes a deletion vector (v3) or a positional delete file (v2).
+      await duckSession.run(
+        `DELETE FROM ${table} WHERE event_id IN ('e2', 'duck2')`,
+      );
+      expect(await ids("asc")).toEqual(["e1", "e3", "e4", "duck1"]);
+      expect(await ids("desc")).toEqual(["duck1", "e4", "e3", "e1"]);
+      expect(
+        await store.getEvent("1" as ProjectId, "e2" as EventId),
+      ).toBeNull();
+      expect(
+        await store.getEvent("1" as ProjectId, "duck2" as EventId),
+      ).toBeNull();
+      expect(
+        await store.getEvent("1" as ProjectId, "e3" as EventId),
+      ).toMatchObject({ eventId: "e3" });
+      expect(reads.some((r) => r.kind === "delete-file")).toBe(true);
+      // DuckDB agrees on what remains.
+      const remaining = await duckSession.all(
+        `SELECT event_id FROM ${table} ORDER BY received_at, event_id`,
+      );
+      expect(remaining.map((r) => r.event_id)).toEqual([
+        "e1",
+        "e3",
+        "e4",
+        "duck1",
+      ]);
+      // A range no file overlaps opens no data file.
+      reads.length = 0;
+      expect(
+        (
+          await store.query({
+            projectId: "1" as ProjectId,
+            from: "2030-01-01T00:00:00.000Z" as Timestamp,
+          })
+        ).items,
+      ).toEqual([]);
+      expect(reads.filter((r) => r.kind === "data-file")).toHaveLength(0);
+      expect(reads.filter((r) => r.kind === "manifest-list")).toHaveLength(1);
+    });
 
   for (const version of [3, 2] as const)
     it(`host DuckDB reads the Workers-written v${version} table, and the files carry no PII statistics`, async () => {

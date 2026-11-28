@@ -1,28 +1,55 @@
+import { readFileSync } from "node:fs";
 import type {
+  Cursor,
   Day,
   EventId,
+  EventQuery,
   IssueId,
   ProjectId,
   StoredEvent,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
-import { archiveRow } from "@moriyoshi/errtraq-core";
-import { MemoryBlobStore } from "@moriyoshi/errtraq-testing";
+import {
+  archiveRow,
+  EventQueryService,
+  InvalidCursorError,
+  summarizeBatch,
+  UnsupportedQueryError,
+} from "@moriyoshi/errtraq-core";
+import { MemoryActiveStore, MemoryBlobStore } from "@moriyoshi/errtraq-testing";
 import { parquetMetadata, parquetReadObjects } from "hyparquet/src/index.js";
+import { parquetWriteBuffer } from "hyparquet-writer/src/index.js";
 import { describe, expect, it } from "vitest";
 import { IcebergRestCatalog } from "../catalog/client.js";
 import { parseJsonPreservingLongs } from "../catalog/json.js";
 import type { TableMetadata } from "../catalog/types.js";
-import { tableLayout } from "./append.js";
+import { mainSnapshotId, tableLayout } from "./append.js";
 import { s3LocationMapper } from "./blob-io.js";
-import { readManifest, readManifestList } from "./manifest.js";
+import { crc32 } from "./crc32.js";
+import {
+  type DataFile,
+  type ManifestEntry,
+  readManifest,
+  readManifestList,
+  writeManifest,
+  writeManifestList,
+} from "./manifest.js";
 import { nonceTimestamp, objectNonce } from "./names.js";
 import {
+  type ArchiveParquetOptions,
   compareUtf8,
   truncateLower,
   truncateUpper,
   writeArchiveParquet,
 } from "./parquet.js";
+import {
+  DELETION_VECTOR_V1,
+  decodeDeletionVector,
+  encodeDeletionVector,
+  writePuffin,
+} from "./puffin.js";
+import { type ReadEvent, type ReadTrace, stringBoundsExclude } from "./read.js";
+import { RoaringPositionBitmap } from "./roaring.js";
 import {
   BatchTooLargeError,
   NativeArchiveNotImplementedError,
@@ -193,15 +220,28 @@ const event = (
 });
 const days = (a: string, b: string): [Day, Day] => [a as Day, b as Day];
 
-async function setup(options: { now?: () => number } = {}) {
+async function setup(
+  options: {
+    now?: () => number;
+    fileRows?: number;
+    parquet?: ArchiveParquetOptions;
+    trace?: ReadTrace;
+    blobs?: MemoryBlobStore;
+    formatVersion?: 2 | 3;
+  } = {},
+) {
   const fake = fakeCatalog();
-  const blobs = new MemoryBlobStore();
+  const blobs = options.blobs ?? new MemoryBlobStore();
   const store = new NativeArchiveStore({
     catalog: fake.catalog,
     namespace: ["ns"],
     blobs,
     locations: s3LocationMapper({ bucket: "wh" }),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.fileRows ? { fileRows: options.fileRows } : {}),
+    ...(options.parquet ? { parquet: options.parquet } : {}),
+    ...(options.trace ? { trace: options.trace } : {}),
+    ...(options.formatVersion ? { formatVersion: options.formatVersion } : {}),
     retry: { sleep: async () => {}, random: () => 0 },
   });
   expect(await store.ensureTable()).toEqual({ created: true });
@@ -588,17 +628,23 @@ describe("append", () => {
     ).toEqual(["l1"]);
   });
 
-  it("leaves the read and erasure operations to later slices, saying so", async () => {
+  it("leaves the erasure operations to a later slice, saying so", async () => {
     const { store } = await setup();
     expect(store.capabilities.rowDelete).toBe("deletion-vector");
-    await expect(store.query({ projectId: project })).rejects.toMatchObject({
-      slice: "M6k4",
-      message: expect.stringContaining("TODO(M6k4)"),
+    for (const call of [
+      () => store.deleteOlderThan(),
+      () => store.deleteProject(),
+      () => store.deleteWhere(),
+      () => store.hardErase(),
+      () => store.expireSnapshots(),
+    ])
+      await expect(call()).rejects.toBeInstanceOf(
+        NativeArchiveNotImplementedError,
+      );
+    await expect(store.deleteProject()).rejects.toMatchObject({
+      slice: "M6l",
+      message: expect.stringContaining("TODO(M6l)"),
     });
-    await expect(
-      store.getEvent(project, "x" as EventId),
-    ).rejects.toBeInstanceOf(NativeArchiveNotImplementedError);
-    await expect(store.deleteProject()).rejects.toMatchObject({ slice: "M6l" });
   });
 });
 
@@ -733,5 +779,812 @@ describe("orphan sweep", () => {
     expect(() =>
       s3LocationMapper({ bucket: "wh" }).toKey("s3://other/x"),
     ).toThrow("outside");
+  });
+});
+
+// -------------------------------------------------------------- read path
+
+const T0 = Date.parse("2024-03-01T00:00:00.000Z");
+const DAY_MS = 86_400_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const byKey = (a: StoredEvent, b: StoredEvent) =>
+  a.receivedAt < b.receivedAt
+    ? -1
+    : a.receivedAt > b.receivedAt
+      ? 1
+      : a.eventId < b.eventId
+        ? -1
+        : a.eventId > b.eventId
+          ? 1
+          : 0;
+
+function expectedIds(
+  all: StoredEvent[],
+  q: {
+    issueId?: string;
+    from?: string;
+    to?: string;
+    order?: "asc" | "desc";
+  },
+): string[] {
+  const rows = all
+    .filter(
+      (e) =>
+        (!q.issueId || e.issueId === q.issueId) &&
+        (!q.from || e.receivedAt >= q.from) &&
+        (!q.to || e.receivedAt < q.to),
+    )
+    .sort(byKey);
+  if (q.order !== "asc") rows.reverse();
+  return rows.map((e) => e.eventId);
+}
+
+/** Pages to the end through `nextCursor`, checking `hasMore` is exact on every page. */
+async function pageThrough(
+  store: NativeArchiveStore,
+  q: Omit<EventQuery, "cursor">,
+  limit: number,
+): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: Cursor | undefined;
+  for (let pages = 0; pages < 500; pages++) {
+    const page = await store.query({
+      ...q,
+      limit,
+      ...(cursor ? { cursor } : {}),
+    });
+    expect(page.items.length).toBeLessThanOrEqual(limit);
+    expect(page.hasMore).toBe(page.nextCursor !== null);
+    ids.push(...page.items.map((e) => e.eventId));
+    if (!page.hasMore) return ids;
+    expect(page.items).toHaveLength(limit);
+    cursor = page.nextCursor as Cursor;
+  }
+  throw new Error("paging did not terminate");
+}
+
+class CountingBlobs extends MemoryBlobStore {
+  heads: string[] = [];
+  override head(key: string) {
+    this.heads.push(key);
+    return super.head(key);
+  }
+}
+
+describe("read path: keyset merge", () => {
+  it("pages the sorted, deduplicated union of many files, days and batches in both orders", async () => {
+    for (const seed of [1, 2, 3]) {
+      const rand = rng(seed);
+      const { store } = await setup({
+        fileRows: 4,
+        parquet: { rowGroupRows: 2 },
+      });
+      const all: StoredEvent[] = Array.from({ length: 40 }, (_, i) =>
+        event(
+          `e${String(i).padStart(3, "0")}`,
+          iso(
+            T0 +
+              Math.floor(rand() * 3) * DAY_MS +
+              Math.floor(rand() * 5) * 1000,
+          ),
+          { issueId: (rand() < 0.5 ? "i1" : "i2") as IssueId },
+        ),
+      );
+      const batchDays = (rows: StoredEvent[]) => {
+        const d = rows.map((e) => e.receivedAt.slice(0, 10)).sort();
+        return days(d[0] as string, d.at(-1) as string);
+      };
+      const first = all.slice(0, 25);
+      // The second batch repeats three events of the first: the page lists each once.
+      const second = [...all.slice(25), ...first.slice(0, 3)];
+      await store.append({
+        batchId: "k1",
+        dayRange: batchDays(first),
+        rows: first,
+      });
+      await store.append({
+        batchId: "k2",
+        dayRange: batchDays(second),
+        rows: second,
+      });
+      const mid = [...all].sort(byKey)[20]?.receivedAt as string;
+      const ranges = [
+        {},
+        { issueId: "i1" },
+        { from: mid },
+        { to: mid },
+        { issueId: "i2", from: iso(T0 + 1000), to: mid },
+      ];
+      for (const order of ["asc", "desc"] as const)
+        for (const limit of [1, 3, 7, 100])
+          for (const range of ranges) {
+            const q = {
+              projectId: project,
+              order,
+              ...(range.issueId ? { issueId: range.issueId as IssueId } : {}),
+              ...(range.from ? { from: range.from as Timestamp } : {}),
+              ...(range.to ? { to: range.to as Timestamp } : {}),
+            };
+            const label = JSON.stringify({ seed, order, limit, range });
+            const want = expectedIds(all, { ...range, order });
+            expect(await pageThrough(store, q, limit), label).toEqual(want);
+            // The same pages through the exclusive `after` position.
+            const ids: string[] = [];
+            let after: EventQuery["after"];
+            for (let i = 0; i < 200; i++) {
+              const page = await store.query({
+                ...q,
+                limit,
+                ...(after ? { after } : {}),
+              });
+              ids.push(...page.items.map((e) => e.eventId));
+              const last = page.items.at(-1);
+              if (!page.hasMore || !last) break;
+              after = { receivedAt: last.receivedAt, eventId: last.eventId };
+            }
+            expect(ids, label).toEqual(want);
+          }
+    }
+  }, 120_000);
+
+  it("serves the federation: the archive tier behind the watermark gives gapless, duplicate-free pages", async () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const rand = rng(seed);
+      const active = new MemoryActiveStore();
+      const { store } = await setup({
+        fileRows: 3,
+        parquet: { rowGroupRows: 2 },
+      });
+      const all: StoredEvent[] = Array.from({ length: 12 + seed * 4 }, (_, i) =>
+        event(
+          `f${String(i).padStart(3, "0")}`,
+          iso(
+            T0 +
+              Math.floor(rand() * 3) * DAY_MS +
+              Math.floor(rand() * 5) * 1000,
+          ),
+          { issueId: (rand() < 0.5 ? "i1" : "i2") as IssueId },
+        ),
+      );
+      const cold: StoredEvent[] = [];
+      for (const e of all) {
+        const r = rand();
+        // 40% hot only, 40% archived only, 20% in both (the delete-step window of archival)
+        if (r < 0.4 || r >= 0.8)
+          await active.recordEvent(
+            {
+              projectId: project,
+              issueId: e.issueId,
+              eventId: e.eventId,
+              fingerprint: `fp-${e.issueId}`,
+              timestamp: e.timestamp,
+              receivedAt: e.receivedAt,
+              title: "t",
+              culprit: "",
+              level: "error",
+              type: "error",
+              metadata: {},
+            },
+            e,
+          );
+        if (r >= 0.4) cold.push(e);
+      }
+      for (let i = 0; i < cold.length; i += 5) {
+        const rows = cold.slice(i, i + 5);
+        await store.append({
+          batchId: `b${i}`,
+          dayRange: summarizeBatch(rows).dayRange,
+          rows,
+        });
+      }
+      const max = cold.reduce(
+        (m, e) => (e.receivedAt > m ? e.receivedAt : m),
+        "",
+      );
+      await active.meta.compareAndSetArchiveState(project, null, {
+        projectId: project,
+        version: 0,
+        archivedThrough: new Date(
+          Date.parse(max || "2024-01-01") + 1,
+        ).toISOString() as Timestamp,
+        seq: 1,
+      });
+      const service = new EventQueryService({ store: active, archive: store });
+      for (const order of ["asc", "desc"] as const)
+        for (const limit of [1, 3, 100]) {
+          const ids: string[] = [];
+          let cursor: Cursor | undefined;
+          for (let i = 0; i < 500; i++) {
+            const page = await service.listByIssue({
+              projectId: project,
+              order,
+              limit,
+              ...(cursor ? { cursor } : {}),
+            });
+            ids.push(...page.items.map((e) => e.eventId));
+            if (!page.hasMore) break;
+            cursor = page.nextCursor as Cursor;
+          }
+          expect(ids, JSON.stringify({ seed, order, limit })).toEqual(
+            expectedIds(all, { order }),
+          );
+        }
+    }
+  }, 120_000);
+
+  it("scopes a cursor to its query, and rejects a malformed or foreign one", async () => {
+    const { store } = await setup();
+    await store.append({
+      batchId: "c1",
+      dayRange: days("2024-03-01", "2024-03-01"),
+      rows: [1, 2, 3, 4].map((i) => event(`c${i}`, iso(T0 + i * 1000))),
+    });
+    const page = await store.query({ projectId: project, limit: 2 });
+    const cursor = page.nextCursor as Cursor;
+    expect(cursor).toBeTruthy();
+    const next = await store.query({ projectId: project, limit: 2, cursor });
+    expect(next.items.map((e) => e.eventId)).toEqual(["c2", "c1"]);
+    for (const other of [
+      { projectId: project, limit: 2, order: "asc" as const },
+      { projectId: project, limit: 2, issueId: "issue" as IssueId },
+      { projectId: project, limit: 2, from: iso(T0) as Timestamp },
+      { projectId: "p2" as ProjectId, limit: 2 },
+    ])
+      await expect(store.query({ ...other, cursor })).rejects.toBeInstanceOf(
+        InvalidCursorError,
+      );
+    await expect(
+      store.query({ projectId: project, cursor: "nonsense" as Cursor }),
+    ).rejects.toBeInstanceOf(InvalidCursorError);
+    await expect(
+      store.query({ projectId: project, limit: 0 }),
+    ).rejects.toBeInstanceOf(InvalidCursorError);
+  });
+
+  it("answers an empty table and a project with nothing", async () => {
+    const { store } = await setup();
+    const empty = { items: [], hasMore: false, nextCursor: null };
+    expect(await store.query({ projectId: project })).toEqual(empty);
+    expect(await store.getEvent(project, "x" as EventId)).toBeNull();
+    await store.append({
+      batchId: "z",
+      dayRange: days("2024-03-01", "2024-03-01"),
+      rows: [event("z1", iso(T0))],
+    });
+    expect(await store.query({ projectId: "other" as ProjectId })).toEqual(
+      empty,
+    );
+    expect(
+      await store.query({
+        projectId: project,
+        from: iso(T0 + 10) as Timestamp,
+        to: iso(T0 + 10) as Timestamp,
+      }),
+    ).toEqual(empty);
+  });
+});
+
+describe("read path: pruning, by counting reads", () => {
+  // Per day: project p1 issue i1 (4 rows), p1 issue i2 (4), p2 issue i1 (4), so three files per
+  // day and two row groups of two rows per file. Event ids interleave across files on purpose.
+  async function seeded() {
+    const reads: ReadEvent[] = [];
+    const blobs = new CountingBlobs();
+    const { store } = await setup({
+      blobs,
+      fileRows: 4,
+      parquet: { rowGroupRows: 2 },
+      trace: (e) => reads.push(e),
+    });
+    const rows: StoredEvent[] = [];
+    for (const d of [1, 2, 3])
+      for (const [p, i] of [
+        ["p1", "i1"],
+        ["p1", "i2"],
+        ["p2", "i1"],
+      ] as const)
+        for (let k = 0; k < 4; k++)
+          rows.push(
+            event(
+              `${p}-${k}-${d}-${i}`,
+              iso(T0 + (d - 1) * DAY_MS + (i === "i1" ? 0 : 10_000) + k * 1000),
+              { projectId: p as ProjectId, issueId: i as IssueId },
+            ),
+          );
+    await store.append({
+      batchId: "prune",
+      dayRange: days("2024-03-01", "2024-03-03"),
+      rows,
+    });
+    const count = (kind: ReadEvent["kind"]) =>
+      reads.filter((r) => r.kind === kind).length;
+    const files = () =>
+      reads
+        .filter((r) => r.kind === "data-file")
+        .map((r) => r.path.replace(/^.*received_at_day=/, "").slice(0, 10));
+    const reset = () => {
+      reads.length = 0;
+      blobs.heads.length = 0;
+    };
+    return { store, reads, blobs, count, files, reset };
+  }
+
+  it("reads one manifest list and manifest and only the file of a day, an issue and a project", async () => {
+    const { store, count, files, blobs, reset } = await seeded();
+    reset();
+    const page = await store.query({
+      projectId:
+        project === ("p1" as ProjectId) ? project : ("p1" as ProjectId),
+      issueId: "i1" as IssueId,
+      from: iso(T0 + DAY_MS) as Timestamp,
+      to: iso(T0 + 2 * DAY_MS) as Timestamp,
+      order: "asc",
+    });
+    expect(page.items.map((e) => e.eventId)).toEqual([
+      "p1-0-2-i1",
+      "p1-1-2-i1",
+      "p1-2-2-i1",
+      "p1-3-2-i1",
+    ]);
+    expect(count("manifest-list")).toBe(1);
+    expect(count("manifest")).toBe(1);
+    expect(files()).toEqual(["2024-03-02"]);
+    expect(count("data-file")).toBe(1);
+    expect(count("row-group")).toBe(2);
+    expect(count("event-read")).toBe(2);
+    expect(blobs.heads.filter((k) => k.endsWith(".parquet"))).toHaveLength(1);
+  });
+
+  it("skips the row groups whose statistics cannot match", async () => {
+    const { store, count, reset } = await seeded();
+    reset();
+    // k=2 and k=3 of day 2, issue i1: the second row group only.
+    const page = await store.query({
+      projectId: "p1" as ProjectId,
+      issueId: "i1" as IssueId,
+      from: iso(T0 + DAY_MS + 2000) as Timestamp,
+      to: iso(T0 + 2 * DAY_MS) as Timestamp,
+      order: "asc",
+    });
+    expect(page.items.map((e) => e.eventId)).toEqual([
+      "p1-2-2-i1",
+      "p1-3-2-i1",
+    ]);
+    expect(count("data-file")).toBe(1);
+    expect(count("row-group")).toBe(1);
+    expect(count("event-read")).toBe(1);
+  });
+
+  it("never opens the files of another project", async () => {
+    const { store, files, reset } = await seeded();
+    reset();
+    const page = await store.query({
+      projectId: "p2" as ProjectId,
+      order: "asc",
+      limit: 100,
+    });
+    expect(page.items).toHaveLength(12);
+    expect(files().sort()).toEqual(["2024-03-01", "2024-03-02", "2024-03-03"]);
+  });
+
+  it("stops at the newest files when a page is full", async () => {
+    const { store, files, count, reset } = await seeded();
+    reset();
+    const page = await store.query({
+      projectId: "p1" as ProjectId,
+      limit: 2,
+    });
+    expect(page.items.map((e) => e.receivedAt)).toEqual([
+      iso(T0 + 2 * DAY_MS + 13_000),
+      iso(T0 + 2 * DAY_MS + 12_000),
+    ]);
+    expect(page.hasMore).toBe(true);
+    // Six files hold p1; only the newest day's can hold the first three keys.
+    expect(files().length).toBeLessThanOrEqual(2);
+    expect(files().every((f) => f === "2024-03-03")).toBe(true);
+    expect(count("row-group")).toBeLessThanOrEqual(4);
+    // And an ascending page starts at the oldest day.
+    reset();
+    await store.query({ projectId: "p1" as ProjectId, limit: 2, order: "asc" });
+    expect(files().every((f) => f === "2024-03-01")).toBe(true);
+  });
+
+  it("looks a hinted event up in its day, falls back for a wrong hint, and scans less with a hint", async () => {
+    const { store, files, count, reset } = await seeded();
+    const id = "p1-2-2-i2" as EventId;
+    const at = iso(T0 + DAY_MS + 10_000 + 2000) as Timestamp;
+    reset();
+    expect(await store.getEvent("p1" as ProjectId, id)).toMatchObject({
+      eventId: id,
+    });
+    const unhinted = count("data-file");
+    reset();
+    expect(await store.getEvent("p1" as ProjectId, id, at)).toMatchObject({
+      eventId: id,
+      issueId: "i2",
+    });
+    expect(files().every((f) => f === "2024-03-02")).toBe(true);
+    expect(count("data-file")).toBeLessThan(unhinted);
+    expect(count("event-read")).toBe(1);
+    // A hint naming another day costs another pass, never a wrong answer.
+    reset();
+    expect(
+      await store.getEvent("p1" as ProjectId, id, iso(T0) as Timestamp),
+    ).toMatchObject({ eventId: id });
+    expect(
+      await store.getEvent(
+        "p1" as ProjectId,
+        id,
+        "not a timestamp" as Timestamp,
+      ),
+    ).toMatchObject({ eventId: id });
+    // Wrong project, unknown id: null.
+    expect(await store.getEvent("p2" as ProjectId, id, at)).toBeNull();
+    expect(
+      await store.getEvent("p1" as ProjectId, "nope" as EventId),
+    ).toBeNull();
+  });
+});
+
+describe("string bound pruning", () => {
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  it("excludes only what a possibly truncated bound proves", () => {
+    expect(stringBoundsExclude(bytes("b"), bytes("d"), "a")).toBe(true);
+    expect(stringBoundsExclude(bytes("b"), bytes("d"), "e")).toBe(true);
+    expect(stringBoundsExclude(bytes("b"), bytes("d"), "c")).toBe(false);
+    // truncated: the real bounds were "abcdef".."abcxyz"
+    expect(stringBoundsExclude(bytes("abc"), bytes("abc"), "abcmno")).toBe(
+      false,
+    );
+    expect(stringBoundsExclude(bytes("abc"), bytes("abd"), "abcz")).toBe(false);
+    expect(stringBoundsExclude(bytes("abc"), bytes("abd"), "abe")).toBe(true);
+    expect(stringBoundsExclude(undefined, undefined, "x")).toBe(false);
+    // UTF-8 byte order puts an astral character above a high BMP one
+    expect(stringBoundsExclude(bytes(""), undefined, "\u{1f600}")).toBe(false);
+    expect(stringBoundsExclude(undefined, bytes(""), "\u{1f600}")).toBe(true);
+    // a value shorter than the bound
+    expect(stringBoundsExclude(bytes("abc"), undefined, "ab")).toBe(true);
+  });
+});
+
+// ------------------------------------------------------- deletion vectors
+
+/** Commit a snapshot that adds delete files to the head snapshot (the fake REST server's state). */
+async function commitDeletes(
+  ctx: Awaited<ReturnType<typeof setup>>,
+  deletes: Array<
+    | {
+        kind: "vector";
+        dataPath: string;
+        positions?: number[];
+        /** A complete deletion vector blob, used as is. */
+        blob?: Uint8Array;
+      }
+    | {
+        kind: "positions";
+        dataPath: string;
+        positions: number[];
+        other?: string;
+      }
+    | { kind: "equality" }
+  >,
+): Promise<void> {
+  const metadata = ctx.meta();
+  const layout = tableLayout(metadata);
+  const head = metadata.snapshots?.find(
+    (s) => String(s["snapshot-id"]) === mainSnapshotId(metadata),
+  );
+  const parent = await readManifestList(
+    await bytesOf(
+      ctx.blobs,
+      String(head?.["manifest-list"]).replace("s3://wh/", ""),
+    ),
+  );
+  const snapshotId = BigInt(Date.now()) * 1000n + BigInt(deletes.length);
+  const sequence = (metadata["last-sequence-number"] ?? 0) + 1;
+  const base = String(metadata.location).replace(/\/+$/, "");
+  const entries: ManifestEntry[] = [];
+  let n = 0;
+  for (const spec of deletes) {
+    const path = `${base}/data/delete-${Date.now().toString(36)}-${n++}`;
+    let dataFile: DataFile;
+    if (spec.kind === "equality") {
+      dataFile = {
+        content: 2,
+        filePath: `${path}.parquet`,
+        fileFormat: "PARQUET",
+        partition: {},
+        recordCount: 1n,
+        fileSizeInBytes: 1n,
+        equalityIds: [2],
+      };
+    } else if (spec.kind === "vector") {
+      let blob = spec.blob;
+      if (!blob) {
+        const positions = new RoaringPositionBitmap();
+        for (const p of spec.positions ?? []) positions.add(p);
+        blob = encodeDeletionVector(positions);
+      }
+      const { bytes } = writePuffin([
+        {
+          type: DELETION_VECTOR_V1,
+          data: blob,
+          properties: { "referenced-data-file": spec.dataPath },
+        },
+      ]);
+      await ctx.blobs.put(`${path}.puffin`.replace("s3://wh/", ""), bytes);
+      dataFile = {
+        content: 1,
+        filePath: `${path}.puffin`,
+        fileFormat: "PUFFIN",
+        partition: {},
+        recordCount: BigInt(spec.positions?.length ?? 1),
+        fileSizeInBytes: BigInt(bytes.length),
+        referencedDataFile: spec.dataPath,
+        contentOffset: 4n,
+        contentSizeInBytes: BigInt(blob.length),
+      };
+    } else {
+      const bytes = new Uint8Array(
+        parquetWriteBuffer({
+          columnData: [
+            {
+              name: "file_path",
+              data: spec.positions.map(() => spec.other ?? spec.dataPath),
+            },
+            { name: "pos", data: spec.positions.map((p) => BigInt(p)) },
+          ],
+          codec: "SNAPPY",
+        }),
+      );
+      await ctx.blobs.put(`${path}.parquet`.replace("s3://wh/", ""), bytes);
+      dataFile = {
+        content: 1,
+        filePath: `${path}.parquet`,
+        fileFormat: "PARQUET",
+        partition: {},
+        recordCount: BigInt(spec.positions.length),
+        fileSizeInBytes: BigInt(bytes.length),
+      };
+    }
+    entries.push({
+      status: 1,
+      snapshotId,
+      sequenceNumber: null,
+      fileSequenceNumber: null,
+      dataFile,
+    });
+  }
+  const manifestBytes = writeManifest({
+    formatVersion: layout.formatVersion,
+    content: "deletes",
+    partitionFields: layout.partitionFields,
+    schemaJson: layout.schemaJson,
+    schemaId: layout.schemaId,
+    partitionSpecJson: layout.partitionSpecJson,
+    partitionSpecId: layout.specId,
+    entries,
+  });
+  const manifestPath = `${base}/metadata/deletes-${snapshotId}.avro`;
+  await ctx.blobs.put(manifestPath.replace("s3://wh/", ""), manifestBytes);
+  const listPath = `${base}/metadata/snap-${snapshotId}-deletes.avro`;
+  await ctx.blobs.put(
+    listPath.replace("s3://wh/", ""),
+    writeManifestList({
+      formatVersion: layout.formatVersion,
+      snapshotId,
+      parentSnapshotId: BigInt(String(head?.["snapshot-id"])),
+      sequenceNumber: BigInt(sequence),
+      firstRowId:
+        layout.formatVersion >= 3
+          ? BigInt(String(metadata["next-row-id"] ?? 0))
+          : null,
+      manifests: [
+        {
+          manifestPath,
+          manifestLength: BigInt(manifestBytes.length),
+          partitionSpecId: layout.specId,
+          content: 1,
+          sequenceNumber: BigInt(sequence),
+          minSequenceNumber: BigInt(sequence),
+          addedSnapshotId: snapshotId,
+          addedFilesCount: entries.length,
+          existingFilesCount: 0,
+          deletedFilesCount: 0,
+          addedRowsCount: 1n,
+          existingRowsCount: 0n,
+          deletedRowsCount: 0n,
+        },
+        ...parent.manifests,
+      ],
+    }),
+  );
+  metadata.snapshots = [
+    ...(metadata.snapshots ?? []),
+    {
+      "snapshot-id": String(snapshotId),
+      "parent-snapshot-id": String(head?.["snapshot-id"]),
+      "sequence-number": sequence,
+      "timestamp-ms": Date.now(),
+      "manifest-list": listPath,
+      summary: { operation: "overwrite" },
+    } as never,
+  ];
+  metadata["last-sequence-number"] = sequence;
+  metadata.refs = {
+    ...metadata.refs,
+    main: { "snapshot-id": String(snapshotId), type: "branch" } as never,
+  };
+  metadata["current-snapshot-id"] = String(snapshotId);
+}
+
+/** One file of `count` events, one day, received a millisecond apart (so the row ordinal is the index). */
+async function bigFile(
+  count: number,
+  version: 2 | 3 = 3,
+): Promise<
+  Awaited<ReturnType<typeof setup>> & {
+    ids: string[];
+    dataPath: string;
+    reads: ReadEvent[];
+  }
+> {
+  const reads: ReadEvent[] = [];
+  const ctx = await setup({
+    formatVersion: version,
+    trace: (e) => reads.push(e),
+  });
+  const ids = Array.from(
+    { length: count },
+    (_, i) => `r${String(i).padStart(5, "0")}`,
+  );
+  await ctx.store.append({
+    batchId: "big",
+    dayRange: days("2024-03-01", "2024-03-01"),
+    rows: ids.map((id, i) => event(id, iso(T0 + i))),
+  });
+  const data = (await ctx.keys("ns/events/data/")).filter((k) =>
+    k.endsWith(".parquet"),
+  );
+  expect(data).toHaveLength(1);
+  return { ...ctx, ids, dataPath: `s3://wh/${data[0]}`, reads };
+}
+
+describe("read path: deletion vectors", () => {
+  async function surviving(
+    ctx: Awaited<ReturnType<typeof bigFile>>,
+    deleted: Set<number>,
+  ) {
+    const want = ctx.ids.filter((_, i) => !deleted.has(i));
+    const got = await pageThrough(
+      ctx.store,
+      { projectId: project, order: "asc" },
+      1000,
+    );
+    expect(got).toEqual(want);
+    expect(
+      await pageThrough(ctx.store, { projectId: project, order: "desc" }, 777),
+    ).toEqual([...want].reverse());
+    return want;
+  }
+
+  it("drops the rows of an array container, across row-group boundaries", async () => {
+    const ctx = await bigFile(5000);
+    const deleted = new Set([0, 1, 2047, 2048, 2049, 4095, 4096, 4999]);
+    await commitDeletes(ctx, [
+      { kind: "vector", dataPath: ctx.dataPath, positions: [...deleted] },
+    ]);
+    await surviving(ctx, deleted);
+    for (const gone of deleted)
+      expect(
+        await ctx.store.getEvent(project, ctx.ids[gone] as EventId),
+      ).toBeNull();
+    expect(
+      await ctx.store.getEvent(project, "r00003" as EventId),
+    ).toMatchObject({ eventId: "r00003" });
+  });
+
+  it("drops the rows of a bitmap container", async () => {
+    const ctx = await bigFile(9000);
+    // 4500 positions in one 16-bit block: a bitset container.
+    const deleted = new Set(Array.from({ length: 4500 }, (_, i) => i * 2));
+    await commitDeletes(ctx, [
+      { kind: "vector", dataPath: ctx.dataPath, positions: [...deleted] },
+    ]);
+    await surviving(ctx, deleted);
+  }, 60_000);
+
+  it("drops the rows of run containers (the official roaring test vector as a deletion vector)", async () => {
+    const ctx = await bigFile(9000);
+    const vector = new Uint8Array(
+      readFileSync(new URL("./fixtures/bitmapwithruns.bin", import.meta.url)),
+    );
+    // 64-bit portable layout: one 32-bit bitmap under key 0. It holds the multiples of 1000 below
+    // 100000, the multiples of 3 from 300000, and [700000, 800000) (run containers).
+    const wrapped = new Uint8Array(8 + 4 + vector.length);
+    new DataView(wrapped.buffer).setBigUint64(0, 1n, true);
+    wrapped.set(vector, 12);
+    const positions = RoaringPositionBitmap.deserialize(wrapped);
+    expect(positions.has(1000)).toBe(true);
+    expect(positions.has(750_000)).toBe(true);
+    const body = new Uint8Array(4 + 4 + wrapped.length + 4);
+    body.set([0xd1, 0xd3, 0x39, 0x64], 4);
+    body.set(wrapped, 8);
+    const view = new DataView(body.buffer);
+    view.setUint32(0, 4 + wrapped.length, false);
+    view.setUint32(
+      8 + wrapped.length,
+      crc32(body.subarray(4, 8 + wrapped.length)),
+      false,
+    );
+    expect(() => decodeDeletionVector(body)).not.toThrow();
+    await commitDeletes(ctx, [
+      { kind: "vector", dataPath: ctx.dataPath, blob: body },
+    ]);
+    const deleted = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => i * 1000));
+    await surviving(ctx, deleted);
+  }, 60_000);
+
+  it("reads the deletion vector once per file and applies only the one naming that file", async () => {
+    const ctx = await bigFile(100);
+    await commitDeletes(ctx, [
+      { kind: "vector", dataPath: ctx.dataPath, positions: [5, 6] },
+      {
+        kind: "vector",
+        dataPath: `${ctx.dataPath}.elsewhere`,
+        positions: [7, 8],
+      },
+    ]);
+    ctx.reads.length = 0;
+    const got = await pageThrough(
+      ctx.store,
+      { projectId: project, order: "asc" },
+      30,
+    );
+    expect(got).toHaveLength(98);
+    expect(got).toContain("r00007");
+    expect(got).not.toContain("r00005");
+    // four pages over one file: footer and deletion vector are read per page, never per row group
+    expect(ctx.reads.filter((r) => r.kind === "delete-file")).toHaveLength(4);
+  });
+
+  it("applies v2 position-delete files, matched by file path, and refuses equality deletes", async () => {
+    const ctx = await bigFile(100, 2);
+    await commitDeletes(ctx, [
+      { kind: "positions", dataPath: ctx.dataPath, positions: [10, 11, 99] },
+      // rows of another data file: no effect on this one
+      {
+        kind: "positions",
+        dataPath: ctx.dataPath,
+        positions: [20],
+        other: "s3://wh/ns/events/data/other.parquet",
+      },
+    ]);
+    const got = await pageThrough(
+      ctx.store,
+      { projectId: project, order: "asc" },
+      1000,
+    );
+    expect(got).toHaveLength(97);
+    expect(got).not.toContain("r00010");
+    expect(got).not.toContain("r00099");
+    expect(got).toContain("r00020");
+    expect(await ctx.store.getEvent(project, "r00011" as EventId)).toBeNull();
+    await commitDeletes(ctx, [{ kind: "equality" }]);
+    await expect(
+      ctx.store.query({ projectId: project }),
+    ).rejects.toBeInstanceOf(UnsupportedQueryError);
   });
 });

@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import type { ArchiveStore } from "@moriyoshi/errtraq-core";
+import type { ArchiveStore, Day } from "@moriyoshi/errtraq-core";
 import { archiveStoreContract } from "@moriyoshi/errtraq-testing";
 import {
   afterAll,
@@ -134,7 +134,7 @@ export default {
         }
         const store = open(env, namespace, { batchLimits: { maxRows: 1_000_000, maxBytes: 1024 * 1024 * 1024 } });
         await store.ensureTable();
-        const result = await store.append({ batchId: "measure-" + mib + "-" + run, dayRange: ["2024-03-01", "2024-03-01"], rows: events });
+        const result = await store.append({ batchId: "measure-" + mib + "-" + run, dayRange: ["2024-03-01" as Day, "2024-03-01" as Day], rows: events });
         return Response.json({ rows: events.length, estimatedBytes: bytes, ...result });
       }
       return new Response("not found", { status: 404 });
@@ -275,7 +275,7 @@ describe.skipIf(!enabled)(
       await mf?.dispose();
     });
 
-    describe("archive contract through the Worker (read and retention cases pending)", () => {
+    describe("archive contract through the Worker (retention cases pending until M6l)", () => {
       archiveStoreContract(
         async () => {
           const store = new RemoteStore(dispatch, unique());
@@ -285,6 +285,50 @@ describe.skipIf(!enabled)(
         { rowDelete: "deletion-vector", erasure: false },
       );
     });
+
+    it("pages a multi-row-group file and finds an event through R2 range reads", async () => {
+      const store = new RemoteStore(dispatch, unique());
+      await store.ensureTable();
+      const base = Date.parse("2024-03-01T00:00:00.000Z");
+      const rows = Array.from({ length: 5000 }, (_, i) => {
+        const at = new Date(base + i).toISOString();
+        return {
+          projectId: "1",
+          eventId: `r${String(i).padStart(5, "0")}`,
+          issueId: "issue",
+          timestamp: at,
+          receivedAt: at,
+          level: "error",
+          tags: {},
+          payload: { i },
+        };
+      });
+      await store.append({
+        batchId: "paging",
+        dayRange: ["2024-03-01" as Day, "2024-03-01" as Day],
+        rows: rows as never,
+      });
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 20; i++) {
+        const page = await store.query({
+          projectId: "1" as never,
+          limit: 1000,
+          ...(cursor ? { cursor: cursor as never } : {}),
+        });
+        seen.push(...page.items.map((e) => e.eventId));
+        if (!page.hasMore) break;
+        cursor = page.nextCursor as string;
+      }
+      expect(seen).toEqual(rows.map((r) => r.eventId).reverse());
+      expect(
+        await store.getEvent(
+          "1" as never,
+          "r03333" as never,
+          rows[3333]?.receivedAt as never,
+        ),
+      ).toMatchObject({ eventId: "r03333", payload: { i: 3333 } });
+    }, 120_000);
 
     it("measures memory and CPU at 8, 16 and 32 MiB batches in cold workerd instances", async () => {
       // A fresh workerd per size and mode: V8 keeps freed heap, so RSS only ever grows inside one
