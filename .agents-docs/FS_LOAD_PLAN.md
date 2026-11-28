@@ -13,7 +13,9 @@ This is separate from the open G8b Cloud SQL connection-cap load question.
 Build one image from `948b61d`, immediately before FS-stats, and one from the current reviewed
 HEAD. The newer image also includes REC-bytes and the probe's logging hooks, so the result is the
 combined effect of those changes, not a perfectly isolated statistics-only experiment. The old
-image lacks the logging hooks and its retry and redelivery counts are unavailable.
+image lacks the logging hooks and its retry and redelivery counts are unavailable. The hooks log
+at `warn`, so keep the current stack's Cloud Run `logLevel` (CR-log, `c8c80ad`) at `info` or
+`debug` for the run; `error` would hide them.
 
 From a clean repository, prepare an isolated baseline worktree under the ignored workspace:
 
