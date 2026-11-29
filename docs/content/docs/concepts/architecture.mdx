@@ -5,10 +5,10 @@ description: Five layers, each depending only on the one below.
 
 | Layer | Contents |
 | --- | --- |
-| L4 Entrypoints | Per-platform handlers (AWS Lambda, Cloud Run, Node server), generated per stack |
+| L4 Entrypoints | Per-platform handlers (AWS Lambda, Cloud Run, Cloudflare Workers, Node server), generated per stack |
 | L3 Apps | Hono apps: ingest, api, queue consumer, cron |
-| L2 Core services | Ingest, normalize, grouping, symbolication, federated query, archival, and (planned) erasure |
-| L1 Ports | `ActiveStore`, `Queue`, `BlobStore`, `KV`, `ArchiveStore`, and planned `Scheduler`; clock, id and logger |
+| L2 Core services | Ingest, normalize, grouping, symbolication, federated query, archival, erasure, alerts |
+| L1 Ports | `ActiveStore`, `Queue`, `BlobStore`, `KV`, `ArchiveStore`; clock, id and logger (there is no scheduler port: cron is declared in the infrastructure and each platform delivers the ticks) |
 | L0 Adapters | Implementations of the ports for a given technology |
 
 `@moriyoshi/errtraq-core` and the HTTP package use only Web-standard APIs (fetch, WebCrypto, streams, URL). They contain

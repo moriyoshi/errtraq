@@ -1,0 +1,66 @@
+---
+title: Deploying to Cloudflare
+description: Overview of the Cloudflare Workers stack and the deployment flow.
+---
+
+The Cloudflare stack runs every function as a Worker. Cloudflare Queues deliver the queue, D1 holds the store and the
+KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled jobs. The shipped examples are
+`stacks/cloudflare.ts` (the base stack) and the variants `cloudflare-bootstrap.ts`, `cloudflare-ui.ts`,
+`cloudflare-archive.ts`, `cloudflare-erasure.ts` and `cloudflare-alerts.ts`.
+
+<Callout type="warn">
+The Cloudflare adapters pass their contract tests on Miniflare, the real Sentry SDKs work end to end against the
+emulated stack, and the generated Terraform validates offline. It has not yet been applied to a real Cloudflare
+account, and errtraq is pre-release software. Use a disposable account or zone first.
+</Callout>
+
+## What to expect
+
+- **Direct recording only.** Cloudflare Queues give no ordering guarantee, so the grouped record mode and the `record`
+  role are rejected when the stack is validated. See [record modes](/docs/concepts/record-modes).
+- **D1 for the store and the KV.** They are two databases. The KV is D1 and not Workers KV, because Workers KV cannot
+  count atomically.
+- **Bindings, not IAM.** A Worker either has a D1, R2 or Queue binding or it does not, so access is whole-resource. The
+  stack decides which Workers receive which bindings.
+- **Secrets are not Terraform inputs.** You set each secret on its Worker yourself after the apply; no secret value
+  enters generated files or state.
+- **Alerts.** A stack with an `alerts` section runs the notifier as a Worker of its own. See
+  [define a stack](/docs/stack-config/define-stack).
+- **Archive.** An optional native Iceberg archive on R2 Data Catalog; see [UI and archive](/docs/cloudflare/ui-and-archive).
+
+## The flow
+
+<Steps>
+<Step>
+### Write or copy a stack file
+
+See [define a stack](/docs/stack-config/define-stack) and the `cloudflare` options in
+[platforms](/docs/stack-config/platforms). Replace the placeholder account id, hostnames and zone ids of the example.
+</Step>
+<Step>
+### Build and generate Terraform, then apply
+
+`errtraq build`, `errtraq infra generate`, then run Terraform yourself and set the secrets. See
+[build and apply](/docs/cloudflare/build-and-apply).
+</Step>
+<Step>
+### Migrate and bootstrap
+
+Create the schema, the first organization, project and DSN through the bootstrap Worker. See
+[bootstrap](/docs/cloudflare/bootstrap).
+</Step>
+</Steps>
+
+## Prerequisites
+
+- A Cloudflare account on a plan that allows Workers, D1, R2 and Queues (Queues needs the Workers Paid plan), and a zone
+  whose DNS Cloudflare serves for the custom hostnames. Without a zone you can expose a Worker on a `workers.dev`
+  subdomain of the account.
+- A Cloudflare API token for Terraform in `CLOUDFLARE_API_TOKEN` with Workers Scripts, D1, R2 and Queues write, plus
+  Workers routes or custom domain edit on the zone. The UI with Cloudflare Access needs Access edit, and the archive
+  needs R2 Data Catalog write. The generated modules take no credential themselves.
+- Terraform 1.9 or newer (the modules are validated with provider `cloudflare/cloudflare` 5.29 and pin `~> 5.29`) and
+  Node.js `^22.18.0` or `>=23.6.0` for the CLI.
+- Decisions that are immutable in practice, so make them first: the D1 `primary_location_hint` or `jurisdiction`, the R2
+  location, the stack name (resource names derive from it) and whether the stack is `production` (the default, state
+  and data protected by `prevent_destroy`) or `disposable`.

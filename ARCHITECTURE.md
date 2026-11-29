@@ -3,8 +3,8 @@
 ## Context
 
 errtraq is a Sentry-SDK-compatible error tracker (in the spirit of GlitchTip and Bugsink) whose
-whole stack runs on serverless platforms (Lambda, Cloud Run, Cloudflare, Vercel) and also as a
-local standalone process. Storage, queue, archive and compute are all pluggable, and the same
+whole stack runs on serverless platforms (Lambda, Cloud Run, Cloudflare Workers) and also as a
+local standalone process (Vercel and Azure are not built). Storage, queue, archive and compute are all pluggable, and the same
 stack description that selects the runtime adapters also generates the Terraform that
 provisions them.
 
@@ -13,14 +13,15 @@ Founding decisions:
 - **Language:** TypeScript (the only candidate that runs natively on every listed target).
 - **Iceberg catalog:** talk the **Iceberg REST Catalog** protocol so Lakekeeper works, as do
   S3 Tables / Glue REST / R2 Data Catalog / Polaris.
-- **First cloud targets:** AWS first, then Cloudflare. Local standalone before both.
+- **Cloud targets, in the order built:** local standalone, then AWS, Cloudflare and Google Cloud. Azure and
+  Vercel are not built (M8, on request only).
 - **IaC:** an abstraction layer that *generates* a Terraform root (module composition + tfvars)
   from the stack configuration; hand-written HCL modules underneath.
 - **Sentry scope:** error events + releases/sourcemaps (sentry-cli compatible). Transactions,
   replays, profiles, sessions are accepted and dropped.
 
 The layered service abstractions and the infra abstraction come first: milestones M0 to M2
-below are the first implementation round; M3 onwards is the roadmap.
+below are the first implementation round; the Milestones table records what was built after it.
 
 ## Layering
 
@@ -29,7 +30,7 @@ L4  Entrypoints      lambda handler | worker fetch/queue/scheduled | node server
 L3  Apps (Hono)      ingest app | api app | queue-consumer | cron jobs      (Web-standard Request/Response)
 L2  Core services    Ingest, Normalize, Grouping, Symbolication, IssueQuery, EventQuery(federated), Archival, Retention
 L1  Ports            ActiveStore, Queue, BlobStore, ArchiveStore, KV, Clock/Id/Logger (+ a static cron job table)
-L0  Adapters         sqlite/pg/mysql/d1/libsql/dynamodb/firestore · memory/sqs/cf-queues/redis/nats/pubsub/... · fs/s3/r2/gcs/azure · iceberg-rest
+L0  Adapters         sqlite/pg/mysql/d1/libsql/dynamodb/firestore · memory/sqs/cf-queues/pubsub · fs/s3/r2/gcs · iceberg-rest (+ KV: memory/dynamodb/firestore/d1/redis)
 ```
 
 Rules: `core` depends only on ports and Web-standard APIs (fetch, WebCrypto, streams) — no
@@ -41,23 +42,30 @@ Entrypoints are generated per stack and statically import only the selected adap
 
 ```
 packages/
-  core/            domain types, ports, services, stack-config schema (zod)
+  core/            domain types, ports, services, alerts and notifier, stack-config schema (zod)
   http/            Hono apps: ingest, api (Sentry-compatible subset), consumer + cron handlers
   testing/         port contract test suites + fakes (vitest)
-  cli/             `errtraq` CLI: dev, build, infra generate, migrate
+  cli/             `errtraq` CLI: dev, build, infra generate, migrate, bootstrap
   infra-gen/       stack config -> Terraform root (main.tf.json + tfvars.json)
+  terraform-modules/  the AWS HCL modules packaged for publishing
+  aws-signing/ gcp-auth/ firestore-rest/   fetch-based SigV4 signing, Google OAuth and OIDC, Firestore REST client
+  ui/              the web UI (Vite SPA, Playwright e2e)
   adapters/
-    store-sql/     Kysely-based shared impl; dialects: sqlite, postgres(+supabase), mysql, d1, libsql(turso)
+    store-sql/     Kysely-based shared impl; dialects: sqlite, postgres (+ Cloud SQL IAM, Supabase pooler guard), mysql, d1, libsql
     store-dynamodb/  store-firestore/
-    queue-memory/ queue-sqs/ queue-cf/ queue-redis/ queue-nats/ queue-pubsub/ queue-cloudtasks/ queue-servicebus/
-    blob-fs/ blob-s3/ (S3, R2, winterbaume, GCS-interop) blob-r2-binding/ blob-gcs/ blob-azure/
-    archive-iceberg/   REST catalog client + writer/query engines
+    kv-memory/ kv-dynamodb/ kv-firestore/ kv-d1/ kv-redis/
+    queue-memory/ queue-sqs/ queue-cf/ queue-pubsub/
+    blob-fs/ blob-s3/ (S3, R2 over S3, winterbaume) blob-r2-binding/ blob-gcs/
+    archive-iceberg/   REST catalog client + writer/query engines (DuckDB, native for Workers)
   platforms/
-    standalone/ aws-lambda/ cloudflare/ cloud-run/ vercel/     entrypoint templates + compute infra descriptor
-infra/modules/<provider>/<component>/     hand-written HCL modules (aws/sqs, aws/dynamodb, aws/lambda-app, cloudflare/d1, ...)
-stacks/            example stack configs: local.ts, aws-dynamodb.ts, aws-postgres.ts, cloudflare.ts
-docker/            compose for conformance deps: postgres, mysql, winterbaume (AWS emulator: S3 — see note below), lakekeeper, dynamodb-local, elasticmq, redis, nats
+    standalone/ aws-lambda/ cloudflare/ cloud-run/     entrypoint templates + compute infra descriptor
+infra/modules/<provider>/<component>/     hand-written HCL modules (aws/*, cloudflare/*, google/*)
+stacks/            example stack configs: local*.ts, aws-dynamodb*.ts, cloudflare*.ts, gcp-firestore*.ts, gcp-cloudsql.ts, supabase.ts
+docker/archive/    compose for the archive lane: Postgres, Lakekeeper, winterbaume (AWS emulator: S3, path-style), a DuckDB runner;
+                   the other lanes (postgres, mysql, redis, libsql, GCP, Cloudflare) are started by their `scripts/*` runners
 ```
+Planned or dropped, with no package: `queue-redis`, `queue-nats`, `queue-cloudtasks` (dropped), `queue-servicebus`,
+`blob-azure`, and a Vercel platform (M8, on request only; see the Milestones table).
 
 ## Ports (L1) — the key design choices
 
@@ -176,8 +184,8 @@ interface Message  { key: string; body: unknown; groupKey?: string } // key = ev
 interface Delivery { id: string; topic: Topic; message: Message; attempt: number }
 interface QueueProducer { send(topic: Topic, msgs: Message[], opts?: { delaySec?: number }): Promise<void>; }
 type BatchHandler = (batch: Delivery[]) => Promise<BatchResult>;   // per-delivery ack | retry(delaySec)
-interface PushSource<E, R> { handle(platformEvent: E, handler: BatchHandler): Promise<R>; }   // SQS event, CF MessageBatch, Pub/Sub push, Cloud Tasks HTTP
-interface PullSource { run(handler: BatchHandler, signal: AbortSignal): Promise<void>; }      // memory, Redis streams, NATS JetStream, Service Bus
+interface PushSource<E, R> { handle(platformEvent: E, handler: BatchHandler): Promise<R>; }   // SQS event, CF MessageBatch, Pub/Sub push
+interface PullSource { run(handler: BatchHandler, signal: AbortSignal): Promise<void>; }      // memory (Redis Streams, NATS JetStream and Service Bus were dropped or deferred to M8)
 interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource; capabilities: { delivery: 'push' | 'pull' | 'both'; maxBytes: number; delay: boolean; dlq: boolean; grouping: 'per-key-serial' | 'none' } }
 ```
 - A push source owns the whole platform round trip (`handle`), because acknowledging is
@@ -185,6 +193,11 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   Cloudflare Queues ack / retry are methods on the original batch.
 - Delivery is at-least-once; queues with grouped delivery preserve order per group during a
   live lease, with the visibility-timeout limits below. Other queues are unordered.
+- **Delay is a capability, per physical queue** (`capabilities.delay`, `physicalQueues`). A producer `delaySec` on a queue
+  without it is rejected (`RangeError`): Pub/Sub has no per-message delay, and SQS FIFO queues give none. A handler's
+  `retry(delaySec)` on such a queue is not rejected; the delay is dropped with a warning and the subscription's retry
+  policy or the visibility timeout decides. SQS clamps a retry delay to 0..43200 s (it changes the message's visibility)
+  and a producer delay to 0..900 s. Code that needs a delay must test `delay` instead of assuming it.
 - `queue-cf` (Cloudflare Queues, runtime `workers`, push only) declares `grouping: "none"`: the
   service gives no ordering guarantee, so grouped record mode is rejected at stack resolution
   ("Grouped recording requires per-key serial delivery") and never emulated. Its bridge acks or
@@ -204,7 +217,7 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
 `put / get (stream, optional byte range) / head / list(prefix, cursor, limit) / delete / presign?` — used for raw envelopes,
 event payload overflow, sourcemap artifact bundles, and Iceberg data files. One `blob-s3`
 adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
-GCS and Azure adapters are thin additions.
+`blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
   binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
   (binding presence, no scoped policy), so the adapter enforces the port itself: the key rules, the
@@ -276,6 +289,12 @@ interface ArchiveStore {
 ### Small ports
 `KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
 `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`), `Clock`, `IdGen`, `Logger`.
+
+KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry and that a counter
+with a bad stored value is refused, not yet that a live counter keeps its expiry): `increment` applies `ttlSec` only when it creates the counter, so a
+live counter keeps its original expiry (a fixed window, not a sliding one); `put` replaces the value and the expiry
+together, so a `put` without `ttlSec` makes the key permanent. A value that is not a safe-integer decimal makes
+`increment` throw `InvalidCounterError` without writing.
 
 `store-sql/libsql` (M7i) is a second executor under the D1 store's single-batch operations (`libsqlBinding` implements
 `D1Binding` over `@libsql/client/http`), selected with `libsql({ url, authToken? })`, runtimes `node` and `workers`,
@@ -1354,6 +1373,38 @@ the store and KV schemas (`store.migrate()` and `kv.migrate()`, never on a cold 
 DSN (the DSN document is kept in the D1 KV). `errtraq bootstrap --remote --service-url ...` and `errtraq migrate
 --service-url ...` call these routes.
 
+### Google Cloud platform (G0-G8)
+
+`packages/platforms/cloud-run` runs each physical function as one Cloud Run service; one container image built by `errtraq build`
+(Node bundles and a Dockerfile on a pinned Node base image; the operator pushes it) serves every function, and each service's own environment and bindings decide what it runs.
+The platform declares `authorization: "iam"`: a binding document is a GCP IAM fragment
+`{ role, resource, condition?, iam_database_user? }` and the `cloud-run-app` module binds it to the service account of the
+function that holds the grant. Queue delivery is Pub/Sub push (`queue-pubsub`, push only, `delay: false`): the push
+subscription carries an OIDC token for a push service account, and the handler checks Google's signature, the audience
+(`custom_audiences`, the configured `oidcAudience`) and the expected service account itself, failing closed when a
+binding is missing, on top of Cloud Run IAM as the first gate. Cron is Cloud Scheduler calling `/_errtraq/cron/<name>` with
+its own service account; push and scheduler accounts have fixed ids so their addresses are known at plan time. The
+`consumer`, `record` and `cron` roles default to internal-only ingress; `ingest`, `api` and `bootstrap` stay public
+(authorization is the application's, as for HTTP on the other platforms). Cloud SQL services are capped at two instances.
+
+Adapters: `store-firestore` (native Firestore, the DynamoDB design transposed: per-project subcollections, composite
+indexes and field exemptions generated from the adapter, optional TTL policies; `recordEvents` supported) and `kv-firestore`
+(a database of its own, counters by transaction), both over `firestore-rest` (REST, fetch only); `store-sql` Postgres in Cloud SQL
+mode (IAM database authentication with the service account as a `CLOUD_IAM_SERVICE_ACCOUNT` user, TCP with a per-instance CA
+or the unix socket); `queue-pubsub`; `blob-gcs` (the JSON API over fetch, no HMAC keys). `gcp-auth` supplies access tokens
+(metadata server, service account key, impersonation), the IAM signer and ID-token verification. Secrets come from Secret
+Manager through the platform's `SecretSource`. Modules are `infra/modules/google/{gcs,pubsub,firestore,cloudsql-iam-access,
+cloud-run-app,artifact-registry}`; project and region are always explicit stack inputs, never defaulted, and the provider
+floor is `hashicorp/google` 8.0.0.
+
+Alerts (M7d), the web UI (served from the API service's image) and Identity-Aware Proxy are described in their own sections.
+**There is no archive tier on Cloud Run** (`supportsArchive: false`; the archive role is rejected): the BigLake REST catalog
+and GCS behaviour need an owner-run probe first (M7g1, `.agents-docs/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md`; M7g2 waits for it).
+The design record is `.agents-docs/GCP_PLAN.md`; the emulator gaps are `.agents-docs/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
+2026-11) deployed Firestore and Cloud SQL stacks with six split roles and grouped recording to a real project: ingest through
+record, push token and ingress behaviour, Cloud SQL IAM and the per-instance CA, and the Firestore TTL lag (about 14 hours, so TTL
+is a backstop only) were observed; the runs are in `JOURNAL.md`.
+
 ## Milestones
 
 | | Scope | Proves |
@@ -1365,28 +1416,32 @@ DSN (the DSN document is kept in the D1 KV). `errtraq bootstrap --remote --servi
 | **M4** | Archive: REST catalog client, DuckDB engine, archival job, federated query, erasure requests with v3 deletion vectors; Lakekeeper+winterbaume in compose; engine spike | Hot/cold tiering |
 | **M5** | Releases, chunk upload, artifact bundles, JS symbolication. M5a (done): the sentry-cli upload path. M5b (done): JS symbolication, bundle-cleanup cron. Cloudflare moves to M6 | sentry-cli compatibility |
 | **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the real-account probe M6k0 and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 are owner-run and open | Most constrained runtime |
-| **M7+** | Remaining adapters (mysql, turso, supabase, firestore, redis, nats, pubsub, cloud tasks, service bus, gcs, azure), Cloud Run/Vercel platforms, web UI, alerts | Breadth |
+| **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; no archive tier (M7g) | Second cloud |
+| **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
+| **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. Prepared, owner-run and not run: M7g1 the GCP archive probe. Open: M7g2 (the Cloud Run archive role, waits for the probe and decision D9) and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
+| **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |
 
 First implementation round = **M0–M2** (plus `git init`).
 
 ## Verification
 
 - **Contract tests** (`packages/testing`): one vitest suite per port (`activeStoreContract`,
-  `queueContract`, `blobStoreContract`, `archiveStoreContract`) run against every adapter;
-  cloud adapters run against `docker/compose` emulators (DynamoDB Local, ElasticMQ, winterbaume,
-  Lakekeeper) and Miniflare for Cloudflare. An adapter is "done" when its contract suite passes.
+  `queueContract`, `blobStoreContract`, `archiveStoreContract`, `kvContract`) run against every adapter;
+  cloud adapters run against emulators (winterbaume for AWS S3, SQS and DynamoDB, Lakekeeper, the Firestore, Pub/Sub and GCS
+  emulators, Miniflare for Cloudflare, real Postgres, MySQL, Valkey and sqld in containers). An adapter is "done" when its
+  contract suite passes.
 - **winterbaume as the local S3** (replaces MinIO; `winterbaume-server`, docs at
   winterbaume.pages.dev): it only supports **path-style** addressing on a custom endpoint, so
   `blob-s3` takes a `forcePathStyle` option, and Lakekeeper's warehouse, DuckDB
   (`s3_url_style='path'`) and the Terraform AWS provider (`s3_use_path_style`) are configured
-  the same way. During M3, check whether its DynamoDB / SQS coverage is good enough to also
-  replace DynamoDB Local and ElasticMQ, leaving one AWS emulator in compose.
+  the same way. It also replaced DynamoDB Local and ElasticMQ (M3), so it is the one AWS emulator.
 - **E2E (M1)**: `errtraq dev --stack local`, then a script using real `@sentry/node` and
   `sentry-sdk` (Python) with the local DSN: send exceptions, assert via API that issues group
-  correctly, counts bump, and duplicate eventIds are idempotent.
+  correctly, counts bump, and duplicate eventIds are idempotent (`pnpm e2e`; the Python SDK part is not
+  automated yet, see `TODO.md`).
 - **Infra-gen (M2)**: snapshot tests of generated `main.tf.json` per example stack;
   `terraform validate` on each generated root in CI; `errtraq validate` negative tests
-  (e.g. NATS pull queue + Lambda-only compute is rejected).
+  (e.g. a pull-only queue, the in-memory queue, with Lambda-only compute is rejected; no NATS adapter exists).
 - **AWS (M3)**: `terraform apply` of `stacks/aws-dynamodb.ts` into a sandbox account, run the same E2E script against the function URL, `terraform destroy`.
 - **Archival crash-safety (M4)**: a fault-injection test kills the worker after each of the six
   steps in turn, reruns it, and asserts no event is lost, none is duplicated in Iceberg, and
@@ -1402,3 +1457,22 @@ First implementation round = **M0–M2** (plus `git init`).
   archive batch still ends clean.
 - **Archive (M4)**: seed events, run archival with a short cutoff, assert rows in Iceberg (query via DuckDB against Lakekeeper), assert a cross-watermark `listByIssue` returns a gapless, duplicate-free, correctly ordered page sequence.
 - **Sourcemaps (M5)**: `sentry-cli sourcemaps inject/upload` against the local server, send a minified-stack error, assert symbolicated frames.
+
+### Opt-in and emulated lanes
+
+The default `pnpm test` needs no daemon, network or credentials. Each lane below is a separate command that starts its own
+emulator or container and prints `SKIP` when the dependency (usually Docker) is absent.
+
+| Lane | Command | Proves |
+|---|---|---|
+| Postgres, MySQL, libSQL, Redis | `pnpm test:postgres`, `test:mysql` (8.4 and `lts`), `test:libsql` (sqld), `test:redis` (Valkey 8.1) | the SQL dialects' store contracts (statistics, facets, grouped `recordEvents`, federation, archival, housekeeping) and `kvContract` against a real server |
+| AWS | `pnpm test:aws-emulated` (winterbaume), `infra:probe-emulated`, `infra:apply-emulated` | the Lambda platform, adapters and alerts against the emulator; the Terraform apply path |
+| Cloudflare | `pnpm test:cloudflare-emulated`, `test:d1`, `test:cf-queue`, `test:r2`, `test:workers-smoke` | the Workers platform, D1, Queues, R2 and alerts on Miniflare |
+| GCP | `pnpm test:gcp-emulated`, `test:firestore-emulated`, `test:pubsub-emulated`, `test:gcs-emulated`, `test:cloudsql-emulated` | the Cloud Run platform and each adapter against its emulator, including alerts and the UI |
+| Archive | `pnpm e2e:archive` | archival, federated query and erasure against Lakekeeper and winterbaume |
+| Web UI | `pnpm e2e:ui` | the Playwright cases of the UI against a built standalone stack (the GCP and Cloudflare lanes run their own UI cases) |
+| Alerts | `pnpm e2e:alerts` | the real SDK end to end: a new-issue and a regression alert reach a local signed receiver |
+| Infra | `pnpm infra:validate`, `infra:mutate` | `terraform validate` of every generated root (AWS, Google, Cloudflare, with and without alerts) and the mutation tests of the security contract |
+
+Real-account runs (AWS M3h, G8, the Cloudflare probe M6k0, the GCP archive probe M7g1, real Upstash, Supabase and Turso checks) are
+owner-run and tracked in `TODO.md`.

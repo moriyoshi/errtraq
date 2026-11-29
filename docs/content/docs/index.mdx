@@ -22,12 +22,14 @@ them, so the application and its infrastructure cannot drift.
 ## Status
 
 errtraq is under active development. The local standalone stack, the AWS stack (Lambda, DynamoDB or PostgreSQL,
-SQS, S3) and the Google Cloud stack (Cloud Run, Firestore or Cloud SQL, Pub/Sub, Cloud Storage) are implemented, as
-are releases, JavaScript sourcemap symbolication and the web UI. Archiving older events to Iceberg works on the
-standalone and AWS platforms. PII erasure and Cloudflare Workers are planned. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
+SQS, S3), the Google Cloud stack (Cloud Run, Firestore or Cloud SQL, Pub/Sub, Cloud Storage) and the Cloudflare stack
+(Workers, D1, Queues, R2) are implemented, as are releases, JavaScript sourcemap symbolication, the web UI and alert
+rules with webhook, Slack, Discord and Teams notifications. The Cloudflare stack has been tested on emulators only, not
+on a real account yet. Archiving older events to Iceberg works on the standalone, AWS and Cloudflare platforms (not yet
+on Google Cloud). PII erasure is available where an archive exists. Azure and Vercel are not built. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
 
 ## Where to go next
 
 - New here: [run it locally](/docs/getting-started/local) and [send your first event](/docs/getting-started/send-an-event).
-- Operating errtraq in production: read the [concepts](/docs/concepts) and then deploy to [AWS](/docs/aws) or [Google Cloud](/docs/gcp).
+- Operating errtraq in production: read the [concepts](/docs/concepts) and then deploy to [AWS](/docs/aws), [Google Cloud](/docs/gcp) or [Cloudflare](/docs/cloudflare).
 - Looking something up: the [stack reference](/docs/stack-config) and the [CLI reference](/docs/cli).

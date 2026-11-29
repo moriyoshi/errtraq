@@ -10,40 +10,60 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Port | Adapter | Package | Helper |
 | --- | --- | --- | --- |
 | Active store | SQLite | `store-sql` | `sqlite` |
-| Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
-| Active store | Cloudflare D1 (binding only; no Workers platform yet, so not deployable alone) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
+| Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM; also Supabase, see [Using Supabase](/docs/supabase)) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
+| Active store | MySQL 8.4 or later (password in a secret; direct or session-pooled connections only) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
+| Active store | Cloudflare D1 (binding) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
+| Active store | libSQL (Turso or sqld, over HTTP; external database) | `store-sql` | `libsql` from `store-sql/libsql/stack` |
 | Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |
 | Active store | Firestore | `store-firestore` | `firestoreStore` |
 | Queue | In-memory | `queue-memory` | `memoryQueue` |
 | Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
 | Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
-| Queue | Cloudflare Queues (push, unordered; no grouped mode; binding only, no Workers platform yet) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
+| Queue | Cloudflare Queues (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
-| Blob store | Amazon S3 | `blob-s3` | `s3Blob` |
-| Blob store | Cloudflare R2 binding (no presign; use `blob-s3` for presigned URLs; binding only, no Workers platform yet) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
+| Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` |
+| Blob store | Cloudflare R2 binding (no presign; use `blob-s3` for presigned URLs) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
 | Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |
 | Archive | Iceberg (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |
+| Archive | Iceberg on Cloudflare R2 Data Catalog (native engine, Workers only) | `archive-iceberg` | `r2CatalogArchive` |
 | KV | In-memory | `kv-memory` | `memoryKv` |
 | KV | DynamoDB | `kv-dynamodb` | `dynamoKv` |
 | KV | Firestore | `kv-firestore` | `firestoreKv` |
-| KV | Cloudflare D1 (own database; binding only, no Workers platform yet) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
+| KV | Cloudflare D1 (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
+| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
 | Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |
+| Platform | Cloudflare Workers | `platform-cloudflare` | `cloudflare` from `platform-cloudflare/stack` |
+
+Alerts are not an adapter: the `alerts` section of a stack defines the channels (webhook, Slack, Discord and Teams) and the
+platform runs the notifier. See [define a stack](/docs/stack-config/define-stack).
 
 Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps), `cli` (the `errtraq` command),
 `infra-gen` (Terraform generator), `ui` (the web UI), `aws-signing`, `gcp-auth` and `firestore-rest`.
 
+## Which combinations run where
+
+| Platform | Stores | Queue | Blob | KV | Archive |
+| --- | --- | --- | --- | --- | --- |
+| Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory | Filesystem | In-memory, Redis | DuckDB engine |
+| AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB | DuckDB engine |
+| Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore | not yet |
+| Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
+
+`errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
+Queues). MySQL, libSQL and Redis are external services without generated infrastructure, and their use on the function
+platforms has not been verified yet.
+
 ## Planned
 
-| Area | Planned | Milestone |
+| Area | Planned | Status |
 | --- | --- | --- |
-| Archive | PII erasure with deletion vectors; an archive tier on Google Cloud | M4 |
-| Cloudflare | Workers platform, D1 store, Cloudflare Queues, R2 | M6 |
-| Further stores | MySQL, libSQL (Turso), Supabase | M7 and later |
-| Further queues | Redis, NATS, Cloud Tasks, Service Bus | M7 and later |
-| Further blobs | Azure Blob | M7 and later |
-| Further platforms | Vercel | M7 and later |
+| Archive | An archive tier on Google Cloud (Cloud Run) | Waits for an owner-run probe of the BigLake catalog |
+| Azure | Blob Storage, PostgreSQL with Entra, Service Bus, Container Apps, an email alert channel | Only on request (M8) |
+| Vercel | The platform | Only on request (M8), blocked on Vercel Queues leaving beta |
+| Alerts | A transactional outbox for exactly-once notification | Only on request (M8); notifications are at least once today |
 
-Planned items have no package yet, and the dates are not committed. The authoritative list is the Milestones section of
-ARCHITECTURE.md in the repository.
+Redis Streams, NATS and Cloud Tasks queues, and a Cosmos store, were considered and dropped. Planned items have no package
+yet, and the dates are not committed. The authoritative list is the Milestones section of ARCHITECTURE.md in the
+repository.

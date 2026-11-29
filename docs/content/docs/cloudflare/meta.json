@@ -1,0 +1,4 @@
+{
+  "title": "Deploying to Cloudflare",
+  "pages": ["index", "build-and-apply", "bootstrap", "ui-and-archive"]
+}

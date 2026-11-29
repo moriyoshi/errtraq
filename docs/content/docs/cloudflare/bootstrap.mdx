@@ -1,0 +1,51 @@
+---
+title: Bootstrap
+description: Migrate the schema and create the first organization, project and DSN through the bootstrap Worker.
+---
+
+D1 is reachable only from inside Cloudflare, so there is no direct bootstrap from your machine. Enable the optional
+`bootstrap` role instead. It is a Worker of its own, reachable only on the hostname you give it in `exposure.bootstrap`
+and only with `Authorization: Bearer <ERRTRAQ_BOOTSTRAP_TOKEN>`; without a token of at least 32 characters it answers
+503. `stacks/cloudflare-bootstrap.ts` is the example.
+
+```ts
+platform: cloudflare({
+  accountId,
+  roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
+  exposure: {
+    ingest: { hostname: "ingest.example.com", zoneId },
+    api: { hostname: "api.example.com", zoneId },
+    bootstrap: { hostname: "bootstrap.example.com", zoneId },
+  },
+  publicIngestUrl: variable("public_ingest_url"),
+}),
+```
+
+After `terraform apply` and setting `ERRTRAQ_BOOTSTRAP_TOKEN` on the bootstrap Worker:
+
+```sh
+export ERRTRAQ_BOOTSTRAP_TOKEN=<the token>
+pnpm exec errtraq migrate --stack stacks/cloudflare-bootstrap.ts \
+  --service-url "$(terraform -chdir=infra/generated/cloudflare-bootstrap output -raw bootstrap_url)"
+pnpm exec errtraq bootstrap --remote --stack stacks/cloudflare-bootstrap.ts \
+  --service-url "$(terraform -chdir=infra/generated/cloudflare-bootstrap output -raw bootstrap_url)" \
+  --org my-org --project my-project --ingest-url https://ingest.example.com
+```
+
+`migrate` creates or upgrades the store and KV schemas; schemas are never created on a cold start. `bootstrap --remote`
+migrates and then creates the organization, project and DSN idempotently, and prints the DSN (the project key is public
+by design). A deployment has one bootstrap identity: running again with the same inputs returns the same DSN, and
+different inputs are rejected. Rerun `migrate` to recover from an interrupted first migration. Afterwards you can remove
+the `bootstrap` role from the stack, or keep it on an operator-only hostname.
+
+## Send the first event
+
+Use the DSN in any Sentry SDK, then read the issue through the API with a JWT from one of the stack's issuers
+(`errtraq token mint`, see [signing in to the API](/docs/auth)) or through the UI:
+
+```sh
+curl -H "authorization: Bearer $TOKEN" https://<api host>/api/0/projects/<org>/<project>/issues/
+```
+
+The issue appears within a few seconds (the queue batch wait plus the consumer). If it does not, check in order the
+ingest Worker's logs, the queue's backlog and dead-letter queue in the dashboard, the consumer Worker's logs, then D1.

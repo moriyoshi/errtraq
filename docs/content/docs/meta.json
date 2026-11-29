@@ -15,6 +15,7 @@
     "---Deploying---",
     "aws",
     "gcp",
+    "cloudflare",
     "supabase",
     "---Reference---",
     "adapters",

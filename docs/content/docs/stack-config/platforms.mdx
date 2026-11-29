@@ -1,6 +1,6 @@
 ---
 title: Platforms
-description: standalone, awsLambda and cloudRun options.
+description: standalone, awsLambda, cloudRun and cloudflare options.
 ---
 
 ## standalone
@@ -58,3 +58,27 @@ names; enable it only when needed.
 | `oidcAudience` | `errtraq-push` | Audience for push, Scheduler and bootstrap tokens. |
 
 See [Google Cloud deployment](/docs/gcp) for ingress, service account and bootstrap guidance.
+
+## cloudflare
+
+`cloudflare({ accountId, ... })` from `@moriyoshi/errtraq-platform-cloudflare/stack`. Roles are `ingest`, `api`, `consumer`,
+`cron`, `bootstrap`, `archive` and `notifier`; the defaults are the first four, each as its own Worker. Recording is
+direct only: there is no `record` role and grouped mode is rejected.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `accountId` | required | The Cloudflare account that owns the Workers (32 lowercase hexadecimal characters). |
+| `roles`, `split`, `http` | ingest, api, consumer, cron; the same four; ingest, api | Roles to deploy, roles that get a Worker of their own, and roles served over HTTP. |
+| `exposure` | `{}` | How each HTTP role is reached: `{ hostname, zoneId }` for a custom domain, or `{ workersDevSubdomain }`. Required for every HTTP role. A Worker is public only when named here, and `bootstrap` has an entry only if you want it reachable. |
+| `settings` | `{}` | Per-role `cpuMs` (1 to 300000; above 10 ms needs a paid plan) and `subrequests`. |
+| `publicIngestUrl`, `publicApiUrl` | none | Public origins of ingest and the API; used for the DSN host and for links in alerts. |
+| `apiCorsOrigins` | none | Exact origins allowed to call the API from a browser. The bundled UI is same origin and needs none. |
+| `ui` | none | `{ directory }`: serve the built UI as static assets of the API Worker. The API role needs its own Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| `issuers`, `proxyAuth` | none | Sign-in settings (see [signing in](/docs/auth)). `proxyAuth` takes signed assertions such as the `cloudflare-access` preset; unsigned identity headers are refused. Together they must serialize to at most 5 KB. |
+| `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |
+| `logLevel` | `info` | `debug`, `info`, `warn` or `error`; accepts `variable()`. |
+| `bootstrapSecretName` | `errtraq-dsn` | The key under which the bootstrap Worker keeps the DSN document. |
+| `compatibilityDate` | the platform's pinned date | The Workers compatibility date of every script. |
+
+Secrets are never Terraform inputs: you set them on each Worker after the apply. See
+[Cloudflare deployment](/docs/cloudflare).

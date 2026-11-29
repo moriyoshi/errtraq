@@ -8,11 +8,11 @@ per port.
 
 | Port | Role | Example adapters |
 | --- | --- | --- |
-| Active store | Issues, events, projects, tokens | SQLite, PostgreSQL, DynamoDB |
-| Queue | Hands ingested events to the consumer | In-memory, SQS |
-| Blob store | Raw envelopes (claim-check) | Filesystem, S3 |
-| KV | Counters and flags, such as rate limits | In-memory, DynamoDB |
-| Platform | Where the code runs | Standalone Node process, AWS Lambda |
+| Active store | Issues, events, projects, tokens | SQLite, PostgreSQL, MySQL, DynamoDB, Firestore, D1, libSQL |
+| Queue | Hands ingested events to the consumer | In-memory, SQS, Pub/Sub, Cloudflare Queues |
+| Blob store | Raw envelopes (claim-check) | Filesystem, S3, Cloud Storage, R2 |
+| KV | Counters and flags, such as rate limits | In-memory, DynamoDB, Firestore, D1, Redis |
+| Platform | Where the code runs | Standalone Node process, AWS Lambda, Cloud Run, Cloudflare Workers |
 
 Every adapter package exports exactly three things:
 

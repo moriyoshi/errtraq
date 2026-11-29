@@ -1,0 +1,87 @@
+---
+title: Build and apply
+description: Build the Worker bundles, generate the Terraform root, apply it and set the secrets.
+---
+
+## Build
+
+```sh
+pnpm exec errtraq validate --stack stacks/cloudflare.ts
+pnpm exec errtraq build --stack stacks/cloudflare.ts
+```
+
+`build` writes one ES module bundle per Worker to `dist/<stack name>`. Workers cannot load Node.js built-in modules, so
+a dependency that needs one fails the build. Each compressed bundle must stay under the Workers size limit.
+
+## Generate
+
+```sh
+pnpm exec errtraq infra generate --stack stacks/cloudflare.ts
+```
+
+This writes a Terraform root to `infra/generated/<stack name>`, with the same flags as on AWS (see
+[build and generate](/docs/aws/build-and-generate)). Provide the stack's variables, for example
+`-var public_ingest_url=https://ingest.example.com`.
+
+## Plan and apply
+
+```sh
+cd infra/generated/cloudflare
+export CLOUDFLARE_API_TOKEN=<token>
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
+terraform output
+```
+
+Read the plan first. Expect the D1 databases (the store and the KV), the R2 bucket and its lifecycle rules, the queues
+and their dead-letter queues, the Worker scripts, the custom domains or `workers.dev` routes and the cron triggers. No
+secret value appears in the plan.
+
+On a fresh account you can apply the stateful resources first with `terraform apply -target=...` for the D1, R2 and
+queue modules (their addresses are in the plan), then run a full apply. Terraform orders the rest itself: the Worker
+scripts need the database ids, bucket names and queue names, and the queue consumers need an existing script.
+
+Only the roles you expose are reachable. Every Worker has its `workers.dev` route turned off unless you name a
+`workersDevSubdomain` for it, and a Worker with no `exposure` entry has no public route at all.
+
+### Outputs
+
+`ingest_url` and `api_url` are the public URLs; `bootstrap_url` appears when the bootstrap role is deployed. The
+`script_names` output lists each Worker's script name (`<stack>-<function id>`) and `secret_names` lists, for each
+Worker, the secret bindings you must set.
+
+## Set the secrets
+
+Terraform never sets a secret. Set each binding that `secret_names` lists on its Worker, from a prompt or a secrets
+manager and never from a file in the repository:
+
+```sh
+npx wrangler secret put <NAME> --name <script-name>
+```
+
+| Secret | Set on | Value |
+| --- | --- | --- |
+| `ERRTRAQ_BOOTSTRAP_TOKEN` | the `bootstrap` Worker | A random bearer token of at least 32 characters, for example `openssl rand -base64 48`. Without it, or if it is shorter, the Worker answers 503. |
+| The suppression secret and peppers (erasure stacks) | every Worker named in `secret_names` | A random secret per identifier the stack declares. Never edit a pepper in place: add a new pepper id to rotate. |
+| Alert channel secrets (alerts stacks) | the `notifier` Worker only | The destination URL of a channel, and for a webhook its signing secret, one secret per `urlRef` and `signingSecretRef` of `alerts.channels`. The URL must be https with a public host name and no credentials. A Slack, Discord or Teams incoming-webhook URL is itself the secret. |
+| `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` (archive stacks) | the `archive` and `api` Workers | An R2 Data Catalog API token: one that can write the catalog on `archive` and a read-only one on `api`. |
+
+The module keeps secret bindings across later applies, so setting them once is enough. After setting them, `terraform plan`
+should show no change to bindings. A secret that is missing fails at the first request that needs it.
+
+## Health check
+
+```sh
+curl -i https://<ingest host>/_errtraq/health
+```
+
+## Operations
+
+- Redeploy with `errtraq build`, `errtraq infra generate`, `terraform plan` and `terraform apply`.
+- The log level is the plain variable `ERRTRAQ_LOG_LEVEL` (the platform's `logLevel` option). Follow a Worker's logs
+  with `wrangler tail <script-name>`.
+- Rotate the bootstrap token by setting `ERRTRAQ_BOOTSTRAP_TOKEN` again.
+- Production-mode D1 databases and R2 buckets are protected by `prevent_destroy`. To tear down a disposable account,
+  empty the buckets first, then run `terraform destroy`; afterwards delete any Access application, catalog tokens and
+  the Terraform API token.

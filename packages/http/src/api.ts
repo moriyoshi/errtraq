@@ -93,14 +93,14 @@ export function createApiApp(options: {
   /**
    * Alert evaluation for the `resolved` trigger (M7a): called once per issue whose status changed
    * to `resolved`, after the update committed. It must not throw (`AlertEmitter.resolved` does
-   * not). Absent, no alert fires on resolution. Standalone passes it (M7b); TODO(M7d): the
-   * function platforms pass it (with the API role's KV and `notifications` grants).
+   * not). Absent, no alert fires on resolution. Standalone (M7b) and the
+   * function platforms (M7d) pass it, with the API role's KV and `notifications` grants.
    */
   alerts?: { resolved(issue: Issue): Promise<void> };
   /**
    * The stack's alert channels, name and type only (never a reference): the rules API (M7c)
    * validates rules against the names and offers them to the UI. Absent, the rules routes answer
-   * 501. TODO(M7d): the function platforms pass it.
+   * 501. Every platform passes it (M7b, M7d).
    */
   alertChannels?: Readonly<Record<string, { type: AlertChannelType }>>;
   ids?: IdGen;

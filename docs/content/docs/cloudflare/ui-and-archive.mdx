@@ -1,0 +1,54 @@
+---
+title: UI, Access and archive
+description: Serve the web UI from the API Worker behind Cloudflare Access, and add the R2 Data Catalog archive.
+---
+
+## The web UI
+
+Set `ui: { directory }` on `cloudflare(...)`, with the path of the built UI relative to the stack file. `errtraq build`
+copies the UI next to the bundles and Terraform uploads it as the API Worker's static assets, so the UI and the API share
+one origin and need no CORS. The `api` role must be in a Worker of its own (the `split` setting). Build the UI first:
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
+```
+
+`stacks/cloudflare-ui.ts` is the example. Cloudflare serves a file request from the assets without running the Worker,
+so asset requests are not billed as Worker invocations. A changed UI file with an unchanged bundle is picked up because
+the module hashes the asset directory.
+
+### Cloudflare Access
+
+The example signs users in through a Cloudflare Access application in front of the API hostname:
+
+1. Create the Access application for the API hostname in Zero Trust.
+2. Copy its audience (AUD) tag and your team name into the stack variables `access_audience` and `access_team`.
+3. Set `proxyAuth.maxLifetimeSec` to the Access session length. Access sessions can last a month, and the limit is 30
+   days.
+4. Apply again.
+
+The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`.
+Unsigned identity headers are refused on Cloudflare because a Worker is reachable without the proxy. Without Access,
+drop `proxyAuth` and sign in with a JWT issuer. List every browser origin in `apiCorsOrigins` if you serve the UI from a
+different origin. Programmatic API clients behind an Access application need an Access service token or a bypass policy.
+See [signing in to the API](/docs/auth).
+
+## The archive
+
+`archive: r2CatalogArchive({ accountId })` (from `@moriyoshi/errtraq-archive-iceberg/stack`) moves events older than a
+project's retention into an Iceberg table on R2 Data Catalog, and the API reads both tiers. The apply creates the
+`<stack>-archive` bucket, enables its catalog and adds the `archive` Worker. The DuckDB engine needs Node.js and is not
+available on Workers: Cloudflare uses errtraq's own Iceberg reader and writer. `stacks/cloudflare-archive.ts` is the
+example.
+
+After the apply, create two catalog API tokens (write for `archive`, read-only for `api`) and set
+`ERRTRAQ_ARCHIVE_CATALOG_TOKEN` on each Worker, as in [build and apply](/docs/cloudflare/build-and-apply#set-the-secrets).
+The catalog address and warehouse name are derived from the account and bucket; the module takes `catalogUri` and
+`warehouse` overrides if Cloudflare's actual values differ. Give a project a `retentionDays` shorter than the age of some
+events to see them move.
+
+<Callout type="warn">
+The archive on R2 Data Catalog has been tested only against an Iceberg REST catalog standing in for it, not against a
+real Cloudflare account.
+</Callout>
