@@ -59,12 +59,15 @@ resource "google_service_account" "function" {
   account_id   = "${var.name}-${each.key}"
   display_name = "${var.name} ${each.key} (${join(", ", each.value.roles)})"
 }
-# Settings only the API service receives, delivered like the Lambda module does.
+# Settings only the API service receives, delivered like the Lambda module does. The public API
+# origin also reaches the notifier, which builds issue links with it.
 locals {
+  public_api_env = {
+    for id, fn in var.functions : id => (contains(fn.http, "api") || contains(fn.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}
+  }
   api_env = {
     for id, fn in var.functions : id => contains(fn.http, "api") ? merge(
       var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {},
-      var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {},
       length(var.api_cors_origins) > 0 ? { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) } : {},
       local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {},
     ) : {}
@@ -109,7 +112,7 @@ resource "google_cloud_run_v2_service" "function" {
       # Secret bindings carry the secret's resource name: the runtime reads the value through the
       # Secret Manager API, so the value never appears in the service configuration.
       dynamic "env" {
-        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
+        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], local.public_api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
         content {
           name  = env.key
           value = env.value

@@ -149,6 +149,12 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           ...(definition.http.includes("api")
             ? cloudflareApiOptions(strings)
             : {}),
+          // The notifier renders issue links with the public API origin too.
+          ...(definition.roles.includes("notifier")
+            ? (({ publicApiUrl }) => (publicApiUrl ? { publicApiUrl } : {}))(
+                cloudflareApiOptions(strings),
+              )
+            : {}),
           ...(definition.http.includes("api") &&
           isAssetsBinding(env[UI_ASSETS_BINDING])
             ? { assets: env[UI_ASSETS_BINDING] }

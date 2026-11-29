@@ -167,7 +167,8 @@ export function prepareCloudflareRoot(parent, name, version) {
         ...(fn.http.includes("api") && config.ui
           ? [["ASSETS", "assets", ""]]
           : []),
-        ...(fn.http.includes("api") && config.publicApiUrl
+        ...((fn.http.includes("api") || fn.roles.includes("notifier")) &&
+        config.publicApiUrl
           ? [
               [
                 "ERRTRAQ_PUBLIC_API_URL",

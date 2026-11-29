@@ -331,6 +331,28 @@ run "public_api_url_and_custom_domain" {
     error_message = "Only the API function receives the public API URL."
   }
 }
+# M7d: the notifier renders issue links, so it receives the public API origin too; no other function does.
+run "public_api_url_reaches_the_notifier" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    public_api_url = "https://errtraq.example.com"
+    functions = {
+      api      = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      consumer = { roles = ["consumer"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      notifier = { roles = ["notifier"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = { TABLE = "t" }, secrets = {}, secret_reads = [], policies = [] }
+    }
+    queue_triggers = {
+      notifications = { function_id = "notifier", resource = "arn:aws:sqs:us-east-1:000000000000:notifications", topics = ["notifications"], batch_size = 10, visibility_timeout_sec = 180 }
+    }
+    cron_triggers = {}
+  }
+  assert {
+    condition     = jsonencode(aws_lambda_function.function["notifier"].environment[0].variables) == jsonencode({ TABLE = "t", ERRTRAQ_PUBLIC_API_URL = "https://errtraq.example.com" }) && aws_lambda_function.function["api"].environment[0].variables["ERRTRAQ_PUBLIC_API_URL"] == "https://errtraq.example.com" && !contains(keys(try(aws_lambda_function.function["consumer"].environment[0].variables, {})), "ERRTRAQ_PUBLIC_API_URL")
+    error_message = "The API and notifier functions receive the public API URL; the consumer does not."
+  }
+}
 run "public_api_url_rejects_a_path" {
   command = plan
   variables {

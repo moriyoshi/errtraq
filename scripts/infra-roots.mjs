@@ -810,7 +810,8 @@ export function prepareRoot(parent, name, version) {
             }
           : {}),
         // The module delivers the public API origin: the setting, else https://<first alias>.
-        ...(fn.http.includes("api") &&
+        // The notifier renders issue links, so it receives the origin too.
+        ...((fn.http.includes("api") || fn.roles.includes("notifier")) &&
         (stack.platform.config.publicApiUrl ||
           stack.platform.config.ui?.aliases?.length)
           ? {

@@ -216,7 +216,7 @@ variable "ingest_public_url" {
 }
 variable "public_api_url" {
   type        = string
-  description = "Operator-supplied public origin of the API (for example https://errtraq.example.com, the custom domain of the static site); delivered to the API function as ERRTRAQ_PUBLIC_API_URL so Link headers and issue permalinks use it instead of the function URL host. Never derived from a request header. The stack defaults it to https://<first ui alias> when aliases are set."
+  description = "Operator-supplied public origin of the API (for example https://errtraq.example.com, the custom domain of the static site); delivered to the API and notifier functions as ERRTRAQ_PUBLIC_API_URL so Link headers, issue permalinks and alert links use it instead of the function URL host. Never derived from a request header. The stack defaults it to https://<first ui alias> when aliases are set."
   default     = null
   validation {
     condition     = var.public_api_url == null ? true : can(regex("^https?://[^/?#@]+$", var.public_api_url))

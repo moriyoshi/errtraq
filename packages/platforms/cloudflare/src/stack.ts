@@ -498,8 +498,13 @@ function functionInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
   if (fn.http.includes("api")) {
     if (config.publicIngestUrl)
       vars[PUBLIC_INGEST_URL_ENV] = config.publicIngestUrl;
-    if (config.publicApiUrl) vars[PUBLIC_API_URL_ENV] = config.publicApiUrl;
   }
+  // The notifier builds issue links with the public API origin too.
+  if (
+    config.publicApiUrl &&
+    (fn.http.includes("api") || fn.roles.includes("notifier"))
+  )
+    vars[PUBLIC_API_URL_ENV] = config.publicApiUrl;
   const secrets = secretNames(fn);
   const total =
     Object.keys(vars).length +

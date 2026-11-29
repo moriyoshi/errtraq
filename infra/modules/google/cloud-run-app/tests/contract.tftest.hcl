@@ -626,6 +626,80 @@ run "api_settings_reach_only_the_api_service" {
     error_message = "The values are delivered as given (JSON for the list and the settings), and IAP stays off without var.iap."
   }
 }
+# M7d: the notifier renders issue links, so it receives the public API origin too; no other service does.
+run "public_api_url_reaches_the_notifier" {
+  command = apply
+  variables {
+    public_api_url = "https://errtraq.example.com"
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = true
+        command       = ["node", "x"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+      consumer = {
+        roles         = ["consumer"]
+        http          = []
+        public        = false
+        command       = ["node", "x"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 1
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+      notifier = {
+        roles         = ["notifier"]
+        http          = []
+        public        = false
+        command       = ["node", "x"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 1
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition = alltrue([
+      for id, service in google_cloud_run_v2_service.function : (
+        join(",", [for env in service.template[0].containers[0].env : env.name if env.name == "ERRTRAQ_PUBLIC_API_URL"]) ==
+        (id == "api" || id == "notifier" ? "ERRTRAQ_PUBLIC_API_URL" : "")
+      )
+    ])
+    error_message = "The API and notifier services receive the public API origin; the consumer does not."
+  }
+}
 run "reject_a_public_api_origin_with_a_path" {
   command = plan
   variables {

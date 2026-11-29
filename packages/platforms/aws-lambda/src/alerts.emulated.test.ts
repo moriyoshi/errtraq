@@ -303,6 +303,7 @@ describe.skipIf(!endpoint)("alerts on Lambda against the AWS emulator", () => {
     const notifier = createHandler({
       roles: ["notifier"],
       http: [],
+      publicApiUrl: "https://errtraq.example.test",
       alerts,
       secretSource: {
         read: async (identifier) => {
@@ -333,7 +334,15 @@ describe.skipIf(!endpoint)("alerts on Lambda against the AWS emulator", () => {
     expect(received).toHaveLength(1);
     expect(JSON.parse(received[0]?.body ?? "")).toMatchObject({
       action: "triggered",
-      data: { event: { title: "lambda emulated alert", event_id: eventId } },
+      data: {
+        event: {
+          title: "lambda emulated alert",
+          event_id: eventId,
+          issue_url: expect.stringMatching(
+            /^https:\/\/errtraq\.example\.test\/api\/0\/issues\//,
+          ),
+        },
+      },
     });
     expect(received[0]?.headers["sentry-hook-signature"]).toMatch(
       /^[0-9a-f]{64}$/,

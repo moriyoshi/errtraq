@@ -33,6 +33,8 @@ export default defineStack({
     projectId,
     region,
     image: variable(IMAGE_VARIABLE),
+    // Delivered to the notifier too, so alerts carry issue links.
+    publicApiUrl: "https://errtraq.example.com",
   }),
   store: firestoreStore({ projectId, location: region }),
   queue: pubsubQueue({ projectId, region, mode: "per-topic" }),

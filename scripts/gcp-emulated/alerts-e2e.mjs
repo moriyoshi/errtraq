@@ -192,6 +192,7 @@ export async function runAlertsE2e(emulators) {
       ALERTS_PRELOAD_SECRETS: JSON.stringify(SECRETS),
       ALERTS_PRELOAD_RECEIVER: `http://127.0.0.1:${receiver.address().port}`,
       ALERTS_PRELOAD_CHANNEL_HOST: CHANNEL_HOST,
+      ERRTRAQ_PUBLIC_API_URL: "https://errtraq.example.com",
     });
     const waitFor = async (fn, label) => {
       const deadline = Date.now() + 45000;
@@ -264,6 +265,10 @@ export async function runAlertsE2e(emulators) {
     const body = JSON.parse(first.body);
     assert.equal(body.action, "triggered");
     assert.match(body.data.event.title, /gcp alert failure/);
+    assert.match(
+      body.data.event.issue_url,
+      /^https:\/\/errtraq\.example\.com\//,
+    );
     console.log(
       "PASS alerts: an event through ingest and Pub/Sub became one signed webhook at the receiver",
     );

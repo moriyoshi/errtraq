@@ -100,7 +100,7 @@ variable "ingest_public_url" {
 }
 variable "public_api_url" {
   type        = string
-  description = "Operator-supplied public origin of the API and UI (for example https://errtraq.example.com); delivered to the API service as ERRTRAQ_PUBLIC_API_URL so Link headers and issue permalinks use it instead of the service URL. Never derived from a request header."
+  description = "Operator-supplied public origin of the API and UI (for example https://errtraq.example.com); delivered to the API and notifier services as ERRTRAQ_PUBLIC_API_URL so Link headers, issue permalinks and alert links use it instead of the service URL. Never derived from a request header."
   default     = null
   validation {
     condition     = var.public_api_url == null ? true : can(regex("^https?://[^/?#@]+$", var.public_api_url))

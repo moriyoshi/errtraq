@@ -24,6 +24,8 @@ export default defineStack({
     accountId: ACCOUNT_ID,
     exposure,
     publicIngestUrl: variable("public_ingest_url"),
+    // Delivered to the notifier too, so alerts carry issue links.
+    publicApiUrl: "https://errtraq.example.com",
   }),
   variables: { public_ingest_url: { type: "string", sensitive: false } },
   store: d1Store({ accountId: ACCOUNT_ID }),

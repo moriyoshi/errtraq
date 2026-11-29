@@ -576,6 +576,48 @@ it("counts the public URLs with the sign-in settings against Lambda's 4 KB", () 
   expect(() => platform.infra.inputs(platform.config, view)).toThrow(/4096/);
 });
 
+it("counts the public API URL in the notifier function's environment too", () => {
+  const url = "https://errtraq.example.com";
+  const withUrl = awsLambda({ publicApiUrl: url });
+  const without = awsLambda();
+  const notifierView = (
+    platform: ReturnType<typeof awsLambda>,
+    size: number,
+  ) => {
+    const view = direct(platform);
+    const template = view.functions.find((fn) => fn.roles.includes("consumer"));
+    if (!template) throw new Error("missing consumer");
+    // A notifier function with a binding of the given size, and no API function pressure.
+    const notifier = {
+      ...template,
+      id: "notifier",
+      roles: ["notifier"],
+      http: [],
+      envBindings: [
+        {
+          binding: { name: "X", kind: "env", value: "x".repeat(size) },
+        } as never,
+      ],
+      secretBindings: [],
+    };
+    return { ...view, functions: [notifier] } as typeof view;
+  };
+  // Find the largest binding that fits without the URL, then show the URL tips it over.
+  let size = 3000;
+  const fits = (platform: ReturnType<typeof awsLambda>, n: number) => {
+    try {
+      platform.infra.inputs(platform.config, notifierView(platform, n));
+      return true;
+    } catch (error) {
+      if (/4096/.test(String(error))) return false;
+      throw error;
+    }
+  };
+  while (fits(without, size + 1)) size++;
+  expect(fits(without, size)).toBe(true);
+  expect(fits(withUrl, size)).toBe(false);
+});
+
 it("delivers OIDC and signed proxy settings as one JSON-able module input and reserves the env name", () => {
   const platform = awsLambda({
     oidc: {

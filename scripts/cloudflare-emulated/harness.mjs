@@ -51,6 +51,7 @@ export async function startWorkersStack(prefix, options = {}) {
       roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
       exposure,
       rateLimit: null,
+      ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
       issuers: [
         {
           preset: "errtraq",
@@ -102,6 +103,11 @@ export async function startWorkersStack(prefix, options = {}) {
     }
     return { bindings: plain, d1Databases, r2Buckets, queueProducers };
   };
+  // What the module delivers as plain-text variables, per Worker (the stack's own derivation).
+  const delivered = stack.platform.infra.inputs(
+    stack.platform.config,
+    view,
+  ).functions;
   const workers = view.functions.map((fn) => {
     const artifact = manifest.artifacts[fn.id];
     const file = resolve(repo, artifact.path);
@@ -120,6 +126,9 @@ export async function startWorkersStack(prefix, options = {}) {
       });
     if (fn.roles.includes("bootstrap"))
       config.bindings.ERRTRAQ_BOOTSTRAP_TOKEN = TOKEN;
+    if (delivered[fn.id]?.vars?.ERRTRAQ_PUBLIC_API_URL)
+      config.bindings.ERRTRAQ_PUBLIC_API_URL =
+        delivered[fn.id].vars.ERRTRAQ_PUBLIC_API_URL;
     // The channel secrets: secret_text bindings, set outside Terraform in a deployment.
     for (const read of fn.secretReads)
       config.bindings[read.identifier] = options.secrets?.[read.identifier];

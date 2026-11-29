@@ -132,6 +132,7 @@ exports[`Cloudflare Workers alerts stack > runs the notifier Worker with the cha
     "subrequests": null,
     "vars": {
       "ERRTRAQ_LOG_LEVEL": "info",
+      "ERRTRAQ_PUBLIC_API_URL": "https://errtraq.example.com",
       "ERRTRAQ_QUEUE_SOURCE_NOTIFICATIONS": "\${module.queue.queues["notifications"]["name"]}",
     },
   },

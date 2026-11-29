@@ -217,6 +217,8 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
 `put / get (stream, optional byte range) / head / list(prefix, cursor, limit) / delete / presign?` — used for raw envelopes,
 event payload overflow, sourcemap artifact bundles, and Iceberg data files. One `blob-s3`
 adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
+`existingS3Blob` selects an existing S3-compatible bucket (Supabase Storage, R2, MinIO) with no Terraform module
+and the key pair as secret bindings (all by identifier or all by value);
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
   binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
@@ -290,8 +292,8 @@ interface ArchiveStore {
 `KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
 `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`), `Clock`, `IdGen`, `Logger`.
 
-KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry and that a counter
-with a bad stored value is refused, not yet that a live counter keeps its expiry): `increment` applies `ttlSec` only when it creates the counter, so a
+KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry, that a counter
+with a bad stored value is refused, that a live counter keeps its expiry and that a `put` without `ttlSec` clears it): `increment` applies `ttlSec` only when it creates the counter, so a
 live counter keeps its original expiry (a fixed window, not a sliding one); `put` replaces the value and the expiry
 together, so a `put` without `ttlSec` makes the key permanent. A value that is not a safe-integer decimal makes
 `increment` throw `InvalidCounterError` without writing.
@@ -616,7 +618,10 @@ Cloudflare Workers (M7d), set it.
   `windowSec`). Filters, all-of: `levels`, `environments`, `releases`, `tags`, `minIssueAgeSec` (a `resolved`
   rule has no event: only `levels` and `minIssueAgeSec`). Limits (`ALERT_LIMITS`, enforced by
   `validateAlertRules`, which every writer must call): 20 rules, 16 KiB serialized, 8 channels per rule,
-  throttle 60 s to 30 days, frequency window 60 s to 24 h.
+  throttle 60 s to 30 days, frequency window 60 s to 24 h. The rules API checks channel names only for the rule
+  being written (the limits cover the whole list), so a rule left naming a channel the stack dropped does not block
+  writes to the others: `GET` still lists it with that name, it can be edited or deleted, and the notifier logs
+  "Alert channel is not defined in the stack" and acknowledges that channel while delivering to the rest.
 - **Channels are operator-defined in the stack** (`alerts.channels: { <name>: { type: webhook | slack | discord
   | teams, urlRef, signingSecretRef? } }`). The references are `SecretSource` identifiers, never URLs (a URL is
   rejected) and never Terraform values. Rules name channels; an API or UI user can never make the server fetch
@@ -653,7 +658,8 @@ Cloudflare Workers (M7d), set it.
   host; `redirect: "manual"` and a 3xx is a permanent failure; 5 s timeout; 64 KiB request body; the response
   body is cancelled unread. Plain http and loopback exist only behind a test-only sender option
   (`allowInsecureLoopback`) that no stack schema exposes; standalone sets it from the environment variable
-  `ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS=1`, which only the alerts end-to-end script sets. **Classification:**
+  `ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS=1`, and only when started by `errtraq dev` (`prepare({ dev: true })`); elsewhere
+  the variable is ignored with a warning. Only the alerts end-to-end script sets it. **Classification:**
   2xx acknowledges; 429 retries with `Retry-After` (seconds or date, clamped to 1..900 s, ignored when the
   queue cannot delay); 5xx, timeout and network errors retry by the queue policy (the DLQ holds the exhausted);
   a 3xx, any other 4xx and a policy refusal acknowledge and log; an unreadable secret retries. A rule with
@@ -716,11 +722,14 @@ Cloudflare Workers (M7d), set it.
     Cloud NAT.
   - **Cloudflare Workers:** a `notifier` Worker (queue consumer for `notifications`, no routes, no CPU setting),
     the `notifications` queue and consumer, and the channel references as Worker secret names: a `secret_text`
-    binding the operator sets outside Terraform on that Worker only (the `secret_names` output lists them).
+    binding the operator sets outside Terraform on that Worker only (the `secret_names` output lists them). Stack validation requires each reference to be a plain secret name
+    (letters, digits and underscores, starting with a letter, at most 64 characters, not a reserved binding), so
+    `alerts/ops` is rejected at `alerts.channels.<name>.urlRef` instead of failing at generate time.
     Cloudflare has no `record` role, so the direct consumer evaluates.
-  - **Not delivered to the notifier:** the public API origin (`ERRTRAQ_PUBLIC_API_URL`) reaches only the API
-    function in every module, so the notifier renders without issue links on a function platform until the
-    modules deliver it to that role too (TODO).
+  - **Issue links:** the public API origin (`ERRTRAQ_PUBLIC_API_URL`) reaches the API and the notifier in all
+    three function-platform modules (a module input on Lambda and Cloud Run, a Worker variable on Cloudflare), so
+    alerts carry issue links there; without `publicApiUrl` the notifier renders without them. The notifier's
+    environment counts it against Lambda's 4 KB.
   - **Test-only receiver.** No stack field, environment variable or handler option reaches the sender's
     `allowInsecureLoopback`; only the standalone platform's `ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS` exists. The
     function-platform emulated runs keep the https policy and divert the channel host from outside the code

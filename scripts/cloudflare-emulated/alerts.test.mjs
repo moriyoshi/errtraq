@@ -3,6 +3,7 @@ import { startWorkersStack, TOKEN } from "./harness.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHANNEL_URL = "https://hooks.example.test/errtraq";
+const PUBLIC_API_URL = "https://errtraq.example.test";
 const SECRET = "worker-signing-secret";
 const SCOPES = ["event:read", "event:write", "alerts:read", "alerts:write"];
 const CONDITION =
@@ -22,6 +23,7 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
     let run;
     beforeAll(async () => {
       run = await startWorkersStack("m7d-alerts-", {
+        publicApiUrl: PUBLIC_API_URL,
         alerts: {
           channels: {
             hook: {
@@ -128,7 +130,14 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
       expect(received[0].url).toBe(CHANNEL_URL);
       expect(JSON.parse(received[0].body)).toMatchObject({
         action: "triggered",
-        data: { event: { event_id: eventId } },
+        data: {
+          event: {
+            event_id: eventId,
+            issue_url: expect.stringMatching(
+              new RegExp(`^${PUBLIC_API_URL}/api/0/issues/`),
+            ),
+          },
+        },
       });
       expect(received[0].headers["sentry-hook-signature"]).toMatch(
         /^[0-9a-f]{64}$/,

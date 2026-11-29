@@ -62,6 +62,10 @@ describe("AWS Lambda alerts stack", () => {
     const notifier = platform.functions.notifier;
     expect(notifier).toMatchObject({ roles: ["notifier"], http: [] });
     expect(secretsOf(notifier)).toHaveLength(3);
+    // One module input; the module delivers it to the API and notifier functions (contract test).
+    expect(
+      (platform as unknown as Record<string, unknown>).public_api_url,
+    ).toBe("https://errtraq.example.com");
     for (const [, fn] of others(platform)) expect(secretsOf(fn)).toEqual([]);
     // Store read and the queue's consume grant only: no blob, no KV, no produce, no write.
     expect(notifier?.policies).toEqual([
@@ -112,6 +116,17 @@ describe("Cloudflare Workers alerts stack", () => {
     ]);
     for (const [, fn] of others(platform))
       expect(secretsOf(fn)).not.toContain("ERRTRAQ_SECRET_ALERTS_OPS");
+    // The notifier renders issue links, so it carries the public API origin like the API does.
+    const varsOf = (id: string) =>
+      (platform.functions[id] as unknown as { vars: Record<string, string> })
+        .vars;
+    expect(varsOf("notifier").ERRTRAQ_PUBLIC_API_URL).toBe(
+      "https://errtraq.example.com",
+    );
+    expect(varsOf("api").ERRTRAQ_PUBLIC_API_URL).toBe(
+      "https://errtraq.example.com",
+    );
+    expect(varsOf("consumer").ERRTRAQ_PUBLIC_API_URL).toBeUndefined();
     const consumers = (platform as unknown as Record<string, unknown>)
       .queue_consumers as Record<string, { function_id: string }>;
     expect(consumers.notifications?.function_id).toBe("notifier");
@@ -153,6 +168,10 @@ describe("Cloud Run alerts stack", () => {
       "projects/example-project/secrets/errtraq-alerts-ops",
     ]);
     for (const [, fn] of others(platform)) expect(secretsOf(fn)).toEqual([]);
+    // One module input; the module delivers it to the API and notifier services (contract test).
+    expect(
+      (platform as unknown as Record<string, unknown>).public_api_url,
+    ).toBe("https://errtraq.example.com");
     expect(platform.queue_triggers?.notifications).toMatchObject({
       function_id: "notifier",
       topics: ["notifications"],

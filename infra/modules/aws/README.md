@@ -197,7 +197,7 @@ already carries the public ingest policy. The application adds no CORS headers o
 function URL output cannot feed the function's own environment.
 
 `public_api_url` (an origin: scheme and host, no path) is delivered the same way as
-`ERRTRAQ_PUBLIC_API_URL`; the API then builds `Link` headers, issue permalinks and the chunk-upload
+`ERRTRAQ_PUBLIC_API_URL` (to the API and, for alert links, the notifier function); the API then builds `Link` headers, issue permalinks and the chunk-upload
 URL from it instead of the request URL, which behind CloudFront is the function URL host. It comes
 from configuration only: the distribution forwards viewer headers to the API, so a value taken from
 `X-Forwarded-Host` could be chosen by the client. The stack sets it from `publicApiUrl`, else

@@ -2730,3 +2730,13 @@ Implemented by a Sonnet subagent, reviewed by Claude.
 - **Supabase example:** `stacks/supabase.ts` now needs two `SUPABASE_STORAGE_*` variables that name the secrets, instead of reading `AWS_*` directly.
 
 Implemented by a Sonnet subagent, reviewed by Claude.
+
+## 2026-11-29 — TODO sweep B: public API origin for the notifier
+
+The function-platform modules now deliver `ERRTRAQ_PUBLIC_API_URL` to the api and notifier functions: the Lambda and Cloud Run modules for each function with the api http role or the notifier role, and the Cloudflare stack in Worker vars. Lambda's 4 KB environment accounting counts it for notifier functions too.
+
+A module delivering the variable was not enough. Cloudflare's `worker.ts` and Cloud Run's generated entry in `build.ts` both built the API options only for `http` "api", so the notifier ignored the value. The Workers emulated proof caught it (no `issue_url`). Claude fixed the Cloud Run entry and re-added the link assertion to `scripts/gcp-emulated/alerts-e2e.mjs`, so all three emulated lanes now assert `issue_url`.
+
+Subject-index maintenance on function platforms without an archive (M4k3) stopped on an owner decision. Scheduling `retention` there would also turn on event and stats sweeps on stacks that never ran them, so the alternative is a subject-index-only job.
+
+Implemented by a Sonnet subagent, reviewed and completed by Claude. The subagent ran `infra:validate` and `infra:mutate` (both clean); Claude re-ran the gate and the GCP lane after the `build.ts` change.

@@ -22,7 +22,8 @@ export default defineStack({
       tags: { app: "errtraq" },
     },
   },
-  platform: awsLambda(),
+  // The public API origin also reaches the notifier, so alerts carry issue links.
+  platform: awsLambda({ publicApiUrl: "https://errtraq.example.com" }),
   store: dynamoStore(),
   queue: sqsQueue({ mode: "per-topic" }),
   blob: s3Blob(),

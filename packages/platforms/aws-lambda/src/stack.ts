@@ -491,7 +491,8 @@ function envBytes(name: string, value: unknown): number {
 /**
  * Lambda limits all environment variables of a function together to 4 KB (names included). The
  * API function carries the adapter bindings plus up to three module-supplied values: the sign-in
- * settings (bounded at 3072 bytes by itself), the public ingest URL and the public API URL.
+ * settings (bounded at 3072 bytes by itself), the public ingest URL and the public API URL. The
+ * notifier function carries the public API URL as well.
  */
 function assertEnvironmentFits(
   config: Config,
@@ -516,7 +517,8 @@ function assertEnvironmentFits(
       (fn === apiFunction && config.publicIngestUrl
         ? envBytes(PUBLIC_INGEST_URL_ENV, config.publicIngestUrl)
         : 0) +
-      (fn === apiFunction && publicApi
+      // The notifier builds issue links with the public API origin too.
+      ((fn === apiFunction || fn.roles.includes("notifier")) && publicApi
         ? envBytes(PUBLIC_API_URL_ENV, publicApi)
         : 0);
     if (total > LAMBDA_ENVIRONMENT_LIMIT_BYTES)
