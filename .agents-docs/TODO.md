@@ -351,5 +351,8 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 ## M7 (plan 2026-11-29, `.agents-docs/M7_PLAN.md`)
 
 - [ ] M7a to M7d: alerts (rules on `Project.alertRules`, stack-defined channels, `notifier` role, webhook, Slack, Discord, Teams). Owner decisions D1-D5, D10, D13 taken 2026-11-29 (plan section 5).
-- [ ] M7e: `kv-redis` (REST transport first). M7f: the mysql dialect. M7g1: owner-run GCP archive probe; M7g2: Cloud Run archive role if D9 allows. M7h: Supabase recipe. M7i: libSQL store (optional). M7j: documentation closure.
+- [x] M7e: `kv-redis` (REST transport over fetch, TCP through node-redis; `pnpm test:redis` on Valkey 8.1).
+- [ ] kv-redis real Upstash check (owner): `EVAL` and `PEXPIRE ... NX` over REST (the fake only replays the script in TypeScript; if EVAL is refused, the fallback `/multi-exec` loses the safe-integer guard on stored values); real latency and cost for the DSN-key limiter versus Firestore (M7_PLAN 3.4).
+- [ ] kv-redis follow-ups: TCP has no per-command timeout or pool tuning; a Workers `cloudflare:sockets` TCP path is unverified; an optional ElastiCache serverless module.
+- [ ] M7f: the mysql dialect. M7g1: owner-run GCP archive probe; M7g2: Cloud Run archive role if D9 allows. M7h: Supabase recipe. M7i: libSQL store (optional). M7j: documentation closure.
 - [ ] M8 (only on request): Azure cloud, Vercel (blocked on Vercel Queues beta), email alert channel, notification outbox.

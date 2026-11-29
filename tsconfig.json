@@ -84,6 +84,9 @@
     },
     {
       "path": "./packages/adapters/kv-firestore"
+    },
+    {
+      "path": "./packages/adapters/kv-redis"
     }
   ]
 }

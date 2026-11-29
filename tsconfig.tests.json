@@ -178,6 +178,18 @@
       "@moriyoshi/errtraq-kv-firestore/runtime": [
         "packages/adapters/kv-firestore/src/runtime.ts"
       ],
+      "@moriyoshi/errtraq-kv-redis": [
+        "packages/adapters/kv-redis/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-kv-redis/stack": [
+        "packages/adapters/kv-redis/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-kv-redis/runtime": [
+        "packages/adapters/kv-redis/src/runtime.ts"
+      ],
+      "@moriyoshi/errtraq-kv-redis/tcp": [
+        "packages/adapters/kv-redis/src/tcp.ts"
+      ],
       "@moriyoshi/errtraq-core/blob": ["packages/core/src/blob.ts"],
       "@moriyoshi/errtraq-core/kv": ["packages/core/src/kv.ts"],
       "@moriyoshi/errtraq-core/store": ["packages/core/src/store.ts"],
