@@ -33,8 +33,8 @@ export async function constructStack(
     deriveTriggers(stack)
       .filter((trigger) => trigger.kind === "queue")
       .flatMap((trigger) => trigger.topics),
-    // The one process runs the archive worker too (D6).
-    ["ingest", "record", "archive.project"],
+    // The one process runs the archive worker (D6) and the notifier (M7b) too.
+    ["ingest", "record", "archive.project", "notifications"],
   );
   const instances = new Map<string, unknown>();
   const closers: ConstructedAdapter[] = [];
@@ -120,6 +120,7 @@ export async function constructStack(
               ...(stack.subjectIndex
                 ? { subjectIndex: stack.subjectIndex }
                 : {}),
+              ...(stack.alerts ? { alerts: stack.alerts } : {}),
               ...(stack.archiveRetentionDays === undefined
                 ? {}
                 : { archiveRetentionDays: stack.archiveRetentionDays }),

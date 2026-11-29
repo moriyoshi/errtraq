@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  type PlatformSelection,
   physicalFunctions,
   resolveStack,
   selections,
@@ -444,7 +445,10 @@ export async function main(args: string[]): Promise<void> {
       !path.includes(".") && selection.manifest.kind === "platform",
   )?.[1];
   if (!platformSelection) throw new Error("Missing platform adapter");
-  const functions = physicalFunctions(platformSelection.config);
+  const functions = physicalFunctions(
+    platformSelection.config,
+    (platformSelection as PlatformSelection).manifest.compute,
+  );
   if (functions.length !== 1)
     throw new Error("The dev command requires one physical function");
   const created = await constructStack(

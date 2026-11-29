@@ -27,7 +27,7 @@ import type {
  * transition (the direct consumer after `recordEvent`, the record handler after `recordEvents`,
  * and the API on a status change to `resolved`) evaluates the rules in memory, takes KV markers,
  * and publishes one small message per fired rule on the `notifications` topic. The notifier
- * (M7b) consumes it.
+ * (`NotifierService`, M7b) consumes it.
  *
  * Guarantee: notifications are at least once from the trigger the evaluating role observed. A
  * crash (or a failed publish) after the store commit and before the publish loses that alert,
@@ -370,6 +370,8 @@ export interface AlertEvaluationOptions {
  *
  * - A redelivered event (`inserted: false`) fires nothing and takes no KV operation; a project
  *   without enabled rules costs nothing.
+ * - Frequency and regression rules do not fire (nor count) for an issue whose status is
+ *   `ignored` at evaluation time.
  * - Triggers: `new-issue` on `isNew`, `regression` on `isRegression`, `resolved` on a status
  *   change, `frequency` on every inserted event.
  * - Frequency: one `increment` on `alert:freq:<rule>:<issue>:<windowStart>` per matching event;
@@ -407,6 +409,13 @@ export async function evaluateAlerts(
     for (const rule of rules) {
       if (!triggerApplies(rule, transition)) continue;
       if (!filtersMatch(rule, transition, nowMs)) continue;
+      // An ignored issue is muted for the noisy triggers (Sentry skips archived issues too):
+      // no frequency count is taken and no throttle marker is claimed.
+      if (
+        transition.issue.status === "ignored" &&
+        (rule.trigger === "frequency" || rule.trigger === "regression")
+      )
+        continue;
       if (rule.trigger === "frequency" && rule.frequency) {
         const windowMs = rule.frequency.windowSec * 1000;
         const count = await options.kv.increment(

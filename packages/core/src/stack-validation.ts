@@ -45,6 +45,7 @@ import {
   output,
   type PhysicalFunction,
   type PlatformConfig,
+  type PlatformManifest,
   QUEUE_VISIBILITY_FACTOR,
   REF,
   type RoutedTopic,
@@ -715,7 +716,11 @@ function deploymentFor(
 export function deriveDeployment(input: StackConfig): DeploymentView {
   const stack = resolveStack(input);
   const config = platformConfigSchema.parse(stack.platform.config);
-  return deploymentFor(stack, physicalFunctions(config), config);
+  return deploymentFor(
+    stack,
+    physicalFunctions(config, stack.platform.manifest.compute),
+    config,
+  );
 }
 /** Access derived from core requirements, grouped by the actual physical functions. */
 export function deriveAccess(input: StackConfig): {
@@ -726,7 +731,10 @@ export function deriveAccess(input: StackConfig): {
   const stack = resolveStack(input);
   return deriveAccessFor(
     stack,
-    physicalFunctions(platformConfigSchema.parse(stack.platform.config)),
+    physicalFunctions(
+      platformConfigSchema.parse(stack.platform.config),
+      stack.platform.manifest.compute,
+    ),
   );
 }
 /** Resolve scopes for only these roles (used by role-specific runtime entrypoints). */
@@ -813,14 +821,19 @@ export function selections(stack: StackConfig): Map<string, AdapterSelection> {
  * Roles and functions follow FUNCTION_ROLES order, independent of input order.
  * Disjoint per-role settings merge; different values for the same setting conflict.
  */
-export function physicalFunctions(input: unknown): PhysicalFunction[] {
+export function physicalFunctions(
+  input: unknown,
+  /** The platform's `compute`: a single long-lived process hosts every role, so nothing is forced out of it. */
+  compute?: PlatformManifest["compute"],
+): PhysicalFunction[] {
   const parsed = platformConfigSchema.safeParse(input);
   if (!parsed.success)
     throw new Error("Invalid platform function configuration");
   const config = parsed.data;
   const roles = FUNCTION_ROLES.filter((role) => config.roles.includes(role));
   const isSplit = (role: FunctionRole) =>
-    config.split.includes(role) || ALWAYS_SPLIT_ROLES.includes(role);
+    config.split.includes(role) ||
+    (compute !== "long-lived" && ALWAYS_SPLIT_ROLES.includes(role));
   const groups = roles
     .filter(isSplit)
     .map((role) => ({ id: role as string, roles: [role] }));
@@ -956,11 +969,11 @@ function inspect(input: unknown): {
         },
       };
   }
-  // M7a: a function platform that can run the notifier gets the always-split `notifier` role
-  // when the stack has alerts. A platform that cannot is rejected by `validateAlerts`.
+  // M7a: a platform that can run the notifier gets the `notifier` role (always split on a
+  // function platform) when the stack has alerts. A platform that cannot is rejected by
+  // `validateAlerts`.
   if (
     stack.alerts &&
-    stack.platform.manifest.compute === "function" &&
     stack.platform.manifest.supportsAlerts === true &&
     stack.platform.config &&
     typeof stack.platform.config === "object"
@@ -973,10 +986,18 @@ function inspect(input: unknown): {
       stack.platform.config = {
         ...config,
         roles: [...config.roles, "notifier"],
-        settings: {
-          ...config.settings,
-          notifier: { ...NOTIFIER_ROLE_DEFAULTS, ...config.settings?.notifier },
-        },
+        // A single-process platform has no per-role function settings.
+        ...(stack.platform.manifest.compute === "function"
+          ? {
+              settings: {
+                ...config.settings,
+                notifier: {
+                  ...NOTIFIER_ROLE_DEFAULTS,
+                  ...config.settings?.notifier,
+                },
+              },
+            }
+          : {}),
       };
   }
   const issues: StackValidationIssue[] = [];
@@ -1735,7 +1756,7 @@ function inspect(input: unknown): {
   }
   let groups: PhysicalFunction[] = [];
   try {
-    groups = physicalFunctions(functions);
+    groups = physicalFunctions(functions, platform.compute);
   } catch (error) {
     fail(
       "platform.config.settings",
@@ -2644,7 +2665,7 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
  * Cross-field rules of `alerts`. Alerts need a platform that can run the notifier (rejected, not
  * ignored, where it cannot: notifications nothing delivers would be a silent degradation), the
  * `notifier` role; `features.notifications` is not a way to switch the topic on without a consumer.
- * TODO(M7b): standalone supports alerts; TODO(M7d): the function platforms do.
+ * Standalone supports alerts (M7b); TODO(M7d): the function platforms do.
  */
 function validateAlerts(
   stack: StackConfig,

@@ -575,10 +575,11 @@ staged rollout, cost assumptions and unconfirmed AWS/emulator behavior.
 
 ### Alerts (M7a)
 
-M7a is the shared model of alerts; delivery (the notifier body, channel senders) is M7b, the rules API and
-UI M7c, and platform wiring M7d. Until then a stack with an `alerts` section is **rejected** on every
-platform (`PlatformManifest.supportsAlerts` is absent everywhere), so no notification is produced that nothing
-delivers.
+M7a is the shared model of alerts; delivery (the notifier and the channel senders) is M7b, the rules API and
+UI M7c, and the function-platform wiring M7d. A stack with an `alerts` section is **rejected** on a platform
+that cannot run the notifier (`PlatformManifest.supportsAlerts` absent), so no notification is produced that
+nothing delivers. Only the standalone platform sets it so far (M7b); Lambda, Cloud Run and Workers stay
+rejected until M7d.
 
 - **Rules** are `Project.alertRules?: AlertRule[]` (like `rateLimits`, plain project data in every store; no new
   repository method), with `alertRulesVersion?: number` for the optimistic-concurrency check the rules API
@@ -608,6 +609,33 @@ delivers.
   a failed publish after the store commit and before the publish loses that alert; closing that window needs a
   transactional outbox inside `recordEvent` in every store (D4, M8). A duplicate is possible (a crash after the
   publish, redelivery of the notification).
+- **Ignored issues.** A `frequency` or `regression` rule neither fires nor counts for an issue whose status is
+  `ignored` at evaluation time (Sentry skips archived issues too); `new-issue` and `resolved` are unaffected.
+- **Delivery (M7b).** `NotifierService` (`packages/core/src/notifier.ts`) consumes `notifications`: it loads the
+  project, rule, issue and (when the message has one) event, and acknowledges silently (debug log) when the
+  rule was deleted or disabled or the issue is gone. It renders one body per channel of the rule and sends it
+  through `sendAlert` (`packages/core/src/alert-channels.ts`, fetch and WebCrypto only, so it bundles for
+  Workers). Payloads: `webhook` is shaped after Sentry's issue-alert webhook (`action: "triggered"`,
+  `data.event`, `data.triggered_rule`, `data.issue_alert`, plus an `errtraq` block), signed with
+  `Sentry-Hook-Signature` (hex HMAC-SHA256 over the raw body) when `signingSecretRef` is set, and carrying
+  `Sentry-Hook-Resource: event_alert` and `X-Errtraq-Delivery: <message key>`; `slack` is `{"text"}` with
+  `& < >` escaped; `discord` is `{"content"}` of at most 2000 characters with `allowed_mentions` empty;
+  `teams` is a Workflows-webhook `message` with an Adaptive Card, under 28 KB. **URL policy** (checked on every
+  send, after the secret is read): https only, no credentials, no IP literal (the WHATWG parser has already
+  normalised decimal, octal and hex spellings), no `localhost`, metadata, `.internal`, `.local` or single-label
+  host; `redirect: "manual"` and a 3xx is a permanent failure; 5 s timeout; 64 KiB request body; the response
+  body is cancelled unread. Plain http and loopback exist only behind a test-only sender option
+  (`allowInsecureLoopback`) that no stack schema exposes; standalone sets it from the environment variable
+  `ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS=1`, which only the alerts end-to-end script sets. **Classification:**
+  2xx acknowledges; 429 retries with `Retry-After` (seconds or date, clamped to 1..900 s, ignored when the
+  queue cannot delay); 5xx, timeout and network errors retry by the queue policy (the DLQ holds the exhausted);
+  a 3xx, any other 4xx and a policy refusal acknowledge and log; an unreadable secret retries. A rule with
+  several channels retries the whole message when one channel must be retried, so channels that already
+  accepted it see a duplicate with the same delivery key. Logs carry rule, project and channel name and the
+  failure class, never a URL, a secret or a response body. Secrets are read per send through `SecretSource`,
+  cached for one invocation. Standalone passes one `AlertEmitter` into the consumer (direct mode), the record
+  handler (grouped mode) and `createApiApp`, and runs the notifier in its single process (a long-lived
+  platform's `physicalFunctions` no longer forces the `notifier` role out into its own function).
 - **Topology.** `notifications` is produced by `consumer` (direct mode), `record` (grouped mode) and `api`, and
   consumed by the new, always-split `notifier` role (egress and the channel secrets are granted to it alone; on a
   function platform validation adds it like `archive`, with a 30 s default timeout). It therefore needs its own

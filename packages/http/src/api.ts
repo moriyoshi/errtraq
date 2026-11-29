@@ -91,8 +91,8 @@ export function createApiApp(options: {
   /**
    * Alert evaluation for the `resolved` trigger (M7a): called once per issue whose status changed
    * to `resolved`, after the update committed. It must not throw (`AlertEmitter.resolved` does
-   * not). Absent, no alert fires on resolution. TODO(M7b): the platforms pass it (with the API
-   * role's KV and `notifications` grants, M7d).
+   * not). Absent, no alert fires on resolution. Standalone passes it (M7b); TODO(M7d): the
+   * function platforms pass it (with the API role's KV and `notifications` grants).
    */
   alerts?: { resolved(issue: Issue): Promise<void> };
   ids?: IdGen;

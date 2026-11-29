@@ -181,7 +181,7 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   /**
    * True when the platform can run the `notifier` role (consume `notifications`, call out to the
    * channels). Absent means it cannot yet: a stack with an `alerts` section is rejected on such
-   * a platform instead of producing notifications nothing delivers. TODO(M7b): standalone;
+   * a platform instead of producing notifications nothing delivers. Standalone sets it (M7b);
    * TODO(M7d): the function platforms.
    */
   supportsAlerts?: boolean;
@@ -508,6 +508,8 @@ export interface CreateContext<
   rateRejection?: RateRejectionConfig;
   /** Supplied only to a platform: the stack's subject index configuration. */
   subjectIndex?: SubjectIndexStackConfig;
+  /** Supplied only to a platform: the stack's alert channels (secret references, never URLs). */
+  alerts?: AlertsStackConfig;
   /** Runtime environment supplied by the host; the adapter may read refreshed credentials lazily. */
   environment?: Readonly<Record<string, string | undefined>>;
   /** Resolve secret identifiers only when an adapter needs the secret bytes. */

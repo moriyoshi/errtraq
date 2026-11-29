@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   bootstrapProject,
   createSubjectRuntime,
@@ -27,7 +29,7 @@ const create = (
 ) =>
   createAdapter({ config, dependencies, bindings: {}, topics: {}, cronJobs });
 
-import { configSchema, standalone } from "./stack.js";
+import { configSchema, manifest, standalone } from "./stack.js";
 
 describe("standalone platform", () => {
   it("validates log levels and accepts a runtime environment reference", () => {
@@ -518,4 +520,177 @@ describe("standalone erasure by subject", () => {
       await platform.close();
     }
   }, 30000);
+});
+
+describe("standalone alerts (M7b)", () => {
+  const alerts = {
+    channels: {
+      hook: {
+        type: "webhook" as const,
+        urlRef: "HOOK_URL",
+        signingSecretRef: "HOOK_SECRET",
+      },
+    },
+  };
+  const dependencies = () => ({
+    store: new MemoryActiveStore(),
+    blob: new MemoryBlobStore(),
+    kv: new MemoryKV(),
+    queue: Object.assign(new MemoryQueue(), { idle: async () => true }),
+  });
+  it("declares alert support and accepts the notifier role", () => {
+    expect(manifest.supportsAlerts).toBe(true);
+    expect(
+      configSchema.safeParse({
+        roles: ["ingest", "api", "consumer", "cron", "notifier"],
+      }).success,
+    ).toBe(true);
+  });
+  it("refuses to start with alerts and no secret source", async () => {
+    const platform = createAdapter({
+      config: { port: 0 },
+      dependencies: dependencies(),
+      bindings: {},
+      alerts,
+    });
+    await expect(platform.start()).rejects.toThrow(
+      "Alerts need a secret source",
+    );
+    await platform.close();
+  });
+  it("delivers a new-issue alert in process through the notifier", async () => {
+    const received: { headers: Record<string, unknown>; body: string }[] = [];
+    const receiver = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        received.push({
+          headers: req.headers,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        res.writeHead(200).end();
+      });
+    });
+    await new Promise<void>((resolve) =>
+      receiver.listen(0, "127.0.0.1", resolve),
+    );
+    const deps = dependencies();
+    const secrets: Record<string, string> = {
+      HOOK_URL: `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook`,
+      HOOK_SECRET: "s3cret",
+    };
+    const platform = createAdapter({
+      config: { port: 0 },
+      dependencies: deps,
+      bindings: {},
+      alerts,
+      secretSource: {
+        read: async (id) => {
+          const value = secrets[id];
+          if (value === undefined) throw new Error("missing");
+          return value;
+        },
+      },
+      // The test-only switch that lets the sender reach a loopback receiver.
+      environment: { ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS: "1" },
+    });
+    const prepared = await platform.prepare();
+    const project = await deps.store.projects.get(prepared.projectId as never);
+    await deps.store.projects.put({
+      ...(project as NonNullable<typeof project>),
+      alertRules: [
+        {
+          id: "new",
+          name: "New issues",
+          enabled: true,
+          trigger: "new-issue",
+          filters: {},
+          channels: ["hook"],
+          throttleSec: 60,
+        },
+      ],
+    });
+    const server = await platform.start();
+    try {
+      const url = `http://127.0.0.1:${server.port}/api/${prepared.projectId}/envelope/?sentry_key=${prepared.publicKey}`;
+      const eventId = "a".repeat(32);
+      const response = await fetch(url, {
+        method: "POST",
+        body: `{"event_id":"${eventId}"}\n{"type":"event"}\n{"event_id":"${eventId}","message":"standalone alert"}\n`,
+      });
+      expect(response.status).toBe(200);
+      const deadline = Date.now() + 10000;
+      while (!received.length && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(received).toHaveLength(1);
+      expect(JSON.parse(received[0]?.body ?? "")).toMatchObject({
+        action: "triggered",
+        data: { event: { title: "standalone alert", event_id: eventId } },
+      });
+      expect(received[0]?.headers["sentry-hook-signature"]).toMatch(
+        /^[0-9a-f]{64}$/,
+      );
+    } finally {
+      await platform.close();
+      await new Promise((resolve) => receiver.close(resolve));
+    }
+  });
+  it("blocks a loopback destination unless the test-only switch is set", async () => {
+    const deps = dependencies();
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const platform = createAdapter({
+      config: { port: 0 },
+      dependencies: deps,
+      bindings: { logger },
+      alerts,
+      secretSource: {
+        read: async (id) =>
+          id === "HOOK_URL" ? "http://127.0.0.1:9/hook" : "s3cret",
+      },
+    });
+    const prepared = await platform.prepare();
+    const project = await deps.store.projects.get(prepared.projectId as never);
+    await deps.store.projects.put({
+      ...(project as NonNullable<typeof project>),
+      alertRules: [
+        {
+          id: "new",
+          name: "New issues",
+          enabled: true,
+          trigger: "new-issue",
+          filters: {},
+          channels: ["hook"],
+          throttleSec: 60,
+        },
+      ],
+    });
+    const server = await platform.start();
+    try {
+      const eventId = "b".repeat(32);
+      await fetch(
+        `http://127.0.0.1:${server.port}/api/${prepared.projectId}/envelope/?sentry_key=${prepared.publicKey}`,
+        {
+          method: "POST",
+          body: `{"event_id":"${eventId}"}\n{"type":"event"}\n{"event_id":"${eventId}","message":"blocked"}\n`,
+        },
+      );
+      const deadline = Date.now() + 10000;
+      while (!logger.error.mock.calls.length && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(logger.error).toHaveBeenCalledWith(
+        "Alert delivery failed permanently",
+        expect.objectContaining({ channel: "hook", reason: "policy" }),
+      );
+      expect(JSON.stringify(logger.error.mock.calls)).not.toContain(
+        "127.0.0.1:9",
+      );
+    } finally {
+      await platform.close();
+    }
+  });
 });

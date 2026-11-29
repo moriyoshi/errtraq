@@ -2978,13 +2978,26 @@ describe("alerts stack section (M7a)", () => {
       message: "The notifier role requires alerts",
     });
   });
-  it("requires the notifier role on a long-lived platform", () => {
+  it("adds the notifier role on a long-lived platform that supports alerts, in the one process", () => {
     const v = keyedQueue("per-topic", false, true);
     v.platform.manifest.compute = "long-lived";
     v.platform.config = { roles: [...roles], split: [] };
+    expect(validateStack(v).map((issue) => issue.message)).not.toContain(
+      "Alerts require the notifier role",
+    );
+    const config = { roles: [...roles, "notifier"], split: [] };
+    // Nothing is forced out of a single long-lived process; a function platform splits it.
+    expect(physicalFunctions(config, "long-lived")).toHaveLength(1);
+    expect(physicalFunctions(config, "function")).toHaveLength(2);
+  });
+  it("rejects alerts on a long-lived platform that cannot run the notifier", () => {
+    const v = keyedQueue("per-topic", false, true);
+    v.platform.manifest.compute = "long-lived";
+    delete v.platform.manifest.supportsAlerts;
+    v.platform.config = { roles: [...roles], split: [] };
     expect(validateStack(v)).toContainEqual({
-      path: "platform.config.roles",
-      message: "Alerts require the notifier role",
+      path: "alerts",
+      message: `Platform ${v.platform.manifest.id} cannot run the notifier yet`,
     });
   });
   it("accepts only secret references: no URL, no empty section, no bad names", () => {

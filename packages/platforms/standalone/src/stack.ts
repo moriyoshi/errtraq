@@ -84,7 +84,7 @@ const baseConfigSchema = z.strictObject({
   rateLimit: z.number().int().positive().nullable().default(60),
   rateWindowSec: z.number().int().positive().default(60),
   roles: z
-    .array(z.enum(["ingest", "api", "consumer", "record", "cron"]))
+    .array(z.enum(["ingest", "api", "consumer", "record", "cron", "notifier"]))
     .default(["ingest", "api", "consumer", "cron"]),
   split: z
     .array(z.enum(["ingest", "api", "consumer", "record", "cron"]))
@@ -209,6 +209,8 @@ export const manifest: PlatformManifest = {
   capabilities: {},
   runtimes: ["node"],
   requires: [],
+  // The one process runs the notifier too (M7b); validation adds the role for a stack with alerts.
+  supportsAlerts: true,
 };
 // TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<StandaloneStackConfig> = {

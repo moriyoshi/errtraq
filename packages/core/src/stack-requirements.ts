@@ -57,7 +57,7 @@ export const SUBJECT_SECRET_ROLES = [
  * (`alerts-grouped`: the grouped consumer never learns `isNew`), and the API on a status change
  * to `resolved` (`alerts`; it already holds store read). The notifier loads the project, issue and event (store read) and the
  * channel secrets (derived from the `alerts` section, not a row); it needs no KV, since the
- * markers are taken by the producer. TODO(M7b): the notifier's body; TODO(M7d): platform grants.
+ * markers are taken by the producer. The notifier's body is `NotifierService` (M7b); TODO(M7d): platform grants.
  */
 const ALERT_ROWS: readonly PortRequirement[] = [
   ...(["read", "write"] as const).flatMap((capability) => [

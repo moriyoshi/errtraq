@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import {
   type ActiveStore,
+  AlertEmitter,
   ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
   ArchiveWorker,
@@ -25,6 +26,8 @@ import {
   type Logger,
   maintainSubjectIndex,
   mintErrtraqJwt,
+  NOTIFICATIONS_TOPIC,
+  NotifierService,
   parseAuthSettings,
   projectReader,
   publicJwksOf,
@@ -151,6 +154,7 @@ export function create({
   rateRejection,
   archiveRetentionDays,
   subjectIndex,
+  alerts: alertsConfig,
   secretSource,
   environment,
 }: CreateContext<StandaloneConfig, Partial<Bindings>, Bindings>) {
@@ -326,6 +330,35 @@ export function create({
               logger,
             })
           : undefined;
+      // Alerts (M7b): this process evaluates the rules where it learns a transition and hosts the
+      // notifier. Channel URLs and signing secrets are read per send through the secret source.
+      if (alertsConfig && !secretSource)
+        throw new Error("Alerts need a secret source");
+      const alerts = alertsConfig
+        ? new AlertEmitter({
+            kv: bindings.kv,
+            clock,
+            producer: bindings.queue.producer,
+            projects: bindings.store.projects,
+            logger,
+          })
+        : undefined;
+      const notifier =
+        alertsConfig && secretSource
+          ? new NotifierService({
+              store: bindings.store,
+              secrets: secretSource,
+              channels: alertsConfig.channels,
+              logger,
+              ...(cfg.publicUrl ? { publicUrl: cfg.publicUrl } : {}),
+              retryDelay: bindings.queue.capabilities.delay,
+              // Test-only (the alerts end-to-end script): no stack schema exposes it.
+              sender: {
+                allowInsecureLoopback:
+                  environment?.ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS === "1",
+              },
+            })
+          : undefined;
       const consumer = new ConsumerService({
         ...(recordMode === "grouped"
           ? {
@@ -333,7 +366,7 @@ export function create({
                 ? projectReader(bindings.store)
                 : undefined,
             }
-          : { store: bindings.store }),
+          : { store: bindings.store, ...(alerts ? { alerts } : {}) }),
         releases: releaseReader(bindings.store),
         blobs: bindings.blob,
         kv: bindings.kv,
@@ -382,6 +415,7 @@ export function create({
             kv: bindings.kv,
             rateRejection,
             logger,
+            ...(alerts ? { alerts } : {}),
             archive: bindings.archive,
             ...(subjects ? { erasure: subjects.service } : {}),
             ...(cfg.publicUrl ? { ingestUrl: cfg.publicUrl } : {}),
@@ -421,6 +455,7 @@ export function create({
               kv: bindings.kv,
               rateRejection,
               logger,
+              ...(alerts ? { alerts } : {}),
               ...(subjects ? { suppression: subjects.suppression } : {}),
             })
           : undefined;
@@ -437,7 +472,12 @@ export function create({
         : undefined;
       const dispatch: BatchHandler = async (batch) => {
         const result: Awaited<ReturnType<BatchHandler>> = [];
-        for (const topic of ["ingest", "record", ARCHIVE_PROJECT_TOPIC]) {
+        for (const topic of [
+          "ingest",
+          "record",
+          ARCHIVE_PROJECT_TOPIC,
+          NOTIFICATIONS_TOPIC,
+        ]) {
           const selected = batch.filter((item) => item.topic === topic);
           if (!selected.length) continue;
           const handler =
@@ -445,7 +485,9 @@ export function create({
               ? consumer.handle
               : topic === "record"
                 ? record?.handle
-                : archival?.handle;
+                : topic === NOTIFICATIONS_TOPIC
+                  ? notifier?.handle
+                  : archival?.handle;
           if (handler) result.push(...(await handler(selected)));
           else
             result.push(
@@ -459,7 +501,8 @@ export function create({
           if (
             item.topic !== "ingest" &&
             item.topic !== "record" &&
-            item.topic !== ARCHIVE_PROJECT_TOPIC
+            item.topic !== ARCHIVE_PROJECT_TOPIC &&
+            item.topic !== NOTIFICATIONS_TOPIC
           )
             result.push({ deliveryId: item.id, action: "retry" });
         return result;

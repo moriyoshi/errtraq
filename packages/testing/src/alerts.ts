@@ -14,6 +14,7 @@ import {
   type IssueId,
   type KV,
   type Message,
+  NotifierService,
   normalizeEvent,
   type Project,
   type ProjectId,
@@ -25,6 +26,7 @@ import {
   validateAlertRules,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
+import { inMemoryReceiver } from "./alert-channels.js";
 import { MemoryBlobStore, MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
 
@@ -306,6 +308,32 @@ export function alertEvaluationContract(
       const other = await setup([rule({ trigger: "resolved" })]);
       expect(await other.run(transition(1, { isNew: true }))).toEqual([]);
     });
+    it("does not fire or count frequency and regression rules for an ignored issue", async () => {
+      const c = await setup([
+        rule({ id: "reg", trigger: "regression" }),
+        rule({
+          id: "freq",
+          trigger: "frequency",
+          frequency: { events: 1, windowSec: 60 },
+        }),
+        rule({ id: "new" }),
+      ]);
+      const ignored = { status: "ignored" as const };
+      expect(
+        await c.run(transition(1, { isRegression: true }, {}, ignored)),
+      ).toEqual([]);
+      expect(await c.kv.get(`alert:sent:reg:${ISSUE}`)).toBeNull();
+      expect(await c.kv.get(`alert:sent:freq:${ISSUE}`)).toBeNull();
+      // No frequency count was taken (a count of 2 would never equal the threshold of 1 below).
+      // The other triggers are unaffected, and the same transition on an unresolved issue fires.
+      const fired = await c.run(
+        transition(2, { isNew: true, isRegression: true }, {}, ignored),
+      );
+      expect(fired.map((item) => item.ruleId)).toEqual(["new"]);
+      c.clock.advance(1000);
+      const open = await c.run(transition(3, { isRegression: true }));
+      expect(open.map((item) => item.ruleId).sort()).toEqual(["freq", "reg"]);
+    });
     it("releases the markers of a failed publish so the alert can fire again", async () => {
       const c = await setup([rule(), rule({ id: "r2" })]);
       c.out.failNext();
@@ -445,6 +473,44 @@ export function alertPipelineSuite(
               message,
             })
           ).event.issueId;
+        // The notifier role over the same store, with a scripted receiver behind its `fetch`.
+        const receiver = inMemoryReceiver();
+        const SECRETS: Record<string, string> = {
+          OPS_URL: "https://hooks.example.test/ops-secret-path",
+          OPS_SIGN: "signing-secret-value",
+          CHAT_URL: "https://hooks.example.test/chat-secret-path",
+        };
+        const secretReads: string[] = [];
+        const notifier = new NotifierService({
+          store,
+          secrets: {
+            read: async (identifier) => {
+              secretReads.push(identifier);
+              const value = SECRETS[identifier];
+              if (value === undefined) throw new Error("missing secret");
+              return value;
+            },
+          },
+          channels: {
+            ops: {
+              type: "webhook",
+              urlRef: "OPS_URL",
+              signingSecretRef: "OPS_SIGN",
+            },
+            chat: { type: "slack", urlRef: "CHAT_URL" },
+          },
+          logger,
+          sender: { ...receiver.options, maxRetryDelaySec: 900 },
+        });
+        const notify = (messages: Message[], attempt = 1) =>
+          notifier.handle(
+            messages.map((message, index) => ({
+              id: `n${index}`,
+              topic: "notifications",
+              attempt,
+              message: structuredClone(message),
+            })),
+          );
         return {
           store,
           clock,
@@ -455,6 +521,10 @@ export function alertPipelineSuite(
           claim,
           run,
           issueId,
+          receiver: receiver.receiver,
+          notify,
+          secretReads,
+          SECRETS,
         };
       };
       const bodies = (sent: Message[]) =>
@@ -541,6 +611,194 @@ export function alertPipelineSuite(
         expect(
           await c.kv.get(`alert:sent:r1:${await c.issueId("boom")}`),
         ).toBeNull();
+      });
+      it("delivers the new-issue alert through the notifier as a signed webhook", async () => {
+        const c = await setup([rule()]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.receiver.requests).toHaveLength(1);
+        const [request] = c.receiver.requests;
+        const key = c.out.sent[0]?.key;
+        expect(request?.headers["x-errtraq-delivery"]).toBe(key);
+        expect(request?.headers["sentry-hook-signature"]).toMatch(
+          /^[0-9a-f]{64}$/,
+        );
+        expect(JSON.parse(request?.body ?? "")).toMatchObject({
+          action: "triggered",
+          data: {
+            event: {
+              event_id: eventId(1),
+              issue_id: await c.issueId("boom"),
+              title: "boom",
+            },
+            triggered_rule: "Rule",
+          },
+        });
+        // No URL, path or secret reaches a log line.
+        const logged = JSON.stringify(
+          Object.values(c.logger).flatMap((fn) => fn.mock.calls),
+        );
+        for (const secret of Object.values(c.SECRETS))
+          expect(logged).not.toContain(secret);
+        expect(logged).not.toContain("secret-path");
+        expect(c.logger.info).toHaveBeenCalledWith("Alert delivered", {
+          ruleId: "r1",
+          projectId: c.project.id,
+          channel: "ops",
+          httpStatus: 200,
+        });
+      });
+      it("delivers a regression alert and a resolved alert end to end", async () => {
+        const c = await setup([
+          rule({ id: "reg", trigger: "regression" }),
+          rule({ id: "res", trigger: "resolved" }),
+        ]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        const id = await c.issueId("boom");
+        await c.store.issues.update(c.project.id, id, {
+          status: "resolved",
+          resolvedAt: c.clock.now(),
+        });
+        c.clock.advance(1000);
+        await c.run([c.claim([{ n: 2, message: "boom" }])]);
+        await c.notify(c.out.sent);
+        const body = JSON.parse(c.receiver.requests[0]?.body ?? "");
+        expect(body.errtraq.trigger).toBe("regression");
+        expect(body.data.event.event_id).toBe(eventId(2));
+      });
+      it("acknowledges and sends nothing when the rule was deleted or disabled, or the issue is gone", async () => {
+        const c = await setup([rule()]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        const message = c.out.sent[0] as Message;
+        const stored = (await c.store.projects.get(c.project.id)) as Project;
+        const rules = stored.alertRules ?? [];
+        // Disabled since.
+        await c.store.projects.put({
+          ...stored,
+          alertRules: rules.map((item) => ({ ...item, enabled: false })),
+        });
+        expect(await c.notify([message])).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        // Deleted since.
+        await c.store.projects.put({ ...stored, alertRules: [] });
+        expect(await c.notify([message])).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        // The project is gone, or the issue never existed.
+        await c.store.projects.put(stored);
+        const phantom = {
+          ...message,
+          body: { ...(message.body as object), issueId: "gone" },
+        };
+        expect(await c.notify([phantom])).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.receiver.requests).toEqual([]);
+        expect(c.logger.debug).toHaveBeenCalledWith(
+          "Skipped a notification: rule deleted or disabled",
+          { ruleId: "r1", projectId: c.project.id },
+        );
+      });
+      it("classifies the receiver's answer: 429 delays, 5xx retries, other 4xx acknowledges", async () => {
+        const c = await setup([rule()]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        const answer = (status: number, headers?: Record<string, string>) =>
+          c.receiver.respond(() => ({
+            status,
+            ...(headers ? { headers } : {}),
+          }));
+        answer(429, { "retry-after": "12" });
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "retry", delaySec: 12 },
+        ]);
+        answer(503);
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "retry" },
+        ]);
+        answer(404);
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        answer(302, { location: "https://elsewhere.example.test/" });
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.logger.error).toHaveBeenCalledWith(
+          "Alert delivery failed permanently",
+          {
+            ruleId: "r1",
+            projectId: c.project.id,
+            channel: "ops",
+            reason: "client-error",
+            httpStatus: 404,
+          },
+        );
+      });
+      it("retries the whole message when one of several channels must be retried", async () => {
+        const c = await setup([rule({ channels: ["ops", "chat"] })]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        c.receiver.respond((request) =>
+          request.path.includes("chat") ? { status: 500 } : { status: 200 },
+        );
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "retry" },
+        ]);
+        expect(c.receiver.requests.map((r) => r.path).sort()).toEqual([
+          "/chat-secret-path",
+          "/ops-secret-path",
+        ]);
+        // Every request of one message carries the same delivery key (the dedupe handle).
+        expect(
+          new Set(
+            c.receiver.requests.map((r) => r.headers["x-errtraq-delivery"]),
+          ).size,
+        ).toBe(1);
+      });
+      it("reads each secret once per invocation, retries when a secret cannot be read, and drops a channel the stack no longer defines", async () => {
+        const c = await setup([rule({ channels: ["ops", "chat"] })]);
+        await c.run([
+          c.claim([
+            { n: 1, message: "boom" },
+            { n: 2, message: "other" },
+          ]),
+        ]);
+        expect(c.out.sent).toHaveLength(2);
+        await c.notify(c.out.sent);
+        expect(c.secretReads.sort()).toEqual([
+          "CHAT_URL",
+          "OPS_SIGN",
+          "OPS_URL",
+        ]);
+        expect(c.receiver.requests).toHaveLength(4);
+        delete c.SECRETS.OPS_URL;
+        c.receiver.requests.length = 0;
+        expect(await c.notify(c.out.sent.slice(0, 1))).toEqual([
+          { deliveryId: "n0", action: "retry" },
+        ]);
+        const stored = (await c.store.projects.get(c.project.id)) as Project;
+        await c.store.projects.put({
+          ...stored,
+          alertRules: (stored.alertRules ?? []).map((item) => ({
+            ...item,
+            channels: ["removed"],
+          })),
+        });
+        expect(await c.notify(c.out.sent.slice(0, 1))).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+      });
+      it("acknowledges a malformed notification with a warning", async () => {
+        const c = await setup([rule()]);
+        expect(await c.notify([{ key: "k", body: { version: 2 } }])).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.logger.warn).toHaveBeenCalledWith(
+          "Dropped a malformed notification",
+          { topic: "notifications" },
+        );
       });
       it("does nothing for a project without rules, and reads the project once per invocation", async () => {
         const c = await setup([]);
