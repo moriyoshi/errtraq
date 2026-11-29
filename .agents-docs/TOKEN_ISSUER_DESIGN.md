@@ -33,6 +33,16 @@ least privilege, one issuer per stack and the issuer's own origin.
   1-hour per-client maximum proposed in sections 5 and 11; any hard cap is a configuration value). A browser cannot
   hold a client's private key, so the assumed SPA pattern is that the SPA's own backend calls the issuer and hands the
   token to the SPA; a stateless 12-hour token is revoked only by rotating the issuer key, which section 9 must state.
+- D9. OIDC workload identity goes to the API directly. The owner, verbatim: "tokens issued as WI can directly be
+  used already". GCP service-account ID tokens, Kubernetes service-account tokens and GitHub or GitLab CI tokens are
+  OIDC JWTs that the API's `issuers` list verifies with `grants`; routing them through the issuer would only add a
+  hop. So the issuer has no OIDC token exchange; the docs get one recipe per source instead. This narrows D5.
+- D10. AWS IAM bridge included. The owner, verbatim: "that would be a nice addition. Include it in the plan". AWS
+  roles have SigV4 credentials but no OIDC JWT, so the issuer accepts a signed, unsent `sts:GetCallerIdentity`
+  request (signature covering an issuer-audience header), forwards it unchanged to a pinned STS endpoint, maps the
+  returned role ARN to a configured client and mints the token. Before building it, check whether AWS now offers a
+  native OIDC token for IAM principals (outbound identity federation); if it does, document that path as well and
+  keep the bridge only where it is still needed.
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
 per stack, own origin, the API trusts the issuer only through the existing `errtraq:<stack>` preset with inline JWKS
@@ -204,14 +214,14 @@ A combination, delivered in this order, with every method selectable per client:
 1. `private_key_jwt` (a) as the baseline and the first slice: works on every platform, needs no network at
    verification time, stores only public keys, and its short assertion window beats a bearer secret. It is the
    method documented first and the one the helper implements.
-2. Workload identity (c) as the preferred method wherever the platform offers it, so that most workloads hold no
-   stored secret at all: token exchange for OIDC proofs (Kubernetes, GCP, any OIDC IdP, and GitHub or GitLab if the
-   owner wants one policy point), then the AWS IAM method.
+2. Workload identity (c) only where no OIDC JWT exists: the AWS IAM method (D10). OIDC workload identities
+   (Kubernetes, GCP, GitHub, GitLab, any OIDC IdP) are trusted by the API directly through `issuers` (D9), with
+   documented recipes; the issuer does no OIDC token exchange.
 3. `client_secret` (b) as an explicit per-client opt-in (`method: "client_secret"`), documented as the weakest
    choice, for `curl`-only scripts. Off unless a client names it.
 4. mTLS (d): not implemented; revisit on request (Open question Q8).
 
-The decision is the owner's (Q2); the design keeps the methods behind one `ClientAuthenticator` interface
+Decided by the owner (D5 as narrowed by D9 and D10); the design keeps the methods behind one `ClientAuthenticator` interface
 (`authenticate(request) -> { clientId, evidence } | refusal`) so that adding one never touches policy or signing.
 
 ## 5. Client registry and policy
@@ -489,11 +499,16 @@ before the owner approves this document.
 - TI-c, platform roles. `issuer` on AWS Lambda, Cloud Run and Cloudflare: descriptor, requirement rows, bindings,
   generated Terraform snapshots, env budget checks. Emulated lanes follow the UI-i style; real clouds opt-in and
   recorded in TODO.
-- TI-d, workload identity by token exchange: `oidc` method (generic, then Kubernetes, GCP ID token, GitHub, GitLab
-  presets) over the existing verifier; claim matching; `jwksUri` caching; the curl example verified against the dev
-  OIDC provider. Offline with local JWKS.
-- TI-e, AWS IAM method: signed `GetCallerIdentity` verification with a pinned STS endpoint and the audience header,
-  tested against a fake STS; decide the function-URL `AWS_IAM` variant here.
+- TI-d, AWS IAM bridge (D10): first check the current AWS documentation for a native OIDC token for IAM principals
+  and record the finding; then the `aws-iam` method: the client helper signs (without sending) an
+  `sts:GetCallerIdentity` request over packages/aws-signing with the issuer-audience header; the issuer checks the
+  pinned regional STS endpoint, the method, the signed headers and the signature date window, forwards the request
+  unchanged, parses the caller ARN, and matches it against `tokenIssuer.clients` rules (account and role, never a
+  session-name wildcard by default). Tested offline against a fake STS; the real-STS lane opt-in. Decide the
+  function-URL `AWS_IAM` variant here.
+- TI-e, workload identity recipes (D9): documentation, not issuer code: how to trust GCP service-account ID tokens,
+  Kubernetes service-account tokens (public discovery or inline keys), and GitHub or GitLab CI tokens directly in
+  `issuers` with `grants`, each with a tested example config.
 - TI-f (optional, each separately approved): `client_secret` method; KV replay cache and rate limiting with the
   dedicated-resource decision; mTLS; store-backed registry; `jwksUri` on the `errtraq` preset.
 
@@ -506,20 +521,20 @@ Settled by the owner and removed from the list: placement (D1), human sign-in an
 first draft's PAT, no-IdP-org, PAT-honesty and cookie questions no longer exist), the long-lived-credential
 question (short tokens, ask again).
 
-Q1. First deliverable: the operator-custody slice (TI-a) then the service (TI-b)? Recommended: yes, in that order;
+Q1. **Settled (D7).** First deliverable: the operator-custody slice (TI-a) then the service (TI-b)? Recommended: yes, in that order;
 TI-a is useful alone and de-risks the signer.
 
-Q2. Client authentication: adopt `private_key_jwt` as the baseline plus workload identity (token exchange, then AWS)
+Q2. **Settled (D5, D9, D10).** Client authentication: adopt `private_key_jwt` as the baseline plus workload identity (token exchange, then AWS)
 as the preferred path, with `client_secret` only as an explicit opt-in and mTLS not built? Recommended: yes, as
 section 4.6.
 
-Q3. Client registry in the stack config (data, redeploy of the issuer to change) or store-backed with an admin API?
+Q3. **Settled (D6).** Client registry in the stack config (data, redeploy of the issuer to change) or store-backed with an admin API?
 Recommended: stack config; revisit only if client churn hurts.
 
 Q4. Replay protection default: stateless with the 60 s assertion cap and no `jti` cache, KV cache opt-in?
 Recommended: yes; the cache needs a dedicated KV resource to keep least privilege.
 
-Q5. Lifetimes: default 15 minutes, per-client maximum 1 hour, issuer hard cap 24 hours (and never above the
+Q5. **Settled (D8).** Lifetimes: default 15 minutes, per-client maximum 1 hour, issuer hard cap 24 hours (and never above the
 `errtraq` preset's cap)? Recommended: yes. Release scripts that run longer set a larger per-client `lifetimeSec`.
 
 Q6. Where does the helper live: a small new dependency-free package (for example `@moriyoshi/errtraq-token-client`) or
@@ -537,7 +552,7 @@ Q10. For the AWS method, forward a signed `sts:GetCallerIdentity` to STS (portab
 URL with `AWS_IAM` auth (no egress, but fixes the front door)? Recommended: the STS method first; evaluate the URL
 variant in TI-e.
 
-Q11. Should GitHub Actions and GitLab also go through the issuer (one policy and audit point) or keep using their
+Q11. **Settled (D9: they stay on their presets, directly trusted by the API).** Should GitHub Actions and GitLab also go through the issuer (one policy and audit point) or keep using their
 presets directly? Recommended: keep the presets for existing users; offer the exchange for owners who want one point.
 
 Q12. `signer-secret` custody on Workers and standalone accepted as weaker than KMS? Recommended: yes, documented; the
