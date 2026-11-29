@@ -189,7 +189,7 @@ run "api_browser_access_and_ingest_url" {
     cron_triggers  = {}
   }
   assert {
-    condition     = length(aws_lambda_function_url.http["api"].cors) == 1 && toset(one(aws_lambda_function_url.http["api"].cors).allow_origins) == toset(["https://ui.example.com", "http://localhost:5173"]) && toset(one(aws_lambda_function_url.http["api"].cors).allow_methods) == toset(["GET", "PUT", "POST"]) && toset(one(aws_lambda_function_url.http["api"].cors).allow_headers) == toset(["authorization", "content-type"]) && toset(one(aws_lambda_function_url.http["api"].cors).expose_headers) == toset(["link"]) && one(aws_lambda_function_url.http["api"].cors).allow_credentials == false && one(aws_lambda_function_url.http["api"].cors).max_age == 86400
+    condition     = length(aws_lambda_function_url.http["api"].cors) == 1 && toset(one(aws_lambda_function_url.http["api"].cors).allow_origins) == toset(["https://ui.example.com", "http://localhost:5173"]) && toset(one(aws_lambda_function_url.http["api"].cors).allow_methods) == toset(["GET", "PUT", "POST", "DELETE"]) && toset(one(aws_lambda_function_url.http["api"].cors).allow_headers) == toset(["authorization", "content-type", "if-match"]) && toset(one(aws_lambda_function_url.http["api"].cors).expose_headers) == toset(["link", "etag"]) && one(aws_lambda_function_url.http["api"].cors).allow_credentials == false && one(aws_lambda_function_url.http["api"].cors).max_age == 86400
     error_message = "The API URL must allow exactly the configured origins, the API methods and headers, and expose Link."
   }
   assert {
@@ -665,6 +665,49 @@ run "bootstrap_has_no_triggers" {
     cron_triggers         = { retention = { function_id = "bootstrap", schedule = "0 * * * *" } }
   }
   expect_failures = [var.cron_triggers]
+}
+
+# M7d: the notifier role is its own unexposed function; it reads the channel secrets and no other function does.
+run "notifier_function_with_channel_secrets" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+    functions = {
+      consumer = { roles = ["consumer"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      notifier = { roles = ["notifier"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/ops-AbCdEf"], policies = [] }
+    }
+    queue_triggers = {
+      notifications = { function_id = "notifier", resource = "arn:aws:sqs:us-east-1:000000000000:notifications", topics = ["notifications"], batch_size = 10, visibility_timeout_sec = 180 }
+    }
+    cron_triggers = {}
+  }
+  assert {
+    condition     = length(aws_lambda_function_url.http) == 0 && aws_lambda_event_source_mapping.queue["notifications"].batch_size == 10 && contains(keys(aws_iam_role_policy.secret_reads), "notifier") && !contains(keys(aws_iam_role_policy.secret_reads), "consumer")
+    error_message = "The notifier function has no URL, is triggered by its queue and is the only one granted the channel secret."
+  }
+}
+run "notifier_is_never_grouped" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { shared = { roles = ["consumer", "notifier"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "notifier_is_never_exposed" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { notifier = { roles = ["notifier"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
 }
 
 run "runtime_defaults_to_nodejs26_and_rejects_unsupported" {

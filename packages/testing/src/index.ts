@@ -1,5 +1,6 @@
 export * from "./alert-channels.js";
 export * from "./alerts.js";
+export * from "./alerts-platform.js";
 export * from "./archival.js";
 export {
   type AwsEmulatorClient,

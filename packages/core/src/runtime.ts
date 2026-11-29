@@ -1,4 +1,6 @@
+export * from "./alert-channels.js";
 export * from "./alert-rules.js";
+export * from "./alerts.js";
 export * from "./archival.js";
 export * from "./archive-housekeeping.js";
 export * from "./archive-planner.js";
@@ -25,6 +27,7 @@ export * from "./ingest.js";
 export * from "./log-level.js";
 export * from "./log-redaction.js";
 export * from "./normalize.js";
+export * from "./notifier.js";
 export * from "./path-hygiene.js";
 export * from "./ports.js";
 export * from "./queue.js";

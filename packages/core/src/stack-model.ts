@@ -181,8 +181,8 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   /**
    * True when the platform can run the `notifier` role (consume `notifications`, call out to the
    * channels). Absent means it cannot yet: a stack with an `alerts` section is rejected on such
-   * a platform instead of producing notifications nothing delivers. Standalone sets it (M7b);
-   * TODO(M7d): the function platforms.
+   * a platform instead of producing notifications nothing delivers. Standalone sets it (M7b), and
+   * so do the function platforms (M7d).
    */
   supportsAlerts?: boolean;
   /**
@@ -190,6 +190,11 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
    * `ARCHIVE_ROLE_DEFAULTS` (memory and timeout, which a Worker does not have).
    */
   archiveRoleSettings?: Record<string, unknown>;
+  /**
+   * Settings validation gives the `notifier` role it adds for a stack with alerts, instead of
+   * `NOTIFIER_ROLE_DEFAULTS` (a timeout, which a Worker does not have: it sets none).
+   */
+  notifierRoleSettings?: Record<string, unknown>;
 }
 export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;

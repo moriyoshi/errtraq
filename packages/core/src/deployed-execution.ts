@@ -95,6 +95,8 @@ export interface DeployedPlan {
   recordMode?: "direct" | "grouped";
   rateRejection?: StackConfig["rateRejection"];
   subjectIndex?: StackConfig["subjectIndex"];
+  /** The stack's channels (M7d): the evaluating roles and the notifier read them from here. */
+  alerts?: StackConfig["alerts"];
   archiveRetentionDays?: number;
   variables: StackConfig["variables"];
   selections: {

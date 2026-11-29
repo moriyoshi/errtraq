@@ -1,5 +1,7 @@
 import {
   type ActiveStore,
+  AlertEmitter,
+  type AlertsStackConfig,
   ARCHIVE_LEASE_FACTOR,
   ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
@@ -22,6 +24,8 @@ import {
   IngestService,
   type KV,
   type Logger,
+  NOTIFICATIONS_TOPIC,
+  NotifierService,
   type Queue,
   type RateRejectionConfig,
   releaseReader,
@@ -76,7 +80,13 @@ export interface HandlerOptions {
    * `erasure-worker` job. Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
-  /** Reads the peppers and the suppression secret of `subjectIndex` (the Worker's own secrets). */
+  /**
+   * The stack's `alerts` section (M7d). The consumer (direct recording only here) and the API's
+   * `resolved` change evaluate the rules and publish to `notifications`; the `notifier` role
+   * consumes it and reads the channel secrets through `secretSource`.
+   */
+  alerts?: AlertsStackConfig;
+  /** Reads the peppers, the suppression secret and the channel secrets (the Worker's own secrets). */
   secretSource?: Pick<SecretSource, "read">;
   /** Wall-clock budget of a scheduled invocation; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
@@ -195,6 +205,23 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
       logger: log,
     });
   })();
+  // Alerts (M7d): the emitter exists only in the roles that learn a transition and hold the
+  // store, the KV and the producer; the notifier never evaluates. The API gets channel names and
+  // types, never the secret references.
+  const alertEmitter =
+    options.alerts &&
+    (roles.includes("api") || roles.includes("consumer")) &&
+    adapters.store &&
+    adapters.kv &&
+    adapters.queue
+      ? new AlertEmitter({
+          kv: adapters.kv,
+          clock,
+          producer: adapters.queue.producer,
+          projects: adapters.store.projects,
+          logger: log,
+        })
+      : undefined;
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -209,6 +236,17 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         logger: log,
         archive: adapters.archive,
         ...(subjects ? { erasure: subjects.service } : {}),
+        ...(alertEmitter ? { alerts: alertEmitter } : {}),
+        ...(options.alerts
+          ? {
+              alertChannels: Object.fromEntries(
+                Object.entries(options.alerts.channels).map(([name, ch]) => [
+                  name,
+                  { type: ch.type },
+                ]),
+              ),
+            }
+          : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
@@ -254,6 +292,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     roles.includes("consumer") && adapters.blob && adapters.store
       ? new ConsumerService({
           store: adapters.store,
+          ...(alertEmitter ? { alerts: alertEmitter } : {}),
           releases: releaseReader(adapters.store),
           blobs: adapters.blob,
           recordMode: "direct",
@@ -269,6 +308,28 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
             : {}),
         })
       : undefined;
+  // The notifier role (M7d): consumes `notifications`, reads the channel secrets and calls out.
+  if (roles.includes("notifier") && !(options.alerts && options.secretSource))
+    throw new Error(
+      "The notifier needs the stack's alerts and a secret source",
+    );
+  const notifier =
+    roles.includes("notifier") &&
+    options.alerts &&
+    options.secretSource &&
+    adapters.store &&
+    adapters.queue
+      ? new NotifierService({
+          store: adapters.store,
+          secrets: options.secretSource as SecretSource,
+          channels: options.alerts.channels,
+          logger: log,
+          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
+          retryDelay: adapters.queue.capabilities.delay,
+        })
+      : undefined;
+  if (roles.includes("notifier") && !notifier)
+    throw new Error("Notifier adapters are missing");
   // The erasure worker runs on the archive role with the archival worker's lease discipline and the
   // archive, or (no archive in the stack) on the cron role with a lease-only holder; the stack
   // only schedules the job where it has a subject index.
@@ -332,11 +393,24 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
               action: "retry" as const,
             }))),
       );
-    // Other topics (notifications) have no consumer here: retry until the dead-letter policy takes them.
+    const notifications = batch.filter(
+      (delivery) => delivery.topic === NOTIFICATIONS_TOPIC,
+    );
+    if (notifications.length)
+      results.push(
+        ...(notifier
+          ? await notifier.handle(notifications)
+          : notifications.map((delivery) => ({
+              deliveryId: delivery.id,
+              action: "retry" as const,
+            }))),
+      );
+    // Any other topic has no consumer here: retry until the dead-letter policy takes it.
     for (const delivery of batch)
       if (
         delivery.topic !== "ingest" &&
-        delivery.topic !== ARCHIVE_PROJECT_TOPIC
+        delivery.topic !== ARCHIVE_PROJECT_TOPIC &&
+        delivery.topic !== NOTIFICATIONS_TOPIC
       )
         results.push({ deliveryId: delivery.id, action: "retry" });
     return results;
@@ -361,7 +435,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     fetch: async (request) => app.fetch(request),
     async queue(batch) {
       const push = adapters.queue?.push;
-      if (!push || (!consumer && !archival))
+      if (!push || (!consumer && !archival && !notifier))
         // A throw retries the whole batch; a Worker without the consumer role is misdeployed.
         throw new Error("This Worker has no queue consumer");
       await push.handle(batch, dispatch);

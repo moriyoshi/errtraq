@@ -260,6 +260,39 @@ try {
   });
   if (s3Status !== 0)
     throw new Error(`S3 contract runner failed (${s3Status})`);
+  console.log(
+    "Running one alert from an ingested event to a local receiver on the Lambda platform (M7d)",
+  );
+  const alertsRun = spawn(
+    "pnpm",
+    [
+      "exec",
+      "vitest",
+      "run",
+      "packages/platforms/aws-lambda/src/alerts.emulated.test.ts",
+      "--testTimeout",
+      "90000",
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ERRTRAQ_AWS_ALERTS_EMULATOR: endpoint,
+        ERRTRAQ_AWS_ALERTS_SHAPES: JSON.stringify({
+          table: shapes.table,
+          kv: shapes.kv,
+          metadata: shapes.metadata,
+          queue: shapes.queue,
+        }),
+      },
+    },
+  );
+  const alertsStatus = await new Promise((resolve, reject) => {
+    alertsRun.once("error", reject);
+    alertsRun.once("exit", resolve);
+  });
+  if (alertsStatus !== 0)
+    throw new Error(`Lambda alerts end to end failed (${alertsStatus})`);
   if (failed) process.exitCode = 1;
 } finally {
   processHandle.kill("SIGTERM");

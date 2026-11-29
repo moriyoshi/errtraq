@@ -163,7 +163,7 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-z][a-z0-9]{0,8}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "bootstrap"], role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap"], role)]) &&
       alltrue([for role in fn.http : contains(["ingest", "api"], role) && contains(fn.roles, role)]) &&
       length(fn.command) > 0 &&
       fn.memory_mb >= 128 && fn.memory_mb <= 32768 && floor(fn.memory_mb) == fn.memory_mb &&
@@ -180,9 +180,12 @@ variable "functions" {
       alltrue([for secret in fn.secret_reads : can(regex("^projects/[^/]+/secrets/[^/]+(/versions/[^/]+)?$", secret))]) &&
       alltrue([for secret in values(fn.secrets) : contains(fn.secret_reads, secret)]) &&
       # The bootstrap role is operator-invoked only: its own function, never exposed or triggered.
-      (!contains(fn.roles, "bootstrap") || (length(fn.roles) == 1 && length(fn.http) == 0))
+      (!contains(fn.roles, "bootstrap") || (length(fn.roles) == 1 && length(fn.http) == 0)) &&
+      # The notifier role (M7) is its own service: the only one that calls out to operator-chosen hosts and reads
+      # the channel secrets. It serves no HTTP and is reached only by its Pub/Sub push subscription.
+      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public))
     ])
-    error_message = "Functions need a short lowercase id (service account ids hold <name>-<id> within 30 characters), valid roles, limits, ingress, distinct bindings and Secret Manager resource names for their secret reads; bootstrap stands alone."
+    error_message = "Functions need a short lowercase id (service account ids hold <name>-<id> within 30 characters), valid roles, limits, ingress, distinct bindings and Secret Manager resource names for their secret reads; bootstrap and notifier stand alone."
   }
   validation {
     condition     = alltrue([for role in ["ingest", "api"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])

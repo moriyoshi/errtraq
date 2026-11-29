@@ -992,7 +992,8 @@ function inspect(input: unknown): {
               settings: {
                 ...config.settings,
                 notifier: {
-                  ...NOTIFIER_ROLE_DEFAULTS,
+                  ...(stack.platform.manifest.notifierRoleSettings ??
+                    NOTIFIER_ROLE_DEFAULTS),
                   ...config.settings?.notifier,
                 },
               },
@@ -2665,7 +2666,7 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
  * Cross-field rules of `alerts`. Alerts need a platform that can run the notifier (rejected, not
  * ignored, where it cannot: notifications nothing delivers would be a silent degradation), the
  * `notifier` role; `features.notifications` is not a way to switch the topic on without a consumer.
- * Standalone supports alerts (M7b); TODO(M7d): the function platforms do.
+ * Standalone (M7b) and the function platforms (M7d) support alerts.
  */
 function validateAlerts(
   stack: StackConfig,

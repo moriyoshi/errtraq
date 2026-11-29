@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { runAlertsE2e } from "./alerts-e2e.mjs";
 import { startEmulators, unavailable } from "./containers.mjs";
 import { runE2e } from "./e2e.mjs";
 
@@ -42,6 +43,7 @@ try {
     for (const [name, value] of Object.entries(emulators.env))
       process.env[name] = value;
     await runE2e(emulators);
+    await runAlertsE2e(emulators);
   }
 } catch (error) {
   console.error(

@@ -379,13 +379,25 @@ try {
     if (groupedOnly) throw fifoOnlyComplete;
     // Shared mode puts `archive.project` on the consumer's queue, which a function platform
     // rejects once the archive role exists (D6), so the shared-to-per-topic transition is
-    // checked on the archive-free stack. (M7a: this stack used `features.notifications`; the
-    // flag is rejected without an `alerts` section and no platform runs the notifier yet.)
+    // checked on the archive-free stack. A stack with `alerts` needs per-topic queues (M7d), so
+    // the change under test is the one an operator makes to turn alerts on: the shared queue
+    // becomes per-topic, and the `notifications` queue, its trigger and the `notifier` function
+    // appear next to the `record` queue (grouped recording is the default on SQS).
     const featureStack = variant(original, {
       name: "m3a2-feature",
       protection: "disposable",
     });
-    const featureNext = variant(featureStack, { queue: perTopic.queue });
+    const featureNext = variant(featureStack, {
+      queue: perTopic.queue,
+      alerts: {
+        channels: {
+          ops: {
+            type: "slack",
+            urlRef: `arn:aws:secretsmanager:us-east-1:${account}:secret:errtraq/alerts-ops-AbCdEf`,
+          },
+        },
+      },
+    });
     const featureDir = resolve(temp, "feature");
     mkdirSync(featureDir, { recursive: true });
     function writeFeature(next) {
@@ -452,8 +464,12 @@ try {
         featureDir,
       ),
     );
-    assertQueueTransition(featurePlan, featureView, featureNextView);
-    console.log("PASS three-topic shared-to-per-topic change plan");
+    assertQueueTransition(featurePlan, featureView, featureNextView, [
+      "notifier",
+    ]);
+    console.log(
+      "PASS three-topic shared-to-per-topic change plan with the notifier",
+    );
     writeFeature(featureStack);
     tf(featureDir, "destroy", "-auto-approve", "-input=false");
     await verifyCleanup(c, featureStack.name);

@@ -84,6 +84,7 @@ const role = z.enum([
   "record",
   "cron",
   "archive",
+  "notifier",
   "bootstrap",
 ]);
 /**
@@ -424,6 +425,8 @@ export const manifest: PlatformManifest = {
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   // The archive tier on GCP is deferred (GCP_PLAN D14).
   supportsArchive: false,
+  // M7d: the `notifier` role is a service of its own that consumes `notifications` over push.
+  supportsAlerts: true,
   reservedBindings: [
     "PORT",
     "ERRTRAQ_HOST",

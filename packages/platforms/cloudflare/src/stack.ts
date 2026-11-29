@@ -117,6 +117,7 @@ const role = z.enum([
   "cron",
   "bootstrap",
   "archive",
+  "notifier",
 ]);
 const accountId = z.string().regex(/^[0-9a-f]{32}$/);
 const hostname = z
@@ -368,6 +369,9 @@ export const manifest: PlatformManifest = {
   // settings for a stack that selects an archive; a Worker has no memory or timeout setting, so
   // only the CPU time of a batch write is raised (the 5-minute maximum of a paid plan).
   supportsArchive: true,
+  // M7d: the `notifier` role is a Worker of its own (queue consumer for `notifications`).
+  supportsAlerts: true,
+  notifierRoleSettings: {},
   archiveRoleSettings: { cpuMs: ARCHIVE_CPU_MS },
   reservedBindings: [
     LOG_LEVEL_ENV,

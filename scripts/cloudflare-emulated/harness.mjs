@@ -23,7 +23,13 @@ const queueName = (physical) => `e2e-${physical}`;
 
 // Builds the five-role Cloudflare stack (D1, Queues, R2) and runs it on Miniflare. Shared by the
 // hand-rolled envelope run (`e2e.test.mjs`) and the real-SDK run (`sdk.test.mjs`).
-export async function startWorkersStack(prefix) {
+//
+// `options.alerts` (M7d) adds the stack's `alerts` section: the queue becomes per-topic, the platform
+// adds the `notifier` Worker, and `options.secrets` supplies the channel secrets as the secret_text
+// bindings the operator sets (a Worker secret name to its value). `options.outbound` is the harness's
+// only way to a local receiver: Miniflare's `outboundService` answers every request the notifier
+// Worker makes, so the Worker keeps its https-only sender policy and no product option exists.
+export async function startWorkersStack(prefix, options = {}) {
   let keys;
   let stack;
   let sizes;
@@ -54,9 +60,14 @@ export async function startWorkersStack(prefix) {
       ],
     }),
     store: d1Store({ accountId: ACCOUNT_ID }),
-    queue: cloudflareQueue({ accountId: ACCOUNT_ID, maxBatchWaitSec: 0 }),
+    queue: cloudflareQueue({
+      accountId: ACCOUNT_ID,
+      maxBatchWaitSec: 0,
+      ...(options.alerts ? { mode: "per-topic" } : {}),
+    }),
     blob: r2Blob({ accountId: ACCOUNT_ID }),
     kv: d1Kv({ accountId: ACCOUNT_ID }),
+    ...(options.alerts ? { alerts: options.alerts } : {}),
     outputs: { ingest_url: output("platform", "ingest_url") },
   });
   mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
@@ -109,12 +120,18 @@ export async function startWorkersStack(prefix) {
       });
     if (fn.roles.includes("bootstrap"))
       config.bindings.ERRTRAQ_BOOTSTRAP_TOKEN = TOKEN;
+    // The channel secrets: secret_text bindings, set outside Terraform in a deployment.
+    for (const read of fn.secretReads)
+      config.bindings[read.identifier] = options.secrets?.[read.identifier];
     return {
       name: fn.id,
       modules: true,
       scriptPath: file,
       compatibilityDate: "2026-01-01",
       ...config,
+      ...(fn.roles.includes("notifier") && options.outbound
+        ? { outboundService: options.outbound }
+        : {}),
       ...(consumes.length
         ? {
             queueConsumers: Object.fromEntries(
@@ -136,12 +153,12 @@ export async function startWorkersStack(prefix) {
   await mf.ready;
   const call = async (name, path, init = {}) =>
     (await mf.getWorker(name)).fetch(`http://${name}.test${path}`, init);
-  const jwt = (org) =>
+  const jwt = (org, scopes = ["event:read", "event:write"]) =>
     mintErrtraqJwt({
       privateJwk: keys.privateJwk,
       issuer: "errtraq:cloudflare-e2e",
       org,
-      scopes: ["event:read", "event:write"],
+      scopes,
     });
   return {
     mf,

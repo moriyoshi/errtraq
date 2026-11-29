@@ -1,0 +1,139 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`AWS Lambda alerts stack > runs the notifier as an unexposed function with the consume grant and the secrets 1`] = `
+{
+  "function": {
+    "architecture": "x86_64",
+    "artifact": "build/notifier.zip",
+    "auth_type": "NONE",
+    "environment": {
+      "ERRTRAQ_LOG_LEVEL": "info",
+      "ERRTRAQ_QUEUE_SOURCE_NOTIFICATIONS": "\${module.queue.queues["notifications"]["arn"]}",
+      "ERRTRAQ_STORE_TABLE": "\${module.store.table_name}",
+    },
+    "ephemeral_storage_mb": 512,
+    "http": [],
+    "memory_mb": 512,
+    "package_type": "Zip",
+    "policies": [
+      "\${module.store.policies["read"]["primary"]}",
+      "\${module.queue.policies["consume"]["notifications"]}",
+    ],
+    "roles": [
+      "notifier",
+    ],
+    "secret_reads": [
+      "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/alerts-ops-AbCdEf",
+      "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/alerts-hook-AbCdEf",
+      "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/alerts-hook-signing-AbCdEf",
+    ],
+    "secrets": {},
+    "timeout_sec": 30,
+  },
+  "trigger": {
+    "batch_size": 10,
+    "function_id": "notifier",
+    "resource": "\${module.queue.queues["notifications"]["arn"]}",
+    "topics": [
+      "notifications",
+    ],
+    "visibility_timeout_sec": 180,
+  },
+}
+`;
+
+exports[`Cloud Run alerts stack > runs the notifier service with push and the Secret Manager reads 1`] = `
+{
+  "function": {
+    "command": [
+      "node",
+      "/app/notifier/index.mjs",
+    ],
+    "concurrency": 80,
+    "cpu": 1,
+    "environment": {
+      "ERRTRAQ_LOG_LEVEL": "info",
+      "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
+      "ERRTRAQ_QUEUE_SOURCE_NOTIFICATIONS": "\${module.queue.queues["notifications"]["subscription"]}",
+      "ERRTRAQ_STORE_DATABASE": "\${module.store.database_id}",
+    },
+    "http": [],
+    "ingress": "internal",
+    "max_instances": 20,
+    "memory_mb": 512,
+    "min_instances": 0,
+    "policies": [
+      "\${module.store.policies["read"]["primary"]}",
+      "\${module.queue.policies["consume"]["notifications"]}",
+    ],
+    "public": false,
+    "roles": [
+      "notifier",
+    ],
+    "secret_reads": [
+      "projects/example-project/secrets/errtraq-alerts-hook",
+      "projects/example-project/secrets/errtraq-alerts-hook-signing",
+      "projects/example-project/secrets/errtraq-alerts-ops",
+    ],
+    "secrets": {},
+    "timeout_sec": 30,
+    "vpc_egress": "private-ranges-only",
+  },
+  "trigger": {
+    "ack_deadline_sec": 180,
+    "dlq_enabled": true,
+    "function_id": "notifier",
+    "max_backoff_sec": 600,
+    "max_delivery_attempts": 5,
+    "min_backoff_sec": 10,
+    "ordered": false,
+    "push_path": "/_errtraq/push/notifications",
+    "subscription": "\${module.queue.queues["notifications"]["subscription"]}",
+    "topics": [
+      "notifications",
+    ],
+  },
+}
+`;
+
+exports[`Cloudflare Workers alerts stack > runs the notifier Worker with the channel secret names and its queue consumer 1`] = `
+{
+  "consumer": {
+    "batch_size": 10,
+    "dlq_name": "\${module.queue.queues["notifications"]["dlq_name"]}",
+    "function_id": "notifier",
+    "max_batch_wait_sec": 5,
+    "max_concurrency": null,
+    "max_retries": 4,
+    "queue_id": "\${module.queue.queues["notifications"]["id"]}",
+    "queue_name": "\${module.queue.queues["notifications"]["name"]}",
+    "retry_delay_sec": null,
+  },
+  "function": {
+    "artifact": "build/notifier.zip",
+    "cpu_ms": null,
+    "d1": {
+      "ERRTRAQ_STORE_D1": "\${module.store.database_id}",
+    },
+    "exposure": {
+      "kind": "none",
+    },
+    "http": [],
+    "queues": {},
+    "r2": {},
+    "roles": [
+      "notifier",
+    ],
+    "secret_names": [
+      "ERRTRAQ_SECRET_ALERTS_HOOK",
+      "ERRTRAQ_SECRET_ALERTS_HOOK_SIGNING",
+      "ERRTRAQ_SECRET_ALERTS_OPS",
+    ],
+    "subrequests": null,
+    "vars": {
+      "ERRTRAQ_LOG_LEVEL": "info",
+      "ERRTRAQ_QUEUE_SOURCE_NOTIFICATIONS": "\${module.queue.queues["notifications"]["name"]}",
+    },
+  },
+}
+`;

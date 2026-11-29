@@ -66,6 +66,7 @@ const result = spawnSync(
     "scripts/cloudflare-emulated/e2e.test.mjs",
     "scripts/cloudflare-emulated/sdk.test.mjs",
     "scripts/cloudflare-emulated/ui.test.mjs",
+    "scripts/cloudflare-emulated/alerts.test.mjs",
     ...(archive ? ["scripts/cloudflare-emulated/archive.test.mjs"] : []),
   ],
   {

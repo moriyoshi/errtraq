@@ -53,7 +53,7 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-zA-Z0-9_-]{1,23}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "bootstrap"], role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap"], role)]) &&
       contains(["Zip", "Image"], fn.package_type) &&
       fn.ephemeral_storage_mb >= 512 && fn.ephemeral_storage_mb <= 10240 && floor(fn.ephemeral_storage_mb) == fn.ephemeral_storage_mb &&
       alltrue([for role in fn.http : contains(["ingest", "api"], role) && contains(fn.roles, role)]) &&
@@ -69,7 +69,10 @@ variable "functions" {
       (!contains(fn.roles, "bootstrap") || (length(fn.roles) == 1 && length(fn.http) == 0 && !contains(keys(fn.environment), "ERRTRAQ_BOOTSTRAP_SECRET_NAME") && !contains(keys(fn.secrets), "ERRTRAQ_BOOTSTRAP_SECRET_NAME"))) &&
       # The archive role is its own container-image function (D6): it loads the DuckDB engine, has no URL and
       # is reached only by its queue and its EventBridge schedules.
-      (!contains(fn.roles, "archive") || (length(fn.roles) == 1 && fn.package_type == "Image" && length(fn.http) == 0))
+      (!contains(fn.roles, "archive") || (length(fn.roles) == 1 && fn.package_type == "Image" && length(fn.http) == 0)) &&
+      # The notifier role (M7) is its own function: it is the only one that calls out to operator-chosen hosts and
+      # reads the channel secrets, so it has no URL and is reached only by its queue.
+      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0))
     ])
     error_message = "Functions must have valid roles, limits, artifact, distinct bindings and Secrets Manager ARN read grants."
   }

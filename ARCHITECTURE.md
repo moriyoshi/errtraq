@@ -586,8 +586,8 @@ staged rollout, cost assumptions and unconfirmed AWS/emulator behavior.
 M7a is the shared model of alerts; delivery (the notifier and the channel senders) is M7b, the rules API and
 UI M7c, and the function-platform wiring M7d. A stack with an `alerts` section is **rejected** on a platform
 that cannot run the notifier (`PlatformManifest.supportsAlerts` absent), so no notification is produced that
-nothing delivers. Only the standalone platform sets it so far (M7b); Lambda, Cloud Run and Workers stay
-rejected until M7d.
+nothing delivers. The standalone platform (M7b) and the function platforms, AWS Lambda, Cloud Run and
+Cloudflare Workers (M7d), set it.
 
 - **Rules** are `Project.alertRules?: AlertRule[]` (like `rateLimits`, plain project data in every store; no new
   repository method), with `alertRulesVersion?: number` for the optimistic-concurrency check the rules API
@@ -676,6 +676,40 @@ rejected until M7d.
   `read` and `write`; the notifier holds store `read` (project, issue, event) and no KV. The channel secret
   references are read by the notifier's function only (`secretReads`, selection `alerts`). The feature flag is
   derived from `alerts`; `features.notifications` alone is rejected, as is a `notifier` role without `alerts`.
+- **Function platforms (M7d).** Each wires the always-split `notifier` role the way `archive` was wired, and adds
+  nothing to the stack schema (the `notifier` role joins each platform's role enum and `supportsAlerts` is set;
+  `notifierRoleSettings` lets a platform without timeouts, Workers, give the role no setting). The platform
+  handlers take the stack's `alerts` section (a `DeployedPlan` field), build one `AlertEmitter` in the evaluating
+  roles that hold what it needs (store read, KV, the producer: the direct consumer, the record handler, the API)
+  and pass the API the channel names and types only; the notifier role builds `NotifierService` from the store and
+  the queue, with a secret source over the platform's secret store. A notifier function without the `alerts`
+  section or a secret source refuses to start, and a platform handler that does not host the role keeps retrying a
+  `notifications` delivery until the dead-letter policy takes it.
+  - **AWS Lambda:** a `notifier` function (30 s default, no function URL, never grouped), the per-topic
+    `notifications` SQS queue with its event source mapping and DLQ, and `secretsmanager:GetSecretValue` on the
+    channel secret ARNs for that function alone. The API and the record (or direct consumer) function hold the
+    produce grant and KV `read`/`write`. The function URL CORS block of the API gains `DELETE`, `if-match` and
+    `etag` (the rules API's version protocol). The notifier calls out to the channel hosts: a function attached to
+    a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create.
+  - **Cloud Run:** a `notifier` service (not public, no HTTP role), a `notifications` Pub/Sub topic with a push
+    subscription whose OIDC identity is the one the other consumers use, and `secretAccessor` bindings on the
+    channel secrets for that service's account alone. A service on a VPC with `vpcEgress: "all-traffic"` needs
+    Cloud NAT.
+  - **Cloudflare Workers:** a `notifier` Worker (queue consumer for `notifications`, no routes, no CPU setting),
+    the `notifications` queue and consumer, and the channel references as Worker secret names: a `secret_text`
+    binding the operator sets outside Terraform on that Worker only (the `secret_names` output lists them).
+    Cloudflare has no `record` role, so the direct consumer evaluates.
+  - **Not delivered to the notifier:** the public API origin (`ERRTRAQ_PUBLIC_API_URL`) reaches only the API
+    function in every module, so the notifier renders without issue links on a function platform until the
+    modules deliver it to that role too (TODO).
+  - **Test-only receiver.** No stack field, environment variable or handler option reaches the sender's
+    `allowInsecureLoopback`; only the standalone platform's `ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS` exists. The
+    function-platform emulated runs keep the https policy and divert the channel host from outside the code
+    under test: AWS (`packages/platforms/aws-lambda/src/alerts.emulated.test.ts`, in `pnpm test:aws-emulated`)
+    replaces the global `fetch` of the test process; Cloud Run (`scripts/gcp-emulated/alerts-e2e.mjs`, in
+    `pnpm test:gcp-emulated`) runs the built `shared` and `notifier` services and gives the notifier process a Node
+    preload that answers Secret Manager and routes the host; Workers (`scripts/cloudflare-emulated/alerts.test.mjs`,
+    in `pnpm test:cloudflare-emulated`) uses Miniflare's `outboundService`.
 
 ## Archival job (moving events from the active store to Iceberg)
 

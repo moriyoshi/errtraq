@@ -10,6 +10,8 @@ export { createDirectoryUiHandler } from "./ui-files.js";
 
 import {
   type ActiveStore,
+  AlertEmitter,
+  type AlertsStackConfig,
   ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
   ArchiveWorker,
@@ -30,6 +32,8 @@ import {
   IngestService,
   type KV,
   type Logger,
+  NOTIFICATIONS_TOPIC,
+  NotifierService,
   parseAuthSettings,
   projectReader,
   type Queue,
@@ -82,6 +86,13 @@ export interface HandlerOptions {
    * archive role, or the cron role without an archive) runs it. Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
+  /**
+   * The stack's `alerts` section (M7d). The roles that learn a transition (the direct consumer,
+   * the record handler and the API's `resolved` change) evaluate the rules and publish to
+   * `notifications`; the `notifier` role consumes it and reads the channel secrets through
+   * `secretSource` (Secrets Manager). Needs `secretSource` on the notifier.
+   */
+  alerts?: AlertsStackConfig;
   /** Reads the peppers and the suppression secret of `subjectIndex` (Secrets Manager). */
   secretSource?: Pick<SecretSource, "read">;
   /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
@@ -213,6 +224,27 @@ export function createHandler(
       logger: log,
     });
   })();
+  // Alerts (M7d). The emitter exists only in the roles that learn a transition and hold what it
+  // needs (store read for the project's rules, KV markers, the producer for `notifications`); the
+  // notifier role never evaluates. Channel names and types reach the API, never the references.
+  const alertEmitter =
+    options.alerts &&
+    (roles.includes("api") ||
+      roles.includes("record") ||
+      (roles.includes("consumer") && options.recordMode !== "grouped")) &&
+    adapters.store &&
+    adapters.kv &&
+    adapters.queue
+      ? new AlertEmitter({
+          kv: adapters.kv,
+          clock,
+          producer: adapters.queue.producer,
+          projects: adapters.store.projects,
+          logger: log,
+        })
+      : undefined;
+  if (options.alerts && roles.some((r) => r === "record") && !alertEmitter)
+    throw new Error("Alert adapters are missing");
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -227,6 +259,17 @@ export function createHandler(
         logger: log,
         archive: adapters.archive,
         ...(subjects ? { erasure: subjects.service } : {}),
+        ...(alertEmitter ? { alerts: alertEmitter } : {}),
+        ...(options.alerts
+          ? {
+              alertChannels: Object.fromEntries(
+                Object.entries(options.alerts.channels).map(([name, ch]) => [
+                  name,
+                  { type: ch.type },
+                ]),
+              ),
+            }
+          : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
@@ -298,7 +341,10 @@ export function createHandler(
                     ? projectReader(adapters.store)
                     : undefined,
               }
-            : { store: adapters.store }),
+            : {
+                store: adapters.store,
+                ...(alertEmitter ? { alerts: alertEmitter } : {}),
+              }),
           // Symbolication reads debug-ID owners only (`release-read`), in both record modes.
           releases: adapters.store ? releaseReader(adapters.store) : undefined,
           blobs: adapters.blob,
@@ -323,9 +369,33 @@ export function createHandler(
           kv: adapters.kv,
           rateRejection: options.rateRejection,
           logger: log,
+          ...(alertEmitter ? { alerts: alertEmitter } : {}),
           ...(subjects ? { suppression: subjects.suppression } : {}),
         })
       : undefined;
+  // The notifier role (M7d): consumes `notifications`, reads the channel secrets and calls out.
+  const alertSecretSource = options.secretSource;
+  if (roles.includes("notifier") && !(options.alerts && alertSecretSource))
+    throw new Error(
+      "The notifier needs the stack's alerts and a secret source",
+    );
+  const notifier =
+    roles.includes("notifier") &&
+    options.alerts &&
+    alertSecretSource &&
+    adapters.store &&
+    adapters.queue
+      ? new NotifierService({
+          store: adapters.store,
+          secrets: alertSecretSource as SecretSource,
+          channels: options.alerts.channels,
+          logger: log,
+          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
+          retryDelay: adapters.queue.capabilities.delay,
+        })
+      : undefined;
+  if (roles.includes("notifier") && !notifier)
+    throw new Error("Notifier adapters are missing");
   // The function hosting `erasure-worker`: the archive role with the archival worker's lease
   // discipline and the archive, or (no archive in the stack) the cron role with a lease-only
   // holder. `retention`, where it runs, also compacts and expires the subject index.
@@ -368,7 +438,12 @@ export function createHandler(
       : undefined;
   const dispatch: BatchHandler = async (batch) => {
     const results: Awaited<ReturnType<BatchHandler>> = [];
-    for (const topic of ["ingest", "record", ARCHIVE_PROJECT_TOPIC]) {
+    for (const topic of [
+      "ingest",
+      "record",
+      ARCHIVE_PROJECT_TOPIC,
+      NOTIFICATIONS_TOPIC,
+    ]) {
       const selected = batch.filter((delivery) => delivery.topic === topic);
       if (!selected.length) continue;
       const handler =
@@ -376,7 +451,9 @@ export function createHandler(
           ? consumer?.handle
           : topic === "record"
             ? record?.handle
-            : archival?.handle;
+            : topic === NOTIFICATIONS_TOPIC
+              ? notifier?.handle
+              : archival?.handle;
       if (!handler)
         results.push(
           ...selected.map((delivery) => ({
@@ -390,7 +467,8 @@ export function createHandler(
       if (
         delivery.topic !== "ingest" &&
         delivery.topic !== "record" &&
-        delivery.topic !== ARCHIVE_PROJECT_TOPIC
+        delivery.topic !== ARCHIVE_PROJECT_TOPIC &&
+        delivery.topic !== NOTIFICATIONS_TOPIC
       )
         results.push({ deliveryId: delivery.id, action: "retry" });
     return results;
@@ -404,7 +482,10 @@ export function createHandler(
       throw new Error("Invalid Lambda event");
     }
     if ("Records" in event) {
-      if ((!consumer && !record && !archival) || !adapters.queue?.push)
+      if (
+        (!consumer && !record && !archival && !notifier) ||
+        !adapters.queue?.push
+      )
         throw new Error("Queue consumer is unavailable");
       return adapters.queue.push.handle(event, dispatch);
     }

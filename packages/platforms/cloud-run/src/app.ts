@@ -1,5 +1,7 @@
 import {
   type ActiveStore,
+  AlertEmitter,
+  type AlertsStackConfig,
   ARCHIVE_PROJECT_TOPIC,
   type AuthSettings,
   type BatchHandler,
@@ -18,6 +20,8 @@ import {
   IngestService,
   type KV,
   type Logger,
+  NOTIFICATIONS_TOPIC,
+  NotifierService,
   projectReader,
   type Queue,
   type RateRejectionConfig,
@@ -59,7 +63,14 @@ export interface HandlerOptions {
    * no archive role). Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
-  /** Reads the peppers and the suppression secret of `subjectIndex` (Secret Manager). */
+  /**
+   * The stack's `alerts` section (M7d). The roles that learn a transition (the direct consumer,
+   * the record handler and the API's `resolved` change) evaluate the rules and publish to
+   * `notifications`; the `notifier` role consumes it and reads the channel secrets through
+   * `secretSource` (Secret Manager).
+   */
+  alerts?: AlertsStackConfig;
+  /** Reads the peppers, the suppression secret and the channel secrets (Secret Manager). */
   secretSource?: Pick<SecretSource, "read">;
   /** The function's timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
@@ -179,6 +190,27 @@ export function createHandler(
       logger: log,
     });
   })();
+  // Alerts (M7d): the emitter exists only in the roles that learn a transition and hold store
+  // read, KV and the producer; the notifier never evaluates. The API gets channel names and
+  // types, never the secret references.
+  const alertEmitter =
+    options.alerts &&
+    (roles.includes("api") ||
+      roles.includes("record") ||
+      (roles.includes("consumer") && options.recordMode !== "grouped")) &&
+    adapters.store &&
+    adapters.kv &&
+    adapters.queue
+      ? new AlertEmitter({
+          kv: adapters.kv,
+          clock,
+          producer: adapters.queue.producer,
+          projects: adapters.store.projects,
+          logger: log,
+        })
+      : undefined;
+  if (options.alerts && roles.includes("record") && !alertEmitter)
+    throw new Error("Alert adapters are missing");
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -192,6 +224,17 @@ export function createHandler(
         clock,
         logger: log,
         ...(subjects ? { erasure: subjects.service } : {}),
+        ...(alertEmitter ? { alerts: alertEmitter } : {}),
+        ...(options.alerts
+          ? {
+              alertChannels: Object.fromEntries(
+                Object.entries(options.alerts.channels).map(([name, ch]) => [
+                  name,
+                  { type: ch.type },
+                ]),
+              ),
+            }
+          : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
@@ -221,7 +264,10 @@ export function createHandler(
                     ? projectReader(adapters.store)
                     : undefined,
               }
-            : { store: adapters.store }),
+            : {
+                store: adapters.store,
+                ...(alertEmitter ? { alerts: alertEmitter } : {}),
+              }),
           releases: adapters.store ? releaseReader(adapters.store) : undefined,
           blobs: adapters.blob,
           recordMode: options.recordMode,
@@ -245,9 +291,32 @@ export function createHandler(
           kv: adapters.kv,
           rateRejection: options.rateRejection,
           logger: log,
+          ...(alertEmitter ? { alerts: alertEmitter } : {}),
           ...(subjects ? { suppression: subjects.suppression } : {}),
         })
       : undefined;
+  // The notifier role (M7d): consumes `notifications`, reads the channel secrets and calls out.
+  if (roles.includes("notifier") && !(options.alerts && options.secretSource))
+    throw new Error(
+      "The notifier needs the stack's alerts and a secret source",
+    );
+  const notifier =
+    roles.includes("notifier") &&
+    options.alerts &&
+    options.secretSource &&
+    adapters.store &&
+    adapters.queue
+      ? new NotifierService({
+          store: adapters.store,
+          secrets: options.secretSource as SecretSource,
+          channels: options.alerts.channels,
+          logger: log,
+          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
+          retryDelay: adapters.queue.capabilities.delay,
+        })
+      : undefined;
+  if (roles.includes("notifier") && !notifier)
+    throw new Error("Notifier adapters are missing");
   // Without an archive (Cloud Run has none) the cron role hosts the erasure worker with a
   // lease-only holder; the stack only schedules the job there when it has a subject index.
   const erasureHost =
@@ -284,10 +353,15 @@ export function createHandler(
       : undefined;
   const dispatch: BatchHandler = async (batch) => {
     const results: Awaited<ReturnType<BatchHandler>> = [];
-    for (const topic of ["ingest", "record"]) {
+    for (const topic of ["ingest", "record", NOTIFICATIONS_TOPIC]) {
       const selected = batch.filter((delivery) => delivery.topic === topic);
       if (!selected.length) continue;
-      const handler = topic === "ingest" ? consumer?.handle : record?.handle;
+      const handler =
+        topic === "ingest"
+          ? consumer?.handle
+          : topic === "record"
+            ? record?.handle
+            : notifier?.handle;
       if (!handler)
         results.push(
           ...selected.map((delivery) => ({
@@ -301,6 +375,7 @@ export function createHandler(
       if (
         delivery.topic !== "ingest" &&
         delivery.topic !== "record" &&
+        delivery.topic !== NOTIFICATIONS_TOPIC &&
         delivery.topic !== ARCHIVE_PROJECT_TOPIC
       )
         results.push({ deliveryId: delivery.id, action: "retry" });
@@ -325,7 +400,11 @@ export function createHandler(
   app.post(`${PUSH_ROUTE_PREFIX}:physical`, async (c) => {
     const physical = c.req.param("physical");
     const push = adapters.queue?.push;
-    if (!push || (!consumer && !record) || !physicals.has(physical))
+    if (
+      !push ||
+      (!consumer && !record && !notifier) ||
+      !physicals.has(physical)
+    )
       return text(404);
     // The adapter authenticates (verifyPush), maps the `subscription` field to its consumer
     // route and answers with the status Pub/Sub understands (204 acks, anything else nacks).

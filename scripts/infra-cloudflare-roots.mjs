@@ -25,6 +25,9 @@ export const cloudflareFixtures = {
   "cloudflare-erasure": await load("cloudflare-erasure.ts"),
   // M6h: the web UI as static assets of the API Worker, Access sign-in and the browser origins.
   "cloudflare-ui": await load("cloudflare-ui.ts"),
+  // M7d: alerts add the `notifier` Worker, the `notifications` queue consumer and the channel
+  // secret names (secret_text bindings set outside Terraform).
+  "cloudflare-alerts": await load("cloudflare-alerts.ts"),
 };
 // The sign-in, CORS and UI-hash variables are compared by name (their values are JSON and a hash).
 const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256"]`;

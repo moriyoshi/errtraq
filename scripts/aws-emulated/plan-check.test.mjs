@@ -95,4 +95,46 @@ describe("deployment change plans", () => {
     fns.resource_changes.pop();
     expect(() => assertFunctionTransition(fns, oldView, newView)).toThrow();
   });
+  it("accepts the resources of an added function and nothing else", async () => {
+    const { assertQueueTransition } = await import("./plan-check.mjs");
+    const before = { triggers: [{ kind: "queue", physical: "ingest" }] };
+    const after = {
+      triggers: [
+        { kind: "queue", physical: "ingest" },
+        { kind: "queue", physical: "notifications" },
+      ],
+    };
+    const created = (module, type, name, key) => ({
+      mode: "managed",
+      type,
+      address: `module.${module}.${type}.${name}["${key}"]`,
+      change: { actions: ["create"] },
+    });
+    const entries = [
+      ...[
+        ["queue", "aws_sqs_queue", "queue"],
+        ["queue", "aws_sqs_queue", "dlq"],
+        ["queue", "aws_cloudwatch_metric_alarm", "dlq_messages"],
+        ["queue", "aws_cloudwatch_metric_alarm", "queue_age"],
+        ["platform", "aws_lambda_event_source_mapping", "queue"],
+      ].map(([module, type, name]) =>
+        created(module, type, name, "notifications"),
+      ),
+      created("platform", "aws_cloudwatch_metric_alarm", "errors", "notifier"),
+      created("platform", "aws_lambda_function", "function", "notifier"),
+      created("platform", "aws_iam_role", "function", "notifier"),
+      created("platform", "aws_cloudwatch_log_group", "function", "notifier"),
+    ];
+    const plan = { resource_changes: entries };
+    expect(() =>
+      assertQueueTransition(plan, before, after, ["notifier"]),
+    ).not.toThrow();
+    // Without declaring the function the extra resources are unexpected.
+    expect(() => assertQueueTransition(plan, before, after)).toThrow();
+    // A resource of another function is still refused.
+    entries.push(created("platform", "aws_iam_role", "function", "other"));
+    expect(() =>
+      assertQueueTransition(plan, before, after, ["notifier"]),
+    ).toThrow();
+  });
 });

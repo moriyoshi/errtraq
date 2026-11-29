@@ -40,6 +40,8 @@ export const gcpFixtures = {
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
+  // M7d: alerts add the `notifier` service, its push subscription and the channel secret reads.
+  "gcp-fs-alerts": await load("gcp-firestore-alerts.ts"),
 };
 export const IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/app@sha256:${"a".repeat(64)}`;
 
@@ -192,7 +194,10 @@ export function prepareGcpRoot(parent, name, version) {
   const secretReads = Object.fromEntries(
     view.functions.map((fn) => [
       fn.id,
-      fn.secretReads.map((item) => render(item.identifier, item.selection)),
+      // The module's grants are keyed by `<function>|<secret>`, so Terraform lists them sorted.
+      fn.secretReads
+        .map((item) => render(item.identifier, item.selection))
+        .sort(),
     ]),
   );
   const queues = Object.fromEntries(

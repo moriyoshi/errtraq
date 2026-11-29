@@ -57,6 +57,7 @@ const role = z.enum([
   "record",
   "cron",
   "archive",
+  "notifier",
   "bootstrap",
 ]);
 /** Where a container-image function finds its image: an ECR image reference, tag or digest. */
@@ -416,6 +417,8 @@ export const manifest: PlatformManifest = {
   deliversConfigBindings: true,
   deliversIngestRateLimit: true,
   groupedRecordQueues: ["queue-sqs"],
+  // M7d: the `notifier` role is a function of its own that consumes `notifications`.
+  supportsAlerts: true,
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   infrastructureConfigReferences: {
     logLevel: "string",

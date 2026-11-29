@@ -14,7 +14,17 @@ export function assertRepeatPlan(plan) {
   }
 }
 
-export function assertQueueTransition(plan, before, after) {
+/**
+ * `addedFunctions` names the functions the change creates together with its queues (a stack that
+ * gains alerts gains the `notifier` function): each brings its own role, log group, function and
+ * errors alarm, and nothing else.
+ */
+export function assertQueueTransition(
+  plan,
+  before,
+  after,
+  addedFunctions = [],
+) {
   const oldKeys = new Set(
     before.triggers.filter((t) => t.kind === "queue").map((t) => t.physical),
   );
@@ -39,6 +49,12 @@ export function assertQueueTransition(plan, before, after) {
             `${action} module.${module}.${type}.${name}[${JSON.stringify(key)}]`,
           );
   }
+  for (const id of addedFunctions)
+    expected.push(
+      `create module.platform.aws_cloudwatch_metric_alarm.errors[${JSON.stringify(id)}]`,
+    );
+  const addedAddress = (address) =>
+    addedFunctions.some((id) => address.endsWith(`[${JSON.stringify(id)}]`));
   const actual = [];
   for (const resource of plan.resource_changes ?? []) {
     if (resource.mode !== "managed") continue;
@@ -59,7 +75,8 @@ export function assertQueueTransition(plan, before, after) {
       );
     else if (
       actions.includes("create") &&
-      resource.type !== "aws_iam_role_policy"
+      resource.type !== "aws_iam_role_policy" &&
+      !addedAddress(resource.address)
     )
       throw new Error(`Unexpected new resource: ${resource.address}`);
   }

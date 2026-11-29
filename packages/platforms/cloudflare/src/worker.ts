@@ -140,6 +140,9 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           ...(definition.plan.subjectIndex
             ? { subjectIndex: definition.plan.subjectIndex, secretSource }
             : {}),
+          ...(definition.plan.alerts
+            ? { alerts: definition.plan.alerts, secretSource }
+            : {}),
           ...(definition.plan.archiveRetentionDays === undefined
             ? {}
             : { archiveRetentionDays: definition.plan.archiveRetentionDays }),

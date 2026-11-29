@@ -2388,5 +2388,56 @@
     "file": "main.tf",
     "find": "for id, fn in var.functions : id => contains(fn.http, \"api\") ? merge(",
     "replace": "for id, fn in var.functions : id => true ? merge("
+  },
+  {
+    "id": "lambda-notifier-role-exposed",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"notifier\") || (length(fn.roles) == 1 && length(fn.http) == 0))",
+    "replace": "true"
+  },
+  {
+    "id": "lambda-notifier-grouping-allowed",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"notifier\") || (length(fn.roles) == 1 && length(fn.http) == 0))",
+    "replace": "(!contains(fn.roles, \"notifier\") || length(fn.http) == 0)"
+  },
+  {
+    "id": "lambda-api-cors-no-delete",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "allow_methods     = [\"GET\", \"PUT\", \"POST\", \"DELETE\"]",
+    "replace": "allow_methods     = [\"GET\", \"PUT\", \"POST\"]"
+  },
+  {
+    "id": "lambda-api-cors-no-if-match",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "allow_headers     = [\"authorization\", \"content-type\", \"if-match\"]",
+    "replace": "allow_headers     = [\"authorization\", \"content-type\"]"
+  },
+  {
+    "id": "lambda-api-cors-no-etag",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "expose_headers    = [\"link\", \"etag\"]",
+    "replace": "expose_headers    = [\"link\"]"
+  },
+  {
+    "id": "run-notifier-role-exposed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"notifier\") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public))",
+    "replace": "true"
+  },
+  {
+    "id": "run-notifier-grouping-allowed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"notifier\") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public))",
+    "replace": "(!contains(fn.roles, \"notifier\") || (length(fn.http) == 0 && !fn.public))"
   }
 ]

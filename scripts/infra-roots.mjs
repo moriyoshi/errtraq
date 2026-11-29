@@ -21,6 +21,7 @@ import {
 } from "../packages/infra-gen/dist/index.js";
 import { awsLambda } from "../packages/platforms/aws-lambda/dist/stack.js";
 import shared from "../stacks/aws-dynamodb.ts";
+import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
 
@@ -54,6 +55,8 @@ function variant(base, changes) {
 export const fixtures = {
   shared,
   "per-topic": perTopic,
+  // M7d: alerts add the `notifier` function (its queue trigger and the channel secret reads).
+  alerts: alertsExample,
   "grouped-shared": variant(shared, {
     recordMode: "grouped",
     platform: awsLambda({

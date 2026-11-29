@@ -2686,3 +2686,23 @@ Implemented by a Sonnet subagent and reviewed by Claude, who re-ran `pnpm test:l
 - **Open until the owner runs it:** whether BigLake commits v3 deletion vectors (v3 is Preview), the OAuth scope, whether it accepts Cloud Run service account tokens, the vended credential key names and their scoping, and the BigQuery table-name form.
 
 Prepared by a Sonnet subagent, reviewed by Claude. Not run, and no cloud account was touched.
+
+## 2026-11-29 — M7d: alerts on the function platforms
+
+The `notifier` role is wired like `archive`: an always-split function with its own `notifications` queue, and the channel secrets granted to that function alone. A shared queue plus alerts is rejected, so alerts stacks use `mode: "per-topic"`. On Workers there is no `record` role, so the direct consumer evaluates rules.
+
+- **Loopback stays out of every function platform.** A handler option for it was tried and removed. The emulated runs instead divert the https channel host from outside the code under test:
+  - AWS: a stubbed global `fetch`.
+  - GCP: a Node `--import` preload in the built notifier bundle, which also answers Secret Manager.
+  - Workers: Miniflare's `outboundService`.
+
+  Secret grants are therefore proven by the Terraform and root tests only.
+- **`alerts.ts` was split** into a zod-free module plus `alerts-schema.ts`, so `core/runtime` can export the evaluator and notifier without pulling zod into function bundles.
+- **Workers notifier settings:** a new `PlatformManifest.notifierRoleSettings` lets the Workers manifest give the notifier no timeout setting, since a Worker has none.
+- **Terraform pitfall:** `terraform fmt` realigns the attributes of a block when a comment sits between them. That broke a mutation string once; keep comments above the `content` block.
+- **Not covered:**
+  - The notifier gets no `ERRTRAQ_PUBLIC_API_URL`, so function-platform alerts carry no links.
+  - The DLQ has no replay path.
+  - `infra:apply-emulated` was updated blind and not run.
+
+Implemented by a Sonnet subagent, reviewed by Claude. It ran all three emulated lanes, `infra:validate` (45 roots) and `infra:mutate` (294 module and 45 root mutations); Claude re-ran the build, typecheck, lint, `pnpm test` (3287 passed), `e2e:alerts`, workers-smoke and `test:cloudflare-emulated`.

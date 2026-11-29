@@ -537,6 +537,64 @@ run "reject_bootstrap_sharing_a_function" {
   }
   expect_failures = [var.functions]
 }
+# M7d: the notifier stands alone and serves no HTTP.
+run "reject_notifier_sharing_a_function" {
+  command = plan
+  variables {
+    functions = {
+      notifier = {
+        roles         = ["notifier", "consumer"]
+        http          = []
+        public        = false
+        command       = ["node", "x"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 1
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+# M7d: the notifier stands alone and serves no HTTP.
+run "reject_notifier_exposed_over_http" {
+  command = plan
+  variables {
+    functions = {
+      notifier = {
+        roles         = ["notifier"]
+        http          = ["api"]
+        public        = true
+        command       = ["node", "x"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 1
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
 run "api_settings_reach_only_the_api_service" {
   command = apply
   variables {

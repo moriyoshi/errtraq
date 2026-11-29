@@ -409,25 +409,68 @@ describe("AWS descriptor stacks", () => {
       perTopic.queue.infra.topics?.routes["archive.project"].physical,
     ).toBe("archive_project");
   });
-  it("refuses the notification topic until the Lambda platform runs the notifier", () => {
-    // M7a: notification queues are provisioned only for a stack with `alerts`, and the Lambda
-    // platform cannot run the notifier yet. TODO(M7d): provision the `notifications` queue and
-    // assert its trigger and the notifier's consume policy here.
+  it("provisions the notifications queue and the notifier only for a stack with alerts", () => {
+    const secret =
+      "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/ops-AbCdEf";
+    const alerts = {
+      channels: { ops: { type: "slack" as const, urlRef: secret } },
+    };
+    // The flag alone is refused: notifications are produced by alerts, and nothing would consume.
     expect(
       validateStack({
         ...copyStack(perTopic),
         features: { notifications: true },
       }).map((issue) => issue.path),
     ).toContain("features.notifications");
+    const enabled = { ...copyStack(perTopic), alerts };
+    expect(validateStack(enabled)).toEqual([]);
+    const view = deriveDeployment(enabled);
+    const inputs = enabled.queue.infra.inputs(enabled.queue.config, view);
+    expect(Object.keys(inputs.physical_queues ?? {})).toEqual([
+      "ingest",
+      "notifications",
+    ]);
+    // M7d: the notifier is a function of its own with the consume grant on the queue it triggers
+    // from, store read, and the channel secret read; no other function reads that secret.
+    const notifier = view.functions.find((fn) => fn.id === "notifier");
+    expect(notifier?.roles).toEqual(["notifier"]);
+    expect(notifier?.http).toEqual([]);
     expect(
-      validateStack({
-        ...copyStack(perTopic),
-        alerts: { channels: { ops: { type: "slack", urlRef: "alerts/ops" } } },
-      }),
-    ).toContainEqual({
-      path: "alerts",
-      message: "Platform aws-lambda cannot run the notifier yet",
-    });
+      notifier?.policies.map((grant) => grant.policyOutput),
+    ).toContainEqual(output("queue", "policies", "consume", "notifications"));
+    expect(
+      notifier?.policies
+        .filter((grant) => grant.selection === "store")
+        .map((grant) => grant.capability),
+    ).toEqual(["read"]);
+    expect(notifier?.secretReads.map((item) => item.identifier)).toEqual([
+      secret,
+    ]);
+    expect(
+      view.functions
+        .filter((fn) => fn.id !== "notifier")
+        .flatMap((fn) => fn.secretReads),
+    ).toEqual([]);
+    expect(
+      view.triggers
+        .filter((trigger) => trigger.kind === "queue")
+        .map((trigger) => [trigger.physical, trigger.functionId]),
+    ).toEqual([
+      ["ingest", "consumer"],
+      ["notifications", "notifier"],
+    ]);
+    // The evaluating roles produce to it; the consumer of a stack without alerts has no such grant.
+    for (const id of ["consumer", "api"])
+      expect(
+        view.functions
+          .find((fn) => fn.id === id)
+          ?.policies.map((grant) => grant.policyOutput),
+      ).toContainEqual(output("queue", "policies", "produce", "notifications"));
+    expect(
+      deriveDeployment(copyStack(perTopic)).functions.some(
+        (fn) => fn.id === "notifier",
+      ),
+    ).toBe(false);
   });
   it("threads the safe stack protection choice into both tables and the bucket", () => {
     const production = resolveStack(copyStack(shared));

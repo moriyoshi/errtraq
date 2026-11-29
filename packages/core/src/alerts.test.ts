@@ -5,9 +5,9 @@ import {
   alertFrequencyKey,
   alertMessageKey,
   alertSentKey,
-  alertsStackSchema,
   validateAlertRules,
 } from "./alerts.js";
+import { alertsStackSchema } from "./alerts-schema.js";
 
 const rule = (overrides: Record<string, unknown> = {}) => ({
   id: "r1",

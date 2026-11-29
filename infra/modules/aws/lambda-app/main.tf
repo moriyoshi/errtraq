@@ -193,14 +193,15 @@ resource "aws_lambda_function_url" "http" {
     }
   }
   # Browser access to the API from another origin (a UI hosted elsewhere): exact origins only. The
-  # application adds no CORS headers of its own on Lambda, so the response carries one policy.
+  # application adds no CORS headers of its own on Lambda, so the response carries one policy. Header names
+  # are lowercase as above; `if-match` and `etag` carry the alert rules' optimistic concurrency (M7c).
   dynamic "cors" {
     for_each = !contains(each.value.http, "ingest") && contains(each.value.http, "api") && length(var.api_cors_origins) > 0 ? [1] : []
     content {
       allow_origins     = var.api_cors_origins
-      allow_methods     = ["GET", "PUT", "POST"]
-      allow_headers     = ["authorization", "content-type"]
-      expose_headers    = ["link"]
+      allow_methods     = ["GET", "PUT", "POST", "DELETE"]
+      allow_headers     = ["authorization", "content-type", "if-match"]
+      expose_headers    = ["link", "etag"]
       allow_credentials = false
       max_age           = 86400
     }

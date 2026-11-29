@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { alertsStackSchema } from "./alerts.js";
+import { alertsStackSchema } from "./alerts-schema.js";
 import { RATE_REJECTION_BOUNDS } from "./rate-rejection.js";
 import {
   type AdapterSelection,
@@ -118,6 +118,7 @@ export const platformSchema = manifestSchema.extend({
   supportsArchive: z.boolean().optional(),
   supportsAlerts: z.boolean().optional(),
   archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
+  notifierRoleSettings: z.record(z.string(), z.unknown()).optional(),
 });
 const descriptorSchema = z.strictObject({
   module: z.strictObject({
