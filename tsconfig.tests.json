@@ -218,6 +218,12 @@
       "@moriyoshi/errtraq-store-sql/d1/stack": [
         "packages/adapters/store-sql/src/d1-stack.ts"
       ],
+      "@moriyoshi/errtraq-store-sql/libsql": [
+        "packages/adapters/store-sql/src/libsql.ts"
+      ],
+      "@moriyoshi/errtraq-store-sql/libsql/stack": [
+        "packages/adapters/store-sql/src/libsql-stack.ts"
+      ],
       "@moriyoshi/errtraq-core/runtime": ["packages/core/src/runtime.ts"],
       "@moriyoshi/errtraq-queue-pubsub": [
         "packages/adapters/queue-pubsub/src/index.ts"
