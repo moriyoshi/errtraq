@@ -20,6 +20,7 @@ import { z } from "zod";
 import shared from "../../../stacks/aws-dynamodb.js";
 import archiveExample from "../../../stacks/aws-dynamodb-archive.js";
 import perTopic from "../../../stacks/aws-dynamodb-per-topic.js";
+import kubernetes from "../../../stacks/kubernetes.js";
 import local from "../../../stacks/local.js";
 import {
   type GenerateOptions,
@@ -331,6 +332,12 @@ describe("Terraform generator", () => {
     expect(generate(local, options)).toEqual({
       kind: "not-applicable",
       reason: expect.stringContaining("no Terraform"),
+    });
+  });
+  it("explains a Kubernetes stack has Helm values, not Terraform", () => {
+    expect(generate(kubernetes, options)).toEqual({
+      kind: "not-applicable",
+      reason: expect.stringContaining("Helm values"),
     });
   });
   it("resolves module paths without consulting the working directory", () => {

@@ -1,0 +1,21 @@
+{{- $root := . }}
+{{- range $name, $w := .Values.workloads }}
+{{- if $w.port }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "errtraq.workloadName" (dict "root" $root "name" $name) }}
+  labels:
+    {{- include "errtraq.labels" (dict "root" $root "name" $name) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $w.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+{{- end }}

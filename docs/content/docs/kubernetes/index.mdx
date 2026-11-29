@@ -1,0 +1,64 @@
+---
+title: Deploying to Kubernetes
+description: Overview of the Kubernetes platform and its Helm chart.
+---
+
+The Kubernetes platform runs errtraq as one workload per role on any conformant cluster (k3s, kind, EKS, GKE, AKS or
+on-premises), installed with Helm. Every role is a Deployment (ingest, API, consumers, notifier), cron jobs are
+CronJobs, and the first organization, project and DSN come from a Helm hook Job. The shipped examples are
+`stacks/kubernetes.ts` (role-split, Ingress) and `stacks/kubernetes-shared.ts` (one shared Deployment, Gateway API).
+
+<Callout type="warn">
+The chart and the platform are verified offline: configuration, rendering and golden manifests. They have not been run
+on a cluster yet. Test your own configuration in a scratch namespace first.
+</Callout>
+
+## What you bring, and what the chart does
+
+errtraq creates none of its backing services. You provide:
+
+- PostgreSQL, MySQL or libSQL for the store;
+- Redis or Valkey for the KV (rate counters and markers; a memory KV cannot be shared by replicas);
+- NATS JetStream with authentication for the queue (`natsQueue`; use `mode: "per-topic"` when the stack has alerts);
+- an S3-compatible bucket with path-style addressing;
+- an ingress controller or Gateway API implementation, TLS and DNS, and a CNI that enforces NetworkPolicy.
+
+The chart installs, per release: a Deployment, ServiceAccount and (for HTTP roles) Service per role; HPA and
+PodDisruptionBudget where the stack asks for them; a CronJob per scheduled job with `concurrencyPolicy: Forbid`; the
+bootstrap hook Job; NetworkPolicy; and an Ingress or HTTPRoutes. It creates no cluster-scoped object, no Role or
+RoleBinding, and no CRD.
+
+## The flow
+
+<Steps>
+<Step>
+### Write or copy a stack file
+
+See [platforms](/docs/stack-config/platforms) for the settings. Each `variable("NAME")` in the example names a key of the
+Secret you create; no value is in the stack.
+</Step>
+<Step>
+### Build and push the image, then generate the values
+
+`errtraq build`, push the image, then `errtraq infra generate --image-digest <digest>`. See
+[build and install](/docs/kubernetes/build-and-install).
+</Step>
+<Step>
+### Create the Secrets and install the chart
+
+`helm upgrade --install` with the generated values. The generated `README.md` lists the Secret keys and each workload that
+receives them.
+</Step>
+<Step>
+### Operate it
+
+Upgrades, rollbacks, secret rotation and the security model: see [operations](/docs/kubernetes/operations).
+</Step>
+</Steps>
+
+## Quick start on a laptop cluster
+
+The chart vendors small Postgres, Valkey and NATS charts as dependencies for trying errtraq out. They are off by
+default and they are not for production: one replica, no backups, no TLS. Each reads its password or token from a Secret
+you create first, so no credential is ever in a values file. See `infra/helm/errtraq/ci/quickstart.values.yaml` and the
+chart README.

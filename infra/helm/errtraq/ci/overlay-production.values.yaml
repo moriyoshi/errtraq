@@ -1,0 +1,12 @@
+# What the operator adds to the generated values on a real cluster (not stack-derived).
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  egress:
+    enabled: true
+    to:
+      - ipBlock:
+          cidr: 10.20.0.0/16

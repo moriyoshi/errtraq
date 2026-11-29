@@ -1,0 +1,24 @@
+apiVersion: v2
+name: errtraq
+description: errtraq, a Sentry-compatible issue tracker, as one workload per role on any conformant Kubernetes cluster.
+type: application
+version: 0.1.0
+# The errtraq version the chart was tested with; the image is always selected by image.digest.
+appVersion: "0.0.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - errtraq
+  - error-tracking
+  - sentry
+# Quick-start dependencies, vendored in charts/ and off by default. They are NOT for production:
+# see the README. Production installs connect to services the operator runs.
+dependencies:
+  - name: postgresql
+    version: 0.1.0
+    condition: postgresql.enabled
+  - name: valkey
+    version: 0.1.0
+    condition: valkey.enabled
+  - name: nats
+    version: 0.1.0
+    condition: nats.enabled

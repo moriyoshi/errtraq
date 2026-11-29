@@ -1,0 +1,796 @@
+import {
+  type AuthSettingsInput,
+  authSettingsProblem,
+  CONSUMER_MAX_MISSING_ATTEMPTS,
+  CRON_JOBS,
+  cronJobRole,
+  type DeploymentFunction,
+  type DeploymentView,
+  FUNCTION_ROLES,
+  type FunctionRole,
+  hasAuthSettings,
+  type InfraDescriptor,
+  type InfraValue,
+  isConfigBindingRef,
+  isEnvRef,
+  isInfraRef,
+  isVariableRef,
+  type PlatformManifest,
+  type PlatformSelection,
+  rawAuthSettings,
+  type StackConfig,
+  withoutReferences,
+} from "@moriyoshi/errtraq-core";
+import { z } from "zod";
+
+/** Environment names the platform delivers; none of them may be an adapter binding. */
+export const LOG_LEVEL_ENV = "ERRTRAQ_LOG_LEVEL";
+export const INGEST_RATE_LIMIT_ENV = "ERRTRAQ_INGEST_RATE_LIMIT";
+export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
+export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
+export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
+export const UI_DIR_ENV = "ERRTRAQ_UI_DIR";
+export const PORT_ENV = "ERRTRAQ_PORT";
+export const HOST_ENV = "ERRTRAQ_HOST";
+export const BOOTSTRAP_SECRET_ENV = "ERRTRAQ_BOOTSTRAP_SECRET_NAME";
+export const BOOTSTRAP_ORG_ENV = "ERRTRAQ_BOOTSTRAP_ORG_SLUG";
+export const BOOTSTRAP_PROJECT_ENV = "ERRTRAQ_BOOTSTRAP_PROJECT_SLUG";
+export const SECRETS_DIR_ENV = "ERRTRAQ_SECRETS_DIR";
+export const UI_IMAGE_DIRECTORY = "/app/ui";
+export const SECRETS_MOUNT_DIRECTORY = "/var/run/secrets/errtraq";
+/** The file a pull worker touches while its event loop turns; the exec liveness probe reads it. */
+export const HEARTBEAT_FILE = "/tmp/errtraq-alive";
+export const HEALTH_ROUTE = "/health";
+export const READY_ROUTE = "/ready";
+export const DEFAULT_PORT = 8080;
+/** Label values and object names derive from the stack name, so keep room for `-<role>` and a release prefix. */
+export const MAX_STACK_NAME_LENGTH = 40;
+/** The only CronJob entry mode flag: `node /app/<function id>/index.mjs --job <name>`. */
+export const JOB_FLAG = "--job";
+export const BOOTSTRAP_FLAG = "--bootstrap";
+
+const role = z.enum(FUNCTION_ROLES as [FunctionRole, ...FunctionRole[]]);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const quantity = z
+  .string()
+  .regex(/^[0-9]+(?:\.[0-9]+)?(?:m|k|Ki|M|Mi|G|Gi|T|Ti)?$/, "Invalid quantity");
+const quantities = z.strictObject({
+  cpu: quantity.optional(),
+  memory: quantity.optional(),
+});
+const resources = z.strictObject({
+  requests: quantities.optional(),
+  limits: quantities.optional(),
+});
+const autoscaling = z
+  .strictObject({
+    enabled: z.boolean().optional(),
+    minReplicas: z.number().int().min(1).max(1000).optional(),
+    maxReplicas: z.number().int().min(1).max(1000).optional(),
+    targetCPUUtilizationPercentage: z.number().int().min(1).max(100).optional(),
+  })
+  .refine(
+    (value) =>
+      value.minReplicas === undefined ||
+      value.maxReplicas === undefined ||
+      value.maxReplicas >= value.minReplicas,
+    "maxReplicas must not be below minReplicas",
+  );
+const settings = z.strictObject({
+  memoryMb: z.number().int().min(128).max(1048576).optional(),
+  timeoutSec: z.number().int().min(1).max(3600).optional(),
+  architecture: z.enum(["x86_64", "arm64"]).optional(),
+  replicas: z.number().int().min(1).max(1000).optional(),
+  resources: resources.optional(),
+  autoscaling: autoscaling.optional(),
+  pdb: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      maxUnavailable: z.number().int().min(1).max(100).optional(),
+    })
+    .optional(),
+  terminationGracePeriodSeconds: z.number().int().min(1).max(3600).optional(),
+});
+export type RoleSettings = z.infer<typeof settings>;
+
+/** A registry path without tag or digest, for example `registry.example.com/team/errtraq`. */
+export const IMAGE_REPOSITORY =
+  /^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?\/[a-z0-9][a-z0-9._/-]*$/;
+export const IMAGE_DIGEST = /^sha256:[a-f0-9]{64}$/;
+const hostname = z
+  .string()
+  .max(253)
+  .regex(
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/,
+    "Expected a lowercase DNS hostname",
+  );
+const dnsLabel = z
+  .string()
+  .max(253)
+  .regex(/^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$/, "Expected a Kubernetes name");
+const corsOrigin = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+  } catch {
+    return false;
+  }
+}, "CORS origin must be an exact HTTP(S) origin without a path");
+const ingestPublicUrl = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return (
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}, "Public ingest URL must be an HTTP(S) URL without credentials, query or fragment");
+const apiPublicOrigin = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+  } catch {
+    return false;
+  }
+}, "Public API URL must be an exact HTTP(S) origin without path, credentials, query or fragment");
+const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+
+const exposure = z
+  .strictObject({
+    /** `ingress` renders a networking.k8s.io/v1 Ingress; `gateway-api` renders HTTPRoutes. */
+    kind: z.enum(["ingress", "gateway-api"]).default("ingress"),
+    /** One host for both roles (paths split them), or one host per role. */
+    host: hostname.optional(),
+    ingestHost: hostname.optional(),
+    apiHost: hostname.optional(),
+    className: z.string().min(1).max(253).optional(),
+    /** Name of a pre-created (or cert-manager managed) TLS Secret. */
+    tlsSecretName: dnsLabel.optional(),
+    /** Gateway API only: the Gateways the routes attach to. */
+    parentRefs: z
+      .array(
+        z.strictObject({
+          name: dnsLabel,
+          namespace: dnsLabel.optional(),
+          sectionName: z.string().min(1).max(253).optional(),
+        }),
+      )
+      .min(1)
+      .optional(),
+  })
+  .refine(
+    (value) =>
+      (value.host !== undefined) !==
+      (value.ingestHost !== undefined || value.apiHost !== undefined),
+    "Name either host (both roles) or ingestHost and apiHost",
+  )
+  .refine(
+    (value) =>
+      value.host !== undefined ||
+      (value.ingestHost !== undefined && value.apiHost !== undefined),
+    "ingestHost and apiHost go together",
+  )
+  .refine(
+    (value) => value.kind === "gateway-api" || value.parentRefs === undefined,
+    "parentRefs is only valid with kind gateway-api",
+  )
+  .refine(
+    (value) => value.kind !== "gateway-api" || value.parentRefs !== undefined,
+    "kind gateway-api needs parentRefs",
+  )
+  .refine(
+    (value) => value.kind === "ingress" || value.className === undefined,
+    "className is only valid with kind ingress",
+  );
+
+export const configSchema = z
+  .strictObject({
+    roles: z
+      .array(role)
+      .min(1)
+      .default(["ingest", "api", "consumer", "cron", "bootstrap"]),
+    /**
+     * Roles that get a workload of their own; the others share one Deployment named `shared`.
+     * `bootstrap` must be split (it holds the administrator credential), and so must `notifier`
+     * (it is the only role that calls out to operator-chosen hosts); a stack with alerts lists
+     * `notifier` in both `roles` and `split`.
+     */
+    split: z
+      .array(role)
+      .default(["ingest", "api", "consumer", "cron", "bootstrap"]),
+    http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
+    settings: z.partialRecord(role, settings).default({}),
+    /** Registry path of the image `errtraq build` produced; the digest comes from `infra generate --image-digest`. */
+    image: z.string().regex(IMAGE_REPOSITORY),
+    /** Optional: pin the digest in the stack instead of at generation time. */
+    imageDigest: z.string().regex(IMAGE_DIGEST).optional(),
+    logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
+    rateLimit: z.number().int().positive().safe().nullable().default(60),
+    publicIngestUrl: ingestPublicUrl.optional(),
+    publicApiUrl: apiPublicOrigin.optional(),
+    apiCorsOrigins: z.array(corsOrigin).min(1).max(20).optional(),
+    /** Serve the built web UI (a directory relative to the stack file) from the api role. */
+    ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    /** OIDC Bearer JWT sign-in, literals only (a values file holds no references). */
+    issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
+    /** Identity asserted by a proxy in front of the API: signed assertions only. */
+    proxyAuth: z.custom<AuthSettingsInput["proxy"]>(isObject).optional(),
+    devIssuer: z
+      .unknown()
+      .optional()
+      .refine(
+        (value) => value === undefined,
+        "devIssuer is only available on the standalone platform",
+      ),
+    exposure: exposure.optional(),
+    /** Organization and project the bootstrap hook Job creates; the DSN document lives in KV under `bootstrapSecretName`. */
+    bootstrap: z
+      .strictObject({
+        orgSlug: slug.default("default"),
+        projectSlug: slug.default("default"),
+        secretName: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{1,255}$/)
+          .optional(),
+      })
+      .default({ orgSlug: "default", projectSlug: "default" }),
+  })
+  .superRefine((config, ctx) => {
+    const issue = (message: string) =>
+      ctx.addIssue({ code: "custom", message });
+    for (const name of config.http)
+      if (!config.roles.includes(name))
+        issue(`http names the ${name} role, which is not in roles`);
+    if (
+      config.roles.includes("bootstrap") &&
+      !config.split.includes("bootstrap")
+    )
+      issue(
+        "The bootstrap role must be in split: it is the only workload that receives the administrator credential",
+      );
+    if (
+      config.roles.includes("bootstrap") &&
+      !config.publicIngestUrl &&
+      !config.exposure
+    )
+      issue(
+        "The bootstrap role needs publicIngestUrl (or exposure, which derives it): the DSN it records carries the public ingest origin",
+      );
+    if (
+      config.publicIngestUrl &&
+      !config.publicIngestUrl.startsWith("https://") &&
+      config.roles.includes("bootstrap")
+    )
+      issue(
+        "The bootstrap role records a DSN, which needs an HTTPS public ingest URL",
+      );
+    const raw = rawAuthSettings(config);
+    if (hasAuthSettings(config)) {
+      const { value } = withoutReferences(raw);
+      if (JSON.stringify(value) !== JSON.stringify(raw))
+        issue(
+          "Variable and environment references are not supported in issuers and proxyAuth on Kubernetes: a values file holds literals; use literal jwks (the keys are public)",
+        );
+      const problem = authSettingsProblem(config);
+      if (problem) issue(problem);
+      else if (!config.http.includes("api"))
+        issue("issuers and proxyAuth need the api role exposed over HTTP");
+    }
+    if (isObject(config.proxyAuth) && config.proxyAuth.kind === "unsigned")
+      // TODO(K8s-e): plain identity headers need the shared secret as a per-role Secret and the NetworkPolicy coupling of design section 5.
+      issue(
+        "Unsigned identity headers are not supported on Kubernetes yet: use a signed assertion preset",
+      );
+    if (
+      config.ui &&
+      (!config.http.includes("api") || !config.roles.includes("api"))
+    )
+      issue("ui requires the api role exposed over HTTP");
+    if (config.apiCorsOrigins !== undefined && !config.http.includes("api"))
+      issue("apiCorsOrigins needs the api role exposed over HTTP");
+    if (config.exposure && config.http.length === 0)
+      issue("exposure needs at least one role served over HTTP");
+    const grouped = (name: "ingest" | "api") =>
+      config.roles.includes(name) && !config.split.includes(name);
+    if (
+      grouped("ingest") &&
+      grouped("api") &&
+      (config.ui || hasAuthSettings(config))
+    )
+      issue(
+        'ui, issuers and proxyAuth need the api role in a workload of its own: it would share one with ingest, whose SDK clients are public; add "api" to split',
+      );
+  });
+export type Config = z.input<typeof configSchema>;
+export type Resolved = z.output<typeof configSchema>;
+
+/** Kubernetes objects named after the stack: `<release>-<role>` must stay a DNS label. */
+export const manifest: PlatformManifest = {
+  id: "kubernetes",
+  kind: "platform",
+  configSchema,
+  capabilities: {},
+  runtimes: ["node"],
+  requires: [],
+  runtime: "node",
+  compute: "long-lived",
+  maxStackNameLength: MAX_STACK_NAME_LENGTH,
+  stackNameStartsWithLetter: true,
+  // No `writable-filesystem` (a pod has /tmp only, and replicas do not share a volume) and no
+  // `shared-process-state` (every role scales to several replicas): every backing service is external.
+  provides: ["long-lived-process"],
+  // A pod receives exactly the env entries and Secret references its role needs; there is no
+  // per-resource policy document to write (every adapter's policy output is null here), and the
+  // whole resource is reachable by that pod.
+  // TODO(K8s-e): the design wants `bindings` with presence semantics, which validation cannot
+  // express for a queue without a platform binding (see the K8s-c journal entry); revisit when
+  // core accepts a secret or env producer binding under presence.
+  authorization: "iam",
+  // NATS physical queue names (`shared`, `ingest`, `archive_project`, ...) are literals: there is
+  // no infrastructure module whose output could name them.
+  literalQueueNamePattern: "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+  valueSecrets: "external",
+  bindingKinds: ["env", "secret"],
+  secretReference: {
+    pattern: "^[A-Z][A-Z0-9_]{0,62}$",
+    description:
+      "the name of a Secret key delivered as an environment variable: upper case letters, digits and underscores, starting with a letter",
+  },
+  configReferenceKinds: ["env", "variable"],
+  deliversConfigBindings: true,
+  deliversIngestRateLimit: true,
+  // Redeliveries let the consumer acknowledge a missing claim a few times before dead-lettering.
+  minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
+  supportsArchive: false,
+  supportsAlerts: true,
+  notifierRoleSettings: {},
+  reservedBindings: [
+    LOG_LEVEL_ENV,
+    INGEST_RATE_LIMIT_ENV,
+    PUBLIC_INGEST_URL_ENV,
+    PUBLIC_API_URL_ENV,
+    AUTH_CONFIG_ENV,
+    API_CORS_ORIGINS_ENV,
+    UI_DIR_ENV,
+    PORT_ENV,
+    HOST_ENV,
+    BOOTSTRAP_SECRET_ENV,
+    BOOTSTRAP_ORG_ENV,
+    BOOTSTRAP_PROJECT_ENV,
+    SECRETS_DIR_ENV,
+    "KUBERNETES_*",
+  ],
+};
+
+export const WORKLOAD_DEFAULTS = {
+  /** Pods of a role whose autoscaling is off and which sets no `replicas`. */
+  replicas: 1,
+  minReplicas: 2,
+  maxReplicas: 10,
+  targetCPUUtilizationPercentage: 70,
+  maxUnavailable: 1,
+  requests: { cpu: "100m", memory: "256Mi" },
+  httpGraceSec: 30,
+  workerGraceSec: 60,
+  jobGraceSec: 30,
+} as const;
+const AUTOSCALED_ROLES: readonly FunctionRole[] = ["ingest", "api", "consumer"];
+
+const envName = /^[A-Z][A-Z0-9_]{0,62}$/;
+function literalEnv(name: string, value: InfraValue): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (isInfraRef(value))
+    throw new Error(
+      `Binding ${name} is a reference the Kubernetes platform cannot render into a values file`,
+    );
+  return JSON.stringify(value);
+}
+/**
+ * A deferred config reference (`env()` or `variable()` inside an adapter config) is delivered as
+ * `ERRTRAQ_CONFIG_*`. Its value comes from the stack's variable default or the reference's
+ * default; otherwise the values file leaves it empty and the chart refuses to render until the
+ * operator sets it.
+ */
+function configReferenceValue(
+  value: InfraValue,
+  variables: StackConfig["variables"],
+): string {
+  if (!isConfigBindingRef(value)) return "";
+  const source = value.source;
+  if (isVariableRef(source)) {
+    const fallback = variables?.[source.name]?.default;
+    return fallback === undefined ? "" : literalEnv(source.name, fallback);
+  }
+  return isEnvRef(source) ? (source.defaultValue ?? "") : "";
+}
+/**
+ * The name a secret reference stands for: a literal, or the stack variable's default (else its
+ * own name). Undefined when that is not an env-style name.
+ */
+function secretIdentifier(
+  value: InfraValue,
+  variables: StackConfig["variables"],
+): string | undefined {
+  let name: string | undefined;
+  if (typeof value === "string") name = value;
+  else if (isVariableRef(value)) {
+    const fallback = variables?.[value.name]?.default;
+    name = typeof fallback === "string" ? fallback : value.name;
+  }
+  return name !== undefined && envName.test(name) ? name : undefined;
+}
+/** The jobs the cron role runs on a cluster; `archive-planner` needs an archive, `erasure-worker` a subject index. */
+export function hostedCronJobs(
+  stack: Pick<StackConfig, "subjectIndex" | "archive">,
+): { name: string; schedule: string }[] {
+  return CRON_JOBS.filter((job) => {
+    if (cronJobRole(job, false) !== "cron") return false;
+    if (job.name === "archive-planner") return !!stack.archive;
+    // Without an archive the retention job is the event and statistics sweep (as on standalone).
+    if (job.name === "erasure-worker") return !!stack.subjectIndex;
+    return true;
+  }).map((job) => ({ name: job.name, schedule: job.schedule }));
+}
+
+export interface WorkloadInputs {
+  roles: FunctionRole[];
+  http: FunctionRole[];
+  command: string[];
+  port: number | null;
+  replicas: number;
+  autoscaling: {
+    enabled: boolean;
+    minReplicas: number;
+    maxReplicas: number;
+    targetCPUUtilizationPercentage: number;
+  };
+  pdb: { enabled: boolean; maxUnavailable: number };
+  resources: {
+    requests: Record<string, string>;
+    limits: Record<string, string>;
+  };
+  terminationGracePeriodSeconds: number;
+  architecture?: "amd64" | "arm64";
+  env: Record<string, string>;
+  secrets: string[];
+}
+
+/** Roles that read the erasure peppers and the suppression secret (core's `SUBJECT_SECRET_ROLES`). */
+const SUBJECT_SECRET_ROLES: readonly FunctionRole[] = [
+  "api",
+  "consumer",
+  "record",
+  "archive",
+];
+/**
+ * Stack-level secrets a function reads through the secret source: the alert channel references
+ * on the notifier, and the suppression secret and peppers on the roles that build the subject
+ * runtime. Core reports these only for function compute, so the platform derives them here.
+ */
+function stackSecretReads(
+  fn: Pick<DeploymentFunction, "roles">,
+  stack: Pick<StackConfig, "subjectIndex" | "alerts">,
+): { identifier: string; note: string }[] {
+  const reads: { identifier: string; note: string }[] = [];
+  if (fn.roles.includes("notifier"))
+    for (const [name, channel] of Object.entries(
+      stack.alerts?.channels ?? {},
+    )) {
+      reads.push({ identifier: channel.urlRef, note: `alerts.${name}.url` });
+      if (channel.signingSecretRef)
+        reads.push({
+          identifier: channel.signingSecretRef,
+          note: `alerts.${name}.signing`,
+        });
+    }
+  const subjects = stack.subjectIndex;
+  if (
+    subjects &&
+    fn.roles.some(
+      (role) => SUBJECT_SECRET_ROLES.includes(role) || role === "cron",
+    )
+  ) {
+    reads.push({
+      identifier: subjects.suppressionSecretId,
+      note: "subjectIndex.suppression",
+    });
+    for (const pepper of subjects.peppers)
+      reads.push({
+        identifier: pepper.secretId,
+        note: `subjectIndex.pepper.${pepper.id}`,
+      });
+  }
+  return reads;
+}
+
+function workloadInputs(
+  fn: DeploymentFunction<RoleSettings>,
+  config: Resolved,
+  stack: Pick<StackConfig, "variables" | "subjectIndex" | "alerts">,
+): { workload: WorkloadInputs; secretNotes: Record<string, string> } {
+  const s = fn.settings;
+  const http = fn.http.filter((name) => fn.roles.includes(name));
+  const worker = fn.roles.some((item) =>
+    ["consumer", "record", "notifier"].includes(item),
+  );
+  const env: Record<string, string> = {};
+  for (const item of fn.envBindings)
+    env[item.binding.name] = isConfigBindingRef(item.binding.value)
+      ? configReferenceValue(item.binding.value, stack.variables)
+      : literalEnv(item.binding.name, item.binding.value);
+  env[LOG_LEVEL_ENV] = config.logLevel;
+  if (http.includes("ingest"))
+    env[INGEST_RATE_LIMIT_ENV] =
+      config.rateLimit === null ? "disabled" : String(config.rateLimit);
+  const publicIngest = publicIngestUrl(config);
+  if (publicIngest && (http.includes("api") || fn.roles.includes("bootstrap")))
+    env[PUBLIC_INGEST_URL_ENV] = publicIngest;
+  const publicApi = publicApiUrl(config);
+  if (publicApi && (http.includes("api") || fn.roles.includes("notifier")))
+    env[PUBLIC_API_URL_ENV] = publicApi;
+  if (http.includes("api")) {
+    if (hasAuthSettings(config))
+      env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
+    if (config.apiCorsOrigins)
+      env[API_CORS_ORIGINS_ENV] = JSON.stringify(config.apiCorsOrigins);
+    if (config.ui) env[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
+  }
+  if (fn.roles.includes("bootstrap")) {
+    env[BOOTSTRAP_ORG_ENV] = config.bootstrap.orgSlug;
+    env[BOOTSTRAP_PROJECT_ENV] = config.bootstrap.projectSlug;
+    env[BOOTSTRAP_SECRET_ENV] =
+      config.bootstrap.secretName ?? "errtraq-bootstrap";
+  }
+  const secretNotes: Record<string, string> = {};
+  for (const item of fn.secretBindings) {
+    const { binding } = item;
+    if (binding.secretDelivery === "value") {
+      // The pod receives the secret itself as `binding.name`.
+      if (!envName.test(binding.name))
+        throw new Error(`Secret binding ${binding.name} is not an env name`);
+      secretNotes[binding.name] = binding.purpose;
+      continue;
+    }
+    // Identifier delivery: the binding carries the name of the secret, which the platform's
+    // secret source reads from the environment (or the mounted directory).
+    const identifier = secretIdentifier(binding.value, stack.variables);
+    if (identifier === undefined)
+      throw new Error(
+        `Secret binding ${binding.name} must name its secret with upper case letters, digits and underscores on Kubernetes (a stack variable or a literal)`,
+      );
+    env[binding.name] = identifier;
+    secretNotes[identifier] = binding.purpose;
+  }
+  // Stack-level secrets (erasure peppers, channel secrets) and identifier-delivered adapter
+  // secrets are read through the secret source by identifier; on a cluster the identifier is the
+  // Secret key and the env name.
+  for (const item of fn.secretReads) {
+    const identifier = secretIdentifier(item.identifier, stack.variables);
+    if (identifier === undefined)
+      throw new Error(
+        `Secret identifier for ${item.bindingName} must be a name of upper case letters, digits and underscores on Kubernetes`,
+      );
+    if (manifest.reservedBindings.includes(identifier))
+      throw new Error(`Secret name ${identifier} is reserved by the platform`);
+    secretNotes[identifier] ??= item.bindingName;
+  }
+  for (const read of stackSecretReads(fn, stack)) {
+    const identifier = secretIdentifier(read.identifier, stack.variables);
+    if (identifier === undefined)
+      throw new Error(
+        `Secret reference ${read.note} must be a name of upper case letters, digits and underscores on Kubernetes`,
+      );
+    secretNotes[identifier] ??= read.note;
+  }
+  const secrets = Object.keys(secretNotes).sort();
+  const scaled = fn.roles.some((item) => AUTOSCALED_ROLES.includes(item));
+  const a = s.autoscaling ?? {};
+  const enabled = a.enabled ?? scaled;
+  const minReplicas = a.minReplicas ?? WORKLOAD_DEFAULTS.minReplicas;
+  const baseline = enabled
+    ? minReplicas
+    : (s.replicas ?? WORKLOAD_DEFAULTS.replicas);
+  const limitMemory =
+    s.resources?.limits?.memory ??
+    (s.memoryMb ? `${s.memoryMb}Mi` : undefined) ??
+    "512Mi";
+  const requests: Record<string, string> = {
+    ...WORKLOAD_DEFAULTS.requests,
+    ...s.resources?.requests,
+  };
+  const limits: Record<string, string> = {
+    memory: limitMemory,
+    ...(s.resources?.limits?.cpu ? { cpu: s.resources.limits.cpu } : {}),
+  };
+  return {
+    secretNotes,
+    workload: {
+      roles: fn.roles,
+      http,
+      command: ["node", `/app/${fn.id}/index.mjs`],
+      port: http.length ? DEFAULT_PORT : null,
+      replicas: s.replicas ?? WORKLOAD_DEFAULTS.replicas,
+      autoscaling: {
+        enabled,
+        minReplicas,
+        maxReplicas:
+          a.maxReplicas ?? Math.max(minReplicas, WORKLOAD_DEFAULTS.maxReplicas),
+        targetCPUUtilizationPercentage:
+          a.targetCPUUtilizationPercentage ??
+          WORKLOAD_DEFAULTS.targetCPUUtilizationPercentage,
+      },
+      pdb: {
+        enabled: (s.pdb?.enabled ?? true) && baseline >= 2,
+        maxUnavailable:
+          s.pdb?.maxUnavailable ?? WORKLOAD_DEFAULTS.maxUnavailable,
+      },
+      resources: { requests, limits },
+      terminationGracePeriodSeconds:
+        s.terminationGracePeriodSeconds ??
+        (worker
+          ? Math.max(WORKLOAD_DEFAULTS.workerGraceSec, (s.timeoutSec ?? 0) + 30)
+          : WORKLOAD_DEFAULTS.httpGraceSec),
+      ...(s.architecture
+        ? { architecture: s.architecture === "x86_64" ? "amd64" : "arm64" }
+        : {}),
+      env,
+      secrets,
+    } as WorkloadInputs,
+  };
+}
+
+/** The public ingest URL: configured, or derived from the exposure's first ingest host. */
+export function publicIngestUrl(config: Resolved): string | undefined {
+  if (config.publicIngestUrl) return config.publicIngestUrl;
+  const e = config.exposure;
+  const host = e?.host ?? e?.ingestHost;
+  return host ? `${e?.tlsSecretName ? "https" : "http"}://${host}` : undefined;
+}
+export function publicApiUrl(config: Resolved): string | undefined {
+  if (config.publicApiUrl) return config.publicApiUrl;
+  const e = config.exposure;
+  const host = e?.host ?? e?.apiHost;
+  return host ? `${e?.tlsSecretName ? "https" : "http"}://${host}` : undefined;
+}
+
+/** Secret keys the operator must provide, with the workloads that receive each. */
+export interface RequiredSecret {
+  name: string;
+  purpose: string;
+  workloads: string[];
+}
+
+export const infra: InfraDescriptor<Config, RoleSettings> = {
+  // The chart is `infra/helm/errtraq`; this descriptor is the contract of its values file.
+  module: { provider: "local", component: "errtraq", outputs: {} },
+  inputs: (input, deployment): Record<string, InfraValue> =>
+    valuesInputs(input, deployment, {}),
+  bindings: [],
+  capabilities: {},
+  resources: {},
+};
+
+/**
+ * The values tree of the chart for a stack: plain data only, never a secret value. Used by the
+ * descriptor and by the generator (which also supplies the stack-level facts the view lacks).
+ */
+export function valuesInputs(
+  input: Config,
+  deployment: DeploymentView<RoleSettings>,
+  stack: Pick<
+    StackConfig,
+    "variables" | "subjectIndex" | "archive" | "alerts"
+  > & {
+    name?: string;
+  },
+): Record<string, InfraValue> {
+  const config = configSchema.parse(input);
+  const workloads: Record<string, InfraValue> = {};
+  const secrets: Record<string, RequiredSecret> = {};
+  const note = (fnId: string, notes: Record<string, string>): void => {
+    for (const [name, purpose] of Object.entries(notes)) {
+      const entry = secrets[name] ?? { name, purpose, workloads: [] };
+      secrets[name] = entry;
+      entry.workloads.push(fnId);
+    }
+  };
+  let bootstrap: InfraValue = { enabled: false };
+  const cronHost = deployment.functions.find((fn) => fn.roles.includes("cron"));
+  for (const fn of deployment.functions) {
+    if (fn.roles.includes("notifier") && fn.roles.length > 1)
+      throw new Error(
+        `The notifier role must be in split: ${fn.id} would give the hot paths the notifier's egress and channel secrets (list notifier in roles and split)`,
+      );
+    const { workload, secretNotes } = workloadInputs(
+      fn as DeploymentFunction<RoleSettings>,
+      config,
+      stack,
+    );
+    note(fn.id, secretNotes);
+    if (fn.roles.includes("bootstrap")) {
+      bootstrap = {
+        enabled: true,
+        workload: fn.id,
+        command: [...workload.command, BOOTSTRAP_FLAG],
+        env: workload.env,
+        secrets: workload.secrets,
+        resources: workload.resources,
+        ...(workload.architecture
+          ? { architecture: workload.architecture }
+          : {}),
+      };
+      continue;
+    }
+    workloads[fn.id] = workload as unknown as InfraValue;
+  }
+  const cronJobs: Record<string, InfraValue> = {};
+  if (cronHost && workloads[cronHost.id])
+    for (const job of hostedCronJobs(stack))
+      cronJobs[job.name] = {
+        workload: cronHost.id,
+        schedule: job.schedule,
+        command: [
+          ...(workloads[cronHost.id] as unknown as WorkloadInputs).command,
+          JOB_FLAG,
+          job.name,
+        ],
+      };
+  return {
+    ...(stack.name === undefined ? {} : { stackName: stack.name }),
+    image: {
+      repository: config.image,
+      digest: config.imageDigest ?? "",
+    },
+    workloads,
+    cronJobs,
+    bootstrap,
+    secrets: {
+      mode: "existingSecret",
+      required: Object.values(secrets)
+        .sort((a, b) => (a.name < b.name ? -1 : 1))
+        .map((item) => ({
+          name: item.name,
+          purpose: item.purpose,
+          workloads: [...new Set(item.workloads)].sort(),
+        })),
+    },
+    ...(config.exposure ? { exposure: exposureInputs(config) } : {}),
+  };
+}
+
+function exposureInputs(config: Resolved): InfraValue {
+  const e = config.exposure;
+  if (!e) return null;
+  const ingestHost = (e.host ?? e.ingestHost) as string;
+  const apiHost = (e.host ?? e.apiHost) as string;
+  return {
+    kind: e.kind,
+    ...(e.className ? { className: e.className } : {}),
+    ...(e.tlsSecretName ? { tlsSecretName: e.tlsSecretName } : {}),
+    ...(e.parentRefs ? { parentRefs: e.parentRefs as InfraValue } : {}),
+    // The UI lives at `/` of the API host; on a shared host that route must be named.
+    uiAtRoot: config.ui !== undefined,
+    hosts: {
+      ...(config.http.includes("ingest") ? { ingest: ingestHost } : {}),
+      ...(config.http.includes("api") ? { api: apiHost } : {}),
+    },
+  };
+}
+
+export function kubernetes(config: Config): PlatformSelection {
+  return {
+    manifest,
+    infra,
+    config: configSchema.parse(config),
+    runtimeModule: "@moriyoshi/errtraq-platform-kubernetes",
+  };
+}

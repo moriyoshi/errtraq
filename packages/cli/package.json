@@ -51,6 +51,7 @@
     "@moriyoshi/errtraq-platform-aws-lambda": "workspace:*",
     "@moriyoshi/errtraq-platform-cloud-run": "workspace:*",
     "@moriyoshi/errtraq-platform-cloudflare": "workspace:*",
+    "@moriyoshi/errtraq-platform-kubernetes": "workspace:*",
     "@moriyoshi/errtraq-platform-standalone": "workspace:*",
     "@moriyoshi/errtraq-queue-memory": "workspace:*",
     "@moriyoshi/errtraq-signer-aws-kms": "workspace:*",

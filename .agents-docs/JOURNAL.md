@@ -2812,3 +2812,15 @@ Built to `TOKEN_ISSUER_DESIGN.md` sections 1 (D1 to D10), 5 to 9 and the TI-b bu
 
 Implemented by Sonnet subagents, reviewed by Claude. Committed by staging only these sweeps' hunks, because another session's token-issuer work shares the standalone files.
 
+
+## 2026-11-29 — K8s-c: the kubernetes platform and chart
+
+* **Authorization:** `authorization: "bindings"` with presence cannot validate queue-nats: core demands a `platform`-kind producer binding, and standalone rejects platform bindings; plain `"iam"` with null policies demands a secret binding. So the platform uses `"iam"` with all-null policies, queue-nats must carry a credential, and the platform declares `literalQueueNamePattern`. Restoring `bindings` plus presence is a K8s-e follow-up (TODO.md).
+* **Secret reads:** core reports `secretReads` for erasure peppers and alert channels only for function compute, so the platform derives them itself in `stackSecretReads`.
+* **Notifier role:** core adds the `notifier` role without adding it to `split`, so a stack with alerts must list it in both `roles` and `split`.
+* **queue-nats consumers:** it used to pull every physical queue it knew; it now takes `consumes` from `queueConsumers`.
+* **Bootstrap hook:** the Helm hook is `pre-install,pre-upgrade` because `/ready` reads the store and `helm --wait` would otherwise block on a store that is not yet migrated.
+* **Probes:** they listen on a second port, so no public route exposes them.
+* **Subcharts:** vendored into the chart, because `helm lint` fails on missing remote dependencies when offline.
+* **UI directory:** `ui.directory` resolves against the stack file's directory (`../packages/ui/dist` for files under `stacks/`), as on the other platforms.
+* **Untested:** the cluster run (K8s-d). Only offline checks (`pnpm helm:check`, tests) have run.

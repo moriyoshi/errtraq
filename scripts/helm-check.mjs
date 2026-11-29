@@ -1,0 +1,430 @@
+// Offline checks of the Helm chart (infra/helm/errtraq): `helm lint`, `helm template` over every
+// ci fixture, assertions on the rendered objects, golden snapshots, negative fixtures that must
+// fail to render, and chart mutations the assertions must catch.
+//
+//   node scripts/helm-check.mjs            run everything
+//   node scripts/helm-check.mjs --update   rewrite the golden snapshots
+//   node scripts/helm-check.mjs --no-mutations
+//
+// Prints `SKIP: ...` and exits 0 when `helm` is not on PATH. No cluster, registry or network is
+// touched: `helm template` and `helm lint` are local.
+// TODO(K8s-d): the opt-in local-cluster lane (kind or k3d) installs this chart and runs the SDK E2E.
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseYaml, parseYamlDocuments } from "./helm-yaml.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..");
+const chart = resolve(root, "infra/helm/errtraq");
+const ci = resolve(chart, "ci");
+const golden = resolve(ci, "golden");
+const scratch = resolve(root, ".agents-workspace/tmp");
+const args = new Set(process.argv.slice(2));
+const RELEASE = "errtraq-ci";
+const NAMESPACE = "ci";
+
+const probe = spawnSync("helm", ["version", "--short"], { encoding: "utf8" });
+if (probe.error || probe.status !== 0) {
+  console.log(
+    "SKIP: helm is not on PATH; the chart checks need it (offline, no cluster).",
+  );
+  process.exit(0);
+}
+
+/** Fixtures: value files layered in order, with a kind that selects the assertions. */
+const fixtures = [
+  {
+    name: "split",
+    files: ["generated-split", "overlay-production"],
+    production: true,
+  },
+  {
+    name: "shared",
+    files: ["generated-shared", "overlay-production"],
+    production: true,
+  },
+  { name: "quickstart", files: ["quickstart"], production: false },
+];
+/** Fixtures that must fail to render, each with a fragment of the expected message. */
+const negatives = [
+  {
+    name: "production-inline",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/inline-production",
+    ],
+    expect: "value must be 'existingSecret'",
+  },
+  {
+    name: "no-digest",
+    files: ["generated-split", "overlay-production", "negative/no-digest"],
+    expect: "digest",
+  },
+  {
+    name: "latest-tag",
+    files: ["quickstart", "negative/latest-tag"],
+    expect: "/image/tag",
+  },
+  {
+    name: "no-ingress-source",
+    files: ["generated-split"],
+    expect: "networkPolicy.ingressFrom is required",
+  },
+  {
+    name: "empty-config-reference",
+    files: ["generated-split", "overlay-production", "negative/empty-env"],
+    expect: "is empty",
+  },
+];
+
+function helm(argv, cwd = chart) {
+  const result = spawnSync("helm", argv, { cwd, encoding: "utf8" });
+  return { ok: result.status === 0, out: result.stdout, err: result.stderr };
+}
+const valueArgs = (files, dir = ci) =>
+  files.flatMap((file) => ["-f", resolve(dir, `${file}.values.yaml`)]);
+const render = (files, dir = chart) =>
+  helm(
+    ["template", RELEASE, dir, "--namespace", NAMESPACE, ...valueArgs(files)],
+    dir,
+  );
+
+/** Assertions over the rendered objects of one fixture; returns the list of failures. */
+export function assertRendered(text, valuesFiles, { production }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const objects = parseYamlDocuments(text).filter(Boolean);
+  const values = [
+    parseYaml(readFileSync(resolve(chart, "values.yaml"), "utf8")),
+    ...valuesFiles.map((file) =>
+      parseYaml(readFileSync(resolve(ci, `${file}.values.yaml`), "utf8")),
+    ),
+  ].reduce(merge, {});
+  const byKind = (kind) => objects.filter((item) => item.kind === kind);
+  const podOf = (item) =>
+    item.kind === "CronJob"
+      ? item.spec.jobTemplate.spec.template
+      : item.spec.template;
+  const pods = [
+    ...byKind("Deployment"),
+    ...byKind("CronJob"),
+    ...byKind("Job"),
+  ];
+  if (!pods.length) fail("no workload rendered");
+  const requiredNames = new Set(
+    (values.secrets?.required ?? []).map((item) => item.name),
+  );
+  const secretNames = new Set();
+  for (const item of pods) {
+    const label = `${item.kind}/${item.metadata.name}`;
+    const template = podOf(item);
+    const spec = template.spec;
+    if (spec.automountServiceAccountToken !== false)
+      fail(`${label}: automountServiceAccountToken must be false`);
+    if (spec.securityContext?.runAsNonRoot !== true)
+      fail(`${label}: runAsNonRoot must be true`);
+    if (spec.securityContext?.seccompProfile?.type !== "RuntimeDefault")
+      fail(`${label}: seccompProfile must be RuntimeDefault`);
+    if (spec.hostNetwork || spec.hostPID || spec.hostIPC)
+      fail(`${label}: host namespaces are not allowed`);
+    for (const container of spec.containers) {
+      const where = `${label}/${container.name}`;
+      const sc = container.securityContext ?? {};
+      if (sc.readOnlyRootFilesystem !== true)
+        fail(`${where}: readOnlyRootFilesystem must be true`);
+      if (sc.allowPrivilegeEscalation !== false)
+        fail(`${where}: allowPrivilegeEscalation must be false`);
+      if (!(sc.capabilities?.drop ?? []).includes("ALL"))
+        fail(`${where}: capabilities must drop ALL`);
+      if (sc.privileged) fail(`${where}: privileged`);
+      if (!/@sha256:[a-f0-9]{64}$/.test(container.image)) {
+        if (production)
+          fail(
+            `${where}: production image must be a digest, got ${container.image}`,
+          );
+      }
+      if (/:latest$/.test(container.image)) fail(`${where}: image uses latest`);
+      if (
+        !container.resources?.requests?.memory ||
+        !container.resources?.requests?.cpu
+      )
+        fail(`${where}: resource requests are required`);
+      if (container.resources?.limits?.cpu)
+        fail(`${where}: no CPU limit by default (throttling)`);
+      for (const entry of container.env ?? []) {
+        if (entry.valueFrom?.secretKeyRef) {
+          secretNames.add(entry.name);
+          if (production && !requiredNames.has(entry.name))
+            fail(`${where}: ${entry.name} is not in secrets.required`);
+        } else if (
+          /(PASSWORD|TOKEN|SECRET_KEY|CREDENTIALS|_URL)$/.test(entry.name) &&
+          !/^ERRTRAQ_(PUBLIC|BOOTSTRAP)/.test(entry.name) &&
+          entry.value?.length &&
+          /:\/\/\S+:\S+@|-----BEGIN/.test(entry.value)
+        )
+          fail(`${where}: ${entry.name} carries a secret literal`);
+      }
+    }
+    // The pod's secretKeyRef set must equal what the values say that workload holds.
+    const component = template.metadata.labels["app.kubernetes.io/component"];
+    const holder =
+      values.workloads?.[component] ??
+      (values.bootstrap?.workload === component ? values.bootstrap : undefined);
+    if (holder) {
+      const got = spec.containers
+        .flatMap((c) => c.env ?? [])
+        .filter((e) => e.valueFrom?.secretKeyRef)
+        .map((e) => e.name)
+        .sort();
+      const want = [...(holder.secrets ?? [])].sort();
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        fail(
+          `${label}: secretKeyRef set ${got.join(",")} differs from values ${want.join(",")}`,
+        );
+    }
+  }
+  for (const account of byKind("ServiceAccount"))
+    if (account.automountServiceAccountToken !== false)
+      fail(
+        `ServiceAccount/${account.metadata.name}: token must not be mounted`,
+      );
+  for (const kind of [
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+  ])
+    if (byKind(kind).length)
+      fail(`${kind} must not be rendered: the application needs no API access`);
+  if (production && byKind("Secret").length)
+    fail("a production render must contain no Secret object");
+  // Autoscaling, disruption budgets and services follow the values.
+  for (const [name, w] of Object.entries(values.workloads ?? {})) {
+    const full = `${RELEASE}-${name}`;
+    const has = (kind) =>
+      byKind(kind).some((item) => item.metadata.name === full);
+    if (!!w.autoscaling?.enabled !== has("HorizontalPodAutoscaler"))
+      fail(`${name}: HPA presence differs from autoscaling.enabled`);
+    if (!!w.pdb?.enabled !== has("PodDisruptionBudget"))
+      fail(`${name}: PDB presence differs from pdb.enabled`);
+    if (!!w.port !== has("Service"))
+      fail(`${name}: Service presence differs from port`);
+    const deployment = byKind("Deployment").find(
+      (item) => item.metadata.name === full,
+    );
+    if (
+      deployment &&
+      w.autoscaling?.enabled &&
+      deployment.spec.replicas !== undefined
+    )
+      fail(`${name}: replicas must be unset under an HPA`);
+    if (
+      deployment &&
+      !w.autoscaling?.enabled &&
+      deployment.spec.replicas !== w.replicas
+    )
+      fail(`${name}: replicas differ from values`);
+    const container = deployment?.spec.template.spec.containers[0];
+    if (w.port && !container?.readinessProbe)
+      fail(`${name}: HTTP workload has no readiness probe`);
+    if (!w.port && !container?.livenessProbe?.exec)
+      fail(`${name}: worker has no heartbeat liveness probe`);
+    if (
+      w.port &&
+      JSON.stringify(container?.readinessProbe).includes(String(w.port)) &&
+      !container.readinessProbe.httpGet.port
+    )
+      fail(`${name}: readiness must probe the health port`);
+  }
+  for (const [name, job] of Object.entries(values.cronJobs ?? {})) {
+    const cron = byKind("CronJob").find(
+      (item) => item.metadata.name === `${RELEASE}-cron-${name}`,
+    );
+    if (!cron) {
+      fail(`CronJob for ${name} is missing`);
+      continue;
+    }
+    if (cron.spec.schedule !== job.schedule)
+      fail(
+        `${name}: schedule ${cron.spec.schedule} differs from values ${job.schedule}`,
+      );
+    if (cron.spec.concurrencyPolicy !== "Forbid")
+      fail(`${name}: concurrencyPolicy must be Forbid`);
+    const command =
+      cron.spec.jobTemplate.spec.template.spec.containers[0].command;
+    if (command.at(-2) !== "--job" || command.at(-1) !== name)
+      fail(`${name}: command must end with --job ${name}`);
+  }
+  if (byKind("CronJob").length !== Object.keys(values.cronJobs ?? {}).length)
+    fail("CronJob count differs from values.cronJobs");
+  if (values.bootstrap?.enabled) {
+    const job = byKind("Job")[0];
+    const hooks = job?.metadata.annotations?.["helm.sh/hook"] ?? "";
+    if (!/pre-install/.test(hooks) || !/pre-upgrade/.test(hooks))
+      fail("bootstrap Job must be a pre-install,pre-upgrade hook");
+    if (
+      !/hook-succeeded/.test(
+        job?.metadata.annotations?.["helm.sh/hook-delete-policy"] ?? "",
+      )
+    )
+      fail(
+        "bootstrap Job must be deleted when it succeeds (it holds the administrator credential)",
+      );
+    if (
+      job &&
+      !job.spec.template.spec.containers[0].command.includes("--bootstrap")
+    )
+      fail("bootstrap Job must run the --bootstrap entry mode");
+    // No other pod may receive a secret that only the bootstrap Job holds.
+    const exclusive = (values.bootstrap.secrets ?? []).filter(
+      (secret) =>
+        !Object.values(values.workloads ?? {}).some((w) =>
+          (w.secrets ?? []).includes(secret),
+        ),
+    );
+    for (const item of byKind("Deployment"))
+      for (const entry of item.spec.template.spec.containers.flatMap(
+        (c) => c.env ?? [],
+      ))
+        if (exclusive.includes(entry.name))
+          fail(
+            `${item.metadata.name}: receives ${entry.name}, which is the bootstrap Job's alone`,
+          );
+  }
+  if (values.networkPolicy?.enabled) {
+    if (
+      !byKind("NetworkPolicy").some(
+        (item) =>
+          item.spec.policyTypes?.includes("Ingress") &&
+          !item.spec.ingress &&
+          !item.spec.podSelector.matchLabels["app.kubernetes.io/component"],
+      )
+    )
+      fail("a default-deny ingress NetworkPolicy is missing");
+  }
+  const exposed = values.exposure?.kind;
+  if (exposed === "ingress" && !byKind("Ingress").length)
+    fail("Ingress is missing");
+  if (exposed === "gateway-api" && !byKind("HTTPRoute").length)
+    fail("HTTPRoute is missing");
+  if (exposed === "ingress" && byKind("HTTPRoute").length)
+    fail("HTTPRoute rendered for an Ingress stack");
+  for (const ingress of byKind("Ingress"))
+    for (const rule of ingress.spec.rules)
+      for (const path of rule.http.paths)
+        if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
+  return failures;
+}
+function merge(a, b) {
+  if (Array.isArray(b) || b === null || typeof b !== "object") return b;
+  const out = { ...a };
+  for (const [key, value] of Object.entries(b))
+    out[key] =
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      a?.[key] &&
+      typeof a[key] === "object" &&
+      !Array.isArray(a[key])
+        ? merge(a[key], value)
+        : value;
+  return out;
+}
+
+let failed = 0;
+const report = (ok, label, detail = "") => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail ? `: ${detail}` : ""}`);
+  if (!ok) failed += 1;
+};
+
+const lint = helm(["lint", chart, ...valueArgs(fixtures[0].files)]);
+report(lint.ok, "helm lint", lint.ok ? "" : lint.out + lint.err);
+
+mkdirSync(golden, { recursive: true });
+for (const fixture of fixtures) {
+  const rendered = render(fixture.files);
+  if (!rendered.ok) {
+    report(false, `template ${fixture.name}`, rendered.err);
+    continue;
+  }
+  const problems = assertRendered(rendered.out, fixture.files, fixture);
+  report(
+    problems.length === 0,
+    `assertions ${fixture.name}`,
+    problems.join("; "),
+  );
+  const file = resolve(golden, `${fixture.name}.yaml`);
+  if (args.has("--update") || !existsSync(file))
+    writeFileSync(file, rendered.out);
+  else
+    report(
+      readFileSync(file, "utf8") === rendered.out,
+      `golden ${fixture.name}`,
+      "rendered manifests differ from ci/golden (run with --update after reviewing)",
+    );
+}
+for (const negative of negatives) {
+  const rendered = render(negative.files);
+  const message = rendered.err + rendered.out;
+  report(
+    !rendered.ok && message.includes(negative.expect),
+    `rejects ${negative.name}`,
+    rendered.ok
+      ? "rendered, but must fail"
+      : message.includes(negative.expect)
+        ? ""
+        : `unexpected error: ${message.slice(0, 300)}`,
+  );
+}
+
+if (!args.has("--no-mutations")) {
+  const mutations = JSON.parse(
+    readFileSync(resolve(here, "helm-mutations.json"), "utf8"),
+  );
+  mkdirSync(scratch, { recursive: true });
+  const temp = mkdtempSync(resolve(scratch, "helm-mutations-"));
+  try {
+    for (const mutation of mutations) {
+      const copy = resolve(temp, mutation.name);
+      cpSync(chart, copy, { recursive: true });
+      const file = resolve(copy, mutation.file);
+      const before = readFileSync(file, "utf8");
+      if (!before.includes(mutation.find)) {
+        report(
+          false,
+          `mutation ${mutation.name}`,
+          "the text to mutate is gone; update scripts/helm-mutations.json",
+        );
+        continue;
+      }
+      writeFileSync(file, before.replace(mutation.find, mutation.replace));
+      const fixture = fixtures.find(
+        (item) => item.name === (mutation.fixture ?? "split"),
+      );
+      const rendered = render(fixture.files, copy);
+      const problems = rendered.ok
+        ? assertRendered(rendered.out, fixture.files, fixture)
+        : [`render failed: ${rendered.err.slice(0, 120)}`];
+      report(
+        problems.length > 0,
+        `mutation ${mutation.name} is caught`,
+        problems.length ? "" : "no assertion failed",
+      );
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+console.log(failed ? `${failed} check(s) failed` : "helm checks passed");
+process.exit(failed ? 1 : 0);

@@ -92,6 +92,9 @@
       "path": "./packages/platforms/cloudflare"
     },
     {
+      "path": "./packages/platforms/kubernetes"
+    },
+    {
       "path": "./packages/adapters/queue-pubsub"
     },
     {

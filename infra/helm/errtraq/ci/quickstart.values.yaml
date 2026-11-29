@@ -1,0 +1,40 @@
+# A throwaway install on a laptop cluster: development environment, a tag instead of a digest,
+# the vendored quick-start services, no NetworkPolicy. NOT FOR PRODUCTION.
+global:
+  environment: development
+stackName: quickstart
+image:
+  repository: registry.example.com/errtraq/errtraq
+  tag: dev
+postgresql:
+  enabled: true
+  auth:
+    existingSecret: quickstart-postgresql
+valkey:
+  enabled: true
+  auth:
+    existingSecret: quickstart-valkey
+nats:
+  enabled: true
+  auth:
+    existingSecret: quickstart-nats
+networkPolicy:
+  enabled: false
+secrets:
+  mode: inline
+  values:
+    ERRTRAQ_DATABASE_URL: "inline-canary-not-a-secret"
+workloads:
+  ingest:
+    roles: [ingest]
+    http: [ingest]
+    command: [node, /app/ingest/index.mjs]
+    port: 8080
+    replicas: 1
+    autoscaling: { enabled: false, minReplicas: 1, maxReplicas: 1, targetCPUUtilizationPercentage: 70 }
+    pdb: { enabled: false, maxUnavailable: 1 }
+    resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 256Mi } }
+    terminationGracePeriodSeconds: 30
+    env:
+      ERRTRAQ_LOG_LEVEL: debug
+    secrets: [ERRTRAQ_DATABASE_URL]

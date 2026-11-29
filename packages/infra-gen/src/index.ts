@@ -462,6 +462,14 @@ export function generate(
       kind: "not-applicable",
       reason: "The standalone platform has no Terraform infrastructure.",
     };
+  // A Kubernetes stack is installed with Helm: `errtraq infra generate` writes chart values
+  // through the platform's own generator, never Terraform.
+  if (stack.platform.manifest.id === "kubernetes")
+    return {
+      kind: "not-applicable",
+      reason:
+        "The kubernetes platform has no Terraform infrastructure; it generates Helm values.",
+    };
   const all = selections(stack);
   const deployment = deriveDeployment(stack);
   const modules: Record<string, Json> = Object.create(null);

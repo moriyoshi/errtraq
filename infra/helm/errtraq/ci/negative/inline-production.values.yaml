@@ -1,0 +1,4 @@
+secrets:
+  mode: inline
+  values:
+    ERRTRAQ_DATABASE_URL: "must-be-refused"

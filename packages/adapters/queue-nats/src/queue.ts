@@ -44,6 +44,11 @@ export interface NatsQueueOptions {
   config: ResolvedConfig;
   /** Routed topic to physical queue; absent, every topic is carried by "shared". */
   topics?: TopicMap;
+  /**
+   * The physical queues this process pulls from (a role-split deployment); absent, every queue of
+   * `topics`. Producing still routes every topic.
+   */
+  consumes?: readonly string[];
   logger?: Pick<Logger, "error" | "warn">;
   token?: () => string;
 }
@@ -66,6 +71,7 @@ export class NatsQueue implements Queue {
   private readonly transport: NatsTransport;
   private readonly config: ResolvedConfig;
   private readonly topics: TopicMap | undefined;
+  private readonly consumes: readonly string[] | undefined;
   private readonly logger: Pick<Logger, "error" | "warn">;
   private readonly token: () => string;
   private ready: Promise<void> | undefined;
@@ -76,6 +82,7 @@ export class NatsQueue implements Queue {
       options.topics && Object.keys(options.topics).length
         ? options.topics
         : undefined;
+    this.consumes = options.consumes;
     this.logger = options.logger ?? {
       error: (message, fields) => console.error(message, fields),
       warn: (message, fields) => console.warn(message, fields),
@@ -192,7 +199,7 @@ export class NatsQueue implements Queue {
       if (signal.aborted) return;
       await this.ensure();
       await Promise.all(
-        this.physicals().map((physical) =>
+        (this.consumes ?? this.physicals()).map((physical) =>
           this.loop(physical, handler, signal),
         ),
       );

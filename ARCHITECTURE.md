@@ -54,12 +54,13 @@ packages/
     store-sql/     Kysely-based shared impl; dialects: sqlite, postgres (+ Cloud SQL IAM, Supabase pooler guard), mysql, d1, libsql
     store-dynamodb/  store-firestore/
     kv-memory/ kv-dynamodb/ kv-firestore/ kv-d1/ kv-redis/
-    queue-memory/ queue-sqs/ queue-cf/ queue-pubsub/
+    queue-memory/ queue-sqs/ queue-cf/ queue-pubsub/ queue-nats/
     blob-fs/ blob-s3/ (S3, R2 over S3, winterbaume) blob-r2-binding/ blob-gcs/
     archive-iceberg/   REST catalog client + writer/query engines (DuckDB, native for Workers)
   platforms/
-    standalone/ aws-lambda/ cloudflare/ cloud-run/     entrypoint templates + compute infra descriptor
+    standalone/ aws-lambda/ cloudflare/ cloud-run/ kubernetes/     entrypoint templates + compute infra descriptor
 infra/modules/<provider>/<component>/     hand-written HCL modules (aws/*, cloudflare/*, google/*)
+infra/helm/errtraq/                       hand-written Helm chart of the kubernetes platform (values generated from the stack)
 stacks/            example stack configs: local*.ts, aws-dynamodb*.ts, cloudflare*.ts, gcp-firestore*.ts, gcp-cloudsql.ts, supabase.ts
 docker/archive/    compose for the archive lane: Postgres, Lakekeeper, winterbaume (AWS emulator: S3, path-style), a DuckDB runner;
                    the other lanes (postgres, mysql, redis, libsql, GCP, Cloudflare) are started by their `scripts/*` runners
@@ -1444,6 +1445,7 @@ is a backstop only) were observed; the runs are in `JOURNAL.md`.
 | **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; no archive tier (M7g) | Second cloud |
 | **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
 | **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. Prepared, owner-run and not run: M7g1 the GCP archive probe. Open: M7g2 (the Cloud Run archive role, waits for the probe and decision D9) and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
+| **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented and offline-verified (K8s-b queue-nats, K8s-c platform, chart, values generator, `pnpm helm:check`); the cluster lane (K8s-d, kind or k3d) is pending, then K8s-e (per-role DB users, KEDA values, issuer and archive roles, unsigned `proxyAuth`, `bindings` authorization). See `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
 | **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |
 
 First implementation round = **M0–M2** (plus `git init`).

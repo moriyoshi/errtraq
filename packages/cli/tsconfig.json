@@ -30,6 +30,9 @@
       "path": "../platforms/cloudflare"
     },
     {
+      "path": "../platforms/kubernetes"
+    },
+    {
       "path": "../gcp-auth"
     },
     {

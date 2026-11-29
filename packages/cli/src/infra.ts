@@ -25,6 +25,7 @@ import {
 } from "@moriyoshi/errtraq-infra-gen";
 import { DEFAULT_LAMBDA_RUNTIME } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
 import { WORKERS_ARTIFACT } from "@moriyoshi/errtraq-platform-cloudflare/stack";
+import { writeKubernetesRelease } from "@moriyoshi/errtraq-platform-kubernetes/generate";
 import type { BuildManifest } from "./build.js";
 import { terraformModulesPackage, vendorModules } from "./modules.js";
 import { verifyUiAssets, verifyWorkersUiAssets } from "./ui-build.js";
@@ -158,6 +159,8 @@ export interface InfraOptions {
   modulesDirectory?: string;
   /** Overrides the version stamped on vendored or remote modules (default: the terraform-modules package). */
   moduleVersion?: string;
+  /** Kubernetes only: `sha256:...` of the pushed image; overrides the stack's `imageDigest`. */
+  imageDigest?: string;
 }
 async function resolveModules(
   stack: ResolvedStack,
@@ -211,6 +214,20 @@ export async function generateInfra(
   infraOptions: InfraOptions = {},
 ): Promise<string> {
   const view = deriveDeployment(stack);
+  if (stack.platform.manifest.id === "kubernetes") {
+    const target = await safeDirectory(repo, output);
+    const written = await writeKubernetesRelease({
+      directory: target,
+      stack,
+      generate: {
+        ...(infraOptions.imageDigest !== undefined
+          ? { imageDigest: infraOptions.imageDigest }
+          : {}),
+      },
+    });
+    const displayTarget = relative(repo, target).split(sep).join("/");
+    return `Generated Helm values in ${displayTarget}: ${written.join(", ")}\nNext: see ${displayTarget}/README.md`;
+  }
   if (stack.platform.manifest.id === "standalone") {
     const result = generate(stack, {
       outputDirectory: resolve(output),

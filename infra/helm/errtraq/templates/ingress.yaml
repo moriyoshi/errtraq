@@ -1,0 +1,95 @@
+{{- /* Only the named public paths are routed: ingest gets /api/ (the SDK endpoints; /api/0/ stays with the API by longest prefix), the API gets /api/0/ and the UI at /. On separate hosts the ingest host routes /api/ only. Probes live on a separate port and are never routed. */}}
+{{- if eq .Values.exposure.kind "ingress" }}
+{{- $root := . }}
+{{- $e := .Values.exposure }}
+{{- $hosts := $e.hosts }}
+{{- /* Which workload serves each public surface. */}}
+{{- $ingestWorkload := "" }}
+{{- $apiWorkload := "" }}
+{{- range $name, $w := .Values.workloads }}
+{{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
+{{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "errtraq.fullname" . }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  {{- with $e.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $e.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $e.tlsSecretName }}
+  tls:
+    - hosts:
+        {{- range $host := (list $hosts.ingest $hosts.api | compact | uniq) }}
+        - {{ $host }}
+        {{- end }}
+      secretName: {{ $e.tlsSecretName }}
+  {{- end }}
+  rules:
+    {{- if and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
+    {{- /* One host serves both surfaces. */}}
+    {{- range $host := (list $hosts.ingest $hosts.api | compact | uniq) }}
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /api/0/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
+                port:
+                  name: http
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $ingestWorkload) }}
+                port:
+                  name: http
+          {{- if $root.Values.exposure.uiAtRoot }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+    {{- else }}
+    {{- if $ingestWorkload }}
+    - host: {{ $hosts.ingest }}
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $ingestWorkload) }}
+                port:
+                  name: http
+    {{- end }}
+    {{- if $apiWorkload }}
+    - host: {{ $hosts.api }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
+                port:
+                  name: http
+    {{- end }}
+    {{- end }}
+{{- end }}

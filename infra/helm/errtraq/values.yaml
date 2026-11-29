@@ -1,0 +1,105 @@
+# Defaults of the errtraq chart. The stack-derived part (workloads, cronJobs, bootstrap,
+# secrets.required, exposure, image) comes from `errtraq infra generate` in values.generated.yaml;
+# pass it with -f. Nothing here or there is a secret value.
+
+global:
+  # `production` requires an image digest and refuses secrets.mode=inline.
+  environment: production
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The stack name; the default Secret is `<stackName>-secrets`.
+stackName: ""
+
+image:
+  repository: ""
+  # sha256:<64 hex digits>; required in production.
+  digest: ""
+  # Accepted only when global.environment is not production.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# One entry per role workload, generated. Keys: roles, http, command, port, replicas, autoscaling,
+# pdb, resources, terminationGracePeriodSeconds, architecture, env, secrets.
+workloads: {}
+
+# One entry per scheduled job, generated: workload, schedule, command.
+cronJobs: {}
+cron:
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+
+# The hook Job (migrations, organization, project, DSN key); generated.
+bootstrap:
+  enabled: false
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+
+secrets:
+  # existingSecret: you create the Secrets. inline: development only, the values enter the Helm release.
+  mode: existingSecret
+  # Secret read by every key that has no entry in `refs`; default `<stackName>-secrets`.
+  defaultSecretName: ""
+  # Per key override: { ENV_NAME: { secretName: "x", key: "y" } }.
+  refs: {}
+  # inline mode only.
+  values: {}
+  # Generated: the keys the stack needs, for NOTES and the README.
+  required: []
+
+# Public exposure, generated from the stack. kind: ingress | gateway-api | "" (none).
+exposure:
+  kind: ""
+  className: ""
+  tlsSecretName: ""
+  hosts: {}
+  parentRefs: []
+  uiAtRoot: false
+  # Pass-through, for example the cert-manager issuer or a controller's body size limit.
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Required while enabled: who may reach the HTTP workloads, for example
+  # - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+  ingressFrom: []
+  egress:
+    # Off by default so the first install works; turn it on once `to` lists the backing services.
+    enabled: false
+    # Raw NetworkPolicyEgressRule `to` peers (DNS is always allowed when enabled).
+    to: []
+
+serviceAccount:
+  annotations: {}
+
+securityContext:
+  runAsUser: 1000
+
+# Rolling by default; a migration that breaks the previous version needs Recreate.
+strategy:
+  type: RollingUpdate
+preStopSleepSeconds: 5
+tmpSizeLimit: 64Mi
+topologySpread:
+  enabled: true
+  topologyKey: topology.kubernetes.io/zone
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Quick-start services, vendored in charts/. Off by default. NOT FOR PRODUCTION: one replica, no
+# backups, no TLS. Each needs a Secret you create (see charts/<name>/values.yaml).
+postgresql:
+  enabled: false
+valkey:
+  enabled: false
+nats:
+  enabled: false

@@ -1,0 +1,17 @@
+errtraq {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+Secrets: every workload reads its secret keys from Kubernetes Secrets you create
+(secrets.mode={{ .Values.secrets.mode }}). A missing Secret leaves the pod in
+CreateContainerConfigError. Required keys:
+{{- range .Values.secrets.required }}
+  {{ .name }}  ({{ .purpose }}; {{ join ", " .workloads }})
+{{- end }}
+{{ if .Values.networkPolicy.enabled }}
+NetworkPolicy is enabled: it needs a CNI that enforces it, and only the sources in
+networkPolicy.ingressFrom may reach the HTTP workloads.
+{{- end }}
+Pods do not see a changed Secret until they restart:
+  kubectl rollout restart deployment -l app.kubernetes.io/instance={{ .Release.Name }}
+{{ if eq .Values.global.environment "production" }}{{ else }}
+global.environment is "{{ .Values.global.environment }}": do not use this release for production data.
+{{- end }}

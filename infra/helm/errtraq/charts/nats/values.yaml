@@ -1,0 +1,18 @@
+# QUICK START ONLY. One replica with a file store, token authentication, no TLS. Use a clustered
+# NATS (R3 streams) for anything that matters.
+enabled: false
+image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+# The Secret you create first: kubectl create secret generic <name> --from-literal=<key>=<token>
+auth:
+  existingSecret: ""
+  secretKey: token
+persistence:
+  enabled: false
+  size: 1Gi
+  storageClass: ""
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

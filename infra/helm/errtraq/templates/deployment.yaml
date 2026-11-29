@@ -1,0 +1,62 @@
+{{- $root := . }}
+{{- range $name, $w := .Values.workloads }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "errtraq.workloadName" (dict "root" $root "name" $name) }}
+  labels:
+    {{- include "errtraq.labels" (dict "root" $root "name" $name) | nindent 4 }}
+spec:
+  {{- if not $w.autoscaling.enabled }}
+  replicas: {{ $w.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: {{ $root.Values.strategy.type }}
+    {{- if eq $root.Values.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "errtraq.labels" (dict "root" $root "name" $name) | nindent 8 }}
+        {{- with $root.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $root.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "errtraq.workloadName" (dict "root" $root "name" $name) }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "errtraq.podSecurityContext" $root | nindent 8 }}
+      {{- with (include "errtraq.imagePullSecrets" $root) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with (include "errtraq.scheduling" (dict "root" $root "architecture" $w.architecture)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- if $root.Values.topologySpread.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: {{ $root.Values.topologySpread.topologyKey }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 14 }}
+      {{- end }}
+      containers:
+        {{- include "errtraq.container" (dict "root" $root "name" $name "workload" $w "command" $w.command "probes" (ternary "http" "heartbeat" (not (empty $w.port)))) | nindent 8 }}
+      volumes:
+        {{- include "errtraq.tmpVolume" $root | nindent 8 }}
+{{- end }}

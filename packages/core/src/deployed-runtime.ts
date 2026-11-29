@@ -94,12 +94,18 @@ export function deployedPlan(
   const queueConsumers = queueTriggers
     .filter((trigger) => trigger.functionId === functionId)
     .map((trigger) => {
-      if (!trigger.eventSourceBinding)
+      // A pull consumer on long-lived compute has no event source; it names the queues it owns.
+      if (
+        !trigger.eventSourceBinding &&
+        stack.platform.manifest.compute === "function"
+      )
         throw new Error(`Missing event-source binding for ${trigger.physical}`);
       return {
         physical: trigger.physical,
         topics: trigger.topics,
-        eventSourceBinding: trigger.eventSourceBinding,
+        ...(trigger.eventSourceBinding
+          ? { eventSourceBinding: trigger.eventSourceBinding }
+          : {}),
       };
     });
   return {

@@ -44,6 +44,10 @@ export async function create(
           ),
         )
       : undefined,
+    // A role-split deployment names the queues this process consumes; the others are only produced to.
+    ...(context.queueConsumers
+      ? { consumes: context.queueConsumers.map((item) => item.physical) }
+      : {}),
     logger: context.logger,
   });
   return Object.assign(queue, { close: () => transport.close() });

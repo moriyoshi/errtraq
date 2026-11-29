@@ -8,7 +8,12 @@ import { describe, expect, it } from "vitest";
 import { assertStackHelper } from "../../../../scripts/adapter-stack-check.js";
 import aws from "../../../../stacks/aws-dynamodb.js";
 import local from "../../../../stacks/local.js";
-import { configSchema, natsCredentialsBinding, natsQueue } from "./stack.js";
+import {
+  configSchema,
+  natsCredentialsBinding,
+  natsQueue,
+  natsStreamBinding,
+} from "./stack.js";
 
 const servers = ["nats://nats.internal:4222"];
 const issues = (stack: StackConfig) =>
@@ -48,11 +53,21 @@ describe("queue-nats in a stack", () => {
       /Grouped recording requires per-key serial delivery/,
     );
   });
-  it("describes an existing service: no module outputs, no bindings without a secret", () => {
+  it("describes an existing service: no module outputs, one stream binding per queue and no secret", () => {
     const selection = natsQueue({ servers });
     expect(selection.existing).toEqual({});
     expect(selection.infra.module.outputs).toEqual({});
-    expect(selection.infra.bindings).toEqual([]);
+    expect(selection.infra.bindings).toEqual([
+      {
+        name: natsStreamBinding("shared"),
+        kind: "env",
+        purpose: "shared",
+        value: "errtraq_shared",
+      },
+    ]);
+    expect(selection.infra.topics?.routes.ingest.producerBinding).toBe(
+      natsStreamBinding("shared"),
+    );
     expect(selection.infra.topics?.settings?.shared).toEqual({
       batchSize: 10,
       dlq: { enabled: true, maxReceiveCount: 5 },
@@ -65,8 +80,8 @@ describe("queue-nats in a stack", () => {
       auth: "token",
       secret: variable("nats_token"),
     });
-    expect(byId.infra.bindings).toHaveLength(1);
-    expect(byId.infra.bindings[0]).toMatchObject({
+    expect(byId.infra.bindings).toHaveLength(2);
+    expect(byId.infra.bindings[1]).toMatchObject({
       name: natsCredentialsBinding("shared"),
       kind: "secret",
       purpose: "shared",
@@ -77,7 +92,9 @@ describe("queue-nats in a stack", () => {
         mode: "per-topic",
         auth: "token",
         secret: variable("nats_token"),
-      }).infra.bindings.map((b) => b.purpose),
+      })
+        .infra.bindings.filter((b) => b.kind === "secret")
+        .map((b) => b.purpose),
     ).toEqual(["ingest", "archive_project", "notifications"]);
     expect(byId.config).toMatchObject({ secretDelivery: "identifier" });
     const byValue = natsQueue({

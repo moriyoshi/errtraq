@@ -36,6 +36,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
 | Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |
 | Platform | Cloudflare Workers | `platform-cloudflare` | `cloudflare` from `platform-cloudflare/stack` |
+| Platform | Kubernetes (Helm chart, one workload per role) | `platform-kubernetes` | `kubernetes` from `platform-kubernetes/stack` |
 
 Alerts are not an adapter: the `alerts` section of a stack defines the channels (webhook, Slack, Discord and Teams) and the
 platform runs the notifier. See [define a stack](/docs/stack-config/define-stack).
@@ -51,10 +52,11 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB | DuckDB engine |
 | Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore | not yet |
 | Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
+| Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | not yet |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
 Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract against a real server and validates with the standalone platform, but has not yet been run end to end through it. MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
-platforms has not been verified yet.
+platforms has not been verified yet. On Kubernetes they are the supported choice: every backing service is one you run, and the platform creates none.
 
 ## Planned
 

@@ -1,0 +1,74 @@
+---
+title: Build and install
+description: Build the image, generate the chart values and install the release.
+---
+
+## Build
+
+```sh
+pnpm exec errtraq build --stack stacks/kubernetes.ts
+docker buildx build --platform linux/amd64,linux/arm64 --push \
+  -t registry.example.com/errtraq/errtraq:<version> build/
+```
+
+One image carries every function's bundle at `/app/<function id>/index.mjs` and the UI at `/app/ui`. It runs as the
+non-root `node` user, has no volume and no health check (Kubernetes probes replace it) and works with a read-only root
+filesystem. Each workload sets its command; a cron job adds `--job <name>` and the hook Job adds `--bootstrap`. errtraq
+does not push images: you do. The chart requires the image by digest, so a chart upgrade never changes the image by
+itself.
+
+## Generate the values
+
+```sh
+pnpm exec errtraq infra generate --stack stacks/kubernetes.ts --image-digest sha256:<digest> --out release/
+```
+
+This writes `values.generated.yaml` and `README.md` and nothing else: no templates and no secret value. The values hold
+the image reference, one block per workload (command, replicas, autoscaling, resources, non-secret environment, the
+names of the secret keys it receives), the cron schedules, the bootstrap settings and the exposure. The README lists
+every Secret key, the workloads that receive it, and the install and rollback commands.
+
+## Secrets
+
+By default each key is read from the Secret `<stack name>-secrets`. Create it (or let External Secrets, Sealed Secrets or
+a CSI driver create it) before the install:
+
+```sh
+kubectl create secret generic errtraq-k8s-secrets --namespace errtraq \
+  --from-literal=ERRTRAQ_DATABASE_URL=... --from-literal=ERRTRAQ_REDIS_URL=...
+```
+
+To read a key from a different Secret, set `secrets.refs.<NAME>.secretName` and `.key`. A missing Secret leaves the pod in
+`CreateContainerConfigError`, which `helm --wait` reports. A workload receives only the keys its roles need; the keys
+of the hook Job are not given to any other workload. `secrets.mode=inline` exists for development only: Helm stores
+rendered values in the release Secret, so the chart and its schema refuse it when `global.environment` is `production`.
+
+## Install
+
+```sh
+helm upgrade --install errtraq oci://registry.example.com/charts/errtraq --version <chart version> \
+  --namespace errtraq --create-namespace \
+  -f release/values.generated.yaml -f cluster.values.yaml --wait --timeout 10m
+```
+
+`cluster.values.yaml` holds what only you know. At minimum, with NetworkPolicy on (the default):
+
+```yaml
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+```
+
+The chart has no wildcard default for this: it refuses to render without a source. Set `networkPolicy.enabled: false` to
+opt out, or `networkPolicy.egress.enabled: true` with `networkPolicy.egress.to` to restrict egress as well. The chart
+works from the chart directory (`infra/helm/errtraq`) the same way; it has its own version and `appVersion`.
+
+## Public routes
+
+`exposure.kind: ingress` renders one `networking.k8s.io/v1` Ingress. On two hosts the ingest host routes `/api/` to
+ingest and the API host routes `/` to the API (the UI included). On one host `/api/0/` goes to the API, the rest of
+`/api/` to ingest, and `/` to the API when the stack serves the UI. `exposure.kind: gateway-api` renders HTTPRoutes with
+the same rules against your `parentRefs`. Pass controller-specific settings through `exposure.annotations`. The probes
+are on a separate port (8081) that no Service or route exposes.

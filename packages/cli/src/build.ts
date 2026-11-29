@@ -45,6 +45,11 @@ import {
   WORKERS_ESBUILD_TARGET,
   WORKERS_MAX_COMPRESSED_BYTES,
 } from "@moriyoshi/errtraq-platform-cloudflare/stack";
+import {
+  KUBERNETES_ESBUILD_TARGET,
+  kubernetesDockerfile,
+  kubernetesEntrySource,
+} from "@moriyoshi/errtraq-platform-kubernetes/build";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
 import {
@@ -289,9 +294,12 @@ export async function buildStack(
         : stack.platform.manifest.id === "cloudflare"
           ? (stack.platform.config as { ui?: { directory: string } }).ui
               ?.directory
-          : stack.platform.manifest.id === "standalone"
-            ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
-            : undefined;
+          : stack.platform.manifest.id === "kubernetes"
+            ? (stack.platform.config as { ui?: { directory: string } }).ui
+                ?.directory
+            : stack.platform.manifest.id === "standalone"
+              ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
+              : undefined;
   const awsUi =
     stack.platform.manifest.id === "aws-lambda"
       ? (
@@ -421,6 +429,27 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
 const server=createServer(async(request)=>{ try { return (await getHandler()).handler(request); } catch(error) { logger.error("Initialization failed",{reason:error instanceof Error?error.name:"Error"}); return new Response(null,{status:503}); } },process.env);
 for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.close().then(async()=>{ try { await (await getHandler()).close(); } catch {} }).finally(()=>process.exit(0)); });
 `;
+    } else if (stack.platform.manifest.id === "kubernetes") {
+      const plan = deployedPlan(stack, fn.id);
+      const specs = [
+        ...new Set(plan.selections.map((item) => item.runtimeModule)),
+      ];
+      const kinds = Object.fromEntries(
+        plan.selections
+          .filter((item) => !item.path.includes("."))
+          .map((item) => [item.kind, item.path]),
+      );
+      entry = kubernetesEntrySource({
+        stackName: stack.name,
+        plan: sourceValue(plan),
+        specs,
+        kinds,
+        roles: fn.roles,
+        http: fn.http,
+        timeoutMs: (fn.settings.timeoutSec ?? 30) * 1000,
+        bootstrapPolicy: bootstrapRetentionPolicy(stack),
+        indexed,
+      });
     } else if (stack.platform.manifest.id === "cloudflare") {
       const plan = deployedPlan(stack, fn.id);
       const specs = [
@@ -485,7 +514,9 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
           ? CLOUD_RUN_ESBUILD_TARGET
           : stack.platform.manifest.id === "cloudflare"
             ? WORKERS_ESBUILD_TARGET
-            : "node22";
+            : stack.platform.manifest.id === "kubernetes"
+              ? KUBERNETES_ESBUILD_TARGET
+              : "node22";
     const workers = stack.platform.manifest.id === "cloudflare";
     const result = await build({
       stdin: {
@@ -554,6 +585,23 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
         contentHash: createHash("sha256")
           .update(file.contents)
           .digest("base64"),
+      };
+      await writeFile(
+        join(directory, "manifest.json"),
+        `${JSON.stringify(manifest.artifacts[fn.id], null, 2)}\n`,
+      );
+    } else if (stack.platform.manifest.id === "kubernetes") {
+      // The bundle is copied into the container image; there is no ZIP.
+      imageFunctions.push(fn.id);
+      await rm(join(directory, "bundle.zip"), { force: true });
+      manifest.artifacts[fn.id] = {
+        path: relative(repo, join(directory, "index.mjs")).split(sep).join("/"),
+        handler: "index.mjs",
+        runtime: "node26",
+        contentHash: createHash("sha256")
+          .update(file.contents)
+          .digest("base64"),
+        packaging: "image",
       };
       await writeFile(
         join(directory, "manifest.json"),
@@ -665,6 +713,19 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       await rm(dockerfile, { force: true });
       await rm(join(output, EXTENSION_SCRIPT), { force: true });
     }
+  }
+  if (stack.platform.manifest.id === "kubernetes") {
+    await rm(join(output, "Dockerfile"), { force: true });
+    await writeFile(
+      join(output, "Dockerfile"),
+      kubernetesDockerfile({
+        functionIds: imageFunctions,
+        ...(manifest.ui !== undefined
+          ? { ui: `${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY}` }
+          : {}),
+      }),
+    );
+    manifest.dockerfile = "Dockerfile";
   }
   if (stack.platform.manifest.id === "cloud-run") {
     await rm(join(output, "Dockerfile"), { force: true });

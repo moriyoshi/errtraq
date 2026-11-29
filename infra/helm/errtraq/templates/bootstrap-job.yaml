@@ -1,0 +1,39 @@
+{{- /* Migrations, then the organization, project and DSN key, idempotently. pre-install and pre-upgrade: the schema must exist before pods that check it for readiness roll. This Job is the only pod that receives the secrets of the bootstrap role (the administrator credential when the store has one). */}}
+{{- if .Values.bootstrap.enabled }}
+{{- $w := .Values.bootstrap }}
+{{- $name := $w.workload }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "errtraq.workloadName" (dict "root" . "name" $name) }}
+  labels:
+    {{- include "errtraq.labels" (dict "root" . "name" $name) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.bootstrap.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.bootstrap.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "errtraq.labels" (dict "root" . "name" $name) | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "errtraq.workloadName" (dict "root" . "name" $name) }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "errtraq.podSecurityContext" . | nindent 8 }}
+      {{- with (include "errtraq.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with (include "errtraq.scheduling" (dict "root" . "architecture" $w.architecture)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        {{- include "errtraq.container" (dict "root" . "name" "bootstrap" "workload" $w "command" $w.command "probes" "none") | nindent 8 }}
+      volumes:
+        {{- include "errtraq.tmpVolume" . | nindent 8 }}
+{{- end }}

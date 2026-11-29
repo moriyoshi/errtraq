@@ -1,0 +1,74 @@
+[
+  {
+    "name": "writable-root-filesystem",
+    "file": "templates/_helpers.tpl",
+    "find": "readOnlyRootFilesystem: true",
+    "replace": "readOnlyRootFilesystem: false"
+  },
+  {
+    "name": "mounted-service-account-token",
+    "file": "templates/deployment.yaml",
+    "find": "automountServiceAccountToken: false",
+    "replace": "automountServiceAccountToken: true"
+  },
+  {
+    "name": "root-user-allowed",
+    "file": "templates/_helpers.tpl",
+    "find": "runAsNonRoot: true",
+    "replace": "runAsNonRoot: false"
+  },
+  {
+    "name": "privilege-escalation-allowed",
+    "file": "templates/_helpers.tpl",
+    "find": "allowPrivilegeEscalation: false",
+    "replace": "allowPrivilegeEscalation: true"
+  },
+  {
+    "name": "secret-as-literal",
+    "file": "templates/_helpers.tpl",
+    "find": "  valueFrom:\n    secretKeyRef:\n      {{- include \"errtraq.secretRef\" (dict \"root\" $root \"name\" $name) | nindent 6 }}",
+    "replace": "  value: \"literal\""
+  },
+  {
+    "name": "cron-allows-overlap",
+    "file": "templates/cronjob.yaml",
+    "find": "concurrencyPolicy: Forbid",
+    "replace": "concurrencyPolicy: Allow"
+  },
+  {
+    "name": "hook-job-kept-after-success",
+    "file": "templates/bootstrap-job.yaml",
+    "find": "before-hook-creation,hook-succeeded",
+    "replace": "before-hook-creation"
+  },
+  {
+    "name": "bootstrap-not-a-hook",
+    "file": "templates/bootstrap-job.yaml",
+    "find": "\"helm.sh/hook\": pre-install,pre-upgrade",
+    "replace": "\"helm.sh/hook\": post-install"
+  },
+  {
+    "name": "pdb-dropped",
+    "file": "templates/pdb.yaml",
+    "find": "{{- if $w.pdb.enabled }}",
+    "replace": "{{- if false }}"
+  },
+  {
+    "name": "hpa-dropped",
+    "file": "templates/hpa.yaml",
+    "find": "{{- if $w.autoscaling.enabled }}",
+    "replace": "{{- if false }}"
+  },
+  {
+    "name": "ingress-routes-health",
+    "file": "templates/ingress.yaml",
+    "find": "          - path: /api/\n            pathType: Prefix\n            backend:\n              service:\n                name: {{ include \"errtraq.workloadName\" (dict \"root\" $root \"name\" $ingestWorkload) }}\n                port:\n                  name: http\n    {{- end }}\n    {{- if $apiWorkload }}",
+    "replace": "          - path: /health\n            pathType: Prefix\n            backend:\n              service:\n                name: {{ include \"errtraq.workloadName\" (dict \"root\" $root \"name\" $ingestWorkload) }}\n                port:\n                  name: http\n    {{- end }}\n    {{- if $apiWorkload }}"
+  },
+  {
+    "name": "secret-for-every-workload",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- range $name := .workload.secrets }}",
+    "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_REDIS_URL\")) }}"
+  }
+]

@@ -1,0 +1,81 @@
+{{- /* Gateway API: an HTTPRoute per public surface against the operator's Gateways. The chart installs no controller and no Gateway. */}}
+{{- if eq .Values.exposure.kind "gateway-api" }}
+{{- $root := . }}
+{{- $e := .Values.exposure }}
+{{- $hosts := $e.hosts }}
+{{- $ingestWorkload := "" }}
+{{- $apiWorkload := "" }}
+{{- range $name, $w := .Values.workloads }}
+{{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
+{{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
+{{- end }}
+{{- $shared := and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
+{{- if $shared }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "errtraq.fullname" . }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  parentRefs:
+    {{- toYaml (required "exposure.parentRefs is required for the Gateway API" $e.parentRefs) | nindent 4 }}
+  hostnames:
+    - {{ $hosts.api }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/0/
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
+          port: {{ (index $root.Values.workloads $apiWorkload).port }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $ingestWorkload) }}
+          port: {{ (index $root.Values.workloads $ingestWorkload).port }}
+    {{- if $e.uiAtRoot }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
+          port: {{ (index $root.Values.workloads $apiWorkload).port }}
+    {{- end }}
+{{- else }}
+{{- range $surface := list "ingest" "api" }}
+{{- $workload := ternary $ingestWorkload $apiWorkload (eq $surface "ingest") }}
+{{- if $workload }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-{{ $surface }}
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+spec:
+  parentRefs:
+    {{- toYaml (required "exposure.parentRefs is required for the Gateway API" $e.parentRefs) | nindent 4 }}
+  hostnames:
+    - {{ index $hosts $surface }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ ternary "/api/" "/" (eq $surface "ingest") }}
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $workload) }}
+          port: {{ (index $root.Values.workloads $workload).port }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

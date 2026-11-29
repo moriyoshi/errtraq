@@ -116,7 +116,8 @@ export interface DeployedPlan {
   queueConsumers: {
     physical: string;
     topics: RoutedTopic[];
-    eventSourceBinding: string;
+    /** Absent for a pull consumer (long-lived compute): nothing delivers an event source. */
+    eventSourceBinding?: string;
   }[];
 }
 
@@ -205,7 +206,10 @@ export async function constructDeployedPlan(
                 ({ physical, topics, eventSourceBinding }) => ({
                   physical,
                   topics,
-                  eventSource: delivered(eventSourceBinding),
+                  eventSource:
+                    eventSourceBinding === undefined
+                      ? undefined
+                      : delivered(eventSourceBinding),
                 }),
               ),
             }

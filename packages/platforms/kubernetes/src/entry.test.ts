@@ -1,0 +1,409 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as netServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DeployedPlan, Logger } from "@moriyoshi/errtraq-core/runtime";
+import {
+  MemoryActiveStore,
+  MemoryBlobStore,
+  MemoryKV,
+  MemoryQueue,
+} from "@moriyoshi/errtraq-testing";
+import { describe, expect, it } from "vitest";
+import { createRoleRuntime } from "./app.js";
+import { parseEntryMode, runRole } from "./entry.js";
+import { createEnvSecretSource } from "./secrets.js";
+
+const silent = (): Logger & { lines: string[] } => {
+  const lines: string[] = [];
+  const write = (level: string) => (message: string, fields?: unknown) => {
+    lines.push(`${level} ${message} ${JSON.stringify(fields ?? {})}`);
+  };
+  return {
+    lines,
+    debug: write("debug"),
+    info: write("info"),
+    warn: write("warn"),
+    error: write("error"),
+  } as Logger & { lines: string[] };
+};
+/** A plan whose four ports are in-memory adapters, so the entry runs without a cluster. */
+function fixture() {
+  const instances = {
+    store: new MemoryActiveStore(),
+    blob: new MemoryBlobStore(),
+    kv: new MemoryKV(),
+    queue: new MemoryQueue(),
+  };
+  const kinds = ["store", "blob", "kv", "queue"] as const;
+  const plan: DeployedPlan = {
+    recordMode: "direct",
+    variables: undefined,
+    selections: kinds.map((kind) => ({
+      path: kind,
+      id: `memory-${kind}`,
+      kind,
+      runtimeModule: `memory-${kind}`,
+      config: {},
+      dependsOn: {},
+      bindings: [],
+    })),
+    topics: {},
+    queueConsumers: [],
+  };
+  const modules = Object.fromEntries(
+    kinds.map((kind) => [`memory-${kind}`, { create: () => instances[kind] }]),
+  );
+  return {
+    instances,
+    plan,
+    modules,
+    kinds: Object.fromEntries(kinds.map((kind) => [kind, kind])),
+  };
+}
+const run = async (
+  argv: string[],
+  environment: Record<string, string> = {},
+  roles: ("cron" | "bootstrap")[] = ["cron"],
+) => {
+  const f = fixture();
+  const logger = silent();
+  const codes: number[] = [];
+  await runRole({
+    stackName: "errtraq-test",
+    plan: f.plan,
+    modules: f.modules,
+    kinds: f.kinds,
+    roles,
+    http: [],
+    argv,
+    environment,
+    logger,
+    exit: (code) => codes.push(code),
+  });
+  return { ...f, logger, codes };
+};
+
+describe("entry modes", () => {
+  it("parses --job and --bootstrap, and refuses what it does not know", () => {
+    expect(parseEntryMode([])).toEqual({ kind: "serve" });
+    expect(parseEntryMode(["--job", "staged-recovery"])).toEqual({
+      kind: "job",
+      name: "staged-recovery",
+    });
+    expect(parseEntryMode(["--bootstrap"])).toEqual({ kind: "bootstrap" });
+    expect(() => parseEntryMode(["--job"])).toThrow("job name");
+    expect(() => parseEntryMode(["--job", "Bad Name"])).toThrow("job name");
+    expect(() => parseEntryMode(["--job", "x", "--bootstrap"])).toThrow(
+      "exclusive",
+    );
+    expect(() => parseEntryMode(["--verbose"])).toThrow("Unknown argument");
+  });
+  it("exits 64 on bad arguments, before touching any adapter", async () => {
+    const { codes } = await run(["--bogus"]);
+    expect(codes).toEqual([64]);
+  });
+});
+
+describe("--job", () => {
+  it("runs one cron job and exits 0", async () => {
+    const { codes, logger } = await run(["--job", "staged-recovery"]);
+    expect(codes).toEqual([0]);
+    expect(logger.lines.join("\n")).not.toContain("Job failed");
+  });
+  it("runs the housekeeping sweep without an archive", async () => {
+    expect((await run(["--job", "retention"])).codes).toEqual([0]);
+    expect((await run(["--job", "bundle-cleanup"])).codes).toEqual([0]);
+  });
+  it("exits non-zero for a job this function does not host, so the CronJob retries", async () => {
+    const { codes, logger } = await run(["--job", "archive-planner"]);
+    expect(codes).toEqual([1]);
+    expect(logger.lines.join("\n")).toContain("Job failed");
+  });
+  it("exits non-zero when an adapter fails to construct, naming the class only", async () => {
+    const f = fixture();
+    const logger = silent();
+    const codes: number[] = [];
+    await runRole({
+      stackName: "x",
+      plan: f.plan,
+      modules: {
+        ...f.modules,
+        "memory-queue": {
+          create: () => {
+            throw new Error("connect postgres://user:hunter2@db/prod failed");
+          },
+        },
+      },
+      kinds: f.kinds,
+      roles: ["cron"],
+      http: [],
+      argv: ["--job", "retention"],
+      environment: {},
+      logger,
+      exit: (code) => codes.push(code),
+    });
+    expect(codes).toEqual([1]);
+    expect(logger.lines.join("\n")).not.toContain("hunter2");
+  });
+});
+
+describe("--bootstrap", () => {
+  const environment = {
+    ERRTRAQ_BOOTSTRAP_SECRET_NAME: "errtraq-bootstrap",
+    ERRTRAQ_BOOTSTRAP_ORG_SLUG: "acme",
+    ERRTRAQ_BOOTSTRAP_PROJECT_SLUG: "web",
+    ERRTRAQ_PUBLIC_INGEST_URL: "https://ingest.example.com",
+  };
+  it("migrates, creates the org, project and DSN key once, and logs no DSN", async () => {
+    const first = await run(["--bootstrap"], environment, ["bootstrap"]);
+    expect(first.codes).toEqual([0]);
+    const stored = await first.instances.kv.get("bootstrap/errtraq-bootstrap");
+    expect(stored).toContain("https://");
+    const dsn = (JSON.parse(stored ?? "{}") as { dsn: string }).dsn;
+    expect(dsn).toMatch(/^https:\/\/[0-9a-f]+@ingest\.example\.com\//);
+    const publicKey = new URL(dsn).username;
+    expect(first.logger.lines.join("\n")).not.toContain(publicKey);
+    expect(first.logger.lines.join("\n")).toContain(
+      "Remote bootstrap complete",
+    );
+  });
+  it("fails closed without its configuration or with a non-HTTPS origin", async () => {
+    expect((await run(["--bootstrap"], {}, ["bootstrap"])).codes).toEqual([1]);
+    expect(
+      (
+        await run(
+          ["--bootstrap"],
+          {
+            ...environment,
+            ERRTRAQ_PUBLIC_INGEST_URL: "http://ingest.example.com",
+          },
+          ["bootstrap"],
+        )
+      ).codes,
+    ).toEqual([1]);
+  });
+  it("is idempotent across runs of the same store", async () => {
+    const f = fixture();
+    const go = async () => {
+      const codes: number[] = [];
+      await runRole({
+        stackName: "errtraq-test",
+        plan: f.plan,
+        modules: f.modules,
+        kinds: f.kinds,
+        roles: ["bootstrap"],
+        http: [],
+        argv: ["--bootstrap"],
+        environment,
+        logger: silent(),
+        exit: (code) => codes.push(code),
+      });
+      return codes;
+    };
+    expect(await go()).toEqual([0]);
+    const before = await f.instances.kv.get("bootstrap/errtraq-bootstrap");
+    expect(await go()).toEqual([0]);
+    expect(await f.instances.kv.get("bootstrap/errtraq-bootstrap")).toBe(
+      before,
+    );
+  });
+});
+
+describe("role runtime", () => {
+  it("reports readiness from the backends and caches it briefly", async () => {
+    const f = fixture();
+    let calls = 0;
+    const kv = {
+      ...f.instances.kv,
+      get: async (key: string) => {
+        calls += 1;
+        return f.instances.kv.get(key);
+      },
+    };
+    const runtime = createRoleRuntime({
+      roles: ["cron"],
+      http: [],
+      adapters: { ...f.instances, kv: kv as never },
+      logger: silent(),
+    });
+    expect(await runtime.ready()).toBe(true);
+    expect(await runtime.ready()).toBe(true);
+    expect(calls).toBe(1);
+    const failing = createRoleRuntime({
+      roles: ["cron"],
+      http: [],
+      adapters: {
+        ...f.instances,
+        blob: {
+          head: async () => {
+            throw new Error("unreachable");
+          },
+        } as never,
+      },
+      logger: silent(),
+    });
+    expect(await failing.ready()).toBe(false);
+  });
+  it("serves only the public routes and pulls only when a role consumes", async () => {
+    const f = fixture();
+    const api = createRoleRuntime({
+      roles: ["api"],
+      http: ["api"],
+      adapters: f.instances,
+      logger: silent(),
+    });
+    expect(api.pull).toBeUndefined();
+    // Probes are answered by the platform's own listener, so the public app has no /health.
+    expect((await api.fetch?.(new Request("http://x/health")))?.status).toBe(
+      404,
+    );
+    const consumer = createRoleRuntime({
+      roles: ["consumer"],
+      http: [],
+      adapters: f.instances,
+      logger: silent(),
+    });
+    expect(consumer.fetch).toBeUndefined();
+    expect(typeof consumer.pull).toBe("function");
+    const abort = new AbortController();
+    abort.abort();
+    await consumer.pull?.(abort.signal);
+  });
+  it("refuses roles it cannot host here", () => {
+    const f = fixture();
+    expect(() =>
+      createRoleRuntime({
+        roles: ["archive"],
+        http: [],
+        adapters: f.instances,
+        logger: silent(),
+      }),
+    ).toThrow("archive role is not supported");
+    expect(() =>
+      createRoleRuntime({
+        roles: ["notifier"],
+        http: [],
+        adapters: f.instances,
+        logger: silent(),
+      }),
+    ).toThrow("needs the stack's alerts");
+  });
+});
+
+describe("secret source", () => {
+  it("reads an environment variable or a mounted file, and never echoes the name", async () => {
+    const source = createEnvSecretSource(
+      { ERRTRAQ_KEY: "from-env" },
+      undefined,
+    );
+    expect(await source.read("ERRTRAQ_KEY")).toBe("from-env");
+    await expect(source.read("ERRTRAQ_MISSING")).rejects.toThrow(
+      /^Unable to read secret$/,
+    );
+    await expect(source.read("not an env name")).rejects.toThrow(
+      /^Unable to read secret$/,
+    );
+  });
+});
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = netServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() =>
+        typeof address === "object" && address
+          ? resolve(address.port)
+          : reject(new Error("no port")),
+      );
+    });
+  });
+}
+
+describe("serving", () => {
+  it("answers probes on their own port, serves the public app on another, and stops on SIGTERM", async () => {
+    const f = fixture();
+    const port = await freePort();
+    const healthPort = await freePort();
+    const codes: number[] = [];
+    const exited = new Promise<void>((resolve) => {
+      void runRole({
+        stackName: "x",
+        plan: f.plan,
+        modules: f.modules,
+        kinds: f.kinds,
+        roles: ["ingest"],
+        http: ["ingest"],
+        argv: [],
+        environment: {
+          ERRTRAQ_HOST: "127.0.0.1",
+          ERRTRAQ_PORT: String(port),
+          ERRTRAQ_HEALTH_PORT: String(healthPort),
+        },
+        logger: silent(),
+        exit: (code) => {
+          codes.push(code);
+          resolve();
+        },
+      });
+    });
+    const get = async (target: number, path: string) => {
+      for (let attempt = 0; attempt < 50; attempt += 1)
+        try {
+          return await fetch(`http://127.0.0.1:${target}${path}`);
+        } catch {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      throw new Error("server did not start");
+    };
+    expect((await get(healthPort, "/health")).status).toBe(200);
+    expect((await get(healthPort, "/ready")).status).toBe(200);
+    expect((await get(healthPort, "/api/0/projects")).status).toBe(404);
+    // The public listener never serves the probes.
+    expect((await get(port, "/health")).status).toBe(404);
+    process.emit("SIGTERM");
+    await exited;
+    expect(codes).toEqual([0]);
+  });
+  it("a pull worker keeps the heartbeat file the liveness probe reads", async () => {
+    const f = fixture();
+    const healthPort = await freePort();
+    const directory = await mkdtemp(join(tmpdir(), "errtraq-k8s-"));
+    const heartbeatFile = join(directory, "alive");
+    const codes: number[] = [];
+    const exited = new Promise<void>((resolve) => {
+      void runRole({
+        stackName: "x",
+        plan: f.plan,
+        modules: f.modules,
+        kinds: f.kinds,
+        roles: ["consumer"],
+        http: [],
+        argv: [],
+        heartbeatFile,
+        environment: {
+          ERRTRAQ_HOST: "127.0.0.1",
+          ERRTRAQ_HEALTH_PORT: String(healthPort),
+        },
+        logger: silent(),
+        exit: (code) => {
+          codes.push(code);
+          resolve();
+        },
+      });
+    });
+    for (
+      let attempt = 0;
+      attempt < 50 && !existsSync(heartbeatFile);
+      attempt += 1
+    )
+      await new Promise((r) => setTimeout(r, 20));
+    expect(existsSync(heartbeatFile)).toBe(true);
+    process.emit("SIGTERM");
+    await exited;
+    expect(codes).toEqual([0]);
+    await rm(directory, { recursive: true, force: true });
+  });
+});

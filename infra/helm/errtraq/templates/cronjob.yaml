@@ -1,0 +1,48 @@
+{{- /* One CronJob per scheduled job; Forbid gives mutual exclusion without leader election. The job runs `<bundle> --job <name>` in the pod shape of the workload that hosts the cron role. */}}
+{{- $root := . }}
+{{- range $job, $spec := .Values.cronJobs }}
+{{- $w := index $root.Values.workloads $spec.workload }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-cron-{{ $job }}
+  labels:
+    {{- include "errtraq.labels" (dict "root" $root "name" $spec.workload) | nindent 4 }}
+    errtraq.io/job: {{ $job }}
+spec:
+  schedule: {{ $spec.schedule | quote }}
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $root.Values.cron.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $root.Values.cron.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $root.Values.cron.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ $root.Values.cron.backoffLimit }}
+      activeDeadlineSeconds: {{ $root.Values.cron.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "errtraq.labels" (dict "root" $root "name" $spec.workload) | nindent 12 }}
+            errtraq.io/job: {{ $job }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "errtraq.workloadName" (dict "root" $root "name" $spec.workload) }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- include "errtraq.podSecurityContext" $root | nindent 12 }}
+          {{- with (include "errtraq.imagePullSecrets" $root) }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          {{- with (include "errtraq.scheduling" (dict "root" $root "architecture" $w.architecture)) }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          containers:
+            {{- include "errtraq.container" (dict "root" $root "name" "job" "workload" (omit $w "port") "command" $spec.command "probes" "none") | nindent 12 }}
+          volumes:
+            {{- include "errtraq.tmpVolume" $root | nindent 12 }}
+{{- end }}

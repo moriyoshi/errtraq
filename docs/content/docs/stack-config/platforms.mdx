@@ -82,3 +82,26 @@ direct only: there is no `record` role and grouped mode is rejected.
 
 Secrets are never Terraform inputs: you set them on each Worker after the apply. See
 [Cloudflare deployment](/docs/cloudflare).
+
+## kubernetes
+
+`kubernetes({ image, ... })` from `@moriyoshi/errtraq-platform-kubernetes/stack`. One workload per role, installed with a
+Helm chart; the stack generates the chart values. Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`
+and `bootstrap`; the defaults are `ingest`, `api`, `consumer`, `cron` and `bootstrap`, each in a workload of its own.
+`cron` runs as one CronJob per job and `bootstrap` as a Helm hook Job. Backing services are all existing ones: use
+`natsQueue` with authentication (the queue), Redis or Valkey (the KV), an S3-compatible blob store and PostgreSQL, MySQL
+or libSQL.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `image` | required | Registry path of the image, without tag or digest. The digest is added at generation (`--image-digest`) or with `imageDigest`. |
+| `roles`, `split`, `http` | see above; the same; ingest, api | Roles to deploy, roles that get a workload of their own, and roles served over HTTP. `bootstrap` must be in `split`, and so must `notifier` when the stack has alerts. Roles left out of `split` share one `shared` Deployment. |
+| `settings.<role>` | `{}` | `replicas`, `resources`, `autoscaling` (`enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`), `pdb`, `terminationGracePeriodSeconds`, `memoryMb`, `timeoutSec` and `architecture`. Ingest, API and consumers autoscale between 2 and 10 replicas by default. |
+| `exposure` | none | `{ kind: "ingress" \| "gateway-api", host \| ingestHost + apiHost, className, tlsSecretName, parentRefs }`. Without it nothing is routed. |
+| `publicIngestUrl`, `publicApiUrl` | derived from `exposure` | Public origins for the DSN host and for links in alerts; the bootstrap role needs an HTTPS ingest URL. |
+| `apiCorsOrigins`, `ui` | none | As on the other platforms. The API workload serves the UI from the image. |
+| `issuers`, `proxyAuth` | none | Sign-in settings with literal values only; `proxyAuth` takes signed assertions. |
+| `rateLimit`, `logLevel` | `60`, `info` | As on the other platforms. |
+| `bootstrap` | `{ orgSlug: "default", projectSlug: "default" }` | The organization and project the hook Job creates, and the KV key of the DSN document. |
+
+See [Kubernetes deployment](/docs/kubernetes).

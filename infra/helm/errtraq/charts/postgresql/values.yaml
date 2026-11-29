@@ -1,0 +1,20 @@
+# QUICK START ONLY. One replica, no backups, no TLS, no upgrade path. Use a managed or operated
+# PostgreSQL for anything that matters.
+enabled: false
+image: postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+database: errtraq
+username: errtraq
+# The Secret you create first: kubectl create secret generic <name> --from-literal=<key>=<password>
+auth:
+  existingSecret: ""
+  secretKey: password
+persistence:
+  enabled: false
+  size: 2Gi
+  storageClass: ""
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

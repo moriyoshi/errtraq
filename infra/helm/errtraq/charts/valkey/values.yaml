@@ -1,0 +1,18 @@
+# QUICK START ONLY. One replica, append-only file off, no TLS. Use a managed or operated Valkey
+# or Redis for anything that matters.
+enabled: false
+image: valkey/valkey:8.1-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc
+# The Secret you create first: kubectl create secret generic <name> --from-literal=<key>=<password>
+auth:
+  existingSecret: ""
+  secretKey: password
+persistence:
+  enabled: false
+  size: 1Gi
+  storageClass: ""
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

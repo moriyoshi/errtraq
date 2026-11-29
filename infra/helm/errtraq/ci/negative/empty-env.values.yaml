@@ -1,0 +1,4 @@
+workloads:
+  api:
+    env:
+      ERRTRAQ_PUBLIC_API_URL: ""

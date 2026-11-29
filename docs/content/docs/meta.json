@@ -16,6 +16,7 @@
     "aws",
     "gcp",
     "cloudflare",
+    "kubernetes",
     "supabase",
     "---Reference---",
     "adapters",

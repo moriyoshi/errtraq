@@ -217,6 +217,9 @@ importers:
       '@moriyoshi/errtraq-platform-cloudflare':
         specifier: workspace:*
         version: link:packages/platforms/cloudflare
+      '@moriyoshi/errtraq-platform-kubernetes':
+        specifier: workspace:*
+        version: link:packages/platforms/kubernetes
       '@moriyoshi/errtraq-platform-standalone':
         specifier: workspace:*
         version: link:packages/platforms/standalone
@@ -704,6 +707,9 @@ importers:
       '@moriyoshi/errtraq-platform-cloudflare':
         specifier: workspace:*
         version: link:../platforms/cloudflare
+      '@moriyoshi/errtraq-platform-kubernetes':
+        specifier: workspace:*
+        version: link:../platforms/kubernetes
       '@moriyoshi/errtraq-platform-standalone':
         specifier: workspace:*
         version: link:../platforms/standalone
@@ -854,6 +860,40 @@ importers:
       '@moriyoshi/errtraq-queue-cf':
         specifier: workspace:*
         version: link:../../adapters/queue-cf
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/platforms/kubernetes:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^2.1.9
+        version: 2.1.9(hono@4.13.19)
+      '@moriyoshi/errtraq-http':
+        specifier: workspace:*
+        version: link:../../http
+      hono:
+        specifier: ^4.13.19
+        version: 4.13.19
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-kv-memory':
+        specifier: workspace:*
+        version: link:../../adapters/kv-memory
+      '@moriyoshi/errtraq-queue-memory':
+        specifier: workspace:*
+        version: link:../../adapters/queue-memory
+      '@moriyoshi/errtraq-queue-nats':
+        specifier: workspace:*
+        version: link:../../adapters/queue-nats
+      '@moriyoshi/errtraq-store-sql':
+        specifier: workspace:*
+        version: link:../../adapters/store-sql
       '@moriyoshi/errtraq-testing':
         specifier: workspace:*
         version: link:../../testing

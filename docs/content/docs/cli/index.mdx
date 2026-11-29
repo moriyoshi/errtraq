@@ -22,7 +22,7 @@ home directory scrubbed from paths.
 | `dev` | Run a standalone stack in one process and print the DSN and a minted JWT, with the sign-in URL. |
 | `validate` | Check the stack and print its resolved bindings and grants. |
 | `build` | Bundle role-scoped artifacts to `dist/<stack name>`, or a container context for standalone stacks. |
-| `infra generate` | Write a Terraform root to `infra/generated/<stack name>`. |
+| `infra generate` | Write a Terraform root to `infra/generated/<stack name>`, or for a Kubernetes stack the Helm values (`values.generated.yaml`) and a README. |
 | `bootstrap` | Migrate and create the first organization, project and DSN on a deployed stack. |
 | `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
 | `keys public` | Print the public JWKS of a private key file (for rotation). |
@@ -42,6 +42,7 @@ home directory scrubbed from paths.
 | `--module-source <relative, vendor or remote>` | `infra generate` | How generated Terraform references the modules. |
 | `--module-base <prefix>` | `infra generate` | Git source prefix for `remote`. |
 | `--allow-missing-artifacts` | `infra generate` | Generate without a build. |
+| `--image-digest sha256:<digest>` | `infra generate` | Kubernetes stacks: the digest of the pushed image, written into the generated Helm values (overrides the stack's `imageDigest`). |
 | `--remote` | `bootstrap` | Invoke the in-network bootstrap function instead of connecting directly. |
 | `--secret-name <name>` | `bootstrap` | Secrets Manager name for the DSN. Not accepted with `--remote`. |
 | `--ingest-url <url>` | `bootstrap` | Deployed ingest URL, without a DSN key. |

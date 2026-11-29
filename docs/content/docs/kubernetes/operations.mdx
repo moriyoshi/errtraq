@@ -1,0 +1,56 @@
+---
+title: Operations and security
+description: Upgrades, scaling, secret rotation and what the platform does and does not enforce.
+---
+
+## Bootstrap and upgrades
+
+The bootstrap hook Job runs `pre-install` and `pre-upgrade`: it migrates the store, then creates the organization,
+project and DSN key if they are missing. It is idempotent, so a retry is safe, and Helm deletes it when it succeeds
+because it is the only pod that holds the credentials of the `bootstrap` role. The DSN document is stored in the KV
+(the public key of a DSN is not a secret); the Job logs ids and flags, never the DSN. Because migrations run before the
+pods roll, old pods keep serving while the schema moves forward: write migrations compatible with the previous version
+(expand, then contract across two releases). A release note says when one is not, and then you set
+`strategy.type: Recreate`.
+
+Roll back with `helm rollback <release> <revision>`.
+
+## Scaling and disruption
+
+Ingest, API and consumers use a HorizontalPodAutoscaler on CPU (2 to 10 replicas by default). Consumers scale safely
+because queue handlers are at-least-once and idempotent on the event id. A PodDisruptionBudget (`maxUnavailable: 1`) is
+rendered when a workload runs at least two replicas. HTTP pods wait a few seconds before SIGTERM (`preStop`) so endpoints
+drain; pull workers stop pulling on SIGTERM and hand unfinished deliveries back. Requests are always set; memory has a
+limit and CPU has none, to avoid throttling.
+
+## Scheduled jobs
+
+Each job is a CronJob running `node /app/cron/index.mjs --job <name>` (the schedule comes from the stack). `Forbid` gives
+mutual exclusion without leader election; jobs are idempotent, so an overlap after a clock fault is harmless. A failed job
+exits non-zero, so `backoffLimit` retries it and `failedJobsHistoryLimit` keeps the evidence.
+
+## Rotating a secret
+
+Pods read secrets when they start. After you change a Secret, run
+`kubectl rollout restart deployment -l app.kubernetes.io/instance=<release>`. The chart cannot see an external Secret's
+content, and no reloader is bundled.
+
+## What is and is not enforced
+
+- A workload gets the environment entries and Secret keys its roles need, and has the whole resource behind each. The
+  platform writes no per-resource policy, so there is no least privilege inside one resource.
+- Every workload has its own ServiceAccount with no token mounted and no RBAC. A compromised pod has no Kubernetes API
+  access.
+- All roles share the database user in the connection Secret. Per-role database users are not built yet.
+- Pods run as non-root with a read-only root filesystem (writable `/tmp` only), no privilege escalation, all capabilities
+  dropped and the `RuntimeDefault` seccomp profile, which fits the `restricted` Pod Security Standard.
+- NetworkPolicy isolates ingress per release and needs a CNI that enforces it. The notifier is the only role that calls
+  out to operator-chosen hosts; list its egress peers in `networkPolicy.egress.to`.
+- Unsigned identity-header sign-in (`proxyAuth` plain headers) is not supported here; use a signed assertion preset.
+- The chart cannot check that your Postgres, Redis or bucket are encrypted or kept off the public network, nor set bucket
+  lifecycle rules: apply the retention rules the stack documents to your bucket.
+
+## Not built yet
+
+The archive role, the token issuer as a workload, KEDA scaling values, per-role database users and the local-cluster
+(kind) test lane are not part of this release.

@@ -125,6 +125,24 @@
       "@moriyoshi/errtraq-platform-cloudflare/stack": [
         "packages/platforms/cloudflare/src/stack.ts"
       ],
+      "@moriyoshi/errtraq-platform-kubernetes": [
+        "packages/platforms/kubernetes/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-platform-kubernetes/handler": [
+        "packages/platforms/kubernetes/src/handler.ts"
+      ],
+      "@moriyoshi/errtraq-platform-kubernetes/stack": [
+        "packages/platforms/kubernetes/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-platform-kubernetes/values": [
+        "packages/platforms/kubernetes/src/values.ts"
+      ],
+      "@moriyoshi/errtraq-platform-kubernetes/build": [
+        "packages/platforms/kubernetes/src/build.ts"
+      ],
+      "@moriyoshi/errtraq-platform-kubernetes/generate": [
+        "packages/platforms/kubernetes/src/generate.ts"
+      ],
       "@moriyoshi/errtraq-aws-signing": ["packages/aws-signing/src/index.ts"],
       "@moriyoshi/errtraq-gcp-auth": ["packages/gcp-auth/src/index.ts"],
       "@moriyoshi/errtraq-token-client": ["packages/token-client/src/index.ts"],

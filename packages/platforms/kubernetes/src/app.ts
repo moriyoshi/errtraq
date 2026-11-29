@@ -1,0 +1,420 @@
+import {
+  type ActiveStore,
+  AlertEmitter,
+  type AlertsStackConfig,
+  type AuthSettings,
+  type BatchHandler,
+  type BlobStore,
+  type Clock,
+  ConsumerService,
+  type CronHandler,
+  createCronHandler,
+  createErasureHost,
+  createLeaseHolder,
+  createSubjectRuntime,
+  type FunctionRole,
+  IngestService,
+  type KV,
+  type Logger,
+  NOTIFICATIONS_TOPIC,
+  NotifierService,
+  projectReader,
+  type Queue,
+  type RateRejectionConfig,
+  RecordHandler,
+  releaseReader,
+  type SecretSource,
+  SUBJECT_INDEX_ROLES,
+  type SubjectIndexFactory,
+  type SubjectIndexStackConfig,
+  toTimestamp,
+} from "@moriyoshi/errtraq-core/runtime";
+import {
+  createApiApp,
+  createIngestApp,
+  type UiHandler,
+} from "@moriyoshi/errtraq-http";
+import { Hono } from "hono";
+import { hostedCronJobs } from "./stack.js";
+
+export interface RoleRuntimeOptions {
+  roles: readonly FunctionRole[];
+  http: readonly FunctionRole[];
+  recordMode?: "direct" | "grouped";
+  rateRejection?: RateRejectionConfig;
+  rateLimit?: number | null;
+  adapters: {
+    store?: ActiveStore;
+    blob?: BlobStore;
+    queue?: Queue;
+    kv?: KV;
+  };
+  subjectIndex?: SubjectIndexStackConfig;
+  createSubjectIndex?: SubjectIndexFactory;
+  alerts?: AlertsStackConfig;
+  secretSource?: Pick<SecretSource, "read">;
+  /** The worker timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
+  invocationTimeoutMs?: number;
+  ingestUrl?: string;
+  publicApiUrl?: string;
+  auth?: AuthSettings;
+  cors?: { origins: string[] };
+  ui?: UiHandler;
+  clock?: Clock;
+  logger: Logger;
+  cronHandler?: CronHandler;
+}
+
+export interface RoleRuntime {
+  /** The public HTTP application; absent for a role without HTTP. */
+  fetch?: (request: Request) => Promise<Response>;
+  /** Pulls and handles deliveries until aborted; absent for a role that consumes no queue. */
+  pull?: (signal: AbortSignal) => Promise<void>;
+  /** Jobs the `--job` entry mode may run on this function. */
+  jobs: ReadonlySet<string>;
+  runJob(name: string): Promise<void>;
+  /** Store, KV and blob reachability, cached briefly so probes do not hammer the backends. */
+  ready(): Promise<boolean>;
+}
+
+const READY_CACHE_MS = 5000;
+const READY_TIMEOUT_MS = 2000;
+
+/** Whether the roles consume a queue: only those have a pull loop. */
+const consumes = (roles: readonly FunctionRole[]) =>
+  roles.some((role) => ["consumer", "record", "notifier"].includes(role));
+
+/**
+ * Compose the services of one function (a workload) from its roles. The public application serves
+ * only the ingest and API routes; probes are answered by the platform's own listener, so no
+ * external route can reach them.
+ */
+export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
+  const { roles, adapters } = options;
+  if (roles.includes("archive"))
+    // TODO(K8s-e): the archive role as a Deployment (design section 3.4).
+    throw new Error("The archive role is not supported on Kubernetes yet");
+  const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
+  const log = options.logger;
+  const app = new Hono({ strict: false });
+  if (options.http.includes("ingest")) {
+    if (!adapters.store || !adapters.blob || !adapters.queue || !adapters.kv)
+      throw new Error("Ingest adapters are missing");
+    app.route(
+      "/",
+      createIngestApp(
+        new IngestService({
+          store: adapters.store,
+          rateLimit: options.rateLimit,
+          blobs: adapters.blob,
+          queue: adapters.queue.producer,
+          kv: adapters.kv,
+          clock,
+          logger: log,
+        }),
+        log,
+        { cors: false },
+      ),
+    );
+  }
+  const needsSubjects = roles.some((role) =>
+    ["api", "consumer", "record"].includes(role),
+  );
+  const subjects = (() => {
+    const config = options.subjectIndex;
+    if (!config) return undefined;
+    const ready =
+      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+    if (!ready) {
+      if (needsSubjects)
+        throw new Error(
+          "The subject index adapters or secret source are missing",
+        );
+      return undefined;
+    }
+    const needsIndex = roles.some((role) =>
+      (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
+    );
+    if (needsIndex && !options.createSubjectIndex)
+      throw new Error("The subject index factory is missing");
+    return createSubjectRuntime({
+      config,
+      ...(needsIndex ? { createIndex: options.createSubjectIndex } : {}),
+      secrets: options.secretSource as Pick<SecretSource, "read">,
+      store: adapters.store as ActiveStore,
+      blobs: adapters.blob as BlobStore,
+      kv: adapters.kv as KV,
+      clock,
+      logger: log,
+    });
+  })();
+  const alertEmitter =
+    options.alerts &&
+    (roles.includes("api") ||
+      roles.includes("record") ||
+      (roles.includes("consumer") && options.recordMode !== "grouped")) &&
+    adapters.store &&
+    adapters.kv &&
+    adapters.queue
+      ? new AlertEmitter({
+          kv: adapters.kv,
+          clock,
+          producer: adapters.queue.producer,
+          projects: adapters.store.projects,
+          logger: log,
+        })
+      : undefined;
+  if (options.alerts && roles.includes("record") && !alertEmitter)
+    throw new Error("Alert adapters are missing");
+  if (options.http.includes("api")) {
+    if (!adapters.store || !adapters.blob)
+      throw new Error("API adapters are missing");
+    app.route(
+      "/",
+      createApiApp({
+        store: adapters.store,
+        blobs: adapters.blob,
+        kv: adapters.kv,
+        rateRejection: options.rateRejection,
+        clock,
+        logger: log,
+        ...(subjects ? { erasure: subjects.service } : {}),
+        ...(alertEmitter ? { alerts: alertEmitter } : {}),
+        ...(options.alerts
+          ? {
+              alertChannels: Object.fromEntries(
+                Object.entries(options.alerts.channels).map(([name, ch]) => [
+                  name,
+                  { type: ch.type },
+                ]),
+              ),
+            }
+          : {}),
+        ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.cors ? { cors: options.cors } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
+      }),
+    );
+  }
+  const grouped = options.recordMode === "grouped";
+  const consumer =
+    roles.includes("consumer") &&
+    adapters.blob &&
+    (grouped ? adapters.queue : adapters.store)
+      ? new ConsumerService({
+          ...(grouped
+            ? {
+                projects:
+                  options.rateRejection?.issueRateLimit && adapters.store
+                    ? projectReader(adapters.store)
+                    : undefined,
+              }
+            : {
+                store: adapters.store,
+                ...(alertEmitter ? { alerts: alertEmitter } : {}),
+              }),
+          releases: adapters.store ? releaseReader(adapters.store) : undefined,
+          blobs: adapters.blob,
+          recordMode: options.recordMode,
+          rateRejection: options.rateRejection,
+          kv: adapters.kv,
+          queue: adapters.queue,
+          logger: log,
+          ...(subjects
+            ? {
+                suppression: subjects.suppression,
+                subjects: { indexer: subjects.indexer, index: subjects.index },
+              }
+            : {}),
+        })
+      : undefined;
+  if (roles.includes("consumer") && !consumer)
+    throw new Error("Consumer adapters are missing");
+  const record =
+    roles.includes("record") && adapters.store && adapters.blob
+      ? new RecordHandler({
+          store: adapters.store,
+          blobs: adapters.blob,
+          kv: adapters.kv,
+          rateRejection: options.rateRejection,
+          logger: log,
+          ...(alertEmitter ? { alerts: alertEmitter } : {}),
+          ...(subjects ? { suppression: subjects.suppression } : {}),
+        })
+      : undefined;
+  if (roles.includes("record") && !record)
+    throw new Error("Record adapters are missing");
+  if (roles.includes("notifier") && !(options.alerts && options.secretSource))
+    throw new Error(
+      "The notifier needs the stack's alerts and a secret source",
+    );
+  const notifier =
+    roles.includes("notifier") &&
+    options.alerts &&
+    options.secretSource &&
+    adapters.store &&
+    adapters.queue
+      ? new NotifierService({
+          store: adapters.store,
+          secrets: options.secretSource as SecretSource,
+          channels: options.alerts.channels,
+          logger: log,
+          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
+          retryDelay: adapters.queue.capabilities.delay,
+        })
+      : undefined;
+  if (roles.includes("notifier") && !notifier)
+    throw new Error("Notifier adapters are missing");
+  const erasureHost =
+    subjects &&
+    options.subjectIndex &&
+    roles.includes("cron") &&
+    adapters.store &&
+    adapters.blob &&
+    adapters.kv &&
+    adapters.queue
+      ? createErasureHost({
+          config: options.subjectIndex,
+          subjects,
+          store: adapters.store,
+          blobs: adapters.blob,
+          kv: adapters.kv,
+          queue: adapters.queue,
+          leases: createLeaseHolder({
+            store: adapters.store,
+            blobs: adapters.blob,
+            queue: adapters.queue.producer,
+            logger: log,
+            clock,
+            ...(options.invocationTimeoutMs === undefined
+              ? {}
+              : { invocationTimeoutMs: options.invocationTimeoutMs }),
+          }),
+          logger: log,
+          clock,
+          ...(options.invocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.invocationTimeoutMs }),
+        })
+      : undefined;
+  // A delivery for a topic this function does not own is retried (never dropped); with one queue
+  // per topic (`per-topic` mode) the queue adapter pulls only the queues this function owns.
+  const dispatch: BatchHandler = async (batch) => {
+    const results: Awaited<ReturnType<BatchHandler>> = [];
+    for (const topic of ["ingest", "record", NOTIFICATIONS_TOPIC]) {
+      const selected = batch.filter((delivery) => delivery.topic === topic);
+      if (!selected.length) continue;
+      const handler =
+        topic === "ingest"
+          ? consumer?.handle
+          : topic === "record"
+            ? record?.handle
+            : notifier?.handle;
+      if (!handler)
+        results.push(
+          ...selected.map((delivery) => ({
+            deliveryId: delivery.id,
+            action: "retry" as const,
+          })),
+        );
+      else results.push(...(await handler(selected)));
+    }
+    const handled = new Set<string>(["ingest", "record", NOTIFICATIONS_TOPIC]);
+    for (const delivery of batch)
+      if (!handled.has(delivery.topic))
+        results.push({ deliveryId: delivery.id, action: "retry" });
+    return results;
+  };
+  const jobs = new Set<string>(
+    roles.includes("cron")
+      ? hostedCronJobs(
+          options.subjectIndex ? { subjectIndex: options.subjectIndex } : {},
+        )
+          .filter(
+            (job) => job.name !== "erasure-worker" || erasureHost !== undefined,
+          )
+          .map((job) => job.name)
+      : [],
+  );
+  const cron =
+    options.cronHandler ??
+    createCronHandler(
+      log,
+      adapters.blob && adapters.queue
+        ? { blobs: adapters.blob, queue: adapters.queue.producer }
+        : undefined,
+      adapters.blob && adapters.store
+        ? {
+            projects: adapters.store.projects,
+            releases: adapters.store.releases,
+            blobs: adapters.blob,
+          }
+        : undefined,
+      undefined,
+      adapters.blob && adapters.store
+        ? {
+            store: adapters.store,
+            blobs: adapters.blob,
+            archived: false,
+            ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
+          }
+        : undefined,
+      erasureHost?.worker,
+    );
+  const ui = options.http.includes("api") ? options.ui : undefined;
+  if (ui)
+    app.on(
+      ["GET", "HEAD"],
+      "*",
+      async (c, next) => (await ui(c.req.raw)) ?? next(),
+    );
+  const pull = adapters.queue?.pull;
+  if (consumes(roles) && !pull)
+    throw new Error("The queue adapter has no pull source");
+  let readiness: { at: number; ok: boolean } | undefined;
+  return {
+    ...(options.http.length
+      ? {
+          fetch: async (request: Request) =>
+            app.fetch(request) as Promise<Response>,
+        }
+      : {}),
+    ...(consumes(roles) && pull
+      ? { pull: (signal: AbortSignal) => pull.run(dispatch, signal) }
+      : {}),
+    jobs,
+    async runJob(name) {
+      if (!jobs.has(name)) throw new Error(`Unknown job ${name}`);
+      await cron(name, clock.now());
+    },
+    async ready() {
+      const now = Date.now();
+      if (readiness && now - readiness.at < READY_CACHE_MS) return readiness.ok;
+      let ok = true;
+      const probes: Promise<unknown>[] = [];
+      if (adapters.store)
+        probes.push(adapters.store.projects.list(undefined, 1));
+      if (adapters.kv) probes.push(adapters.kv.get("errtraq/ready"));
+      if (adapters.blob) probes.push(adapters.blob.head("errtraq/ready"));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.all(probes),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("timeout")),
+              READY_TIMEOUT_MS,
+            );
+          }),
+        ]);
+      } catch {
+        ok = false;
+      } finally {
+        clearTimeout(timer);
+      }
+      readiness = { at: now, ok };
+      return ok;
+    },
+  };
+}

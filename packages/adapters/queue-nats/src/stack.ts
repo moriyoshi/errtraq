@@ -30,6 +30,14 @@ export const NATS_MAX_BYTES =
 export const natsCredentialsBinding = (key: string) =>
   `ERRTRAQ_QUEUE_${key.toUpperCase()}_NATS_CREDENTIALS`;
 
+/**
+ * Env binding naming the JetStream stream of one physical queue. Every role that produces to or
+ * consumes the queue receives it, which is how validation sees that the role may use the queue
+ * (the servers themselves are in the config).
+ */
+export const natsStreamBinding = (key: string) =>
+  `ERRTRAQ_QUEUE_${key.toUpperCase()}_NATS_STREAM`;
+
 const serverUrl = z
   .string()
   .regex(/^(nats|tls):\/\/[^\s,]+$/, "Expected a nats:// or tls:// URL");
@@ -122,9 +130,18 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
   const topics: TopicMapping = {
     mode: config.mode,
     routes: {
-      ingest: { physical: physical.ingest },
-      "archive.project": { physical: physical["archive.project"] },
-      notifications: { physical: physical.notifications },
+      ingest: {
+        physical: physical.ingest,
+        producerBinding: natsStreamBinding(physical.ingest),
+      },
+      "archive.project": {
+        physical: physical["archive.project"],
+        producerBinding: natsStreamBinding(physical["archive.project"]),
+      },
+      notifications: {
+        physical: physical.notifications,
+        producerBinding: natsStreamBinding(physical.notifications),
+      },
     },
     settings: Object.fromEntries(
       keys.map((key) => [
@@ -142,8 +159,8 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
     // NATS is a service the operator provides (K-D4): there is no module to apply. The selection
     // carries `existing: {}`, as kv-redis does.
     // The server URLs travel in the config, not in a binding.
-    // TODO(K8s-c): the Kubernetes platform and the chart plug in here (optional NATS subchart
-    // values, the credentials secret reference, per-role NetworkPolicy for the NATS port).
+    // The stream binding per physical queue is what makes a role's use of the queue visible to
+    // validation on platforms that authorize by binding; the Kubernetes platform delivers it.
     module: { provider: "local", component: "queue-nats", outputs: {} },
     inputs: () => ({}),
     resources: Object.fromEntries(keys.map((key) => [key, key])),
@@ -153,7 +170,12 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         Object.fromEntries(keys.map((key) => [key, null])),
       ]),
     ),
-    bindings: [],
+    bindings: keys.map((key) => ({
+      name: natsStreamBinding(key),
+      kind: "env" as const,
+      purpose: key,
+      value: `${config.streamPrefix}_${key}`,
+    })),
     topics,
   };
 }
@@ -185,7 +207,7 @@ export function natsQueue(options: NatsQueueOptions): AdapterSelection<Config> {
         : `NATS auth "${config.auth}" requires a secret`,
     );
   const base = descriptor(config);
-  const bindings: Binding[] =
+  const credentials: Binding[] =
     secret === undefined
       ? []
       : Object.keys(base.resources).map((key) => ({
@@ -196,8 +218,22 @@ export function natsQueue(options: NatsQueueOptions): AdapterSelection<Config> {
           ...(delivery === "value" ? { secretDelivery: "value" as const } : {}),
         }));
   return {
-    manifest,
-    infra: { ...base, bindings },
+    // With a credential the server's account, not errtraq, enforces what a role may do; platforms
+    // that authorize by IAM or binding need that stated (without one only `none`-authorization
+    // platforms accept the queue).
+    manifest:
+      secret === undefined
+        ? manifest
+        : {
+            ...manifest,
+            adapterAuthorization: "secret-binding",
+            capabilities: {
+              ...manifest.capabilities,
+              authorizationScope:
+                "One NATS credential per queue; the server's account permissions, not errtraq, decide what it may do.",
+            },
+          },
+    infra: { ...base, bindings: [...base.bindings, ...credentials] },
     config,
     runtimeModule: "@moriyoshi/errtraq-queue-nats",
     existing: {},
