@@ -22,6 +22,10 @@ import {
 import { withDeployedStore } from "./deployed-token.js";
 import { resolveOperatorGcpCredentials } from "./gcp-credentials.js";
 import { generateInfra, projectRoot, safeDirectory } from "./infra.js";
+import {
+  formatLegacyTokenReport,
+  purgeLegacyTokens,
+} from "./legacy-token-purge.js";
 import { assertNodeVersion } from "./node-version.js";
 import {
   formatProjectLimits,
@@ -70,7 +74,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public --key <private.jwk>\n       errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public --key <private.jwk>\n       errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -133,8 +137,34 @@ async function keysCommand(args: string[]): Promise<void> {
   throw new Error(USAGE);
 }
 
+/** Lists (default) or deletes (`--execute`) the inert API-token records from before AUTH-a. */
+async function purgeLegacyCommand(args: string[]): Promise<void> {
+  const execute = args.includes("--execute");
+  const flags = parseFlags(
+    args.filter((arg) => arg !== "--execute"),
+    ["--stack", "--org"],
+  );
+  const stackFile = flags["--stack"]?.[0];
+  const orgSlug = flags["--org"]?.[0];
+  if (!stackFile || !orgSlug)
+    throw new Error("token purge-legacy requires --stack and --org");
+  const { stack } = await loadStack(stackFile);
+  const environment =
+    stack.platform.manifest.id === "aws-lambda"
+      ? await resolveOperatorAwsEnvironment(process.env, { required: false })
+      : process.env;
+  await withDeployedStore(stack, environment, async (store) => {
+    console.log(
+      formatLegacyTokenReport(
+        await purgeLegacyTokens(store, { orgSlug, execute }),
+      ),
+    );
+  });
+}
+
 async function tokenCommand(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
+  if (sub === "purge-legacy") return purgeLegacyCommand(rest);
   if (sub !== "mint") throw new Error(USAGE);
   const flags = parseFlags(
     rest,

@@ -521,8 +521,10 @@ separate prerequisites, not established by a successful 500-way test.
 The API takes JWTs only, so the store no longer writes or reads token items (`TOKEN|<hash>`, the
 `KEYID|token|<id>` owner markers and, for tokens written after M1g, the `entity-list` index entries
 under the partition `tokens:<orgId>`). Existing items are inert. There is no runtime cleanup (no table
-scan). To remove them, an operator can Query the `entity-list` index partition `tokens:<orgId>` (the
-org ids are in the `ORG|` items) and delete the items it names and their `KEYID|token|...` markers
-with credentials that hold the metadata-delete permission; items written before the org index
-existed cannot be enumerated without a scan and may simply be left (they hold only a SHA-256 hash
-and are never read).
+scan). Remove them with `errtraq token purge-legacy --stack <file> --org <slug>` (lists ids by default,
+`--execute` deletes; see the CLI reference). It Queries the `entity-list` index partition `tokens:<orgId>` (`DynamoStore.purgeLegacyTokens`),
+decodes each token id from the index sort key (the item bodies and hashes are never read), and deletes the `TOKEN|`
+item and its `KEYID|token|<id>` marker with `BatchWriteItem` (25 requests per call, so 12 tokens). It refuses to
+delete any row whose key does not start with `TOKEN|`. It needs the metadata-delete permission and `BatchWriteItem`.
+Items written before the org index existed cannot be enumerated without a scan and may simply be left (they hold only
+a SHA-256 hash and are never read).

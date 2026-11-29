@@ -8,6 +8,7 @@ errtraq <dev|validate|build|bootstrap [--remote]|infra generate|project rate-lim
 errtraq keys generate --out <dir>
 errtraq keys public --key <private.jwk>
 errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
+errtraq token purge-legacy --stack <file> --org <slug> [--execute]
 ```
 
 `--stack <file>` is required for every command. Each flag may be given once. Errors print with the project root and
@@ -25,6 +26,7 @@ home directory scrubbed from paths.
 | `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
 | `keys public` | Print the public JWKS of a private key file (for rotation). |
 | `token mint` | Print an errtraq-signed JWT for the stack's `errtraq` issuer. |
+| `token purge-legacy` | List, or with `--execute` delete, the inert API-token records that DynamoDB and Firestore stores kept from before the JWT-only API. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
 
 ## Flags
@@ -41,16 +43,41 @@ home directory scrubbed from paths.
 | `--remote` | `bootstrap` | Invoke the in-network bootstrap function instead of connecting directly. |
 | `--secret-name <name>` | `bootstrap` | Secrets Manager name for the DSN. Not accepted with `--remote`. |
 | `--ingest-url <url>` | `bootstrap` | Deployed ingest URL, without a DSN key. |
-| `--org <slug>` | `bootstrap`, `token mint`, `project rate-limits` | Organization slug (the `org` claim for `token mint`). | |
+| `--org <slug>` | `bootstrap`, `token mint`, `token purge-legacy`, `project rate-limits` | Organization slug (the `org` claim for `token mint`). | |
 | `--project <slug>` | `bootstrap`, `project rate-limits` | Project slug. |
 | `--issue-events <n>` | `bootstrap`, `project rate-limits` | Per-issue event limit. `none` clears it (`project rate-limits` only). |
 | `--new-issues <n>` | `bootstrap`, `project rate-limits` | New-issue cap. `none` clears it (`project rate-limits` only). |
 | `--function-name <name>` | `bootstrap --remote` | Override the bootstrap function name. |
 | `--out <dir>` | `keys generate` | Directory for the key files (an existing key file is never overwritten). |
 | `--key <file>` | `token mint`, `keys public` | The private JWK file; it must not be readable by others. |
+| `--execute` | `token purge-legacy` | Delete the listed records. Without it the command only lists (counts and token ids, never hashes). |
 | `--scope <scope>` | `token mint` | `event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. The erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
 | `--subject <name>` | `token mint` | The `sub` claim (default `errtraq`). |
+
+## Removing legacy token records
+
+The API accepts JWTs only. DynamoDB and Firestore stores written before that change still hold inert API-token records
+that nothing reads. `token purge-legacy` uses the operator credentials (the same as `project rate-limits`), needs
+delete permission on the store, and does not scan:
+
+```text
+errtraq token purge-legacy --stack stack.ts --org acme             # list
+errtraq token purge-legacy --stack stack.ts --org acme --execute   # delete
+```
+
+```text
+Legacy API token records for organization "acme": 2
+  <token id>
+  <token id>
+Nothing deleted. Run again with --execute to delete them.
+```
+
+DynamoDB deletes the `TOKEN|` items found in the `tokens:<orgId>` index partition and their `KEYID|token|` markers
+(25 deletes per `BatchWriteItem`); items written before that index existed cannot be enumerated and stay. Firestore
+deletes the `tokens/*` documents whose `orgId` matches, and their `markers/token-id|<id>` markers, in commits of at
+most 500 writes. SQL stores (including D1) dropped the table in schema version 7, so the command prints "Nothing to
+purge". It is idempotent: a second run finds nothing.
 
 ## Environment
 

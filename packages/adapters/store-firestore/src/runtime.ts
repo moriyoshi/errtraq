@@ -13,6 +13,7 @@ import { create as createDocument, field } from "./base.js";
 import { FirestoreSchemaError } from "./errors.js";
 import { eventRepository } from "./events.js";
 import { issueRepository } from "./issues.js";
+import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { projectRepository } from "./projects.js";
 import { recordEvent, recordEvents } from "./record-event.js";
@@ -73,6 +74,13 @@ export class FirestoreStore implements ActiveStore {
   }
   get client(): FirestoreClient {
     return this.options.client;
+  }
+  /**
+   * List (or, with `execute`, delete) the inert pre-AUTH-a `tokens/*` documents of one
+   * organization and their id markers.
+   */
+  purgeLegacyTokens(orgId: string, options: { execute: boolean }) {
+    return purgeLegacyTokens(this.client, orgId, options);
   }
   async migrate(): Promise<void> {
     await this.client.runTransaction(async (tx) => {

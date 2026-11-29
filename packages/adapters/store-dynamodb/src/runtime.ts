@@ -19,6 +19,7 @@ import {
 } from "./errors.js";
 import { eventRepository } from "./events.js";
 import { issueRepository } from "./issues.js";
+import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { backfillProjectOrgIndexes, projectRepository } from "./projects.js";
 import { recordEvent, recordEvents } from "./record-event.js";
@@ -229,6 +230,13 @@ export class DynamoStore implements ActiveStore {
    */
   backfillProjectOrgIndexes() {
     return backfillProjectOrgIndexes(this, this.projects);
+  }
+  /**
+   * List (or, with `execute`, delete) the inert pre-AUTH-a `TOKEN|` items of one organization and
+   * their `KEYID|token|` markers. Queries the `tokens:<orgId>` index partition, no table scan.
+   */
+  purgeLegacyTokens(orgId: string, options: { execute: boolean }) {
+    return purgeLegacyTokens(this, orgId, options);
   }
   /** The persisted count is available after migrate has verified the table. */
   get indexShards(): number | undefined {
