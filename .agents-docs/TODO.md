@@ -41,7 +41,7 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] M3h: DynamoDB conditional atomicity is supported indirectly by exact counts under contention in run 3; still verify expiry-reset races, overflow guards and TTL retention against real AWS. Winterbaume v0.2.10 evaluates conditions inside the write (#61 fixed), so the emulator now gives indirect evidence of atomicity (150 rounds x 200 racers, one winner each); it is still not real DynamoDB. — *source: M3d emulator finding*
 
 - [x] M3h: real S3: unsigned payload accepted, `+` and `%2B` in encoded listings, 404 inside versus 403 outside the scoped read policy, multipart abort allowed; aborting an unknown upload id returns 204, not 404 (the adapter does not depend on it) (third run, 2026-11-25, JOURNAL).
-- [ ] M3h / security: review the pinned `aws4fetch` 1.0.20 signing dependency; it is small and WebCrypto-compatible but has not been independently audited. — *source: M3b review section B*
+- [x] M3h / security: review the pinned `aws4fetch` 1.0.20 signing dependency. Done 2026-11-29: keep the pin (bytes match upstream v1.0.20, no dependencies, SigV4 vectors pass, no secret leakage); only finding fixed was `awsRequest` accepting an empty service or region, see [AWS4FETCH_REVIEW.md](./AWS4FETCH_REVIEW.md). — *source: M3b review section B*
 
 - [x] M3 / M6: define and enforce portable BlobStore key rules, including empty and `.` / `..` segments. — *source: M3b; resolved in M3b2*
 - [x] M3: replace the local S3 UTF-8 decoder patch when Winterbaume fixes the percent-decoding gap upstream. Done: fixed in winterbaume-server v0.2.9 (#58); the patch and its separate build were removed with the pin bump (2026-11-25). — *source: M3b*

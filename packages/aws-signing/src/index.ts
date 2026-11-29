@@ -327,6 +327,9 @@ export async function awsRequest(
     )
   )
     throw new RangeError("Invalid AWS request timeout");
+  // aws4fetch falls back to a host-derived or "us-east-1" scope for an empty value; never sign with a guess.
+  if (!service || !region)
+    throw new RangeError("Invalid AWS signing service or region");
   const end = Date.now() + overall,
     fetcher = (options.fetch ?? globalThis.fetch).bind(globalThis);
   let expired = false,

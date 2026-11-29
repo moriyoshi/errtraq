@@ -371,6 +371,20 @@ describe("shared AWS request", () => {
     expect(String(error)).not.toContain(credentials.accessKeyId);
     expect(String(error)).not.toContain(credentials.secretAccessKey);
   });
+  it("rejects an empty region or service instead of letting the signer guess a scope", async () => {
+    let calls = 0;
+    const fetch = async () => {
+      calls++;
+      return json({ ok: true });
+    };
+    await expect(awsRequest(base({ region: "", fetch }))).rejects.toThrow(
+      "Invalid AWS signing",
+    );
+    await expect(awsRequest(base({ service: "", fetch }))).rejects.toThrow(
+      "Invalid AWS signing",
+    );
+    expect(calls).toBe(0);
+  });
   it("returns a typed error for malformed successful JSON", async () => {
     await expect(
       awsRequest(base({ fetch: async () => new Response("oops") })),
