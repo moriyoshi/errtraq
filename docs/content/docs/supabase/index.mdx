@@ -42,21 +42,22 @@ role, before any connection opens. A string that is not a URL (`key=value` form,
 ## Storage
 
 Supabase Storage speaks the S3 protocol at `https://<project ref>.storage.supabase.co/storage/v1/s3`
-([S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)). In `blob-s3`:
+([S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)). Select it with `existingS3Blob`
+from `@moriyoshi/errtraq-blob-s3/stack`:
 
 | Setting | Value |
 | --- | --- |
 | `endpoint` | `https://<project ref>.storage.supabase.co/storage/v1/s3` (locally `http://127.0.0.1:54321/storage/v1/s3`) |
 | `forcePathStyle` | `true` |
 | `region` | the region shown on the project's Storage S3 settings page (`local` for `supabase start`) |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | a key pair generated in the project's Storage settings |
-| `ERRTRAQ_BLOB_BUCKET` | the name of a bucket you created (errtraq does not create it) |
+| `accessKeyId`, `secretAccessKey` | variable references naming the secrets that hold a key pair generated in the project's Storage settings (on the standalone platform, the names of environment variables) |
+| `bucket` | the name of a bucket you created (errtraq does not create it), a literal or `env("SUPABASE_STORAGE_BUCKET")` |
 
 The S3 access keys have full access to all S3 operations and bypass row level security: keep them on the server and
 out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...), plain UTF-8 paths
 with no characters that need escaping. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
-uses neither. `s3Blob` provisions an AWS bucket, so the example stack keeps its adapter and runtime and replaces its
-`infra` descriptor with an external one that only names the bucket (see the stack file).
+uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
+(R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket.
 
 ## Sign-in with Supabase Auth
 

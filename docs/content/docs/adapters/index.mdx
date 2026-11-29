@@ -21,7 +21,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
 | Queue | Cloudflare Queues (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
-| Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` |
+| Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` (provisions an AWS bucket), `existingS3Blob` (an existing S3-compatible bucket, key pair as secrets) |
 | Blob store | Cloudflare R2 binding (no presign; use `blob-s3` for presigned URLs) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
 | Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |
 | Archive | Iceberg (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |

@@ -19,7 +19,9 @@ import {
   deployedPlan,
   deriveDeployment,
   resolveStack,
+  variable,
 } from "@moriyoshi/errtraq-core";
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
 import { MemoryActiveStore, MemoryKV } from "@moriyoshi/errtraq-testing";
 import { unzipSync } from "fflate";
@@ -301,6 +303,42 @@ describe("built stacks", () => {
       expect(loaded.stderr).toBe("");
       expect(loaded.stdout.trim()).toBe("function");
     }
+  }, 60000);
+  it("loads MySQL Lambda bundles whose CommonJS driver requires Node builtins", async () => {
+    // mysql2 is CommonJS as well; the same createRequire banner has to make its bundle load.
+    const stack = resolveStack({
+      ...Object.fromEntries(Object.entries(bootstrapStack)),
+      variables: {
+        ...bootstrapStack.variables,
+        MYSQL_URL_SECRET: { type: "string", sensitive: false },
+      },
+      store: mysql(variable("MYSQL_URL_SECRET")),
+    });
+    const output = join(temp, "mysql-lambda");
+    const manifest = await buildStack(
+      stack,
+      repo,
+      output,
+      resolve(repo, "stacks/aws-dynamodb-bootstrap.ts"),
+    );
+    let bundled = 0;
+    for (const id of Object.keys(manifest.artifacts)) {
+      const file = join(output, id, "index.mjs");
+      if ((await readFile(file, "utf8")).includes("mysql2")) bundled++;
+      const url = pathToFileURL(file).href;
+      const loaded = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const m=await import(${JSON.stringify(url)});console.log(typeof m.handler);`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(loaded.stderr).toBe("");
+      expect(loaded.stdout.trim()).toBe("function");
+    }
+    expect(bundled).toBeGreaterThan(0);
   }, 60000);
   it("builds nodejs26.x by default and nodejs22.x on request with matching esbuild targets", async () => {
     const stackFile = resolve(repo, "stacks/aws-dynamodb.ts");

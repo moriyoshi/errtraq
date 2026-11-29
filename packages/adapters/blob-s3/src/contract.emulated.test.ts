@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
+import { variable } from "@moriyoshi/errtraq-core";
 import {
   blobStoreContract,
   fixtureLease,
@@ -7,7 +8,8 @@ import {
   subjectIndexContract,
 } from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { S3BlobStore } from "./runtime.js";
+import { create, S3BlobStore } from "./runtime.js";
+import { existingS3Blob } from "./stack.js";
 
 const endpoint = process.env.ERRTRAQ_S3_EMULATOR;
 const local = endpoint ? new URL(endpoint) : undefined;
@@ -53,6 +55,47 @@ describe.skipIf(!endpoint)("S3 emulator", () => {
       }
       await bucketRequest(bucket, "DELETE");
     }
+  });
+  it("serves an existing bucket selected with existingS3Blob, credentials from a secret source", async () => {
+    const bucket = `errtraq-${randomUUID().replaceAll("-", "")}`;
+    await bucketRequest(bucket, "PUT");
+    const selection = existingS3Blob({
+      bucket,
+      region: "us-east-1",
+      endpoint: endpoint as string,
+      forcePathStyle: true,
+      accessKeyId: variable("ID"),
+      secretAccessKey: variable("KEY"),
+    });
+    const store = create({
+      config: selection.config as never,
+      bindings: {
+        ERRTRAQ_BLOB_BUCKET: bucket,
+        ERRTRAQ_BLOB_ACCESS_KEY_ID: "id",
+        ERRTRAQ_BLOB_SECRET_ACCESS_KEY: "key",
+      },
+      dependencies: {},
+      secretSource: {
+        read: async (name) =>
+          name === "id" ? credentials.accessKeyId : credentials.secretAccessKey,
+      },
+    });
+    // Cleanup needs an unrestricted view of the bucket; the selection's store has the purposes only.
+    active.push({
+      bucket,
+      store: new S3BlobStore({
+        allowedPrefixes: [""],
+        bucket,
+        endpoint,
+        region: "us-east-1",
+        forcePathStyle: true,
+        credentials: () => credentials,
+      }),
+    });
+    await store.put("payloads/p/a", new TextEncoder().encode("hello"));
+    expect(await store.head("payloads/p/a")).toMatchObject({ size: 5 });
+    expect((await store.list("payloads/p/")).items).toEqual(["payloads/p/a"]);
+    expect(await store.head("payloads/p/missing")).toBeNull();
   });
   blobStoreContract(makeStore);
   // The Parquet subject index over real S3 semantics: whole-object puts, listing and range reads.

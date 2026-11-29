@@ -2,7 +2,12 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
-import { containsLocalPath } from "@moriyoshi/errtraq-core";
+import {
+  containsLocalPath,
+  resolveStack,
+  variable,
+} from "@moriyoshi/errtraq-core";
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import loaded from "../../../stacks/gcp-firestore.js";
 import uiStack from "../../../stacks/gcp-firestore-ui.js";
@@ -178,6 +183,59 @@ describe("Cloud Run build", () => {
       child.kill("SIGTERM");
     }
   }, 30000);
+  it("bundles mysql2 for Cloud Run and the server stays up (CommonJS driver loads)", async () => {
+    // mysql2 is CommonJS and requires Node builtins; the createRequire banner must make the
+    // bundle load, which a server that answers /_errtraq/health proves.
+    const stack = resolveStack({
+      ...Object.fromEntries(Object.entries(loaded)),
+      variables: {
+        ...loaded.variables,
+        MYSQL_URL_SECRET: { type: "string", sensitive: false },
+      },
+      store: mysql(variable("MYSQL_URL_SECRET")),
+    });
+    const output = resolve(temp, "gcp-mysql");
+    await buildStack(
+      stack,
+      repo,
+      output,
+      resolve(repo, "stacks/gcp-firestore.ts"),
+    );
+    const bundle = resolve(output, "ingest/index.mjs");
+    expect(await readFile(bundle, "utf8")).toContain("mysql2");
+    const port = await freePort();
+    const child = spawn(process.execPath, [bundle], {
+      env: {
+        PORT: String(port),
+        ERRTRAQ_HOST: "127.0.0.1",
+        PATH: process.env.PATH ?? "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let logs = "";
+    child.stdout.on("data", (chunk) => {
+      logs += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      logs += String(chunk);
+    });
+    try {
+      let status = 0;
+      for (let attempt = 0; attempt < 50 && !status; attempt++) {
+        try {
+          status = (await fetch(`http://127.0.0.1:${port}/_errtraq/health`))
+            .status;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(status).toBe(503);
+      expect(child.exitCode).toBeNull();
+      expect(logs).not.toContain("Dynamic require");
+    } finally {
+      child.kill("SIGTERM");
+    }
+  }, 60000);
   it("rejects an invalid bind host in the generated Cloud Run entry", async () => {
     const port = await freePort();
     const child = spawn(

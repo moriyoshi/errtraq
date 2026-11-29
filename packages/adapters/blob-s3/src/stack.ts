@@ -1,11 +1,27 @@
 import {
   type AdapterManifest,
   type AdapterSelection,
+  type Binding,
+  type EnvRef,
   type InfraDescriptor,
+  isEnvRef,
+  isVariableRef,
   out,
   stackValue,
+  type VariableRef,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
+import {
+  BLOB_ACCESS_KEY_ID_BINDING,
+  BLOB_SECRET_ACCESS_KEY_BINDING,
+  BLOB_SESSION_TOKEN_BINDING,
+} from "./bindings.js";
+
+export {
+  BLOB_ACCESS_KEY_ID_BINDING,
+  BLOB_SECRET_ACCESS_KEY_BINDING,
+  BLOB_SESSION_TOKEN_BINDING,
+};
 
 /** SQS retains messages for at most 14 days; claim checks must outlive any redrive. */
 export const MIN_RECORD_CLAIM_RETENTION_DAYS = 15;
@@ -34,6 +50,11 @@ export const configSchema = z.strictObject({
   maxEventRetentionDays: z.number().int().min(1).max(3650).optional(),
   /** Days added to `maxEventRetentionDays` before orphaned overflow payloads expire. */
   overflowOrphanMarginDays: z.number().int().min(1).max(3650).optional(),
+  /**
+   * Set by `existingS3Blob`: the access key pair is delivered as secret bindings (a secret-store
+   * identifier, or the value itself on platforms that deliver values) instead of `AWS_*` variables.
+   */
+  secretDelivery: z.enum(["identifier", "value"]).optional(),
 });
 export type Config = z.input<typeof configSchema>;
 export const manifest: AdapterManifest = {
@@ -99,5 +120,106 @@ export function s3Blob(config: Config = {}): AdapterSelection<Config> {
     infra,
     config,
     runtimeModule: "@moriyoshi/errtraq-blob-s3/runtime",
+  };
+}
+
+/**
+ * No Terraform module and no AWS provider: the bucket exists already, on any S3-compatible service
+ * (Supabase Storage, Cloudflare R2, GCS interoperability, MinIO, or an AWS bucket owned elsewhere).
+ * The selection carries `existing: {}` as `kv-redis` and the Postgres secret mode do, and the
+ * bucket's own access control is the only one: one key pair for every role.
+ */
+export const existingInfra: InfraDescriptor<Config> = {
+  module: { provider: "local", component: "blob-s3-existing", outputs: {} },
+  inputs: () => ({}),
+  resources: { primary: "external", "subject-index": "external" },
+  capabilities: {
+    read: { primary: null, "subject-index": null },
+    write: { primary: null, "subject-index": null },
+    delete: { primary: null, "subject-index": null },
+    list: { primary: null, "subject-index": null },
+  },
+  bindings: [],
+};
+export interface ExistingS3Options
+  extends Omit<
+    Config,
+    | "region"
+    | "endpoint"
+    | "recordClaimRetentionDays"
+    | "maxEventRetentionDays"
+    | "overflowOrphanMarginDays"
+    | "secretDelivery"
+  > {
+  /** The bucket name: a literal or a runtime environment reference (`env("BUCKET")`). */
+  bucket: string | EnvRef;
+  region: string;
+  /** The S3 endpoint of the service, for example `https://<ref>.storage.supabase.co/storage/v1/s3`. */
+  endpoint: string;
+  /**
+   * The access key pair. Each is a variable reference (the secret-store identifier, read at first
+   * use; on the standalone platform the name of an environment variable) or a runtime environment
+   * reference (the value itself, on platforms that deliver values). All given references must use
+   * the same kind.
+   */
+  accessKeyId: VariableRef | EnvRef;
+  secretAccessKey: VariableRef | EnvRef;
+  sessionToken?: VariableRef | EnvRef;
+}
+/** An S3-compatible bucket that already exists; nothing is provisioned. */
+export function existingS3Blob(
+  options: ExistingS3Options,
+): AdapterSelection<Config> {
+  const { bucket, accessKeyId, secretAccessKey, sessionToken, ...rest } =
+    options;
+  const secrets = [accessKeyId, secretAccessKey, sessionToken].filter(
+    (item): item is VariableRef | EnvRef => item !== undefined,
+  );
+  const byValue = secrets.every(
+    (item) => isEnvRef(item) && item.phase === "runtime",
+  );
+  if (!byValue && !secrets.every((item) => isVariableRef(item)))
+    throw new Error(
+      "Existing S3 credentials must all be variable references or all be runtime env references",
+    );
+  if (typeof bucket !== "string" && !isEnvRef(bucket))
+    throw new Error("Existing S3 bucket must be a string or an env reference");
+  const delivery = byValue ? ("value" as const) : ("identifier" as const);
+  const secret = (name: string, value: VariableRef | EnvRef): Binding => ({
+    name,
+    kind: "secret",
+    purpose: "primary",
+    value,
+    ...(delivery === "value" ? { secretDelivery: "value" as const } : {}),
+  });
+  const config = configSchema.parse({ ...rest, secretDelivery: delivery });
+  return {
+    manifest: {
+      ...manifest,
+      adapterAuthorization: "secret-binding",
+      capabilities: {
+        authorizationScope:
+          "One access key pair; the service's own policy, not errtraq, decides what it may do.",
+      },
+    },
+    infra: {
+      ...existingInfra,
+      bindings: [
+        {
+          name: "ERRTRAQ_BLOB_BUCKET",
+          kind: "env",
+          purpose: "primary",
+          value: bucket,
+        },
+        secret(BLOB_ACCESS_KEY_ID_BINDING, accessKeyId),
+        secret(BLOB_SECRET_ACCESS_KEY_BINDING, secretAccessKey),
+        ...(sessionToken
+          ? [secret(BLOB_SESSION_TOKEN_BINDING, sessionToken)]
+          : []),
+      ],
+    },
+    config,
+    runtimeModule: "@moriyoshi/errtraq-blob-s3/runtime",
+    existing: {},
   };
 }

@@ -8,6 +8,7 @@ import type {
   BlobStore,
   CreateContext,
   Cursor,
+  SecretSource,
 } from "@moriyoshi/errtraq-core";
 import {
   BlobAccessDeniedError,
@@ -25,6 +26,11 @@ import {
   validateBlobKey,
 } from "@moriyoshi/errtraq-core/blob";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
+import {
+  BLOB_ACCESS_KEY_ID_BINDING,
+  BLOB_SECRET_ACCESS_KEY_BINDING,
+  BLOB_SESSION_TOKEN_BINDING,
+} from "./bindings.js";
 import type { Config } from "./stack.js";
 
 type Credentials = {
@@ -610,10 +616,54 @@ export class S3BlobStore implements BlobStore {
     return signed.url.toString();
   }
 }
+/**
+ * The access key pair of an existing bucket, read from its secret bindings on first use and kept.
+ * A failed read is not cached.
+ */
+function secretCredentials(
+  delivery: "identifier" | "value",
+  bindings: Record<string, unknown>,
+  secretSource: SecretSource | undefined,
+): CredentialsProvider {
+  const bound = (name: string, required: boolean): string | undefined => {
+    const item = bindings[name];
+    if (typeof item === "string" && item) return item;
+    if (required) throw new Error(`Missing S3 binding ${name}`);
+    return undefined;
+  };
+  const accessKeyId = bound(BLOB_ACCESS_KEY_ID_BINDING, true) as string;
+  const secretAccessKey = bound(BLOB_SECRET_ACCESS_KEY_BINDING, true) as string;
+  const sessionToken = bound(BLOB_SESSION_TOKEN_BINDING, false);
+  const read = (item: string): Promise<string> => {
+    if (delivery === "value") return Promise.resolve(item);
+    if (!secretSource)
+      throw new Error("S3 credentials require a secret source");
+    return secretSource.read(item);
+  };
+  let cached: Promise<Credentials> | undefined;
+  return () => {
+    cached ??= Promise.all([
+      read(accessKeyId),
+      read(secretAccessKey),
+      sessionToken === undefined ? undefined : read(sessionToken),
+    ])
+      .then(([id, secret, token]) => ({
+        accessKeyId: id,
+        secretAccessKey: secret,
+        ...(token ? { sessionToken: token } : {}),
+      }))
+      .catch((error) => {
+        cached = undefined;
+        throw error;
+      });
+    return cached;
+  };
+}
 export function create({
   config,
   bindings,
   environment = {},
+  secretSource,
 }: CreateContext<Config, Record<string, unknown>>): S3BlobStore {
   const bucket = bindings.ERRTRAQ_BLOB_BUCKET;
   if (typeof bucket !== "string" || !bucket)
@@ -646,13 +696,15 @@ export function create({
       "subject-index/",
       "erasure/",
     ],
-    credentials: () => {
-      const sessionToken = value("AWS_SESSION_TOKEN");
-      return {
-        accessKeyId: value("AWS_ACCESS_KEY_ID") ?? "",
-        secretAccessKey: value("AWS_SECRET_ACCESS_KEY") ?? "",
-        ...(sessionToken ? { sessionToken } : {}),
-      };
-    },
+    credentials: config.secretDelivery
+      ? secretCredentials(config.secretDelivery, bindings, secretSource)
+      : () => {
+          const sessionToken = value("AWS_SESSION_TOKEN");
+          return {
+            accessKeyId: value("AWS_ACCESS_KEY_ID") ?? "",
+            secretAccessKey: value("AWS_SECRET_ACCESS_KEY") ?? "",
+            ...(sessionToken ? { sessionToken } : {}),
+          };
+        },
   });
 }

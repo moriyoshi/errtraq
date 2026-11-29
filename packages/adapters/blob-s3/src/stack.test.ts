@@ -1,5 +1,20 @@
+import {
+  deriveDeployment,
+  env,
+  resolveStack,
+  validateStack,
+  variable,
+} from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
-import { configSchema, infra, s3Blob } from "./stack.js";
+import supabase from "../../../../stacks/supabase.js";
+import { generate } from "../../../infra-gen/src/index.js";
+import {
+  BLOB_ACCESS_KEY_ID_BINDING,
+  configSchema,
+  existingS3Blob,
+  infra,
+  s3Blob,
+} from "./stack.js";
 
 const inputs = (config = {}) =>
   infra.inputs(configSchema.parse(config), {} as never);
@@ -35,5 +50,62 @@ describe("blob-s3 lifecycle configuration", () => {
     { overflowOrphanMarginDays: 0 },
   ])("rejects %j", (config) => {
     expect(configSchema.safeParse(config).success).toBe(false);
+  });
+});
+
+describe("existingS3Blob", () => {
+  const options = {
+    bucket: "errtraq",
+    region: "local",
+    endpoint: "https://s3.example.test/s3",
+    forcePathStyle: true,
+    accessKeyId: variable("ID"),
+    secretAccessKey: variable("KEY"),
+  };
+  it("selects the runtime without a module and delivers the key pair as secret bindings", () => {
+    const selection = existingS3Blob(options);
+    expect(selection.existing).toEqual({});
+    expect(selection.infra.module.provider).toBe("local");
+    expect(selection.manifest.adapterAuthorization).toBe("secret-binding");
+    expect(selection.runtimeModule).toBe("@moriyoshi/errtraq-blob-s3/runtime");
+    expect(selection.infra.bindings.map((b) => [b.name, b.kind])).toEqual([
+      ["ERRTRAQ_BLOB_BUCKET", "env"],
+      [BLOB_ACCESS_KEY_ID_BINDING, "secret"],
+      ["ERRTRAQ_BLOB_SECRET_ACCESS_KEY", "secret"],
+    ]);
+    expect(selection.config).toMatchObject({
+      endpoint: options.endpoint,
+      forcePathStyle: true,
+      secretDelivery: "identifier",
+    });
+  });
+  it("rejects mixed or non-secret credential references and a bad bucket", () => {
+    expect(() =>
+      existingS3Blob({ ...options, secretAccessKey: env("KEY") }),
+    ).toThrow(/all be/);
+    expect(() =>
+      existingS3Blob({ ...options, bucket: variable("B") as never }),
+    ).toThrow(/bucket/);
+  });
+  it("validates in the supabase stack and generates no AWS provider or module", () => {
+    expect(validateStack(supabase)).toEqual([]);
+    const view = deriveDeployment(resolveStack(supabase));
+    const names = view.functions.flatMap((fn) =>
+      fn.secretBindings.map((item) => item.binding.name),
+    );
+    expect(names).toContain(BLOB_ACCESS_KEY_ID_BINDING);
+    expect(view.functions.some((fn) => fn.secretReads.length > 0)).toBe(true);
+    const resolved = resolveStack(supabase);
+    const files = JSON.stringify(
+      generate(resolved, {
+        outputDirectory: "infra/generated/example",
+        modulesDirectory: "infra/modules",
+        generationEnv: {},
+        artifactPaths: Object.fromEntries(
+          view.functions.map((fn) => [fn.id, `build/${fn.id}.mjs`]),
+        ),
+      }),
+    );
+    expect(files).not.toMatch(/hashicorp\/aws|blob-s3-existing/);
   });
 });

@@ -8,11 +8,14 @@ import {
   BlobThrottledError,
   BlobUnavailableError,
   BUNDLE_CLEANUP_CURSOR_KEY,
+  env,
   InvalidCursorError,
+  variable,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
 import { create } from "./index.js";
 import { S3BlobStore, signS3Request } from "./runtime.js";
+import { existingS3Blob } from "./stack.js";
 
 const creds = { accessKeyId: "test-access", secretAccessKey: "test-secret" };
 function store(fetcher: typeof fetch) {
@@ -121,6 +124,99 @@ describe("S3 request signing", () => {
       expect(headers[1]?.get("x-amz-security-token")).toBe("token-two");
     } finally {
       vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+  it("signs with the access key pair read from secret bindings, once, and retries a failed read", async () => {
+    const requests: Headers[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+      requests.push(new Headers(init.headers));
+      return new Response(null, { status: 204 });
+    });
+    try {
+      const selection = existingS3Blob({
+        bucket: "bucket",
+        region: "local",
+        endpoint: "https://s3.example.test/storage/v1/s3",
+        forcePathStyle: true,
+        accessKeyId: variable("KEY_ID"),
+        secretAccessKey: variable("KEY_SECRET"),
+        sessionToken: variable("KEY_TOKEN"),
+      });
+      const reads: string[] = [];
+      let failFirst = true;
+      const s3 = create({
+        config: selection.config as never,
+        bindings: {
+          ERRTRAQ_BLOB_BUCKET: "bucket",
+          ERRTRAQ_BLOB_ACCESS_KEY_ID: "secret/id",
+          ERRTRAQ_BLOB_SECRET_ACCESS_KEY: "secret/key",
+          ERRTRAQ_BLOB_SESSION_TOKEN: "secret/token",
+        },
+        dependencies: {},
+        secretSource: {
+          async read(identifier) {
+            reads.push(identifier);
+            if (failFirst) {
+              failFirst = false;
+              throw new Error("secret store down");
+            }
+            return `value-of-${identifier}`;
+          },
+        },
+      });
+      await expect(s3.delete("envelopes/a")).rejects.toThrow();
+      await s3.delete("envelopes/b");
+      await s3.delete("envelopes/c");
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.get("authorization")).toContain(
+        "Credential=value-of-secret/id/",
+      );
+      expect(requests[0]?.get("x-amz-security-token")).toBe(
+        "value-of-secret/token",
+      );
+      // The failed first attempt is not cached; the successful read is.
+      expect(reads.filter((item) => item === "secret/id")).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("uses secret values as delivered and requires the bindings", async () => {
+    const selection = existingS3Blob({
+      bucket: env("BUCKET"),
+      region: "local",
+      endpoint: "https://s3.example.test",
+      accessKeyId: env("KEY_ID"),
+      secretAccessKey: env("KEY_SECRET"),
+    });
+    expect(selection.config).toMatchObject({ secretDelivery: "value" });
+    expect(() =>
+      create({
+        config: selection.config as never,
+        bindings: { ERRTRAQ_BLOB_BUCKET: "bucket" },
+        dependencies: {},
+      }),
+    ).toThrow(/ERRTRAQ_BLOB_ACCESS_KEY_ID/);
+    const requests: Headers[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+      requests.push(new Headers(init.headers));
+      return new Response(null, { status: 204 });
+    });
+    try {
+      const s3 = create({
+        config: selection.config as never,
+        bindings: {
+          ERRTRAQ_BLOB_BUCKET: "bucket",
+          ERRTRAQ_BLOB_ACCESS_KEY_ID: "delivered-id",
+          ERRTRAQ_BLOB_SECRET_ACCESS_KEY: "delivered-secret",
+        },
+        dependencies: {},
+      });
+      await s3.delete("envelopes/a");
+      expect(requests[0]?.get("authorization")).toContain(
+        "Credential=delivered-id/",
+      );
+    } finally {
       vi.unstubAllGlobals();
     }
   });

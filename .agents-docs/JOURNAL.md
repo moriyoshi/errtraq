@@ -2721,3 +2721,12 @@ Documentation only. `ARCHITECTURE.md`: the M7+ row became the rows G, UI/AUTH, M
 - **Gotcha:** adapters import the contract from `packages/testing/dist`, so `pnpm build` must run before the adapter lanes see contract changes.
 
 Implemented by a Sonnet subagent, reviewed by Claude.
+
+## 2026-11-29 — TODO sweep C: mysql2 bundling and existingS3Blob
+
+- **mysql2 bundling:** the existing `createRequire` banner in `build.ts` already makes `mysql2` bundles load, so nothing in `build.ts` changed. Two new tests now prove it: one builds and imports a Lambda bundle with `mysql()`, the other builds and starts a Cloud Run bundle with it. Both fail if the banner's `require` is removed.
+- **`existingS3Blob`:** this is blob-s3's first-class selection for an existing S3-compatible bucket. It uses `provider: "local"`, `existing: {}` and secret-binding authorization. The key pair is delivered as secret bindings, all by identifier or all by value, never mixed.
+- **Runtime bundle:** the binding-name constants live in `bindings.ts`, because the runtime must not import `stack.ts`. `runtime-bundles.test.ts` caught the zod that importing it pulled in.
+- **Supabase example:** `stacks/supabase.ts` now needs two `SUPABASE_STORAGE_*` variables that name the secrets, instead of reading `AWS_*` directly.
+
+Implemented by a Sonnet subagent, reviewed by Claude.
