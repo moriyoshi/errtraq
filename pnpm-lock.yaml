@@ -253,6 +253,9 @@ importers:
       '@moriyoshi/errtraq-store-sql':
         specifier: workspace:*
         version: link:packages/adapters/store-sql
+      '@moriyoshi/errtraq-token-client':
+        specifier: workspace:*
+        version: link:packages/token-client
       '@sentry/node':
         specifier: ^11.15.0
         version: 11.15.0
@@ -722,6 +725,9 @@ importers:
       '@moriyoshi/errtraq-terraform-modules':
         specifier: workspace:*
         version: link:../terraform-modules
+      '@moriyoshi/errtraq-token-client':
+        specifier: workspace:*
+        version: link:../token-client
       '@smithy/shared-ini-file-loader':
         specifier: ^4.7.2
         version: 4.7.2
@@ -860,6 +866,9 @@ importers:
       '@moriyoshi/errtraq-http':
         specifier: workspace:*
         version: link:../../http
+      '@moriyoshi/errtraq-signer-secret':
+        specifier: workspace:*
+        version: link:../../adapters/signer-secret
       hono:
         specifier: ^4.13.19
         version: 4.13.19
@@ -891,6 +900,8 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
+
+  packages/token-client: {}
 
   packages/ui:
     dependencies:

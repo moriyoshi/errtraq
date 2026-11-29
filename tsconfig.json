@@ -8,6 +8,9 @@
       "path": "./packages/gcp-auth"
     },
     {
+      "path": "./packages/token-client"
+    },
+    {
       "path": "./packages/firestore-rest"
     },
     {

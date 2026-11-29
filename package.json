@@ -76,6 +76,7 @@
     "@moriyoshi/errtraq-store-dynamodb": "workspace:*",
     "@moriyoshi/errtraq-store-firestore": "workspace:*",
     "@moriyoshi/errtraq-store-sql": "workspace:*",
+    "@moriyoshi/errtraq-token-client": "workspace:*",
     "@sentry/node": "^11.15.0",
     "@types/node": "^26.6.6",
     "miniflare": "4.20260730.0",

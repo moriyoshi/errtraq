@@ -127,6 +127,7 @@
       ],
       "@moriyoshi/errtraq-aws-signing": ["packages/aws-signing/src/index.ts"],
       "@moriyoshi/errtraq-gcp-auth": ["packages/gcp-auth/src/index.ts"],
+      "@moriyoshi/errtraq-token-client": ["packages/token-client/src/index.ts"],
       "@moriyoshi/errtraq-signer-aws-kms": [
         "packages/adapters/signer-aws-kms/src/index.ts"
       ],

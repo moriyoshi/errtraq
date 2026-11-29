@@ -17,6 +17,10 @@ import {
   type StackConfig,
   type TokenSigner,
 } from "@moriyoshi/errtraq-core";
+import {
+  type AssertionSigner,
+  fetchErrtraqToken,
+} from "@moriyoshi/errtraq-token-client";
 
 /** File names `errtraq keys generate` writes inside `--out`. */
 export const PRIVATE_KEY_FILE = "errtraq-private.jwk";
@@ -191,4 +195,52 @@ export async function publicKeysOf(keyFile: string): Promise<string> {
     JSON.parse(await readFile(keyFile, "utf8")),
   );
   return JSON.stringify(publicJwksOf(privateJwk), null, 2);
+}
+
+export interface FetchTokenOptions {
+  tokenUrl: string;
+  clientId: string;
+  scopes?: string[];
+  /** Replaces the network, for tests. */
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+export type FetchTokenKey =
+  | { keyFile: string; signer?: never }
+  // A KMS signer: the client's private key stays in the KMS.
+  | { signer: AssertionSigner; keyFile?: never };
+
+/**
+ * `errtraq token fetch`: ask a token issuer for a fresh API token with `private_key_jwt`. The key
+ * file must not be readable by others; a signer (KMS) needs no file. Returns the token and its
+ * expiry; the caller prints only the token.
+ */
+export async function fetchToken(
+  options: FetchTokenOptions & FetchTokenKey,
+): Promise<{ token: string; expiresAt: string; scope: string[] }> {
+  const common = {
+    tokenUrl: options.tokenUrl,
+    clientId: options.clientId,
+    ...(options.scopes?.length ? { scope: options.scopes } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  };
+  let issued: Awaited<ReturnType<typeof fetchErrtraqToken>>;
+  if (options.keyFile !== undefined) {
+    if (((await stat(options.keyFile)).mode & 0o077) !== 0)
+      throw new Error(
+        `${options.keyFile} is readable by other users; run chmod 600 on it`,
+      );
+    const privateJwk = parseErrtraqPrivateJwk(
+      JSON.parse(await readFile(options.keyFile, "utf8")),
+    );
+    issued = await fetchErrtraqToken({ ...common, privateJwk });
+  } else {
+    issued = await fetchErrtraqToken({ ...common, signer: options.signer });
+  }
+  return {
+    token: issued.accessToken,
+    expiresAt: new Date(issued.expiresAt).toISOString(),
+    scope: issued.scope,
+  };
 }

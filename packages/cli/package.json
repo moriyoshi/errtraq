@@ -58,6 +58,7 @@
     "@moriyoshi/errtraq-store-dynamodb": "workspace:*",
     "@moriyoshi/errtraq-store-sql": "workspace:*",
     "@moriyoshi/errtraq-terraform-modules": "workspace:*",
+    "@moriyoshi/errtraq-token-client": "workspace:*",
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "esbuild": "0.28.2",
     "fflate": "0.8.2"

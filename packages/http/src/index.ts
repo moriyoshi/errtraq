@@ -5,3 +5,5 @@ export * from "./ingest.js";
 export * from "./jwt.js";
 export * from "./public-url.js";
 export * from "./static-ui.js";
+export * from "./client-auth.js";
+export * from "./issuer-app.js";

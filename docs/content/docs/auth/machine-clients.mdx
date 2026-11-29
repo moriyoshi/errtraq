@@ -1,0 +1,182 @@
+---
+title: Machine clients (token issuer)
+description: Let applications fetch fresh, short-lived API tokens with a private key, instead of handing them a long-lived JWT.
+---
+
+The token issuer is a small companion endpoint of your stack for application code: a backend, a release script, a
+CI job. The application proves who it is with a key (OAuth 2.0 client credentials with `private_key_jwt`, RFC 7523)
+and gets back an errtraq JWT, short-lived and limited to one organization and a set of scopes you registered for that
+client. It is for machines only: no login page, no cookies, no refresh tokens.
+
+Nobody has to distribute a long-lived token. The API never calls the issuer; it verifies the token it gets against the
+public key of the `errtraq` issuer, exactly as for [errtraq-signed JWTs](/docs/auth/errtraq-keys). The issuer is
+available on the standalone platform today; the cloud platforms follow.
+
+If your workload already has an OIDC identity (GitHub Actions, GitLab CI, Kubernetes, a GCP service account), trust
+that token directly in `issuers` with `grants` (see [CI providers](/docs/auth/ci)); the issuer is for everything that
+has no such identity.
+
+## Configure it
+
+1. Generate the issuer's signing key (this is the key the API trusts), and one key per client:
+
+   ```sh
+   pnpm exec errtraq keys generate --out ./issuer-keys      # the issuer's signing key
+   pnpm exec errtraq keys generate --out ./release-bot-keys # a client's key; the private half goes to that application
+   ```
+
+2. Register the clients and the signer on the standalone platform, and list the signing key's public half in the
+   `errtraq` issuer, which the API uses to verify the tokens:
+
+   ```ts
+   import { readFileSync } from "node:fs";
+
+   standalone({
+     issuers: [
+       {
+         preset: "errtraq",
+         issuer: "errtraq:my-stack",
+         jwks: JSON.parse(readFileSync("issuer-keys/errtraq-public.jwks.json", "utf8")),
+         maxLifetimeSec: 86400, // what the API accepts; the issuer's own cap must not exceed it
+       },
+     ],
+     tokenIssuer: {
+       publicUrl: "https://tokens.example.com", // its own origin, never the API's
+       port: 8788,                              // its own listener (default 8788)
+       signer: { keyFile: "issuer-keys/errtraq-private.jwk" }, // a 0600 file; or { secretId } from the secret source
+       // lifetimeSec: 43200,    // default token lifetime: 12 hours
+       // maxLifetimeSec: 86400, // hard cap on every token (default 24 hours)
+       clients: [
+         {
+           id: "release-bot",
+           org: "my-org",
+           scopes: ["event:read", "event:write"], // the ceiling; nothing is implied
+           // lifetimeSec: 900,      // this client's default lifetime
+           // maxLifetimeSec: 3600,  // this client's cap, at most the issuer's
+           auth: {
+             method: "private_key_jwt",
+             jwks: JSON.parse(readFileSync("release-bot-keys/errtraq-public.jwks.json", "utf8")),
+           },
+         },
+       ],
+     },
+   });
+   ```
+
+Rules, all checked when the stack is validated (and again at start):
+
+- Every client has exactly one `org` and an explicit, non-empty `scopes` list. `erasure:*` and `alerts:*` are granted
+  only when named, because erasure is destructive and alert rules decide what leaves the server.
+- Client ids are unique, use letters, digits, `.`, `_` and `-`, and never start with `errtraq:`.
+- Register public keys only; a JWK that carries a private part (`d`) is refused. With several keys (rotation) each
+  needs a distinct `kid`.
+- `publicUrl` is the issuer's own origin (HTTPS, or HTTP on localhost) and differs from the API's. It is the exact
+  audience of every client assertion.
+- `lifetimeSec` defaults to 12 hours, and may be set per issuer and per client. `maxLifetimeSec` is a hard cap (default
+  24 hours); a client's `lifetimeSec` or `maxLifetimeSec` above the issuer's cap, or an issuer cap above the `errtraq`
+  issuer's `maxLifetimeSec`, fails validation. Without `tokenIssuer.maxLifetimeSec`, the cap is the smaller of 24 hours
+  and the API's.
+- The `issuers` list must contain the `errtraq` preset, and its `jwks` must list the signer's `kid`; the server refuses
+  to start otherwise.
+
+The signing key is as sensitive as the API's trust in it: whoever holds it mints tokens for any organization and scope
+the `errtraq` issuer accepts. A key file or secret is the weakest custody; the cloud platforms will use a KMS key.
+
+## The endpoint
+
+`POST {publicUrl}/token`, `Content-Type: application/x-www-form-urlencoded`, body at most 8 KB:
+
+| Parameter | |
+| --- | --- |
+| `grant_type` | `client_credentials` |
+| `client_assertion_type` | `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` |
+| `client_assertion` | the signed assertion (below) |
+| `scope` | optional, space separated; a subset of the client's scopes |
+
+The assertion is an ES256 JWT signed with the client's private key: `iss` and `sub` are the client id, `aud` is the
+exact token endpoint URL, `iat` is now, `exp` is at most 60 seconds after `iat`, and `jti` is unique. `iat` may be at
+most 30 seconds ahead of the issuer's clock, and an expired assertion is accepted for no more than 30 seconds. `none`,
+symmetric algorithms and any other algorithm are refused.
+
+Success is `200` with `Cache-Control: no-store`:
+
+```json
+{ "access_token": "<jwt>", "token_type": "Bearer", "expires_in": 43200, "scope": "event:read event:write" }
+```
+
+Without `scope` the token carries the client's whole ceiling. A `scope` naming anything outside it is refused
+(`invalid_scope`, not silently narrowed). Errors follow RFC 6749: `invalid_client` (401: unknown client, bad
+signature, wrong audience, expired or over-long assertion, missing `jti`; the answer never says which),
+`invalid_scope`, `unsupported_grant_type`, `invalid_request`. No CORS headers are sent: browsers are not clients.
+
+`GET {publicUrl}/.well-known/jwks.json` returns the signer's public key and
+`GET {publicUrl}/.well-known/oauth-authorization-server` the RFC 8414 metadata. Each issued token is logged (client,
+organization, scopes, lifetime, token id); the assertion and the token themselves are never logged.
+
+`private_key_jwt` needs a signature, so `curl` alone cannot produce the request. Use the helper or the CLI below, or
+any OAuth library that supports `private_key_jwt`.
+
+## From code
+
+`@moriyoshi/errtraq-token-client` has no dependencies and uses only `fetch` and WebCrypto (Node 22, Workers, tests):
+
+```ts
+import { fetchErrtraqToken, tokenSource } from "@moriyoshi/errtraq-token-client";
+
+const privateJwk = JSON.parse(process.env.RELEASE_BOT_KEY ?? "");
+
+// One token:
+const { accessToken, expiresAt } = await fetchErrtraqToken({
+  tokenUrl: "https://tokens.example.com/token",
+  clientId: "release-bot",
+  privateJwk,
+  scope: ["event:write"],
+});
+
+// A source that always returns a usable token: cached, refreshed at 80 percent of its lifetime,
+// one fetch shared by concurrent callers, and the cached token served if the issuer is briefly down.
+const getToken = tokenSource({ tokenUrl: "https://tokens.example.com/token", clientId: "release-bot", privateJwk });
+const response = await fetch("https://errtraq.example.com/api/0/organizations/", {
+  headers: { authorization: `Bearer ${await getToken()}` },
+});
+```
+
+Instead of `privateJwk`, pass `signer: { kid, alg: "ES256", sign(input) }` returning the raw 64-byte signature, to keep
+the client key in a KMS. The helper refuses a plain `http://` token URL except on localhost, never follows redirects,
+and never puts the assertion into an error message.
+
+## From a script, for `sentry-cli`
+
+`sentry-cli` holds a static `SENTRY_AUTH_TOKEN` and cannot refresh it, so fetch before it runs and keep the upload
+shorter than the token's lifetime (the 12 hour default covers any release step):
+
+```sh
+export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token fetch \
+  --token-url https://tokens.example.com/token --client-id release-bot \
+  --key "$RELEASE_BOT_KEY_FILE" --scope event:write)
+sentry-cli releases new "$VERSION" && sentry-cli sourcemaps upload ... && sentry-cli releases finalize "$VERSION"
+```
+
+Only the token goes to stdout; the expiry is printed on stderr. The key file must not be readable by others. With
+`--signer aws-kms:<key ARN>` or `--signer gcp-kms:<key version name>` the client key stays in the KMS (see
+[errtraq-signed JWTs](/docs/auth/errtraq-keys)). `token fetch` does not need `--stack`.
+
+## Single-page apps
+
+A browser cannot keep a private key, so a single-page app does not call the issuer. Its own backend does, and hands
+the token to the SPA (or proxies the API calls). That is why the default lifetime is 12 hours: the token has to
+outlast a working session. Give each SPA backend its own client with only the scopes it needs, typically `event:read`.
+
+## Rotation and revocation
+
+Tokens are stateless JWTs; there is no per-token revocation.
+
+- Rotate a client key: add the new public key to the client's `jwks` (both with a `kid`), restart the issuer, switch the
+  application, remove the old key. Remove the client to stop it getting new tokens.
+- Tokens already issued stay valid until they expire (up to 12 hours by default). Shorten a client's `lifetimeSec` if
+  that is too long for its risk.
+- To cut off everything at once, rotate the signing key (list both public keys on the `errtraq` issuer, switch the
+  signer, then drop the old one) or set the `errtraq` issuer's `notBefore` to now.
+
+An assertion is a bearer credential for at most 60 seconds, and the issuer keeps no replay cache: an attacker who
+captures one (needs TLS interception or a log leak) can mint tokens within that window. Serve the issuer over TLS only.

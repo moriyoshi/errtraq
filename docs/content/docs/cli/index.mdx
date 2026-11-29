@@ -8,10 +8,11 @@ errtraq <dev|validate|build|bootstrap [--remote]|infra generate|project rate-lim
 errtraq keys generate --out <dir>
 errtraq keys public --key <private.jwk>
 errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
+errtraq token fetch --token-url <url> --client-id <id> (--key <private.jwk> | --signer <spec>) [--scope <scope>]...
 errtraq token purge-legacy --stack <file> --org <slug> [--execute]
 ```
 
-`--stack <file>` is required for every command. Each flag may be given once. Errors print with the project root and
+`--stack <file>` is required for every command except `keys` and `token fetch`. Each flag may be given once. Errors print with the project root and
 home directory scrubbed from paths.
 
 ## Commands
@@ -26,6 +27,7 @@ home directory scrubbed from paths.
 | `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
 | `keys public` | Print the public JWKS of a private key file (for rotation). |
 | `token mint` | Print an errtraq-signed JWT for the stack's `errtraq` issuer. |
+| `token fetch` | Fetch a fresh API token from a [token issuer](/docs/auth/machine-clients) with `private_key_jwt` and print only the token. |
 | `token purge-legacy` | List, or with `--execute` delete, the inert API-token records that DynamoDB and Firestore stores kept from before the JWT-only API. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
 
@@ -49,8 +51,11 @@ home directory scrubbed from paths.
 | `--new-issues <n>` | `bootstrap`, `project rate-limits` | New-issue cap. `none` clears it (`project rate-limits` only). |
 | `--function-name <name>` | `bootstrap --remote` | Override the bootstrap function name. |
 | `--out <dir>` | `keys generate` | Directory for the key files (an existing key file is never overwritten). |
-| `--key <file>` | `token mint`, `keys public` | The private JWK file; it must not be readable by others. |
+| `--key <file>` | `token mint`, `token fetch`, `keys public` | The private JWK file; it must not be readable by others. |
+| `--token-url <url>` | `token fetch` | The issuer's token endpoint (HTTPS, or HTTP on localhost); the assertion's audience. |
+| `--client-id <id>` | `token fetch` | The registered client id. |
 | `--execute` | `token purge-legacy` | Delete the listed records. Without it the command only lists (counts and token ids, never hashes). |
+| `--scope <scope>` | `token fetch` | Scopes to request (a subset of the client's); repeatable; default the client's whole ceiling. |
 | `--scope <scope>` | `token mint` | `event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. The erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
 | `--subject <name>` | `token mint` | The `sub` claim (default `errtraq`). |

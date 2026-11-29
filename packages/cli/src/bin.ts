@@ -42,6 +42,7 @@ import {
 } from "./remote-bootstrap.js";
 import { openSigner, SIGNER_USAGE } from "./signer.js";
 import {
+  fetchToken,
   generateKeys,
   mintToken,
   publicKeysOf,
@@ -80,7 +81,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -176,9 +177,43 @@ async function purgeLegacyCommand(args: string[]): Promise<void> {
   });
 }
 
+/** `errtraq token fetch`: a fresh token from a token issuer; only the token goes to stdout. */
+async function fetchTokenCommand(args: string[]): Promise<void> {
+  const flags = parseFlags(
+    args,
+    ["--token-url", "--client-id", "--key", "--signer", "--scope"],
+    ["--scope"],
+  );
+  const tokenUrl = flags["--token-url"]?.[0];
+  const clientId = flags["--client-id"]?.[0];
+  const key = flags["--key"]?.[0];
+  const spec = flags["--signer"]?.[0];
+  if (!tokenUrl || !clientId)
+    throw new Error("token fetch requires --token-url and --client-id");
+  if (!key === !spec)
+    throw new Error(
+      `token fetch requires --key <private.jwk> or ${SIGNER_USAGE}`,
+    );
+  const scopes = flags["--scope"]?.flatMap((v) =>
+    v.split(/[\s,]+/).filter(Boolean),
+  );
+  const fetched = await fetchToken({
+    tokenUrl,
+    clientId,
+    ...(scopes ? { scopes } : {}),
+    ...(spec
+      ? { signer: await openSigner(spec, process.env) }
+      : { keyFile: resolve(key as string) }),
+  });
+  // Only the token goes to stdout, so `export SENTRY_AUTH_TOKEN=$(errtraq token fetch ...)` works.
+  console.log(fetched.token);
+  console.error(`Expires ${fetched.expiresAt}`);
+}
+
 async function tokenCommand(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
   if (sub === "purge-legacy") return purgeLegacyCommand(rest);
+  if (sub === "fetch") return fetchTokenCommand(rest);
   if (sub !== "mint") throw new Error(USAGE);
   const flags = parseFlags(
     rest,

@@ -1,3 +1,5 @@
+import { readFile, stat } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
 import { serve } from "@hono/node-server";
 import {
   type ActiveStore,
@@ -21,7 +23,10 @@ import {
   createParquetSubjectIndex,
   createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+  ERRTRAQ_DEFAULT_AUDIENCE,
+  ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
   ErasureWorker,
+  errtraqIssuerOf,
   IngestService,
   type IssuerSettings,
   type KV,
@@ -30,7 +35,9 @@ import {
   mintErrtraqJwt,
   NOTIFICATIONS_TOPIC,
   NotifierService,
+  type PublicKeyTokenSigner,
   parseAuthSettings,
+  parseTokenIssuerSettings,
   projectReader,
   publicJwksOf,
   type Queue,
@@ -43,7 +50,12 @@ import {
   toTimestamp,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
-import { createApiApp, createIngestApp } from "@moriyoshi/errtraq-http";
+import {
+  createApiApp,
+  createIngestApp,
+  createIssuerApp,
+} from "@moriyoshi/errtraq-http";
+import { create as createSecretSigner } from "@moriyoshi/errtraq-signer-secret";
 import { Hono } from "hono";
 import {
   createDevIssuer,
@@ -55,6 +67,7 @@ import {
   configSchema,
   devIssuerProblem,
   type StandaloneConfig,
+  TOKEN_ISSUER_DEFAULT_PORT,
 } from "./stack.js";
 import { createUiHandler } from "./static-ui.js";
 import { devKey } from "./token.js";
@@ -234,6 +247,79 @@ export function create({
       oidcDisabled: problem,
     };
   }
+  /**
+   * The token issuer role: validate the settings against the `errtraq` issuer the API trusts, open
+   * the signer, and build the app. Done before anything is served, so a bad setup fails the start.
+   */
+  async function setUpTokenIssuer() {
+    if (!cfg.tokenIssuer) return undefined;
+    const {
+      host,
+      port,
+      signer: signerConfig,
+      ...policy
+    } = cfg.tokenIssuer as {
+      host?: string;
+      port?: number;
+      signer: { keyFile?: string; secretId?: string };
+    };
+    const errtraq = errtraqIssuerOf(cfg.issuers);
+    if (!errtraq) throw new Error("tokenIssuer needs an errtraq issuer");
+    const settings = parseTokenIssuerSettings(policy, {
+      apiMaxLifetimeSec:
+        errtraq.maxLifetimeSec ?? ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
+    });
+    const issuerOrigin = new URL(settings.publicUrl).origin;
+    if (
+      issuerOrigin === origin() ||
+      (cfg.publicUrl && issuerOrigin === new URL(cfg.publicUrl).origin)
+    )
+      throw new Error(
+        "tokenIssuer.publicUrl must be its own origin, different from the API's",
+      );
+    const listenPort = port ?? TOKEN_ISSUER_DEFAULT_PORT;
+    const listenHost = host ?? cfg.host;
+    if (listenPort !== 0 && listenPort === cfg.port)
+      throw new Error("tokenIssuer.port must differ from the API's port");
+    let signer: PublicKeyTokenSigner;
+    if (signerConfig.keyFile !== undefined) {
+      const path = resolvePath(signerConfig.keyFile);
+      if (((await stat(path)).mode & 0o077) !== 0)
+        throw new Error(
+          `${signerConfig.keyFile} is readable by other users; run chmod 600 on it`,
+        );
+      signer = await createSecretSigner(
+        {},
+        { jwk: await readFile(path, "utf8") },
+      );
+    } else {
+      if (!secretSource)
+        throw new Error("tokenIssuer.signer.secretId needs a secret source");
+      signer = await createSecretSigner(
+        { secretId: signerConfig.secretId as string },
+        { secretSource },
+      );
+    }
+    // The API verifies against the keys listed on its errtraq issuer; a signer it does not list
+    // would mint tokens nobody accepts, so say so now.
+    const listed = errtraq.jwks?.keys.some((key) => key.kid === signer.kid);
+    if (!listed)
+      throw new Error(
+        `The token issuer's signing key (kid ${signer.kid}) is not in the errtraq issuer's jwks; add the output of "errtraq keys public"`,
+      );
+    return {
+      host: listenHost,
+      port: listenPort,
+      settings,
+      app: createIssuerApp({
+        settings,
+        signer,
+        issuer: errtraq.issuer,
+        audience: errtraq.audience || ERRTRAQ_DEFAULT_AUDIENCE,
+        logger,
+      }),
+    };
+  }
   const dev = () => {
     if (!(devRequested || cfg.devIssuer)) return undefined;
     devSetup ??= setUpDev();
@@ -405,6 +491,7 @@ export function create({
         logger,
       );
       const local = await dev();
+      const tokenIssuer = await setUpTokenIssuer();
       const raw = rawAuthSettings(cfg);
       const issuers = [
         ...((raw.issuers as unknown[] | undefined) ?? []),
@@ -678,12 +765,21 @@ export function create({
           if (cronMatches(job.schedule, now)) runJob(job.name, now);
       }, 1000);
       let closePromise: Promise<void> | undefined;
+      let issuerServer: ReturnType<typeof serve> | undefined;
       const stop = () => {
         if (!closePromise)
           closePromise = (async () => {
             clearInterval(timer);
             for (const interval of intervals) clearInterval(interval);
             clearInterval(cleanupTimer);
+            const issuerClosed = issuerServer
+              ? new Promise<void>((resolve) => {
+                  issuerServer?.close(() => resolve());
+                  if (issuerServer && "closeAllConnections" in issuerServer)
+                    issuerServer.closeAllConnections();
+                })
+              : undefined;
+            await issuerClosed;
             const deadline = Date.now() + 5000;
             const force = setTimeout(() => {
               if ("closeAllConnections" in server) server.closeAllConnections();
@@ -727,15 +823,42 @@ export function create({
         return closePromise;
       };
       closeCurrent = stop;
+      if (tokenIssuer) {
+        try {
+          issuerServer = serve({
+            fetch: tokenIssuer.app.fetch,
+            hostname: tokenIssuer.host,
+            port: tokenIssuer.port,
+          });
+          const listening = issuerServer;
+          await new Promise<void>((resolve, reject) => {
+            listening.once("listening", resolve);
+            listening.once("error", reject);
+          });
+        } catch (error) {
+          await stop();
+          throw error;
+        }
+      }
       const address = server.address();
       if (!address || typeof address === "string") {
         await stop();
         throw new Error("Unexpected server address");
       }
+      const issuerAddress = issuerServer?.address();
       return {
         host: address.address,
         port: address.port,
         publicUrl: cfg.publicUrl,
+        ...(tokenIssuer && issuerAddress && typeof issuerAddress === "object"
+          ? {
+              issuer: {
+                host: issuerAddress.address,
+                port: issuerAddress.port,
+                publicUrl: tokenIssuer.settings.publicUrl,
+              },
+            }
+          : {}),
         close: stop,
       };
     },

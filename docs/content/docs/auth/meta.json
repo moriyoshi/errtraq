@@ -1,4 +1,4 @@
 {
   "title": "Signing in to the API",
-  "pages": ["index", "ci", "errtraq-keys", "development"]
+  "pages": ["index", "ci", "errtraq-keys", "machine-clients", "development"]
 }

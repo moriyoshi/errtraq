@@ -5,6 +5,7 @@ import {
   type InfraDescriptor,
   type PlatformManifest,
   type PlatformSelection,
+  tokenIssuerProblem,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
 
@@ -44,6 +45,58 @@ export const corsOrigins = z
   .max(20);
 const isObject = (value: unknown) =>
   !!value && typeof value === "object" && !Array.isArray(value);
+/**
+ * Where the token issuer's signing key comes from: a private JWK file (0600, resolved against the
+ * working directory) or a secret in the platform's secret source. Standalone has no KMS.
+ */
+const signerSchema = (text: z.ZodType<unknown>) =>
+  z.union([
+    z.strictObject({ keyFile: text }),
+    z.strictObject({ secretId: text }),
+  ]);
+/** The listener and signer of the issuer; the rest of `tokenIssuer` is the core policy (clients, lifetimes). */
+function issuerListenerSchema(references: boolean) {
+  const text = references
+    ? configReference(z.string().min(1))
+    : z.string().min(1);
+  const port = z.number().int().min(0).max(65535);
+  return z.object({
+    host: text.optional(),
+    port: (references ? configReference(port) : port).optional(),
+    signer: signerSchema(text),
+  });
+}
+/** The first problem in `tokenIssuer`, or undefined: shape of the listener and signer, then core policy. */
+function tokenIssuerSettingsProblem(
+  config: { tokenIssuer?: unknown; issuers?: unknown },
+  references: boolean,
+): string | undefined {
+  if (config.tokenIssuer === undefined) return undefined;
+  if (!isObject(config.tokenIssuer)) return "tokenIssuer must be an object";
+  const { host, port, signer, ...policy } = config.tokenIssuer as Record<
+    string,
+    unknown
+  >;
+  const shape = issuerListenerSchema(references).safeParse({
+    host,
+    port,
+    signer,
+  });
+  if (!shape.success) {
+    const issue = shape.error.issues[0];
+    return `tokenIssuer.${(issue?.path ?? []).join(".") || "signer"}: ${
+      issue?.path[0] === "signer"
+        ? "signer must be { keyFile } or { secretId }"
+        : issue?.message
+    }`;
+  }
+  return tokenIssuerProblem(
+    { tokenIssuer: policy, issuers: config.issuers },
+    { resolved: !references },
+  );
+}
+/** Default port of the issuer's own listener. */
+export const TOKEN_ISSUER_DEFAULT_PORT = 8788;
 const baseConfigSchema = z.strictObject({
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   host: z.string().min(1).default("127.0.0.1"),
@@ -68,6 +121,15 @@ const baseConfigSchema = z.strictObject({
   issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
   /** @deprecated Use `issuers`; accepted as a one-element list. */
   oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+  /**
+   * The token issuer role (TOKEN_ISSUER_DESIGN.md): an OAuth token endpoint for machine clients on
+   * its own listener (`host`, `port`, default 8788; `publicUrl` is its own origin and the
+   * assertion audience, never the API's). `signer` is `{ keyFile }` or `{ secretId }`; `clients`,
+   * `lifetimeSec` (default 12 hours) and `maxLifetimeSec` are described in the auth docs. Needs an
+   * `issuers` entry with preset `errtraq` whose `jwks` lists the signer's public key. Off unless set.
+   * TODO(TI-c): this becomes a stack-level selection and an `issuer` function role on the cloud platforms.
+   */
+  tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
   /**
    * A built-in OIDC issuer for local development (`/_dev/oidc/`): the UI's normal sign-in works
    * with no identity provider, and every sign-in is the same fixed local user. Refused unless the
@@ -146,6 +208,8 @@ export const configSchema = baseConfigSchema
     if (problem) ctx.addIssue({ code: "custom", message: problem });
     const dev = config.devIssuer ? devIssuerProblem(config) : undefined;
     if (dev) ctx.addIssue({ code: "custom", message: dev });
+    const issuer = tokenIssuerSettingsProblem(config, false);
+    if (issuer) ctx.addIssue({ code: "custom", message: issuer });
   })
   .refine(
     (config) =>
@@ -176,6 +240,8 @@ const stackConfigSchema = baseConfigSchema
   .superRefine((config, ctx) => {
     const problem = authSettingsProblem(config);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
+    const issuer = tokenIssuerSettingsProblem(config, true);
+    if (issuer) ctx.addIssue({ code: "custom", message: issuer });
   })
   .refine(
     (config) =>
