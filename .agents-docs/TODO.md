@@ -399,3 +399,5 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] Optional: apply the platform `secretReference` check to `alerts.channels.*.urlRef` / `signingSecretRef` on Lambda and Cloud Run (Workers already checks them). — sweep E
 - [ ] Run a full `pnpm infra:mutate` on an idle machine (the AWS and Google families take hours; sweep F ran the Cloudflare family in full and spot-checked the others with `INFRA_MUTATE_ID`). — sweep F
 - [ ] Optional: detect `protection` variable wiring at root level for Cloudflare (a root test cannot see inside child modules). — sweep F
+- [ ] Keycloak lane: no expired-token case, because the verifier's fixed 60 s `CLOCK_SKEW_SEC` (`packages/http/src/jwt.ts`) means a short-lived token is refused only after about 61 s. Add one if the skew becomes injectable. — *source: Keycloak acceptance lane*
+- [ ] UI sign-out sends no `id_token_hint`, so Keycloak shows a "Do you want to log out?" confirmation before redirecting to `/login`. Sending it means keeping the ID token in memory; decide whether that is worth it. — *source: Keycloak acceptance lane*

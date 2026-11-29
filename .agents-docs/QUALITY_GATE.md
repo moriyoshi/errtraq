@@ -63,6 +63,19 @@ default `pnpm test` runs the same contract against an in-process JetStream stand
 (`packages/adapters/queue-nats/src/fake.testing.ts`); the real-server lane is what proves ack wait,
 `nak` delay, `max_deliver` and `Nats-Schedule` behaviour, so run it after changing the adapter.
 
+The Keycloak acceptance lane is opt-in:
+
+```sh
+pnpm e2e:keycloak
+```
+
+It starts a pinned Keycloak (`quay.io/keycloak/keycloak:26.2.5`, override with
+`ERRTRAQ_KEYCLOAK_IMAGE`) in Docker with a generated realm, runs `errtraq dev --stack
+stacks/local-keycloak.ts`, and drives the built UI through Keycloak's real login form
+(Authorization Code + PKCE, sign-out, a user without a grant) plus Bearer checks of
+client-credentials tokens (accepted, no audience, tampered signature). It prints `SKIP` when Docker
+or the Playwright Chromium is unavailable. The default `pnpm e2e:ui` does not run it.
+
 The Kubernetes lane is opt-in and cluster-agnostic:
 
 ```sh

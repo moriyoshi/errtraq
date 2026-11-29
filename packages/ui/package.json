@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "vitest run --config ../../vitest.config.ts",
     "preview": "vite preview",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "e2e:keycloak": "node e2e/keycloak/run.mjs"
   },
   "engines": {
     "node": "^22.18.0 || >=23.6.0"
