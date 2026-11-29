@@ -1,5 +1,7 @@
 import {
   type ActiveStore,
+  ALERT_LIMITS,
+  type AlertRule,
   type ArchiveErasureSelector,
   type ArchiveState,
   type ArchiveStore,
@@ -46,6 +48,7 @@ import {
   type Timestamp,
   UnsupportedQueryError,
   VersionConflictError,
+  validateAlertRules,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
 import { issueStatsContract } from "./contracts-stats.js";
@@ -1116,6 +1119,98 @@ export function activeStoreContract(
       await store.projects.put(cleared);
       expect((await store.projects.get(base.id))?.rateLimits).toBeUndefined();
       // The other project is unaffected.
+      expect(await store.projects.get(plain.id)).toEqual(plain);
+    });
+    it("persists alert rules and their version through reads, updates and clearing", async () => {
+      const store = await factory();
+      const org = { id: "org" as OrgId, slug: "org", name: "Organization" };
+      await store.projects.putOrg(org);
+      const rule = (n: number, extra: Partial<AlertRule> = {}): AlertRule => ({
+        id: `rule-${n}`,
+        name: `Rule ${n}`,
+        enabled: n % 2 === 0,
+        trigger: "frequency",
+        frequency: { events: 10 + n, windowSec: 300 },
+        filters: {
+          levels: ["fatal", "error"],
+          environments: ["production", "staging"],
+          releases: [`1.${n}.0`],
+          tags: { region: "eu", tier: `t${n}` },
+          minIssueAgeSec: 3600,
+        },
+        channels: ["ops", "pager"],
+        throttleSec: 600,
+        ...extra,
+      });
+      const base: Project = {
+        id: "20" as ProjectId,
+        orgId: org.id,
+        slug: "alerted",
+        name: "Alerted",
+        retentionDays: 30,
+        alertRules: validateAlertRules([
+          rule(1, { trigger: "new-issue", frequency: undefined }),
+          rule(2, {
+            trigger: "resolved",
+            frequency: undefined,
+            filters: { levels: ["error"], minIssueAgeSec: 60 },
+          }),
+          rule(3),
+        ]),
+        alertRulesVersion: 2,
+      };
+      const plain: Project = {
+        id: "21" as ProjectId,
+        orgId: org.id,
+        slug: "plain",
+        name: "Plain",
+        retentionDays: 30,
+      };
+      await store.projects.put(base);
+      await store.projects.put(plain);
+      expect(await store.projects.get(base.id)).toEqual(base);
+      expect(await store.projects.getProjectBySlug(org.id, "alerted")).toEqual(
+        base,
+      );
+      expect((await store.projects.get(plain.id))?.alertRules).toBeUndefined();
+      expect(
+        (await collect((cursor) => store.projects.list(cursor, 1))).find(
+          (item) => item.id === base.id,
+        ),
+      ).toEqual(base);
+      // The bounds: the most rules (each near the size limit's share) are stored and read back
+      // exactly, and an update replaces the whole value, as the rate limits do.
+      const full = validateAlertRules(
+        Array.from({ length: ALERT_LIMITS.maxRules }, (_, n) =>
+          rule(n, {
+            name: "N".repeat(100),
+            filters: {
+              levels: ["fatal", "error", "warning", "info", "debug"],
+              environments: ["e".repeat(40), "f".repeat(40)],
+              releases: ["r".repeat(60), "s".repeat(60), "t".repeat(60)],
+              tags: { region: "x".repeat(30), tier: "y".repeat(30) },
+              minIssueAgeSec: 60,
+            },
+          }),
+        ),
+      );
+      const size = new TextEncoder().encode(JSON.stringify(full)).length;
+      expect(size).toBeGreaterThan(ALERT_LIMITS.maxRulesBytes * 0.75);
+      expect(size).toBeLessThanOrEqual(ALERT_LIMITS.maxRulesBytes);
+      await store.projects.put({
+        ...base,
+        alertRules: full,
+        alertRulesVersion: 3,
+      });
+      const stored = await store.projects.get(base.id);
+      expect(stored?.alertRules).toEqual(full);
+      expect(stored?.alertRulesVersion).toBe(3);
+      const { alertRules: _rules, alertRulesVersion: _v, ...cleared } = base;
+      await store.projects.put(cleared);
+      expect((await store.projects.get(base.id))?.alertRules).toBeUndefined();
+      expect(
+        (await store.projects.get(base.id))?.alertRulesVersion,
+      ).toBeUndefined();
       expect(await store.projects.get(plain.id)).toEqual(plain);
     });
     it("pages releases without crossing projects", async () => {

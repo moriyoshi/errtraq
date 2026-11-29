@@ -40,6 +40,7 @@ import {
   isOutputRef,
   isStackRef,
   isVariableRef,
+  NOTIFIER_ROLE_DEFAULTS,
   type OutputType,
   output,
   type PhysicalFunction,
@@ -127,7 +128,7 @@ export function moduleName(path: string): string {
 function featureEnabled(
   stack: StackConfig,
   feature?: RequirementFeature,
-  milestone?: "M3" | "M4",
+  milestone?: "M3" | "M4" | "M7",
 ): boolean {
   return (
     (feature === undefined && milestone === undefined) ||
@@ -163,8 +164,35 @@ function featureEnabled(
                         ? (stack.recordMode ?? "direct") === "direct"
                         : feature === "grouped"
                           ? stack.recordMode === "grouped"
-                          : feature === "notifications" &&
-                            stack.features?.notifications === true)
+                          : feature === "alerts"
+                            ? !!stack.alerts
+                            : feature === "alerts-direct"
+                              ? !!stack.alerts &&
+                                (stack.recordMode ?? "direct") === "direct"
+                              : feature === "alerts-grouped"
+                                ? !!stack.alerts &&
+                                  stack.recordMode === "grouped"
+                                : // `features.notifications` alone is rejected by validation:
+                                  // the topic has a consumer only when alerts define one.
+                                  feature === "notifications" &&
+                                  (!!stack.alerts ||
+                                    stack.features?.notifications === true))
+  );
+}
+/**
+ * The roles that produce on a topic for this stack. `notifications` is produced by the role that
+ * learns a transition: the direct consumer, or the record handler in grouped mode (the grouped
+ * consumer never learns `isNew`), and by the API on `resolved`.
+ */
+function topicProducers(
+  stack: StackConfig,
+  topic: RoutedTopic,
+  producers: readonly FunctionRole[],
+): readonly FunctionRole[] {
+  if (topic !== "notifications") return producers;
+  const grouped = stack.recordMode === "grouped";
+  return producers.filter((role) =>
+    role === "record" ? grouped : role === "consumer" ? !grouped : true,
   );
 }
 interface AccessRequirement {
@@ -199,7 +227,7 @@ function accessRequirements(
       if (!featureEnabled(stack, route.feature, route.milestone)) continue;
       const physical = mapping.routes[topic]?.physical;
       if (!physical) continue;
-      for (const role of route.producers)
+      for (const role of topicProducers(stack, topic, route.producers))
         if (roles.includes(role))
           result.push({
             selection: "queue",
@@ -334,6 +362,7 @@ function deriveAccessFor(
           identifier: item.binding.value,
         })),
       ...subjectSecretReads(stack, functions),
+      ...alertSecretReads(stack, functions),
     ],
   };
 }
@@ -371,6 +400,39 @@ function subjectSecretReads(
       identifiers.map((item) => ({
         functionId: fn.id,
         selection: "subjectIndex",
+        ...item,
+      })),
+    );
+}
+/**
+ * The secrets the notifier reads: every channel's URL reference and signing secret reference, on
+ * the function that hosts the `notifier` role and on no other (egress and the channel secrets are
+ * granted to it alone). They are stack-level, not adapter bindings, so the platform grants the
+ * function access to exactly these identifiers.
+ */
+function alertSecretReads(
+  stack: StackConfig,
+  functions: readonly PhysicalFunction[],
+): SecretReadRequirement[] {
+  const channels = stack.alerts?.channels;
+  if (!channels || stack.platform.manifest.compute !== "function") return [];
+  const identifiers = Object.entries(channels).flatMap(([name, channel]) => [
+    { bindingName: `alerts.${name}.url`, identifier: channel.urlRef },
+    ...(channel.signingSecretRef
+      ? [
+          {
+            bindingName: `alerts.${name}.signing`,
+            identifier: channel.signingSecretRef,
+          },
+        ]
+      : []),
+  ]);
+  return functions
+    .filter((fn) => fn.roles.includes("notifier"))
+    .flatMap((fn) =>
+      identifiers.map((item) => ({
+        functionId: fn.id,
+        selection: "alerts",
         ...item,
       })),
     );
@@ -894,6 +956,29 @@ function inspect(input: unknown): {
         },
       };
   }
+  // M7a: a function platform that can run the notifier gets the always-split `notifier` role
+  // when the stack has alerts. A platform that cannot is rejected by `validateAlerts`.
+  if (
+    stack.alerts &&
+    stack.platform.manifest.compute === "function" &&
+    stack.platform.manifest.supportsAlerts === true &&
+    stack.platform.config &&
+    typeof stack.platform.config === "object"
+  ) {
+    const config = stack.platform.config as {
+      roles?: string[];
+      settings?: Record<string, Record<string, unknown>>;
+    };
+    if (Array.isArray(config.roles) && !config.roles.includes("notifier"))
+      stack.platform.config = {
+        ...config,
+        roles: [...config.roles, "notifier"],
+        settings: {
+          ...config.settings,
+          notifier: { ...NOTIFIER_ROLE_DEFAULTS, ...config.settings?.notifier },
+        },
+      };
+  }
   const issues: StackValidationIssue[] = [];
   const fail = (path: string, message: string) =>
     issues.push({ path, message });
@@ -1115,6 +1200,7 @@ function inspect(input: unknown): {
     // TODO(G-archive): the archive tier on GCP is deferred (GCP_PLAN D14).
     fail("archive", `Platform ${platform.id} does not support an archive yet`);
   validateSubjectIndex(stack, fail);
+  validateAlerts(stack, platform.supportsAlerts === true, functions, fail);
   if (
     stack.archiveRetentionDays !== undefined &&
     !stack.archive &&
@@ -2273,10 +2359,16 @@ function inspect(input: unknown): {
       };
       if (
         contract &&
-        featureEnabled(stack, contract.feature, contract.milestone)
+        featureEnabled(stack, contract.feature, contract.milestone) &&
+        // `validateAlerts` already rejected alerts on a platform that cannot run the notifier.
+        !(topic === "notifications" && platform.supportsAlerts !== true)
       ) {
         roleExists(contract.consumer, `queue.infra.topics.${topic}.consumer`);
-        for (const producer of contract.producers)
+        for (const producer of topicProducers(
+          stack,
+          topic as RoutedTopic,
+          contract.producers,
+        ))
           roleExists(producer, `queue.infra.topics.${topic}.producer`);
       }
       if (!Object.hasOwn(stack.queue.infra.resources, route.physical))
@@ -2546,6 +2638,39 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
       ),
     };
   });
+}
+
+/**
+ * Cross-field rules of `alerts`. Alerts need a platform that can run the notifier (rejected, not
+ * ignored, where it cannot: notifications nothing delivers would be a silent degradation), the
+ * `notifier` role; `features.notifications` is not a way to switch the topic on without a consumer.
+ * TODO(M7b): standalone supports alerts; TODO(M7d): the function platforms do.
+ */
+function validateAlerts(
+  stack: StackConfig,
+  platformSupportsAlerts: boolean,
+  functions: PlatformConfig,
+  fail: (path: string, message: string) => void,
+): void {
+  if (!stack.alerts) {
+    if (stack.features?.notifications === true)
+      fail(
+        "features.notifications",
+        "Notifications are produced by alerts: define the alerts section instead of the flag",
+      );
+    if (functions.roles.includes("notifier"))
+      fail("platform.config.roles", "The notifier role requires alerts");
+    return;
+  }
+  if (!platformSupportsAlerts) {
+    fail(
+      "alerts",
+      `Platform ${stack.platform.manifest.id} cannot run the notifier yet`,
+    );
+    return;
+  }
+  if (!functions.roles.includes("notifier"))
+    fail("platform.config.roles", "Alerts require the notifier role");
 }
 
 /** Cross-field rules of `subjectIndex` that the schema cannot express. */

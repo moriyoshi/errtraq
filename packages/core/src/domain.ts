@@ -65,6 +65,49 @@ export interface ProjectRateLimits {
   newIssues?: number;
 }
 
+/** What fires an alert rule. `frequency` counts matching events in a fixed window. */
+export type AlertTrigger =
+  | "new-issue"
+  | "regression"
+  | "resolved"
+  | "frequency";
+
+/**
+ * Filters of an alert rule; every present filter must match (all-of). `resolved` rules support
+ * only `levels` (the issue's level) and `minIssueAgeSec`: a resolution has no event to match the
+ * others against.
+ */
+export interface AlertFilters {
+  /** The event level is one of these. */
+  levels?: EventLevel[];
+  /** The event environment is one of these (an event without one never matches). */
+  environments?: string[];
+  /** The event release is one of these (an event without one never matches). */
+  releases?: string[];
+  /** Every key is present on the event with exactly this value. */
+  tags?: Record<string, string>;
+  /** The issue is at least this old (now minus `firstSeen`) when the rule fires. */
+  minIssueAgeSec?: number;
+}
+
+/**
+ * An alert rule of a project (M7a). `channels` are names defined by the operator in the stack
+ * (`alerts.channels`); a rule never carries a URL. `throttleSec` is the per-issue minimum gap
+ * between two notifications of the rule. Rules are stored on `Project.alertRules` and validated
+ * by `validateAlertRules`.
+ */
+export interface AlertRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AlertTrigger;
+  /** Required for, and only allowed on, the `frequency` trigger. */
+  frequency?: { events: number; windowSec: number };
+  filters: AlertFilters;
+  channels: string[];
+  throttleSec: number;
+}
+
 export interface Project {
   id: ProjectId;
   orgId: OrgId;
@@ -72,6 +115,14 @@ export interface Project {
   name: string;
   retentionDays: number;
   rateLimits?: ProjectRateLimits;
+  /** Alert rules, at most `ALERT_LIMITS.maxRules` and `ALERT_LIMITS.maxRulesBytes` serialized. */
+  alertRules?: AlertRule[];
+  /**
+   * Optimistic-concurrency counter of `alertRules` (0 or absent when never written). Stores keep
+   * it as plain project data: writes are last write wins through `ProjectRepo.put`, so the rules
+   * API (M7c) compares it before writing and answers 409 on a stale edit.
+   */
+  alertRulesVersion?: number;
 }
 
 export interface ProjectKey {

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { AlertsStackConfig } from "./alerts.js";
 import type { SubjectField } from "./domain.js";
 import type { Logger, SecretSource } from "./ports.js";
 import type { RateRejectionConfig } from "./rate-rejection.js";
@@ -20,6 +21,7 @@ export type FunctionRole =
   | "record"
   | "cron"
   | "archive"
+  | "notifier"
   | "bootstrap";
 export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "ingest",
@@ -28,6 +30,7 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "record",
   "cron",
   "archive",
+  "notifier",
   "bootstrap",
 ];
 /**
@@ -36,14 +39,22 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
  * role may share, and it has no trigger, so a shared function would only widen another role.
  * `archive` (D6) runs the DuckDB archive engine from a container image with its own memory,
  * timeout and `/tmp` sizing, and holds the archive write grants no other role has; sharing it
- * would put a 200 MB native payload on the hot ingest path.
+ * would put a 200 MB native payload on the hot ingest path. `notifier` (M7) is the only role that
+ * calls out to operator-chosen hosts and the only one that reads the channel secrets: sharing a
+ * function with ingest would give the hot path that egress and those secrets.
  */
 export const ALWAYS_SPLIT_ROLES: readonly FunctionRole[] = [
   "archive",
+  "notifier",
   "bootstrap",
 ];
 /** Defaults of the archive role: the 60% budget batch loop and a DuckDB init need headroom (D6). */
 export const ARCHIVE_ROLE_DEFAULTS = { timeoutSec: 300, memoryMb: 1024 };
+/**
+ * Defaults of the notifier role: a delivery is a few HTTPS calls with a 5 second timeout each, so
+ * it needs no archive-sized headroom, but its queue visibility must cover its timeout (M7).
+ */
+export const NOTIFIER_ROLE_DEFAULTS = { timeoutSec: 30 };
 /** Logical topics are part of core's contract; later handlers must not acknowledge unknown topics. */
 export const TOPICS = [
   "ingest",
@@ -167,6 +178,13 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   deliversIngestRateLimit?: boolean;
   /** False when the platform cannot host the archive tier yet; absent means it can. */
   supportsArchive?: boolean;
+  /**
+   * True when the platform can run the `notifier` role (consume `notifications`, call out to the
+   * channels). Absent means it cannot yet: a stack with an `alerts` section is rejected on such
+   * a platform instead of producing notifications nothing delivers. TODO(M7b): standalone;
+   * TODO(M7d): the function platforms.
+   */
+  supportsAlerts?: boolean;
   /**
    * Settings validation gives the `archive` role it adds for a stack with an archive, instead of
    * `ARCHIVE_ROLE_DEFAULTS` (memory and timeout, which a Worker does not have).
@@ -575,6 +593,11 @@ export interface StackConfig {
   rateRejection?: RateRejectionConfig;
   /** Subject index, reducer and storage modes; see `SubjectIndexStackConfig`. */
   subjectIndex?: SubjectIndexStackConfig;
+  /**
+   * Alert channels (M7a): the destinations rules may name, as secret references only. Present
+   * means the `notifications` topic is active and the `notifier` role exists.
+   */
+  alerts?: AlertsStackConfig;
   outputs?: Record<string, OutputRef>;
   providers?: Record<
     string,

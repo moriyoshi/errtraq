@@ -379,11 +379,11 @@ try {
     if (groupedOnly) throw fifoOnlyComplete;
     // Shared mode puts `archive.project` on the consumer's queue, which a function platform
     // rejects once the archive role exists (D6), so the shared-to-per-topic transition is
-    // checked on the archive-free stack with notifications enabled.
+    // checked on the archive-free stack. (M7a: this stack used `features.notifications`; the
+    // flag is rejected without an `alerts` section and no platform runs the notifier yet.)
     const featureStack = variant(original, {
       name: "m3a2-feature",
       protection: "disposable",
-      features: { notifications: true },
     });
     const featureNext = variant(featureStack, { queue: perTopic.queue });
     const featureDir = resolve(temp, "feature");

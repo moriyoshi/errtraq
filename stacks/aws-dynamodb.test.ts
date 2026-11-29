@@ -409,25 +409,25 @@ describe("AWS descriptor stacks", () => {
       perTopic.queue.infra.topics?.routes["archive.project"].physical,
     ).toBe("archive_project");
   });
-  it("provisions notification queues only when their feature is enabled", () => {
-    const enabled = {
-      ...copyStack(perTopic),
-      features: { notifications: true },
-    };
-    const view = deriveDeployment(enabled);
-    const inputs = enabled.queue.infra.inputs(enabled.queue.config, view);
-    expect(Object.keys(inputs.physical_queues ?? {})).toEqual([
-      "ingest",
-      "notifications",
-    ]);
+  it("refuses the notification topic until the Lambda platform runs the notifier", () => {
+    // M7a: notification queues are provisioned only for a stack with `alerts`, and the Lambda
+    // platform cannot run the notifier yet. TODO(M7d): provision the `notifications` queue and
+    // assert its trigger and the notifier's consume policy here.
     expect(
-      view.triggers.filter((t) => t.kind === "queue").map((t) => t.physical),
-    ).toEqual(["ingest", "notifications"]);
+      validateStack({
+        ...copyStack(perTopic),
+        features: { notifications: true },
+      }).map((issue) => issue.path),
+    ).toContain("features.notifications");
     expect(
-      view.functions
-        .find((fn) => fn.id === "consumer")
-        ?.policies.map((grant) => grant.policyOutput),
-    ).toContainEqual(output("queue", "policies", "consume", "notifications"));
+      validateStack({
+        ...copyStack(perTopic),
+        alerts: { channels: { ops: { type: "slack", urlRef: "alerts/ops" } } },
+      }),
+    ).toContainEqual({
+      path: "alerts",
+      message: "Platform aws-lambda cannot run the notifier yet",
+    });
   });
   it("threads the safe stack protection choice into both tables and the bucket", () => {
     const production = resolveStack(copyStack(shared));

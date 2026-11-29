@@ -1,3 +1,4 @@
+export * from "./alerts.js";
 export * from "./archival.js";
 export {
   type AwsEmulatorClient,

@@ -13,7 +13,7 @@ export interface PortRequirement {
   /** The capability's narrower access must be enforced by the platform. */
   requireScoped?: boolean;
   feature?: RequirementFeature;
-  milestone?: "M3" | "M4";
+  milestone?: "M3" | "M4" | "M7";
 }
 /**
  * Conditions a row can name. `erasure` is a stack with a `subjectIndex` section; `erasure-direct`
@@ -33,7 +33,10 @@ export type RequirementFeature =
   | "store-admin"
   | "erasure"
   | "erasure-direct"
-  | "erasure-cron";
+  | "erasure-cron"
+  | "alerts"
+  | "alerts-direct"
+  | "alerts-grouped";
 /**
  * The blob purpose of the erasure design: the Parquet subject index (`subject-index/`) and the
  * erasure ledger's file lists (`erasure/`). One purpose rather than two keeps the per-function
@@ -47,6 +50,48 @@ export const SUBJECT_SECRET_ROLES = [
   "record",
   "archive",
 ] as const;
+/**
+ * M7a, alerts. The roles that learn a transition evaluate the project's rules in memory and take
+ * KV markers (`alert:sent:*`, `alert:freq:*`), then publish on `notifications`: the direct
+ * consumer (`alerts-direct`: it also has store read already) or the record handler
+ * (`alerts-grouped`: the grouped consumer never learns `isNew`), and the API on a status change
+ * to `resolved` (`alerts`; it already holds store read). The notifier loads the project, issue and event (store read) and the
+ * channel secrets (derived from the `alerts` section, not a row); it needs no KV, since the
+ * markers are taken by the producer. TODO(M7b): the notifier's body; TODO(M7d): platform grants.
+ */
+const ALERT_ROWS: readonly PortRequirement[] = [
+  ...(["read", "write"] as const).flatMap((capability) => [
+    {
+      kind: "kv" as const,
+      role: "consumer" as const,
+      capability,
+      purpose: "primary",
+      feature: "alerts-direct" as const,
+    },
+    {
+      kind: "kv" as const,
+      role: "record" as const,
+      capability,
+      purpose: "primary",
+      feature: "alerts-grouped" as const,
+    },
+    {
+      kind: "kv" as const,
+      role: "api" as const,
+      capability,
+      purpose: "primary",
+      feature: "alerts" as const,
+    },
+  ]),
+  // The notifier reads the project (rules), the issue and the event.
+  {
+    kind: "store",
+    role: "notifier",
+    capability: "read",
+    purpose: "primary",
+    feature: "alerts",
+  },
+];
 /** M1 calls are unconditional; M4 rows model the archive and erasure design. */
 export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   { kind: "store", role: "ingest", capability: "key-read", purpose: "primary" },
@@ -306,6 +351,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     purpose: "primary",
     feature: "erasure-cron",
   },
+  ...ALERT_ROWS,
 ];
 
 /** Routing is core-owned; the adapter maps only topics to physical resources. */
@@ -315,7 +361,7 @@ export const TOPIC_ROUTES: Readonly<
     {
       producers: readonly FunctionRole[];
       consumer: FunctionRole;
-      milestone?: "M4";
+      milestone?: "M4" | "M7";
       feature?: "archive" | "notifications" | "direct" | "grouped";
       /**
        * Routing on a function platform (separate functions per role). The single-process
@@ -339,10 +385,13 @@ export const TOPIC_ROUTES: Readonly<
     // messages produce; the archive role consumes.
     deployed: { producers: ["archive"], consumer: "archive" },
   },
+  // M7a: the roles that learn a transition produce (see `topicProducerApplies` for the record
+  // mode filter); the dedicated, always-split `notifier` role consumes. The single-process
+  // platform keeps `producers` and `consumer` and hosts the notifier in its one process.
   notifications: {
-    producers: ["consumer"],
-    consumer: "consumer",
-    milestone: "M4",
+    producers: ["consumer", "record", "api"],
+    consumer: "notifier",
+    milestone: "M7",
     feature: "notifications",
   },
 };

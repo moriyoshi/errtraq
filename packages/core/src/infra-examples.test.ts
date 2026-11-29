@@ -16,7 +16,14 @@ import {
 } from "./index.js";
 
 // Illustrative descriptors only: no AWS adapters or Terraform modules exist here.
-const role = z.enum(["ingest", "api", "consumer", "cron", "archive"]);
+const role = z.enum([
+  "ingest",
+  "api",
+  "consumer",
+  "cron",
+  "archive",
+  "notifier",
+]);
 const platform: PlatformSelection = {
   manifest: {
     id: "example-lambda",
@@ -41,6 +48,7 @@ const platform: PlatformSelection = {
     authorization: "iam",
     bindingKinds: ["env", "secret"],
     reservedBindings: ["AWS_REGION", "AWS_LAMBDA_*"],
+    supportsAlerts: true,
   },
   config: {
     roles: ["ingest", "api", "consumer", "cron"],
@@ -263,7 +271,9 @@ function exampleStack(
 const shared = defineStack(exampleStack("shared"));
 const perTopic = defineStack({
   ...exampleStack("per-topic"),
-  features: { notifications: true },
+  alerts: {
+    channels: { ops: { type: "slack", urlRef: "errtraq/alerts/ops-url" } },
+  },
 });
 
 describe("documented infrastructure examples", () => {
@@ -288,7 +298,17 @@ describe("documented infrastructure examples", () => {
       consumer?.policies.filter(
         (g) => g.selection === "queue" && g.capability === "consume",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    // M7a: the always-split notifier role consumes `notifications` and reads the channel secret.
+    const notifier = view.functions.find((fn) => fn.id === "notifier");
+    expect(
+      notifier?.policies
+        .filter((g) => g.selection === "queue")
+        .map((g) => [g.capability, g.purpose]),
+    ).toEqual([["consume", "notifications"]]);
+    expect(notifier?.secretReads.map((read) => read.identifier)).toEqual([
+      "errtraq/alerts/ops-url",
+    ]);
     // D6: archive.project is consumed (and produced) by the archive role, not the consumer.
     const archive = view.functions.find((fn) => fn.id === "archive");
     expect(

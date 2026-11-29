@@ -37,7 +37,8 @@ export default defineStack({
 | `recordMode` | no | `direct` or `grouped`. See [record modes](/docs/concepts/record-modes). |
 | `rateRejection` | no | Per-issue and new-issue limits. See [rate rejection](/docs/concepts/rate-rejection). |
 | `protection` | no | `production` (default) or `disposable`. |
-| `features` | no | `{ notifications?: boolean }`. |
+| `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. Rejected on a platform that cannot run the notifier yet (all of them, until M7b and M7d). |
+| `features` | no | `{ notifications?: boolean }`. Reserved: rejected unless the stack has `alerts`, which turn the topic on. |
 
 The schema is strict: unknown fields are rejected. Run `errtraq validate --stack <file>` for precise error paths and a
 summary of the resolved bindings.

@@ -1,3 +1,4 @@
+import type { AlertEmitter } from "./alerts.js";
 import { CONSUMER_MAX_MISSING_ATTEMPTS } from "./consumer-policy.js";
 import type {
   EventId,
@@ -90,6 +91,11 @@ export interface ConsumerOptions {
   ) => boolean | Promise<boolean>;
   maxMissingAttempts?: number;
   rateRejection?: RateRejectionConfig;
+  /**
+   * Alert evaluation (M7a). Direct mode only: the consumer learns `isNew` and `isRegression`
+   * from `recordEvent`; in grouped mode the record handler does. Needs the store.
+   */
+  alerts?: AlertEmitter;
 }
 async function readBounded(
   stream: ReadableStream<Uint8Array>,
@@ -177,6 +183,8 @@ export class ConsumerService {
         logger: options.logger,
         limits: options.symbolicationLimits,
       });
+    if (options.alerts && (options.recordMode === "grouped" || !options.store))
+      throw new Error("Alert evaluation in the consumer requires direct mode");
     this.overflowBytes = options.overflowBytes ?? 200000;
     this.maxEnvelopeBytes = options.maxEnvelopeBytes ?? 1024 * 1024;
     if (
@@ -295,6 +303,7 @@ export class ConsumerService {
     hasKvFailures?: () => boolean,
   ) {
     const results: Awaited<ReturnType<BatchHandler>> = [];
+    const alertSession = this.options.alerts?.session();
     // Parsed source maps are cached for this invocation only.
     const symbolication = this.symbolicator?.session();
     const prepared: {
@@ -428,7 +437,11 @@ export class ConsumerService {
             } else {
               const store = this.options.store;
               if (!store) throw new Error("Missing consumer store");
-              await store.recordEvent(normalized.occurrence, normalized.event);
+              const result = await store.recordEvent(
+                normalized.occurrence,
+                normalized.event,
+              );
+              await alertSession?.observe(normalized.event, result);
             }
           }
           // Direct mode: the event is committed, now index it. A crash before this append is

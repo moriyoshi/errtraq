@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { alertsStackSchema } from "./alerts.js";
 import { RATE_REJECTION_BOUNDS } from "./rate-rejection.js";
 import {
   type AdapterSelection,
@@ -115,6 +116,7 @@ export const platformSchema = manifestSchema.extend({
   deliversConfigBindings: z.boolean().optional(),
   deliversIngestRateLimit: z.boolean().optional(),
   supportsArchive: z.boolean().optional(),
+  supportsAlerts: z.boolean().optional(),
   archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
 });
 const descriptorSchema = z.strictObject({
@@ -252,6 +254,7 @@ export const rootSchema = z.strictObject({
       expiryMarginDays: z.number().int().min(0).max(366).optional(),
     })
     .optional(),
+  alerts: alertsStackSchema.optional(),
   outputs: z.record(refName, z.custom(isOutputRef)).optional(),
   providers: z
     .record(

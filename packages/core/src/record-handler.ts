@@ -1,3 +1,4 @@
+import type { AlertEmitter } from "./alerts.js";
 import { isProjectId, isTimestamp, type ReducedSubjectKey } from "./domain.js";
 import type { ErasureSuppression } from "./erasure.js";
 import { RecordGroupTooLarge } from "./errors.js";
@@ -58,6 +59,12 @@ export class RecordHandler {
        * before any rate check or store write.
        */
       suppression?: ErasureSuppression;
+      /**
+       * Alert evaluation (M7a): after a group commits, each result's transition is evaluated
+       * against the project's rules and the fired alerts are published on `notifications`.
+       * Evaluation failures are logged, never fail the batch.
+       */
+      alerts?: AlertEmitter;
     },
   ) {
     if (!options.store.capabilities.recordEvents)
@@ -164,7 +171,11 @@ export class RecordHandler {
   handle: BatchHandler = async (batch) => {
     const scope = this.rejector?.batch();
     try {
-      return await this.handleBatch(batch, scope?.rejector);
+      return await this.handleBatch(
+        batch,
+        scope?.rejector,
+        this.options.alerts?.session(),
+      );
     } finally {
       scope?.flush();
     }
@@ -172,6 +183,7 @@ export class RecordHandler {
   private async handleBatch(
     batch: Parameters<BatchHandler>[0],
     rejector?: RateRejector,
+    alerts?: ReturnType<AlertEmitter["session"]>,
   ) {
     const groups = new Map<string, Delivery[]>();
     for (const delivery of batch) {
@@ -283,7 +295,11 @@ export class RecordHandler {
               part: readonly RecordInput[],
             ): Promise<void> => {
               try {
-                await this.options.store.recordEvents(part);
+                const results = await this.options.store.recordEvents(part);
+                for (const [i, result] of results.entries()) {
+                  const input = part[i];
+                  if (input) await alerts?.observe(input.event, result);
+                }
               } catch (error) {
                 if (!(error instanceof RecordGroupTooLarge)) throw error;
                 if (part.length === 1) {
@@ -301,7 +317,9 @@ export class RecordHandler {
               }
             };
             if (admitted.length) await record(admitted);
-            // TODO(M5): emit issue.created / issue.regressed through a durable notification outbox.
+            // Alerts are evaluated inline after each commit (`AlertEmitter`); a crash between the
+            // commit and the publish loses that alert (ARCHITECTURE.md, Alerts).
+            // TODO(M8): the durable notification outbox that closes that window.
             for (const item of items) actions.set(item.id, "ack");
           } catch {
             for (const item of items) actions.set(item.id, "retry");

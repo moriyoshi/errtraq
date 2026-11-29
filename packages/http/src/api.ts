@@ -88,6 +88,13 @@ export function createApiApp(options: {
   kv?: KV;
   rateRejection?: RateRejectionConfig;
   logger?: Pick<Logger, "error">;
+  /**
+   * Alert evaluation for the `resolved` trigger (M7a): called once per issue whose status changed
+   * to `resolved`, after the update committed. It must not throw (`AlertEmitter.resolved` does
+   * not). Absent, no alert fires on resolution. TODO(M7b): the platforms pass it (with the API
+   * role's KV and `notifications` grants, M7d).
+   */
+  alerts?: { resolved(issue: Issue): Promise<void> };
   ids?: IdGen;
   /** Chunk upload limits advertised to sentry-cli and enforced during assembly. */
   chunkUpload?: Partial<ChunkUploadLimits>;
@@ -651,12 +658,21 @@ export function createApiApp(options: {
   ): Promise<Issue> {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        return await store.issues.update(issue.projectId, issue.id, {
+        const updated = await store.issues.update(issue.projectId, issue.id, {
           status,
           ...(status === "resolved"
             ? { resolvedAt: clock.now() }
             : { resolvedAt: undefined }),
         });
+        if (status === "resolved" && issue.status !== "resolved")
+          try {
+            await options.alerts?.resolved(updated);
+          } catch {
+            options.logger?.error("Alert evaluation failed", {
+              projectId: issue.projectId,
+            });
+          }
+        return updated;
       } catch (error) {
         if (!(error instanceof VersionConflictError) || attempt === 2)
           throw error;

@@ -1,4 +1,5 @@
 import {
+  assertImplementedConsumerTopics,
   constructDeployedStack,
   deriveDeployment,
   output,
@@ -10,16 +11,33 @@ import shared from "./aws-dynamodb.js";
 import perTopic from "./aws-dynamodb-per-topic.js";
 
 describe.each([shared, perTopic])("deployed runtime: $name", (stack) => {
-  it("rejects active topics without an implemented consumer before construction", async () => {
-    const active = {
-      ...(Object.fromEntries(Object.entries(stack)) as typeof stack),
-      features: { notifications: true },
-    };
-    const load = vi.fn(async () => ({ create: () => ({}) }));
-    await expect(
-      constructDeployedStack(active, "consumer", {}, load),
-    ).rejects.toThrow("notifications has no implemented consumer handler");
-    expect(load).not.toHaveBeenCalled();
+  it("rejects active notification topics before construction", async () => {
+    // M7a: `notifications` is active only with an `alerts` section, and no platform runs the
+    // notifier yet, so the stack is refused before any adapter loads. TODO(M7d): the Lambda
+    // platform runs the notifier; this then asserts the consumer-side guard instead.
+    for (const active of [
+      {
+        ...(Object.fromEntries(Object.entries(stack)) as typeof stack),
+        features: { notifications: true },
+      },
+      {
+        ...(Object.fromEntries(Object.entries(stack)) as typeof stack),
+        alerts: {
+          channels: {
+            ops: { type: "slack" as const, urlRef: "alerts/ops" },
+          },
+        },
+      },
+    ]) {
+      const load = vi.fn(async () => ({ create: () => ({}) }));
+      await expect(
+        (async () => constructDeployedStack(active, "consumer", {}, load))(),
+      ).rejects.toThrow(/Invalid stack: (features\.notifications|alerts):/);
+      expect(load).not.toHaveBeenCalled();
+    }
+    expect(() => assertImplementedConsumerTopics(["notifications"])).toThrow(
+      "notifications has no implemented consumer handler",
+    );
   });
   it("constructs the DynamoDB KV adapter from its delivered table binding", async () => {
     const fn = deriveDeployment(stack).functions.find(

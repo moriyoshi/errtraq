@@ -166,8 +166,8 @@ function stack(): StackConfig {
         reservedBindings: [],
         configSchema: z
           .object({
-            roles: z.array(z.enum([...roles, "archive"])),
-            split: z.array(z.enum([...roles, "archive"])),
+            roles: z.array(z.enum([...roles, "archive", "notifier"])),
+            split: z.array(z.enum([...roles, "archive", "notifier"])),
           })
           .passthrough(),
       },
@@ -351,12 +351,22 @@ function topics(v: StackConfig) {
   if (!value) throw new Error("Missing topic mapping");
   return value;
 }
+/** M7a: alerts switch the `notifications` topic on and add the always-split notifier role. */
+function withAlerts(v: StackConfig): StackConfig {
+  v.platform.manifest.supportsAlerts = true;
+  v.alerts = {
+    channels: { ops: { type: "slack", urlRef: "errtraq/alerts/ops-url" } },
+  };
+  return v;
+}
 function keyedQueue(
   mode: "shared" | "per-topic",
   withArchiveSelected = true,
+  withAlertsSelected = mode === "per-topic",
 ): StackConfig {
   const v = stack();
-  v.features = { notifications: true };
+  // A shared queue cannot carry the notifier's topic: its consumer is a different function.
+  if (withAlertsSelected) withAlerts(v);
   if (withArchiveSelected) withArchive(v);
   const keys =
     mode === "shared" ? ["shared"] : ["events", "archive", "notifications"];
@@ -402,9 +412,18 @@ function keyedQueue(
         producerBinding: `Q_${notifications.toUpperCase()}`,
       },
     },
-    // Six times the archive role's default 300 s timeout.
-    ...(withArchiveSelected && mode === "per-topic"
-      ? { settings: { [archive]: { visibilityTimeoutSec: 1800 } } }
+    // Six times the archive role's default 300 s timeout, and the notifier's 30 s.
+    ...(mode === "per-topic" && (withArchiveSelected || withAlertsSelected)
+      ? {
+          settings: {
+            ...(withArchiveSelected
+              ? { [archive]: { visibilityTimeoutSec: 1800 } }
+              : {}),
+            ...(withAlertsSelected
+              ? { [notifications]: { visibilityTimeoutSec: 180 } }
+              : {}),
+          },
+        }
       : {}),
   };
   return v;
@@ -781,20 +800,22 @@ describe("infrastructure model", () => {
     expect(a.map((fn) => fn.id)).toEqual(["ingest", "shared"]);
     expect(b.map((fn) => fn.id)).toEqual(["ingest", "cron", "shared"]);
   });
-  it("activates notifications only when explicitly enabled", () => {
-    const v = stack();
-    expect(deriveTriggers(v)[0]).toMatchObject({ topics: ["ingest"] });
+  it("activates notifications only with an alerts section", () => {
+    const v = keyedQueue("per-topic", false, false);
+    const queueTopics = (stack: StackConfig) =>
+      deriveTriggers(stack)
+        .filter((t) => t.kind === "queue")
+        .map((t) => t.topics);
+    expect(queueTopics(v)).toEqual([["ingest"]]);
     expect(
       deriveAccess(v).grants.some(
         (g) => g.functionId === "consumer" && g.capability === "produce",
       ),
     ).toBe(false);
-    v.features = { notifications: true };
-    expect(deriveTriggers(v)[0]).toMatchObject({
-      topics: ["ingest", "notifications"],
-    });
+    const alerted = keyedQueue("per-topic", false, true);
+    expect(queueTopics(alerted)).toEqual([["ingest"], ["notifications"]]);
     expect(
-      deriveAccess(v).grants.some(
+      deriveAccess(alerted).grants.some(
         (g) => g.functionId === "consumer" && g.capability === "produce",
       ),
     ).toBe(true);
@@ -1164,10 +1185,22 @@ describe("infrastructure model", () => {
           (g) => g.functionId === "consumer" && g.capability === "consume",
         )
         .map((g) => g.policyOutput),
-    ).toEqual([
-      out("policies", "consume", "events"),
-      out("policies", "consume", "notifications"),
-    ]);
+    ).toEqual([out("policies", "consume", "events")]);
+    // The notifier is its own function: it consumes `notifications`, and the consumer (direct
+    // mode) produces on it.
+    expect(
+      grants
+        .filter((g) => g.functionId === "notifier")
+        .map((g) => [g.capability, g.purpose]),
+    ).toEqual([["consume", "notifications"]]);
+    expect(
+      grants.some(
+        (g) =>
+          g.functionId === "consumer" &&
+          g.capability === "produce" &&
+          g.purpose === "notifications",
+      ),
+    ).toBe(true);
     // The archive role consumes (and, for the planner and continuations, produces) archive.project.
     expect(
       grants
@@ -2759,5 +2792,234 @@ describe("infrastructure model", () => {
     expect(validateStack(v).map((x) => [x.path, x.message])).toEqual([
       ["platform.config", "too long"],
     ]);
+  });
+});
+
+describe("alerts stack section (M7a)", () => {
+  const kvAndStoreBindings = (v: StackConfig) => {
+    v.store.infra.bindings.push({
+      name: "STORE_TABLE",
+      kind: "env",
+      purpose: "primary",
+      value: out("arn"),
+    });
+    v.kv.infra.bindings.push({
+      name: "KV_TABLE",
+      kind: "env",
+      purpose: "primary",
+      value: out("arn"),
+    });
+  };
+  const grouped = (v: StackConfig) => {
+    v.recordMode = "grouped";
+    v.platform.manifest.configSchema = z
+      .object({ roles: z.array(z.string()), split: z.array(z.string()) })
+      .passthrough();
+    v.platform.config = {
+      roles: [...roles, "record"],
+      split: [...roles, "record"],
+    };
+    v.store.manifest.capabilities.recordEvents = true;
+    v.queue.manifest.capabilities.grouping = "per-key-serial";
+    v.queue.infra.resources.record_queue = out("queues", "events", "arn");
+    v.queue.infra.capabilities.produce.record_queue = out(
+      "policies",
+      "produce",
+      "events",
+    );
+    v.queue.infra.capabilities.consume.record_queue = out(
+      "policies",
+      "consume",
+      "events",
+    );
+    v.queue.infra.bindings.push({
+      name: "RECORD_QUEUE",
+      kind: "env",
+      purpose: "record_queue",
+      capabilities: ["produce"],
+      value: out("queues", "events", "url"),
+    });
+    topics(v).routes.record = {
+      physical: "record_queue",
+      producerBinding: "RECORD_QUEUE",
+      grouping: "per-key-serial",
+    };
+  };
+  const grants = (v: StackConfig, functionId: string, selection: string) =>
+    deriveAccess(v)
+      .grants.filter(
+        (g) => g.functionId === functionId && g.selection === selection,
+      )
+      .map((g) => `${g.capability}:${g.purpose}`)
+      .sort();
+
+  it("rejects alerts on a platform that cannot run the notifier yet", () => {
+    const v = keyedQueue("per-topic", false, true);
+    v.platform.manifest.supportsAlerts = undefined;
+    expect(validateStack(v)).toEqual([
+      {
+        path: "alerts",
+        message: `Platform ${v.platform.manifest.id} cannot run the notifier yet`,
+      },
+    ]);
+    v.platform.manifest.supportsAlerts = false;
+    expect(validateStack(v).map((issue) => issue.path)).toEqual(["alerts"]);
+  });
+  it("adds the always-split notifier role, its secret reads and no KV to a function platform", () => {
+    const v = keyedQueue("per-topic", false, true);
+    v.alerts = {
+      channels: {
+        ops: { type: "slack", urlRef: "errtraq/alerts/ops-url" },
+        hook: {
+          type: "webhook",
+          urlRef: "errtraq/alerts/hook-url",
+          signingSecretRef: "errtraq/alerts/hook-key",
+        },
+      },
+    };
+    kvAndStoreBindings(v);
+    expect(validateStack(v)).toEqual([]);
+    const view = deriveDeployment(v);
+    expect(view.functions.map((fn) => fn.id)).toEqual([
+      "ingest",
+      "api",
+      "consumer",
+      "cron",
+      "notifier",
+    ]);
+    // Even when the operator groups every other role, the notifier stays in a function of its own.
+    const shared = deriveDeployment({
+      ...v,
+      platform: { ...v.platform, config: { roles: [...roles], split: [] } },
+    });
+    expect(shared.functions.map((fn) => [fn.id, fn.roles])).toEqual([
+      ["notifier", ["notifier"]],
+      ["shared", [...roles]],
+    ]);
+    const notifier = view.functions.find((fn) => fn.id === "notifier");
+    expect(notifier?.secretReads.map((read) => read.identifier).sort()).toEqual(
+      [
+        "errtraq/alerts/hook-key",
+        "errtraq/alerts/hook-url",
+        "errtraq/alerts/ops-url",
+      ],
+    );
+    expect(
+      notifier?.secretReads.map((read) => read.bindingName).sort(),
+    ).toEqual(["alerts.hook.signing", "alerts.hook.url", "alerts.ops.url"]);
+    // No other function reads the channel secrets.
+    for (const fn of view.functions.filter((item) => item.id !== "notifier"))
+      expect(fn.secretReads.filter((r) => r.selection === "alerts")).toEqual(
+        [],
+      );
+    expect(notifier?.settings).toMatchObject({ timeoutSec: 30 });
+    expect(grants(v, "notifier", "store")).toEqual(["read:primary"]);
+    expect(grants(v, "notifier", "kv")).toEqual([]);
+    expect(grants(v, "notifier", "queue")).toEqual(["consume:notifications"]);
+  });
+  it("gives the producing roles KV and a produce grant by record mode, and nothing without alerts", () => {
+    const direct = keyedQueue("per-topic", false, true);
+    kvAndStoreBindings(direct);
+    expect(grants(direct, "consumer", "kv")).toEqual([
+      "read:primary",
+      "write:primary",
+    ]);
+    expect(grants(direct, "api", "kv")).toEqual([
+      "read:primary",
+      "write:primary",
+    ]);
+    expect(grants(direct, "consumer", "queue")).toContain(
+      "produce:notifications",
+    );
+    expect(grants(direct, "api", "queue")).toEqual(["produce:notifications"]);
+    const none = keyedQueue("per-topic", false, false);
+    kvAndStoreBindings(none);
+    expect(grants(none, "consumer", "kv")).toEqual([]);
+    expect(grants(none, "notifier", "queue")).toEqual([]);
+
+    const groupedStack = keyedQueue("per-topic", false, true);
+    kvAndStoreBindings(groupedStack);
+    grouped(groupedStack);
+    expect(validateStack(groupedStack)).toEqual([]);
+    // The record handler learns the transition; the grouped consumer does not.
+    expect(grants(groupedStack, "record", "kv")).toEqual([
+      "read:primary",
+      "write:primary",
+    ]);
+    expect(grants(groupedStack, "record", "queue")).toContain(
+      "produce:notifications",
+    );
+    expect(grants(groupedStack, "consumer", "kv")).toEqual([]);
+    expect(grants(groupedStack, "consumer", "queue")).not.toContain(
+      "produce:notifications",
+    );
+  });
+  it("rejects a shared queue, the notifier role without alerts and the bare notifications flag", () => {
+    const shared = keyedQueue("shared", false, true);
+    expect(validateStack(shared)).toContainEqual({
+      path: "queue.infra.topics",
+      message:
+        "Queue shared carries topics consumed by different functions; use a per-topic queue",
+    });
+    const flag = keyedQueue("per-topic", false, false);
+    flag.features = { notifications: true };
+    expect(validateStack(flag)).toContainEqual({
+      path: "features.notifications",
+      message:
+        "Notifications are produced by alerts: define the alerts section instead of the flag",
+    });
+    const role = keyedQueue("per-topic", false, false);
+    role.platform.config = {
+      roles: [...roles, "notifier"],
+      split: [...roles],
+    };
+    expect(validateStack(role)).toContainEqual({
+      path: "platform.config.roles",
+      message: "The notifier role requires alerts",
+    });
+  });
+  it("requires the notifier role on a long-lived platform", () => {
+    const v = keyedQueue("per-topic", false, true);
+    v.platform.manifest.compute = "long-lived";
+    v.platform.config = { roles: [...roles], split: [] };
+    expect(validateStack(v)).toContainEqual({
+      path: "platform.config.roles",
+      message: "Alerts require the notifier role",
+    });
+  });
+  it("accepts only secret references: no URL, no empty section, no bad names", () => {
+    const base = () => keyedQueue("per-topic", false, true);
+    const issues = (alerts: unknown) => {
+      const v = base();
+      v.alerts = alerts as StackConfig["alerts"];
+      return validateStack(v).map((issue) => issue.path);
+    };
+    expect(
+      issues({
+        channels: {
+          ops: { type: "slack", urlRef: "https://hooks.slack.com/x" },
+        },
+      }),
+    ).toEqual(["alerts.channels.ops.urlRef"]);
+    expect(issues({ channels: {} })).toEqual(["alerts.channels"]);
+    expect(
+      issues({ channels: { Ops: { type: "slack", urlRef: "ref" } } }),
+    ).toContain("alerts.channels.Ops");
+    expect(
+      issues({
+        channels: {
+          ops: { type: "slack", urlRef: "ref", signingSecretRef: "key" },
+        },
+      }),
+    ).toEqual(["alerts.channels.ops.signingSecretRef"]);
+    expect(
+      issues({ channels: { ops: { type: "email", urlRef: "ref" } } }),
+    ).toEqual(["alerts.channels.ops.type"]);
+    expect(
+      issues({ channels: { ops: { type: "slack", urlRef: "ref", url: "x" } } }),
+    ).toEqual(["alerts.channels.ops"]);
+    expect(
+      issues({ channels: { ops: { type: "slack", urlRef: "" } } }),
+    ).toEqual(["alerts.channels.ops.urlRef"]);
   });
 });

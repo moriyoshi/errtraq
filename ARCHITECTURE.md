@@ -274,8 +274,13 @@ interface ArchiveStore {
     detail and the issue latest-event lookup go through the service.
 
 ### Small ports
-`KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list; memory /
-Redis / DynamoDB / CF KV), `Clock`, `IdGen`, `Logger`.
+`KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
+`kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`), `Clock`, `IdGen`, `Logger`.
+
+`kv-redis` (M7e) speaks the Upstash-compatible REST API (fetch, runtimes `node` and `workers`) or TCP
+(node-redis, `node` only, a separate `./tcp` entry). `increment` is one `EVAL` (validate, `INCRBY`,
+`PEXPIRE ... NX`), so a counter and its TTL are atomic and a non-counter or unsafe sum is refused without a
+write. The server is external: no Terraform module, one secret binding (identifier or value delivery).
 
 On Cloudflare the KV port is the D1-backed `kv-d1` adapter (runtime `workers`), not Workers KV, whose
 eventual consistency and one-write-per-key-per-second limit cannot give an atomic `increment`. It
@@ -300,7 +305,7 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
 2. **Consumer** — parse envelope items; drop unsupported item types; normalize event;
    symbolicate JS frames (debug-ID lookup → artifact bundle in BlobStore → `@jridgewell/trace-mapping`);
    compute grouping hash (client `fingerprint` → exception type + in-app frames → message fallback);
-   in direct mode call atomic `store.recordEvent(occurrence, event)` (a redelivered event returns `inserted: false` and is dropped). Grouped mode hands normalized records to the issue-keyed stage below; notifications remain a future feature.
+   in direct mode call atomic `store.recordEvent(occurrence, event)` (a redelivered event returns `inserted: false` and is dropped). Grouped mode hands normalized records to the issue-keyed stage below. With an `alerts` stack section the role that learns a transition evaluates the project's alert rules inline (see [Alerts](#alerts-m7a)).
 3. **API app** — Sentry-compatible subset under `/api/0/`: what sentry-cli needs (auth token
    check, chunk-upload, artifact bundle assemble, releases CRUD/finalize/deploys) plus
    issue/event list/get/update for a later UI.
@@ -554,8 +559,9 @@ are in input order: only the first occurrence of a newly committed ID is inserte
 The returned issue is the committed post-group issue (or the actual stored issue for a duplicate
 belonging to another issue); a subsequent concurrent update can make a post-commit read newer.
 A duplicate-only group performs no issue mutation. Consumers may retry ambiguous commits and must
-not emit duplicate side effects. A reliable notification outbox is future work, so notifications
-must not be advertised as exactly-once. Every store declares the `recordEvents` capability and
+not emit duplicate side effects. A reliable notification outbox is future work (M8, D4), so notifications
+are at least once from the trigger the evaluating role observed and must not be advertised as exactly-once
+(see [Alerts](#alerts-m7a)). Every store declares the `recordEvents` capability and
 provides the method; adapters that declare it unsupported reject the method and grouped-stack
 validation rejects them. SQLite, Postgres, the memory fake and DynamoDB support the shared
 contract; the detailed transaction design is in
@@ -566,6 +572,49 @@ Switching modes or remapping queues requires pausing producers, draining both ol
 work, and resuming only one mode; mixed old and new consumers or an operator writing directly can
 otherwise contend. See [the implementation plan](.agents-docs/ISSUE_KEYED_QUEUE_PLAN.md) for the
 staged rollout, cost assumptions and unconfirmed AWS/emulator behavior.
+
+### Alerts (M7a)
+
+M7a is the shared model of alerts; delivery (the notifier body, channel senders) is M7b, the rules API and
+UI M7c, and platform wiring M7d. Until then a stack with an `alerts` section is **rejected** on every
+platform (`PlatformManifest.supportsAlerts` is absent everywhere), so no notification is produced that nothing
+delivers.
+
+- **Rules** are `Project.alertRules?: AlertRule[]` (like `rateLimits`, plain project data in every store; no new
+  repository method), with `alertRulesVersion?: number` for the optimistic-concurrency check the rules API
+  (M7c) makes at the application level (`ProjectRepo.put` stays last write wins). A rule is
+  `{ id, name, enabled, trigger, frequency?, filters, channels, throttleSec }`. Triggers: `new-issue`,
+  `regression`, `resolved` (the API's one status-change hook, `updateStatus`) and `frequency` (`events` in
+  `windowSec`). Filters, all-of: `levels`, `environments`, `releases`, `tags`, `minIssueAgeSec` (a `resolved`
+  rule has no event: only `levels` and `minIssueAgeSec`). Limits (`ALERT_LIMITS`, enforced by
+  `validateAlertRules`, which every writer must call): 20 rules, 16 KiB serialized, 8 channels per rule,
+  throttle 60 s to 30 days, frequency window 60 s to 24 h.
+- **Channels are operator-defined in the stack** (`alerts.channels: { <name>: { type: webhook | slack | discord
+  | teams, urlRef, signingSecretRef? } }`). The references are `SecretSource` identifiers, never URLs (a URL is
+  rejected) and never Terraform values. Rules name channels; an API or UI user can never make the server fetch
+  an arbitrary URL.
+- **Evaluation runs inline at record time** (`evaluateAlerts`, `AlertEmitter`): in the direct consumer after
+  `recordEvent`, in the record handler after `recordEvents` (the grouped consumer never learns `isNew`), and in
+  the API on a change to `resolved`. A redelivered event (`inserted: false`) fires nothing and costs no KV
+  operation; a project without enabled rules costs none either. A matching rule takes the throttle marker
+  `alert:sent:<ruleId>:<issueId>` (`KV.increment` with `ttlSec = throttleSec`; only the call that returns 1
+  passes). A frequency rule first increments `alert:freq:<ruleId>:<issueId>:<windowStart>` (TTL = window) and
+  proceeds only on the call that returns exactly `frequency.events`, the one atomic first crossing per window
+  under concurrent increments. Each fired rule publishes one message on `notifications` keyed
+  `alert/<ruleId>/<issueId>/<trigger>/<eventId or firedAt>` (the receiver's dedupe handle). A failed publish or
+  KV failure deletes the markers this call took and rethrows; the emitting roles log and acknowledge (a retry
+  would find the event stored and fire nothing, and failing it would block ingestion on a notification outage).
+- **Guarantee.** Notifications are **at least once from the trigger the evaluating role observed**. A crash or
+  a failed publish after the store commit and before the publish loses that alert; closing that window needs a
+  transactional outbox inside `recordEvent` in every store (D4, M8). A duplicate is possible (a crash after the
+  publish, redelivery of the notification).
+- **Topology.** `notifications` is produced by `consumer` (direct mode), `record` (grouped mode) and `api`, and
+  consumed by the new, always-split `notifier` role (egress and the channel secrets are granted to it alone; on a
+  function platform validation adds it like `archive`, with a 30 s default timeout). It therefore needs its own
+  physical queue on a function platform (a shared queue is rejected). Requirement rows: the producers hold KV
+  `read` and `write`; the notifier holds store `read` (project, issue, event) and no KV. The channel secret
+  references are read by the notifier's function only (`secretReads`, selection `alerts`). The feature flag is
+  derived from `alerts`; `features.notifications` alone is rejected, as is a `notifier` role without `alerts`.
 
 ## Archival job (moving events from the active store to Iceberg)
 

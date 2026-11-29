@@ -350,6 +350,11 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 
 ## M7 (plan 2026-11-29, `.agents-docs/M7_PLAN.md`)
 
+- [x] M7a: alert model, `Project.alertRules`, evaluator with KV markers, stack `alerts.channels`, `notifier` role and `notifications` route; `resolved` trigger included (one hook, `updateStatus`). Alerts are rejected on every platform until M7d (`supportsAlerts`).
+- [ ] M7b: notifier handler, channel senders and URL policy; standalone `supportsAlerts` with `notifier` in its role enum; pass an `AlertEmitter` into `createApiApp`, the consumer and the record handler. Decide whether ignored issues alert (Sentry skips archived issues; one check in `evaluateAlerts`).
+- [ ] M7c: the rules API checks `alertRulesVersion` (409 on a stale edit), calls `validateAlertRules` with the stack's channel names, bumps the version on write.
+- [ ] M7d: platform manifests set `supportsAlerts` and accept `notifier`; Lambda, Cloud Run and Workers modules get a `notifications` queue, a notifier function with channel secret reads and egress (NAT if VPC-attached), and API-role KV and `produce` grants. Restore the notification-queue assertions in `stacks/aws-dynamodb.test.ts` and `stacks/aws-deployed-runtime.test.ts`, and the shared-to-per-topic notifications transition in `scripts/aws-emulated/apply-emulated.mjs` (removed blind in M7a; the lane was not run).
+- [ ] `packages/testing/src/subject-index.test.ts` "prunes row groups ..." timed out at 5 s once under the full parallel `pnpm test` (6.9 s; 1.8 s alone). Raise its timeout if it recurs.
 - [ ] M7a to M7d: alerts (rules on `Project.alertRules`, stack-defined channels, `notifier` role, webhook, Slack, Discord, Teams). Owner decisions D1-D5, D10, D13 taken 2026-11-29 (plan section 5).
 - [x] M7e: `kv-redis` (REST transport over fetch, TCP through node-redis; `pnpm test:redis` on Valkey 8.1).
 - [ ] kv-redis real Upstash check (owner): `EVAL` and `PEXPIRE ... NX` over REST (the fake only replays the script in TypeScript; if EVAL is refused, the fallback `/multi-exec` loses the safe-integer guard on stored values); real latency and cost for the DSN-key limiter versus Firestore (M7_PLAN 3.4).
