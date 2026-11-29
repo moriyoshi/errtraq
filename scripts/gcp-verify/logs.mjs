@@ -336,7 +336,7 @@ export async function envelopeFields(ctx) {
 export const ERROR_CLASSES = [
   [
     "login",
-    /28P01|password authentication failed|Cloud SQL login token|no pg_hba|IAM authentication/i,
+    /28P01|password authentication failed|Cloud SQL login token|no pg_hba|IAM authentication|Cloud SQL IAM (?:service account |user )?authentication failed/i,
   ],
   [
     "tls",
@@ -555,9 +555,19 @@ export async function coldStarts(ctx) {
         /^\d+(?:\.\d+)?s$/.test(e.httpRequest.latency ?? ""),
     );
     if (!requests.length) {
+      // Say why: nothing at all, only failures, or requests without a latency field.
+      const posts = entries.filter(
+        (e) => e.httpRequest?.requestMethod === "POST",
+      );
+      const statuses = [
+        ...new Set(posts.map((e) => String(Number(e.httpRequest.status)))),
+      ].sort();
+      const noLatency = posts.filter(
+        (e) => !/^\d+(?:\.\d+)?s$/.test(e.httpRequest.latency ?? ""),
+      ).length;
       ctx.report.fail(
         `${fn}: first request`,
-        "no successful request with latency in window",
+        `no successful request with latency in window; ${posts.length} POST request entries (statuses [${statuses.join(", ")}], ${noLatency} without latency); widen --since if 0`,
       );
       continue;
     }

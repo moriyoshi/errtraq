@@ -95,6 +95,31 @@ it("reports request latency and only correlates the same instance startup", asyn
   expect(t.output()).toContain("SKIP cron: startup evidence");
 });
 
+it("explains an empty cold-start reading by what the window held", async () => {
+  const t = await testContext({
+    fetch: logs((body) =>
+      body.filter.includes("-cron")
+        ? [
+            {
+              resource: { labels: { service_name: "gcp-g8-cron" } },
+              timestamp: "2026-11-28T00:00:01Z",
+              httpRequest: { requestMethod: "POST", status: 500 },
+            },
+            {
+              resource: { labels: { service_name: "gcp-g8-cron" } },
+              timestamp: "2026-11-28T00:00:02Z",
+              httpRequest: { requestMethod: "POST", status: 204 },
+            },
+          ]
+        : [],
+    ),
+  });
+  await coldStarts(t.ctx);
+  expect(t.output()).toContain(
+    "cron: first request: no successful request with latency in window; 2 POST request entries (statuses [204, 500], 2 without latency)",
+  );
+});
+
 it("scopes audit reads to accounts and compares recorded permissions with custom roles", async () => {
   const state = {
     values: {
@@ -199,6 +224,14 @@ describe("log parsing", () => {
       "login",
     );
     expect(classify("Unable to obtain a Cloud SQL login token")).toBe("login");
+    expect(
+      classify(
+        'Cloud SQL IAM service account authentication failed for user "app@example-project.iam"',
+      ),
+    ).toBe("login");
+    expect(
+      classify('Cloud SQL IAM user authentication failed for user "x"'),
+    ).toBe("login");
     expect(classify("self-signed certificate in certificate chain")).toBe(
       "tls",
     );

@@ -1,4 +1,5 @@
 import type { AlertEmitter } from "./alerts.js";
+import { errorFields } from "./deployed-bootstrap.js";
 import { isProjectId, isTimestamp, type ReducedSubjectKey } from "./domain.js";
 import type { ErasureSuppression } from "./erasure.js";
 import { RecordGroupTooLarge } from "./errors.js";
@@ -321,7 +322,12 @@ export class RecordHandler {
             // commit and the publish loses that alert (ARCHITECTURE.md, Alerts).
             // TODO(M8): the durable notification outbox that closes that window.
             for (const item of items) actions.set(item.id, "ack");
-          } catch {
+          } catch (error) {
+            // Class name and code only (never the message: it can carry connection details).
+            this.options.logger.warn("Record write failed; retrying", {
+              deliveries: items.length,
+              ...errorFields(error),
+            });
             for (const item of items) actions.set(item.id, "retry");
             for (const item of group.slice(index))
               actions.set(item.id, "retry");

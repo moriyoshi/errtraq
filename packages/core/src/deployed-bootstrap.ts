@@ -248,7 +248,7 @@ function describeFailure(error: unknown): { code: string; message: string } {
   };
 }
 /** Class name and a short machine code only: provider messages can carry connection details. */
-function errorFields(error: unknown): Record<string, string> {
+export function errorFields(error: unknown): Record<string, string> {
   const fields: Record<string, string> = {
     errorName: error instanceof Error ? error.name.slice(0, 64) : "unknown",
   };

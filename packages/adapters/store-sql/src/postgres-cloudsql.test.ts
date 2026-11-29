@@ -111,6 +111,10 @@ describe("Cloud SQL pool configuration", () => {
         "Cloud SQL server certificate has an invalid instance identity",
       );
       expect(error).not.toHaveProperty("cert");
+      expect(error).toHaveProperty(
+        "code",
+        "CLOUDSQL_INVALID_INSTANCE_IDENTITY",
+      );
     }
     expect(ssl.servername).toBeUndefined();
   });

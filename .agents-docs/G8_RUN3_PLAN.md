@@ -296,3 +296,26 @@ then revoke only the run's scoped credentials and retire its local files with ow
 | G8d: per-instance leaf CN | SQL step 8; sections 6.3 and 6.4, including G8d's verified correct and wrong connection-name cases; the leaf CN is inferred from the verifier. |
 | AUTH-a GCP portion | Firestore step 3 repeats run 1's probes with the errtraq JWT issuer and fresh signed tokens. AWS verification remains separate. |
 | G8c defaults | Both stacks: plan and service/subscription/IAM readback, real push and Scheduler delivery, operator bootstrap; no-grant status must be observed. |
+
+## 10. Lessons from run 3
+
+Operator procedure:
+
+- Keep the operator machine awake for the whole run. It slept twice, which suspended the session and left both
+  stacks up about 20 hours past the agreed stop time.
+- In zsh, write `${var}:` before a URL verb: `$j:resume` applies the `:r` modifier.
+- The Data Access audit service for Cloud SQL is `cloudsql.googleapis.com` (`sqladmin.googleapis.com` is rejected).
+- A policy with conditional bindings needs `version: 3` on `setIamPolicy`; a concurrent `terraform destroy` changes
+  the etag, so re-read the policy before each merge.
+- `servicenetworking ... :deleteConnection` failed with "Producer tenant project not found" after the instances were
+  deleted, while `compute networks.removePeering` removed the peering.
+- Scoped application default credentials needed reauthentication twice; check them before long waits.
+
+Cron cold-start reading (not obtained in run 3). The offline review found no probe bug: the cold check selects
+`POST` request entries of the `<stack>-cron` service with status 2xx and a `latency` field in the window
+(`--since`, default 3 hours), and Cloud Run request logs carry `httpRequest.latency` for Scheduler requests like any
+other. The likely causes are a window that started after the `jobs:run` request, or a non-2xx response. The probe now
+reports how many POST entries the window held, their statuses and how many lacked latency. In the next run: record
+`$CAPTURE_START` before `gcloud scheduler jobs run`, pass `--since` earlier than that, run the cold check only after
+log ingestion (about a minute), and if the cron entry shows a non-2xx status read the cron service log for the cause.
+

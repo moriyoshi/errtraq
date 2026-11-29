@@ -219,8 +219,11 @@ export function cloudSqlTransport(
           );
         }
         if (cert.subject?.CN === expectedCn) return undefined;
-        return new Error(
-          "Cloud SQL server certificate has an invalid instance identity",
+        return Object.assign(
+          new Error(
+            "Cloud SQL server certificate has an invalid instance identity",
+          ),
+          { code: "CLOUDSQL_INVALID_INSTANCE_IDENTITY" },
         );
       },
     },

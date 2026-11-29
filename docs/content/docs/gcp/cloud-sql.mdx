@@ -64,6 +64,12 @@ connections, with the tier's `max_connections`. Include other database clients a
 default is not guaranteed to fit every shared-core tier. After checking the budget, raise the cap through per-role
 `settings`, for example `settings: { api: { maxInstances: 5 } }`.
 
+The two-instance default does not fit a `db-f1-micro` instance: 48 pooled connections exceed the about 25
+`max_connections` Cloud SQL documents for that tier, so a stack at full scale-out can see connection refusals. On a
+shared-core tier, either lower `maxInstances` per role (for example `settings: { consumer: { maxInstances: 1 } }`
+for each role, which gives 6 x 1 x 4 = 24 and still leaves little room for admin connections), or choose a larger
+tier. The default is unchanged.
+
 ## Removing a stack
 
 Cloud SQL refuses to delete an IAM database user that still owns objects or holds privileges, so `terraform destroy`

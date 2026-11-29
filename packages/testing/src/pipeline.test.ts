@@ -206,6 +206,51 @@ describe("in-process ingest pipeline", () => {
     ).toHaveLength(1);
   });
 
+  it("logs a bounded error class, never the message, when the store fails a record write", async () => {
+    const c = await setup({ recordMode: "grouped" });
+    const value = await normalizeEvent(
+      c.project.project.id,
+      id(800) as EventId,
+      c.clock.now(),
+      { message: "boom" },
+    );
+    const delivery: Delivery = {
+      id: "0",
+      topic: "record",
+      attempt: 1,
+      message: {
+        key: value.event.eventId,
+        groupKey: value.event.issueId,
+        body: JSON.parse(JSON.stringify({ version: 1, ...value })),
+      },
+    };
+    vi.spyOn(c.store, "recordEvents").mockRejectedValue(
+      Object.assign(
+        new Error("connect to postgres://user:secret@10.0.0.5 failed"),
+        { code: "ERR_TLS_CERT_ALTNAME_INVALID" },
+      ),
+    );
+    const handler = new RecordHandler({
+      store: c.store,
+      blobs: c.blobs,
+      logger: c.logger,
+    });
+    expect(await handler.handle([delivery])).toEqual([
+      { deliveryId: "0", action: "retry" },
+    ]);
+    expect(c.logger.warn).toHaveBeenCalledWith(
+      "Record write failed; retrying",
+      {
+        deliveries: 1,
+        errorName: "Error",
+        errorCode: "ERR_TLS_CERT_ALTNAME_INVALID",
+      },
+    );
+    expect(JSON.stringify(vi.mocked(c.logger.warn).mock.calls)).not.toContain(
+      "secret",
+    );
+  });
+
   it("retries an oversized record and all later FIFO records, without recording the suffix", async () => {
     const c = await setup({ recordMode: "grouped" });
     const deliveries: Delivery[] = [];
@@ -663,7 +708,11 @@ describe("in-process ingest pipeline", () => {
         onKvFailure === "allow" ? "ack" : "retry",
         onKvFailure === "allow" ? "ack" : "retry",
       ]);
-      expect(c.logger.warn).toHaveBeenCalledTimes(1);
+      expect(
+        vi
+          .mocked(c.logger.warn)
+          .mock.calls.filter(([m]) => m === "Rate rejection KV failure"),
+      ).toHaveLength(1);
       expect(c.logger.warn).toHaveBeenCalledWith(
         "Rate rejection KV failure",
         expect.objectContaining({
@@ -722,7 +771,11 @@ describe("in-process ingest pipeline", () => {
         onKvFailure === "allow" ? "ack" : "retry",
         onKvFailure === "allow" ? "ack" : "retry",
       ]);
-      expect(c.logger.warn).toHaveBeenCalledTimes(1);
+      expect(
+        vi
+          .mocked(c.logger.warn)
+          .mock.calls.filter(([m]) => m === "Rate rejection KV failure"),
+      ).toHaveLength(1);
       expect(c.logger.warn).toHaveBeenCalledWith(
         "Rate rejection KV failure",
         expect.objectContaining({
