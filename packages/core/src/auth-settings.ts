@@ -54,11 +54,26 @@ export interface TokenUseSetting {
   value: string;
 }
 /** Issuer presets: defaults and rules for a family of issuers. */
-export const ISSUER_PRESETS = ["github-actions", "gitlab", "errtraq"] as const;
+export const ISSUER_PRESETS = [
+  "github-actions",
+  "gitlab",
+  "errtraq",
+  "supabase",
+] as const;
 export type IssuerPreset = (typeof ISSUER_PRESETS)[number];
 /** Issuer of GitHub Actions OIDC tokens (GitHub Enterprise Server uses `https://<host>/_services/token`). */
 export const GITHUB_ACTIONS_ISSUER =
   "https://token.actions.githubusercontent.com";
+/** Shape of a Supabase project reference (the subdomain of `<ref>.supabase.co`). */
+const SUPABASE_PROJECT_REF = /^[a-z0-9]{1,63}$/;
+/** Issuer of a Supabase project's Auth (GoTrue) tokens: `https://<ref>.supabase.co/auth/v1`. */
+export function supabaseIssuer(projectRef: string): string {
+  return `https://${projectRef}.supabase.co/auth/v1`;
+}
+/** Key set URL of a Supabase project; only projects on asymmetric signing keys publish keys. */
+export function supabaseJwksUri(projectRef: string): string {
+  return `${supabaseIssuer(projectRef)}/.well-known/jwks.json`;
+}
 /** Default audience of errtraq-signed JWTs. */
 export const ERRTRAQ_DEFAULT_AUDIENCE = "errtraq";
 /** Prefix of the fixed issuer string of errtraq-signed JWTs (`errtraq:<stack name>`). */
@@ -74,6 +89,11 @@ export const ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC = 24 * 3600;
  */
 export interface IssuerSettings {
   preset?: IssuerPreset;
+  /**
+   * Supabase preset only: the project reference (`abcdefghijklmnopqrst`), from which the issuer
+   * and key set URL derive. Consumed during parsing: a resolved issuer does not carry it.
+   */
+  projectRef?: string;
   /** Exact `iss`; HTTPS (plain HTTP only for loopback). `errtraq:<stack>` for the errtraq preset. */
   issuer: string;
   /** Required value of the audience claim. */
@@ -164,10 +184,14 @@ export interface AuthSettings {
   proxy?: ProxySettings;
 }
 /** What a stack file or `ERRTRAQ_AUTH_CONFIG` may hold: `oidc` is the deprecated one-issuer form. */
+export type IssuerSettingsInput = Omit<IssuerSettings, "issuer"> & {
+  /** Optional for presets that derive it (`github-actions`, `supabase` with `projectRef`). */
+  issuer?: string;
+};
 export interface AuthSettingsRaw {
-  issuers?: IssuerSettings[];
+  issuers?: IssuerSettingsInput[];
   /** @deprecated Use `issuers`; accepted as a one-element list. */
-  oidc?: IssuerSettings;
+  oidc?: IssuerSettingsInput;
   proxy?: ProxySettings;
 }
 export type AuthSettingsInput = Refable<AuthSettingsRaw>;
@@ -345,6 +369,7 @@ export function parseIssuerSettings(
     raw,
     [
       "preset",
+      "projectRef",
       "issuer",
       "audience",
       "audienceClaim",
@@ -362,9 +387,33 @@ export function parseIssuerSettings(
   const preset = raw.preset as IssuerPreset | undefined;
   if (preset !== undefined && !ISSUER_PRESETS.includes(preset))
     fail(`${at}.preset must be one of ${ISSUER_PRESETS.join(", ")}`);
+  const projectRef = optionalStr(raw.projectRef, `${at}.projectRef`);
+  if (projectRef !== undefined && preset !== "supabase")
+    fail(`${at}.projectRef is only for the supabase preset`);
+  if (preset === "supabase") {
+    if (projectRef !== undefined && raw.issuer !== undefined)
+      fail(`${at}: set projectRef or issuer, not both`);
+    if (projectRef === undefined && raw.issuer === undefined)
+      fail(
+        `${at}.projectRef (or issuer, https://<ref>.supabase.co/auth/v1) is required for the supabase preset`,
+      );
+    if (
+      projectRef !== undefined &&
+      projectRef !== REFERENCE_PLACEHOLDER &&
+      !SUPABASE_PROJECT_REF.test(projectRef)
+    )
+      fail(
+        `${at}.projectRef must be the project reference (lowercase letters and digits), not a URL`,
+      );
+  }
   const issuerRaw =
     raw.issuer ??
-    (preset === "github-actions" ? GITHUB_ACTIONS_ISSUER : undefined);
+    (preset === "github-actions" ? GITHUB_ACTIONS_ISSUER : undefined) ??
+    (projectRef === REFERENCE_PLACEHOLDER
+      ? REFERENCE_PLACEHOLDER
+      : projectRef !== undefined
+        ? supabaseIssuer(projectRef)
+        : undefined);
   const issuer = str(issuerRaw, `${at}.issuer`);
   if (preset === "errtraq") {
     if (!ERRTRAQ_ISSUER.test(issuer) && issuer !== REFERENCE_PLACEHOLDER)
@@ -372,11 +421,33 @@ export function parseIssuerSettings(
         `${at}.issuer must look like errtraq:<stack name> for the errtraq preset`,
       );
   } else checkIssuer(issuer, `${at}.issuer`);
-  const jwksUri = optionalStr(raw.jwksUri, `${at}.jwksUri`);
+  if (
+    preset === "supabase" &&
+    issuer !== REFERENCE_PLACEHOLDER &&
+    !/^https:\/\/[a-z0-9]{1,63}\.supabase\.co\/auth\/v1$/.test(issuer)
+  )
+    fail(
+      `${at}.issuer must look like https://<project ref>.supabase.co/auth/v1 for the supabase preset (a custom domain: use the generic issuer, without the preset)`,
+    );
+  let jwksUri = optionalStr(raw.jwksUri, `${at}.jwksUri`);
+  // Supabase serves its OpenID discovery document inconsistently across projects; the key set URL is fixed.
+  if (preset === "supabase" && !jwksUri && !raw.jwks)
+    jwksUri =
+      issuer === REFERENCE_PLACEHOLDER
+        ? REFERENCE_PLACEHOLDER
+        : `${issuer}/.well-known/jwks.json`;
   if (jwksUri) checkHttpsUrl(jwksUri, `${at}.jwksUri`);
   const jwks = inlineJwks(raw.jwks, `${at}.jwks`);
   if (jwksUri && jwks) fail(`${at}: set jwksUri or jwks, not both`);
   const audienceClaim = optionalStr(raw.audienceClaim, `${at}.audienceClaim`);
+  if (
+    preset === "supabase" &&
+    Array.isArray(raw.algorithms) &&
+    raw.algorithms.some((a) => typeof a === "string" && /^HS\d+$/.test(a))
+  )
+    fail(
+      `${at}.algorithms: HS256 (the legacy JWT secret) cannot be verified from a key set and is not supported; in the Supabase dashboard (Authentication, JWT Signing Keys) migrate the project to asymmetric signing keys (ES256 or RS256)`,
+    );
   let algs = algorithms(raw.algorithms, `${at}.algorithms`);
   const use = tokenUse(raw.tokenUse, `${at}.tokenUse`);
   const typ = typList(raw.typ, `${at}.typ`);
@@ -406,11 +477,22 @@ export function parseIssuerSettings(
     if (!audience)
       fail(
         preset
-          ? `${at}.audience is required for the ${preset} preset: set the audience your CI job requests`
+          ? preset === "supabase"
+            ? `${at}.audience is required for the supabase preset: Supabase tokens carry the audience "authenticated" for every project and user, so name the audience you check explicitly`
+            : `${at}.audience is required for the ${preset} preset: set the audience your CI job requests`
           : `${at}.audience must be a non-empty string`,
       );
     grantList = grants(raw.grants, `${at}.grants`);
     if (preset === "github-actions" || preset === "gitlab") algs ??= ["RS256"];
+    if (preset === "supabase") {
+      // Only asymmetric signing keys can be verified from a key set. The legacy HS256 shared
+      // secret cannot, and must never be pasted into a stack.
+      algs ??= ["ES256", "RS256"];
+      if (algs.some((a) => a !== "ES256" && a !== "RS256"))
+        fail(
+          `${at}.algorithms must be ES256 and/or RS256 for the supabase preset (Supabase signs with asymmetric keys)`,
+        );
+    }
   }
   const checkedAudience = str(audience, `${at}.audience`, 512);
   return {

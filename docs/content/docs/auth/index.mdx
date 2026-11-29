@@ -45,7 +45,8 @@ awsLambda({
 | `maxLifetimeSec` | Cap on a token's lifetime from `iat` (default 24 hours; up to 30 days, 90 days for the errtraq preset). |
 | `notBefore` | Seconds since the epoch or an ISO 8601 time: tokens whose `iat` is earlier are rejected. |
 | `grants` | `{ claim, value, org, scopes }` rules: a top-level claim equal to (or an array containing) `value`, no wildcards. |
-| `preset` | `github-actions`, `gitlab` or `errtraq`: defaults and stricter rules for that family. |
+| `preset` | `github-actions`, `gitlab`, `supabase` or `errtraq`: defaults and stricter rules for that family. |
+| `projectRef` | `supabase` preset only: the project reference, from which `issuer` and the key set URL derive. |
 
 The earlier single `oidc` object is still accepted as a one-element list and is deprecated.
 
@@ -57,5 +58,6 @@ discovery for external issuers.
 ## Where next
 
 - [CI providers](/docs/auth/ci): GitHub Actions and GitLab, with `sentry-cli` examples.
+- [Supabase](/docs/supabase): the `supabase` preset, with Postgres and Storage on the same project.
 - [errtraq-signed JWTs](/docs/auth/errtraq-keys): your own key, `errtraq keys generate` and `errtraq token mint`, rotation.
 - [Local development](/docs/auth/development): the built-in development issuer behind `errtraq dev`.

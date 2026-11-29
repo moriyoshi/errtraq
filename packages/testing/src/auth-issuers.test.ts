@@ -386,3 +386,113 @@ describe("CI presets", () => {
     ).toThrow(/issuer/);
   });
 });
+
+describe("supabase preset", () => {
+  const REF = "abcdefghijklmnopqrst";
+  const SB = `https://${REF}.supabase.co/auth/v1`;
+  const JWKS = `${SB}/.well-known/jwks.json`;
+  const grants = [
+    { claim: "role", value: "authenticated", org: "org", scopes: [...rw] },
+  ];
+  it("derives issuer and key set URL from the project ref, reads keys from the fixed JWKS URL, and requires the audience", async () => {
+    const f = fakeFetch({
+      [JWKS]: () => ({ body: JSON.stringify({ keys: [rsaA.publicJwk] }) }),
+    });
+    const settings = parseAuthSettings({
+      issuers: [
+        {
+          preset: "supabase",
+          projectRef: REF,
+          audience: "authenticated",
+          grants,
+        },
+      ],
+    });
+    expect(settings.issuers[0]).toMatchObject({
+      preset: "supabase",
+      issuer: SB,
+      jwksUri: JWKS,
+      algorithms: ["ES256", "RS256"],
+    });
+    expect(settings.issuers[0]).not.toHaveProperty("projectRef");
+    // Idempotent: a resolved issuer parses to itself.
+    expect(parseAuthSettings({ issuers: settings.issuers }).issuers).toEqual(
+      settings.issuers,
+    );
+    const { status } = await setup(settings, f.fetch);
+    const claims = (extra: Record<string, unknown> = {}) =>
+      base(SB, { aud: "authenticated", role: "authenticated", ...extra });
+    expect(await status(await mint(rsaA, claims()))).toBe(200);
+    expect(f.calls).toEqual([JWKS]);
+    expect(await status(await mint(rsaA, claims({ aud: "other" })))).toBe(401);
+    expect(await status(await mint(rsaA, claims({ role: "anon" })))).toBe(403);
+    expect(() =>
+      parseAuthSettings({
+        issuers: [{ preset: "supabase", projectRef: REF, grants }],
+      }),
+    ).toThrow(/audience is required for the supabase preset/);
+  });
+  it("accepts the issuer URL instead of the ref, and refuses ambiguous or foreign values", () => {
+    const ok = parseAuthSettings({
+      issuers: [
+        { preset: "supabase", issuer: SB, audience: "authenticated", grants },
+      ],
+    });
+    expect(ok.issuers[0]).toMatchObject({ jwksUri: JWKS });
+    const bad = (extra: Record<string, unknown>) => () =>
+      parseAuthSettings({
+        issuers: [
+          { preset: "supabase", audience: "authenticated", grants, ...extra },
+        ],
+      });
+    expect(bad({})).toThrow(/projectRef \(or issuer/);
+    expect(bad({ projectRef: REF, issuer: SB })).toThrow(/not both/);
+    expect(bad({ projectRef: `https://${REF}.supabase.co` })).toThrow(
+      /project reference/,
+    );
+    expect(bad({ issuer: "https://auth.example.com/auth/v1" })).toThrow(
+      /supabase\.co\/auth\/v1/,
+    );
+    expect(() =>
+      parseAuthSettings({
+        issuers: [
+          {
+            preset: "gitlab",
+            projectRef: REF,
+            issuer: GL,
+            audience: "a",
+            grants,
+          },
+        ],
+      }),
+    ).toThrow(/only for the supabase preset/);
+  });
+  it("rejects the legacy HS256 shared secret with an actionable message", () => {
+    expect(() =>
+      parseAuthSettings({
+        issuers: [
+          {
+            preset: "supabase",
+            projectRef: REF,
+            audience: "authenticated",
+            algorithms: ["HS256"],
+            grants,
+          },
+        ],
+      }),
+    ).toThrow(/JWT Signing Keys.*asymmetric/s);
+    expect(() =>
+      parseAuthSettings({
+        issuers: [
+          {
+            preset: "supabase",
+            projectRef: REF,
+            audience: "authenticated",
+            algorithms: ["PS256"],
+            grants,
+          },
+        ],
+      }),
+    ).toThrow(/ES256 and\/or RS256/);
+  });
+});

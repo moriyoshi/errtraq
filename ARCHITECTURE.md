@@ -1077,7 +1077,13 @@ Presets fill defaults and refuse risky omissions. `github-actions`: issuer
 default the operator did not choose), grants on `repository`, `repository_owner`, `ref`,
 `environment`, `workflow_ref`, `job_workflow_ref`. `gitlab`: issuer required (gitlab.com or a
 self-managed URL), RS256, the `id_tokens` audience, grants on `project_path`, `namespace_path`, `ref`,
-`ref_type`, `ref_protected`, `environment`. `errtraq`: described next. The delivered settings must fit
+`ref_type`, `ref_protected`, `environment`. `supabase` (M7h): `projectRef` (or `issuer`
+`https://<ref>.supabase.co/auth/v1`) fixes the issuer and the key set URL (`.../auth/v1/.well-known/jwks.json`,
+no discovery); ES256 and RS256 only; **audience required**. A project on the legacy HS256 shared secret
+cannot be verified from a key set, so `algorithms: ["HS256"]` is refused with the migration steps. Postgres on
+Supabase is the existing `postgres` store; a secret-mode connection string on a Supabase host at port 6543
+(the transaction pooler) is refused when the store is created, because the URL is a secret that stack
+validation cannot see. `errtraq`: described next. The delivered settings must fit
 the platform's environment budget (Lambda 3072 bytes of the 4 KB total, Cloud Run 30 KB per variable);
 a stack whose issuer list is too large fails validation, and `assertEnvironmentFits` re-checks it with
 the rest of the environment when the infrastructure is generated.

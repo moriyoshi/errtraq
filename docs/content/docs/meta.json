@@ -15,6 +15,7 @@
     "---Deploying---",
     "aws",
     "gcp",
+    "supabase",
     "---Reference---",
     "adapters",
     "cli"

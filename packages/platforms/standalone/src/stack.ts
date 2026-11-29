@@ -61,7 +61,7 @@ const baseConfigSchema = z.strictObject({
    */
   uiDirectory: z.string().min(1).optional(),
   /**
-   * Trusted JWT issuers: external OIDC issuers, CI presets (`github-actions`, `gitlab`) and
+   * Trusted JWT issuers: external OIDC issuers, CI presets (`github-actions`, `gitlab`), `supabase` and
    * errtraq-signed JWTs (`errtraq`). A token is verified by the issuer its `iss` names, with that
    * issuer's keys and rules only. See `IssuerSettings` in `@moriyoshi/errtraq-core`.
    */

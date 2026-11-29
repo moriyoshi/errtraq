@@ -2627,3 +2627,22 @@ Implemented by a Sonnet subagent and reviewed by Claude, who re-ran `pnpm test:m
 ## 2026-11-29 — M7c: rules API and UI
 
 Sentry's legacy project issue-alert rule endpoints were never in its public OpenAPI (`publish_status = PRIVATE`) and were removed on 2026-09-24 (getsentry/sentry#121879), so the Sentry-shaped subset follows the last source revision `2ba4f6996b17` (`project_rules.py`, `project_rule_details.py`, `issue_alert_examples.py`). `EventFrequencyCondition.value` means "more than", so errtraq's `events` is `value + 1`; errtraq adds its own ids for `resolved`, level lists, environment lists and releases. Actions are `NotifyEventServiceAction` with `service` set to a stack channel name. The deployed-bundle test forbids zod in function bundles, so the rule validator became a hand-written, dependency-free `alert-rules.ts`. Version protocol: the project-wide `alertRulesVersion` is the `ETag`, and every write needs `If-Match` (428 missing, 409 stale); it is read-compare-write, not CAS, because `ProjectRepo.put` is last write wins. D6: `alerts:read` and `alerts:write` sit on top of `event:*`, like the erasure scopes; only the dev identities (when the stack has `alerts`) and the e2e grants carry them. Implemented by a Sonnet subagent, reviewed by Claude.
+
+## 2026-11-29 — M7h: Supabase recipe
+
+No adapter. The work is:
+- a `supabase` issuer preset: `projectRef`, a fixed key set URL, ES256 and RS256 only, an audience required, and HS256 refused with an actionable error;
+- a transaction-pooler guard (port 6543 on a Supabase host), checked when the store is created in `postgres.ts`, because the connection URL is a secret that stack validation cannot see;
+- an example stack, `stacks/supabase.ts`, and a docs page.
+
+What the Supabase docs do not settle:
+- The `aud` claim of Supabase user tokens is undocumented, so the operator chooses the audience.
+- The key set endpoint serves keys only for projects on asymmetric signing keys.
+
+What doesn't fit yet:
+- `s3Blob` assumes an AWS bucket module, so the example uses a stack-local external `infra` descriptor.
+- The plan's "session advisory locks" was wrong: the Postgres store uses `pg_advisory_xact_lock`. That leaves prepared statements as the only documented reason to refuse 6543, and whether the store really breaks there is untested.
+
+Not run: `supabase start` and any live project.
+
+Implemented by a Sonnet subagent, reviewed by Claude.

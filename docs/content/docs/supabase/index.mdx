@@ -1,0 +1,91 @@
+---
+title: Using Supabase
+description: Run errtraq on a Supabase project: Postgres as the store, Storage as the blob store, Supabase Auth tokens for sign-in.
+---
+
+Supabase is Postgres plus services, so errtraq has no Supabase adapter. You combine the existing `postgres` store, the
+`blob-s3` adapter against Supabase Storage's S3 endpoint, and the `supabase` issuer preset. `stacks/supabase.ts` is the
+example; it runs errtraq as a long-lived process (a VM, Fly.io, an always-on Cloud Run instance). Nothing is
+provisioned: the Supabase project exists already.
+
+Supabase Edge Functions are not a compute target: they are limited to 256 MB, 2 seconds of CPU and a 20 MB bundle
+([limits](https://supabase.com/docs/guides/functions/limits)), which sourcemap symbolication alone can exceed. Supabase
+Queues and Cron are not used either.
+
+The Supabase pages quoted below were read on 2026-11-29; Supabase changes them, so check the current text.
+
+## Postgres
+
+```ts
+import { variable } from "@moriyoshi/errtraq-core";
+import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
+
+store: postgres(variable("SUPABASE_DATABASE_URL")),
+```
+
+The variable names the secret that holds the connection string. Use one of:
+
+- the **direct connection**, `postgresql://postgres:<password>@db.<project ref>.supabase.co:5432/postgres` (IPv6 only
+  unless you buy the IPv4 add-on), or
+- the **session pooler**, the pooler host from the dashboard's Connect dialog on **port 5432**. The host looks like
+  `aws-<index>-<region>.pooler.supabase.com`; it cannot be composed from your region, so copy it.
+
+Do not use the **transaction pooler** (port 6543). Supabase documents that the shared pooler does not support prepared
+statements in transaction mode ([connecting to Postgres](https://supabase.com/docs/guides/database/connecting-to-postgres)),
+and the store relies on advisory locks for migrations and one session per transaction. errtraq refuses it: a
+connection string with port 6543 on a `supabase.com` or `supabase.co` host fails when the store is created, with a
+message naming the host and port (never the password) and pointing at the session pooler or the direct connection.
+
+Because the connection string is a secret, stack validation cannot see its port; the check runs at runtime, in every
+role, before any connection opens. A string that is not a URL (`key=value` form, a multi-host list) is not inspected.
+
+## Storage
+
+Supabase Storage speaks the S3 protocol at `https://<project ref>.storage.supabase.co/storage/v1/s3`
+([S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)). In `blob-s3`:
+
+| Setting | Value |
+| --- | --- |
+| `endpoint` | `https://<project ref>.storage.supabase.co/storage/v1/s3` (locally `http://127.0.0.1:54321/storage/v1/s3`) |
+| `forcePathStyle` | `true` |
+| `region` | the region shown on the project's Storage S3 settings page (`local` for `supabase start`) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | a key pair generated in the project's Storage settings |
+| `ERRTRAQ_BLOB_BUCKET` | the name of a bucket you created (errtraq does not create it) |
+
+The S3 access keys have full access to all S3 operations and bypass row level security: keep them on the server and
+out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...), plain UTF-8 paths
+with no characters that need escaping. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
+uses neither. `s3Blob` provisions an AWS bucket, so the example stack keeps its adapter and runtime and replaces its
+`infra` descriptor with an external one that only names the bucket (see the stack file).
+
+## Sign-in with Supabase Auth
+
+```ts
+issuers: [
+  {
+    preset: "supabase",
+    projectRef: "abcdefghijklmnopqrst", // or issuer: "https://<ref>.supabase.co/auth/v1"
+    audience: "authenticated",          // required
+    grants: [
+      { claim: "role", value: "authenticated", org: "my-org", scopes: ["event:read"] },
+      // Narrower: { claim: "email", value: "ops@example.com", org: "my-org", scopes: [...] }.
+    ],
+  },
+]
+```
+
+The preset fixes the issuer to `https://<ref>.supabase.co/auth/v1`, reads keys from
+`https://<ref>.supabase.co/auth/v1/.well-known/jwks.json` (no discovery) and accepts ES256 and RS256
+([JWTs](https://supabase.com/docs/guides/auth/jwts)).
+
+- **Audience is required.** The JWT page does not state the audience of user tokens; they commonly carry
+  `authenticated`. Decode a token of yours and name what it carries.
+- **Asymmetric signing keys only.** That JWKS endpoint serves keys only for projects using asymmetric signing keys.
+  A project on the legacy HS256 shared secret cannot be verified from a key set, and errtraq will not take the secret
+  (`algorithms: ["HS256"]` is refused with a message saying so). In the dashboard, open Authentication, JWT Signing Keys
+  and migrate to ES256 or RS256, then rotate. Supabase's own advice for shared secrets is to ask the Auth server instead,
+  which errtraq does not do.
+- Everyone who can sign up on the project holds a valid token. Grant on a claim you control (a custom claim, an
+  allow-listed `email`), not on `role: authenticated` alone, unless sign-ups are closed.
+- Custom domains: the issuer then differs from `<ref>.supabase.co`; configure a generic issuer with `jwksUri` instead of
+  the preset.

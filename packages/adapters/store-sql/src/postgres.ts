@@ -20,6 +20,7 @@ import {
   rdsIamPoolConfig,
 } from "./postgres-dialect.js";
 import { ADMIN_SECRET_BINDING } from "./postgres-stack.js";
+import { assertNotSupabaseTransactionPooler } from "./postgres-supabase.js";
 import type { SqlDatabase } from "./schema.js";
 import { createSqlStore } from "./store.js";
 
@@ -188,7 +189,9 @@ export async function create({
       throw new Error(
         "Postgres requires a secret source to resolve its connection string",
       );
-    dialect = postgresDialect(await secretSource.read(identifier));
+    const connectionString = await secretSource.read(identifier);
+    assertNotSupabaseTransactionPooler(connectionString);
+    dialect = postgresDialect(connectionString);
   } else throw new Error("Invalid Postgres authentication mode");
   const db: SqlDatabase = new Kysely({ dialect });
   const store = createSqlStore({ db, dialect: postgresStoreDialect });
