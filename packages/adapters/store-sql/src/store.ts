@@ -92,6 +92,7 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
       if (
         e.errcode === 2067 ||
         (error as { code?: string }).code === "23505" ||
+        (error as { code?: string }).code === "ER_DUP_ENTRY" ||
         /unique constraint failed/i.test(e.message ?? "")
       )
         throw new ConflictError("Natural key already exists");
@@ -152,6 +153,8 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
           e.code === "SQLITE_BUSY" ||
           e.code === "40001" ||
           e.code === "40P01" ||
+          // MySQL: deadlock victim (rolled back, safe to rerun the unit).
+          e.code === "ER_LOCK_DEADLOCK" ||
           /database is (?:locked|busy)/i.test(e.message ?? "");
         if (!busy || attempt >= 7) throw error;
         await new Promise<void>((resolve) =>
@@ -266,6 +269,33 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
     else await writeStats(trx, event, statsIncrements([event]));
     return { inserted: true, issue, isNew, isRegression };
   }
+  /** Insert counter rows, or add them to the existing rows on the conflict columns. */
+  async function addCounters(
+    trx: SqlDatabase,
+    table: string,
+    conflict: string[],
+    counters: string[],
+    rows: Array<Record<string, string | number>>,
+  ): Promise<void> {
+    if (dialect.incrementCounters)
+      return dialect.incrementCounters(trx, table, rows, counters);
+    await trx
+      .insertInto(table)
+      .values(rows)
+      .onConflict((oc) =>
+        oc
+          .columns(conflict)
+          .doUpdateSet(
+            Object.fromEntries(
+              counters.map((column) => [
+                column,
+                sql`${sql.ref(`${table}.${column}`)} + excluded.${sql.ref(column)}`,
+              ]),
+            ),
+          ),
+      )
+      .execute();
+  }
   /** Add this event's counters inside the record transaction (the issue lock is held). */
   async function writeStats(
     trx: SqlDatabase,
@@ -274,21 +304,17 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
   ): Promise<void> {
     const where = { project_id: event.projectId, issue_id: event.issueId };
     if (increments.hours.length)
-      await trx
-        .insertInto("issue_stats_hourly")
-        .values(
-          increments.hours.map(({ hour, count }) => ({
-            ...where,
-            hour,
-            count,
-          })),
-        )
-        .onConflict((oc) =>
-          oc.columns(["project_id", "issue_id", "hour"]).doUpdateSet({
-            count: sql`${sql.ref("issue_stats_hourly.count")} + excluded.count`,
-          }),
-        )
-        .execute();
+      await addCounters(
+        trx,
+        "issue_stats_hourly",
+        ["project_id", "issue_id", "hour"],
+        ["count"],
+        increments.hours.map(({ hour, count }) => ({
+          ...where,
+          hour,
+          count,
+        })),
+      );
     if (!increments.facets.length) return;
     const existing = await trx
       .selectFrom("issue_tag_counts")
@@ -303,24 +329,18 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
     const known = new Set(
       existing.map((row) => JSON.stringify([row.tag_key, row.tag_value])),
     );
-    await trx
-      .insertInto("issue_tag_counts")
-      .values(
-        increments.facets.map(({ key, value, count }) => ({
-          ...where,
-          tag_key: key,
-          tag_value: value,
-          count,
-        })),
-      )
-      .onConflict((oc) =>
-        oc
-          .columns(["project_id", "issue_id", "tag_key", "tag_value"])
-          .doUpdateSet({
-            count: sql`${sql.ref("issue_tag_counts.count")} + excluded.count`,
-          }),
-      )
-      .execute();
+    await addCounters(
+      trx,
+      "issue_tag_counts",
+      ["project_id", "issue_id", "tag_key", "tag_value"],
+      ["count"],
+      increments.facets.map(({ key, value, count }) => ({
+        ...where,
+        tag_key: key,
+        tag_value: value,
+        count,
+      })),
+    );
     const totals = new Map<string, { values: number; count: number }>();
     for (const { key, value, count } of increments.facets) {
       const total = totals.get(key) ?? { values: 0, count: 0 };
@@ -328,23 +348,18 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
       if (!known.has(JSON.stringify([key, value]))) total.values++;
       totals.set(key, total);
     }
-    await trx
-      .insertInto("issue_tag_totals")
-      .values(
-        [...totals].map(([key, total]) => ({
-          ...where,
-          tag_key: key,
-          total_values: total.values,
-          total_count: total.count,
-        })),
-      )
-      .onConflict((oc) =>
-        oc.columns(["project_id", "issue_id", "tag_key"]).doUpdateSet({
-          total_values: sql`${sql.ref("issue_tag_totals.total_values")} + excluded.total_values`,
-          total_count: sql`${sql.ref("issue_tag_totals.total_count")} + excluded.total_count`,
-        }),
-      )
-      .execute();
+    await addCounters(
+      trx,
+      "issue_tag_totals",
+      ["project_id", "issue_id", "tag_key"],
+      ["total_values", "total_count"],
+      [...totals].map(([key, total]) => ({
+        ...where,
+        tag_key: key,
+        total_values: total.values,
+        total_count: total.count,
+      })),
+    );
   }
   const stats: IssueStatsRepo = {
     expiry: "explicit",
@@ -451,10 +466,16 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
     },
     deleteBefore: async (projectId, cutoff, options) => {
       const limit = limitOf(options?.limit ?? 500);
+      // MySQL cannot select from the table it deletes from nor use LIMIT in an IN subquery, but it
+      // accepts a bounded single-table DELETE directly.
       const result =
-        await sql`delete from issue_stats_hourly where project_id = ${projectId} and (issue_id, hour) in (select issue_id, hour from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} limit ${limit})`.execute(
-          db,
-        );
+        dialect.kind === "mysql"
+          ? await sql`delete from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} order by hour, issue_id limit ${limit}`.execute(
+              db,
+            )
+          : await sql`delete from issue_stats_hourly where project_id = ${projectId} and (issue_id, hour) in (select issue_id, hour from issue_stats_hourly where project_id = ${projectId} and hour < ${cutoff} limit ${limit})`.execute(
+              db,
+            );
       const deleted = Number(result.numAffectedRows ?? 0n);
       return { deleted, hasMore: deleted >= limit };
     },
@@ -1251,7 +1272,8 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
             .selectFrom("archive_states")
             .select("data")
             .where("pk", "=", projectId);
-          if (dialect.kind === "postgres") query = query.forShare();
+          if (dialect.kind === "postgres" || dialect.kind === "mysql")
+            query = query.forShare();
           const row = await query.executeTakeFirst();
           const state = row ? decode<ArchiveState>(row.data) : null;
           if (

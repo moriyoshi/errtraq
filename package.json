@@ -35,6 +35,7 @@
     "test:cloudflare-emulated": "node scripts/cloudflare-emulated/run.mjs",
     "test:postgres": "node scripts/test-postgres.mjs",
     "test:redis": "node scripts/test-redis.mjs",
+    "test:mysql": "node scripts/test-mysql.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",

@@ -34,6 +34,31 @@ export interface SqlStoreDialect {
     key?: string,
   ): Promise<boolean>;
   upsert(db: SqlDatabase, table: string, values: SqlValues): Promise<void>;
+  /**
+   * Optional: drop an index if it exists. Engines without `DROP INDEX IF EXISTS` (MySQL)
+   * provide this; others fall back to the schema builder.
+   */
+  dropIndex?(db: SqlDatabase, name: string, table: string): Promise<void>;
+  /**
+   * Optional: add `rows` to the counter columns of existing rows or insert them, in one
+   * statement. Engines whose conflict syntax differs from `ON CONFLICT ... DO UPDATE` (MySQL)
+   * provide this; others use the shared ON CONFLICT code in the store.
+   */
+  incrementCounters?(
+    db: SqlDatabase,
+    table: string,
+    rows: SqlValues[],
+    counters: string[],
+  ): Promise<void>;
+  /**
+   * Optional: run the whole migration while holding a lock on one dedicated connection. For
+   * engines whose DDL commits implicitly (MySQL), where a transaction-scoped lock cannot span
+   * the migration. `run` receives a handle bound to that connection.
+   */
+  withMigrationLock?<T>(
+    db: SqlDatabase,
+    run: (db: SqlDatabase) => Promise<T>,
+  ): Promise<T>;
 }
 
 /** Both SQLite and Postgres support IF NOT EXISTS; other engines can implement their own DDL. */

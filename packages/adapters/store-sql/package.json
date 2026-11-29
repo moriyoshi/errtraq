@@ -23,6 +23,16 @@
       "types": "./dist/postgres-stack.d.ts",
       "import": "./dist/postgres-stack.js"
     },
+    "./mysql": {
+      "development": "./src/mysql.ts",
+      "types": "./dist/mysql.d.ts",
+      "import": "./dist/mysql.js"
+    },
+    "./mysql/stack": {
+      "development": "./src/mysql-stack.ts",
+      "types": "./dist/mysql-stack.d.ts",
+      "import": "./dist/mysql-stack.js"
+    },
     "./d1": {
       "development": "./src/d1.ts",
       "types": "./dist/d1.d.ts",
@@ -53,6 +63,14 @@
         "types": "./dist/postgres-stack.d.ts",
         "import": "./dist/postgres-stack.js"
       },
+      "./mysql": {
+        "types": "./dist/mysql.d.ts",
+        "import": "./dist/mysql.js"
+      },
+      "./mysql/stack": {
+        "types": "./dist/mysql-stack.d.ts",
+        "import": "./dist/mysql-stack.js"
+      },
       "./d1": {
         "types": "./dist/d1.d.ts",
         "import": "./dist/d1.js"
@@ -75,6 +93,7 @@
   "dependencies": {
     "@moriyoshi/errtraq-aws-signing": "workspace:*",
     "kysely": "^0.29.9",
+    "mysql2": "3.24.6",
     "pg": "8.16.3",
     "zod": "4.6.7"
   },

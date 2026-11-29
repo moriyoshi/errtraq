@@ -26,6 +26,12 @@ export async function migrate(
     });
     return;
   }
+  if (dialect.withMigrationLock) {
+    await dialect.withMigrationLock(db, (conn) =>
+      migrateLocked(conn, dialect, false),
+    );
+    return;
+  }
   await migrateLocked(db, dialect, false);
 }
 
@@ -296,21 +302,28 @@ export async function upgradeIndexes(
   dialect?: SqlStoreDialect,
 ): Promise<void> {
   const createIndex = dialect?.createIndex ?? createIndexIfAbsent;
-  for (const name of [
-    "issues_lookup",
-    "issues_fingerprint",
-    "project_list",
-    "org_slug",
-    "project_slug",
-    "keys_public",
-    "token_hash",
-    "release_version",
-    ...["first_seen", "last_seen", "count"].flatMap((col) => [
-      `issues_${col}`,
-      `issues_status_${col}`,
-    ]),
-  ])
-    await db.schema.dropIndex(name).ifExists().execute();
+  const dropIndex =
+    dialect?.dropIndex ??
+    (async (conn: SqlDatabase, name: string) => {
+      await conn.schema.dropIndex(name).ifExists().execute();
+    });
+  for (const [name, table] of [
+    ["issues_lookup", "issues"],
+    ["issues_fingerprint", "issues"],
+    ["project_list", "projects"],
+    ["org_slug", "orgs"],
+    ["project_slug", "projects"],
+    ["keys_public", "keys"],
+    ["token_hash", "tokens"],
+    ["release_version", "releases"],
+    ...["first_seen", "last_seen", "count"].flatMap(
+      (col): Array<[string, string]> => [
+        [`issues_${col}`, "issues"],
+        [`issues_status_${col}`, "issues"],
+      ],
+    ),
+  ] as Array<[string, string]>)
+    await dropIndex(db, name, table);
   for (const col of ["first_seen", "last_seen", "count"]) {
     await createIndex(db, `issues_${col}`, "issues", [
       "project_id",
