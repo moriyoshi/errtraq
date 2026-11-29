@@ -1,445 +1,543 @@
-# Token issuer: design proposal
+# Token issuer: design proposal (machine-to-machine)
 
-Status: proposal, 2026-11-29, owner decisions pending (section 8). Design only: no code, stack or infra
-change accompanies this document, and `ARCHITECTURE.md` is not edited until the owner decides.
+Status: proposal, revised 2026-11-29 after the owner's answers (section 1); client-authentication decision pending
+(section 10). Design only: no code, stack or infra change accompanies this document, and `ARCHITECTURE.md` is not
+edited until the owner decides.
 
-Request (owner, 2026-11-29): errtraq ships a separate companion service, deployed alongside a stack, that
-issues errtraq API JWTs to users.
+The first draft (eb8419a) designed a human sign-in service (OIDC relying party, proxy sign-in, token page, `errtraq
+login`, personal access tokens). The owner's answers made the issuer mechanical-only, so that draft's human flows are
+removed here, not deferred. The retained parts are the signer port and KMS custody, the `errtraq` preset trust model,
+least privilege, one issuer per stack and the issuer's own origin.
 
-## 0. Current state (as of AUTH-a)
+## 1. Decisions (owner, 2026-11-29)
 
-Sources: ARCHITECTURE.md "Sign-in (UI-e, AUTH-a)"; JOURNAL.md "2026-11-26 AUTH-a: a JWT-only API";
-`docs/content/docs/auth/*.mdx`; `packages/core/src/errtraq-jwt.ts`, `auth-settings.ts`; `packages/http/src/jwt.ts`;
-`packages/cli/src/token.ts`; `packages/ui/src/auth/`.
+- D1. Placement: a new `issuer` function role (the recommendation of the first draft, accepted). It is not a route on
+  the API function and not a separately deployed service.
+- D2. Purpose, verbatim: "The user should want to integrate issuer invocation in their applications so that they can
+  supply fresh tokens to the applications."
+- D3. Sign-in and token kind, verbatim: "It's for the mechanical use only." Consequence: no human sign-in of any
+  kind (no OIDC relying-party web flow, no proxy-assertion sign-in, no token page, no cookies, no CSRF surface, no
+  `errtraq login`, no personal access tokens). Every caller is application code.
 
-The API turns a credential into a `Principal` (`orgId`, `scopes`, optional subject and email) and routes read only
-`orgId` and `scopes`. There is no user table, no opaque token and no server-side token record. A credential is one of:
+Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
+per stack, own origin, the API trusts the issuer only through the existing `errtraq:<stack>` preset with inline JWKS
+(never fetched), the API never depends on the issuer at request time, ES256, least privilege.
 
-1. A Bearer JWT from an issuer listed in the platform's `issuers: [...]` (selected by exact `iss`; a failed
-   verification never falls through to another issuer). Entries: a generic OIDC IdP with `grants`
-   (claim to org and scopes), the `github-actions`, `gitlab` and `supabase` presets, or the `errtraq` preset.
-2. A signed proxy assertion (`proxyAuth`: IAP, Cloudflare Access, ALB, Pomerium, generic), tried first; its
-   failure is final. Its principal rides a cookie, so writes need `X-Errtraq-Csrf: 1`.
-3. An `errtraq`-preset JWT: issuer `errtraq:<stack name>`, audience `errtraq`, ES256, public keys inline in the
-   issuer's `jwks` (never fetched), grants carried in the token (`org` plus a space separated `scope` claim from
-   `API_SCOPES`), `iat` required, lifetime capped by `maxLifetimeSec` (default 24 h, at most 90 days).
+## 2. Current state (as of AUTH-a)
 
-What each client must do today:
+Sources: ARCHITECTURE.md "Sign-in (UI-e, AUTH-a)" and "Stack configuration + infra abstraction"; JOURNAL.md
+"2026-11-26 AUTH-a: a JWT-only API"; `docs/content/docs/auth/*.mdx`; `packages/core/src/errtraq-jwt.ts`,
+`auth-settings.ts`; `packages/http/src/jwt.ts`; `packages/cli/src/token.ts`.
 
-| Client | Today | Pain |
+The API turns a Bearer JWT into a `Principal` (`orgId`, `scopes`); routes read only those. There is no user table,
+no opaque token and no server-side token record. A JWT is accepted from an issuer in the platform's `issuers: [...]`
+(exact `iss` selection, no fall-through): a generic OIDC IdP with `grants` (claim to org and scopes), the
+`github-actions`, `gitlab` and `supabase` presets, or the `errtraq` preset (issuer `errtraq:<stack name>`, audience
+`errtraq`, ES256, inline `jwks`, `org` plus a space separated `scope` claim from `API_SCOPES`, `iat` required,
+lifetime capped by `maxLifetimeSec`, default 24 h, at most 90 days).
+
+How machine callers get a token today:
+
+| Caller | Today | Pain |
 |---|---|---|
-| Browser UI, org with an IdP | The SPA runs Authorization Code + PKCE against the IdP (`packages/ui/src/auth/oidc.ts`) and sends the IdP token as Bearer. The operator writes `grants` in the stack config (group claim to org and scopes) and redeploys. | Every access rule lives in the stack config; a membership change is a deploy. The IdP must issue tokens the API can verify (audience, `alg`, key discovery). |
-| Browser UI, behind a proxy | Proxy assertion, no token page. | Requires IAP, Access, ALB or Pomerium in front. |
-| Browser UI, no IdP and no proxy | Paste a JWT (phase 1 of `WEB_UI_DESIGN.md`) that someone minted with `errtraq token mint`. | A human with the private key must mint for every user. |
-| `sentry-cli` on a developer machine | `SENTRY_AUTH_TOKEN` must be a JWT (the client sends it unchanged as Bearer). Options: an IdP access token (short, needs a way to fetch it), or an `errtraq token mint` JWT. | There is no "log in once" story. The IdP's token is awkward to obtain from a terminal; a minted JWT needs the private key. |
-| CI | GitHub Actions or GitLab preset: the job fetches its provider token and passes it. Elsewhere (Jenkins, CircleCI, Buildkite, a cron box): a minted errtraq JWT. | Providers with no preset need a long-lived minted JWT, which "is a static secret that cannot be revoked" (errtraq-keys.mdx). |
-| Operator minting | `errtraq keys generate` writes a 0600 private JWK on the operator's disk; `token mint --key <file>` signs locally. | Key custody sits on laptops and in CI secret stores. Rotation means editing `jwks` and redeploying the API, and every mint needs the file. Anyone with the file can mint any org and scope for up to 90 days. |
-| Revocation | Key rotation (all tokens signed by that key) or the issuer-wide `notBefore`. | Nothing per token, per user or per client. |
+| CI on GitHub Actions or GitLab | The job fetches its provider token and passes it; the preset's `grants` map claims to org and scopes. | Scope and org rules live in the API's stack config; the provider token is the credential itself (audience and lifetime are the provider's). |
+| CI elsewhere (Jenkins, CircleCI, Buildkite, cron box) | A minted errtraq JWT, long-lived. | "A static secret that cannot be revoked" (errtraq-keys.mdx). |
+| An application backend (tests, release tooling, ops scripts) | Same: a minted JWT, or an IdP token if the IdP issues a usable audience and `alg`. | The application has to be handed a long-lived token. There is no way to ask for a fresh one. |
+| `sentry-cli` in a release script | `SENTRY_AUTH_TOKEN` must be a JWT; the client sends it unchanged as Bearer and cannot refresh. | The script must obtain a token before it runs `sentry-cli`; nothing provides it. |
+| Operator minting | `errtraq keys generate` writes a 0600 private JWK; `token mint --key <file>` signs locally. | The private key sits on laptops and in CI secret stores; anyone holding it mints any org and scope for up to 90 days. |
+| Revocation | Key rotation or the issuer-wide `notBefore`. | Nothing per client. |
 
-## 1. Goals and non-goals
+## 3. Goals and non-goals
 
 Goals:
 
-- G1. A person who can authenticate to the organization (IdP, proxy) obtains an errtraq JWT for themselves
-  without anyone holding the signing key by hand, in the browser (a token page) and from a terminal
-  (`errtraq login`).
-- G2. A developer or a CI system with no provider preset gets a credential that outlives one hour yet is
-  revocable, usable with `sentry-cli`.
-- G3. The signing key is held by a managed key service where the platform has one, and never by a person.
-- G4. Access rules for humans move out of the API's stack config redeploy loop only as far as needed. The
-  issuer's policy is the same `grants` model (`{ claim, value, org, scopes }`), with the same scope
-  vocabulary (`API_SCOPES`), so there is one mental model.
-- G5. The API stays stateless and unchanged: it still verifies a JWT against the `errtraq` issuer preset. No new
-  per-request lookup, no new dependency of the API on the issuer being up (see 3 for the one optional
-  exception).
-
-Lifetime and revocation needs (derived): access JWTs 1 h by default, at most 24 h (the verifier's default cap
-stays), so that revocation of the long-lived credential takes effect within the access lifetime.
+- G1. Application code obtains a fresh, short-lived errtraq API JWT by calling the issuer programmatically, then
+  calls the errtraq API with it. The integration is one HTTP call (or one helper call), usable from backends, CI
+  jobs, scripts and release tooling that drives `sentry-cli`.
+- G2. The caller proves who it is without anyone distributing a long-lived errtraq JWT, and where the platform offers
+  workload identity, without holding any stored secret at all.
+- G3. The signing key is held by a managed key service where the platform has one, never by a person.
+- G4. Access rules reuse the `grants` model and scope vocabulary (`API_SCOPES`): one mental model. A verified client
+  identity maps to one org and a scope ceiling; the token is never broader.
+- G5. The API stays stateless and unchanged: it verifies a JWT against the `errtraq` preset. No per-request lookup,
+  no dependency of the API on the issuer being up.
+- G6. Prefer a stateless issuer. State (a store or KV) only where a security property needs it and is opt-in.
 
 Non-goals:
 
-- No password database, no user registration, no MFA, no account recovery. Authentication is delegated (IdP,
-  proxy, CI OIDC). This is not an IdP replacement. The IdP-less path stays `errtraq token mint` (see 2.5).
-- No change to the proxy, preset or `grants` verification; no opaque tokens on the API (the AUTH-a decision
-  stands: a Bearer that is not a JWT is a 401).
-- No per-user data model in the API (assignment, bookmarks): a user record in the issuer is a credential
-  record, not a profile.
+- No human interface of any kind (decision D3). Humans who want a token use the existing paths: the IdP in the UI,
+  `errtraq token mint` (operator).
+- No user, password, MFA or account model. A client record is a credential binding, not a profile.
+- No change to the API's verification, the proxy path or `grants`; no opaque tokens on the API.
 - No fine-grained per-project scopes (the vocabulary is org plus the six scopes).
-- No multi-stack federation: one issuer serves one stack, matching `errtraq:<stack name>`.
+- No multi-stack federation: one issuer serves one stack.
+- The issuer is not a general OAuth authorization server: it implements the token endpoint for machine grants only
+  (no authorization endpoint, no refresh tokens, no consent, no dynamic client registration).
 
-## 2. How users authenticate to the issuer
+Lifetime (derived): access JWTs are short by default (section 5.4); with no refresh tokens the caller simply asks
+again, which is the point of the service.
 
-### 2.1 Options
+## 4. How a client authenticates to the issuer (the central question)
 
-(a) Issuer as an OIDC relying party. The user signs in at the issuer with the organization's IdP
-(Authorization Code with PKCE, confidential client: the issuer holds a client secret). The issuer verifies the
-ID token with the existing verifier (`packages/http/src/jwt.ts`), applies `grants` to get an org and scope
-ceiling, and mints a scoped errtraq JWT (subset of the ceiling, requested lifetime up to the cap).
+The issuer needs to answer one question per request: which registered client is this, provably, right now? Four
+families of answer. For each: what the application holds, what the issuer stores, rotation, revocation, and which
+errtraq platforms can verify it, with how it is tested offline (the repo's default lane has no daemons, network or
+credentials).
 
-(b) Trust the same proxy assertions. The issuer sits behind the same IAP, Cloudflare Access or ALB; the
-`proxyAuth` verification (already a shared module) yields the principal, `grants` map it. No sign-in redirect
-code at all.
+### 4.1 (a) OAuth 2.0 client credentials with `private_key_jwt` (RFC 7523, RFC 7521, OIDC Core 9)
 
-(c) Token exchange from a CI OIDC token (RFC 8693 style `POST /token`, `subject_token_type=...:jwt`). The job
-presents its provider token (GitHub, GitLab, any OIDC), the issuer verifies it with an `issuers` entry and
-`grants`, and returns an errtraq JWT.
+Request: `POST /token`, `grant_type=client_credentials`, `client_assertion_type=
+urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, `client_assertion=<JWT>`. The assertion is signed by the
+client's private key with `iss = sub = client_id`, `aud =` the issuer's exact token endpoint URL, `exp` within 60
+seconds of `iat` (cap, with 30 s clock skew), and a `jti`.
 
-(d) Personal access tokens: a long-lived opaque secret (`errtraq_pat_<random>`; hash stored server-side with
-owner, org, scope ceiling, expiry, last-used) that is only accepted at the issuer's `/token` endpoint and is
-exchanged for a short JWT. Revoking the record stops the next exchange. (The API still never sees an opaque
-token, so the AUTH-a rule holds. The name `errtraq_` should be avoided to keep legacy-token confusion out:
-use a distinct prefix, `etpat_`.)
+- Application holds: a private key (an ES256 JWK or PEM) and its `client_id`. Signing is a few lines with WebCrypto
+  (the helper in section 6.3 does it); a KMS-held client key works too (the same `TokenSigner` port, section 7).
+- Issuer stores: the public JWK(s) per client, as data. No secret. Leaking the issuer's config leaks nothing usable.
+- Rotation: add the new public key to the client's `jwks` (`kid` required once there are two), deploy the issuer,
+  switch the application, remove the old key. No coordination window beyond the two deploys. Because the issuer reads
+  its config at startup, this is a redeploy of the issuer only (not the API).
+- Revocation: remove the client (or key) from config and redeploy; effective for the next `/token` call. Tokens
+  already issued live until `exp` (section 5.4); emergency cut-off is the API issuer's `notBefore`.
+- Replay: an assertion is a bearer credential for at most 60 s. Without a replay cache, an attacker who captures one
+  (needs TLS interception or a log leak) can mint tokens inside that window. Optional `jti` replay cache via KV
+  (`increment` returns 1 on first sight, TTL = remaining assertion lifetime): section 8.
+- Platforms: all. Pure WebCrypto verification with the existing verifier (`packages/http/src/jwt.ts`, ES256, no
+  `none`, no HS*), so it runs on Workers, Lambda, Cloud Run and standalone. Fully offline testable.
+- Weakness: the application must protect a private key; this is a stored secret, merely not one the issuer holds.
+  Cheap to use from code, awkward from plain `curl` (cannot sign): use the helper or `errtraq token fetch`.
 
-### 2.2 Comparison
+### 4.2 (b) Client secret (`client_secret_post`, `client_secret_basic`)
 
-| | Who it serves | New state | New code and surface | Weakness |
-|---|---|---|---|---|
-| (a) OIDC RP | Humans in orgs with an IdP; the gateway to (d) | none for the web flow beyond a signed cookie | redirect, callback, token page; client secret; CSRF and open-redirect surface | Needs an IdP and registering the issuer as a client |
-| (b) proxy | Humans behind IAP/Access/ALB | none | smallest: reuse `proxyAuth` verifier | Only where a proxy is deployed; cookie principal, so CSRF headers apply |
-| (c) exchange | CI and automation with an OIDC token | none | one JSON endpoint, no browser | Duplicates preset verification in the CI case; its value is only mapping to one policy and getting the errtraq issuer's narrower, shorter token. CI that already has a preset gains little. |
-| (d) PAT | `sentry-cli`, scripts, CI with no OIDC | records (needs a store) | create, list, revoke, exchange; storage; hashing | The only option with real state; weakest secret (static bearer secret for the exchange) |
+Request: `POST /token`, `grant_type=client_credentials`, `client_id`, `client_secret` (body or HTTP Basic).
 
-No option removes the need for an IdP or proxy for humans: that is a deliberate non-goal.
+- Application holds: a 256-bit random secret. The simplest possible integration, works from `curl` and any OAuth
+  library.
+- Issuer stores: a SHA-256 hash of the secret in config (high entropy, so unsalted hash is adequate), compared in
+  constant time. Leaking the config does not leak the secret, which makes this less bad than a plaintext stored
+  secret; but it is still a bearer secret on every request, so any request log or proxy leak is a full compromise
+  (no short assertion window).
+- Rotation: the client entry takes a list of hashes, so old and new overlap; deploy the issuer, switch the
+  application, remove the old hash.
+- Revocation: as (a).
+- Platforms: all; offline testable. Weakest security; recommended only as an explicit opt-in per client for
+  environments with no other option (section 4.6).
 
-### 2.3 Recommendation
+### 4.3 (c) Cloud and CI workload identity (no stored secret)
 
-A combination, delivered in order:
+The workload already has a platform-issued identity; the issuer verifies a proof of it and maps it to a client by
+policy. The application holds nothing it must manage. Several concrete verifiers:
 
-1. (a) and (b) as the two interchangeable human authenticators, selected by issuer config (exactly one
-   configured: the same mutual exclusion the UI already assumes, proxy first). They produce a short errtraq JWT
-   and nothing else, so the first slice needs no state.
-2. (d) as the answer for `sentry-cli` and scripts, created from an authenticated session, with the explicit
-   trade-off in section 4. `errtraq login` stores the PAT (or a refresh credential) in the OS keychain or a 0600
-   file; `errtraq token fetch` exchanges it and prints only the JWT, so
-   `export SENTRY_AUTH_TOKEN=$(errtraq token fetch)` works in a shell, a Makefile or a CI step. (`sentry-cli`
-   itself holds a static string; it cannot refresh, so the exchange step must precede it. The same pattern as
-   the GitHub Actions `curl` in `ci.mdx`.)
-3. (c) is deferred. Presets cover GitHub Actions and GitLab. Add it only when an owner needs one policy for all
-   machine access, or a CI system whose OIDC token needs mapping to a narrower scope than the preset's `grants`
-   (it is a small addition once (a) exists because it reuses the issuer's verifier and `grants`).
-
-### 2.4 Policy: who may get what
-
-The issuer's policy is a stack-config block, with the same entry shape as `issuers[]` (`issuer`/`preset`,
-`audience`, `jwks`/`jwksUri`, `grants`), not a second model. It answers "what is the ceiling for this
-authenticated principal". The requested token is the intersection of the request and the ceiling; the
-issuer never issues more than the ceiling and never mints an org outside it (one org per token, as `grants`
-already requires; two orgs at once is a 403). `erasure:*` and `alerts:*` remain separate scopes and are not
-implied; a deployment may cap the issuer to `event:*` only with a `maxScopes` setting (recommended default:
-`event:read` and `event:write` unless the operator names more, least privilege for a token page).
-
-### 2.5 Orgs without an IdP
-
-The issuer deliberately offers no password or magic-link login. For these orgs the fallbacks are, in order:
-a proxy (b) in front of the issuer (Cloudflare Access with a one-time-PIN login is a no-IdP option that
-exists on the platform already supported); or the operator CLI, improved by custody (section 3.4):
-`errtraq token mint` using the cloud KMS key through the operator's own cloud credentials, which needs no issuer
-service at all. The proposal does not hide that for an org with neither, the operator mints (Open question Q3).
-
-## 3. Key custody, signing, JWKS
-
-### 3.1 Signer abstraction
-
-Today `signJwt` (core `errtraq-jwt.ts`) takes a private JWK and calls `crypto.subtle.sign`. The issuer needs a
-`TokenSigner` port in core: `{ kid: string; alg: "ES256"; sign(signingInput: Uint8Array): Promise<Uint8Array> }`
-returning the raw 64-byte JOSE signature (r then s). `mintErrtraqJwt` gains a signer variant (the JWK path is
-kept for `errtraq token mint --key`). Cloud KMS ECDSA returns DER; the conversion DER to raw r||s lives in core,
-WebCrypto-free byte handling, so it works on Workers. Signing happens per mint, not per API request, so KMS
-latency and cost (one signing call per issued token, roughly cents per 10,000 on the clouds' list prices; not
-verified here) are acceptable.
-
-Adapter packages (each the triple `manifest`, `create(config, bindings)`, `infra`, with a contract suite in
-`packages/testing` first, per CLAUDE.md):
-
-| Platform | Signer adapter | Key | Grant (least privilege) |
+| Proof | Request shape | Issuer verifies | Mapping key |
 |---|---|---|---|
-| AWS Lambda | `signer-aws-kms` | KMS asymmetric key, `ECC_NIST_P256`, `SIGN_VERIFY`, `ECDSA_SHA_256`, `MessageType=RAW`; the call is `kms:Sign`, signed with `packages/aws-signing` (no SDK, like the rest of the repo) | `kms:Sign` and `kms:GetPublicKey` on that one key ARN, to the issuer function only. The key is created by an `infra/modules/aws/kms-signing-key` module; the private half is not exportable. |
-| Cloud Run | `signer-gcp-kms` | Cloud KMS `EC_SIGN_P256_SHA256` crypto key version, `asymmetricSign` over the digest (REST, `packages/gcp-auth` for the token) | `roles/cloudkms.signerVerifier` (or a custom role with `cloudkms.cryptoKeyVersions.useToSign` and `viewPublicKey`) on the key, bound to the issuer service account only. |
-| Cloudflare Workers | `signer-secret` | An ES256 private JWK as a Worker secret (Workers has no KMS) | Secret binding on the issuer Worker only. Custody is weaker (the key is in Cloudflare's secret store and in the operator's provisioning path); the doc states this. |
-| Standalone | `signer-secret` (or `signer-file`) | The existing 0600 JWK file in `tokenDirectory` (the same place `errtraq dev` keeps its keys) | File mode. |
+| GitHub Actions OIDC token | RFC 8693 token exchange: `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token=<JWT>`, `subject_token_type=urn:ietf:params:oauth:token-type:jwt` | JWT signature against GitHub's JWKS, `iss`, `aud` = the issuer's URL (the job requests the token with `audience=<issuer url>`) | claims: `repository`, `ref`, `environment`, `job_workflow_ref` |
+| GitLab CI `id_tokens` | same | same, GitLab's JWKS, configured `aud` | `project_path`, `ref`, `environment` |
+| Kubernetes projected service-account token | same | cluster OIDC JWKS (inline or discovery), audience requested in the pod's projected volume | `sub = system:serviceaccount:<ns>:<sa>` |
+| GCP ID token (metadata server, Cloud Run, GKE workload identity) | same, `subject_token_type=...:id_token` | Google's JWKS, `aud` = the issuer's URL, `email` / `sub` of the service account | service account email |
+| AWS IAM (Vault-style) | `grant_type=token-exchange`, `subject_token_type=urn:errtraq:token-type:aws-sts-get-caller-identity` (a custom type: no standard exists), subject token = the base64 JSON of a SigV4-signed `sts:GetCallerIdentity` request (method, URL, headers, body) | the issuer forwards that signed request to the pinned STS endpoint and reads the ARN back; the signed headers must include `X-Errtraq-Issuer-Audience: <issuer url>` (Vault's `X-Vault-AWS-IAM-Server-ID` pattern), so a request signed for another service cannot be replayed here | the assumed-role ARN (role, not session), account id |
+| Any other OIDC IdP | same | the generic `issuers` entry shape (`issuer`, `audience`, `jwks`/`jwksUri`) | any claim |
 
-Secrets Manager / Secret Manager holding a JWK is the fallback on AWS and GCP where KMS is not wanted (it is
-exportable at runtime, so a compromised function leaks the key): not recommended, and `signer-secret` reads it
-through the existing `SecretSource` abstraction rather than a new one.
+- Application holds: nothing stored. A GitHub job fetches its token from the runner (`ACTIONS_ID_TOKEN_REQUEST_URL`
+  with `audience`), a pod reads the projected file, a Cloud Run service calls the metadata server, a Lambda or EC2
+  workload signs a `GetCallerIdentity` request with its role credentials.
+- Issuer stores: the trusted issuer entries and, per client, the claim or ARN match (exact values; no wildcards on
+  ARN session names, `repository` globs only as an explicit `prefix` form). No secret. JWKS inline or `jwksUri`
+  (cached, rate-limited refetch, fail closed: the existing verifier's behavior).
+- Rotation: nothing for the application; the provider rotates its keys and the verifier follows `jwksUri`. Policy
+  changes (a repository renamed) are config edits.
+- Revocation: remove or narrow the match and redeploy the issuer; the provider's token lifetime (minutes to an hour)
+  bounds the window for an already-obtained proof.
+- Platforms: the JWT proofs need only the existing verifier plus, for `jwksUri`, an outbound fetch (any platform
+  with egress). Offline tests use a local JWKS and `errtraq dev`'s dev OIDC provider, exactly like the preset tests.
+  The AWS method needs an outbound call to STS: offline tests use a fake STS endpoint (the same pattern as the AWS
+  adapters' fake endpoints); a real STS lane is opt-in. Variant worth checking before relying on it (unverified here):
+  a Lambda function URL with `AWS_IAM` auth lets AWS verify SigV4 at the edge and hands the caller identity to the
+  function, removing the outbound STS call, but it fixes the issuer's front door to a function URL and excludes a CDN
+  in front. Decide in TI-e.
+- Note on overlap: for GitHub Actions and GitLab the API already trusts the provider preset directly. The exchange
+  adds value only where the owner wants (1) one policy and one audit point for all machine access, (2) an errtraq
+  token that is narrower and shorter than the provider token, (3) the same flow for providers with no preset. It is
+  therefore not required for those two providers; the first slice of workload identity should be the ones with no
+  preset (Kubernetes, GCP, AWS).
 
-### 3.2 Public keys and JWKS
+### 4.4 (d) mTLS client certificates (RFC 8705)
 
-The API trusts the issuer through the existing `errtraq` preset, unchanged for the first slices: issuer string
-`errtraq:<stack name>`, inline `jwks` (a stack variable of type `json` or a file). With KMS the public key is
-only known after the key exists, which is a Terraform output. The proposal:
+- Application holds: a client certificate and key. Issuer stores: the certificate subject or SPKI thumbprint per
+  client. Rotation: certificate lifecycle (CA or self-issued with overlap); revocation: remove the entry (CRL/OCSP
+  only if a CA is used, which this design does not build).
+- Platforms: poor. TLS terminates at the platform edge, so the issuer sees only forwarded headers: AWS Lambda
+  function URLs do not do client certificates (API Gateway or ALB would, which changes the platform shape), Cloud Run
+  needs a load balancer with mTLS, Cloudflare needs API Shield and then reads `request.cf.tlsClientAuth`, standalone
+  needs the process to terminate TLS itself. The verification is a trusted header from infrastructure the stack
+  config cannot assert, so it is not offline-testable beyond a unit test of the header parser.
+- Verdict: not recommended; defer unless an owner has an existing mTLS fleet. Everything it provides, (a) gives with
+  less infrastructure.
 
-- S1 to S4: the infra module exports the public JWK (`aws_kms_public_key` / `google_kms_crypto_key_version`
-  data source, converted to a JWK with `kid` = a thumbprint of the key), the stack passes it to the API's
-  `issuers[].jwks` as a module-output reference, which the infra abstraction already models ("Symbol-tagged
-  references distinguish module outputs ..."). The issuer also publishes `GET /.well-known/jwks.json` for
-  human and tooling use. The API does not fetch it.
-- Rotation: create a new KMS key (or key version); both public keys are listed in `jwks` (`kid` required once
-  there are several, which is already how the verifier works); the issuer switches `signer.kid`; after the
-  longest token lifetime elapses, the old key is removed and the API is redeployed. The API redeploy is the
-  cost of inline keys, and the 3072 byte `ERRTRAQ_AUTH_CONFIG` budget (one P-256 JWK is roughly 200 bytes) is
-  not threatened.
-- Optional later (Q5): extend the `errtraq` preset to accept `jwksUri` pointing at the issuer, so rotation needs
-  no API redeploy. This weakens a stated property ("never fetched") and ties API availability for key refresh to
-  the issuer service (the verifier already caches and rate-limits refetches and fails closed). Not recommended
-  in the first round.
+### 4.5 Comparison
 
-### 3.3 Token shape
+| | Application holds | Issuer stores | Rotation | Revocation | Offline-testable | Platforms |
+|---|---|---|---|---|---|---|
+| (a) `private_key_jwt` | private key | public JWK | add key, deploy issuer | remove entry, deploy | yes, fully | all |
+| (b) client secret | secret | hash | overlap list, deploy | remove entry, deploy | yes, fully | all |
+| (c) workload identity | nothing | trust rule | provider's | remove rule, deploy | JWT: yes; AWS: fake STS | all with egress (AWS method: STS reachable) |
+| (d) mTLS | cert and key | cert thumbprint | cert lifecycle | remove entry | no (header trust) | poor |
 
-Unchanged from `mintErrtraqJwt`: `iss=errtraq:<stack>`, `aud=errtraq`, `sub`, `org`, `scope`, `iat`, `exp`, `jti`.
-`sub` is the upstream identity qualified by its source (`<issuer>|<sub>`, or the proxy preset name and
-subject) so two IdPs cannot collide, and it is what audit logs record. No claim the API does not read is
-required. The issuer logs `jti`, `sub`, `org`, scopes and `exp` (never the token).
+### 4.6 Recommendation
 
-### 3.4 Operator CLI custody (independent, valuable early)
+A combination, delivered in this order, with every method selectable per client:
 
-`errtraq token mint --signer aws-kms:<key arn>` / `gcp-kms:<key version>` signs with the same `TokenSigner`
-using the operator's own cloud credentials (the CLI already resolves AWS credentials). This removes the private
-key file from laptops with no service deployed. It should be the first slice (S1) because it also proves the
-signer port and adapters offline-testable.
+1. `private_key_jwt` (a) as the baseline and the first slice: works on every platform, needs no network at
+   verification time, stores only public keys, and its short assertion window beats a bearer secret. It is the
+   method documented first and the one the helper implements.
+2. Workload identity (c) as the preferred method wherever the platform offers it, so that most workloads hold no
+   stored secret at all: token exchange for OIDC proofs (Kubernetes, GCP, any OIDC IdP, and GitHub or GitLab if the
+   owner wants one policy point), then the AWS IAM method.
+3. `client_secret` (b) as an explicit per-client opt-in (`method: "client_secret"`), documented as the weakest
+   choice, for `curl`-only scripts. Off unless a client names it.
+4. mTLS (d): not implemented; revisit on request (Open question Q8).
 
-## 4. Revocation and listing: stateless versus recorded
+The decision is the owner's (Q2); the design keeps the methods behind one `ClientAuthenticator` interface
+(`authenticate(request) -> { clientId, evidence } | refusal`) so that adding one never touches policy or signing.
 
-Two tiers; both fit the API unchanged because the API only ever sees a short JWT.
+## 5. Client registry and policy
 
-Tier 0, stateless (S2, S3): the issuer holds no per-token state. Web and CLI sign-in produce a JWT of at most the
-requested lifetime (default 1 h, cap 24 h at the issuer). Revocation is only what exists now: key rotation and
-the API issuer's `notBefore`. Exposure of a stolen token is its remaining lifetime. Listing: not possible and
-not needed.
+### 5.1 Where clients are declared
 
-Tier 1, recorded personal access tokens (S4): a record per PAT in a store, exchange verified against it.
+In the stack config, as data, the way `issuers` and `grants` are declared today: a `tokenIssuer.clients` list.
+Stateless, versioned with the stack, reviewable in a pull request, needs no store and no CRUD interface. The cost:
+adding or removing a client is a deploy of the issuer function (only that function; the API is untouched). That is
+acceptable for machine clients, which change at the pace of infrastructure. Config size: the issuer's own env budget
+applies (the API's `ERRTRAQ_AUTH_CONFIG` 3072 byte budget is not involved, since the issuer gets its own config);
+a P-256 public JWK is about 200 bytes, so the issuer's config should be deliverable as a file or secret-source value
+when large (the platform's existing external-delivery rule), and the slice states the measured limit.
 
-Fit with the ports. `MetaRepo` is project-scoped (archive state, erasure requests, subject manifests), with CAS
-on `version`: wrong shape, a credential belongs to a user and an org. `KV` (`increment`, `get`, `put` with
-ttl, `delete`; `packages/core/src/ports.ts`) cannot list or index by owner, and CLAUDE.md forbids table scans.
-Proposed: a new `CredentialRepo` port on `ActiveStore` (own namespace, like `projects` and `meta`):
+Store-backed registry (clients created and revoked at runtime through an admin API, a `ClientRepo` port with a store
+capability, the shape the first draft gave `CredentialRepo`): rejected for now. It adds a store dependency and, on
+binding-presence platforms, whole-store access for the issuer (section 8), plus an admin surface to authenticate. It
+becomes worth it only if client churn makes redeploys painful (Open question Q3). The authenticator interface keeps
+that door open.
 
+### 5.2 Entry shape (illustrative, not implemented)
+
+```ts
+tokenIssuer: {
+  publicUrl: "https://tokens.example.com",        // own origin, never the API's; the assertion audience
+  maxLifetimeSec: 3600,                           // issuer hard cap, must not exceed the errtraq issuer's own cap
+  clients: [
+    { id: "release-bot", org: "my-org", scopes: ["event:read", "event:write"], lifetimeSec: 900,
+      auth: { method: "private_key_jwt", jwks: [/* public JWK, kid */] } },
+    { id: "ci-prod", org: "my-org", scopes: ["event:write"],
+      auth: { method: "oidc", issuer: "https://token.actions.githubusercontent.com", audience: "https://tokens.example.com",
+              match: [{ claim: "repository", value: "acme/app" }, { claim: "ref", value: "refs/heads/main" }] } },
+    { id: "batch", org: "my-org", scopes: ["event:read"],
+      auth: { method: "aws-iam", accountId: "123456789012", roleArn: "arn:aws:iam::123456789012:role/batch" } },
+    { id: "legacy-script", org: "my-org", scopes: ["event:read"],
+      auth: { method: "client_secret", sha256: ["<hex>"] } },
+  ],
+}
 ```
-create(record)                                   // idempotent on id
-getByHash(secretHash) / getById(id)
-listByOwner(owner, cursor, limit)                // owner = "<issuer>|<sub>", requires an owner index
-revoke(id)                                       // CAS on version
-touch(id, usedAt)                                // best effort, coarse (at most once per N minutes)
+
+For the generic `oidc` method one client entry may instead carry the existing `grants` array
+(`{ claim, value, org, scopes }`) so that several workloads of one provider map to different orgs and ceilings with
+the same entry shape operators already know; a static `org` and `scopes` is the degenerate single-grant case.
+
+### 5.3 From verified identity to token
+
+1. The authenticator yields a client (or refuses: `invalid_client`, 401).
+2. Ceiling: the client's `org` and `scopes` (static, or the matching `grants` entry). One org per token, as
+   `grants` already requires; a client never gets two orgs in one token.
+3. Requested `scope` (space separated, optional): the token carries the requested set intersected with the ceiling;
+   a request naming a scope outside the ceiling is `invalid_scope` (an explicit refusal, not silent narrowing). No
+   `scope` parameter means the full ceiling.
+4. Lifetime: the client's `lifetimeSec` (default 900 s, 15 minutes), reduced by an `expires_in`-style request
+   parameter if smaller, and never above the client's `maxLifetimeSec` (default 3600) nor the issuer's
+   `maxLifetimeSec` (hard cap 24 h, and not above the API's `errtraq` issuer cap: validated at stack time).
+5. Defaults are least privilege: a client with no `scopes` listed is a configuration error (no implicit
+   `event:*`); `erasure:*` and `alerts:*` must be named explicitly per client, because erasure is destructive.
+6. Token claims: unchanged `mintErrtraqJwt` shape: `iss=errtraq:<stack>`, `aud=errtraq`, `sub=client:<id>`, `org`,
+   `scope`, `iat`, `exp`, `jti`. Audit logs record `client`, `method`, `jti`, `org`, scopes, `exp`, and for workload
+   identity the matched claim values (never a token, key or secret). `client_id` must not start with `errtraq:` and
+   no assertion or subject token is ever valid at the API (different `iss` and `aud`).
+
+### 5.4 State
+
+The issuer is stateless by default: verification is signature plus config, issuance is signature plus clock.
+Optional state, each off by default:
+
+- `jti` replay cache for `private_key_jwt` assertions: a `KV.increment` with TTL, first-use only (get-then-delete is
+  not atomic). Default off; the 60 s assertion window and `exp` check are the baseline.
+- Per-client rate limiting: also a counter with TTL, if the repo's existing rate-limit approach is not reusable.
+
+No per-token state, no listing: short lifetimes replace revocation (section 8).
+
+## 6. Wire protocol
+
+### 6.1 Endpoint
+
+An OAuth 2.0 token endpoint (RFC 6749 section 3.2) so standard client libraries (any language's OAuth client
+credentials flow, with `private_key_jwt` where the library supports it) work without errtraq code:
+
+- `POST {publicUrl}/token`, `Content-Type: application/x-www-form-urlencoded` (JSON rejected: one parser, no
+  ambiguity), body at most a few KB.
+- Grants: `client_credentials` (methods a and b) and `urn:ietf:params:oauth:grant-type:token-exchange` (method c).
+- Success, 200, `Cache-Control: no-store`, `Pragma: no-cache`:
+
+  ```json
+  { "access_token": "<jwt>", "token_type": "Bearer", "expires_in": 900, "scope": "event:read event:write" }
+  ```
+
+  (`issued_token_type` added on token exchange, per RFC 8693.)
+- Errors: RFC 6749 shapes (`invalid_request`, `invalid_client` with 401, `invalid_scope`, `unauthorized_client`,
+  `unsupported_grant_type`), minimal bodies: nothing distinguishes "unknown client" from "bad proof" beyond
+  `invalid_client`.
+- `GET /.well-known/jwks.json`: the issuer's public keys, for tooling. The API does not fetch it.
+- `GET /.well-known/oauth-authorization-server` (RFC 8414): optional metadata (`token_endpoint`,
+  `token_endpoint_auth_methods_supported`, `grant_types_supported`), so OAuth libraries can configure themselves.
+- No CORS (browsers are not clients), no cookies, no redirects, no HTML.
+
+### 6.2 curl examples (documented)
+
+Workload identity (no stored secret), GitHub Actions job requesting its OIDC token for the issuer's audience, then
+exchanging it:
+
+```sh
+OIDC=$(curl -sH "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://tokens.example.com" | jq -r .value)
+export SENTRY_AUTH_TOKEN=$(curl -s https://tokens.example.com/token \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token="$OIDC" -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+  | jq -r .access_token)
 ```
 
-with a store capability `credentials` so a store that cannot serve `listByOwner` without a scan rejects the stack
-(no silent degradation); first implementation in `store-sql` (all dialects share it), then DynamoDB (an owner GSI
-or a key design with `owner` as partition key) and Firestore (a composite index in the generated Terraform).
-The contract suite is extended first. A PAT secret is 256 random bits; only its SHA-256 is stored (no salt
-needed for a high-entropy secret), compared in constant time; the id is separate from the secret; expiry is
-mandatory (default 90 days, max 1 year).
+Client secret (method b, opt-in):
 
-Trade-off against statelessness, stated plainly:
+```sh
+export SENTRY_AUTH_TOKEN=$(curl -s https://tokens.example.com/token -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=client_credentials -d scope="event:write" | jq -r .access_token)
+```
 
-- State adds a store dependency to the issuer role and a new credential table to every supported store. The
-  issuer therefore needs store `read` and `write`. On binding-presence platforms (AWS and Cloud Run per the
-  infra model: "binding selects which functions receive a resource, but does not enforce read-only ...") the
-  issuer function would hold whole-store access, i.e. it could write events, so the least-privilege story is
-  weaker than the signer's `kms:Sign`-only grant. Mitigation: a dedicated credentials resource where the store
-  supports it (a second DynamoDB table or Firestore collection prefix with its own IAM condition) as a later
-  refinement; for SQL a dedicated database user is already out of scope of this design. This cost is the main
-  argument for shipping tier 0 first and treating tier 1 as an owner decision (Q2).
-- The benefit: revocation within one access-token lifetime, per-user listing ("who has long-lived access"),
-  `last used`, expiry, and an audit trail. Without a record, the only way to give a developer a "long-lived"
-  credential is a 90-day JWT that cannot be revoked, the thing the current docs warn against.
-- Rejected alternative: per-request `jti` denylist in the API. It would put a store or KV read on every API
-  request and make the API depend on the issuer's state; revocation within one hour does not justify it.
-  Keep as a future option only if an owner needs instant revocation.
+`private_key_jwt` cannot be produced by `curl` alone (it must sign): use the helper or the CLI below.
 
-## 5. Placement in the architecture
+### 6.3 Minimal client helper and CLI
 
-### 5.1 Options
-
-1. A route on the API function. Rejected: the API role would hold `kms:Sign` (or the signing secret), so a
-   vulnerability in any of the API's many routes could mint tokens for any org; the API serves Sentry-compatible
-   clients and the cookie-credentialed proxy path, and mixing the issuer's cookie session with it enlarges the
-   CSRF surface (the proxy principal already needs `X-Errtraq-Csrf` for that reason).
-2. A new platform function role `issuer`, like `bootstrap` (ARCHITECTURE.md "Deployed bootstrap"; for AWS
-   `awsLambda({ roles: [..., "issuer"] })`). Core always gives it its own physical function, never grouped into
-   `shared`; requirement rows state exactly what it holds; per-role bindings deliver only the signer and (S4) the
-   store. Unlike `bootstrap` it is HTTP-exposed. Recommended.
-3. A separately deployed service outside the stack (its own repo or package, own Terraform). It would duplicate
-   the stack-config, infra abstraction and platform machinery for no gain, and could not use the stack's
-   derived grants and bindings, so it is not what "deployed alongside a stack" means.
-
-Recommendation: option 2, with the app code in `packages/http` as a Hono app (`issuer-app`), Web-standard APIs
-only, bundling for Workers like the API and ingest apps. The signing adapters are separate packages
-(`packages/adapters/signer-aws-kms`, `signer-gcp-kms`, `signer-secret`), depending on core only, per the layering rule.
-Platforms compose them; nothing imports a platform.
-
-### 5.2 Stack config
-
-Illustrative only (a stack-level `tokenIssuer` block, consistent with how `issuers`/`proxyAuth` are platform
-settings, plus a signer selection like the other port selections):
+A tiny TypeScript function, Web-standard only (`fetch`, WebCrypto, `TextEncoder`; no `node:*`, no dependencies), so it
+runs in Node 22, Workers and browsers-as-tests. Proposed home: a small new package (Open question Q6) or `core`
+if the owner prefers one fewer package; either way it depends on nothing but `core`'s ES256 signing helper.
 
 ```ts
 // illustrative, not implemented
+export async function fetchErrtraqToken(opts: {
+  issuerUrl: string; clientId: string;
+  auth: { privateKey: JsonWebKey; kid?: string } | { subjectToken: () => Promise<string>; subjectTokenType?: string } | { clientSecret: string };
+  scope?: string[]; fetch?: typeof fetch; now?: () => number;
+}): Promise<{ accessToken: string; expiresAt: number; scope: string[] }>;
+```
+
+Plus a caching wrapper (`tokenSource(opts)` returning `() => Promise<string>`, refreshing at 80 percent of the
+lifetime with one in-flight refresh), which is what an application passes to its errtraq client calls so that "fresh
+tokens" is one line.
+
+CLI: `errtraq token fetch` (the machine form: client id and key, secret or subject token from environment variables
+or files, never arguments; prints the JWT only to stdout, diagnostics to stderr). A sentry-cli driven release script:
+
+```sh
+export SENTRY_AUTH_TOKEN=$(errtraq token fetch --issuer https://tokens.example.com --client release-bot \
+  --key-file "$RELEASE_BOT_KEY" --scope event:write)   # key from a CI secret
+sentry-cli releases new "$VERSION" && sentry-cli sourcemaps upload ... && sentry-cli releases finalize "$VERSION"
+```
+
+`sentry-cli` holds a static string and cannot refresh, so fetching must precede it and the token lifetime must
+outlast the whole release step (set the client's `lifetimeSec` accordingly, or call `fetch` once per sentry-cli
+invocation; the 15 minute default covers a normal release). No `errtraq login`, no keychain, no stored refresh
+credential.
+
+## 7. Key custody, signing, JWKS (retained from the first draft)
+
+### 7.1 Signer abstraction
+
+`signJwt` (core `errtraq-jwt.ts`) takes a private JWK. The issuer needs a `TokenSigner` port in core:
+`{ kid: string; alg: "ES256"; sign(signingInput: Uint8Array): Promise<Uint8Array> }` returning the raw 64-byte JOSE
+signature. `mintErrtraqJwt` gains a signer variant (the JWK path stays for `errtraq token mint --key`). Cloud KMS
+ECDSA returns DER; the DER to raw r||s conversion lives in core as plain byte handling so it works on Workers.
+Signing is per issued token, not per API request; KMS cost and latency are acceptable (cost not verified here). The
+same port lets a machine client keep its own `private_key_jwt` key in KMS.
+
+| Platform | Signer adapter | Key | Grant (least privilege) |
+|---|---|---|---|
+| AWS Lambda | `signer-aws-kms` | KMS `ECC_NIST_P256`, `SIGN_VERIFY`, `ECDSA_SHA_256`, `MessageType=RAW`; REST with `packages/aws-signing` (no SDK) | `kms:Sign` and `kms:GetPublicKey` on that one key, to the issuer function only. Module `infra/modules/aws/kms-signing-key`; the private half is not exportable. |
+| Cloud Run | `signer-gcp-kms` | Cloud KMS `EC_SIGN_P256_SHA256`, `asymmetricSign` over the digest (REST, `packages/gcp-auth`) | `cloudkms.signerVerifier` (or a custom role with `useToSign` and `viewPublicKey`) on the key, bound to the issuer service account only. |
+| Cloudflare Workers | `signer-secret` | ES256 private JWK as a Worker secret (no KMS on Workers) | Secret binding on the issuer Worker only. Weaker custody, documented. |
+| Standalone | `signer-secret` / `signer-file` | The 0600 JWK file in `tokenDirectory` | File mode. |
+
+A JWK in Secrets Manager or Secret Manager is the non-recommended fallback (exportable at runtime); `signer-secret`
+reads it through the existing `SecretSource`.
+
+### 7.2 Public keys and JWKS
+
+The API trusts the issuer through the existing `errtraq` preset, unchanged: issuer `errtraq:<stack name>`, inline
+`jwks`. With KMS the public key is a Terraform output (`aws_kms_public_key`, `google_kms_crypto_key_version`),
+converted to a JWK with `kid` = thumbprint and passed to `issuers[].jwks` as a module-output reference, which the
+infra abstraction already models. Rotation: a new key, both public keys listed (`kid` required), the issuer switches
+`signer.kid`, the old key is removed after the longest token lifetime (now short: at most the issuer's
+`maxLifetimeSec`), API redeploy as the cost of inline keys. A `jwksUri` option on the `errtraq` preset stays out
+(Q7): it would weaken "never fetched" and tie the API's key refresh to the issuer.
+
+### 7.3 Operator CLI custody
+
+`errtraq token mint --signer aws-kms:<key arn>` / `gcp-kms:<key version>` signs with the same port using the
+operator's own cloud credentials: removes the private key file from laptops with no service deployed. First slice
+(TI-a) because it also proves the port and adapters offline.
+
+## 8. Placement and stack config
+
+Placement is decided (D1): a new `issuer` function role, like `bootstrap` (ARCHITECTURE.md "Deployed bootstrap";
+AWS `awsLambda({ roles: [..., "issuer"] })`). Core always gives it its own physical function, never grouped into
+`shared`; requirement rows state exactly what it holds; per-role bindings deliver only the signer and its config.
+Unlike `bootstrap` it is HTTP-exposed. Rejected: a route on the API function (the API role would then hold the
+signing grant, so a flaw in any API route could mint tokens for any org) and a separately deployed service outside
+the stack (duplicates stack-config and infra machinery). App code: a Hono `issuer-app` in `packages/http`,
+Web-standard APIs only, Workers-bundleable; signer adapters are separate packages depending on `core` only.
+
+Stack config (illustrative):
+
+```ts
 awsLambda({
   roles: ["ingest", "api", "consumer", "cron", "issuer"],
   issuers: [{ preset: "errtraq", issuer: "errtraq:my-stack", jwks: fromModuleOutput(signerPublicJwks) }],
-  tokenIssuer: {
-    publicUrl: "https://tokens.example.com",           // own origin, never the API's
-    signIn: { issuer: "https://login.example.com/", audience: "errtraq-issuer", clientSecret: secretRef("issuer-oidc"),
-              grants: [{ claim: "groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read", "event:write"] }] },
-    // or: proxy: { preset: "cloudflare-access", ... }
-    maxLifetimeSec: 86400, maxScopes: ["event:read", "event:write"],
-  },
+  tokenIssuer: { publicUrl: "https://tokens.example.com", maxLifetimeSec: 3600, clients: [/* section 5.2 */] },
 });
-stack({ signer: awsKmsSigner({ ... }), /* S4: credentials via the store */ });
+stack({ signer: awsKmsSigner({ /* ... */ }) });
 ```
 
-Validation rules to add with the slice: the `errtraq` issuer entry and `tokenIssuer` must name the same stack;
-`jwks` must contain the signer's `kid`; `tokenIssuer.maxLifetimeSec` must not exceed that issuer's
-`maxLifetimeSec` (otherwise tokens would be accepted at issue and refused at the API); the sign-in client secret
-is a value secret (never in Terraform, delivered per the platform's external-delivery rule); the issuer origin
-differs from the API and UI origins.
+Validation rules added with the slice: the `errtraq` issuer entry and `tokenIssuer` name the same stack; `jwks`
+contains the signer's `kid`; `tokenIssuer.maxLifetimeSec` and each client's lifetime do not exceed the `errtraq`
+issuer's `maxLifetimeSec`; client ids are unique and do not start with `errtraq:`; every client lists explicit
+scopes from `API_SCOPES` and a single org; a `client_secret` entry carries only hashes; `publicUrl` differs from the
+API and UI origins and is the exact assertion audience.
 
-### 5.3 Infra per platform
+Infra per platform: AWS gets a seventh function role with a function URL (own CloudFront alias or custom domain) and
+IAM limited to `kms:Sign` and `kms:GetPublicKey` on one key (and, only for the `aws-iam` method, outbound STS access,
+which needs no IAM); Cloud Run a separate service whose service account holds the KMS signer role on that key;
+Cloudflare a Worker on its own hostname with the signing JWK as a secret binding; standalone a second listener or a
+`/_issuer/` route group, which `errtraq dev` can exercise end to end against its dev OIDC provider and the API's real
+verifier (how TI-b becomes offline testable). Store access: none by default, since the issuer is stateless.
 
-- AWS Lambda: a seventh function role `issuer` with a function URL (own CloudFront alias or custom domain; as with
-  the UI, "Lambda-served by default"), IAM limited to `kms:Sign` and `kms:GetPublicKey` on one key, the OIDC client
-  secret read (Secrets Manager `GetSecretValue` on one secret, like the bootstrap secret statement in the
-  `lambda-app` module), plus store grants only from S4. New HCL: `infra/modules/aws/kms-signing-key` (key,
-  alias, key policy with no `kms:*` for the account principal beyond the standard root statement, the grant on the
-  function role, output public key as JWK).
-- Cloud Run: a separate service `issuer`, service account with the KMS signer role on that key; public ingress
-  with IAP optional (b); module `infra/modules/google/kms-signing-key`.
-- Cloudflare Workers: a Worker `issuer` with a route on its own hostname, secret bindings (signing JWK, OIDC
-  client secret); Workers Secrets are provisioned outside generated files, as the existing value-secret rule
-  already states; behind Access optionally (b).
-- Standalone: a route group on the same process under `/_issuer/` only if the server binds loopback or the
-  operator opts in; otherwise a second port. Dev experience: `errtraq dev` already runs the dev OIDC provider
-  and trusts a local errtraq key, so the issuer can be exercised end to end locally against it (this is how
-  S2 and S3 become testable offline).
-- Env budget: the issuer function does not receive `ERRTRAQ_AUTH_CONFIG` for the API; its own config is small.
-  The API's gains a `jwks` entry only.
+## 9. Security analysis
 
-### 5.4 UI flow (web token page)
+Assets: the signing key (can mint any org and scope the API's `errtraq` issuer accepts), each client's private key or
+secret (held by applications, not the issuer), and the issuer's availability to those applications.
 
-A page served by the issuer itself (a static HTML page with no inline script, strict CSP; not the SPA, so the
-SPA's `connect-src` limited to the API origin and IdP is untouched). Flow: GET `/` with no session redirects to
-the IdP (Authorization Code, PKCE S256, `state` and `nonce` in a `__Host-`, `HttpOnly`, `SameSite=Lax`,
-`Secure` cookie; exact redirect URI match). Callback verifies state, exchanges the code (client secret), verifies
-the ID token with the shared verifier, applies `grants`, and sets a short session cookie (10 minutes,
-`__Host-`, `HttpOnly`, `SameSite=Strict`, HMAC-signed with a dedicated session secret, not the errtraq signing key).
-The page shows org, the ceiling and a form (scopes, lifetime) whose POST needs the session cookie plus a CSRF
-token bound to it and a JSON/form content-type check; the response is the JWT displayed once, with
-`Cache-Control: no-store`. From S4: PAT create, list and revoke on the same page. The SPA may later link to it
-("Get a CLI token") and its phase-1 paste field remains for the IdP-less case.
-
-### 5.5 CLI flow
-
-`errtraq token mint` stays (operator, key or KMS signer). New:
-
-- `errtraq login --issuer https://tokens.example.com`: loopback redirect with PKCE (RFC 8252): the CLI listens on
-  `127.0.0.1:<random port>`, opens the issuer's `/cli/authorize?code_challenge=...&redirect_port=...`; after the
-  web sign-in the issuer redirects to the loopback with a one-time code; the CLI redeems it at `/cli/token`
-  with the verifier. The one-time code needs state: a KV record with a 60 s TTL; single use is enforced
-  atomically with `KV.increment(key, 1)` returning 1 for the first redeemer (get-then-delete is not atomic).
-  Code is bound to the challenge, the redirect port and the principal. So S3 needs the KV port on the issuer
-  role (not the active store). Headless alternative (device authorization, RFC 8628) is the same state shape.
-- `errtraq token fetch [--org --scope --ttl]`: prints a JWT only on stdout, from the stored refresh credential (a
-  PAT in S4, or a re-login in S3 where the session is not persisted). Credentials are stored in the OS keychain
-  (macOS Keychain, Secret Service) when available, otherwise a 0600 file, never printed.
-- `errtraq token exchange --subject-token-env <VAR>` (S6, option (c)): token exchange for CI.
-
-## 6. Security analysis
-
-Assets: the signing key (can mint any org and scope the API's `errtraq` issuer accepts), PAT secrets and the
-OIDC client secret.
+The issuer becomes an internet-facing, unauthenticated-at-the-edge machine endpoint whose compromise equals minting
+tokens; the first draft's human surface (cookies, redirects, CSRF, CLI codes) is gone, which removes most of its
+threat rows.
 
 | Threat | Impact | Mitigation |
 |---|---|---|
-| Stolen issuer credentials (function role, service account, Worker secret) | Attacker mints arbitrary-scope tokens for any org | KMS: the key is non-exportable and the grant is `Sign` on one key to one function; loss of the role still permits minting while the role is held, so: CloudTrail / Cloud Audit Logs on KMS use, alarm on signing volume, key policy denies other principals, `notBefore` on the API issuer cuts everything issued before a time. The `signer-secret` platforms (Workers, standalone) cannot offer this: the leaked key is permanent until rotated. Rotation is a documented runbook (3.2). |
-| Compromise of the issuer app (RCE, SSRF) | Same as above, mint within the policy only if the code path is bypassed | Own function and origin, minimal dependencies, no outbound calls except the IdP and KMS endpoints, which the platform pins where it can; policy evaluated in the issuer, not trusted from request fields; `maxScopes` ceiling enforced at signing time in one function. |
-| Token theft (a minted JWT leaks) | Usable until `exp` | 1 h default, 24 h cap at the issuer; never logged; `Cache-Control: no-store`; shown once; revocation by `notBefore`/rotation (tier 0) or PAT revocation preventing renewal (tier 1). |
-| PAT theft | Usable at `/token` until revoked | High entropy, hash-only storage, expiry, per-PAT scope ceiling, `last used` and listing, rate limit on `/token` (the issuer is a new unauthenticated endpoint: reuse the repo's rate-limiting approach, per-IP and per-PAT), revoke on the page. A PAT exchanged only returns a token within its own ceiling. |
-| Scope escalation | A user obtains more than the ceiling, or another org | Token is the intersection of request and `grants` ceiling; server recomputes from the verified IdP claims on every mint (session cookie carries no scopes); one org per token; the PAT record fixes org and ceiling at creation, has a hard expiry, and is renewed only by a fresh web sign-in, which re-applies `grants` (the issuer has no user directory to re-check an owner at each exchange; see Q4 for the residual window) |
-| Confused deputy | An errtraq JWT accepted where an IdP token is expected or the reverse; the issuer's session JWT or ID token used against the API | Distinct audiences (`errtraq` for the API, the issuer's own client id for sign-in); the issuer's session cookie is an HMAC value, not a JWT, and uses its own secret; the API's `errtraq` issuer string is never the IdP's; `typ` and `aud` checks already refuse crossings. The issuer must not accept tokens from the API's other presets (GitHub etc.) unless explicitly configured in its own `signIn`/exchange list. |
-| CSRF on the issuer's web flow | A third-party page triggers "create token" or "revoke" for a signed-in user | `SameSite=Strict` session cookie, per-session CSRF token in the form, content-type checks, no state change on GET, `Origin` check; CORS never enabled on the issuer; token creation responses are not cross-origin readable. Login CSRF: `state` bound to a cookie. |
-| Open redirect / authorization code interception | Token handed to an attacker | Exact `redirect_uri` match, loopback CLI redirect only to `127.0.0.1` with a port-bound code; PKCE S256 on both legs; codes are single use (atomic `increment`), 60 s TTL, bound to challenge. |
-| Replay of the OIDC callback or the CLI code | Duplicate tokens | `state`/`nonce`, single use as above. |
-| Clock and downgrade | Accepted `alg` confusion on the issuer's own verification | Reuse the verifier (RS256/ES256/PS256, no `none`/HS*). |
-| Issuer unavailable | Users cannot get new tokens; existing tokens keep working | By design: the API does not depend on the issuer at request time (inline JWKS). Document the 1 h dependency window. |
-| Logging | Secrets in logs | Log class and ids only, as the bootstrap role does (scrubbed errors, error class and short code). |
+| Stolen client key (application leak, CI secret exfiltration) | Attacker mints tokens within that client's ceiling and org until the key is removed | Per-client least-privilege ceiling (explicit scopes, one org); short token lifetime; workload identity preferred (nothing to steal); KMS-held client keys supported; revoke by config removal plus deploy; audit log per `client` and `jti` to see use; `notBefore` as the emergency cut-off. Residual: tokens already issued live up to their lifetime. |
+| Replay of a client assertion | Attacker mints tokens within the 60 s window | `exp` cap 60 s plus 30 s skew, required `jti`; `aud` bound to the exact endpoint URL; optional KV first-use cache (`increment`); TLS only (plain HTTP refused). Without the cache, residual risk is capture-and-replay inside the window; accept or enable the cache. |
+| Replay of a workload identity proof (OIDC token, AWS signed request) | Same | OIDC: audience must equal the issuer URL (the job asks for that audience, so a token minted for another service is refused), provider tokens are short lived. AWS: the signed `X-Errtraq-Issuer-Audience` header, a pinned STS endpoint (never a URL from the request), and a short signed-request validity (STS enforces its own window). |
+| Audience confusion | A token or assertion meant for one service accepted by another | Assertion `aud` = issuer token endpoint; issued token `aud` = `errtraq`; assertions and provider tokens are never valid at the API (different `iss`, `aud`); the issuer accepts only the trusted issuers named in its own `clients` (never the API's presets implicitly); `client_id` cannot impersonate `errtraq:<stack>`. |
+| Scope or org escalation | A client gets more than its ceiling or another org | Ceiling comes from config only, never from request fields; the token is the requested set intersected with the ceiling, an out-of-ceiling request is `invalid_scope`; one org per token; `erasure:*` and `alerts:*` opt-in per client; ceiling enforced at signing time in one function; for `oidc` clients matching is exact on claims (globs only as an explicit `prefix`), and a claim that is absent never matches. |
+| Compromised issuer function (stolen role, RCE, SSRF) | Mints arbitrary tokens while the compromise lasts | Own function and origin; minimal dependencies; outbound limited to KMS, STS (pinned), and configured JWKS URIs; KMS key non-exportable and `Sign` granted only to this function; CloudTrail or Cloud Audit Logs on key use and an alarm on signing volume; `notBefore` on the API issuer. The `signer-secret` platforms (Workers, standalone) cannot offer non-exportability: a leaked key is permanent until rotated (runbook in 7.2). SSRF: no request-supplied URLs are fetched. |
+| Brute force or abuse of `/token` | Secret guessing, KMS cost, denial of service | 256-bit secrets and key-based methods make guessing infeasible; per-client and per-IP counters (KV `increment` with TTL) where a KV exists, platform-level throttling (function concurrency, WAF) where not; small body cap; constant-time comparisons; uniform `invalid_client` responses. KMS signing volume is bounded by a per-client rate limit. |
+| Issuer unavailable | Applications cannot get new tokens; existing tokens keep working | By design the API never calls the issuer. Applications cache tokens until 80 percent of lifetime and retry with backoff; document the dependency window (the token lifetime). |
+| Logging | Secrets in logs | Log class, `client`, `method`, ids only (as the bootstrap role does); never tokens, assertions, subject tokens, secrets or keys; client secret hashes are not logged. `Authorization` and form bodies are scrubbed. |
+| Clock and algorithm downgrade | Accepting `none`, HS*, or a wrong key | Reuse the verifier (ES256 for assertions; RS256, ES256, PS256 for provider tokens; no `none`/HS*); `kid` lookup within the client's own keys only. |
 
-Residual risk to flag: re-validating the user at PAT exchange time is the hard part of long-lived delegation
-without a user directory. Q4 gives the recommended rule.
+Store-access trade-off (binding-presence platforms). The default issuer needs no store: only the signer and its own
+config, so on AWS and Cloud Run its grant is `kms:Sign` on one key, the strongest least-privilege story available. The
+two opt-in features that need state (jti replay cache, rate-limit counters) use the `KV` port. Per the infra model,
+on binding-presence platforms ("binding selects which functions receive a resource, but does not enforce read-only")
+a KV or store binding gives the issuer function access to that whole resource, so enabling them weakens the issuer's
+least privilege and lets a compromised issuer touch whatever else lives in that resource. Mitigation: use a dedicated
+KV resource for the issuer where the platform provides one (a separate table, namespace or key prefix with its own
+IAM condition) as the refinement before TI-f; keep both features off by default; document the choice. A store-backed
+client registry would carry the same cost, which is one more reason to keep clients in config.
 
-## 7. Milestone slicing
+## 10. Slices
 
-Names are provisional (`TI-a` ...), each testable offline (the repo's default lane: no daemons, network or
-credentials), each with contract and mutation-style negative tests as in the other slices, and each leaves a
-`TODO(TI-x)` where the next plugs in. None starts before the owner approves this document.
+Names provisional; each testable offline (no daemons, network or credentials in the default lane), each with
+contract and negative tests as in the other slices, each leaving a `TODO(TI-x)` where the next plugs in. None starts
+before the owner approves this document.
 
-- TI-a, signer port and operator custody. `TokenSigner` port and contract suite in `packages/testing`; the DER to
-  raw conversion with vectors; `signer-secret` (JWK, in-memory fake KMS for tests); `mintErrtraqJwt` signer
-  variant; `errtraq token mint --signer ...`; `signer-aws-kms` and `signer-gcp-kms` against recorded or fake
-  endpoints (the AWS one follows the `aws-signing` test style; a real-KMS lane is opt-in). Infra modules for the
-  KMS keys with HCL mutation tests like the other modules. No new service.
-- TI-b, issuer app, stateless, OIDC RP (a) and proxy (b). Hono `issuer-app` in `packages/http`, the stack
-  `tokenIssuer` config and validation (core `stack-schema`/`auth-settings`), the `issuer` role in the standalone
-  platform (and `errtraq dev` using its own dev issuer), the token page, session and CSRF handling, policy
-  (`grants` ceiling, `maxScopes`), audit logging. Offline test: `errtraq dev` plus the API's real verifier accept
-  what the issuer mints; negative tests for every row of section 6 that is local.
-- TI-c, platform roles. `issuer` role on AWS Lambda, Cloud Run and Cloudflare (descriptor, requirement rows,
-  bindings, generated Terraform snapshots, env budget checks). Emulated lanes follow the existing UI-i style
-  (generated bundles run locally); real clouds are opt-in/owner-run and recorded in TODO.
-- TI-d, CLI `errtraq login` and `token fetch` with the loopback flow and KV one-time codes (`increment`-based
-  single-use), tested against the standalone issuer with a scripted browser step stand-in.
-- TI-e, recorded PATs: `CredentialRepo` port, store capability `credentials`, contract suite, `store-sql`
-  implementation first, then DynamoDB and Firestore with their generated index changes; PAT create, list,
-  revoke on the page; `/token` exchange; `errtraq token pat create|list|revoke`; rate limiting. Decide the
-  dedicated-resource question for least privilege before this slice.
-- TI-f (optional): token exchange (c), and the `errtraq` preset `jwksUri` option (Q5).
+- TI-a, signer port and operator custody. `TokenSigner` port and contract suite in `packages/testing`; DER to raw
+  conversion with vectors; `signer-secret` and an in-memory fake KMS; `mintErrtraqJwt` signer variant;
+  `errtraq token mint --signer ...`; `signer-aws-kms` and `signer-gcp-kms` against fake endpoints (a real-KMS lane
+  opt-in); infra modules for the KMS keys with HCL mutation tests. No service.
+- TI-b, issuer app with the first client-auth method on standalone. The `ClientAuthenticator` interface, `private_key_jwt`
+  (and the shared policy: registry validation, ceiling and intersection, lifetime rules, audit log), the token
+  endpoint (`client_credentials`, errors, `no-store`), `tokenIssuer` config and validation (`stack-schema`,
+  `auth-settings`), the `issuer` role on the standalone platform, the helper (`fetchErrtraqToken`, `tokenSource`),
+  `errtraq token fetch`, JWKS and metadata endpoints. Offline: `errtraq dev` plus the API's real verifier accept what
+  the issuer mints; negative tests per row of section 9 that is local (wrong audience, expired or over-long
+  assertion, wrong key, scope outside the ceiling, over-cap lifetime, `client_id` with the `errtraq:` prefix).
+- TI-c, platform roles. `issuer` on AWS Lambda, Cloud Run and Cloudflare: descriptor, requirement rows, bindings,
+  generated Terraform snapshots, env budget checks. Emulated lanes follow the UI-i style; real clouds opt-in and
+  recorded in TODO.
+- TI-d, workload identity by token exchange: `oidc` method (generic, then Kubernetes, GCP ID token, GitHub, GitLab
+  presets) over the existing verifier; claim matching; `jwksUri` caching; the curl example verified against the dev
+  OIDC provider. Offline with local JWKS.
+- TI-e, AWS IAM method: signed `GetCallerIdentity` verification with a pinned STS endpoint and the audience header,
+  tested against a fake STS; decide the function-URL `AWS_IAM` variant here.
+- TI-f (optional, each separately approved): `client_secret` method; KV replay cache and rate limiting with the
+  dedicated-resource decision; mTLS; store-backed registry; `jwksUri` on the `errtraq` preset.
 
 Each slice ends with the standard gate (`pnpm typecheck`, `pnpm lint`, `pnpm test`), a JOURNAL entry, and an
 ARCHITECTURE.md update only after the owner has approved the design.
 
-## 8. Open questions for the owner
+## 11. Open questions for the owner
 
-Q1. Is the first deliverable the operator-custody slice (KMS signing in the CLI, no service), or the service?
-Recommended: both, in that order (TI-a then TI-b); TI-a is useful alone and de-risks the signer.
+Settled by the owner and removed from the list: placement (D1), human sign-in and personal access tokens (D3, so the
+first draft's PAT, no-IdP-org, PAT-honesty and cookie questions no longer exist), the long-lived-credential
+question (short tokens, ask again).
 
-Q2. Do we accept recorded PATs (state, store dependency, whole-store grants for the issuer) or stay stateless
-with short JWTs plus re-login? Recommended: stateless first (TI-b to TI-d); add PATs (TI-e) only if developers
-find repeated login unacceptable. If yes, accept the weaker least-privilege story with a dedicated credentials
-resource as the mitigation, rather than a longer-lived revocable-less JWT.
+Q1. First deliverable: the operator-custody slice (TI-a) then the service (TI-b)? Recommended: yes, in that order;
+TI-a is useful alone and de-risks the signer.
 
-Q3. Orgs with no IdP and no proxy: accept "the operator mints (with KMS custody)" as the answer, or add a
-local-account login (passwords/passkeys) to the issuer? Recommended: do not add accounts; document Cloudflare
-Access one-time PIN or any proxy as the lowest-effort route.
+Q2. Client authentication: adopt `private_key_jwt` as the baseline plus workload identity (token exchange, then AWS)
+as the preferred path, with `client_secret` only as an explicit opt-in and mTLS not built? Recommended: yes, as
+section 4.6.
 
-Q4. How do we keep PAT holders honest without a user directory? Recommended: a PAT has a hard expiry (default 30 days,
-maximum 1 year), is bound to its creator's org and ceiling at creation, and its exchange re-applies the
-issuer's current `grants` to the creator's recorded claims only when the creator re-authenticates; a removed
-IdP user is therefore cut off at PAT expiry or by an admin revoke, and the listing page makes the admin
-revoke possible (admin = a `grants` entry with an extra issuer-only scope such as `issuer:admin`, never an API scope).
-State this limit in the docs.
+Q3. Client registry in the stack config (data, redeploy of the issuer to change) or store-backed with an admin API?
+Recommended: stack config; revisit only if client churn hurts.
 
-Q5. Should the `errtraq` preset gain `jwksUri` so rotation needs no API redeploy? Recommended: no for now; inline
-keys keep the API independent of the issuer. Revisit when rotation redeploys prove painful.
+Q4. Replay protection default: stateless with the 60 s assertion cap and no `jti` cache, KV cache opt-in?
+Recommended: yes; the cache needs a dedicated KV resource to keep least privilege.
 
-Q6. One issuer per stack and per org policy, or multi-tenant? Recommended: one per stack; the issuer's `grants`
-already express several orgs.
+Q5. Lifetimes: default 15 minutes, per-client maximum 1 hour, issuer hard cap 24 hours (and never above the
+`errtraq` preset's cap)? Recommended: yes. Release scripts that run longer set a larger per-client `lifetimeSec`.
 
-Q7. Where does the issuer live on the domain? Recommended: its own origin (`tokens.<domain>`), never a path
-on the API origin, for cookie and CSP isolation.
+Q6. Where does the helper live: a small new dependency-free package (for example `@moriyoshi/errtraq-token-client`) or
+inside `core`? Recommended: a new package, so applications do not depend on all of `core`; its only dependency is
+`core`'s ES256 signing helper, or none if it inlines WebCrypto (justify in the slice report).
 
-Q8. Token ceiling: allow the issuer to mint `erasure:*` and `alerts:*` scopes? Recommended: default `maxScopes`
-to `event:read` and `event:write`, with others opt-in per `grants` entry, because erasure is destructive.
+Q7. Should the `errtraq` preset gain `jwksUri` so signer rotation needs no API redeploy? Recommended: no; inline keys
+keep the API independent of the issuer.
 
-Q9. Default and maximum lifetime at the issuer? Recommended: default 1 h, maximum 24 h (below the verifier's
-cap and the errtraq preset's 90 days); the CLI refreshes rather than the issuer minting long tokens.
+Q8. Is there an existing mTLS fleet that justifies method (d)? Recommended: no; not built.
 
-Q10. Cloudflare and standalone custody (`signer-secret`) accepted as weaker than KMS? Recommended: yes, documented,
-since Workers has no KMS; the operator can instead keep minting with a KMS key from their machine for those stacks.
+Q9. Scope defaults: no implicit scopes; `erasure:*` and `alerts:*` only when a client names them? Recommended: yes.
+
+Q10. For the AWS method, forward a signed `sts:GetCallerIdentity` to STS (portable, needs egress) or rely on a function
+URL with `AWS_IAM` auth (no egress, but fixes the front door)? Recommended: the STS method first; evaluate the URL
+variant in TI-e.
+
+Q11. Should GitHub Actions and GitLab also go through the issuer (one policy and audit point) or keep using their
+presets directly? Recommended: keep the presets for existing users; offer the exchange for owners who want one point.
+
+Q12. `signer-secret` custody on Workers and standalone accepted as weaker than KMS? Recommended: yes, documented; the
+operator may instead mint with a KMS key for those stacks.
+
+Q13. Own origin for the issuer (`tokens.<domain>`), never a path on the API origin? Recommended: yes (it is also the
+assertion audience, so it must be exact).
 
 ## Appendix: repository references
 
 - Verifier and issuers: `packages/http/src/jwt.ts`; settings and presets `packages/core/src/auth-settings.ts`
   (`API_SCOPES`, `ERRTRAQ_ISSUER_PREFIX`, `notBefore`).
 - Signing: `packages/core/src/errtraq-jwt.ts` (`mintErrtraqJwt`, `signJwt`); CLI `packages/cli/src/token.ts`.
-- `whoami` route (`packages/http/src/release-routes.ts`) is how clients and the UI read the principal's scopes.
 - Role precedent: `bootstrap` in `packages/platforms/aws-lambda/src/stack.ts` and ARCHITECTURE.md "Deployed bootstrap".
-- UI sign-in: `packages/ui/src/auth/`; `.agents-docs/WEB_UI_DESIGN.md` "Authentication".
 - Ports: `KV` and `MetaRepo` in `packages/core/src/ports.ts`.
+- Docs the API-side auth model lives in: `docs/content/docs/auth/*.mdx` (`errtraq-keys.mdx`, `ci.mdx`).
+- Standards referenced: RFC 6749 (OAuth 2.0), RFC 7521 and 7523 (assertion grants, JWT client authentication), RFC 8693
+  (token exchange), RFC 8414 (authorization server metadata), RFC 8705 (mTLS client authentication).
