@@ -3035,4 +3035,31 @@ describe("alerts stack section (M7a)", () => {
       issues({ channels: { ops: { type: "slack", urlRef: "" } } }),
     ).toEqual(["alerts.channels.ops.urlRef"]);
   });
+  it("requires plain secret names where secret values are external (Workers)", () => {
+    const check = (channels: unknown, reserved: string[] = []) => {
+      const v = keyedQueue("per-topic", false, true);
+      v.platform.manifest.valueSecrets = "external";
+      v.platform.manifest.reservedBindings = reserved;
+      v.alerts = { channels } as StackConfig["alerts"];
+      return validateStack(v)
+        .filter((issue) => issue.path.startsWith("alerts"))
+        .map((issue) => issue.path);
+    };
+    expect(check({ ops: { type: "slack", urlRef: "OPS_URL" } })).toEqual([]);
+    expect(check({ ops: { type: "slack", urlRef: "alerts/ops" } })).toEqual([
+      "alerts.channels.ops.urlRef",
+    ]);
+    expect(
+      check({
+        hook: {
+          type: "webhook",
+          urlRef: "HOOK_URL",
+          signingSecretRef: "hook-key",
+        },
+      }),
+    ).toEqual(["alerts.channels.hook.signingSecretRef"]);
+    expect(
+      check({ ops: { type: "slack", urlRef: "ERRTRAQ_KV" } }, ["ERRTRAQ_KV"]),
+    ).toEqual(["alerts.channels.ops.urlRef"]);
+  });
 });

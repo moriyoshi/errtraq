@@ -2693,7 +2693,28 @@ function validateAlerts(
   }
   if (!functions.roles.includes("notifier"))
     fail("platform.config.roles", "Alerts require the notifier role");
+  // A platform that keeps secret values outside the generated files (Workers) reads a channel
+  // reference as the name of a secret binding on the notifier, so it must be a plain name.
+  const manifest = stack.platform.manifest;
+  if (manifest.valueSecrets === "external")
+    for (const [name, channel] of Object.entries(stack.alerts.channels))
+      for (const [field, ref] of [
+        ["urlRef", channel.urlRef],
+        ["signingSecretRef", channel.signingSecretRef],
+      ] as const) {
+        if (ref === undefined) continue;
+        const path = `alerts.channels.${name}.${field}`;
+        if (!EXTERNAL_SECRET_NAME.test(ref))
+          fail(
+            path,
+            `Platform ${manifest.id} reads a channel reference as a Worker secret name: letters, digits and underscores, starting with a letter, at most 64 characters (got ${JSON.stringify(ref)})`,
+          );
+        else if (manifest.reservedBindings.includes(ref))
+          fail(path, `Secret name ${ref} is reserved by the platform`);
+      }
 }
+/** Secret binding names on a platform with external secret values (mirrors the Workers rule). */
+const EXTERNAL_SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** Cross-field rules of `subjectIndex` that the schema cannot express. */
 function validateSubjectIndex(

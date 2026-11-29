@@ -166,6 +166,8 @@ export function create({
     bindings.logger ?? createLevelLogger(cfg.logLevel, console, "");
   let closeCurrent: (() => Promise<void>) | undefined;
   let devRequested = false;
+  const loopbackRequested =
+    environment?.ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS === "1";
   /** The development issuers, set up once per process (keys live in the token directory). */
   let devSetup: ReturnType<typeof setUpDev> | undefined;
   const origin = () => {
@@ -247,6 +249,10 @@ export function create({
      */
     async prepare(options: { dev?: boolean } = {}) {
       devRequested = options.dev === true;
+      if (loopbackRequested && !devRequested)
+        logger.warn(
+          "ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS is ignored outside `errtraq dev`",
+        );
       await bindings.store.migrate();
       // The single process owns the archive table too (`errtraq migrate` does the same offline).
       const archive = bindings.archive as
@@ -358,10 +364,13 @@ export function create({
               logger,
               ...(cfg.publicUrl ? { publicUrl: cfg.publicUrl } : {}),
               retryDelay: bindings.queue.capabilities.delay,
-              // Test-only (the alerts end-to-end script): no stack schema exposes it.
+              // Test-only (the alerts end-to-end script): no stack schema exposes it, and the
+              // variable counts only under `errtraq dev` (`prepare({ dev: true })`). A getter, as
+              // the notifier spreads the options on every send and `prepare` runs after `create`.
               sender: {
-                allowInsecureLoopback:
-                  environment?.ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS === "1",
+                get allowInsecureLoopback() {
+                  return devRequested && loopbackRequested;
+                },
               },
             })
           : undefined;

@@ -2538,6 +2538,32 @@ export function kvContract(
       expect(await kv.get("expiring")).toBeNull();
       expect(await kv.get("permanent")).toBe("p");
     });
+    it("keeps a live counter's original expiry on increment (a fixed window)", async () => {
+      if (options.skip?.ttl) return;
+      if (!options.advance)
+        throw new Error("TTL contract needs a controllable clock");
+      const kv = await factory();
+      expect(await kv.increment("window", 1, { ttlSec: 10 })).toBe(1);
+      await options.advance(6000);
+      // A later increment, even with its own ttlSec, neither extends nor resets the expiry.
+      expect(await kv.increment("window", 1, { ttlSec: 10 })).toBe(2);
+      await options.advance(3999);
+      expect(await kv.get("window")).toBe("2");
+      await options.advance(1);
+      expect(await kv.get("window")).toBeNull();
+      // The next increment creates a fresh counter with a fresh window.
+      expect(await kv.increment("window", 1, { ttlSec: 10 })).toBe(1);
+    });
+    it("clears an existing expiry when put has no ttlSec", async () => {
+      if (options.skip?.ttl) return;
+      if (!options.advance)
+        throw new Error("TTL contract needs a controllable clock");
+      const kv = await factory();
+      await kv.put("k", "temporary", { ttlSec: 10 });
+      await kv.put("k", "permanent");
+      await options.advance(60_000);
+      expect(await kv.get("k")).toBe("permanent");
+    });
   });
 }
 

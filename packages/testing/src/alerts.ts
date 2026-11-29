@@ -702,6 +702,18 @@ export function alertPipelineSuite(
           { ruleId: "r1", projectId: c.project.id },
         );
       });
+      it("skips a channel the stack no longer defines and still delivers to the others", async () => {
+        const c = await setup([rule({ channels: ["gone", "ops"] })]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.receiver.requests).toHaveLength(1);
+        expect(c.logger.warn).toHaveBeenCalledWith(
+          "Alert channel is not defined in the stack",
+          expect.objectContaining({ ruleId: "r1", channel: "gone" }),
+        );
+      });
       it("classifies the receiver's answer: 429 delays, 5xx retries, other 4xx acknowledges", async () => {
         const c = await setup([rule()]);
         await c.run([c.claim([{ n: 1, message: "boom" }])]);

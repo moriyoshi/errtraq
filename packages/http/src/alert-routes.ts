@@ -555,7 +555,10 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
       };
     let rules: AlertRule[];
     try {
-      rules = validateAlertRules(next, { channels: channelNames });
+      // Limits and ids over the whole list; channel names only for the rule being written
+      // (`parseRule` did that), so a rule orphaned by a channel the stack dropped cannot block
+      // writes to the others, and can still be edited, repaired or deleted.
+      rules = validateAlertRules(next);
     } catch (error) {
       if (error instanceof AlertRuleError)
         return { response: c.json({ detail: error.message }, 400) };

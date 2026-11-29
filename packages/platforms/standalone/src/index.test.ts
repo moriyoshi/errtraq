@@ -591,10 +591,10 @@ describe("standalone alerts (M7b)", () => {
           return value;
         },
       },
-      // The test-only switch that lets the sender reach a loopback receiver.
+      // The test-only switch that lets the sender reach a loopback receiver (`errtraq dev` only).
       environment: { ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS: "1" },
     });
-    const prepared = await platform.prepare();
+    const prepared = await platform.prepare({ dev: true });
     const project = await deps.store.projects.get(prepared.projectId as never);
     await deps.store.projects.put({
       ...(project as NonNullable<typeof project>),
@@ -635,7 +635,13 @@ describe("standalone alerts (M7b)", () => {
       await new Promise((resolve) => receiver.close(resolve));
     }
   });
-  it("blocks a loopback destination unless the test-only switch is set", async () => {
+  it.each<[string, Record<string, string>]>([
+    ["the test-only switch is unset", {}],
+    [
+      "the switch is set outside errtraq dev",
+      { ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS: "1" },
+    ],
+  ])("blocks a loopback destination when %s", async (_name, environment) => {
     const deps = dependencies();
     const logger = {
       debug: vi.fn(),
@@ -652,6 +658,7 @@ describe("standalone alerts (M7b)", () => {
         read: async (id) =>
           id === "HOOK_URL" ? "http://127.0.0.1:9/hook" : "s3cret",
       },
+      environment,
     });
     const prepared = await platform.prepare();
     const project = await deps.store.projects.get(prepared.projectId as never);
@@ -688,6 +695,9 @@ describe("standalone alerts (M7b)", () => {
       );
       expect(JSON.stringify(logger.error.mock.calls)).not.toContain(
         "127.0.0.1:9",
+      );
+      expect(logger.warn.mock.calls.flat().join(" ").includes("ignored")).toBe(
+        "ERRTRAQ_ALERTS_ALLOW_LOOPBACK_FOR_TESTS" in environment,
       );
     } finally {
       await platform.close();

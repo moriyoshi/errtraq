@@ -526,6 +526,54 @@ describe("the alert rules API", () => {
       );
     });
 
+    it("keeps writing while another rule names a channel the stack dropped", async () => {
+      const c = await setup();
+      const first = (await (await c.create()).json()) as { id: string };
+      const second = (await (
+        await c.create(rule({ name: "Second" }))
+      ).json()) as { id: string };
+      // The stack no longer defines "gone": seed an orphan as a redeploy would leave it.
+      const orphan = async (id: string) => {
+        const project = await c.store.projects.get(c.boot.project.id);
+        await c.store.projects.put({
+          ...(project as NonNullable<typeof project>),
+          alertRules: (project?.alertRules ?? []).map((r) =>
+            r.id === id ? { ...r, channels: ["gone"] } : r,
+          ),
+        });
+      };
+      await orphan(second.id);
+      // GET still lists the orphan, naming its channel.
+      const read = await c.call("GET", `${base}${second.id}/`);
+      expect(read.status).toBe(200);
+      expect(
+        ((await read.json()) as { actions: { service: string }[] }).actions,
+      ).toEqual([{ id: NOTIFY, service: "gone" }]);
+      // Editing the other rule works.
+      const edited = await c.call("PUT", `${base}${first.id}/`, {
+        body: rule({ name: "Renamed" }),
+        etag: await c.etag(),
+      });
+      expect(edited.status).toBe(200);
+      // The rule being written is still checked against the defined channels.
+      const bad = await c.call("PUT", `${base}${first.id}/`, {
+        body: rule({ actions: [{ id: NOTIFY, service: "nowhere" }] }),
+        etag: await c.etag(),
+      });
+      expect(bad.status).toBe(400);
+      // The orphan can be repaired, and deleted.
+      const repaired = await c.call("PUT", `${base}${second.id}/`, {
+        body: rule({ name: "Second" }),
+        etag: await c.etag(),
+      });
+      expect(repaired.status).toBe(200);
+      await orphan(second.id);
+      const deleted = await c.call("DELETE", `${base}${second.id}/`, {
+        etag: await c.etag(),
+      });
+      expect(deleted.status).toBe(204);
+    });
+
     it("enforces the limits: 20 rules, the body size and the throttle range", async () => {
       const c = await setup();
       for (let i = 0; i < 20; i++)
