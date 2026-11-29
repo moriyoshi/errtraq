@@ -5,7 +5,6 @@ import {
   parseErrtraqPrivateJwk,
   publicJwksOf,
   type SecretSource,
-  type TokenSignerManifest,
   verifyEs256Signature,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -25,14 +24,7 @@ export interface Bindings {
   jwk?: string;
 }
 
-// TODO(TI-c): export an `infra` descriptor once `signer` is a stack selection; this adapter has no
-// infrastructure of its own (the Worker secret and the key file are delivered by the platform).
-export const manifest: TokenSignerManifest<Config> = {
-  id: "signer-secret",
-  kind: "signer",
-  configSchema,
-  runtimes: ["node", "workers"],
-};
+export { infra, manifest, secretSigner } from "./stack.js";
 
 /**
  * An ES256 signer over a private JWK held as a secret or a file. This is the weakest custody (the

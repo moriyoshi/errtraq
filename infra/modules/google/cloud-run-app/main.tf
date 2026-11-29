@@ -65,6 +65,10 @@ locals {
   public_api_env = {
     for id, fn in var.functions : id => (contains(fn.http, "api") || contains(fn.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}
   }
+  # The issuer settings reach the issuer service only.
+  issuer_env = {
+    for id, fn in var.functions : id => contains(fn.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}
+  }
   api_env = {
     for id, fn in var.functions : id => contains(fn.http, "api") ? merge(
       var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {},
@@ -112,7 +116,7 @@ resource "google_cloud_run_v2_service" "function" {
       # Secret bindings carry the secret's resource name: the runtime reads the value through the
       # Secret Manager API, so the value never appears in the service configuration.
       dynamic "env" {
-        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], local.public_api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
+        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], local.issuer_env[each.key], local.public_api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
         content {
           name  = env.key
           value = env.value
@@ -337,6 +341,7 @@ locals {
           kind = (
             can(regex("^projects/[^/]+$", binding.resource)) ? "project" :
             can(regex("^projects/_/buckets/[^/]+$", binding.resource)) ? "bucket" :
+            can(regex("^projects/[^/]+/locations/[a-z0-9-]+/keyRings/[A-Za-z0-9_-]+/cryptoKeys/[A-Za-z0-9_-]+$", binding.resource)) ? "crypto_key" :
             can(regex("^projects/[^/]+/topics/[^/]+$", binding.resource)) ? "topic" :
             "unsupported"
           )
@@ -347,6 +352,7 @@ locals {
   project_bindings = { for b in local.bindings : b.key => b if b.kind == "project" }
   bucket_bindings  = { for b in local.bindings : b.key => b if b.kind == "bucket" }
   topic_bindings   = { for b in local.bindings : b.key => b if b.kind == "topic" }
+  key_bindings     = { for b in local.bindings : b.key => b if b.kind == "crypto_key" }
   unsupported      = [for b in local.bindings : b.resource if b.kind == "unsupported"]
   # Cloud SQL IAM database users: one per function service account and instance.
   sql_users = {
@@ -409,6 +415,23 @@ resource "google_pubsub_topic_iam_member" "binding" {
   topic    = element(split("/", each.value.resource), 3)
   role     = each.value.role
   member   = "serviceAccount:${google_service_account.function[each.value.function].email}"
+  dynamic "condition" {
+    for_each = each.value.condition == null ? [] : [each.value.condition]
+    content {
+      title       = condition.value.title
+      description = try(condition.value.description, null)
+      expression  = condition.value.expression
+    }
+  }
+  depends_on = [terraform_data.binding_forms]
+}
+# A Cloud KMS key (the token issuer's signing key): the binding is on that one key, never on the key ring or
+# the project, so the service account can use only it.
+resource "google_kms_crypto_key_iam_member" "binding" {
+  for_each      = local.key_bindings
+  crypto_key_id = each.value.resource
+  role          = each.value.role
+  member        = "serviceAccount:${google_service_account.function[each.value.function].email}"
   dynamic "condition" {
     for_each = each.value.condition == null ? [] : [each.value.condition]
     content {

@@ -6,7 +6,6 @@ import {
   type PublicKeyTokenSigner,
   pemToDer,
   publicJwkFromSpki,
-  type TokenSignerManifest,
   verifyEs256Signature,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -36,14 +35,7 @@ export interface Bindings {
   sleep?: (ms: number) => Promise<void>;
 }
 
-// TODO(TI-c): export an `infra` descriptor over infra/modules/google/kms-signing-key once `signer` is a
-// stack selection (grant: roles/cloudkms.signerVerifier on that one key, to the issuer service account only).
-export const manifest: TokenSignerManifest<Config> = {
-  id: "signer-gcp-kms",
-  kind: "signer",
-  configSchema,
-  runtimes: ["node", "workers"],
-};
+export { gcpKmsSigner, infra, manifest } from "./stack.js";
 
 /**
  * An ES256 signer over a Cloud KMS `EC_SIGN_P256_SHA256` key version. `asymmetricSign` takes the

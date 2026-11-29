@@ -1,4 +1,11 @@
 {
   "title": "Deploying to Google Cloud",
-  "pages": ["index", "build-and-push", "apply", "bootstrap", "cloud-sql"]
+  "pages": [
+    "index",
+    "build-and-push",
+    "apply",
+    "bootstrap",
+    "cloud-sql",
+    "token-issuer"
+  ]
 }

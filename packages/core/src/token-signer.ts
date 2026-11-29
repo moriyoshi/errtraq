@@ -3,8 +3,8 @@
  * KMS, Cloud KMS) and never reach this process, so signing is asynchronous and takes the JWS signing
  * input, not a key. Web-standard APIs and plain byte handling only: it bundles for Workers.
  */
-import type { z } from "zod";
 import type { ErrtraqPublicJwk } from "./errtraq-jwt.js";
+import type { AdapterManifest } from "./stack-model.js";
 
 export interface TokenSigner {
   /** The `kid` header of every token this signer signs: the public key's thumbprint. */
@@ -98,13 +98,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * What a signer package exports as `manifest`. A signer is not a stack selection yet (TI-c adds the
- * `signer` selection and the `infra` descriptor that provisions its key), so this is the
- * adapter manifest without the infrastructure fields.
+ * What a signer package exports as `manifest`: an ordinary adapter manifest of kind `signer`, the
+ * port kind of the stack's `signer` selection (TI-c).
  */
-export interface TokenSignerManifest<C = unknown> {
-  id: string;
+export interface TokenSignerManifest<C = unknown> extends AdapterManifest<C> {
   kind: "signer";
-  configSchema: z.ZodType<C>;
-  runtimes: string[];
 }

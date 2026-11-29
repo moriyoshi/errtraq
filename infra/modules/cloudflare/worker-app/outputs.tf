@@ -6,6 +6,10 @@ output "api_url" {
   value       = length(local.api_urls) > 0 ? local.api_urls[0] : ""
   description = "errtraq-type=string; HTTPS URL of the Worker that serves the API; empty when no Worker serves it or it has no route"
 }
+output "issuer_url" {
+  value       = length(local.issuer_urls) > 0 ? local.issuer_urls[0] : ""
+  description = "errtraq-type=string; HTTPS URL of the token issuer Worker; empty when the role is absent or the operator gave it no route"
+}
 output "bootstrap_url" {
   value       = length(local.bootstrap_urls) > 0 ? local.bootstrap_urls[0] : ""
   description = "errtraq-type=string; HTTPS URL of the bootstrap Worker; empty when the role is absent or the operator gave it no route"

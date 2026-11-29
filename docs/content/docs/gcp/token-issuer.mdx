@@ -1,0 +1,68 @@
+---
+title: Token issuer on Cloud Run
+description: Run the machine-client token issuer as its own service, signing with a Cloud KMS key that only that service account can use.
+---
+
+The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Cloud Run service of its own, on its own URL, that
+signs short-lived errtraq JWTs for the clients you register. The signing key is a Cloud KMS key the stack creates
+(`EC_SIGN_P256_SHA256`, `ASYMMETRIC_SIGN`). Its private half never leaves Cloud KMS.
+
+## Add it to a stack
+
+```ts
+import { defineStack, output, signerPublicJwks, variable } from "@moriyoshi/errtraq-core";
+import { cloudRun } from "@moriyoshi/errtraq-platform-cloud-run/stack";
+import { gcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
+
+export default defineStack({
+  // name, providers, store, queue, blob, kv as in any Cloud Run stack
+  platform: cloudRun({
+    projectId,
+    region,
+    image: variable("CLOUD_RUN_IMAGE"),
+    roles: ["ingest", "api", "consumer", "cron", "issuer"],
+    issuers: [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:my-stack",
+        audience: "errtraq",
+        jwks: signerPublicJwks(), // the KMS key's public half, computed by Terraform
+      },
+    ],
+    tokenIssuer: {
+      publicUrl: variable("ISSUER_URL"), // the issuer's own origin
+      clients: [/* see Machine clients */],
+    },
+  }),
+  signer: gcpKmsSigner({ projectId, location: region }),
+  variables: {
+    CLOUD_RUN_IMAGE: { type: "string", sensitive: false },
+    ISSUER_URL: { type: "string", sensitive: false },
+  },
+  outputs: { issuer_url: output("platform", "issuer_url") },
+});
+```
+
+`stacks/gcp-firestore-issuer.ts` in the repository is a complete example. The role is always its own service and
+exposed over HTTP; its timeout defaults to 10 seconds (`settings.issuer`). Like ingest and the API, it is public through
+the service's own setting (the invoker check is skipped, no grant to `allUsers`), because the application authenticates
+its clients with `private_key_jwt`. `iap` applies to the API service only and is refused together with the issuer role.
+
+`publicUrl` is the origin clients put in their assertions. The service URL is only known after the first apply, so give
+it as a stack variable, and set it to the `issuer_url` output in a second apply, or put your own domain in front of the
+service.
+
+## What the issuer service can do
+
+| | |
+| --- | --- |
+| IAM | `roles/cloudkms.signerVerifier` on that one key (a binding on the crypto key itself, not on the key ring or the project), bound to the issuer service account only. The service has no Firestore, Pub/Sub, GCS or Secret Manager access. |
+| Environment | `ERRTRAQ_SIGNER_KEY_VERSION` (the key version's resource name) and `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes and the client registry: public keys and ids, no secret). Both reach this service only. |
+| Credentials | The service account's own metadata-server token. No key file. |
+
+## Rotating the signing key
+
+Cloud KMS asymmetric keys cannot rotate in place. Create a second signer, list both public keys in the `errtraq`
+issuer's `jwks`, switch the issuer to the new key, and drop the old key after the longest token lifetime. Destroying a
+key version only schedules its destruction (30 days by default, `destroyScheduledDuration`); every token it signed
+stops verifying at once.

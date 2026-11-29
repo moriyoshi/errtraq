@@ -53,10 +53,10 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-zA-Z0-9_-]{1,23}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap"], role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer"], role)]) &&
       contains(["Zip", "Image"], fn.package_type) &&
       fn.ephemeral_storage_mb >= 512 && fn.ephemeral_storage_mb <= 10240 && floor(fn.ephemeral_storage_mb) == fn.ephemeral_storage_mb &&
-      alltrue([for role in fn.http : contains(["ingest", "api"], role) && contains(fn.roles, role)]) &&
+      alltrue([for role in fn.http : contains(["ingest", "api", "issuer"], role) && contains(fn.roles, role)]) &&
       fn.memory_mb >= 128 && fn.memory_mb <= 10240 && floor(fn.memory_mb) == fn.memory_mb &&
       fn.timeout_sec >= 1 && fn.timeout_sec <= 900 && floor(fn.timeout_sec) == fn.timeout_sec &&
       contains(["x86_64", "arm64"], fn.architecture) && length(fn.artifact) > 0 &&
@@ -72,12 +72,15 @@ variable "functions" {
       (!contains(fn.roles, "archive") || (length(fn.roles) == 1 && fn.package_type == "Image" && length(fn.http) == 0)) &&
       # The notifier role (M7) is its own function: it is the only one that calls out to operator-chosen hosts and
       # reads the channel secrets, so it has no URL and is reached only by its queue.
-      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0))
+      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0)) &&
+      # The issuer role (TI-c) is its own function on its own function URL: it alone may sign tokens, so no
+      # other role shares it, and it must be reachable (a token endpoint nobody can call signs nothing).
+      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG")))
     ])
     error_message = "Functions must have valid roles, limits, artifact, distinct bindings and Secrets Manager ARN read grants."
   }
   validation {
-    condition     = alltrue([for role in ["ingest", "api"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
+    condition     = alltrue([for role in ["ingest", "api", "issuer"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
     error_message = "Each HTTP role may be exposed by at most one function."
   }
 }
@@ -230,6 +233,19 @@ variable "auth_config" {
   validation {
     condition     = var.auth_config == null ? true : length(jsonencode(var.auth_config)) <= 3072
     error_message = "auth_config must serialize to at most 3072 bytes (the Lambda environment is limited to 4 KB in total)."
+  }
+}
+variable "issuer_config" {
+  type        = any
+  description = "Settings of the token issuer function (TI-c): the `iss` and `aud` of the tokens it signs, the API's lifetime cap and the policy (publicUrl, lifetimes, the client registry), delivered as JSON in ERRTRAQ_ISSUER_CONFIG to the function that has the issuer role. Public keys and ids only, never a secret. Required exactly when an issuer function exists."
+  default     = null
+  validation {
+    condition     = var.issuer_config == null ? true : length(jsonencode(var.issuer_config)) <= 3072
+    error_message = "issuer_config must serialize to at most 3072 bytes (the Lambda environment is limited to 4 KB in total)."
+  }
+  validation {
+    condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, "issuer")])
+    error_message = "issuer_config is required with an issuer function and invalid without one."
   }
 }
 variable "api_cors_origins" {

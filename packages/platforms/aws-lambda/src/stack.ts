@@ -5,15 +5,22 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  deliveredIssuerConfig,
+  deliveredIssuerConfigBytes,
   hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
+  ISSUER_CONFIG_ENV,
+  ISSUER_ROLE_DEFAULTS,
   isEnvRef,
+  isOutputRef,
   isVariableRef,
+  MAX_ISSUER_CONFIG_BYTES,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
   stackValue,
+  tokenIssuerProblem,
   type VariableRef,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
@@ -60,6 +67,7 @@ const role = z.enum([
   "archive",
   "notifier",
   "bootstrap",
+  "issuer",
 ]);
 /** Where a container-image function finds its image: an ECR image reference, tag or digest. */
 export const IMAGE_URI =
@@ -170,7 +178,9 @@ export const configSchema = z
   .strictObject({
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
-    http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
+    http: z
+      .array(z.enum(["ingest", "api", "issuer"]))
+      .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     logLevel: z
       .union([
@@ -285,6 +295,16 @@ export const configSchema = z
     issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
     /** @deprecated Use `issuers`; accepted as a one-element list. */
     oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+    /**
+     * The token issuer (TI-c, `TOKEN_ISSUER_DESIGN.md`): the `issuer` role's policy, namely the
+     * issuer's own origin (`publicUrl`, the assertion audience: a literal or a stack variable, like
+     * `publicIngestUrl`, because the function's URL is only known after the deploy), the token
+     * lifetimes and the client registry. Required with the `issuer` role and invalid without it.
+     * It needs an `issuers` entry with preset `errtraq` whose `jwks` lists the signer's public key
+     * (`signerPublicJwks()` for a KMS signer). Delivered as ERRTRAQ_ISSUER_CONFIG (JSON) to the
+     * issuer function only.
+     */
+    tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
     /** The development issuer signs anyone in: it exists on the standalone platform only. */
     devIssuer: z
       .unknown()
@@ -369,6 +389,33 @@ export const configSchema = z
       new Set(config.ui.aliases).size === config.ui.aliases.length,
     { message: "ui.aliases must not repeat a name" },
   )
+  .superRefine((config, ctx) => {
+    const issuer = config.roles.includes("issuer");
+    if (issuer !== (config.tokenIssuer !== undefined))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "tokenIssuer is required with the issuer role and invalid without it",
+      });
+    if (!issuer || config.tokenIssuer === undefined) return;
+    const problem = tokenIssuerProblem(config);
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+    else if (
+      deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >
+      MAX_ISSUER_CONFIG_BYTES
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: `tokenIssuer serializes to more than ${MAX_ISSUER_CONFIG_BYTES} bytes; Lambda limits all environment variables together to 4 KB, so use fewer clients or smaller key sets`,
+      });
+    // TODO(TI-d): the function-URL AWS_IAM variant belongs to the AWS IAM bridge.
+    if (config.settings.issuer?.urlAuth === "AWS_IAM")
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "The issuer function URL must be public (urlAuth NONE): clients authenticate to the token endpoint with private_key_jwt, not SigV4",
+      });
+  })
   .refine(
     (config) =>
       config.roles.includes("bootstrap") ===
@@ -380,6 +427,11 @@ export const configSchema = z
   )
   .transform((config) => ({
     ...config,
+    // The issuer role always has its own origin.
+    http:
+      config.roles.includes("issuer") && !config.http.includes("issuer")
+        ? [...config.http, "issuer" as const]
+        : config.http,
     settings: {
       ...config.settings,
       consumer: { timeoutSec: 30, ...config.settings.consumer },
@@ -397,6 +449,9 @@ export const configSchema = z
         : {}),
       ...(config.roles.includes("bootstrap")
         ? { bootstrap: { timeoutSec: 120, ...config.settings.bootstrap } }
+        : {}),
+      ...(config.roles.includes("issuer")
+        ? { issuer: { ...ISSUER_ROLE_DEFAULTS, ...config.settings.issuer } }
         : {}),
     },
   }));
@@ -424,6 +479,8 @@ export const manifest: PlatformManifest = {
   groupedRecordQueues: ["queue-sqs"],
   // M7d: the `notifier` role is a function of its own that consumes `notifications`.
   supportsAlerts: true,
+  // TI-c: the `issuer` role is a function of its own on its own function URL.
+  supportsIssuer: true,
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   infrastructureConfigReferences: {
     logLevel: "string",
@@ -436,6 +493,7 @@ export const manifest: PlatformManifest = {
     "issuers.issuer": "string",
     "issuers.audience": "string",
     "issuers.jwks": "json",
+    "tokenIssuer.publicUrl": "string",
     "proxyAuth.issuer": "string",
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
@@ -451,6 +509,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
     AUTH_CONFIG_ENV,
+    ISSUER_CONFIG_ENV,
     "_HANDLER",
     "_X_AMZN_TRACE_ID",
     "AWS_DEFAULT_REGION",
@@ -475,7 +534,7 @@ function assertVariableReferencesOnly(value: unknown, path: string): void {
     value.forEach((item, i) => {
       assertVariableReferencesOnly(item, `${path}.${i}`);
     });
-  else if (isObject(value) && !isVariableRef(value))
+  else if (isObject(value) && !isVariableRef(value) && !isOutputRef(value))
     for (const [key, item] of Object.entries(value as object))
       assertVariableReferencesOnly(item, `${path}.${key}`);
 }
@@ -518,6 +577,10 @@ function assertEnvironmentFits(
         : 0) +
       (fn === apiFunction && hasAuthSettings(config)
         ? AUTH_CONFIG_ENV.length + authConfigBytes(config)
+        : 0) +
+      (fn.roles.includes("issuer")
+        ? ISSUER_CONFIG_ENV.length +
+          deliveredIssuerConfigBytes(deliveredIssuerConfig(config))
         : 0) +
       (fn === apiFunction && config.publicIngestUrl
         ? envBytes(PUBLIC_INGEST_URL_ENV, config.publicIngestUrl)
@@ -562,6 +625,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     outputs: {
       ingest_url: "string",
       api_url: "string",
+      issuer_url: "string",
       image_repository_url: "string",
       bootstrap_function_name: "string",
       bootstrap_function_arn: "string",
@@ -621,6 +685,19 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     }
     const authConfig = authConfigInput(config, apiFunction);
     assertEnvironmentFits(config, apiFunction, deployment.functions);
+    const issuerFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("issuer"),
+    );
+    if (issuerFunction) {
+      // The token endpoint is public (clients authenticate with private_key_jwt) and answers on its
+      // own origin: never the API's function.
+      if (issuerFunction.roles.length !== 1 || issuerFunction === apiFunction)
+        throw new Error("The issuer role needs a function of its own");
+      if (issuerFunction.settings.urlAuth === "AWS_IAM")
+        throw new Error(
+          "The issuer function URL must be public (urlAuth NONE)",
+        );
+    }
     const publicApiUrl = effectivePublicApiUrl(config) as
       | InfraValue
       | undefined;
@@ -655,6 +732,13 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
         ? { api_cors_origins: config.apiCorsOrigins }
         : {}),
       ...(authConfig ? { auth_config: authConfig } : {}),
+      ...(issuerFunction
+        ? {
+            issuer_config: deliveredIssuerConfig(
+              config,
+            ) as unknown as InfraValue,
+          }
+        : {}),
       ...(config.alarmTopicArn
         ? { alarm_topic_arn: config.alarmTopicArn }
         : {}),

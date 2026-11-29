@@ -49,6 +49,7 @@ const manifestSchema = z.strictObject({
     "kv",
     "catalog",
     "engine",
+    "signer",
   ]),
   configSchema: z.custom<z.ZodType>((v) => v instanceof z.ZodType),
   capabilities: z.record(
@@ -70,6 +71,7 @@ const manifestSchema = z.strictObject({
         "kv",
         "catalog",
         "engine",
+        "signer",
       ]),
     )
     .optional(),
@@ -131,6 +133,7 @@ export const platformSchema = manifestSchema.extend({
   deliversIngestRateLimit: z.boolean().optional(),
   supportsArchive: z.boolean().optional(),
   supportsAlerts: z.boolean().optional(),
+  supportsIssuer: z.boolean().optional(),
   archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
   notifierRoleSettings: z.record(z.string(), z.unknown()).optional(),
 });
@@ -302,6 +305,7 @@ export const rootSchema = z.strictObject({
   blob: selectionSchema,
   archive: selectionSchema.optional(),
   kv: selectionSchema,
+  signer: selectionSchema.optional(),
   features: z
     .strictObject({ notifications: z.boolean().optional() })
     .optional(),

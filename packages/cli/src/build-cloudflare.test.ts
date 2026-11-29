@@ -11,6 +11,7 @@ import { containsLocalPath } from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import loaded from "../../../stacks/cloudflare.js";
 import bootstrap from "../../../stacks/cloudflare-bootstrap.js";
+import issuerStack from "../../../stacks/cloudflare-issuer.js";
 import uiStack from "../../../stacks/cloudflare-ui.js";
 import { buildStack } from "./build.js";
 import { generateInfra } from "./infra.js";
@@ -70,6 +71,36 @@ describe("Cloudflare build", () => {
       await readFile(resolve(output, "bootstrap/index.mjs"), "utf8"),
     ).toContain("ERRTRAQ_BOOTSTRAP_TOKEN");
     expect(await readdir(output)).not.toContain("bundle.zip");
+  }, 60000);
+  it("builds the issuer Worker with the signer and the token endpoint only", async () => {
+    const output = resolve(temp, "cf-issuer");
+    const manifest = await buildStack(
+      issuerStack,
+      repo,
+      output,
+      resolve(repo, "stacks/cloudflare-issuer.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+      "issuer",
+    ]);
+    const bundle = await readFile(resolve(output, "issuer/index.mjs"), "utf8");
+    expect(bundle).not.toMatch(/from\s*"node:/);
+    expect(bundle).toContain("ERRTRAQ_ISSUER_CONFIG");
+    expect(bundle).toContain("ERRTRAQ_SIGNER_JWK");
+    // No D1, R2 or queue adapter: the Worker's plan holds the signer alone. (The shared Worker
+    // handler module still carries the ingest and API apps; nothing builds them without adapters.)
+    expect(bundle).not.toContain("ERRTRAQ_STORE_D1");
+    expect(bundle).not.toContain("ERRTRAQ_BLOB_R2");
+    expect(containsLocalPath(bundle, repo)).toBe(false);
+    for (const id of ["api", "ingest", "consumer", "cron"]) {
+      const other = await readFile(resolve(output, id, "index.mjs"), "utf8");
+      // Only the issuer Worker's plan names the signer's secret binding.
+      expect(other, id).not.toContain("ERRTRAQ_SIGNER_JWK");
+    }
   }, 60000);
   it("generates Terraform that uploads each bundle by its relative path", async () => {
     const build = resolve(temp, "cf-infra-build");

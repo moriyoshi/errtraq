@@ -4,15 +4,22 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  deliveredIssuerConfig,
+  deliveredIssuerConfigBytes,
   hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
+  ISSUER_CONFIG_ENV,
+  ISSUER_ROLE_DEFAULTS,
   isEnvRef,
+  isOutputRef,
   isVariableRef,
+  MAX_ISSUER_CONFIG_BYTES,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
   stackValue,
+  tokenIssuerProblem,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -87,6 +94,7 @@ const role = z.enum([
   "archive",
   "notifier",
   "bootstrap",
+  "issuer",
 ]);
 /**
  * An IAM member that may invoke the bootstrap service. Only named principals: `allUsers` and
@@ -193,7 +201,9 @@ export const configSchema = z
     region: z.string().regex(/^[a-z]+-[a-z]+[0-9]+$/),
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
-    http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
+    http: z
+      .array(z.enum(["ingest", "api", "issuer"]))
+      .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     /** Container image of every function (built by `errtraq build`, pushed by the operator, D12). */
     image: configReference(z.string().regex(IMAGE_REFERENCE)),
@@ -269,6 +279,15 @@ export const configSchema = z
     issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
     /** @deprecated Use `issuers`; accepted as a one-element list. */
     oidc: z.custom<AuthSettingsInput["oidc"]>(isObject).optional(),
+    /**
+     * The token issuer (TI-c, `TOKEN_ISSUER_DESIGN.md`): the `issuer` role's policy, namely the
+     * issuer's own origin (`publicUrl`, the assertion audience: a literal or a stack variable,
+     * because the service URL is only known after the deploy), the token lifetimes and the client
+     * registry. Required with the `issuer` role and invalid without it. It needs an `issuers` entry
+     * with preset `errtraq` whose `jwks` lists the signer's public key (`signerPublicJwks()` for a
+     * KMS signer). Delivered as ERRTRAQ_ISSUER_CONFIG (JSON) to the issuer service only.
+     */
+    tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
     /** The development issuer signs anyone in: it exists on the standalone platform only. */
     devIssuer: z
       .unknown()
@@ -302,6 +321,32 @@ export const configSchema = z
       config.operatorMembers.length === 0 || config.roles.includes("bootstrap"),
     { message: "operatorMembers is only valid with the bootstrap role" },
   )
+  .superRefine((config, ctx) => {
+    const issuer = config.roles.includes("issuer");
+    if (issuer !== (config.tokenIssuer !== undefined))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "tokenIssuer is required with the issuer role and invalid without it",
+      });
+    if (!issuer || config.tokenIssuer === undefined) return;
+    const problem = tokenIssuerProblem(config);
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+    else if (
+      deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >
+      MAX_ISSUER_CONFIG_BYTES
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: `tokenIssuer serializes to more than ${MAX_ISSUER_CONFIG_BYTES} bytes; use fewer clients or smaller key sets`,
+      });
+    if (config.iap)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "iap applies to the API service only; the issuer service is public (clients authenticate with private_key_jwt)",
+      });
+  })
   .refine(
     (config) =>
       config.roles.includes("bootstrap") ===
@@ -381,7 +426,15 @@ export const configSchema = z
       ...(config.roles.includes("bootstrap")
         ? { bootstrap: { timeoutSec: 120, ...config.settings.bootstrap } }
         : {}),
+      ...(config.roles.includes("issuer")
+        ? { issuer: { ...ISSUER_ROLE_DEFAULTS, ...config.settings.issuer } }
+        : {}),
     },
+    // The issuer role always has its own origin.
+    http:
+      config.roles.includes("issuer") && !config.http.includes("issuer")
+        ? [...config.http, "issuer" as const]
+        : config.http,
   }));
 export type Config = z.input<typeof configSchema>;
 type Resolved = z.output<typeof configSchema>;
@@ -419,6 +472,7 @@ export const manifest: PlatformManifest = {
     "issuers.issuer": "string",
     "issuers.audience": "string",
     "issuers.jwks": "json",
+    "tokenIssuer.publicUrl": "string",
     "proxyAuth.issuer": "string",
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
@@ -433,6 +487,8 @@ export const manifest: PlatformManifest = {
   supportsArchive: false,
   // M7d: the `notifier` role is a service of its own that consumes `notifications` over push.
   supportsAlerts: true,
+  // TI-c: the `issuer` role is a service of its own on its own URL.
+  supportsIssuer: true,
   reservedBindings: [
     "PORT",
     "ERRTRAQ_HOST",
@@ -451,6 +507,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_API_URL_ENV,
     PUBLIC_INGEST_URL_ENV,
     AUTH_CONFIG_ENV,
+    ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
     UI_DIR_ENV,
   ],
@@ -466,7 +523,7 @@ function assertVariableReferencesOnly(value: unknown, path: string): void {
     value.forEach((item, i) => {
       assertVariableReferencesOnly(item, `${path}.${i}`);
     });
-  else if (isObject(value) && !isVariableRef(value))
+  else if (isObject(value) && !isVariableRef(value) && !isOutputRef(value))
     for (const [key, item] of Object.entries(value as object))
       assertVariableReferencesOnly(item, `${path}.${key}`);
 }
@@ -631,6 +688,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     outputs: {
       ingest_url: "string",
       api_url: "string",
+      issuer_url: "string",
       bootstrap_url: "string",
       service_account_emails: { map: "string" },
     },
@@ -662,6 +720,14 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     }
     const authConfig = authConfigInput(config, apiFunction);
     assertEnvironmentFits(config, apiFunction);
+    const issuerFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("issuer"),
+    );
+    if (
+      issuerFunction &&
+      (issuerFunction.roles.length !== 1 || issuerFunction === apiFunction)
+    )
+      throw new Error("The issuer role needs a service of its own");
     const cloudSql = deployment.functions.some((fn) =>
       fn.envBindings.some(
         (item) => item.binding.name === "ERRTRAQ_POSTGRES_INSTANCE",
@@ -687,6 +753,13 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
         ? { api_cors_origins: config.apiCorsOrigins }
         : {}),
       ...(authConfig ? { auth_config: authConfig } : {}),
+      ...(issuerFunction
+        ? {
+            issuer_config: deliveredIssuerConfig(
+              config,
+            ) as unknown as InfraValue,
+          }
+        : {}),
       ...(config.iap ? { iap: { members: config.iap.members } } : {}),
       oidc_audience: config.oidcAudience,
       operator_members: config.operatorMembers,

@@ -7,8 +7,10 @@ import { sqsQueue } from "../packages/adapters/queue-sqs/dist/stack.js";
 import { postgres } from "../packages/adapters/store-sql/dist/postgres-stack.js";
 import {
   configReference,
+  deliveredIssuerConfig,
   deriveDeployment,
   env,
+  isOutputRef,
   isVariableRef,
   out,
   output,
@@ -23,9 +25,25 @@ import { awsLambda } from "../packages/platforms/aws-lambda/dist/stack.js";
 import shared from "../stacks/aws-dynamodb.ts";
 import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
+import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
 
 const policy = JSON.stringify({ Version: "2012-10-17", Statement: [] });
+// The signing key's public half the mock KMS data source returns (a real P-256 key): the key set the
+// signer module must compute from it (`public_jwks`), as the API's errtraq issuer entry carries it.
+const SIGNER_JWKS = {
+  keys: [
+    {
+      kty: "EC",
+      crv: "P-256",
+      x: "jRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sI",
+      y: "x0OSvR6_bjdrexj2nusnAe0CASDRPFhAmjr-22_a0D0",
+      kid: "y1AEx78n54rBmcc81nznfzt2JGBP86UPJCjWSkizbW0",
+      alg: "ES256",
+      use: "sig",
+    },
+  ],
+};
 // The archive and api roles run from the container image (D6), so an archive stack needs its URI.
 const imagePlatform = awsLambda({
   roles: ["ingest", "api", "consumer", "record", "cron"],
@@ -57,6 +75,9 @@ export const fixtures = {
   "per-topic": perTopic,
   // M7d: alerts add the `notifier` function (its queue trigger and the channel secret reads).
   alerts: alertsExample,
+  // TI-c: the token issuer function on its own function URL, with a KMS signing key whose
+  // kms:Sign and kms:GetPublicKey grant belongs to that function only.
+  issuer: issuerExample,
   "grouped-shared": variant(shared, {
     recordMode: "grouped",
     platform: awsLambda({
@@ -523,7 +544,7 @@ output "test_cors" {
   value = { for id, url in aws_lambda_function_url.http : id => try(sort(one(url.cors).allow_origins), []) }
 }
 output "test_http" {
-  value = { for role in ["ingest", "api"] : role => local.role_urls[role] if local.role_urls[role] != "" }
+  value = { for role in ["ingest", "api", "issuer"] : role => local.role_urls[role] if local.role_urls[role] != "" }
 }
 `;
 const queueProbe = `
@@ -538,6 +559,9 @@ const test = `mock_provider "aws" {
   mock_data "aws_partition" { defaults = { partition = "aws" } }
   mock_data "aws_region" { defaults = { region = "us-east-1" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/test" } }
+  # The signing key: a v4-shaped id (the public key data source validates it) and a real P-256 public key.
+  mock_resource "aws_kms_key" { defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-42cd-92ef-1234567890ab", key_id = "1234abcd-12ab-42cd-92ef-1234567890ab" } }
+  mock_data "aws_kms_public_key" { defaults = { public_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==" } }
   mock_resource "aws_sqs_queue" { defaults = { arn = "arn:aws:sqs:us-east-1:123456789012:test" } }
   mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-east-1:123456789012:rule/test" } }
   mock_resource "aws_lambda_function_url" { defaults = { function_url = "https://example.invalid/" } }
@@ -646,6 +670,52 @@ function assertBootstrapScope(name, stack, view) {
     throw new Error(`Incorrect administrator secret scope in ${name}`);
 }
 
+/** Independent access matrix for the issuer role: the signer's grant and key id, and nothing else. */
+function assertIssuerScope(name, stack, view) {
+  const withIssuer = stack.platform.config.roles.includes("issuer");
+  const issuer = view.functions.filter((fn) => fn.roles.includes("issuer"));
+  if (issuer.length !== (withIssuer ? 1 : 0))
+    throw new Error(`Unexpected issuer function count in ${name}`);
+  const signerItems = (fn) =>
+    [...fn.envBindings, ...fn.secretBindings, ...fn.platformBindings].filter(
+      (item) => item.selection === "signer",
+    );
+  // No other function receives the signing grant, the key id or the key secret.
+  for (const fn of view.functions.filter(
+    (item) => !item.roles.includes("issuer"),
+  ))
+    if (
+      fn.policies.some((grant) => grant.selection === "signer") ||
+      signerItems(fn).length ||
+      fn.secretReads.some((item) => item.selection === "signer")
+    )
+      throw new Error(`Function ${fn.id} receives the signer in ${name}`);
+  const fn = issuer[0];
+  if (!fn) return;
+  if (
+    JSON.stringify(fn.roles) !== JSON.stringify(["issuer"]) ||
+    JSON.stringify(fn.http) !== JSON.stringify(["issuer"]) ||
+    view.triggers.some((trigger) => trigger.functionId === fn.id)
+  )
+    throw new Error(
+      `The issuer must be its own HTTP function without triggers in ${name}`,
+    );
+  const grants = fn.policies
+    .map((item) => `${item.selection}:${item.capability}`)
+    .sort();
+  if (JSON.stringify(grants) !== JSON.stringify(["signer:sign"]))
+    throw new Error(`Incorrect issuer grants in ${name}: ${grants}`);
+  const others = [...fn.envBindings, ...fn.secretBindings].filter(
+    (item) => item.selection !== "signer" && item.selection !== "queue",
+  );
+  if (others.some((item) => item.purpose !== "config"))
+    throw new Error(
+      `The issuer function receives a resource binding in ${name}`,
+    );
+  if (fn.secretReads.length)
+    throw new Error(`The issuer function reads a secret in ${name}`);
+}
+
 export function prepareRoot(parent, name, version) {
   const stack = fixtures[name];
   if (!stack) throw new Error(`Unknown generated root fixture ${name}`);
@@ -717,6 +787,7 @@ export function prepareRoot(parent, name, version) {
     }
   }
   assertBootstrapScope(name, stack, view);
+  assertIssuerScope(name, stack, view);
   const options = {
     outputDirectory: target,
     modulesDirectory: modules,
@@ -777,6 +848,7 @@ export function prepareRoot(parent, name, version) {
       (function sort(v) {
         if (v && typeof v === "object" && !Array.isArray(v)) {
           if (isVariableRef(v)) return stack.variables[v.name].default;
+          if (isOutputRef(v)) return sort(SIGNER_JWKS);
           return Object.fromEntries(
             Object.keys(v)
               .sort()
@@ -820,13 +892,26 @@ export function prepareRoot(parent, name, version) {
                 : `https://${stack.platform.config.ui.aliases[0]}`,
             }
           : {}),
+        // The module delivers the issuer settings to the issuer function only (keys sorted).
+        ...(fn.roles.includes("issuer")
+          ? {
+              ERRTRAQ_ISSUER_CONFIG: sortedJson(
+                deliveredIssuerConfig(stack.platform.config),
+              ),
+            }
+          : {}),
         // The module delivers the sign-in settings as JSON (keys sorted, as jsonencode does).
         ...(fn.http.includes("api") &&
-        (stack.platform.config.oidc || stack.platform.config.proxyAuth)
+        (stack.platform.config.oidc ||
+          stack.platform.config.proxyAuth ||
+          stack.platform.config.issuers)
           ? {
               ERRTRAQ_AUTH_CONFIG: sortedJson({
                 ...(stack.platform.config.oidc
                   ? { oidc: stack.platform.config.oidc }
+                  : {}),
+                ...(stack.platform.config.issuers
+                  ? { issuers: stack.platform.config.issuers }
                   : {}),
                 ...(stack.platform.config.proxyAuth
                   ? { proxy: stack.platform.config.proxyAuth }

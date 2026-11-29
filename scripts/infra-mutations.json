@@ -2561,8 +2561,8 @@
     "provider": "google",
     "module": "kms-signing-key",
     "file": "main.tf",
-    "find": "resource = google_kms_crypto_key.this.id\n      }])",
-    "replace": "resource = google_kms_key_ring.this.id\n      }])"
+    "find": "resource = local.key_resource\n      }])",
+    "replace": "resource = \"projects/${var.project_id}/locations/${var.location}/keyRings/${google_kms_key_ring.this.name}\"\n      }])"
   },
   {
     "id": "kms-gcp-destroy-window-short",
@@ -3309,5 +3309,329 @@
     "provider": "cloudflare",
     "root": "cloudflare-erasure",
     "operation": "cf-erasure-secret-to-ingest"
+  },
+  {
+    "id": "kms-aws-jwk-x-offset",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "range(36, 78)",
+    "replace": "range(35, 77)"
+  },
+  {
+    "id": "kms-aws-jwk-y-shift",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "(local.sextets[78 + j] % 4) * 16",
+    "replace": "(local.sextets[78 + j] % 4) * 8"
+  },
+  {
+    "id": "kms-aws-jwk-x-tail-unmasked",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "local.b64url[local.sextets[78] - local.sextets[78] % 4]",
+    "replace": "local.b64url[local.sextets[78]]"
+  },
+  {
+    "id": "kms-aws-jwk-kid-key-order",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "{\\\"crv\\\":\\\"P-256\\\",\\\"kty\\\":\\\"EC\\\",",
+    "replace": "{\\\"kty\\\":\\\"EC\\\",\\\"crv\\\":\\\"P-256\\\","
+  },
+  {
+    "id": "kms-aws-jwk-shape-unchecked",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "condition     = local.spki_ok",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "kms-aws-jwk-alg-changed",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "alg = \"ES256\", use = \"sig\"",
+    "replace": "alg = \"RS256\", use = \"sig\""
+  },
+  {
+    "id": "kms-aws-jwk-prefix-unchecked",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": " && substr(local.spki_text, 0, 36) == \"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\"",
+    "replace": ""
+  },
+  {
+    "id": "kms-gcp-jwk-x-offset",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "range(36, 78)",
+    "replace": "range(35, 77)"
+  },
+  {
+    "id": "kms-gcp-jwk-y-shift",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "(local.sextets[78 + j] % 4) * 16",
+    "replace": "(local.sextets[78 + j] % 4) * 8"
+  },
+  {
+    "id": "kms-gcp-jwk-x-tail-unmasked",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "local.b64url[local.sextets[78] - local.sextets[78] % 4]",
+    "replace": "local.b64url[local.sextets[78]]"
+  },
+  {
+    "id": "kms-gcp-jwk-kid-key-order",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "{\\\"crv\\\":\\\"P-256\\\",\\\"kty\\\":\\\"EC\\\",",
+    "replace": "{\\\"kty\\\":\\\"EC\\\",\\\"crv\\\":\\\"P-256\\\","
+  },
+  {
+    "id": "kms-gcp-jwk-shape-unchecked",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "condition     = local.spki_ok",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "kms-gcp-jwk-alg-changed",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "alg = \"ES256\", use = \"sig\"",
+    "replace": "alg = \"RS256\", use = \"sig\""
+  },
+  {
+    "id": "kms-gcp-jwk-prefix-unchecked",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": " && substr(local.spki_text, 0, 36) == \"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\"",
+    "replace": ""
+  },
+  {
+    "id": "kms-gcp-key-resource-name",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "cryptoKeys/${google_kms_crypto_key.this.name}\"",
+    "replace": "cryptoKeys/other\""
+  },
+  {
+    "id": "lambda-issuer-config-everywhere",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "contains(each.value.roles, \"issuer\") && var.issuer_config != null ?",
+    "replace": "var.issuer_config != null ?"
+  },
+  {
+    "id": "lambda-issuer-grouped-allowed",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"issuer\") || (length(fn.roles) == 1 && length(fn.http) == 1 &&",
+    "replace": "(!contains(fn.roles, \"issuer\") || (length(fn.http) == 1 &&"
+  },
+  {
+    "id": "lambda-issuer-unexposed-allowed",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, \"issuer\") && !contains(keys(fn.environment), \"ERRTRAQ_ISSUER_CONFIG\")",
+    "replace": "length(fn.roles) == 1 && !contains(keys(fn.environment), \"ERRTRAQ_ISSUER_CONFIG\")"
+  },
+  {
+    "id": "lambda-issuer-config-optional",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, \"issuer\")])",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "lambda-issuer-url-missing",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "for role in [\"ingest\", \"api\", \"issuer\"] : role => length",
+    "replace": "for role in [\"ingest\", \"api\"] : role => length"
+  },
+  {
+    "id": "lambda-issuer-twice",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "alltrue([for role in [\"ingest\", \"api\", \"issuer\"] : length(",
+    "replace": "alltrue([for role in [\"ingest\", \"api\"] : length("
+  },
+  {
+    "id": "run-issuer-config-everywhere",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "contains(fn.roles, \"issuer\") && var.issuer_config != null ?",
+    "replace": "var.issuer_config != null ?"
+  },
+  {
+    "id": "run-key-binding-project-wide",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "/cryptoKeys/[A-Za-z0-9_-]+$\", binding.resource)) ? \"crypto_key\" :",
+    "replace": "/cryptoKeys/[A-Za-z0-9_-]+$\", binding.resource)) ? \"project\" :"
+  },
+  {
+    "id": "run-key-binding-to-api",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "crypto_key_id = each.value.resource\n  role          = each.value.role\n  member        = \"serviceAccount:${google_service_account.function[each.value.function].email}\"",
+    "replace": "crypto_key_id = each.value.resource\n  role          = each.value.role\n  member        = \"serviceAccount:${google_service_account.function[\"api\"].email}\""
+  },
+  {
+    "id": "run-issuer-private-allowed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "contains(fn.http, \"issuer\") && fn.public && !contains",
+    "replace": "contains(fn.http, \"issuer\") && !contains"
+  },
+  {
+    "id": "run-issuer-grouping-allowed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"issuer\") || (length(fn.roles) == 1 && length(fn.http) == 1 &&",
+    "replace": "(!contains(fn.roles, \"issuer\") || (length(fn.http) == 1 &&"
+  },
+  {
+    "id": "run-issuer-url-missing",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "outputs.tf",
+    "find": "for role in [\"ingest\", \"api\", \"issuer\", \"bootstrap\"] : role",
+    "replace": "for role in [\"ingest\", \"api\", \"bootstrap\"] : role"
+  },
+  {
+    "id": "run-issuer-config-optional",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, \"issuer\")])",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "cf-worker-issuer-vars-everywhere",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "contains(fn.roles, \"issuer\") ? local.issuer_vars : {},",
+    "replace": "local.issuer_vars,"
+  },
+  {
+    "id": "cf-worker-issuer-grouping-allowed",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "variables.tf",
+    "find": "length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, \"issuer\") && fn.exposure.kind != \"none\"",
+    "replace": "length(fn.http) == 1 && contains(fn.http, \"issuer\") && fn.exposure.kind != \"none\""
+  },
+  {
+    "id": "cf-worker-issuer-unrouted-allowed",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "variables.tf",
+    "find": " && contains(fn.http, \"issuer\") && fn.exposure.kind != \"none\"",
+    "replace": " && contains(fn.http, \"issuer\")"
+  },
+  {
+    "id": "cf-worker-issuer-url-role",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "contains(var.functions[id].http, \"issuer\") && local.urls[id] != \"\"",
+    "replace": "contains(var.functions[id].http, \"api\") && local.urls[id] != \"\""
+  },
+  {
+    "id": "cf-worker-issuer-config-optional",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "variables.tf",
+    "find": "condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, \"issuer\")])",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "root-issuer-drop-signing-policy",
+    "root": "issuer",
+    "operation": "issuer-drop-signing-policy"
+  },
+  {
+    "id": "root-issuer-signing-policy-to-api",
+    "root": "issuer",
+    "operation": "issuer-signing-policy-to-api"
+  },
+  {
+    "id": "root-issuer-key-id-to-api",
+    "root": "issuer",
+    "operation": "issuer-key-id-to-api"
+  },
+  {
+    "id": "root-issuer-drop-config",
+    "root": "issuer",
+    "operation": "issuer-drop-config"
+  },
+  {
+    "id": "root-issuer-drop-jwks",
+    "root": "issuer",
+    "operation": "issuer-drop-jwks"
+  },
+  {
+    "id": "gcp-root-issuer-drop-key-binding",
+    "provider": "google",
+    "root": "gcp-fs-issuer",
+    "operation": "gcp-issuer-drop-key-binding"
+  },
+  {
+    "id": "gcp-root-issuer-key-binding-to-api",
+    "provider": "google",
+    "root": "gcp-fs-issuer",
+    "operation": "gcp-issuer-key-binding-to-api"
+  },
+  {
+    "id": "gcp-root-issuer-key-version-to-api",
+    "provider": "google",
+    "root": "gcp-fs-issuer",
+    "operation": "gcp-issuer-key-version-to-api"
+  },
+  {
+    "id": "gcp-root-issuer-private",
+    "provider": "google",
+    "root": "gcp-fs-issuer",
+    "operation": "gcp-issuer-private"
+  },
+  {
+    "id": "cf-root-issuer-drop-secret",
+    "provider": "cloudflare",
+    "root": "cloudflare-issuer",
+    "operation": "cf-issuer-drop-secret"
+  },
+  {
+    "id": "cf-root-issuer-secret-to-api",
+    "provider": "cloudflare",
+    "root": "cloudflare-issuer",
+    "operation": "cf-issuer-secret-to-api"
+  },
+  {
+    "id": "cf-root-issuer-unexposed",
+    "provider": "cloudflare",
+    "root": "cloudflare-issuer",
+    "operation": "cf-issuer-unexposed"
+  },
+  {
+    "id": "cf-root-issuer-d1-binding",
+    "provider": "cloudflare",
+    "root": "cloudflare-issuer",
+    "operation": "cf-issuer-d1-binding"
   }
 ]

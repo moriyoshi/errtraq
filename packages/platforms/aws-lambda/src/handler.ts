@@ -5,6 +5,10 @@ export {
 } from "./bootstrap-handler.js";
 export { awsBootstrapVault } from "./bootstrap-vault.js";
 export { type LambdaCredentials, lambdaAwsCredentials } from "./credentials.js";
+export {
+  createIssuerHandler,
+  type IssuerHandlerOptions,
+} from "./issuer-handler.js";
 export { createSecretsManagerSource, SecretReadError } from "./secrets.js";
 export { createDirectoryUiHandler } from "./ui-files.js";
 

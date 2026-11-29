@@ -77,6 +77,26 @@ export function googleRoleContract(directory) {
         violations.push(
           `${file}: invoker_iam_disabled not tied to the public flag (${match[1].trim()})`,
         );
+    // Cloud KMS grants are on one crypto key (the token issuer's signing key) and nothing wider: no key ring,
+    // project or location binding, whose members could use every key in it.
+    for (const match of text.matchAll(/resource "(google_kms_\w+_iam_\w+)"/g))
+      if (match[1] !== "google_kms_crypto_key_iam_member")
+        violations.push(
+          `${file}: KMS grant on ${match[1]} (use a crypto key binding)`,
+        );
+    for (const match of text.matchAll(
+      /resource "google_kms_crypto_key_iam_member"[\s\S]*?\n\}/g,
+    ))
+      if (
+        !/crypto_key_id\s*=\s*each\.value\.resource\b/.test(match[0]) ||
+        !/local\.key_bindings/.test(match[0]) ||
+        !/member\s*=\s*"serviceAccount:\$\{google_service_account\.function\[each\.value\.function\]\.email\}"/.test(
+          match[0],
+        )
+      )
+        violations.push(
+          `${file}: KMS key grant not limited to the binding's key and its own function's service account`,
+        );
     // IAP is enabled only on the service the iap variable selects (the API), and the accessor
     // role goes only to the members of that variable.
     for (const match of text.matchAll(/iap_enabled\s*=\s*([^\n]*)/g))

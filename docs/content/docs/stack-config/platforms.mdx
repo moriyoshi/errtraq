@@ -18,8 +18,8 @@ Runs everything in one Node.js process.
 
 ## awsLambda
 
-Roles are `ingest`, `api`, `consumer`, `record`, `cron` and `bootstrap`. The defaults are the first four of those minus
-`record`, each as its own function.
+Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `bootstrap` and `issuer`. The defaults are the first four of
+those minus `record`, each as its own function.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -33,6 +33,7 @@ Roles are `ingest`, `api`, `consumer`, `record`, `cron` and `bootstrap`. The def
 | `vpcSubnetIds`, `vpcSecurityGroupIds` | none | Place functions in an existing VPC. Set both. Accepts literals or `variable()` references. |
 | `artifactBucket` | none | Existing same-region S3 bucket for content-addressed ZIPs, uploaded by Terraform. Without it ZIPs upload directly and the CLI rejects ZIPs above 50 MB. |
 | `bootstrapSecretName` | none | Required with the `bootstrap` role, invalid without it. |
+| `tokenIssuer` | none | The [token issuer](/docs/aws/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
 | `alarmTopicArn` | none | Existing SNS topic notified by function alarms. |
 
 errtraq creates no VPC, subnets, security groups, NAT gateway or endpoints; it only attaches functions to the ones you
@@ -56,13 +57,14 @@ names; enable it only when needed.
 | `settings.<role>.maxInstances` | `2` with Cloud SQL, `20` otherwise | Per-role instance cap; see [connection limits](/docs/gcp/cloud-sql#connection-limits). |
 | `pushServiceAccountId`, `schedulerServiceAccountId` | `<stack>-push`, `<stack>-scheduler` | Invoker service account IDs. |
 | `oidcAudience` | `errtraq-push` | Audience for push, Scheduler and bootstrap tokens. |
+| `tokenIssuer` | none | The [token issuer](/docs/gcp/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
 
 See [Google Cloud deployment](/docs/gcp) for ingress, service account and bootstrap guidance.
 
 ## cloudflare
 
 `cloudflare({ accountId, ... })` from `@moriyoshi/errtraq-platform-cloudflare/stack`. Roles are `ingest`, `api`, `consumer`,
-`cron`, `bootstrap`, `archive` and `notifier`; the defaults are the first four, each as its own Worker. Recording is
+`cron`, `bootstrap`, `archive`, `notifier` and `issuer`; the defaults are the first four, each as its own Worker. Recording is
 direct only: there is no `record` role and grouped mode is rejected.
 
 | Option | Default | Description |
@@ -75,6 +77,7 @@ direct only: there is no `record` role and grouped mode is rejected.
 | `apiCorsOrigins` | none | Exact origins allowed to call the API from a browser. The bundled UI is same origin and needs none. |
 | `ui` | none | `{ directory }`: serve the built UI as static assets of the API Worker. The API role needs its own Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
 | `issuers`, `proxyAuth` | none | Sign-in settings (see [signing in](/docs/auth)). `proxyAuth` takes signed assertions such as the `cloudflare-access` preset; unsigned identity headers are refused. Together they must serialize to at most 5 KB. |
+| `tokenIssuer` | none | The [token issuer](/docs/cloudflare/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; needs `exposure.issuer` and a `signer`. |
 | `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |
 | `logLevel` | `info` | `debug`, `info`, `warn` or `error`; accepts `variable()`. |
 | `bootstrapSecretName` | `errtraq-dsn` | The key under which the bootstrap Worker keeps the DSN document. |

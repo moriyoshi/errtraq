@@ -13,7 +13,8 @@ export type PortKind =
   | "archive"
   | "kv"
   | "catalog"
-  | "engine";
+  | "engine"
+  | "signer";
 export type FunctionRole =
   | "ingest"
   | "api"
@@ -22,7 +23,8 @@ export type FunctionRole =
   | "cron"
   | "archive"
   | "notifier"
-  | "bootstrap";
+  | "bootstrap"
+  | "issuer";
 export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "ingest",
   "api",
@@ -32,6 +34,7 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "archive",
   "notifier",
   "bootstrap",
+  "issuer",
 ];
 /**
  * Roles that are never grouped into the shared function. `bootstrap` carries administrative
@@ -41,13 +44,18 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
  * timeout and `/tmp` sizing, and holds the archive write grants no other role has; sharing it
  * would put a 200 MB native payload on the hot ingest path. `notifier` (M7) is the only role that
  * calls out to operator-chosen hosts and the only one that reads the channel secrets: sharing a
- * function with ingest would give the hot path that egress and those secrets.
+ * function with ingest would give the hot path that egress and those secrets. `issuer` (TI-c) is
+ * the only role that may sign tokens: sharing a function would hand the signing grant (or the
+ * signing key secret) to every role in it, so a flaw in any API route could mint tokens for any org.
  */
 export const ALWAYS_SPLIT_ROLES: readonly FunctionRole[] = [
   "archive",
   "notifier",
   "bootstrap",
+  "issuer",
 ];
+/** Defaults of the issuer role: a signature is one KMS call or one local ECDSA operation. */
+export const ISSUER_ROLE_DEFAULTS = { timeoutSec: 10 };
 /** Defaults of the archive role: the 60% budget batch loop and a DuckDB init need headroom (D6). */
 export const ARCHIVE_ROLE_DEFAULTS = { timeoutSec: 300, memoryMb: 1024 };
 /**
@@ -201,6 +209,13 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
    * `NOTIFIER_ROLE_DEFAULTS` (a timeout, which a Worker does not have: it sets none).
    */
   notifierRoleSettings?: Record<string, unknown>;
+  /**
+   * True when the platform can run the `issuer` role (an HTTP-exposed function that holds the
+   * stack's `signer`). Absent means it cannot: a stack that deploys the role or selects a
+   * `signer` is rejected on such a platform instead of silently ignoring it. The function
+   * platforms (TI-c) set it; standalone serves the issuer from its own `tokenIssuer` setting.
+   */
+  supportsIssuer?: boolean;
 }
 export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;
@@ -323,6 +338,13 @@ export const output = (
   name,
   ...(path.length ? { path } : {}),
 });
+/**
+ * The `signer` selection's public key set (`{ keys: [...] }`), for the `jwks` of the API's `errtraq`
+ * issuer entry: the KMS modules compute it from the key's public half, so the API trusts exactly the
+ * key the issuer signs with and a rotation is one more key in the list.
+ */
+export const signerPublicJwks = (): OutputRef =>
+  output("signer", "public_jwks");
 export const stackValue = (
   name: StackRef["name"],
   provider?: string,
@@ -639,6 +661,11 @@ export interface StackConfig {
   blob: AdapterSelection;
   archive?: AdapterSelection;
   kv: AdapterSelection;
+  /**
+   * The token signer (TI-c): `signer-secret`, `signer-aws-kms` or `signer-gcp-kms`. Present exactly
+   * when the platform deploys the `issuer` role; only that role receives its grant or secret.
+   */
+  signer?: AdapterSelection;
   features?: { notifications?: boolean };
   requirements?: Record<string, Record<string, CapabilityValue>>;
 }

@@ -7,6 +7,7 @@
     "api_url": "string",
     "bootstrap_url": "string",
     "ingest_url": "string",
+    "issuer_url": "string",
     "service_account_emails": {
       "api": "string",
       "bootstrap": "string",
@@ -74,6 +75,19 @@
       "sign": {
         "primary": "json-document"
       }
+    },
+    "public_jwks": {
+      "keys": [
+        {
+          "alg": "string",
+          "crv": "string",
+          "kid": "string",
+          "kty": "string",
+          "use": "string",
+          "x": "string",
+          "y": "string"
+        }
+      ]
     },
     "public_key": "string"
   },

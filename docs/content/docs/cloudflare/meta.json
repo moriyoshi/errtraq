@@ -1,4 +1,10 @@
 {
   "title": "Deploying to Cloudflare",
-  "pages": ["index", "build-and-apply", "bootstrap", "ui-and-archive"]
+  "pages": [
+    "index",
+    "build-and-apply",
+    "bootstrap",
+    "ui-and-archive",
+    "token-issuer"
+  ]
 }

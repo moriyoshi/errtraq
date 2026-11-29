@@ -227,6 +227,24 @@
       "@moriyoshi/errtraq-core/blob": ["packages/core/src/blob.ts"],
       "@moriyoshi/errtraq-core/kv": ["packages/core/src/kv.ts"],
       "@moriyoshi/errtraq-core/store": ["packages/core/src/store.ts"],
+      "@moriyoshi/errtraq-signer-aws-kms/stack": [
+        "packages/adapters/signer-aws-kms/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-signer-gcp-kms/stack": [
+        "packages/adapters/signer-gcp-kms/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-signer-secret/stack": [
+        "packages/adapters/signer-secret/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-signer-aws-kms/runtime": [
+        "packages/adapters/signer-aws-kms/src/runtime.ts"
+      ],
+      "@moriyoshi/errtraq-signer-gcp-kms/runtime": [
+        "packages/adapters/signer-gcp-kms/src/runtime.ts"
+      ],
+      "@moriyoshi/errtraq-signer-secret/runtime": [
+        "packages/adapters/signer-secret/src/runtime.ts"
+      ],
       "@moriyoshi/errtraq-kv-dynamodb/runtime": [
         "packages/adapters/kv-dynamodb/src/runtime.ts"
       ],

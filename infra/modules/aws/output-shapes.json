@@ -33,6 +33,19 @@
         "primary": "json-document"
       }
     },
+    "public_jwks": {
+      "keys": [
+        {
+          "alg": "string",
+          "crv": "string",
+          "kid": "string",
+          "kty": "string",
+          "use": "string",
+          "x": "string",
+          "y": "string"
+        }
+      ]
+    },
     "public_key": "string"
   },
   "lambda-app": {
@@ -41,6 +54,7 @@
     "bootstrap_function_name": "string",
     "image_repository_url": "string",
     "ingest_url": "string",
+    "issuer_url": "string",
     "ui_bucket_name": "string",
     "ui_distribution_id": "string",
     "ui_domain_name": "string"

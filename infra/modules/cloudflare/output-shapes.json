@@ -29,6 +29,7 @@
     "api_url": "string",
     "bootstrap_url": "string",
     "ingest_url": "string",
+    "issuer_url": "string",
     "script_names": {
       "api": "string",
       "bootstrap": "string",

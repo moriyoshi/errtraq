@@ -88,6 +88,17 @@ variable "functions" {
   }
   validation {
     condition = alltrue([for id, fn in var.functions :
+      # The issuer role (TI-c) is its own Worker on its own route, and the only one that holds the signing key secret.
+      !contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && fn.exposure.kind != "none")
+    ])
+    error_message = "The issuer Worker serves the issuer role alone, over HTTP, on a route of its own (workers_dev or custom_domain)."
+  }
+  validation {
+    condition     = length([for fn in values(var.functions) : fn if contains(fn.http, "issuer")]) <= 1
+    error_message = "At most one Worker may serve the issuer role."
+  }
+  validation {
+    condition = alltrue([for id, fn in var.functions :
       !contains(fn.roles, "bootstrap") || (contains(fn.secret_names, "ERRTRAQ_BOOTSTRAP_TOKEN") && length(fn.http) == 0)
     ])
     error_message = "The bootstrap Worker serves no ingest or API role and needs the ERRTRAQ_BOOTSTRAP_TOKEN secret."
@@ -97,6 +108,19 @@ variable "api_cors_origins" {
   type        = any
   description = "Origins allowed to call the API from a browser (a list of exact origins); delivered as the JSON variable ERRTRAQ_API_CORS_ORIGINS to every Worker that serves the API. Null adds no CORS headers."
   default     = null
+}
+variable "issuer_config" {
+  type        = any
+  description = "Settings of the token issuer Worker (TI-c): the `iss` and `aud` of the tokens it signs, the API's lifetime cap and the policy (publicUrl, lifetimes, the client registry); delivered as the JSON variable ERRTRAQ_ISSUER_CONFIG to the Worker that has the issuer role. Public keys and ids only. Required exactly when an issuer Worker exists."
+  default     = null
+  validation {
+    condition     = var.issuer_config == null ? true : length(jsonencode(var.issuer_config)) <= 4096
+    error_message = "issuer_config must serialize to at most 4096 bytes (Workers limit one variable to 5 KB)."
+  }
+  validation {
+    condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, "issuer")])
+    error_message = "issuer_config is required with an issuer Worker and invalid without one."
+  }
 }
 variable "queue_consumers" {
   type = map(object({

@@ -10,6 +10,7 @@ import {
 import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import loaded from "../../../stacks/gcp-firestore.js";
+import issuerStack from "../../../stacks/gcp-firestore-issuer.js";
 import uiStack from "../../../stacks/gcp-firestore-ui.js";
 import { buildStack, cloudRunDockerfile } from "./build.js";
 import { CLOUD_RUN_ARTIFACT, generateInfra } from "./infra.js";
@@ -90,6 +91,38 @@ describe("Cloud Run build", () => {
     expect(
       await readFile(resolve(output, "ingest/index.mjs"), "utf8"),
     ).not.toContain("ERRTRAQ_UI_DIR");
+  }, 60000);
+  it("builds the issuer service with the Cloud KMS signer and the token endpoint only", async () => {
+    const output = resolve(temp, "gcp-issuer");
+    const manifest = await buildStack(
+      issuerStack,
+      repo,
+      output,
+      resolve(repo, "stacks/gcp-firestore-issuer.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+      "issuer",
+    ]);
+    const bundle = await readFile(resolve(output, "issuer/index.mjs"), "utf8");
+    expect(containsLocalPath(bundle, repo)).toBe(false);
+    expect(bundle).toContain("ERRTRAQ_ISSUER_CONFIG");
+    expect(bundle).toContain("client-assertion-type:jwt-bearer");
+    expect(bundle).toContain("cloudkms.googleapis.com");
+    // No ingest or API app and no Firestore code.
+    expect(bundle).not.toContain("x-sentry-auth");
+    expect(bundle).not.toContain("firestore.googleapis.com");
+    for (const id of ["api", "ingest", "consumer", "cron"]) {
+      const other = await readFile(resolve(output, id, "index.mjs"), "utf8");
+      expect(other, id).not.toContain("cloudkms.googleapis.com");
+      // The issuer app (its assertion check) is bundled into the issuer service alone.
+      expect(other, id).not.toContain("client-assertion-type:jwt-bearer");
+    }
+    const dockerfile = await readFile(resolve(output, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("/app/issuer/index.mjs");
   }, 60000);
   it("builds one bundle per function plus the Dockerfile, with no local paths", async () => {
     const output = resolve(temp, "gcp");

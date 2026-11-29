@@ -626,6 +626,237 @@ run "api_settings_reach_only_the_api_service" {
     error_message = "The values are delivered as given (JSON for the list and the settings), and IAP stays off without var.iap."
   }
 }
+# TI-c: the issuer service holds the signing-key binding (on the one key), and nothing else does.
+run "issuer_service_with_the_signing_key_binding" {
+  command = apply
+  override_resource {
+    target = google_service_account.function["issuer"]
+    values = {
+      email = "issuer-sa@example-project.iam.gserviceaccount.com"
+      name  = "projects/example-project/serviceAccounts/issuer-sa@example-project.iam.gserviceaccount.com"
+    }
+  }
+  variables {
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = true
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+      issuer = {
+        roles         = ["issuer"]
+        http          = ["issuer"]
+        public        = true
+        command       = ["node", "/app/issuer/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = { ERRTRAQ_SIGNER_KEY_VERSION = "projects/example-project/locations/europe-west1/keyRings/example-token-signing/cryptoKeys/issuer/cryptoKeyVersions/1" }
+        secrets       = {}
+        policies      = [jsonencode([{ role = "roles/cloudkms.signerVerifier", resource = "projects/example-project/locations/europe-west1/keyRings/example-token-signing/cryptoKeys/issuer" }])]
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", apiMaxLifetimeSec = 86400, tokenIssuer = { publicUrl = "https://tokens.example.com", clients = [] } }
+  }
+  assert {
+    condition = (
+      length(google_kms_crypto_key_iam_member.binding) == 1 &&
+      one(values(google_kms_crypto_key_iam_member.binding)).crypto_key_id == "projects/example-project/locations/europe-west1/keyRings/example-token-signing/cryptoKeys/issuer" &&
+      one(values(google_kms_crypto_key_iam_member.binding)).role == "roles/cloudkms.signerVerifier" &&
+      one(values(google_kms_crypto_key_iam_member.binding)).member == "serviceAccount:issuer-sa@example-project.iam.gserviceaccount.com" &&
+      length(google_project_iam_member.binding) == 0
+    )
+    error_message = "The issuer service account alone gets signerVerifier, on the one key (a cryptoKeys binding, never project-wide)."
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.function["issuer"].invoker_iam_disabled == true &&
+      output.issuer_url == "https://mock-service-abc123-ew.a.run.app" &&
+      length(google_cloud_run_v2_service_iam_member.push) == 0 && length(google_cloud_run_v2_service_iam_member.scheduler) == 0
+    )
+    error_message = "The issuer service is public through invoker_iam_disabled and has its own URL (no allUsers grant)."
+  }
+  assert {
+    condition = alltrue([
+      for id, service in google_cloud_run_v2_service.function : (
+        length([for env in service.template[0].containers[0].env : env.name if env.name == "ERRTRAQ_ISSUER_CONFIG" || env.name == "ERRTRAQ_SIGNER_KEY_VERSION"]) == (id == "issuer" ? 2 : 0)
+      )
+    ])
+    error_message = "The issuer settings and the key version reach the issuer service only."
+  }
+}
+run "reject_a_key_ring_wide_binding" {
+  command = plan
+  variables {
+    functions = {
+      issuer = {
+        roles         = ["issuer"]
+        http          = ["issuer"]
+        public        = true
+        command       = ["node", "/app/issuer/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = [jsonencode([{ role = "roles/cloudkms.signerVerifier", resource = "projects/example-project/locations/europe-west1/keyRings/example-token-signing" }])]
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [terraform_data.binding_forms]
+}
+run "reject_a_private_issuer" {
+  command = plan
+  variables {
+    functions = {
+      issuer = {
+        roles         = ["issuer"]
+        http          = ["issuer"]
+        public        = false
+        command       = ["node", "/app/issuer/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "reject_a_grouped_issuer" {
+  command = plan
+  variables {
+    functions = {
+      shared = {
+        roles         = ["api", "issuer"]
+        http          = ["api", "issuer"]
+        public        = true
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "reject_an_issuer_sharing_a_service_with_another_role" {
+  command = plan
+  variables {
+    functions = {
+      shared = {
+        roles         = ["consumer", "issuer"]
+        http          = ["issuer"]
+        public        = true
+        command       = ["node", "/app/shared/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "reject_issuer_settings_without_an_issuer" {
+  command = plan
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.issuer_config]
+}
+run "reject_an_issuer_without_settings" {
+  command = plan
+  variables {
+    functions = {
+      issuer = {
+        roles         = ["issuer"]
+        http          = ["issuer"]
+        public        = true
+        command       = ["node", "/app/issuer/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 10
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.issuer_config]
+}
 # M7d: the notifier renders issue links, so it receives the public API origin too; no other service does.
 run "public_api_url_reaches_the_notifier" {
   command = apply

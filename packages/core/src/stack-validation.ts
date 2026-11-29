@@ -817,6 +817,7 @@ export function selections(stack: StackConfig): Map<string, AdapterSelection> {
     "blob",
     "archive",
     "kv",
+    "signer",
   ] as const) {
     const selection = stack[key];
     if (selection) add(key, selection);
@@ -1214,7 +1215,7 @@ function inspect(input: unknown): {
   if (new Set(functions.http ?? []).size !== (functions.http ?? []).length)
     fail("platform.config.http", "Duplicate HTTP role");
   for (const roleName of functions.http ?? []) {
-    if (roleName !== "ingest" && roleName !== "api")
+    if (roleName !== "ingest" && roleName !== "api" && roleName !== "issuer")
       fail("platform.config.http", `Role ${roleName} has no HTTP app`);
     if (!functions.roles.includes(roleName))
       fail("platform.config.http", `Platform does not deploy ${roleName}`);
@@ -1228,6 +1229,7 @@ function inspect(input: unknown): {
     // TODO(G-archive): the archive tier on GCP is deferred (GCP_PLAN D14).
     fail("archive", `Platform ${platform.id} does not support an archive yet`);
   validateSubjectIndex(stack, fail);
+  validateIssuer(stack, platform.supportsIssuer === true, functions, fail);
   validateAlerts(stack, platform.supportsAlerts === true, functions, fail);
   if (
     stack.archiveRetentionDays !== undefined &&
@@ -1326,8 +1328,18 @@ function inspect(input: unknown): {
     }
     if (REF in value) {
       const keys = Object.keys(value).sort();
+      // The one module output a platform config may carry: the signer's public key set, as the
+      // `jwks` of the API's errtraq issuer (TI-c, design 7.2). It is rendered into the module input
+      // only; a runtime never resolves it.
+      const signerJwks =
+        isOutputRef(value) &&
+        owner === "platform" &&
+        platform.supportsIssuer === true &&
+        value.selection === "signer" &&
+        /^platform\.config\.issuers\.\d+\.jwks$/.test(path);
       if (
         configMode &&
+        !signerJwks &&
         !(
           isVariableRef(value) ||
           (isEnvRef(value) && value.phase === "runtime")
@@ -2666,6 +2678,41 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
       ),
     };
   });
+}
+
+/**
+ * Cross-field rules of the token issuer (TI-c). The `issuer` role and the `signer` selection exist
+ * together or not at all: a role without a signer could not sign, and a signer without the role
+ * would be a key (or a grant) delivered to nothing, so both are rejected rather than ignored. The
+ * role is always HTTP-exposed (its own origin) and the platform must be able to run it.
+ */
+function validateIssuer(
+  stack: StackConfig,
+  platformSupportsIssuer: boolean,
+  functions: PlatformConfig,
+  fail: (path: string, message: string) => void,
+): void {
+  const role = functions.roles.includes("issuer");
+  if (!role && !stack.signer) return;
+  if (!platformSupportsIssuer) {
+    fail(
+      role ? "platform.config.roles" : "signer",
+      `Platform ${stack.platform.manifest.id} does not deploy the issuer role through the stack (a standalone stack sets tokenIssuer instead)`,
+    );
+    return;
+  }
+  if (role && !stack.signer)
+    fail("signer", "The issuer role requires a signer selection");
+  if (!role && stack.signer)
+    fail(
+      "platform.config.roles",
+      "A signer selection requires the issuer role",
+    );
+  if (role && !(functions.http ?? []).includes("issuer"))
+    fail(
+      "platform.config.http",
+      "The issuer role serves its own origin: add issuer to http",
+    );
 }
 
 /**

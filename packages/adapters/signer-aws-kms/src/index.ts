@@ -10,7 +10,6 @@ import {
   type ErrtraqPublicJwk,
   type PublicKeyTokenSigner,
   publicJwkFromSpki,
-  type TokenSignerManifest,
   verifyEs256Signature,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -43,14 +42,7 @@ export interface Bindings {
   signal?: AbortSignal;
 }
 
-// TODO(TI-c): export an `infra` descriptor over infra/modules/aws/kms-signing-key once `signer` is a
-// stack selection (grants: kms:Sign and kms:GetPublicKey on that one key, to the issuer function only).
-export const manifest: TokenSignerManifest<Config> = {
-  id: "signer-aws-kms",
-  kind: "signer",
-  configSchema,
-  runtimes: ["node", "workers"],
-};
+export { awsKmsSigner, infra, manifest } from "./stack.js";
 
 function regionOf(
   config: z.output<typeof configSchema>,

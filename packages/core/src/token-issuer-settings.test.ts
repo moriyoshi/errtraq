@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { env } from "./stack-model.js";
+import { env, variable } from "./stack-model.js";
 import {
+  deliveredIssuerConfig,
+  deliveredIssuerConfigBytes,
+  ISSUER_CONFIG_ENV,
+  MAX_ISSUER_CONFIG_BYTES,
+  parseDeliveredIssuerConfig,
   parseScopeParameter,
   parseTokenIssuerSettings,
   resolveTokenGrant,
@@ -260,5 +265,81 @@ describe("resolveTokenGrant", () => {
     expect(parseScopeParameter(null)).toBeUndefined();
     expect(parseScopeParameter("a  b a")).toEqual(["a", "b"]);
     expect(parseScopeParameter("")).toEqual([]);
+  });
+});
+
+describe("the issuer settings a function platform delivers", () => {
+  const delivered = () =>
+    deliveredIssuerConfig({ issuers: [errtraqIssuer], tokenIssuer: base() });
+  it("takes iss and aud from the errtraq entry and the cap from its maxLifetimeSec", () => {
+    expect(delivered()).toMatchObject({
+      issuer: "errtraq:prod",
+      audience: "errtraq",
+      apiMaxLifetimeSec: 86400,
+    });
+    expect(
+      deliveredIssuerConfig({
+        issuers: [{ ...errtraqIssuer, audience: "", maxLifetimeSec: 3600 }],
+        tokenIssuer: base(),
+      }),
+    ).toMatchObject({ audience: "errtraq", apiMaxLifetimeSec: 3600 });
+  });
+  it("is refused without the errtraq entry or the policy", () => {
+    expect(() => deliveredIssuerConfig({ tokenIssuer: base() })).toThrow(
+      /errtraq/,
+    );
+    expect(() => deliveredIssuerConfig({ issuers: [errtraqIssuer] })).toThrow(
+      /tokenIssuer/,
+    );
+  });
+  it("round-trips through the environment value into resolved settings", () => {
+    const parsed = parseDeliveredIssuerConfig(JSON.stringify(delivered()));
+    expect(parsed.issuer).toBe("errtraq:prod");
+    expect(parsed.audience).toBe("errtraq");
+    expect(parsed.settings).toMatchObject({
+      publicUrl: "https://tokens.example.com",
+      lifetimeSec: TOKEN_ISSUER_DEFAULT_LIFETIME_SEC,
+    });
+    expect(parsed.settings.clients.map((c) => c.id)).toEqual(["release-bot"]);
+  });
+  it("fails closed on a missing, malformed or over-reaching value", () => {
+    expect(() => parseDeliveredIssuerConfig(undefined)).toThrow(
+      new RegExp(ISSUER_CONFIG_ENV),
+    );
+    expect(() => parseDeliveredIssuerConfig("")).toThrow(/not set/);
+    expect(() => parseDeliveredIssuerConfig("[]")).toThrow(/object/);
+    expect(() => parseDeliveredIssuerConfig("{")).toThrow(/valid JSON/);
+    expect(() =>
+      parseDeliveredIssuerConfig(
+        JSON.stringify({ ...delivered(), extra: true }),
+      ),
+    ).toThrow(/unknown setting extra/);
+    expect(() =>
+      parseDeliveredIssuerConfig(
+        JSON.stringify({ ...delivered(), issuer: "https://idp.example.com" }),
+      ),
+    ).toThrow(/errtraq issuer/);
+    // A token cap above what the API accepts is refused at the runtime too.
+    expect(() =>
+      parseDeliveredIssuerConfig(
+        JSON.stringify({
+          ...delivered(),
+          apiMaxLifetimeSec: 3600,
+          tokenIssuer: base({ maxLifetimeSec: 7200 }),
+        }),
+      ),
+    ).toThrow(/exceeds/);
+  });
+  it("counts a reference as a placeholder when sizing the value", () => {
+    const small = deliveredIssuerConfigBytes(delivered());
+    const withReference = deliveredIssuerConfigBytes(
+      deliveredIssuerConfig({
+        issuers: [errtraqIssuer],
+        tokenIssuer: base({ publicUrl: variable("ISSUER_URL") }),
+      }),
+    );
+    expect(small).toBeGreaterThan(200);
+    expect(small).toBeLessThan(MAX_ISSUER_CONFIG_BYTES);
+    expect(withReference).toBeGreaterThan(0);
   });
 });

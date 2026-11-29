@@ -9,8 +9,9 @@ and gets back an errtraq JWT, short-lived and limited to one organization and a 
 client. It is for machines only: no login page, no cookies, no refresh tokens.
 
 Nobody has to distribute a long-lived token. The API never calls the issuer; it verifies the token it gets against the
-public key of the `errtraq` issuer, exactly as for [errtraq-signed JWTs](/docs/auth/errtraq-keys). The issuer is
-available on the standalone platform today; the cloud platforms follow.
+public key of the `errtraq` issuer, exactly as for [errtraq-signed JWTs](/docs/auth/errtraq-keys). The issuer runs on
+every platform except Kubernetes: in the standalone process (below), and as the `issuer` role of its own function on
+[AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and [Cloudflare Workers](/docs/cloudflare/token-issuer).
 
 If your workload already has an OIDC identity (GitHub Actions, GitLab CI, Kubernetes, a GCP service account), trust
 that token directly in `issuers` with `grants` (see [CI providers](/docs/auth/ci)); the issuer is for everything that
@@ -80,7 +81,28 @@ Rules, all checked when the stack is validated (and again at start):
   to start otherwise.
 
 The signing key is as sensitive as the API's trust in it: whoever holds it mints tokens for any organization and scope
-the `errtraq` issuer accepts. A key file or secret is the weakest custody; the cloud platforms will use a KMS key.
+the `errtraq` issuer accepts. A key file or secret is the weakest custody. On AWS Lambda and Cloud Run the key lives in
+a KMS key that only the issuer can ask to sign and nobody can export; Cloudflare Workers have no KMS, so the key is a
+Worker secret.
+
+## On the cloud platforms
+
+The `tokenIssuer` settings (`publicUrl`, lifetimes, `clients`) and the `errtraq` entry in `issuers` are the same as on
+standalone, and every rule above applies. What changes is where the signer comes from and how it is deployed:
+
+- The `issuer` role is a function of its own (never grouped with another role) with its own URL. It is the only
+  function that holds the signing key, and it holds no store, queue, blob or KV access at all.
+- The signer is a stack selection, `signer`, next to `store` and `queue`: `awsKmsSigner()` on AWS Lambda,
+  `gcpKmsSigner({ projectId, location })` on Cloud Run, `secretSigner({ secret })` on Cloudflare Workers. The KMS ones
+  create the key; the `errtraq` issuer entry takes the key's public set from the module with `jwks: signerPublicJwks()`,
+  so the API trusts exactly the key the issuer signs with.
+- `signer.kid` is not written anywhere by hand: it is the thumbprint of the public key, computed from the key itself.
+- `publicUrl` is the issuer's own origin (a custom domain in front of its URL, or the URL once known) as a literal or
+  a stack variable; it must not be the API's or the UI's.
+
+See [AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and
+[Cloudflare Workers](/docs/cloudflare/token-issuer) for a complete stack on each. Workload identity from AWS IAM roles
+(no stored key at all) is a later addition; until then an AWS workload uses a `private_key_jwt` key too.
 
 ## The endpoint
 

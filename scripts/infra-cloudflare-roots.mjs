@@ -28,9 +28,11 @@ export const cloudflareFixtures = {
   // M7d: alerts add the `notifier` Worker, the `notifications` queue consumer and the channel
   // secret names (secret_text bindings set outside Terraform).
   "cloudflare-alerts": await load("cloudflare-alerts.ts"),
+  // TI-c: the token issuer Worker (its own route, the signing key as a Worker secret, no resource bindings).
+  "cloudflare-issuer": await load("cloudflare-issuer.ts"),
 };
 // The sign-in, CORS and UI-hash variables are compared by name (their values are JSON and a hash).
-const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256"]`;
+const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_ISSUER_CONFIG"]`;
 const probe = `
 output "test_bindings" {
   value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
@@ -55,6 +57,7 @@ const test = `mock_provider "cloudflare" {
 }
 variables {
   public_ingest_url = "https://ingest.example.com"
+  ISSUER_JWKS       = "{\\"keys\\":[{\\"kty\\":\\"EC\\",\\"crv\\":\\"P-256\\",\\"alg\\":\\"ES256\\",\\"use\\":\\"sig\\",\\"kid\\":\\"k\\",\\"x\\":\\"BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w\\",\\"y\\":\\"HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8\\"}]}"
 }
 # A plan needs every binding to be known: the script bindings derive from module outputs.
 run "bindings_known_at_plan" {
@@ -268,6 +271,7 @@ export function prepareCloudflareRoot(parent, name, version) {
           ...(fn.http.includes("api") && config.ui
             ? ["ERRTRAQ_UI_ASSETS_SHA256"]
             : []),
+          ...(fn.roles.includes("issuer") ? ["ERRTRAQ_ISSUER_CONFIG"] : []),
         ].sort(),
       ]),
     ),
@@ -292,6 +296,12 @@ export function prepareCloudflareRoot(parent, name, version) {
     `${JSON.stringify({ output: Object.fromEntries(Object.entries(expectations).map(([key, value]) => [key, { value }])) }, null, 2)}\n`,
   );
   mkdirSync(resolve(target, "tests"), { recursive: true });
-  writeFileSync(resolve(target, "tests/root.tftest.hcl"), test);
+  // The issuer key set is a stack variable of the issuer fixture only.
+  writeFileSync(
+    resolve(target, "tests/root.tftest.hcl"),
+    name === "cloudflare-issuer"
+      ? test
+      : test.replace(/^ {2}ISSUER_JWKS .*\n/m, ""),
+  );
   return target;
 }

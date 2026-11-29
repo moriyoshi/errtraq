@@ -8,6 +8,7 @@ import {
   API_SCOPES,
   type ApiScope,
   checkHttpsUrl,
+  ERRTRAQ_DEFAULT_AUDIENCE,
   ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
   ERRTRAQ_ISSUER_PREFIX,
   ERRTRAQ_MAX_LIFETIME_SEC,
@@ -363,4 +364,91 @@ export function resolveTokenGrant(
   );
   const lifetimeSec = Math.min(cap, client.lifetimeSec ?? settings.lifetimeSec);
   return { ok: true, org: client.org, scopes, lifetimeSec };
+}
+
+/** Environment variable that carries the issuer role's settings (JSON) on a function platform. */
+export const ISSUER_CONFIG_ENV = "ERRTRAQ_ISSUER_CONFIG";
+/** The serialized issuer settings stay well under the 4 KB Lambda environment limit. */
+export const MAX_ISSUER_CONFIG_BYTES = 3072;
+
+/**
+ * What the issuer role needs besides its signer: the `iss` and `aud` of the tokens it signs (the
+ * API's `errtraq` issuer entry, so the two always agree), the API's lifetime cap and the policy
+ * (`publicUrl`, lifetimes, the client registry). Delivered as one JSON environment value; it holds
+ * public keys and ids only, never a secret.
+ */
+export interface DeliveredIssuerConfig {
+  issuer: string;
+  audience: string;
+  apiMaxLifetimeSec: number;
+  tokenIssuer: Record<string, unknown>;
+}
+
+/**
+ * The delivered value for a platform config (stack time): the `errtraq` issuer entry names `iss`
+ * and `aud`, and its `maxLifetimeSec` bounds the issuer. References stay in place, so the platform
+ * module renders them; call `tokenIssuerProblem` first.
+ */
+export function deliveredIssuerConfig(config: {
+  tokenIssuer?: unknown;
+  issuers?: unknown;
+}): DeliveredIssuerConfig {
+  const errtraq = errtraqIssuerOf(config.issuers);
+  if (!errtraq || !isRecord(config.tokenIssuer))
+    throw new Error(
+      'The issuer role needs tokenIssuer settings and an issuers entry with preset "errtraq"',
+    );
+  const cap = errtraq.maxLifetimeSec;
+  return {
+    issuer: errtraq.issuer,
+    audience: errtraq.audience || ERRTRAQ_DEFAULT_AUDIENCE,
+    apiMaxLifetimeSec:
+      typeof cap === "number" ? cap : ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
+    tokenIssuer: config.tokenIssuer,
+  };
+}
+
+/** JSON size of the delivered value with each reference counted as a 256-byte placeholder. */
+export function deliveredIssuerConfigBytes(
+  value: DeliveredIssuerConfig,
+): number {
+  return new TextEncoder().encode(
+    JSON.stringify(withoutReferences(value).value),
+  ).length;
+}
+
+/** Parse what the function platform delivered: the resolved settings and the token identity. */
+export function parseDeliveredIssuerConfig(text: string | undefined): {
+  issuer: string;
+  audience: string;
+  settings: TokenIssuerSettings;
+} {
+  if (text === undefined || text === "")
+    throw new Error(`${ISSUER_CONFIG_ENV} is not set`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`${ISSUER_CONFIG_ENV} is not valid JSON`);
+  }
+  if (!isRecord(raw)) throw new Error(`${ISSUER_CONFIG_ENV} must be an object`);
+  exactKeys(
+    raw,
+    ["issuer", "audience", "apiMaxLifetimeSec", "tokenIssuer"],
+    ISSUER_CONFIG_ENV,
+  );
+  if (
+    typeof raw.issuer !== "string" ||
+    !raw.issuer.startsWith(ERRTRAQ_ISSUER_PREFIX)
+  )
+    throw new Error(`${ISSUER_CONFIG_ENV}.issuer must be an errtraq issuer`);
+  if (typeof raw.audience !== "string" || !raw.audience)
+    throw new Error(`${ISSUER_CONFIG_ENV}.audience is required`);
+  const settings = parseTokenIssuerSettings(raw.tokenIssuer, {
+    apiMaxLifetimeSec:
+      typeof raw.apiMaxLifetimeSec === "number"
+        ? raw.apiMaxLifetimeSec
+        : ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
+  });
+  return { issuer: raw.issuer, audience: raw.audience, settings };
 }

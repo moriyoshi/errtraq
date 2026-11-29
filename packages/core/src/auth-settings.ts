@@ -1,5 +1,5 @@
-import type { EnvRef, VariableRef } from "./stack-model.js";
-import { isEnvRef, isVariableRef } from "./stack-model.js";
+import type { EnvRef, OutputRef, VariableRef } from "./stack-model.js";
+import { isEnvRef, isOutputRef, isVariableRef } from "./stack-model.js";
 
 /** Algorithms the JWT verifier in `http` implements. */
 export const JWT_ALGORITHMS = ["RS256", "ES256", "PS256"] as const;
@@ -32,13 +32,15 @@ export type ApiScope = (typeof API_SCOPES)[number];
 export const DEFAULT_API_SCOPES = ["event:read", "event:write"] as const;
 
 /** A value that may be a config reference where the stack file is written. */
-export type Refable<T> = T extends string
-  ? T | EnvRef | VariableRef
-  : T extends readonly (infer U)[]
-    ? Refable<U>[]
-    : T extends object
-      ? { [K in keyof T]: Refable<T[K]> }
-      : T;
+export type Refable<T> = T extends OutputRef | EnvRef | VariableRef
+  ? T
+  : T extends string
+    ? T | EnvRef | VariableRef
+    : T extends readonly (infer U)[]
+      ? Refable<U>[]
+      : T extends object
+        ? { [K in keyof T]: Refable<T[K]> }
+        : T;
 
 export interface GrantSetting {
   /** Top-level claim name: `groups`, `cognito:groups`, `roles`, `email`, `hd`, ... */
@@ -184,9 +186,14 @@ export interface AuthSettings {
   proxy?: ProxySettings;
 }
 /** What a stack file or `ERRTRAQ_AUTH_CONFIG` may hold: `oidc` is the deprecated one-issuer form. */
-export type IssuerSettingsInput = Omit<IssuerSettings, "issuer"> & {
+export type IssuerSettingsInput = Omit<IssuerSettings, "issuer" | "jwks"> & {
   /** Optional for presets that derive it (`github-actions`, `supabase` with `projectRef`). */
   issuer?: string;
+  /**
+   * Inline key set. The errtraq preset of a stack with a KMS signer takes the signer module's
+   * output (`signerPublicJwks()`), which only the platforms that run the issuer role render.
+   */
+  jwks?: IssuerSettings["jwks"] | OutputRef | VariableRef;
 };
 export interface AuthSettingsRaw {
   issuers?: IssuerSettingsInput[];
@@ -720,7 +727,7 @@ export function withoutReferences(raw: unknown): {
 } {
   let secretIsReference = false;
   const walk = (v: unknown, path: string): unknown => {
-    if (isEnvRef(v) || isVariableRef(v)) {
+    if (isEnvRef(v) || isVariableRef(v) || isOutputRef(v)) {
       if (path === "proxy.secret") secretIsReference = true;
       // A key set held in a stack variable validates (and counts) as one realistic P-256 key.
       if (/(?:^|\.)jwks$/.test(path))

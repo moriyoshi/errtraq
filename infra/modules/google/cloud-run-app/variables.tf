@@ -163,8 +163,8 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-z][a-z0-9]{0,8}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap"], role)]) &&
-      alltrue([for role in fn.http : contains(["ingest", "api"], role) && contains(fn.roles, role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer"], role)]) &&
+      alltrue([for role in fn.http : contains(["ingest", "api", "issuer"], role) && contains(fn.roles, role)]) &&
       length(fn.command) > 0 &&
       fn.memory_mb >= 128 && fn.memory_mb <= 32768 && floor(fn.memory_mb) == fn.memory_mb &&
       fn.cpu >= 0.08 && fn.cpu <= 8 &&
@@ -183,12 +183,16 @@ variable "functions" {
       (!contains(fn.roles, "bootstrap") || (length(fn.roles) == 1 && length(fn.http) == 0)) &&
       # The notifier role (M7) is its own service: the only one that calls out to operator-chosen hosts and reads
       # the channel secrets. It serves no HTTP and is reached only by its Pub/Sub push subscription.
-      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public))
+      (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public)) &&
+      # The issuer role (TI-c) is its own public service: it alone may sign tokens, so no other role shares it,
+      # and the app authenticates its clients (private_key_jwt) like ingest and API do. Public here means the
+      # run.invoker check is skipped (invoker_iam_disabled), never a grant to allUsers.
+      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && fn.public && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG")))
     ])
     error_message = "Functions need a short lowercase id (service account ids hold <name>-<id> within 30 characters), valid roles, limits, ingress, distinct bindings and Secret Manager resource names for their secret reads; bootstrap and notifier stand alone."
   }
   validation {
-    condition     = alltrue([for role in ["ingest", "api"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
+    condition     = alltrue([for role in ["ingest", "api", "issuer"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
     error_message = "Each HTTP role may be exposed by at most one function."
   }
   validation {
@@ -205,6 +209,19 @@ variable "functions" {
   validation {
     condition     = length([for fn in values(var.functions) : fn if contains(fn.roles, "bootstrap")]) <= 1
     error_message = "At most one function may have the bootstrap role."
+  }
+}
+variable "issuer_config" {
+  type        = any
+  description = "Settings of the token issuer service (TI-c): the `iss` and `aud` of the tokens it signs, the API's lifetime cap and the policy (publicUrl, lifetimes, the client registry), delivered as JSON in ERRTRAQ_ISSUER_CONFIG to the service that has the issuer role. Public keys and ids only, never a secret. Required exactly when an issuer service exists."
+  default     = null
+  validation {
+    condition     = var.issuer_config == null ? true : length(jsonencode(var.issuer_config)) <= 3072
+    error_message = "issuer_config must serialize to at most 3072 bytes."
+  }
+  validation {
+    condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, "issuer")])
+    error_message = "issuer_config is required with an issuer service and invalid without one."
   }
 }
 variable "queue_triggers" {

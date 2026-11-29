@@ -1,0 +1,66 @@
+---
+title: Token issuer on AWS Lambda
+description: Run the machine-client token issuer as its own function, signing with a KMS key that only that function can use.
+---
+
+The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a function of its own, on its own function URL,
+that signs short-lived errtraq JWTs for the clients you register. On Lambda the signing key is an AWS KMS key the stack
+creates (`ECC_NIST_P256`, sign and verify only). Its private half never leaves KMS, so even a compromised issuer
+function can only ask KMS to sign while it is compromised; it cannot take the key away.
+
+## Add it to a stack
+
+```ts
+import { defineStack, output, signerPublicJwks, variable } from "@moriyoshi/errtraq-core";
+import { awsLambda } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
+import { awsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
+
+export default defineStack({
+  // name, providers, store, queue, blob, kv as in any AWS stack
+  platform: awsLambda({
+    roles: ["ingest", "api", "consumer", "cron", "issuer"],
+    issuers: [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:my-stack",
+        audience: "errtraq",
+        jwks: signerPublicJwks(), // the KMS key's public half, computed by Terraform
+      },
+    ],
+    tokenIssuer: {
+      publicUrl: variable("ISSUER_URL"), // the issuer's own origin
+      clients: [/* see Machine clients */],
+    },
+  }),
+  signer: awsKmsSigner(),
+  variables: { ISSUER_URL: { type: "string", sensitive: false } },
+  outputs: { issuer_url: output("platform", "issuer_url") },
+});
+```
+
+`stacks/aws-dynamodb-issuer.ts` in the repository is a complete example. The `issuer` role is always its own function
+and is always exposed over HTTP (`http` gets `issuer` added), so there is nothing else to configure; its timeout defaults
+to 10 seconds (`settings.issuer`).
+
+`publicUrl` is the origin clients put in their assertions. The function URL is only known after the first apply, so give
+it as a stack variable, and either set it to the function URL (the `issuer_url` output) in a second apply or put your own
+domain in front of the function (CloudFront, an API Gateway custom domain) and use that.
+
+## What the issuer function can do
+
+| | |
+| --- | --- |
+| IAM | `kms:Sign` and `kms:GetPublicKey` on that one key, attached to the issuer function's role and to no other function. The function has no DynamoDB, S3, SQS or Secrets Manager access. |
+| Environment | `ERRTRAQ_SIGNER_KEY_ID` (the key ARN) and `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes and the client registry: public keys and ids, no secret). Both reach this function only. |
+| Function URL | Authorization `NONE`: clients authenticate to the token endpoint with `private_key_jwt`, not with SigV4. Setting `settings.issuer.urlAuth` to `AWS_IAM` is refused (an AWS IAM method for workload identity is a later addition). |
+| Network | Outbound HTTPS to KMS only. A function placed in a VPC needs a route to KMS (a NAT gateway or a KMS interface endpoint). |
+
+`ERRTRAQ_ISSUER_CONFIG` counts against Lambda's 4 KB environment limit with the rest of the function's variables;
+the stack is refused at validation if the registry is too large (about 3 KB), so use fewer clients or smaller key sets.
+
+## Rotating the signing key
+
+KMS asymmetric keys cannot rotate in place. Create a second signer module, list both public keys in the `errtraq`
+issuer's `jwks`, switch the issuer to the new key, and drop the old key after the longest token lifetime. Destroying a
+key only schedules its deletion (30 days by default, `awsKmsSigner({ deletionWindowDays })`); every token it signed stops
+verifying at once, so do that on purpose.

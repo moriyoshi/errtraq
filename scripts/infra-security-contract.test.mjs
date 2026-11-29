@@ -115,6 +115,49 @@ describe("Google IAP contract", () => {
   });
 });
 
+describe("Cloud KMS key grant contract", () => {
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/google-kms-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  const source = readFileSync(
+    "infra/modules/google/cloud-run-app/main.tf",
+    "utf8",
+  );
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return googleRoleContract(directory);
+  }
+  it("holds for the module", () => {
+    expect(googleRoleContract("infra/modules/google/cloud-run-app")).toEqual(
+      [],
+    );
+  });
+  it("flags a key ring or project wide KMS grant", () => {
+    expect(
+      mutated(
+        'resource "google_kms_crypto_key_iam_member" "binding"',
+        'resource "google_kms_key_ring_iam_member" "binding"',
+      ).join("\n"),
+    ).toContain("KMS grant on google_kms_key_ring_iam_member");
+  });
+  it("flags a key grant that leaves its binding or its own service account", () => {
+    expect(
+      mutated(
+        "crypto_key_id = each.value.resource",
+        'crypto_key_id = "projects/p/locations/l/keyRings/r/cryptoKeys/k"',
+      ).join("\n"),
+    ).toContain("KMS key grant not limited");
+    expect(
+      mutated(
+        "for_each      = local.key_bindings",
+        "for_each      = local.bindings_all",
+      ).join("\n"),
+    ).toContain("KMS key grant not limited");
+  });
+});
+
 describe("Cloud Run Pub/Sub agent grants", () => {
   it("does not grant the Pub/Sub service agent token creator on the push account", () => {
     const source = readFileSync(

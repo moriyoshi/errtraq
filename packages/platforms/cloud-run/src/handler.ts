@@ -25,6 +25,10 @@ export {
   cloudRunAuthSettings,
   cloudRunIngestUrl,
 } from "./env.js";
+export {
+  createIssuerHandler,
+  type IssuerHandlerOptions,
+} from "./issuer-handler.js";
 export { createCloudRunLogger } from "./logger.js";
 export {
   createSecretManagerSource,

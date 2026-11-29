@@ -6,6 +6,10 @@ output "api_url" {
   value       = local.role_urls.api
   description = "errtraq-type=string; errtraq-keys=; API function URL or an empty string when unexposed"
 }
+output "issuer_url" {
+  value       = local.role_urls.issuer
+  description = "errtraq-type=string; errtraq-keys=; Token issuer function URL or an empty string when the issuer role is not deployed"
+}
 output "bootstrap_function_name" {
   value       = length(local.bootstrap_functions) > 0 ? aws_lambda_function.function[keys(local.bootstrap_functions)[0]].function_name : ""
   description = "errtraq-type=string; errtraq-keys=; Bootstrap function name for lambda:InvokeFunction, or an empty string when the role is not deployed"

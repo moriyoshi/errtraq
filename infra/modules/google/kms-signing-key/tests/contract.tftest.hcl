@@ -1,8 +1,8 @@
 mock_provider "google" {
-  # The version's public key is computed by Cloud KMS; the mock needs a placeholder.
+  # The version's public key is computed by Cloud KMS; a real P-256 key lets public_jwks be checked.
   mock_data "google_kms_crypto_key_version" {
     defaults = {
-      public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\nplaceholder\n-----END PUBLIC KEY-----\n", algorithm = "EC_SIGN_P256_SHA256" }]
+      public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVt\nrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==\n-----END PUBLIC KEY-----\n", algorithm = "EC_SIGN_P256_SHA256" }]
     }
   }
 }
@@ -31,13 +31,55 @@ run "signing_key_and_policy" {
     error_message = "The public key output must be the version's PEM."
   }
   assert {
-    condition     = jsonencode(jsondecode(output.policies.sign.primary)) == jsonencode([{ role = "roles/cloudkms.signerVerifier", resource = google_kms_crypto_key.this.id }])
+    condition     = jsonencode(jsondecode(output.policies.sign.primary)) == jsonencode([{ role = "roles/cloudkms.signerVerifier", resource = "projects/example-project/locations/europe-west1/keyRings/example-token-signing/cryptoKeys/issuer" }]) && google_kms_crypto_key.this.name == "issuer" && google_kms_key_ring.this.name == "example-token-signing"
     error_message = "The binding must be signerVerifier on the one key."
   }
   assert {
     condition     = toset(keys(output.policies)) == toset(["sign"]) && toset(keys(output.policies.sign)) == toset(["primary"]) && !can(regex("admin|owner|editor|encrypterDecrypter", output.policies.sign.primary))
     error_message = "Output shapes must match the descriptor and the role must be narrow."
   }
+}
+run "public_jwks_from_the_public_key" {
+  command = apply
+  variables {
+    project_id = "example-project"
+    location   = "europe-west1"
+    name       = "example"
+  }
+  assert {
+    condition     = output.public_jwks == { keys = [{ kty = "EC", crv = "P-256", x = "jRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sI", y = "x0OSvR6_bjdrexj2nusnAe0CASDRPFhAmjr-22_a0D0", kid = "y1AEx78n54rBmcc81nznfzt2JGBP86UPJCjWSkizbW0", alg = "ES256", use = "sig" }] }
+    error_message = "public_jwks must be the JWK of the key's public half, with the RFC 7638 thumbprint as kid (the value the signer adapters compute from the same key)."
+  }
+}
+run "reject_a_public_key_that_is_not_p256" {
+  command = plan
+  variables {
+    project_id = "example-project"
+    location   = "europe-west1"
+    name       = "example"
+  }
+  override_data {
+    target = data.google_kms_crypto_key_version.this
+    values = {
+      public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\nbm90IGEga2V5\n-----END PUBLIC KEY-----\n", algorithm = "EC_SIGN_P256_SHA256" }]
+    }
+  }
+  expect_failures = [terraform_data.public_key_shape]
+}
+run "reject_a_key_with_another_algorithm_prefix" {
+  command = plan
+  variables {
+    project_id = "example-project"
+    location   = "europe-west1"
+    name       = "example"
+  }
+  override_data {
+    target = data.google_kms_crypto_key_version.this
+    values = {
+      public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAFjRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==\n-----END PUBLIC KEY-----\n", algorithm = "EC_SIGN_P256_SHA256" }]
+    }
+  }
+  expect_failures = [terraform_data.public_key_shape]
 }
 run "hsm_protection" {
   command = plan

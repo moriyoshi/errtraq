@@ -6,6 +6,7 @@
     "apply",
     "bootstrap",
     "private-database",
-    "tokens-and-limits"
+    "tokens-and-limits",
+    "token-issuer"
   ]
 }

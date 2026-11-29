@@ -1,0 +1,73 @@
+---
+title: Token issuer on Cloudflare Workers
+description: Run the machine-client token issuer as its own Worker, signing with a Worker secret that no other Worker has.
+---
+
+The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Worker of its own, on its own hostname, that signs
+short-lived errtraq JWTs for the clients you register. Workers have no KMS, so the signing key is the ES256 private JWK
+held as a Worker secret (`secret_text`). That is weaker custody than KMS: the issuer's code can read the key, and a
+leaked key stays valid until you rotate it. Keep the key out of every other Worker (the stack guarantees that) and out of
+Terraform (you set it with the Workers API after the apply, like the other secrets).
+
+## Add it to a stack
+
+```ts
+import { defineStack, env, output, variable } from "@moriyoshi/errtraq-core";
+import { cloudflare } from "@moriyoshi/errtraq-platform-cloudflare/stack";
+import { secretSigner } from "@moriyoshi/errtraq-signer-secret/stack";
+
+export default defineStack({
+  // name, providers, store, queue, blob, kv as in any Cloudflare stack
+  platform: cloudflare({
+    accountId,
+    roles: ["ingest", "api", "consumer", "cron", "issuer"],
+    exposure: {
+      ingest: { hostname: "ingest.example.com", zoneId },
+      api: { hostname: "api.example.com", zoneId },
+      issuer: { hostname: "tokens.example.com", zoneId }, // required: a Worker has no route until named
+    },
+    issuers: [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:my-stack",
+        audience: "errtraq",
+        jwks: variable("ISSUER_JWKS"), // the output of `errtraq keys public --key <private.jwk>`
+      },
+    ],
+    tokenIssuer: {
+      publicUrl: "https://tokens.example.com", // must equal the issuer route
+      clients: [/* see Machine clients */],
+    },
+  }),
+  signer: secretSigner({ secret: env("ERRTRAQ_SIGNER_JWK") }),
+  variables: { ISSUER_JWKS: { type: "json", sensitive: false } },
+  outputs: { issuer_url: output("platform", "issuer_url") },
+});
+```
+
+`stacks/cloudflare-issuer.ts` in the repository is a complete example.
+
+After `terraform apply`, set the signing key on the issuer script (and only on it). The `secret_names` output lists
+`ERRTRAQ_SIGNER_JWK` under `issuer`; set it with the key file `errtraq keys generate` wrote:
+
+```sh
+pnpm exec errtraq keys generate --out ./issuer-keys
+pnpm exec errtraq keys public --key ./issuer-keys/errtraq-private.jwk   # the value of the ISSUER_JWKS variable
+```
+
+## What the issuer Worker can do
+
+| | |
+| --- | --- |
+| Bindings | No D1, R2 or queue binding. Its variables are `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes and the client registry: public keys and ids, no secret) and the log level. |
+| Secrets | `ERRTRAQ_SIGNER_JWK`, declared on this script only. |
+| Route | The hostname you give in `exposure.issuer`, with the workers.dev route off unless you name a subdomain. `tokenIssuer.publicUrl` must equal it. |
+
+Because Workers grant access by binding presence, "no store access" here means the Worker has no store binding at all,
+which is the strongest form: there is nothing to widen.
+
+## Rotating the signing key
+
+Generate a new key, list both public keys in the `ISSUER_JWKS` variable, apply, set the new secret on the issuer Worker,
+and drop the old public key after the longest token lifetime. Setting a secret is immediate; tokens signed by the old key
+verify until you remove it.

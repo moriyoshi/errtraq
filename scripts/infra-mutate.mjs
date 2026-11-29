@@ -583,6 +583,56 @@ try {
           ...platform.functions.cron.secret_names,
         ];
         break;
+      case "issuer-drop-signing-policy":
+        platform.functions.issuer.policies = [];
+        break;
+      case "issuer-signing-policy-to-api":
+        // The kms:Sign grant reaches a function that is not the issuer.
+        platform.functions.api.policies.push(
+          ...platform.functions.issuer.policies,
+        );
+        break;
+      case "issuer-key-id-to-api":
+        platform.functions.api.environment.ERRTRAQ_SIGNER_KEY_ID =
+          platform.functions.issuer.environment.ERRTRAQ_SIGNER_KEY_ID;
+        break;
+      case "issuer-drop-config":
+        delete platform.issuer_config;
+        break;
+      case "issuer-drop-jwks":
+        platform.auth_config.issuers[0].jwks = { keys: [] };
+        break;
+      case "gcp-issuer-drop-key-binding":
+        platform.functions.issuer.policies = [];
+        break;
+      case "gcp-issuer-key-binding-to-api":
+        platform.functions.api.policies.push(
+          ...platform.functions.issuer.policies,
+        );
+        break;
+      case "gcp-issuer-key-version-to-api":
+        platform.functions.api.environment.ERRTRAQ_SIGNER_KEY_VERSION =
+          platform.functions.issuer.environment.ERRTRAQ_SIGNER_KEY_VERSION;
+        break;
+      case "gcp-issuer-private":
+        platform.functions.issuer.public = false;
+        break;
+      case "cf-issuer-drop-secret":
+        platform.functions.issuer.secret_names = [];
+        break;
+      case "cf-issuer-secret-to-api":
+        // The signing key's secret is declared on a Worker that is not the issuer.
+        platform.functions.api.secret_names = [
+          ...platform.functions.api.secret_names,
+          ...platform.functions.issuer.secret_names,
+        ];
+        break;
+      case "cf-issuer-unexposed":
+        platform.functions.issuer.exposure = { kind: "none" };
+        break;
+      case "cf-issuer-d1-binding":
+        platform.functions.issuer.d1 = { ...platform.functions.api.d1 };
+        break;
       default:
         throw new Error(`Unknown root mutation ${mutation.operation}`);
     }

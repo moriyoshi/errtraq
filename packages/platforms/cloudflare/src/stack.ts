@@ -4,17 +4,22 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  deliveredIssuerConfig,
+  deliveredIssuerConfigBytes,
   hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
+  ISSUER_CONFIG_ENV,
   isEnvRef,
   isOutputRef,
   isVariableRef,
+  MAX_ISSUER_CONFIG_BYTES,
   output,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
   stackValue,
+  tokenIssuerProblem,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -119,6 +124,7 @@ const role = z.enum([
   "bootstrap",
   "archive",
   "notifier",
+  "issuer",
 ]);
 const accountId = z.string().regex(/^[0-9a-f]{32}$/);
 const hostname = z
@@ -188,7 +194,7 @@ export const queueTriggerExtrasSchema = z.strictObject({
 });
 
 const exposureEntry = z.partialRecord(
-  z.enum(["ingest", "api", "bootstrap"]),
+  z.enum(["ingest", "api", "bootstrap", "issuer"]),
   exposure,
 );
 export const configSchema = z
@@ -197,7 +203,9 @@ export const configSchema = z
     accountId,
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
-    http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
+    http: z
+      .array(z.enum(["ingest", "api", "issuer"]))
+      .default(["ingest", "api"]),
     settings: z.partialRecord(role, settingsSchema).default({}),
     compatibilityDate: z
       .string()
@@ -238,6 +246,16 @@ export const configSchema = z
      * application routes with the shell. The API role needs a Worker of its own (add it to `split`).
      */
     ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    /**
+     * The token issuer (TI-c, `TOKEN_ISSUER_DESIGN.md`): the `issuer` role's policy, namely the
+     * issuer's own origin (`publicUrl`: a literal or a stack variable, and equal to the
+     * `exposure.issuer` route), the token lifetimes and the client registry. Required with the
+     * `issuer` role and invalid without it. It needs an `issuers` entry with preset `errtraq`
+     * whose `jwks` lists the signer's public key (a variable holding the output of
+     * `errtraq keys public`: Workers have no KMS, so the signer is a `signer-secret` Worker
+     * secret). Delivered as ERRTRAQ_ISSUER_CONFIG (JSON) to the issuer Worker only.
+     */
+    tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
     /** The development issuer signs anyone in: it exists on the standalone platform only. */
     devIssuer: z
       .unknown()
@@ -271,6 +289,36 @@ export const configSchema = z
       issue(
         `The sign-in settings serialize to more than ${MAX_ENV_VALUE_BYTES} bytes; Workers limit one variable to 5 KB`,
       );
+    const issuerRole = config.roles.includes("issuer");
+    if (issuerRole !== (config.tokenIssuer !== undefined))
+      issue(
+        "tokenIssuer is required with the issuer role and invalid without it",
+      );
+    if (issuerRole && config.tokenIssuer !== undefined) {
+      const issuerProblem = tokenIssuerProblem(config);
+      if (issuerProblem) issue(issuerProblem);
+      else if (
+        deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >
+        MAX_ISSUER_CONFIG_BYTES
+      )
+        issue(
+          `tokenIssuer serializes to more than ${MAX_ISSUER_CONFIG_BYTES} bytes; use fewer clients or smaller key sets`,
+        );
+    }
+    // A literal origin must be the route the Worker is actually served on.
+    const issuerRoute = config.exposure.issuer;
+    const issuerUrl = isObject(config.tokenIssuer)
+      ? config.tokenIssuer.publicUrl
+      : undefined;
+    if (
+      issuerRoute &&
+      "hostname" in issuerRoute &&
+      typeof issuerUrl === "string" &&
+      issuerUrl !== `https://${issuerRoute.hostname}`
+    )
+      issue(
+        `tokenIssuer.publicUrl must be https://${issuerRoute.hostname}, the issuer Worker's route`,
+      );
     if (config.apiCorsOrigins !== undefined && !config.http.includes("api"))
       issue("apiCorsOrigins needs the api role exposed over HTTP");
     else if (
@@ -299,15 +347,24 @@ export const configSchema = z
     for (const name of config.http)
       if (!config.roles.includes(name))
         issue(`http names the ${name} role, which is not in roles`);
-    for (const name of ["ingest", "api"] as const)
+    // The issuer role always has its own origin: it is exposed whether or not http says so.
+    if (config.roles.includes("issuer") && !config.exposure.issuer)
+      issue(
+        "exposure.issuer is required: the issuer role is served over HTTP and a Worker has no route until one is named",
+      );
+    for (const name of ["ingest", "api", "issuer"] as const)
       if (config.http.includes(name) && !config.exposure[name])
         issue(
           `exposure.${name} is required: the ${name} role is served over HTTP and a Worker has no route until one is named`,
         );
     if (config.exposure.bootstrap && !config.roles.includes("bootstrap"))
       issue("exposure.bootstrap needs the bootstrap role");
-    for (const name of ["ingest", "api"] as const)
-      if (config.exposure[name] && !config.http.includes(name))
+    for (const name of ["ingest", "api", "issuer"] as const)
+      if (
+        config.exposure[name] &&
+        !config.http.includes(name) &&
+        !(name === "issuer" && config.roles.includes("issuer"))
+      )
         issue(`exposure.${name} needs ${name} in http`);
     // Two HTTP roles in one Worker share its routes, so they must agree on how it is reached.
     const grouped = (name: "ingest" | "api") =>
@@ -321,7 +378,15 @@ export const configSchema = z
       issue(
         "ingest and api share one Worker and must have the same exposure; add one of them to split",
       );
-  });
+  })
+  .transform((config) => ({
+    ...config,
+    // The issuer role always has its own origin.
+    http:
+      config.roles.includes("issuer") && !config.http.includes("issuer")
+        ? [...config.http, "issuer" as const]
+        : config.http,
+  }));
 export type Config = z.input<typeof configSchema>;
 type Resolved = z.output<typeof configSchema>;
 
@@ -360,6 +425,7 @@ export const manifest: PlatformManifest = {
     "issuers.issuer": "string",
     "issuers.audience": "string",
     "issuers.jwks": "json",
+    "tokenIssuer.publicUrl": "string",
     "proxyAuth.issuer": "string",
     "proxyAuth.audience": "string",
     "proxyAuth.signer": "string",
@@ -377,6 +443,8 @@ export const manifest: PlatformManifest = {
   supportsArchive: true,
   // M7d: the `notifier` role is a Worker of its own (queue consumer for `notifications`).
   supportsAlerts: true,
+  // TI-c: the `issuer` role is a Worker of its own on its own route, signing with a Worker secret.
+  supportsIssuer: true,
   notifierRoleSettings: {},
   archiveRoleSettings: { cpuMs: ARCHIVE_CPU_MS },
   reservedBindings: [
@@ -385,6 +453,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
     AUTH_CONFIG_ENV,
+    ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
     UI_ASSETS_SHA256_ENV,
     UI_ASSETS_BINDING,
@@ -401,7 +470,7 @@ function assertVariableReferencesOnly(value: unknown, path: string): void {
     value.forEach((item, i) => {
       assertVariableReferencesOnly(item, `${path}.${i}`);
     });
-  else if (isObject(value) && !isVariableRef(value))
+  else if (isObject(value) && !isVariableRef(value) && !isOutputRef(value))
     for (const [key, item] of Object.entries(value))
       assertVariableReferencesOnly(item, `${path}.${key}`);
 }
@@ -478,9 +547,10 @@ function secretNames(fn: Fn): string[] {
 }
 function exposureInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
   const roles = fn.roles.filter(
-    (name): name is "ingest" | "api" | "bootstrap" =>
+    (name): name is "ingest" | "api" | "bootstrap" | "issuer" =>
       name === "bootstrap" ||
-      ((name === "ingest" || name === "api") && fn.http.includes(name)),
+      ((name === "ingest" || name === "api" || name === "issuer") &&
+        fn.http.includes(name)),
   );
   const chosen = roles
     .map((name) => config.exposure[name])
@@ -557,6 +627,7 @@ export const infra: InfraDescriptor<Config, Settings> = {
       ingest_url: "string",
       api_url: "string",
       bootstrap_url: "string",
+      issuer_url: "string",
       script_names: { map: "string" },
       secret_names: { map: "string[]" },
     },
@@ -569,6 +640,11 @@ export const infra: InfraDescriptor<Config, Settings> = {
           "Only variable references are supported for public URLs on Cloudflare",
         );
     const authConfig = authConfigInput(config);
+    const issuerFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("issuer"),
+    );
+    if (issuerFunction && issuerFunction.roles.length !== 1)
+      throw new Error("The issuer role needs a Worker of its own");
     if (
       config.ui &&
       !deployment.functions.some(
@@ -582,6 +658,13 @@ export const infra: InfraDescriptor<Config, Settings> = {
       name: stackValue("name"),
       account_id: config.accountId,
       ...(authConfig ? { auth_config: authConfig } : {}),
+      ...(issuerFunction
+        ? {
+            issuer_config: deliveredIssuerConfig(
+              config,
+            ) as unknown as InfraValue,
+          }
+        : {}),
       ...(config.apiCorsOrigins
         ? { api_cors_origins: config.apiCorsOrigins as InfraValue }
         : {}),

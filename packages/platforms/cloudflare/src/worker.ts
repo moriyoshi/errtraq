@@ -6,7 +6,9 @@ import {
   createLevelLogger,
   type DeployedPlan,
   type FunctionRole,
+  ISSUER_CONFIG_ENV,
   type KV,
+  type PublicKeyTokenSigner,
   type Queue,
   type SubjectIndexFactory,
 } from "@moriyoshi/errtraq-core/runtime";
@@ -24,6 +26,7 @@ import {
   stringEnvironment,
   type WorkerEnv,
 } from "./env.js";
+import { createIssuerFetch } from "./issuer.js";
 import { createWorkerSecretSource } from "./secrets.js";
 import {
   BOOTSTRAP_TOKEN_ENV,
@@ -101,7 +104,27 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
         queue?: Queue;
         kv?: MigratableKv & KV;
         archive?: ArchiveStore;
+        signer?: PublicKeyTokenSigner;
       };
+      // The issuer Worker holds the signer and nothing else: no store, queue, blob or KV.
+      if (definition.roles.includes("issuer")) {
+        if (!adapters.signer)
+          throw new Error("The issuer Worker needs the signer");
+        return {
+          handler: {
+            fetch: createIssuerFetch({
+              signer: adapters.signer,
+              config: strings[ISSUER_CONFIG_ENV],
+              logger,
+            }),
+            queue: async () => {
+              throw new Error("The issuer Worker has no queue consumer");
+            },
+            scheduled: async () => {},
+          },
+          close: () => built.close(),
+        };
+      }
       if (definition.bootstrap) {
         if (!adapters.store || !adapters.kv)
           throw new Error("The bootstrap Worker needs the store and the KV");

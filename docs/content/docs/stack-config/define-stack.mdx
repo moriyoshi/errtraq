@@ -30,6 +30,7 @@ export default defineStack({
 | `blob` | yes | `fsBlob`, `s3Blob`, `gcsBlob` or `r2Blob`. |
 | `kv` | yes | `memoryKv`, `dynamoKv`, `firestoreKv`, `d1Kv` or `redisKv`. |
 | `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone and AWS Lambda; on Cloudflare Workers use `r2CatalogArchive` (the native engine). Cloud Run rejects an archive. |
+| `signer` | with the `issuer` role | The [token issuer](/docs/auth/machine-clients)'s signing key: `awsKmsSigner()` (AWS Lambda), `gcpKmsSigner({ projectId, location })` (Cloud Run) or `secretSigner({ secret })` (Cloudflare Workers). Present exactly when the platform deploys the `issuer` role; only that role receives its grant or secret. |
 | `providers` | for cloud | Terraform providers: `source`, `version`, optional `region` and `tags`. |
 | `backend` | no | Terraform backend: `{ type, config }`. |
 | `variables` | no | Terraform input variables (see [variables](/docs/stack-config/variables-and-outputs)). |

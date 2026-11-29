@@ -1,4 +1,10 @@
 mock_provider "aws" {
+  # A real P-256 SubjectPublicKeyInfo: public_jwks is computed from it.
+  mock_data "aws_kms_public_key" {
+    defaults = {
+      public_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ=="
+    }
+  }
   # The public key data source validates its key reference, which a random mock string would fail.
   mock_resource "aws_kms_key" {
     defaults = {
@@ -33,6 +39,45 @@ run "signing_key_and_policy" {
     condition     = !can(regex("kms:(\\*|Decrypt|Encrypt|CreateGrant|ScheduleKeyDeletion|DisableKey|PutKeyPolicy)", output.policies.sign.primary))
     error_message = "The signer grant must not include any other KMS action."
   }
+}
+run "public_jwks_from_the_public_key" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+  }
+  assert {
+    condition     = output.public_jwks == { keys = [{ kty = "EC", crv = "P-256", x = "jRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sI", y = "x0OSvR6_bjdrexj2nusnAe0CASDRPFhAmjr-22_a0D0", kid = "y1AEx78n54rBmcc81nznfzt2JGBP86UPJCjWSkizbW0", alg = "ES256", use = "sig" }] }
+    error_message = "public_jwks must be the JWK of the key's public half, with the RFC 7638 thumbprint as kid (the value the signer adapters compute from the same key)."
+  }
+}
+run "reject_a_public_key_that_is_not_p256" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+  }
+  override_data {
+    target = data.aws_kms_public_key.this
+    values = {
+      public_key = "bm90IGEga2V5"
+    }
+  }
+  expect_failures = [terraform_data.public_key_shape]
+}
+run "reject_a_key_with_another_algorithm_prefix" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+  }
+  override_data {
+    target = data.aws_kms_public_key.this
+    values = {
+      public_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAFjRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ=="
+    }
+  }
+  expect_failures = [terraform_data.public_key_shape]
 }
 run "reject_bad_deletion_window" {
   command = plan

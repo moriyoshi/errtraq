@@ -283,6 +283,73 @@ run "sign_in_settings_reach_only_the_api_workers" {
     error_message = "The sign-in settings are delivered as JSON."
   }
 }
+run "the_issuer_worker_holds_the_signing_secret_and_its_settings_alone" {
+  command = apply
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", apiMaxLifetimeSec = 86400, tokenIssuer = { publicUrl = "https://tokens.example.com", clients = [] } }
+    functions = {
+      api    = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "none" }, d1 = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111" } }
+      issuer = { roles = ["issuer"], http = ["issuer"], artifact = "tests/index.mjs", exposure = { kind = "custom_domain", hostname = "tokens.example.com", zone_id = "fedcba9876543210fedcba9876543210" }, secret_names = ["ERRTRAQ_SIGNER_JWK"] }
+    }
+  }
+  assert {
+    condition     = output.issuer_url == "https://tokens.example.com" && jsonencode(output.secret_names["issuer"]) == jsonencode(["ERRTRAQ_SIGNER_JWK"]) && length(output.secret_names["api"]) == 0
+    error_message = "The signing key secret is declared on the issuer Worker only, and the issuer has its own URL."
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["issuer"].bindings : binding if binding.name == "ERRTRAQ_ISSUER_CONFIG"]) == 1 && length([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_ISSUER_CONFIG"]) == 0 && length([for binding in cloudflare_workers_script.function["issuer"].bindings : binding if binding.type == "d1" || binding.type == "r2_bucket" || binding.type == "queue"]) == 0
+    error_message = "The issuer settings belong to the issuer Worker, which has no D1, R2 or queue binding."
+  }
+}
+run "rejects_an_issuer_worker_that_shares_a_script" {
+  command = plan
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+    functions = {
+      shared = { roles = ["api", "issuer"], http = ["api", "issuer"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_an_issuer_worker_sharing_a_script_with_another_role" {
+  command = plan
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+    functions = {
+      shared = { roles = ["consumer", "issuer"], http = ["issuer"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_an_issuer_worker_without_a_route" {
+  command = plan
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+    functions = {
+      issuer = { roles = ["issuer"], http = ["issuer"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_issuer_settings_without_an_issuer_worker" {
+  command = plan
+  variables {
+    issuer_config = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+    functions = {
+      api = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  expect_failures = [var.issuer_config]
+}
+run "rejects_an_issuer_worker_without_settings" {
+  command = plan
+  variables {
+    functions = {
+      issuer = { roles = ["issuer"], http = ["issuer"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  expect_failures = [var.issuer_config]
+}
 run "the_api_worker_serves_the_ui_as_static_assets" {
   command = apply
   variables {

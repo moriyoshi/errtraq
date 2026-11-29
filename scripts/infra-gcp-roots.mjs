@@ -42,6 +42,8 @@ export const gcpFixtures = {
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
   // M7d: alerts add the `notifier` service, its push subscription and the channel secret reads.
   "gcp-fs-alerts": await load("gcp-firestore-alerts.ts"),
+  // TI-c: the token issuer service, its Cloud KMS key and the key-scoped signing binding.
+  "gcp-fs-issuer": await load("gcp-firestore-issuer.ts"),
 };
 export const IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/app@sha256:${"a".repeat(64)}`;
 
@@ -53,6 +55,7 @@ output "test_bindings" {
     [for key, member in google_project_iam_member.binding : "\${member.role}|projects/\${member.project}" if startswith(key, "\${id}|")],
     [for key, member in google_storage_bucket_iam_member.binding : "\${member.role}|projects/_/buckets/\${member.bucket}" if startswith(key, "\${id}|")],
     [for key, member in google_pubsub_topic_iam_member.binding : "\${member.role}|projects/\${member.project}/topics/\${member.topic}" if startswith(key, "\${id}|")],
+    [for key, member in google_kms_crypto_key_iam_member.binding : "\${member.role}|\${member.crypto_key_id}" if startswith(key, "\${id}|")],
   ) }
 }
 output "test_secret_reads" { value = { for id in keys(var.functions) : id => [for key, member in google_secret_manager_secret_iam_member.read : "projects/\${member.project}/secrets/\${member.secret_id}" if startswith(key, "\${id}|")] } }
@@ -73,6 +76,7 @@ const delivered = [
   "ERRTRAQ_PUBLIC_API_URL",
   "ERRTRAQ_PUBLIC_INGEST_URL",
   "ERRTRAQ_AUTH_CONFIG",
+  "ERRTRAQ_ISSUER_CONFIG",
   "ERRTRAQ_API_CORS_ORIGINS",
   "ERRTRAQ_UI_DIR",
   "ERRTRAQ_LOG_LEVEL",
@@ -82,6 +86,9 @@ const test = `mock_provider "google" {
   mock_data "google_project" { defaults = { number = "123456789012" } }
   mock_resource "google_service_account" { defaults = { email = "mock-account@example-project.iam.gserviceaccount.com", name = "projects/example-project/serviceAccounts/mock-account@example-project.iam.gserviceaccount.com" } }
   mock_resource "google_cloud_run_v2_service" { defaults = { uri = "https://mock-abc123-ew.a.run.app" } }
+  # The signing key's binding names the key by its resource id and the version data source returns a real P-256 key.
+  mock_resource "google_kms_crypto_key" { defaults = { id = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer" } }
+  mock_data "google_kms_crypto_key_version" { defaults = { name = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer/cryptoKeyVersions/1", public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVt\\nrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==\\n-----END PUBLIC KEY-----\\n", algorithm = "EC_SIGN_P256_SHA256" }] } }
 }
 variables {
   CLOUD_RUN_IMAGE = "${IMAGE}"

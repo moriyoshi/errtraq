@@ -92,6 +92,14 @@ const ALERT_ROWS: readonly PortRequirement[] = [
     feature: "alerts",
   },
 ];
+/**
+ * The issuer role's whole access (TI-c). It signs tokens and nothing else: no store, queue, blob or
+ * KV row, so on every platform it holds the signer's grant or secret and no data-plane access at all.
+ * The `signer` selection exists only on a stack that deploys the role.
+ */
+const ISSUER_ROWS: readonly PortRequirement[] = [
+  { kind: "signer", role: "issuer", capability: "sign", purpose: "primary" },
+];
 /** M1 calls are unconditional; M4 rows model the archive and erasure design. */
 export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   { kind: "store", role: "ingest", capability: "key-read", purpose: "primary" },
@@ -352,6 +360,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     feature: "erasure-cron",
   },
   ...ALERT_ROWS,
+  ...ISSUER_ROWS,
 ];
 
 /** Routing is core-owned; the adapter maps only topics to physical resources. */

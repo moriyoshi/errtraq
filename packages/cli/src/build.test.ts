@@ -23,12 +23,17 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
-import { MemoryActiveStore, MemoryKV } from "@moriyoshi/errtraq-testing";
+import {
+  createFakeAwsKms,
+  MemoryActiveStore,
+  MemoryKV,
+} from "@moriyoshi/errtraq-testing";
 import { unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import shared from "../../../stacks/aws-dynamodb.js";
 import archiveStack from "../../../stacks/aws-dynamodb-archive.js";
 import bootstrapStack from "../../../stacks/aws-dynamodb-bootstrap.js";
+import issuerStack from "../../../stacks/aws-dynamodb-issuer.js";
 import perTopic from "../../../stacks/aws-dynamodb-per-topic.js";
 import local from "../../../stacks/local.js";
 import localArchive from "../../../stacks/local-archive.js";
@@ -264,6 +269,106 @@ describe("built stacks", () => {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       Reflect.deleteProperty(globalThis, "__bootstrapFake");
+    }
+  }, 60000);
+  it("builds the issuer role as its own function that signs through KMS and holds no store code", async () => {
+    const stack = resolveStack(issuerStack);
+    const output = join(temp, "issuer-role");
+    const manifest = await buildStack(
+      stack,
+      repo,
+      output,
+      resolve(repo, "stacks/aws-dynamodb-issuer.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+      "issuer",
+    ]);
+    const bundle = await readFile(join(output, "issuer", "index.mjs"), "utf8");
+    // The token endpoint and the KMS signer, and none of the API, the ingest app or a store adapter.
+    expect(bundle).toContain("ERRTRAQ_ISSUER_CONFIG");
+    expect(bundle).toContain("TrentService");
+    expect(bundle).not.toContain("x-sentry-auth");
+    expect(bundle).not.toContain("DynamoDB_20120810");
+    expect(bundle).not.toContain("ERRTRAQ_STORE_TABLE");
+    // No other function carries the signer or the issuer app.
+    for (const id of ["api", "ingest", "consumer", "cron"]) {
+      const other = await readFile(join(output, id, "index.mjs"), "utf8");
+      expect(other, id).not.toContain("TrentService");
+      expect(other, id).not.toContain("ERRTRAQ_ISSUER_CONFIG");
+    }
+    const arn =
+      "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+    const kms = await createFakeAwsKms({ keyArn: arn });
+    vi.stubEnv("ERRTRAQ_SIGNER_KEY_ID", arn);
+    vi.stubEnv("AWS_REGION", "us-east-1");
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "secret");
+    vi.stubEnv(
+      "ERRTRAQ_ISSUER_CONFIG",
+      JSON.stringify({
+        issuer: "errtraq:aws-dynamodb-issuer",
+        audience: "errtraq",
+        apiMaxLifetimeSec: 86400,
+        tokenIssuer: {
+          publicUrl: "https://tokens.example.test",
+          clients: [
+            {
+              id: "ci-uploader",
+              org: "default",
+              scopes: ["event:write"],
+              auth: {
+                method: "private_key_jwt",
+                jwks: {
+                  keys: [
+                    {
+                      kty: "EC",
+                      crv: "P-256",
+                      x: "BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w",
+                      y: "HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", kms.fetch);
+    try {
+      const url = pathToFileURL(join(output, "issuer/index.mjs")).href;
+      const entry = await import(`${url}?issuer`);
+      const response = await entry.handler({
+        version: "2.0",
+        routeKey: "$default",
+        rawPath: "/.well-known/jwks.json",
+        rawQueryString: "",
+        headers: { host: "urlid.lambda-url.us-west-2.on.aws" },
+        requestContext: {
+          http: {
+            method: "GET",
+            path: "/.well-known/jwks.json",
+            protocol: "HTTP/1.1",
+            sourceIp: "203.0.113.10",
+            userAgent: "test",
+          },
+        },
+        isBase64Encoded: false,
+      });
+      expect(response.statusCode).toBe(200);
+      const jwks = JSON.parse(response.body) as { keys: { kid: string }[] };
+      // The key set is the KMS key's public half; the function asked KMS for it and nothing else.
+      expect(jwks.keys).toHaveLength(1);
+      expect(
+        kms.requests.map((request) => request.headers.get("x-amz-target")),
+      ).toEqual(["TrentService.GetPublicKey"]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
     }
   }, 60000);
   it("loads Postgres Lambda bundles whose CommonJS driver requires Node builtins", async () => {

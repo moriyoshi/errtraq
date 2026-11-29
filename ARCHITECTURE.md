@@ -1238,6 +1238,33 @@ hostnames stay outside it). The development issuer exists on the standalone plat
 rejects `devIssuer` like the other platforms, because it needs a key directory and its source lives in the standalone
 platform; a local Workers run signs in with the errtraq preset or the Access stand-in of `pnpm emulate:cf-ui`.
 
+### Token issuer (TI-a to TI-c)
+
+Machine clients (a backend, a release script, CI) get short-lived errtraq JWTs from the **issuer**, a companion
+endpoint of the stack (`.agents-docs/TOKEN_ISSUER_DESIGN.md`; user docs: "Machine clients"). The API never calls it:
+it trusts the issuer only through the `errtraq:<stack>` preset and its inline `jwks`.
+
+* **Signer port.** `TokenSigner` (`kid`, `alg: "ES256"`, `sign(signingInput)` returning the raw 64-byte signature) in
+  core, with `signer-secret` (a JWK from a secret or file), `signer-aws-kms` (`ECC_NIST_P256`) and `signer-gcp-kms`
+  (`EC_SIGN_P256_SHA256`). `signer` is a port kind: a stack selects it like `store`, with the same `{ manifest, infra,
+  runtimeModule }`, so the grant and the key id are derived by the one mechanism that derives every other grant.
+* **The `issuer` role** is a function role like `bootstrap`: always its own function, never grouped into `shared`,
+  and (unlike `bootstrap`) always HTTP-exposed on its own origin. Its requirement rows are one line: `signer` / `sign`.
+  No store, queue, blob, KV or archive row exists for it, so on every platform it holds the signer and nothing else.
+  The `signer` selection and the role exist together (validation rejects either alone) and only on platforms whose
+  manifest sets `supportsIssuer` (Lambda, Cloud Run, Workers; standalone serves the issuer from its `tokenIssuer`
+  setting and a key file, Kubernetes does not run it).
+* **Settings** (`tokenIssuer`: `publicUrl`, lifetimes, clients) are platform config, validated by the same core
+  functions as on standalone, and delivered as one JSON value (`ERRTRAQ_ISSUER_CONFIG`) to the issuer function only.
+  `iss` and `aud` come from the stack's `errtraq` issuer entry, so the API and the issuer cannot disagree.
+* **KMS custody.** The key is created by `infra/modules/<provider>/kms-signing-key` and never leaves KMS. The sign grant
+  (`kms:Sign` and `kms:GetPublicKey` on that key, or `cloudkms.signerVerifier` on that one crypto key) goes to the
+  issuer function's role or service account only. The module computes the public JWK set (`public_jwks`) from the key,
+  and the API's `errtraq` entry takes it as `jwks: signerPublicJwks()`, the one module output a platform config may
+  carry. A key rotation is a second signer and both keys in the list.
+* **Cloudflare** has no KMS: the signer is `signer-secret` over a Worker secret declared on the issuer Worker's script
+  only. This is weaker custody (the issuing code can read the key) and is documented as such.
+
 ### Deployed bootstrap
 
 Bootstrap (migrations, the first organization, project and DSN key, and the bootstrap

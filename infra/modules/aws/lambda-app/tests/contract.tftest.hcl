@@ -732,6 +732,106 @@ run "notifier_is_never_exposed" {
   expect_failures = [var.functions]
 }
 
+run "issuer_function_on_its_own_url" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+    functions = {
+      api    = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = { TABLE = "example" }, secrets = {}, secret_reads = [], policies = [jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = ["arn:aws:dynamodb:us-east-1:000000000000:table/example"] }] })] }
+      issuer = { roles = ["issuer"], http = ["issuer"], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = { ERRTRAQ_SIGNER_KEY_ID = "arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-42cd-92ef-1234567890ab" }, secrets = {}, secret_reads = [], policies = [jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["kms:Sign", "kms:GetPublicKey"], Resource = "arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-42cd-92ef-1234567890ab" }] })] }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", apiMaxLifetimeSec = 86400, tokenIssuer = { publicUrl = "https://tokens.example.com", clients = [] } }
+  }
+  assert {
+    condition     = aws_lambda_function_url.http["issuer"].authorization_type == "NONE" && length(aws_lambda_function_url.http["issuer"].cors) == 0 && contains(keys(aws_lambda_permission.url), "issuer") && output.issuer_url == "https://example.invalid/"
+    error_message = "The issuer function has its own public function URL without a CORS policy: browsers are not clients."
+  }
+  assert {
+    condition     = contains(keys(aws_lambda_function.function["issuer"].environment[0].variables), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(aws_lambda_function.function["api"].environment[0].variables), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(aws_lambda_function.function["api"].environment[0].variables), "ERRTRAQ_SIGNER_KEY_ID") && jsondecode(aws_lambda_function.function["issuer"].environment[0].variables["ERRTRAQ_ISSUER_CONFIG"]).issuer == "errtraq:example"
+    error_message = "Only the issuer function receives the issuer settings and the signing key id."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.capability["issuer-0"].policy).Statement[0].Action == ["kms:Sign", "kms:GetPublicKey"] && !contains(keys(aws_iam_role_policy.capability), "api-1") && jsondecode(aws_iam_role_policy.capability["api-0"].policy).Statement[0].Action == ["dynamodb:GetItem"]
+    error_message = "The KMS grant is attached to the issuer function's role only."
+  }
+}
+run "issuer_is_never_grouped" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { shared = { roles = ["api", "issuer"], http = ["api", "issuer"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "issuer_never_shares_a_function_even_when_only_it_is_exposed" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { shared = { roles = ["consumer", "issuer"], http = ["issuer"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "issuer_needs_its_url" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { issuer = { roles = ["issuer"], http = [], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
+run "issuer_config_required_with_an_issuer_function" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { issuer = { roles = ["issuer"], http = ["issuer"], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.issuer_config]
+}
+run "issuer_config_without_an_issuer_function" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.issuer_config]
+}
+run "only_one_issuer_function" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+    functions = {
+      issuer  = { roles = ["issuer"], http = ["issuer"], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      issuer2 = { roles = ["issuer"], http = ["issuer"], artifact = "tests/artifact.txt", memory_mb = 256, timeout_sec = 10, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+    issuer_config  = { issuer = "errtraq:example", audience = "errtraq", tokenIssuer = {} }
+  }
+  expect_failures = [var.functions]
+}
 run "runtime_defaults_to_nodejs26_and_rejects_unsupported" {
   command = plan
   variables {
