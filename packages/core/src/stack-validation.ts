@@ -2746,28 +2746,41 @@ function validateAlerts(
   }
   if (!functions.roles.includes("notifier"))
     fail("platform.config.roles", "Alerts require the notifier role");
-  // A platform that keeps secret values outside the generated files (Workers) reads a channel
-  // reference as the name of a secret binding on the notifier, so it must be a plain name.
-  const manifest = stack.platform.manifest;
-  if (manifest.valueSecrets === "external")
-    for (const [name, channel] of Object.entries(stack.alerts.channels))
-      for (const [field, ref] of [
-        ["urlRef", channel.urlRef],
-        ["signingSecretRef", channel.signingSecretRef],
-      ] as const) {
-        if (ref === undefined) continue;
-        const path = `alerts.channels.${name}.${field}`;
-        if (!EXTERNAL_SECRET_NAME.test(ref))
-          fail(
-            path,
-            `Platform ${manifest.id} reads a channel reference as a Worker secret name: letters, digits and underscores, starting with a letter, at most 64 characters (got ${JSON.stringify(ref)})`,
-          );
-        else if (manifest.reservedBindings.includes(ref))
-          fail(path, `Secret name ${ref} is reserved by the platform`);
-      }
+  // The notifier reads channel references through the same secret source as the subject index, so
+  // the platform's `secretReference` pattern applies to them too.
+  const refs: [string, string][] = [];
+  for (const [name, channel] of Object.entries(stack.alerts.channels))
+    for (const [field, ref] of [
+      ["urlRef", channel.urlRef],
+      ["signingSecretRef", channel.signingSecretRef],
+    ] as const)
+      if (ref !== undefined)
+        refs.push([`alerts.channels.${name}.${field}`, ref]);
+  checkSecretReferences(stack, refs, fail);
 }
-/** Secret binding names on a platform with external secret values (mirrors the Workers rule). */
-const EXTERNAL_SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/**
+ * The platform's secret source reads each reference as it understands it; one it cannot read would
+ * fail at the first read, so it is rejected here. A platform without `secretReference` accepts any.
+ */
+function checkSecretReferences(
+  stack: StackConfig,
+  refs: readonly (readonly [string, string])[],
+  fail: (path: string, message: string) => void,
+): void {
+  const manifest = stack.platform.manifest;
+  const reference = manifest.secretReference;
+  if (!reference) return;
+  const pattern = new RegExp(reference.pattern);
+  for (const [path, ref] of refs) {
+    if (!pattern.test(ref))
+      fail(
+        path,
+        `Platform ${manifest.id} reads a secret reference as ${reference.description} (got ${JSON.stringify(ref)})`,
+      );
+    else if (manifest.reservedBindings.includes(ref))
+      fail(path, `Secret name ${ref} is reserved by the platform`);
+  }
+}
 
 /** Cross-field rules of `subjectIndex` that the schema cannot express. */
 function validateSubjectIndex(
@@ -2782,29 +2795,17 @@ function validateSubjectIndex(
       fail(`subjectIndex.peppers.${index}.id`, "Duplicate pepper id");
     ids.add(pepper.id);
   }
-  // The platform's secret source reads each reference as it understands it; one it cannot read
-  // would fail at the first request, so it is rejected here.
-  const reference = stack.platform.manifest.secretReference;
-  if (reference) {
-    const pattern = new RegExp(reference.pattern);
-    const reserved = stack.platform.manifest.reservedBindings;
-    const refs: [string, string][] = [
+  checkSecretReferences(
+    stack,
+    [
       ["subjectIndex.suppressionSecretId", config.suppressionSecretId],
       ...config.peppers.map((pepper, index): [string, string] => [
         `subjectIndex.peppers.${index}.secretId`,
         pepper.secretId,
       ]),
-    ];
-    for (const [path, ref] of refs) {
-      if (!pattern.test(ref))
-        fail(
-          path,
-          `Platform ${stack.platform.manifest.id} reads a secret reference as ${reference.description} (got ${JSON.stringify(ref)})`,
-        );
-      else if (reserved.includes(ref))
-        fail(path, `Secret name ${ref} is reserved by the platform`);
-    }
-  }
+    ],
+    fail,
+  );
   if (!ids.has(config.writePepper))
     fail("subjectIndex.writePepper", "The write pepper must be one of peppers");
   for (const [field, mode] of Object.entries(config.fields ?? {}))

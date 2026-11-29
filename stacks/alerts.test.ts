@@ -2,6 +2,7 @@ import {
   deriveDeployment,
   output,
   type ResolvedStack,
+  resolveStack,
   validateStack,
 } from "@moriyoshi/errtraq-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -180,5 +181,66 @@ describe("Cloud Run alerts stack", () => {
       function: platform.functions.notifier,
       trigger: platform.queue_triggers?.notifications,
     }).toMatchSnapshot();
+  });
+});
+
+describe("alert channel references follow the platform's secretReference pattern", () => {
+  const arn =
+    "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/ops-AbCdEf";
+  const channelsOf = (urlRef: string, sign?: string) => ({
+    channels: {
+      hook: {
+        type: "webhook" as const,
+        urlRef,
+        ...(sign === undefined ? {} : { signingSecretRef: sign }),
+      },
+    },
+  });
+  // `resolveStack` validates and throws one message naming every issue path.
+  const resolveWith = (
+    resolve: typeof resolveStack,
+    base: ResolvedStack,
+    alerts: ReturnType<typeof channelsOf>,
+  ) =>
+    resolve({
+      ...Object.fromEntries(Object.entries(base)),
+      alerts,
+    } as Parameters<typeof resolveStack>[0]);
+  it("AWS Lambda rejects a reference that is not a Secrets Manager ARN", () => {
+    expect(() =>
+      resolveWith(resolveStack, aws, channelsOf("alerts/ops")),
+    ).toThrow(/alerts\.channels\.hook\.urlRef: .*Secrets Manager secret ARN/);
+    expect(() =>
+      resolveWith(resolveStack, aws, channelsOf(arn, "HOOK_KEY")),
+    ).toThrow(/alerts\.channels\.hook\.signingSecretRef: /);
+    expect(() =>
+      resolveWith(resolveStack, aws, channelsOf(arn, arn)),
+    ).not.toThrow();
+  });
+  it("Cloud Run rejects a reference that is not a Secret Manager resource name", async () => {
+    vi.stubEnv("ERRTRAQ_GCP_PROJECT", "example-project");
+    vi.stubEnv("ERRTRAQ_GCP_REGION", "europe-west1");
+    vi.resetModules();
+    const core = await import("@moriyoshi/errtraq-core");
+    const base = (await import("./gcp-firestore-alerts.js"))
+      .default as ResolvedStack;
+    const good = "projects/example-project/secrets/ops/versions/latest";
+    expect(() =>
+      resolveWith(core.resolveStack, base, channelsOf("ERRTRAQ_ALERTS_OPS")),
+    ).toThrow(/alerts\.channels\.hook\.urlRef: .*Secret Manager resource name/);
+    expect(() =>
+      resolveWith(core.resolveStack, base, channelsOf(good, "hook-key")),
+    ).toThrow(/alerts\.channels\.hook\.signingSecretRef: /);
+    expect(() =>
+      resolveWith(core.resolveStack, base, channelsOf(good, good)),
+    ).not.toThrow();
+  });
+  it("Workers still reject a name that is not a plain secret name", () => {
+    expect(() =>
+      resolveWith(resolveStack, cloudflare, channelsOf("alerts/ops")),
+    ).toThrow(/alerts\.channels\.hook\.urlRef: .*name of a Worker secret/);
+    expect(() =>
+      resolveWith(resolveStack, cloudflare, channelsOf("HOOK_URL", "HOOK_KEY")),
+    ).not.toThrow();
   });
 });

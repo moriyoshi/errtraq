@@ -551,6 +551,66 @@ describe("erasure by subject (M4k3)", () => {
   });
 });
 
+describe("retention with a subject index", () => {
+  const subjectIndex = {
+    suppressionSecretId: "ERASURE_SECRET",
+    peppers: [{ id: "p1", secretId: "PEPPER_1" }],
+    writePepper: "p1",
+  };
+  const secretSource = { read: async (id: string) => `value-of-${id}` };
+  const logger = () => ({
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  });
+  const logged = (log: ReturnType<typeof logger>, message: string) =>
+    log.info.mock.calls.some((call) => call[0] === message);
+  it("runs only the index maintenance without an archive, and the full housekeeping with one", async () => {
+    const maintenance = "Subject index maintenance finished";
+    const housekeeping = "Archive housekeeping finished";
+    const s = await scenario(async () => new MemoryActiveStore());
+    const common = {
+      http: [],
+      subjectIndex,
+      createSubjectIndex: createParquetSubjectIndex,
+      secretSource,
+      clock: s.clock,
+      archiveInvocationTimeoutMs: 120_000,
+    };
+    const adapters = {
+      store: s.store,
+      blob: s.blobs,
+      kv: new MemoryKV(),
+      queue: new MemoryQueue(),
+    };
+    const firing = {
+      cron: "15 * * * *",
+      scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
+    };
+    const cronLog = logger();
+    await createHandler({
+      ...common,
+      roles: ["cron"],
+      adapters,
+      logger: cronLog,
+    }).scheduled(firing);
+    expect(logged(cronLog, maintenance)).toBe(true);
+    expect(logged(cronLog, housekeeping)).toBe(false);
+    // No event sweep either: the five expired events are all still there.
+    expect(await s.activeOldIds()).toHaveLength(5);
+    const archiveLog = logger();
+    await createHandler({
+      ...common,
+      roles: ["archive"],
+      adapters: { ...adapters, archive: new MemoryArchiveStore() },
+      logger: archiveLog,
+    }).scheduled(firing);
+    expect(logged(archiveLog, maintenance)).toBe(true);
+    expect(logged(archiveLog, housekeeping)).toBe(true);
+  });
+});
+
 describe("the archive role (M6k5)", () => {
   const TIMEOUT = 120_000;
   /** A Worker with the `archive` role over the archival scenario's ports. */

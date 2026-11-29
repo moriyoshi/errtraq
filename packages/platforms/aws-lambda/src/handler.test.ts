@@ -21,6 +21,7 @@ import {
   MemoryBlobStore,
   MemoryKV,
   MemoryQueue,
+  scenario,
 } from "@moriyoshi/errtraq-testing";
 import { expect, it, vi } from "vitest";
 import { functionUrlEvent } from "./aws-event-fixtures.js";
@@ -1017,4 +1018,54 @@ it("requires the subject index factory on the roles that build the index and not
   expect(() =>
     createHandler({ ...base, roles: ["api"], http: ["api"] }),
   ).not.toThrow();
+});
+
+it("runs only the subject index maintenance from retention without an archive, and the full housekeeping with one", async () => {
+  const logger = () => ({
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  });
+  const maintenance = "Subject index maintenance finished";
+  const housekeeping = "Archive housekeeping finished";
+  const logged = (log: ReturnType<typeof logger>, message: string) =>
+    log.info.mock.calls.some((call) => call[0] === message);
+  // The scenario's five expired events are old against the wall clock the handler runs on.
+  const s = await scenario(async () => new MemoryActiveStore());
+  const common = {
+    http: [],
+    subjectIndex: SUBJECT_INDEX,
+    createSubjectIndex: createParquetSubjectIndex,
+    secretSource,
+    archiveInvocationTimeoutMs: 30_000,
+  };
+  const adapters = {
+    store: s.store,
+    blob: s.blobs,
+    kv: new MemoryKV(),
+    queue: new MemoryQueue(),
+  };
+  const cronLog = logger();
+  const cron = createHandler({
+    ...common,
+    roles: ["cron"],
+    adapters,
+    logger: cronLog,
+  });
+  await cron({ job: "retention" });
+  expect(logged(cronLog, maintenance)).toBe(true);
+  expect(logged(cronLog, housekeeping)).toBe(false);
+  // No event sweep either: the archive-less cron function leaves it out when a subject index runs.
+  expect(await s.activeOldIds()).toHaveLength(5);
+  const archiveLog = logger();
+  const archive = createHandler({
+    ...common,
+    roles: ["archive"],
+    adapters: { ...adapters, archive: new MemoryArchiveStore() },
+    logger: archiveLog,
+  });
+  await archive({ job: "retention" });
+  expect(logged(archiveLog, maintenance)).toBe(true);
+  expect(logged(archiveLog, housekeeping)).toBe(true);
 });

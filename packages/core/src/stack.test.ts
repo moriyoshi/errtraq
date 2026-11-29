@@ -3057,10 +3057,13 @@ describe("alerts stack section (M7a)", () => {
       issues({ channels: { ops: { type: "slack", urlRef: "" } } }),
     ).toEqual(["alerts.channels.ops.urlRef"]);
   });
-  it("requires plain secret names where secret values are external (Workers)", () => {
+  it("applies the platform's secretReference pattern to channel references", () => {
     const check = (channels: unknown, reserved: string[] = []) => {
       const v = keyedQueue("per-topic", false, true);
-      v.platform.manifest.valueSecrets = "external";
+      v.platform.manifest.secretReference = {
+        pattern: "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+        description: "the name of a Worker secret",
+      };
       v.platform.manifest.reservedBindings = reserved;
       v.alerts = { channels } as StackConfig["alerts"];
       return validateStack(v)

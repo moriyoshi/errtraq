@@ -336,7 +336,7 @@ describe("ParquetSubjectIndex", () => {
     // Sorted by digest, so statistics isolate one row group: far less than the file is read.
     expect(hitBytes).toBeLessThan(total / 2);
     expect(blobs.bytesRead).toBeLessThan(total / 2);
-  });
+  }, 30_000); // Writes a multi-row-group Parquet file; took 6.9 s once under the full parallel run.
 
   it("matches exactly with bloom filter reads enabled", async () => {
     const { index } = await parquetIndexFixture(undefined, {
