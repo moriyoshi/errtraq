@@ -37,6 +37,11 @@ cron:
 # The hook Job (migrations, organization, project, DSN key); generated.
 bootstrap:
   enabled: false
+  # true: a pre-install,pre-upgrade hook Job, deleted on success (the default; the backing services
+  # must already exist). false: an ordinary Job installed with the release, for the quick-start
+  # subcharts, which a pre-install hook would run before; it retries until the store is up.
+  hook: true
+  ttlSecondsAfterFinished: 600
   backoffLimit: 3
   activeDeadlineSeconds: 600
 

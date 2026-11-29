@@ -1499,6 +1499,7 @@ emulator or container and prints `SKIP` when the dependency (usually Docker) is 
 | Archive | `pnpm e2e:archive` | archival, federated query and erasure against Lakekeeper and winterbaume |
 | Web UI | `pnpm e2e:ui` | the Playwright cases of the UI against a built standalone stack (the GCP and Cloudflare lanes run their own UI cases) |
 | Alerts | `pnpm e2e:alerts` | the real SDK end to end: a new-issue and a regression alert reach a local signed receiver |
+| Kubernetes | `ERRTRAQ_K8S_CONTEXT=<ctx> ERRTRAQ_K8S_IMAGE_LOAD=<docker-shared\|kind\|k3d\|registry> pnpm test:k8s-emulated` | the Helm chart with the quick-start subcharts and an S3-compatible store in a run-named namespace of a local cluster: rollout, the bootstrap Job and the pre-upgrade hook, the real SDK through port-forwards, a consumer killed mid-run losing no event, and one run of each CronJob. SKIPs unless a context is configured; never uses the current kubectl context |
 | Infra | `pnpm infra:validate`, `infra:mutate` | `terraform validate` of every generated root (AWS, Google, Cloudflare, with and without alerts) and the mutation tests of the security contract |
 
 Real-account runs (AWS M3h, G8, the Cloudflare probe M6k0, the GCP archive probe M7g1, real Upstash, Supabase and Turso checks) are

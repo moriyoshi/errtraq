@@ -42,6 +42,11 @@ backups, no TLS, no upgrade path. Each takes its password or token from a Secret
 (`<name>.auth.existingSecret`), so no credential is ever a value. Use a managed or operated service for anything that
 matters. `ci/quickstart.values.yaml` shows them together; they need `global.environment: development`.
 
+A `pre-install` hook runs before the subcharts exist, so with them set `bootstrap.hook: false`: the bootstrap Job
+is then an ordinary release resource (named per revision, garbage-collected after `bootstrap.ttlSecondsAfterFinished`)
+that retries until the database answers. Once the services exist, `bootstrap.hook: true` (the default) is the form
+to keep.
+
 ## Checks (offline)
 
 `node scripts/helm-check.mjs` runs `helm lint`, `helm template` over the `ci/` fixtures, assertions on the rendered
@@ -51,4 +56,8 @@ routes), the golden manifests in `ci/golden/`, fixtures that must fail to render
 goldens after a reviewed change. `ci/generated-*.values.yaml` are also the golden output of the values generator
 (`packages/platforms/kubernetes/src/values.test.ts`), so the two cannot drift.
 
-TODO(K8s-d): the local-cluster lane (kind or k3d) that installs this chart and runs the SDK end to end.
+## Local-cluster lane
+
+`pnpm test:k8s-emulated` installs this chart with the subcharts into a run-named namespace of a local cluster and
+runs the real SDK end to end (see `.agents-docs/QUALITY_GATE.md`). It needs `ERRTRAQ_K8S_CONTEXT` and
+`ERRTRAQ_K8S_IMAGE_LOAD`; the current kubectl context is never used.

@@ -45,7 +45,8 @@
     "emulate:aws-ui": "node scripts/aws-emulated/ui/run.mjs",
     "emulate:gcp-ui": "node scripts/gcp-emulated/ui/run.mjs",
     "emulate:cf-ui": "node scripts/cloudflare-emulated/ui/run.mjs",
-    "test:nats": "node scripts/test-nats.mjs"
+    "test:nats": "node scripts/test-nats.mjs",
+    "test:k8s-emulated": "node scripts/k8s-emulated/run.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",

@@ -1,0 +1,771 @@
+// Opt-in lane (`pnpm test:k8s-emulated`): installs the errtraq Helm chart with its quick-start
+// subcharts (Postgres, Valkey, NATS) and an S3-compatible store into a namespace of its own on a
+// local Kubernetes cluster, then runs the real Sentry SDK end to end through `kubectl port-forward`.
+// See `--help`. SKIPs, exit 0, when it is not configured or a tool is missing (preflight.mjs).
+//
+// Isolation, for every cluster: one namespace named errtraq-k8sd-<random>, created here and deleted
+// in `finally` (also on failure); nothing cluster-scoped is created; every kubectl and helm call
+// names the configured context; only the image tags this run built are removed.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import {
+  generateErrtraqKeyPair,
+  mintErrtraqJwt,
+  parseEnvelope,
+} from "@moriyoshi/errtraq-core";
+import * as Sentry from "@sentry/node";
+import {
+  assertFixtureIssues,
+  assertRegression,
+  captureFixtureEvents,
+  initSdk,
+  replayGzip,
+} from "../sdk-assertions.mjs";
+import { preflight, USAGE } from "./preflight.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const argv = process.argv.slice(2);
+if (argv.includes("--help") || argv.includes("-h")) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
+const run = (command, args, options = {}) =>
+  spawnSync(command, args, { encoding: "utf8", ...options });
+/** A reason the cluster cannot start new pods, or null: no Ready node, or every node under pressure. */
+function schedulingProblem(name) {
+  const listed = run("kubectl", [
+    "--context",
+    name,
+    "get",
+    "nodes",
+    "-o",
+    "json",
+    "--request-timeout=15s",
+  ]);
+  if (listed.status !== 0) return "the node list is unavailable";
+  const nodes = JSON.parse(listed.stdout).items;
+  const usable = (node) => {
+    const conditions = Object.fromEntries(
+      (node.status.conditions ?? []).map((c) => [c.type, c.status]),
+    );
+    return (
+      conditions.Ready === "True" &&
+      !node.spec.unschedulable &&
+      !(node.spec.taints ?? []).some(
+        (t) =>
+          t.effect !== "PreferNoSchedule" &&
+          /^node\.kubernetes\.io\/(disk-pressure|memory-pressure|pid-pressure|not-ready|unreachable)$/.test(
+            t.key,
+          ),
+      )
+    );
+  };
+  if (nodes.some(usable)) return null;
+  const why = nodes.map(
+    (node) =>
+      `${node.metadata.name}: ${(node.spec.taints ?? []).map((t) => t.key).join(", ") || "not Ready"}`,
+  );
+  return `no node can take new pods (${why.join("; ")}); free resources on the cluster first`;
+}
+const decision = preflight({
+  argv,
+  env: process.env,
+  probe: {
+    tool: (name) =>
+      run(name, name === "kubectl" ? ["version", "--client"] : ["version"], {
+        stdio: "ignore",
+      }).status === 0 ||
+      (name === "docker" &&
+        run("docker", ["info"], { stdio: "ignore" }).status === 0),
+    nodes: schedulingProblem,
+    context: (name) =>
+      run(
+        "kubectl",
+        [
+          "--context",
+          name,
+          "get",
+          "namespaces",
+          "-o",
+          "name",
+          "--request-timeout=15s",
+        ],
+        {
+          stdio: "ignore",
+        },
+      ).status === 0,
+  },
+});
+if (decision.status === "skip") {
+  console.log(`SKIP: ${decision.reason}`);
+  process.exit(0);
+}
+// Docker must answer (a client without a daemon cannot build).
+if (run("docker", ["info"], { stdio: "ignore" }).status !== 0) {
+  console.log("SKIP: Docker is unavailable (the daemon does not answer)");
+  process.exit(0);
+}
+const { context, strategy, registry, kindCluster, k3dCluster } =
+  decision.config;
+
+// ---- from here on a run has started: failures fail the lane --------------------------------
+const started = Date.now();
+const id = randomBytes(4).toString("hex");
+const namespace = `errtraq-k8sd-${id}`;
+const RELEASE = "errtraq";
+const STACK = "stacks/kubernetes-lane.ts";
+const STACK_NAME = "errtraq-k8s-lane";
+const localImage = `errtraq-k8sd/errtraq:${id}`;
+const pushedImage = registry ? `${registry}/errtraq:${id}` : undefined;
+const builtTags = [];
+const scratchRoot = resolve(root, ".agents-workspace/tmp");
+mkdirSync(scratchRoot, { recursive: true });
+const scratch = mkdtempSync(join(scratchRoot, "k8sd-"));
+const log = (message) =>
+  console.log(
+    `[${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s] ${message}`,
+  );
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const secret = () => randomBytes(18).toString("hex");
+
+function must(result, what) {
+  if (result.status !== 0)
+    throw new Error(
+      `${what} failed (${result.status}): ${(result.stderr || result.stdout || "").trim().slice(-2000)}`,
+    );
+  return result.stdout;
+}
+const kubectl = (args, options = {}) =>
+  run("kubectl", ["--context", context, ...args], options);
+const inNs = (args, options) => kubectl(["-n", namespace, ...args], options);
+const json = (args) =>
+  JSON.parse(must(inNs([...args, "-o", "json"]), `kubectl ${args.join(" ")}`));
+const apply = (objects) =>
+  must(
+    inNs(["apply", "-f", "-"], {
+      input: JSON.stringify({ apiVersion: "v1", kind: "List", items: objects }),
+    }),
+    "kubectl apply",
+  );
+const helm = (args) =>
+  run("helm", ["--kube-context", context, "--namespace", namespace, ...args]);
+async function waitFor(fn, label, timeoutMs = 120000, intervalMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    await delay(intervalMs);
+  }
+  throw new Error(`timed out: ${label}${last ? `: ${last.message}` : ""}`);
+}
+const namespaces = () =>
+  must(kubectl(["get", "namespaces", "-o", "name"]), "list namespaces")
+    .split("\n")
+    .filter(Boolean)
+    .sort();
+
+const forwards = [];
+/** `kubectl port-forward` to a Service on a free local port; resolves to the port. */
+async function forward(service, port) {
+  const child = spawn(
+    "kubectl",
+    [
+      "--context",
+      context,
+      "-n",
+      namespace,
+      "port-forward",
+      `svc/${service}`,
+      `:${port}`,
+      "--address",
+      "127.0.0.1",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  forwards.push(child);
+  let output = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => (output += chunk));
+  const local = await waitFor(
+    () => output.match(/127\.0\.0\.1:(\d+) ->/)?.[1],
+    `port-forward ${service}: ${output}`,
+    30000,
+    100,
+  );
+  return Number(local);
+}
+
+function diagnostics() {
+  console.log(`---- diagnostics for ${namespace} ----`);
+  for (const args of [
+    ["get", "pods,jobs,deployments,statefulsets,svc", "-o", "wide"],
+    ["get", "events", "--sort-by=.lastTimestamp"],
+  ])
+    console.log(inNs(args).stdout);
+  const pods = inNs(["get", "pods", "-o", "name"])
+    .stdout.split("\n")
+    .filter(Boolean);
+  for (const pod of pods) {
+    const described = inNs(["describe", pod]).stdout;
+    if (
+      /Reason:\s+(Error|ErrImage|CrashLoop)|Back-off|Failed|ErrImageNeverPull/.test(
+        described,
+      )
+    )
+      console.log(
+        `--- ${pod}\n${inNs(["logs", pod, "--all-containers", "--tail=40"]).stdout}${inNs(["logs", pod, "--all-containers", "--previous", "--tail=40"]).stdout}`,
+      );
+  }
+}
+
+const before = namespaces();
+let installed = false;
+let exitCode = 0;
+let sdkProxy;
+try {
+  log(`context ${context}, image load ${strategy}, namespace ${namespace}`);
+  // 0. Build everything from the current checkout.
+  if (argv.includes("--no-build")) log("--no-build: using the existing dist");
+  else {
+    log("pnpm build");
+    must(
+      run("pnpm", ["build"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] }),
+      "pnpm build",
+    );
+  }
+  const keys = await generateErrtraqKeyPair();
+  const buildDir = join(scratch, "build");
+  const releaseDir = join(scratch, "release");
+  const env = {
+    ...process.env,
+    ERRTRAQ_K8S_LANE_JWKS: JSON.stringify(keys.publicJwks),
+  };
+  const cli = join(root, "packages/cli/dist/bin.js");
+  must(
+    run(process.execPath, [cli, "build", "--stack", STACK, "--out", buildDir], {
+      cwd: root,
+      env,
+    }),
+    "errtraq build",
+  );
+  log("stack built; building the image");
+  must(
+    run("docker", ["build", "--quiet", "-t", localImage, buildDir]),
+    "docker build",
+  );
+  builtTags.push(localImage);
+  let imageValues;
+  if (strategy === "docker-shared")
+    imageValues = {
+      repository: "errtraq-k8sd/errtraq",
+      tag: id,
+      pullPolicy: "Never",
+    };
+  else if (strategy === "kind") {
+    must(
+      run("kind", ["load", "docker-image", localImage, "--name", kindCluster]),
+      "kind load",
+    );
+    imageValues = {
+      repository: "errtraq-k8sd/errtraq",
+      tag: id,
+      pullPolicy: "Never",
+    };
+  } else if (strategy === "k3d") {
+    must(
+      run("k3d", ["image", "import", localImage, "-c", k3dCluster]),
+      "k3d image import",
+    );
+    imageValues = {
+      repository: "errtraq-k8sd/errtraq",
+      tag: id,
+      pullPolicy: "Never",
+    };
+  } else {
+    must(run("docker", ["tag", localImage, pushedImage]), "docker tag");
+    builtTags.push(pushedImage);
+    must(run("docker", ["push", pushedImage]), "docker push");
+    const digest = must(
+      run("docker", [
+        "inspect",
+        "--format",
+        "{{index .RepoDigests 0}}",
+        pushedImage,
+      ]),
+      "docker inspect",
+    )
+      .trim()
+      .split("@")[1];
+    assert.match(digest ?? "", /^sha256:[0-9a-f]{64}$/);
+    imageValues = {
+      repository: `${registry}/errtraq`,
+      digest,
+      pullPolicy: "IfNotPresent",
+    };
+  }
+  must(
+    run(
+      process.execPath,
+      [cli, "infra", "generate", "--stack", STACK, "--out", releaseDir],
+      { cwd: root, env },
+    ),
+    "errtraq infra generate",
+  );
+
+  // 1. The namespace, the Secrets and the S3-compatible store.
+  must(kubectl(["create", "namespace", namespace]), "create namespace");
+  const pg = secret(),
+    vk = secret(),
+    nats = secret(),
+    s3Key = `AK${secret().slice(0, 16)}`,
+    s3Secret = secret();
+  const secretObject = (name, data) => ({
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: { name },
+    type: "Opaque",
+    stringData: data,
+  });
+  apply([
+    secretObject("lane-postgresql", { password: pg }),
+    secretObject("lane-valkey", { password: vk }),
+    secretObject("lane-nats", { token: nats }),
+    secretObject(`${STACK_NAME}-secrets`, {
+      ERRTRAQ_DATABASE_URL: `postgres://errtraq:${pg}@${RELEASE}-postgresql:5432/errtraq`,
+      ERRTRAQ_REDIS_URL: `redis://:${vk}@${RELEASE}-valkey:6379`,
+      ERRTRAQ_NATS_CREDENTIALS: nats,
+      ERRTRAQ_S3_ACCESS_KEY_ID: s3Key,
+      ERRTRAQ_S3_SECRET_ACCESS_KEY: s3Secret,
+    }),
+  ]);
+  const s3Labels = { "app.kubernetes.io/name": "s3" };
+  const fromSecret = (name) => ({
+    name,
+    valueFrom: { secretKeyRef: { name: `${STACK_NAME}-secrets`, key: name } },
+  });
+  apply([
+    {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: `${RELEASE}-s3` },
+      spec: {
+        selector: s3Labels,
+        ports: [{ name: "s3", port: 7070, targetPort: 7070 }],
+      },
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: `${RELEASE}-s3` },
+      spec: {
+        replicas: 1,
+        selector: { matchLabels: s3Labels },
+        template: {
+          metadata: { labels: s3Labels },
+          spec: {
+            automountServiceAccountToken: false,
+            containers: [
+              {
+                name: "s3",
+                // An S3-compatible gateway over a scratch directory (pinned by digest); the host's
+                // winterbaume binary does not run in a Linux container, and MinIO is not used.
+                image:
+                  "versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5",
+                command: [
+                  "sh",
+                  "-c",
+                  'mkdir -p /data/errtraq-events && exec /usr/local/bin/versitygw --access "$ERRTRAQ_S3_ACCESS_KEY_ID" --secret "$ERRTRAQ_S3_SECRET_ACCESS_KEY" --port :7070 posix --nometa /data',
+                ],
+                env: [
+                  fromSecret("ERRTRAQ_S3_ACCESS_KEY_ID"),
+                  fromSecret("ERRTRAQ_S3_SECRET_ACCESS_KEY"),
+                ],
+                ports: [{ containerPort: 7070 }],
+                readinessProbe: { tcpSocket: { port: 7070 }, periodSeconds: 2 },
+                volumeMounts: [{ name: "data", mountPath: "/data" }],
+              },
+            ],
+            volumes: [{ name: "data", emptyDir: {} }],
+          },
+        },
+      },
+    },
+  ]);
+
+  // 2. The release: the quick-start subcharts, the bootstrap Job as a release resource (a pre-install
+  //    hook would run before the subcharts exist), the image the strategy loaded.
+  const laneValues = join(scratch, "lane.values.yaml");
+  writeFileSync(
+    laneValues,
+    JSON.stringify({
+      global: { environment: "development" },
+      image: imageValues,
+      networkPolicy: { enabled: false },
+      topologySpread: { enabled: false },
+      bootstrap: { hook: false },
+      postgresql: {
+        enabled: true,
+        auth: { existingSecret: "lane-postgresql" },
+      },
+      valkey: { enabled: true, auth: { existingSecret: "lane-valkey" } },
+      nats: { enabled: true, auth: { existingSecret: "lane-nats" } },
+    }),
+  );
+  const chart = join(root, "infra/helm/errtraq");
+  const values = [
+    "-f",
+    join(releaseDir, "values.generated.yaml"),
+    "-f",
+    laneValues,
+  ];
+  log("helm install (bootstrap as a release Job)");
+  installed = true;
+  must(
+    helm([
+      "upgrade",
+      "--install",
+      RELEASE,
+      chart,
+      ...values,
+      "--wait",
+      "--wait-for-jobs",
+      "--timeout",
+      "8m",
+    ]),
+    "helm install",
+  );
+
+  // 3. Rollout and bootstrap.
+  const deployments = json(["get", "deployments"]).items;
+  for (const role of ["ingest", "api", "consumer", "cron", "bootstrap"].filter(
+    (r) => r !== "bootstrap" && r !== "cron",
+  ))
+    assert.ok(
+      deployments.some((d) => d.metadata.name === `${RELEASE}-${role}`),
+      `deployment ${role}`,
+    );
+  for (const d of deployments)
+    assert.ok(
+      (d.status.availableReplicas ?? 0) >= 1 &&
+        d.status.availableReplicas === d.status.replicas,
+      `${d.metadata.name} is not ready`,
+    );
+  log(
+    `deployments ready: ${deployments.map((d) => d.metadata.name).join(", ")}`,
+  );
+  const bootstrapJobs = json([
+    "get",
+    "jobs",
+    "-l",
+    "app.kubernetes.io/component=bootstrap",
+  ]).items;
+  assert.equal(bootstrapJobs.length, 1, "one bootstrap Job");
+  assert.ok(
+    (bootstrapJobs[0].status.succeeded ?? 0) >= 1,
+    "bootstrap Job succeeded",
+  );
+  log(`bootstrap Job ${bootstrapJobs[0].metadata.name} succeeded`);
+  const statefulSets = json(["get", "statefulsets"]).items;
+  assert.equal(statefulSets.length, 3, "postgresql, valkey and nats");
+
+  // 4. The real SDK through port-forwards.
+  const ingestPort = await forward(`${RELEASE}-ingest`, 8080);
+  const apiPort = await forward(`${RELEASE}-api`, 8080);
+  const apiOrigin = `http://127.0.0.1:${apiPort}`;
+  const token = () =>
+    mintErrtraqJwt({
+      privateJwk: keys.privateJwk,
+      issuer: "errtraq:errtraq-k8s-lane",
+      org: "default",
+      scopes: ["event:read", "event:write"],
+    });
+  let bearer = await token();
+  const rawApi = (path, init = {}) =>
+    fetch(`${apiOrigin}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${bearer}`, ...init.headers },
+    });
+  const api = async (path, init) => {
+    const response = await rawApi(path, init);
+    assert.equal(
+      response.status,
+      200,
+      `API ${path}: ${await response.clone().text()}`,
+    );
+    return response.json();
+  };
+  const base = "/api/0/projects/default/default";
+  const [key] = await api(`${base}/keys/`);
+  assert.ok(key?.public, `a project key: ${JSON.stringify(key)}`);
+  const dsn = new URL(key.dsn?.public ?? key.dsn);
+  assert.equal(dsn.username, key.public);
+  const projectPath = dsn.pathname;
+  let replay;
+  let sessionSeen = false;
+  let proxyError;
+  sdkProxy = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      const decoded =
+        req.headers["content-encoding"] === "gzip" ? gunzipSync(bytes) : bytes;
+      const envelope = parseEnvelope(decoded);
+      if (envelope.items.some((item) => item.headers.type === "session"))
+        sessionSeen = true;
+      if (
+        !replay &&
+        envelope.items.some((item) => item.headers.type === "event")
+      )
+        replay = {
+          bytes,
+          encoding: req.headers["content-encoding"],
+          url: req.url,
+        };
+      const outgoing = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: ingestPort,
+          path: req.url,
+          method: req.method,
+          headers: { ...req.headers, host: `127.0.0.1:${ingestPort}` },
+        },
+        (response) => {
+          res.writeHead(response.statusCode ?? 500, response.headers);
+          response.pipe(res);
+        },
+      );
+      outgoing.on("error", (error) => {
+        proxyError = error;
+        res.statusCode = 502;
+        res.end();
+      });
+      outgoing.end(bytes);
+    } catch (error) {
+      proxyError = error;
+      res.statusCode = 500;
+      res.end();
+    }
+  });
+  await new Promise((resolveListen, reject) => {
+    sdkProxy.once("error", reject);
+    sdkProxy.listen(0, "127.0.0.1", resolveListen);
+  });
+  const proxyPort = sdkProxy.address().port;
+  initSdk(
+    Sentry,
+    `http://${dsn.username}@127.0.0.1:${proxyPort}${projectPath}`,
+  );
+  await captureFixtureEvents(Sentry);
+  if (proxyError) throw proxyError;
+  const { issues, first } = await assertFixtureIssues({
+    base,
+    api,
+    rawApi,
+    waitFor: (fn, label) => waitFor(fn, label, 90000, 250),
+    unauthenticated: async (path) =>
+      (await fetch(`${apiOrigin}${path}`)).status,
+  });
+  assert.ok(sessionSeen, "the SDK sent a session");
+  const counts = issues.map((x) => [x.id, x.count]).sort();
+  await replayGzip(replay, (url, init) =>
+    fetch(`http://127.0.0.1:${ingestPort}${url}`, init),
+  );
+  await delay(3000);
+  assert.deepEqual(
+    (await api(`${base}/issues/`)).map((x) => [x.id, x.count]).sort(),
+    counts,
+    "the replayed envelope is idempotent",
+  );
+  await assertRegression(
+    { api, waitFor: (fn, label) => waitFor(fn, label, 90000, 250) },
+    Sentry,
+    first,
+  );
+  await Sentry.close(2000);
+  await new Promise((r) => sdkProxy.close(r));
+  sdkProxy = undefined;
+  log("real SDK: grouping, counts, paging, auth, replay and regression passed");
+
+  // 5. The restart test: kill the consumer mid-run; no event is lost or double counted.
+  const burstUrl = `http://127.0.0.1:${ingestPort}/api/${projectPath.slice(1)}/envelope/?sentry_key=${dsn.username}`;
+  const send = (n) =>
+    Promise.all(
+      Array.from({ length: 20 }, (_, i) => {
+        const eventId = (0xc0de0000 + n * 100 + i)
+          .toString(16)
+          .padStart(32, "0");
+        return fetch(burstUrl, {
+          method: "POST",
+          body: `{"event_id":"${eventId}"}\n{"type":"event"}\n{"event_id":"${eventId}","message":"consumer restart burst"}\n`,
+        });
+      }),
+    );
+  const consumerPods = () =>
+    json(["get", "pods", "-l", "app.kubernetes.io/component=consumer"]).items;
+  const [victim] = consumerPods();
+  assert.ok(victim, "a consumer pod");
+  assert.ok((await send(1)).every((r) => r.status === 200));
+  must(
+    inNs([
+      "delete",
+      "pod",
+      victim.metadata.name,
+      "--grace-period=0",
+      "--force",
+      "--wait=false",
+    ]),
+    "delete consumer pod",
+  );
+  assert.ok(
+    (await send(2)).every((r) => r.status === 200),
+    "ingest keeps accepting while the consumer is down",
+  );
+  await waitFor(
+    () => {
+      const pods = consumerPods();
+      return (
+        pods.length === 1 &&
+        pods[0].metadata.name !== victim.metadata.name &&
+        pods[0].status.containerStatuses?.every((c) => c.ready)
+      );
+    },
+    "the replacement consumer pod to become ready",
+    180000,
+    1000,
+  );
+  bearer = await token();
+  await waitFor(
+    async () =>
+      (await api(`${base}/issues/`)).find(
+        (x) => x.title === "consumer restart burst",
+      )?.count === "40",
+    "all 40 events of the restart test counted exactly once",
+    120000,
+    1000,
+  );
+  log("consumer killed mid-run: 40 of 40 events delivered, none duplicated");
+
+  // 6. Every CronJob once, by a Job created from it.
+  const cronJobs = json(["get", "cronjobs"]).items.map((c) => c.metadata.name);
+  assert.equal(cronJobs.length, 3, `three CronJobs: ${cronJobs}`);
+  for (const name of cronJobs) {
+    const job = `lane-${name.replace(`${RELEASE}-cron-`, "")}`;
+    must(
+      inNs(["create", "job", job, `--from=cronjob/${name}`]),
+      `create job from ${name}`,
+    );
+    await waitFor(
+      () => {
+        const status = json(["get", "job", job]).status;
+        if (status.failed) throw new Error(`job ${job} failed`);
+        return status.succeeded;
+      },
+      `job ${job} to complete`,
+      180000,
+      1000,
+    );
+  }
+  log(`cron jobs ran once each: ${cronJobs.join(", ")}`);
+
+  // 7. The hook path: an upgrade runs the bootstrap Job as a pre-upgrade hook (idempotent), and
+  //    the DSN key and the stored issues survive it.
+  const keyBefore = key.public;
+  must(
+    helm([
+      "upgrade",
+      RELEASE,
+      chart,
+      ...values,
+      "--set",
+      "bootstrap.hook=true",
+      "--wait",
+      "--timeout",
+      "8m",
+    ]),
+    "helm upgrade with the bootstrap hook",
+  );
+  const remaining = json([
+    "get",
+    "jobs",
+    "-l",
+    "app.kubernetes.io/component=bootstrap",
+  ]).items;
+  assert.equal(
+    remaining.length,
+    0,
+    "the hook Job is deleted on success and the release Job was replaced",
+  );
+  bearer = await token();
+  assert.equal(
+    (await api(`${base}/keys/`))[0].public,
+    keyBefore,
+    "bootstrap is idempotent",
+  );
+  assert.equal(
+    (await api(`${base}/issues/`)).length,
+    5,
+    "issues survive the upgrade",
+  );
+  for (const d of json(["get", "deployments"]).items)
+    assert.equal(
+      d.status.availableReplicas,
+      d.status.replicas,
+      `${d.metadata.name} ready after upgrade`,
+    );
+  log("helm upgrade with the pre-upgrade hook succeeded");
+  console.log(
+    `PASS: k8s-emulated (${context}, ${strategy}) in ${((Date.now() - started) / 1000).toFixed(0)}s`,
+  );
+} catch (error) {
+  exitCode = 1;
+  console.error(`FAIL: ${error.stack ?? error}`);
+  try {
+    diagnostics();
+  } catch {}
+} finally {
+  await Sentry.close(1000).catch(() => {});
+  if (sdkProxy) await new Promise((r) => sdkProxy.close(r));
+  for (const child of forwards) child.kill();
+  if (installed) {
+    const result = helm(["uninstall", RELEASE, "--wait", "--timeout", "3m"]);
+    log(`helm uninstall: ${result.status === 0 ? "ok" : result.stderr.trim()}`);
+  }
+  const deleted = kubectl([
+    "delete",
+    "namespace",
+    namespace,
+    "--ignore-not-found",
+    "--wait=true",
+    "--timeout=180s",
+  ]);
+  log(
+    `namespace ${namespace}: ${deleted.status === 0 ? "deleted" : deleted.stderr.trim()}`,
+  );
+  for (const tag of builtTags) {
+    const removed = run("docker", ["rmi", tag]);
+    log(
+      `image ${tag}: ${removed.status === 0 ? "removed" : removed.stderr.trim()}`,
+    );
+  }
+  rmSync(scratch, { recursive: true, force: true });
+  const after = namespaces();
+  const same = JSON.stringify(after) === JSON.stringify(before);
+  log(
+    `namespaces ${same ? "back to what they were" : `DIFFER: before ${before} after ${after}`}`,
+  );
+  if (!same) exitCode = 1;
+}
+process.exit(exitCode);

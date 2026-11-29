@@ -1,0 +1,3 @@
+# The bootstrap Job as an ordinary release resource instead of a pre-install hook.
+bootstrap:
+  hook: false

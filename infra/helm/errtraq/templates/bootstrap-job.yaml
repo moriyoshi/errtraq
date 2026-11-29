@@ -1,18 +1,28 @@
-{{- /* Migrations, then the organization, project and DSN key, idempotently. pre-install and pre-upgrade: the schema must exist before pods that check it for readiness roll. This Job is the only pod that receives the secrets of the bootstrap role (the administrator credential when the store has one). */}}
+{{- /* With bootstrap.hook=false (the quick-start subcharts: a pre-install hook runs before they exist) the Job is an ordinary release resource that retries until the store answers and is garbage-collected after ttlSecondsAfterFinished. Migrations, then the organization, project and DSN key, idempotently. pre-install and pre-upgrade: the schema must exist before pods that check it for readiness roll. This Job is the only pod that receives the secrets of the bootstrap role (the administrator credential when the store has one). */}}
 {{- if .Values.bootstrap.enabled }}
 {{- $w := .Values.bootstrap }}
 {{- $name := $w.workload }}
 apiVersion: batch/v1
 kind: Job
 metadata:
+  {{- if $w.hook }}
   name: {{ include "errtraq.workloadName" (dict "root" . "name" $name) }}
+  {{- else }}
+  {{- /* A Job's template is immutable: a new name per revision, so an upgrade replaces it. */}}
+  name: {{ printf "%s-r%d" (include "errtraq.workloadName" (dict "root" . "name" $name)) .Release.Revision }}
+  {{- end }}
   labels:
     {{- include "errtraq.labels" (dict "root" . "name" $name) | nindent 4 }}
+  {{- if $w.hook }}
   annotations:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-weight": "0"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+  {{- end }}
 spec:
+  {{- if not $w.hook }}
+  ttlSecondsAfterFinished: {{ $w.ttlSecondsAfterFinished }}
+  {{- end }}
   backoffLimit: {{ .Values.bootstrap.backoffLimit }}
   activeDeadlineSeconds: {{ .Values.bootstrap.activeDeadlineSeconds }}
   template:

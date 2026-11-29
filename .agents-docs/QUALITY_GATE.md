@@ -63,6 +63,35 @@ default `pnpm test` runs the same contract against an in-process JetStream stand
 (`packages/adapters/queue-nats/src/fake.testing.ts`); the real-server lane is what proves ack wait,
 `nak` delay, `max_deliver` and `Nats-Schedule` behaviour, so run it after changing the adapter.
 
+The Kubernetes lane is opt-in and cluster-agnostic:
+
+```sh
+ERRTRAQ_K8S_CONTEXT=colima ERRTRAQ_K8S_IMAGE_LOAD=docker-shared pnpm test:k8s-emulated
+```
+
+The cluster is configuration, never assumed: `ERRTRAQ_K8S_CONTEXT` (or `--context`) names the kube
+context, and the lane never uses the current kubectl context. `ERRTRAQ_K8S_IMAGE_LOAD` (or
+`--image-load`) says how the locally built image reaches the cluster: `docker-shared` (the cluster
+shares Docker's image store, as Colima's k3s on the Docker runtime does; the chart uses
+`imagePullPolicy: Never`), `kind` (`kind load docker-image`, cluster `ERRTRAQ_K8S_KIND_CLUSTER` or
+the context minus `kind-`), `k3d` (`k3d image import`, `ERRTRAQ_K8S_K3D_CLUSTER` or the context minus
+`k3d-`) or `registry` (push to `ERRTRAQ_K8S_REGISTRY`, install by the pushed digest). The Colima line
+above is one example setup, not the default. The lane SKIPs, exit 0, with the reason when no context
+or strategy is configured, `kubectl`, `helm`, Docker or the strategy's tool is missing, the context
+is unreachable, or no node can take pods (disk, memory or PID pressure); an unknown strategy is an
+error, and only a started run can fail. `--no-build` skips the `pnpm build` it runs first.
+
+It builds the `stacks/kubernetes-lane.ts` image from the checkout, installs the chart (with the
+Postgres, Valkey and NATS subcharts, plus a pinned versitygw S3 gateway, all in the run namespace)
+with `helm upgrade --install --wait`, and asserts rollout, the bootstrap Job, the real Sentry SDK
+through `kubectl port-forward` with a JWT minted from the run's key (`scripts/sdk-assertions.mjs`),
+a consumer pod killed mid-run (40 of 40 events counted once), one Job from each CronJob, and a
+`helm upgrade` through the pre-upgrade hook. Isolation holds on every cluster: one namespace named
+`errtraq-k8sd-<random>` deleted in `finally` (also on failure), nothing cluster-scoped, only the
+image tags the run built are removed, and the namespace list is compared before and after. The
+subchart images and the versitygw image are pulled by the cluster, so the first run needs network.
+`scripts/k8s-emulated/preflight.test.mjs` covers the SKIP and error decisions offline.
+
 A standalone stack can select `postgres(variable("postgres_secret"))` from
 `@moriyoshi/errtraq-store-sql/postgres/stack`. Declare `postgres_secret` as a non-sensitive string
 stack variable holding the *name* of an environment variable, such as `DATABASE_URL`;

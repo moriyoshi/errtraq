@@ -163,6 +163,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
+        "hook": { "type": "boolean" },
+        "ttlSecondsAfterFinished": { "type": "integer", "minimum": 60 },
         "workload": { "type": "string" },
         "command": {
           "type": "array",

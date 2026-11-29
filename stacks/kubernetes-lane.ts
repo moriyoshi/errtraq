@@ -1,0 +1,73 @@
+import { existingS3Blob } from "@moriyoshi/errtraq-blob-s3/stack";
+import { defineStack, variable } from "@moriyoshi/errtraq-core";
+import { redisKv } from "@moriyoshi/errtraq-kv-redis/stack";
+import { kubernetes } from "@moriyoshi/errtraq-platform-kubernetes/stack";
+import { natsQueue } from "@moriyoshi/errtraq-queue-nats/stack";
+import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
+
+/**
+ * The stack of the opt-in local-cluster lane (`pnpm test:k8s-emulated`, scripts/k8s-emulated): the
+ * role-split release against the chart's quick-start Postgres, Valkey and NATS and an S3-compatible
+ * store in the same namespace, with the release name `errtraq`. The lane generates a key pair per
+ * run and passes the public half in `ERRTRAQ_K8S_LANE_JWKS`; the fallback below is only a throwaway
+ * public key so that the stack also loads (and validates) without the lane. Not for production.
+ */
+const FALLBACK_JWKS = {
+  keys: [
+    {
+      kty: "EC",
+      crv: "P-256",
+      x: "D_TcO5-2V2f1U7BM25-T6xH8pOAmYpFJEzAOl5NpwC4",
+      y: "3Hk0pJMFt2WnbvLtcQdQZ8yVMOx-4EA17z74awCNWUM",
+      kid: "tqQzbAh6IiaLA2K-",
+      alg: "ES256",
+      use: "sig",
+    },
+  ],
+};
+const jwks = process.env.ERRTRAQ_K8S_LANE_JWKS
+  ? JSON.parse(process.env.ERRTRAQ_K8S_LANE_JWKS)
+  : FALLBACK_JWKS;
+
+export default defineStack({
+  name: "errtraq-k8s-lane",
+  providers: {},
+  variables: {
+    ERRTRAQ_DATABASE_URL: { type: "string", sensitive: false },
+    ERRTRAQ_REDIS_URL: { type: "string", sensitive: false },
+    ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
+    ERRTRAQ_S3_ACCESS_KEY_ID: { type: "string", sensitive: false },
+    ERRTRAQ_S3_SECRET_ACCESS_KEY: { type: "string", sensitive: false },
+  },
+  platform: kubernetes({
+    // The lane overrides repository and tag at install time; no registry holds this image.
+    image: "errtraq.invalid/lane/errtraq",
+    roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
+    split: ["ingest", "api", "consumer", "cron", "bootstrap"],
+    publicIngestUrl: "https://ingest.errtraq-lane.invalid",
+    rateLimit: null,
+    issuers: [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:errtraq-k8s-lane",
+        audience: "errtraq",
+        jwks,
+      },
+    ],
+  }),
+  store: postgres(variable("ERRTRAQ_DATABASE_URL")),
+  queue: natsQueue({
+    servers: ["nats://errtraq-nats:4222"],
+    auth: "token",
+    secret: variable("ERRTRAQ_NATS_CREDENTIALS"),
+  }),
+  blob: existingS3Blob({
+    bucket: "errtraq-events",
+    endpoint: "http://errtraq-s3:7070",
+    region: "us-east-1",
+    forcePathStyle: true,
+    accessKeyId: variable("ERRTRAQ_S3_ACCESS_KEY_ID"),
+    secretAccessKey: variable("ERRTRAQ_S3_SECRET_ACCESS_KEY"),
+  }),
+  kv: redisKv({ transport: "tcp", secret: variable("ERRTRAQ_REDIS_URL") }),
+});

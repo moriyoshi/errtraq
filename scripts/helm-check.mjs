@@ -8,7 +8,7 @@
 //
 // Prints `SKIP: ...` and exits 0 when `helm` is not on PATH. No cluster, registry or network is
 // touched: `helm template` and `helm lint` are local.
-// TODO(K8s-d): the opt-in local-cluster lane (kind or k3d) installs this chart and runs the SDK E2E.
+// The opt-in local-cluster lane that installs this chart on a real cluster is `pnpm test:k8s-emulated` (scripts/k8s-emulated).
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -54,6 +54,12 @@ const fixtures = [
     production: true,
   },
   { name: "quickstart", files: ["quickstart"], production: false },
+  // The bootstrap Job as an ordinary release resource (bootstrap.hook=false), for the subcharts.
+  {
+    name: "bootstrap-job",
+    files: ["generated-split", "overlay-production", "bootstrap-job"],
+    production: true,
+  },
 ];
 /** Fixtures that must fail to render, each with a fragment of the expected message. */
 const negatives = [
@@ -271,16 +277,27 @@ export function assertRendered(text, valuesFiles, { production }) {
   if (values.bootstrap?.enabled) {
     const job = byKind("Job")[0];
     const hooks = job?.metadata.annotations?.["helm.sh/hook"] ?? "";
-    if (!/pre-install/.test(hooks) || !/pre-upgrade/.test(hooks))
-      fail("bootstrap Job must be a pre-install,pre-upgrade hook");
-    if (
-      !/hook-succeeded/.test(
-        job?.metadata.annotations?.["helm.sh/hook-delete-policy"] ?? "",
+    if (values.bootstrap.hook === false) {
+      if (hooks)
+        fail("bootstrap Job must not be a hook when bootstrap.hook is false");
+      if (!job?.spec.ttlSecondsAfterFinished)
+        fail(
+          "a non-hook bootstrap Job must set ttlSecondsAfterFinished (it holds the administrator credential)",
+        );
+      if (!/-r\d+$/.test(job?.metadata.name ?? ""))
+        fail("a non-hook bootstrap Job must be named per release revision");
+    } else {
+      if (!/pre-install/.test(hooks) || !/pre-upgrade/.test(hooks))
+        fail("bootstrap Job must be a pre-install,pre-upgrade hook");
+      if (
+        !/hook-succeeded/.test(
+          job?.metadata.annotations?.["helm.sh/hook-delete-policy"] ?? "",
+        )
       )
-    )
-      fail(
-        "bootstrap Job must be deleted when it succeeds (it holds the administrator credential)",
-      );
+        fail(
+          "bootstrap Job must be deleted when it succeeds (it holds the administrator credential)",
+        );
+    }
     if (
       job &&
       !job.spec.template.spec.containers[0].command.includes("--bootstrap")
