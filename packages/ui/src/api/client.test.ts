@@ -44,6 +44,21 @@ describe("api client", () => {
     expect(headers.Authorization).toBe("Bearer tok");
   });
 
+  it("sends extra headers and a DELETE, reads the ETag and accepts a 204", async () => {
+    const { client, calls } = setup(
+      () => new Response(null, { status: 204, headers: { ETag: '"4"' } }),
+    );
+    const result = await client.request("/api/0/x/1/", z.null(), {
+      method: "DELETE",
+      headers: { "If-Match": '"3"' },
+    });
+    expect(result).toEqual({ data: null, next: undefined, etag: '"4"' });
+    expect(calls[0]?.init.method).toBe("DELETE");
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers["If-Match"]).toBe('"3"');
+    expect(headers.Authorization).toBe("Bearer tok");
+  });
+
   it("returns the next cursor from the Link header", async () => {
     const { client } = setup(() =>
       json([], {

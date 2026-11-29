@@ -2623,3 +2623,7 @@ The notifier is `NotifierService` in core; the senders (`alert-channels.ts`) use
 - **Not verified:** bundling mysql2 into a platform artifact.
 
 Implemented by a Sonnet subagent and reviewed by Claude, who re-ran `pnpm test:mysql` with both versions green.
+
+## 2026-11-29 — M7c: rules API and UI
+
+Sentry's legacy project issue-alert rule endpoints were never in its public OpenAPI (`publish_status = PRIVATE`) and were removed on 2026-09-24 (getsentry/sentry#121879), so the Sentry-shaped subset follows the last source revision `2ba4f6996b17` (`project_rules.py`, `project_rule_details.py`, `issue_alert_examples.py`). `EventFrequencyCondition.value` means "more than", so errtraq's `events` is `value + 1`; errtraq adds its own ids for `resolved`, level lists, environment lists and releases. Actions are `NotifyEventServiceAction` with `service` set to a stack channel name. The deployed-bundle test forbids zod in function bundles, so the rule validator became a hand-written, dependency-free `alert-rules.ts`. Version protocol: the project-wide `alertRulesVersion` is the `ETag`, and every write needs `If-Match` (428 missing, 409 stale); it is read-compare-write, not CAS, because `ProjectRepo.put` is last write wins. D6: `alerts:read` and `alerts:write` sit on top of `event:*`, like the erasure scopes; only the dev identities (when the stack has `alerts`) and the e2e grants carry them. Implemented by a Sonnet subagent, reviewed by Claude.

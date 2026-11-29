@@ -20,11 +20,14 @@ export const API_SCOPES = [
   "event:write",
   "erasure:read",
   "erasure:write",
+  "alerts:read",
+  "alerts:write",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 /**
- * What a minted token carries unless it asks for more. The erasure scopes are never implied: a
- * request erases data for good, and its ledger names subjects until it is done.
+ * What a minted token carries unless it asks for more. The erasure and alerts scopes are never
+ * implied: a request erases data for good, and its ledger names subjects until it is done; an
+ * alert rule decides what leaves the server and where (M7c, D6).
  */
 export const DEFAULT_API_SCOPES = ["event:read", "event:write"] as const;
 

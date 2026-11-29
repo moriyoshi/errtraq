@@ -992,3 +992,48 @@ dialog.help form {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Alert rules (settings). */
+.rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rule + .rule {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.rule-form {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 32rem;
+  margin-top: 1rem;
+}
+
+.rule-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rule-channels {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.rule-check {
+  display: block;
+}

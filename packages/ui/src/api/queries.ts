@@ -71,6 +71,15 @@ export function usePermissions() {
       const scopes = whoami.data?.auth?.scopes;
       return scopes === undefined ? true : scopes.includes("event:write");
     },
+    /** The alert rules need `alerts:read` / `alerts:write`, which no event scope implies. */
+    canReadAlerts: (): boolean => {
+      const scopes = whoami.data?.auth?.scopes;
+      return scopes === undefined ? true : scopes.includes("alerts:read");
+    },
+    canWriteAlerts: (): boolean => {
+      const scopes = whoami.data?.auth?.scopes;
+      return scopes === undefined ? true : scopes.includes("alerts:write");
+    },
     capabilities: (): Capabilities => ({
       ...NO_CAPABILITIES,
       ...whoami.data?.errtraq?.capabilities,

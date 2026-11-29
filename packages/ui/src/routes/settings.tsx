@@ -2,6 +2,7 @@ import { createRoute, Link, useParams } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
 import { apiBase } from "../api/instance";
 import { useDsnKeys, useProject } from "../api/project";
+import { AlertRules } from "../components/AlertRules";
 import { CopyButton } from "../components/CopyButton";
 import { ErrorNotice, KeyValues, Loading, Section } from "../components/common";
 import { ProjectTabs } from "../components/ProjectTabs";
@@ -70,7 +71,8 @@ function Settings() {
       <ProjectTabs org={org()} project={slug()} current="settings" />
       <h1>Project settings</h1>
       <p class="muted small">
-        Read-only. Change limits in the stack configuration.
+        Limits are read-only: change them in the stack configuration. Alert
+        rules are editable below.
       </p>
 
       <Section title="DSN keys" id="keys">
@@ -152,6 +154,8 @@ function Settings() {
           code={cliSnippet({ url: serverUrl(), org: org(), project: slug() })}
         />
       </Section>
+
+      <AlertRules org={org()} project={slug()} />
 
       <Section title="Retention and rate limits" id="limits">
         <Show when={project.isError}>

@@ -636,6 +636,31 @@ rejected until M7d.
   cached for one invocation. Standalone passes one `AlertEmitter` into the consumer (direct mode), the record
   handler (grouped mode) and `createApiApp`, and runs the notifier in its single process (a long-lived
   platform's `physicalFunctions` no longer forces the `notifier` role out into its own function).
+- **Rules API and UI (M7c).** `GET|POST /api/0/projects/{org}/{project}/rules/`, `GET|PUT|DELETE .../rules/{id}/` and
+  `GET .../rules/configuration/` (`packages/http/src/alert-routes.ts`) are a Sentry-shaped subset of the legacy issue
+  alert rule endpoints (Sentry removed those on 2026-09-24 and never put them in its public OpenAPI schema; the shape
+  is that of the last source revision and its examples, recorded in the file's header). **Scopes:** `alerts:read` for
+  GET, `alerts:write` for the writes, on top of `event:read` / `event:write` and implied by neither (D6; the erasure
+  precedent). **Mapping:** one condition (`FirstSeenEventCondition` is `new-issue`, `RegressionEventCondition` is
+  `regression`, `EventFrequencyCondition` is `frequency` with `value` meaning "more than", so `events = value + 1`, and
+  `interval` of 1m to 1d; errtraq's own `ResolvedIssueCondition` is `resolved`); filters `LevelFilter` (eq, gte, lte),
+  `AgeComparisonFilter` (older), `TaggedEventFilter` (eq), the top-level `environment`, and errtraq's own
+  `LevelsFilter`, `EnvironmentsFilter` and `ReleasesFilter` for what Sentry cannot express; one
+  `NotifyEventServiceAction` per channel with `service` as the stack channel name; `frequency` in minutes is
+  `throttleSec / 60`; `status` `active` / `disabled` is `enabled`; `actionMatch` and `filterMatch` are `all` (a single
+  condition also takes `any`). Any other id answers 400 listing the supported ones; unknown channels answer 400 listing
+  the defined ones; `configuration/` lists the supported ids and the channel names and types (never a reference).
+  Rule ids are minted by the server. Every write runs `validateAlertRules` with the stack's channel names (limits: 20
+  rules, 16 KiB, a 64 KiB request body). Without an `alerts` stack section the routes answer 501. **Version protocol:**
+  `alertRulesVersion` is the `ETag` of every rules response (`"3"`) and goes back as `If-Match` on every write: a missing
+  header is 428, a stale one 409, and a write bumps the version and returns the new tag. The standard validator keeps
+  Sentry's body unmodified, covers the list and an item alike (a write replaces the whole array, so the version belongs
+  to the set), and passes through CloudFront's all-viewer origin policy and CORS (`If-Match` allowed, `ETag` exposed).
+  `ProjectRepo.put` has no compare-and-set, so the check is read-compare-write and two writers inside the same few
+  milliseconds can both pass it (rare, and a lost rule edit, not corruption). The rule validator
+  (`packages/core/src/alert-rules.ts`) has no zod, so the deployed API bundle stays free of it. The UI shows the rules
+  under the project settings (`AlertRules`): list, create, edit, an enable toggle and delete, offering the stack's
+  channels; filters the form cannot show are carried through unchanged.
 - **Topology.** `notifications` is produced by `consumer` (direct mode), `record` (grouped mode) and `api`, and
   consumed by the new, always-split `notifier` role (egress and the channel secrets are granted to it alone; on a
   function platform validation adds it like `archive`, with a 30 s default timeout). It therefore needs its own
@@ -1063,8 +1088,8 @@ tokens (`errtraq token mint`, default one hour). The deployment trusts only the 
 an `errtraq` issuer with an inline `jwks` (a file or a stack variable), a fixed issuer string
 `errtraq:<stack name>` that is never fetched, and the audience `errtraq` unless set. The private key
 stays with the operator or the CI secret store: no cloud resource ever holds it. Grants come from the
-token: an `org` claim and a space separated `scope` claim limited to `event:read` and `event:write`
-(anything else is a 403); there is no claim-to-grant configuration for this preset, and `iat` is
+token: an `org` claim and a space separated `scope` claim limited to the API's scope vocabulary
+(`event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`; anything else is a 403); there is no claim-to-grant configuration for this preset, and `iat` is
 required. The lifetime is capped by `maxLifetimeSec` (default 24 h, at most 90 days; a long-lived JWT
 is a static secret without revocation). Revocation is key rotation (the JWKS may hold several public
 keys, `kid` required then: add the new public key, mint with the new key, remove the old one) and the
@@ -1095,7 +1120,9 @@ originally cached the JWKS in KV; per-instance memory avoids a new KV grant on t
 Grants (`{ claim, value, org, scopes }`, `claim` a top-level claim, `value` equal or contained in
 an array, no wildcards; `email` also needs `email_verified`) are unioned within one organization;
 two organizations at once, no match, or an unknown slug is a 403. Scopes are limited to the ones
-the API checks (`event:read`, `event:write`); the route requirements are unchanged.
+the API checks (`event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`). The erasure
+and alerts scopes are never implied by the event scopes and come on top of them: a rules or erasure route needs
+`event:read` / `event:write` (the generic middleware) and its own scope.
 
 Identity-aware proxies: signed assertion headers (presets for Google IAP, Cloudflare Access, AWS
 ALB with per-`kid` PEM keys, Pomerium, or generic) use the same verifier with their own issuer,

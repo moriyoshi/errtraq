@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import {
   type ActiveStore,
   AlertEmitter,
+  type ApiScope,
   ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
   ArchiveWorker,
@@ -191,9 +192,12 @@ export function create({
       privateJwk: oidcKey,
       uiOrigins,
     });
-    const scopes: ("event:read" | "event:write")[] = [
+    // The alerts scopes (D6) are granted to the development identities only when the stack
+    // defines alert channels: without them the rules API answers 501 anyway.
+    const scopes: ApiScope[] = [
       "event:read",
       "event:write",
+      ...(alertsConfig ? (["alerts:read", "alerts:write"] as const) : []),
     ];
     const issuers: IssuerSettings[] = [
       ...(problem
@@ -221,6 +225,7 @@ export function create({
       app: dev.app,
       issuers,
       errtraqKey,
+      scopes,
       issuerUrl,
       oidcEnabled: !problem,
       oidcDisabled: problem,
@@ -283,6 +288,7 @@ export function create({
                   org: "default",
                   ttlSec: DEV_TOKEN_TTL_SEC,
                   subject: "errtraq-dev-cli",
+                  scopes: local.scopes,
                 }),
                 ttlSec: DEV_TOKEN_TTL_SEC,
               },
@@ -416,6 +422,17 @@ export function create({
             rateRejection,
             logger,
             ...(alerts ? { alerts } : {}),
+            // Names and types only: the references never reach the API.
+            ...(alertsConfig
+              ? {
+                  alertChannels: Object.fromEntries(
+                    Object.entries(alertsConfig.channels).map(([name, ch]) => [
+                      name,
+                      { type: ch.type },
+                    ]),
+                  ),
+                }
+              : {}),
             archive: bindings.archive,
             ...(subjects ? { erasure: subjects.service } : {}),
             ...(cfg.publicUrl ? { ingestUrl: cfg.publicUrl } : {}),

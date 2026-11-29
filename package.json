@@ -36,6 +36,7 @@
     "test:postgres": "node scripts/test-postgres.mjs",
     "test:redis": "node scripts/test-redis.mjs",
     "test:mysql": "node scripts/test-mysql.mjs",
+    "e2e:alerts": "pnpm build && node scripts/e2e-alerts.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",

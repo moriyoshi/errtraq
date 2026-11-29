@@ -256,6 +256,36 @@ describe("Bearer OIDC", () => {
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ detail: "Insufficient scope" });
   });
+  it("grants the alerts scopes only where a grant names them, never through the event scopes (D6)", async () => {
+    const alerts = ["event:read", "event:write", "alerts:read", "alerts:write"];
+    const auth = oidc({
+      grants: [
+        { claim: "groups", value: "viewers", org: "org", scopes: [...write] },
+        { claim: "groups", value: "alerters", org: "org", scopes: alerts },
+      ],
+    } as Partial<IssuerSettings>);
+    const { call } = await setup(auth);
+    const rules = "/api/0/projects/org/project/rules/";
+    const plain = bearer(await mint(rsa, claims()));
+    const res = await call(rules, plain);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ detail: "Insufficient scope" });
+    // An alerts grant passes the scope check; this API has no channels, so the route is 501.
+    const granted = bearer(await mint(rsa, claims({ groups: ["alerters"] })));
+    expect((await call(rules, granted)).status).toBe(501);
+    expect(
+      (
+        await call(rules, granted, {
+          method: "POST",
+          body: "{}",
+          headers: { "content-type": "application/json" },
+        })
+      ).status,
+    ).toBe(501);
+    // The scope claim of an errtraq-signed token may carry them too.
+    const signed = bearer(await ta.mint("org", alerts, { now: NOW }));
+    expect((await call(rules, signed)).status).toBe(501);
+  });
   it("rejects bad signatures, issuers and expiry with 401 and a fixed message", async () => {
     const { call } = await setup(oidc());
     for (const token of [

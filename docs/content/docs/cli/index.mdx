@@ -48,7 +48,7 @@ home directory scrubbed from paths.
 | `--function-name <name>` | `bootstrap --remote` | Override the bootstrap function name. |
 | `--out <dir>` | `keys generate` | Directory for the key files (an existing key file is never overwritten). |
 | `--key <file>` | `token mint`, `keys public` | The private JWK file; it must not be readable by others. |
-| `--scope <scope>` | `token mint` | `event:read` or `event:write`; repeatable, default both. |
+| `--scope <scope>` | `token mint` | `event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. The erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
 | `--subject <name>` | `token mint` | The `sub` claim (default `errtraq`). |
 

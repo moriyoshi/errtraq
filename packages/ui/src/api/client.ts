@@ -17,7 +17,9 @@ export interface ApiClientOptions {
 }
 
 export interface RequestOptions {
-  method?: "GET" | "PUT" | "POST";
+  method?: "GET" | "PUT" | "POST" | "DELETE";
+  /** Extra request headers (`If-Match` on the alert rules). Never `Authorization`. */
+  headers?: Record<string, string>;
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   signal?: AbortSignal;
@@ -40,7 +42,12 @@ export interface ApiClient {
     path: string,
     schema: S,
     options?: RequestOptions,
-  ): Promise<{ data: z.output<S>; next: string | undefined }>;
+  ): Promise<{
+    data: z.output<S>;
+    next: string | undefined;
+    /** The `ETag` response header (the alert rules' version), when present. */
+    etag: string | null;
+  }>;
   get<S extends z.ZodType>(
     path: string,
     schema: S,
@@ -88,7 +95,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (value !== undefined && value !== "")
         url.searchParams.set(key, String(value));
     const token = options.proxy ? null : (opts.token ?? options.getToken());
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...opts.headers,
+    };
     if (token) headers.Authorization = `Bearer ${token}`;
     // A cross-site form cannot set a custom header without a CORS preflight the API refuses.
     if (options.proxy && opts.method && opts.method !== "GET")
@@ -121,7 +131,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
     let json: unknown;
     try {
-      json = await response.json();
+      // A 204 has no body: it parses as `null`, so a delete uses `z.null()`.
+      json = response.status === 204 ? null : await response.json();
     } catch {
       throw new ApiError(
         "parse",
@@ -139,6 +150,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     return {
       data: parsed.data as z.output<S>,
       next: nextCursor(response.headers.get("Link")),
+      etag: response.headers.get("ETag"),
     };
   }
   return {

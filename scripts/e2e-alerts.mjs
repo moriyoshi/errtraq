@@ -8,7 +8,6 @@ import { createHmac } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { create as createStore } from "@moriyoshi/errtraq-store-sql";
 import * as Sentry from "@sentry/node";
 
 const root = resolve(".agents-workspace/tmp");
@@ -21,7 +20,6 @@ let child;
 let output = "";
 let errors = "";
 let receiver;
-let store;
 const received = [];
 
 async function waitFor(fn, label, ms = 20000) {
@@ -130,36 +128,66 @@ export default defineStack({
   const origin = output.match(/^Listening: (.+)$/m)?.[1];
   assert.ok(dsn && token && origin);
 
-  // The rules API is M7c: write the rules into the project the server bootstrapped.
-  store = createStore({ config: { path: join(directory, "events.sqlite") } });
-  const org = await store.projects.getOrgBySlug("default");
-  assert.ok(org);
-  const project = await store.projects.getProjectBySlug(org.id, "default");
-  assert.ok(project);
-  const rule = (id, trigger) => ({
-    id,
-    name: `e2e ${trigger}`,
-    enabled: true,
-    trigger,
-    filters: {},
-    channels: ["hook"],
-    throttleSec: 60,
-  });
-  await store.projects.put({
-    ...project,
-    alertRules: [rule("new", "new-issue"), rule("reg", "regression")],
-  });
-
+  // The rules go in through the rules API (M7c): the dev JWT carries the alerts scopes because
+  // the stack defines channels. Each write sends the version tag of the last response.
   const headers = { authorization: `Bearer ${token}` };
-  const api = async (path, init = {}) => {
+  const api = async (path, init = {}, status = 200) => {
     const response = await fetch(`${origin}${path}`, {
       ...init,
       headers: { ...headers, ...init.headers },
     });
-    if (response.status !== 200)
+    if (response.status !== status)
       assert.fail(`${path}: ${response.status} ${await response.text()}`);
-    return response.json();
+    return response;
   };
+  const rulesPath = "/api/0/projects/default/default/rules/";
+  const condition = {
+    "new-issue":
+      "sentry.rules.conditions.first_seen_event.FirstSeenEventCondition",
+    regression:
+      "sentry.rules.conditions.regression_event.RegressionEventCondition",
+  };
+  const ruleBody = (trigger) =>
+    JSON.stringify({
+      name: `e2e ${trigger}`,
+      frequency: 1,
+      conditions: [{ id: condition[trigger] }],
+      actions: [
+        {
+          id: "sentry.rules.actions.notify_event_service.NotifyEventServiceAction",
+          service: "hook",
+        },
+      ],
+    });
+  let etag = (await api(rulesPath)).headers.get("etag");
+  for (const trigger of ["new-issue", "regression"]) {
+    const created = await api(
+      rulesPath,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "if-match": etag },
+        body: ruleBody(trigger),
+      },
+      201,
+    );
+    etag = created.headers.get("etag");
+  }
+  // A write with a stale version is refused.
+  await api(
+    rulesPath,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "if-match": '"0"' },
+      body: ruleBody("regression"),
+    },
+    409,
+  );
+  const listed = await (await api(rulesPath)).json();
+  assert.deepEqual(
+    listed.map((r) => r.name),
+    ["e2e new-issue", "e2e regression"],
+  );
+  const apiJson = async (path, init) => (await api(path, init)).json();
 
   Sentry.init({ dsn, release: "alerts-e2e@1.0.0", environment: "e2e" });
   const boom = () => new TypeError("alert e2e failure");
@@ -189,7 +217,7 @@ export default defineStack({
   );
   assert.match(
     first.headers["x-errtraq-delivery"],
-    /^alert\/new\/[^/]+\/new-issue\/[0-9a-f]{32}$/,
+    /^alert\/[0-9a-f-]{36}\/[^/]+\/new-issue\/[0-9a-f]{32}$/,
   );
   const issueId = firstBody.data.event.issue_id;
 
@@ -197,7 +225,7 @@ export default defineStack({
   Sentry.captureException(boom());
   assert.equal(await Sentry.flush(15000), true);
   await waitFor(async () => {
-    const issue = await api(`/api/0/issues/${issueId}/`);
+    const issue = await apiJson(`/api/0/issues/${issueId}/`);
     return issue.count === "2";
   }, "second event");
   await delay(500);
@@ -238,7 +266,6 @@ export default defineStack({
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
   }
-  await store?.close?.();
   await new Promise((r) => (receiver ? receiver.close(r) : r()));
   await rm(directory, { recursive: true, force: true });
 }

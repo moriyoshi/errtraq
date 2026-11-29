@@ -1,5 +1,6 @@
 import {
   type ActiveStore,
+  type AlertChannelType,
   type ArchiveStore,
   ArtifactBundleService,
   type AuthSettings,
@@ -41,6 +42,7 @@ import {
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { addAlertRoutes } from "./alert-routes.js";
 import type { ApiEnv } from "./api-env.js";
 import {
   eventJson,
@@ -95,6 +97,12 @@ export function createApiApp(options: {
    * function platforms pass it (with the API role's KV and `notifications` grants).
    */
   alerts?: { resolved(issue: Issue): Promise<void> };
+  /**
+   * The stack's alert channels, name and type only (never a reference): the rules API (M7c)
+   * validates rules against the names and offers them to the UI. Absent, the rules routes answer
+   * 501. TODO(M7d): the function platforms pass it.
+   */
+  alertChannels?: Readonly<Record<string, { type: AlertChannelType }>>;
   ids?: IdGen;
   /** Chunk upload limits advertised to sentry-cli and enforced during assembly. */
   chunkUpload?: Partial<ChunkUploadLimits>;
@@ -308,9 +316,9 @@ export function createApiApp(options: {
       "/api/0/*",
       cors({
         origin: origins,
-        allowMethods: ["GET", "PUT", "POST", "OPTIONS"],
-        allowHeaders: ["Authorization", "Content-Type"],
-        exposeHeaders: ["Link"],
+        allowMethods: ["GET", "PUT", "POST", "DELETE", "OPTIONS"],
+        allowHeaders: ["Authorization", "Content-Type", "If-Match"],
+        exposeHeaders: ["Link", "ETag"],
         maxAge: options.cors.maxAgeSec ?? 86400,
       }),
     );
@@ -890,6 +898,17 @@ export function createApiApp(options: {
       : c.json({ detail: "Not found" }, 404);
   });
   const ids = options.ids ?? new WebCryptoIdGen();
+  addAlertRoutes(app, {
+    store,
+    ids,
+    ...(options.alertChannels ? { channels: options.alertChannels } : {}),
+    project: (c) =>
+      project(
+        c.req.param("org") ?? "",
+        c.req.param("project") ?? "",
+        c.get("token"),
+      ),
+  });
   addReleaseRoutes(app, {
     publicOrigin,
     store,

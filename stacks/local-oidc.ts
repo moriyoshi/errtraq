@@ -6,7 +6,7 @@ import { memoryQueue } from "@moriyoshi/errtraq-queue-memory/stack";
 import { sqlite } from "@moriyoshi/errtraq-store-sql/stack";
 
 /**
- * `stacks/local.ts` plus OIDC Bearer sign-in and a signed proxy assertion, for the UI end-to-end test: its fake identity
+ * `stacks/local.ts` plus alert channels, OIDC Bearer sign-in and a signed proxy assertion, for the UI end-to-end test: its fake identity
  * provider is at `ERRTRAQ_OIDC_ISSUER`. `errtraq dev` adds its own development issuer and errtraq-signed JWT beside it.
  */
 export default defineStack({
@@ -41,7 +41,7 @@ export default defineStack({
           claim: "groups",
           value: "errtraq-admins",
           org: "default",
-          scopes: ["event:read", "event:write"],
+          scopes: ["event:read", "event:write", "alerts:read", "alerts:write"],
         },
       ],
     },
@@ -54,7 +54,12 @@ export default defineStack({
             claim: "groups",
             value: "errtraq-admins",
             org: "default",
-            scopes: ["event:read", "event:write"],
+            scopes: [
+              "event:read",
+              "event:write",
+              "alerts:read",
+              "alerts:write",
+            ],
           },
         ],
       },
@@ -74,4 +79,16 @@ export default defineStack({
     }),
   }),
   kv: memoryKv(),
+  // The UI end-to-end test edits alert rules. Nothing fires an alert, so the destination is
+  // never read: the reference needs no value.
+  alerts: {
+    channels: {
+      ops: { type: "slack", urlRef: "ERRTRAQ_E2E_ALERT_URL" },
+      hook: {
+        type: "webhook",
+        urlRef: "ERRTRAQ_E2E_ALERT_URL",
+        signingSecretRef: "ERRTRAQ_E2E_ALERT_SECRET",
+      },
+    },
+  },
 });

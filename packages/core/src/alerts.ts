@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  ALERT_CHANNEL_TYPES,
+  ALERT_LIMITS,
+  type AlertsStackConfig,
+  CHANNEL_NAME,
+  hasControl,
+} from "./alert-rules.js";
 import type {
   AlertRule,
   AlertTrigger,
@@ -36,58 +43,16 @@ import type {
  * not part of M7. A duplicate notification is possible (a crash after the publish, redelivery of
  * the notification), so the message key is the receiver's dedupe handle.
  */
-export const ALERT_LIMITS = {
-  /** Rules per project. */
-  maxRules: 20,
-  /** Serialized JSON size of `alertRules`, in bytes. */
-  maxRulesBytes: 16 * 1024,
-  maxChannelsPerRule: 8,
-  maxNameLength: 100,
-  maxFilterValues: 20,
-  maxTags: 10,
-  minThrottleSec: 60,
-  /** 30 days, as Sentry's longest per-issue throttle. */
-  maxThrottleSec: 30 * 86_400,
-  maxFrequencyEvents: 1_000_000,
-  minWindowSec: 60,
-  maxWindowSec: 86_400,
-  maxIssueAgeSec: 365 * 86_400,
-  /** Channels a stack may define. */
-  maxChannels: 32,
-} as const;
+export {
+  ALERT_CHANNEL_TYPES,
+  ALERT_LIMITS,
+  type AlertChannelConfig,
+  type AlertChannelType,
+  AlertRuleError,
+  type AlertsStackConfig,
+  validateAlertRules,
+} from "./alert-rules.js";
 
-export const ALERT_CHANNEL_TYPES = [
-  "webhook",
-  "slack",
-  "discord",
-  "teams",
-] as const;
-export type AlertChannelType = (typeof ALERT_CHANNEL_TYPES)[number];
-/**
- * A destination defined in the stack. The URL and the signing secret are `SecretSource`
- * identifiers (never values and never URLs): Slack revokes a leaked webhook URL, and a URL in
- * the stack file would reach Terraform state and the repository.
- */
-export interface AlertChannelConfig {
-  type: AlertChannelType;
-  urlRef: string;
-  /** Webhook channels only: signs the body (`Sentry-Hook-Signature`, HMAC-SHA256). */
-  signingSecretRef?: string;
-}
-export interface AlertsStackConfig {
-  channels: Record<string, AlertChannelConfig>;
-}
-
-/** C0 control characters and DEL. */
-const hasControl = (value: string): boolean => {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
-const CHANNEL_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
-const RULE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SECRET_REF = z
   .string()
   .min(1)
@@ -128,146 +93,6 @@ export const alertsStackSchema: z.ZodType<AlertsStackConfig> = z.strictObject({
       { message: `At most ${ALERT_LIMITS.maxChannels} channels` },
     ),
 });
-
-const LEVELS = ["fatal", "error", "warning", "info", "debug"] as const;
-const printable = (max: number) =>
-  z
-    .string()
-    .min(1)
-    .max(max)
-    .refine((value) => !hasControl(value), {
-      message: "must not contain control characters",
-    });
-const valueList = <T extends z.ZodType>(item: T) =>
-  z.array(item).min(1).max(ALERT_LIMITS.maxFilterValues);
-const filtersSchema = z.strictObject({
-  levels: valueList(z.enum(LEVELS)).optional(),
-  environments: valueList(printable(64)).optional(),
-  releases: valueList(printable(200)).optional(),
-  tags: z
-    .record(
-      printable(64).refine((key) => key !== "__proto__", {
-        message: "Reserved tag key",
-      }),
-      printable(200),
-    )
-    .refine((tags) => Object.keys(tags).length <= ALERT_LIMITS.maxTags, {
-      message: `At most ${ALERT_LIMITS.maxTags} tags`,
-    })
-    .optional(),
-  minIssueAgeSec: z
-    .number()
-    .int()
-    .min(1)
-    .max(ALERT_LIMITS.maxIssueAgeSec)
-    .optional(),
-});
-const ruleSchema = z
-  .strictObject({
-    id: z.string().regex(RULE_ID, "Invalid rule id"),
-    name: printable(ALERT_LIMITS.maxNameLength),
-    enabled: z.boolean(),
-    trigger: z.enum(["new-issue", "regression", "resolved", "frequency"]),
-    frequency: z
-      .strictObject({
-        events: z.number().int().min(1).max(ALERT_LIMITS.maxFrequencyEvents),
-        windowSec: z
-          .number()
-          .int()
-          .min(ALERT_LIMITS.minWindowSec)
-          .max(ALERT_LIMITS.maxWindowSec),
-      })
-      .optional(),
-    filters: filtersSchema,
-    channels: z
-      .array(z.string().regex(CHANNEL_NAME, "Invalid channel name"))
-      .min(1)
-      .max(ALERT_LIMITS.maxChannelsPerRule),
-    throttleSec: z
-      .number()
-      .int()
-      .min(ALERT_LIMITS.minThrottleSec)
-      .max(ALERT_LIMITS.maxThrottleSec),
-  })
-  .superRefine((rule, ctx) => {
-    const issue = (path: (string | number)[], message: string) =>
-      ctx.addIssue({ code: "custom", path, message });
-    if (rule.trigger === "frequency" && !rule.frequency)
-      issue(["frequency"], "The frequency trigger needs frequency");
-    if (rule.trigger !== "frequency" && rule.frequency)
-      issue(["frequency"], "Only the frequency trigger takes frequency");
-    if (rule.trigger === "resolved")
-      for (const key of ["environments", "releases", "tags"] as const)
-        if (rule.filters[key] !== undefined)
-          issue(
-            ["filters", key],
-            "A resolved rule has no event: only levels and minIssueAgeSec apply",
-          );
-    if (new Set(rule.channels).size !== rule.channels.length)
-      issue(["channels"], "Duplicate channel");
-  });
-
-export class AlertRuleError extends RangeError {
-  override name = "AlertRuleError";
-}
-/**
- * Validate (and normalize, by dropping nothing: unknown keys are rejected) a project's alert
- * rules. At most `ALERT_LIMITS.maxRules` rules and `maxRulesBytes` serialized; unique ids; a
- * frequency rule carries `frequency`; with `channels` given, every rule names a defined channel.
- * Throws `AlertRuleError` naming the first offending path.
- */
-export function validateAlertRules(
-  input: unknown,
-  options: { channels?: Iterable<string> } = {},
-): AlertRule[] {
-  // The schema drops a `__proto__` key silently, which would widen the rule's tag filter.
-  if (Array.isArray(input))
-    for (const [index, item] of input.entries()) {
-      const tags = (item as { filters?: { tags?: unknown } } | null)?.filters
-        ?.tags;
-      if (tags && typeof tags === "object" && Object.hasOwn(tags, "__proto__"))
-        throw new AlertRuleError(
-          `Invalid alert rules at ${index}.filters.tags: Reserved tag key`,
-        );
-    }
-  const parsed = z
-    .array(ruleSchema)
-    .max(ALERT_LIMITS.maxRules, `At most ${ALERT_LIMITS.maxRules} rules`)
-    .safeParse(input);
-  if (!parsed.success) {
-    const first = parsed.error.issues[0];
-    const path = first?.path.join(".");
-    throw new AlertRuleError(
-      `Invalid alert rules${path ? ` at ${path}` : ""}: ${first?.message ?? "invalid"}`,
-    );
-  }
-  const rules = parsed.data as AlertRule[];
-  const ids = new Set<string>();
-  for (const [index, rule] of rules.entries()) {
-    if (ids.has(rule.id))
-      throw new AlertRuleError(
-        `Invalid alert rules at ${index}.id: Duplicate rule id`,
-      );
-    ids.add(rule.id);
-  }
-  if (
-    new TextEncoder().encode(JSON.stringify(rules)).length >
-    ALERT_LIMITS.maxRulesBytes
-  )
-    throw new AlertRuleError(
-      `Alert rules exceed ${ALERT_LIMITS.maxRulesBytes} bytes serialized`,
-    );
-  if (options.channels) {
-    const known = new Set(options.channels);
-    for (const [index, rule] of rules.entries())
-      for (const channel of rule.channels)
-        if (!known.has(channel))
-          throw new AlertRuleError(
-            `Invalid alert rules at ${index}.channels: Unknown channel ${channel}`,
-          );
-  }
-  return rules;
-}
 
 /** What the evaluating role observed. */
 export type AlertTransition =
