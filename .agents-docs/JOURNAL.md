@@ -2676,3 +2676,13 @@ Findings:
 - **Not done:** a workerd run, and `turso dev`.
 
 Implemented by a Sonnet subagent and reviewed by Claude, who re-ran `pnpm test:libsql`.
+
+## 2026-11-29 — M7g1: GCP archive probe prepared (not run)
+
+`scripts/gcp-archive-probe/` is a library, a CLI and 38 offline tests, and `.agents-docs/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md` is its runbook. The probe drives errtraq's own code paths against the BigLake REST catalog: the native engine, the catalog client and `blob-gcs`. It answers the five questions of M7_PLAN 3.6.
+
+- **Location mapping:** the shipped `s3LocationMapper` cannot read `gs://` locations. The probe carries a `gsLocationMapper`, which M7g2 would move into archive-iceberg if D9 goes native.
+- **Safety:** a run needs an env opt-in, `--disposable`, a typed `--confirm <project>/<catalog>` and resource names that start `errtraq-probe-`. Catalog creation, the bucket and teardown are manual on purpose. The script creates only a namespace and its tables, and deletes only what its ledger names.
+- **Open until the owner runs it:** whether BigLake commits v3 deletion vectors (v3 is Preview), the OAuth scope, whether it accepts Cloud Run service account tokens, the vended credential key names and their scoping, and the BigQuery table-name form.
+
+Prepared by a Sonnet subagent, reviewed by Claude. Not run, and no cloud account was touched.
