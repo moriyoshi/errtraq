@@ -430,6 +430,7 @@ export class GcsBlobStore implements BlobStore {
         throw new BlobCorruptError("Unexpected GCS upload session location");
       url.protocol = this.endpoint.protocol;
       url.host = this.endpoint.host;
+      url.port = this.endpoint.port;
     }
     return url.toString();
   }

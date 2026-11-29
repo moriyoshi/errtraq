@@ -151,4 +151,35 @@ describe("errtraq dev: development issuer and minted JWT", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("builds Link headers on publicUrl, not the request URL, since ingest and API share it", async () => {
+    const root = resolve(".agents-workspace/tmp");
+    await mkdir(root, { recursive: true });
+    const dir = await mkdtemp(join(root, "dev-platform-"));
+    try {
+      // `prepare` bootstraps `default/default`, the org the minted JWT belongs to.
+      const platform = platformFor({
+        port: 0,
+        tokenDirectory: dir,
+        publicUrl: "https://errors.example",
+      });
+      const prepared = await platform.prepare({ dev: true });
+      const server = await platform.start();
+      try {
+        const res = await fetch(
+          `http://127.0.0.1:${server.port}/api/0/projects/default/default/issues/?limit=1`,
+          { headers: { authorization: `Bearer ${prepared.dev?.token ?? ""}` } },
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("link")).toContain(
+          "<https://errors.example/api/0/projects/default/default/issues/?limit=1>",
+        );
+      } finally {
+        await server.close();
+        await platform.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

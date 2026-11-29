@@ -533,7 +533,10 @@ export function create({
               : {}),
             archive: bindings.archive,
             ...(subjects ? { erasure: subjects.service } : {}),
-            ...(cfg.publicUrl ? { ingestUrl: cfg.publicUrl } : {}),
+            // One listener serves ingest and the API, so `publicUrl` is the API's origin too.
+            ...(cfg.publicUrl
+              ? { ingestUrl: cfg.publicUrl, publicApiUrl: cfg.publicUrl }
+              : {}),
             ...(cfg.apiCorsOrigins
               ? { cors: { origins: cfg.apiCorsOrigins } }
               : {}),

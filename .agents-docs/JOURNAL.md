@@ -2824,3 +2824,8 @@ Implemented by Sonnet subagents, reviewed by Claude. Committed by staging only t
 * **Subcharts:** vendored into the chart, because `helm lint` fails on missing remote dependencies when offline.
 * **UI directory:** `ui.directory` resolves against the stack file's directory (`../packages/ui/dist` for files under `stacks/`), as on the other platforms.
 * **Untested:** the cluster run (K8s-d). Only offline checks (`pnpm helm:check`, tests) have run.
+
+## 2026-11-30 — The URL `host` setter keeps the old port
+
+* **Finding:** assigning `url.host = "errors.example"` (no port) to a WHATWG `URL` keeps the existing port. `publicRequestUrl` in `packages/http/src/public-url.ts` therefore turned `http://127.0.0.1:8787/...` into `https://errors.example:8787/...` for `Link` headers, issue permalinks and the chunk-upload URL whenever the request URL carried a port. The same pattern was in `blob-gcs` `sessionUrl` (emulator-advertised session hosts). Both now set `url.port` from the target after `host`.
+* **Standalone:** one listener serves ingest and the API, so `publicUrl` is now passed as `publicApiUrl` as well. A second setting was not added. Regression tests: `public-url.test.ts`, `dev-platform.test.ts` ("builds Link headers on publicUrl") and the blob-gcs "explicit endpoint" case. The standalone and blob-gcs tests fail without the fix.

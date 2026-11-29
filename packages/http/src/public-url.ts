@@ -37,5 +37,7 @@ export function publicRequestUrl(requestUrl: string, origin?: string): URL {
   const base = new URL(origin);
   url.protocol = base.protocol;
   url.host = base.host;
+  // Assigning a host without a port keeps the request's port (`:8787`), so set it explicitly.
+  url.port = base.port;
   return url;
 }

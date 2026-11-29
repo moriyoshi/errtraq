@@ -192,6 +192,27 @@ describe("streaming uploads", () => {
     expect(fake.sessions.size).toBe(0);
     expect(fake.objects.has("f")).toBe(false);
   });
+  it("moves an emulator's advertised session host, port included, onto the explicit endpoint", async () => {
+    const fake = new FakeGcs();
+    const seen: string[] = [];
+    const { store } = make(fake, {
+      fetch: async (input, init) => {
+        seen.push(new URL(String(input)).origin);
+        const res = await fake.fetch(input, init);
+        const location = res.headers.get("location");
+        if (!location) return res;
+        const moved = new URL(location);
+        moved.protocol = "http:";
+        moved.host = "0.0.0.0:4443";
+        const headers = new Headers(res.headers);
+        headers.set("location", moved.toString());
+        return new Response(res.body, { status: res.status, headers });
+      },
+    });
+    await store.put("e", streamOf(new Uint8Array(CHUNK + 1)));
+    expect(fake.objects.has("e")).toBe(true);
+    expect(new Set(seen)).toEqual(new Set(["https://gcs.example.test"]));
+  });
   it("refuses an upload session on an unexpected host", async () => {
     const fake = new FakeGcs();
     fake.intercept = (r) =>
