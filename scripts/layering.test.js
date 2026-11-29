@@ -212,6 +212,38 @@ describe("declared Workers runtime graph", () => {
     expect(check('import "node:crypto";')).toHaveLength(1);
   });
 
+  it("allows feature-detected globals only when asked to, for third-party bundle code", () => {
+    const name = "worker-bundle.mjs";
+    const check = (code, options) => {
+      const compilerOptions = { noLib: true, allowJs: true };
+      const host = ts.createCompilerHost(compilerOptions);
+      const original = host.getSourceFile;
+      host.getSourceFile = (file, ...args) =>
+        file === name
+          ? ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
+          : original(file, ...args);
+      const program = ts.createProgram([name], compilerOptions, host);
+      return findLayeringViolations(
+        program,
+        program.getSourceFile(name),
+        {},
+        options,
+      );
+    };
+    const detected =
+      'let w; if (typeof WebSocket !== "undefined") { w = WebSocket; } else if (typeof global !== "undefined") { w = global.WebSocket; }';
+    expect(check(detected, { workers: true })).toHaveLength(2);
+    expect(
+      check(detected, { workers: true, allowGuardedGlobals: true }),
+    ).toEqual([]);
+    expect(
+      check("const w = global.WebSocket;", {
+        workers: true,
+        allowGuardedGlobals: true,
+      }),
+    ).toHaveLength(1);
+  });
+
   it("checks transitive value imports and excludes type-only helpers", () => {
     mkdirSync(".agents-workspace/tmp", { recursive: true });
     const dir = mkdtempSync(".agents-workspace/tmp/layering-");

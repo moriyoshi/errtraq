@@ -42,6 +42,16 @@
       "development": "./src/d1-stack.ts",
       "types": "./dist/d1-stack.d.ts",
       "import": "./dist/d1-stack.js"
+    },
+    "./libsql": {
+      "development": "./src/libsql.ts",
+      "types": "./dist/libsql.d.ts",
+      "import": "./dist/libsql.js"
+    },
+    "./libsql/stack": {
+      "development": "./src/libsql-stack.ts",
+      "types": "./dist/libsql-stack.d.ts",
+      "import": "./dist/libsql-stack.js"
     }
   },
   "publishConfig": {
@@ -78,6 +88,14 @@
       "./d1/stack": {
         "types": "./dist/d1-stack.d.ts",
         "import": "./dist/d1-stack.js"
+      },
+      "./libsql": {
+        "types": "./dist/libsql.d.ts",
+        "import": "./dist/libsql.js"
+      },
+      "./libsql/stack": {
+        "types": "./dist/libsql-stack.d.ts",
+        "import": "./dist/libsql-stack.js"
       }
     }
   },
@@ -91,6 +109,7 @@
     "node": "^22.18.0 || >=23.6.0"
   },
   "dependencies": {
+    "@libsql/client": "0.18.0",
     "@moriyoshi/errtraq-aws-signing": "workspace:*",
     "kysely": "^0.29.9",
     "mysql2": "3.24.6",
@@ -101,11 +120,14 @@
     "@moriyoshi/errtraq-core": "workspace:^"
   },
   "devDependencies": {
+    "@moriyoshi/errtraq-core": "workspace:*",
     "@moriyoshi/errtraq-testing": "workspace:*",
-    "@types/pg": "8.15.6",
-    "@moriyoshi/errtraq-core": "workspace:*"
+    "@types/pg": "8.15.6"
   },
-  "errtraqWorkersRuntime": "./src/d1.ts",
+  "errtraqWorkersRuntime": [
+    "./src/d1.ts",
+    "./src/libsql.ts"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/moriyoshi/errtraq.git",

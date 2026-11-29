@@ -15,6 +15,20 @@ const forbidden = new Set([
   "createRequire",
 ]);
 
+function isGuarded(node) {
+  if (ts.isTypeOfExpression(node.parent)) return true;
+  for (let child = node, up = node.parent; up; child = up, up = up.parent)
+    if (
+      ts.isIfStatement(up) &&
+      up.thenStatement === child &&
+      new RegExp(`typeof\\s+${node.text}\\s*!==?\\s*["']undefined["']`).test(
+        up.expression.getText(),
+      )
+    )
+      return true;
+  return false;
+}
+
 /** Enforce Workers globals and workspace import boundaries. */
 export function findLayeringViolations(
   program,
@@ -157,8 +171,12 @@ export function findLayeringViolations(
         ts.isCallExpression(parent) &&
         parent.expression === node &&
         ["require", "createRequire"].includes(node.text);
+      // Third-party bundle code only: feature detection (`typeof global !== "undefined"`) and the
+      // branch it guards never run on Workers, where the global is absent.
+      const guarded = options.allowGuardedGlobals === true && isGuarded(node);
       if (
         !called &&
+        !guarded &&
         (globalProperty || (!property && !ts.isDeclarationName(node) && !local))
       )
         report(node);

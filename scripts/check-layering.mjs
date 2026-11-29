@@ -15,8 +15,8 @@ async function collect(directory) {
     else if (entry.isFile() && entry.name === "package.json") {
       const manifest = JSON.parse(await readFile(path, "utf8"));
       if (manifest.name) packageNames[manifest.name] = directory;
-      if (manifest.errtraqWorkersRuntime)
-        workerEntries.push(join(directory, manifest.errtraqWorkersRuntime));
+      for (const runtime of [manifest.errtraqWorkersRuntime ?? []].flat())
+        workerEntries.push(join(directory, runtime));
     } else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name))
       files.push(path);
   }

@@ -277,6 +277,14 @@ interface ArchiveStore {
 `KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
 `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`), `Clock`, `IdGen`, `Logger`.
 
+`store-sql/libsql` (M7i) is a second executor under the D1 store's single-batch operations (`libsqlBinding` implements
+`D1Binding` over `@libsql/client/http`), selected with `libsql({ url, authToken? })`, runtimes `node` and `workers`,
+an external database with no Terraform module; batch atomicity comes from the server (one write batch is one
+transaction), as on D1, and interactive transactions are not used. `store-sql/mysql` (M7f) keeps keys as
+`varbinary(255)`, takes transaction-scoped locks on pre-created `errtraq_locks` rows, migrates under a
+session-scoped `GET_LOCK` on one connection, and pins `CLIENT_FOUND_ROWS` so `UPDATE` reports matched rows
+(`pnpm test:mysql` on 8.4 and `lts`).
+
 `kv-redis` (M7e) speaks the Upstash-compatible REST API (fetch, runtimes `node` and `workers`) or TCP
 (node-redis, `node` only, a separate `./tcp` entry). `increment` is one `EVAL` (validate, `INCRBY`,
 `PEXPIRE ... NX`), so a counter and its TTL are atomic and a non-counter or unsafe sum is refused without a

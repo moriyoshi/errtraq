@@ -2662,3 +2662,17 @@ Executed `G8_RUN3_PLAN.md` (Firestore stack, then a private IP Cloud SQL stack w
 - **Data Access usage**: per-function summaries of granted and denied permissions against the custom roles were recorded for both stacks (Firestore, Cloud Storage, Secret Manager, Pub/Sub, Cloud SQL). Denied `datastore.entities` entries in the Firestore window are most likely the iam probe's deliberate cross-database checks. Observed usage is incomplete evidence; no role was narrowed.
 - **Firestore TTL lag**: deleted between 830.8 and 840.8 minutes (about 14 hours) after expiry. TTL is a backstop only.
 - **Operator lessons**: the operator machine slept twice, so the session was suspended and both stacks and two `db-f1-micro` instances stayed up about 20 hours past the agreed stop time; keep the machine awake for the whole run. The scoped application default credentials needed reauthentication twice. Cloud SQL's audit service name is `cloudsql.googleapis.com` (`sqladmin.googleapis.com` is rejected); once Terraform adds conditional bindings, `setIamPolicy` needs `version: 3`, and a concurrent `terraform destroy` causes etag conflicts. `servicenetworking ... :deleteConnection` failed with "Producer tenant project not found" after the instances were deleted, while `compute networks.removePeering` removed the peering; the range was already gone. In zsh, `$j:resume` applies the `:r` modifier: write `${j}:resume`. The run 2 teardown order (delete instances, `state rm` the `google_sql_user` entries, destroy) worked unchanged.
+
+## 2026-11-29 — M7i: libSQL store
+
+libSQL reuses the D1 store's batch operations unchanged. `D1Binding` already was the executor interface, so `libsqlBinding(client)` adapts `client.execute`, `client.batch(stmts, "write")` and `executeMultiple`, and `createLibsqlStore` is `createD1Store(libsqlBinding(client))`. That one call carries over the triggers, the `RAISE(ABORT)` guards and the scratch tables, and rollback is proven over HTTP.
+
+Findings:
+- **Client entry point:** the runtime imports `@libsql/client/http`, because `/web` failed the Workers bundle check. Both entries pull in `@libsql/isomorphic-ws`, whose `typeof global` feature check was flagged.
+- **Layering checks:** the bundle check (not the source check) now ignores reads of a global behind a `typeof x !== "undefined"` guard (`allowGuardedGlobals`). `check-layering` also accepts `errtraqWorkersRuntime` as an array.
+- **Row counts:** `rowsAffected` is 0 for an `INSERT ... RETURNING` on local libSQL, where D1 reports the change count. The store does not read it, but it is a trap for later code.
+- **Limits:** kept at D1's (100 parameters, the 1.9 MB row budget).
+- **Results:** 119 of 119 against sqld, pinned by digest; the offline suite runs on a `file:` database.
+- **Not done:** a workerd run, and `turso dev`.
+
+Implemented by a Sonnet subagent and reviewed by Claude, who re-ran `pnpm test:libsql`.

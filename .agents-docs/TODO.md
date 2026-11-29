@@ -370,10 +370,13 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [x] M7e: `kv-redis` (REST transport over fetch, TCP through node-redis; `pnpm test:redis` on Valkey 8.1).
 - [ ] kv-redis real Upstash check (owner): `EVAL` and `PEXPIRE ... NX` over REST (the fake only replays the script in TypeScript; if EVAL is refused, the fallback `/multi-exec` loses the safe-integer guard on stored values); real latency and cost for the DSN-key limiter versus Firestore (M7_PLAN 3.4).
 - [ ] kv-redis follow-ups: TCP has no per-command timeout or pool tuning; a Workers `cloudflare:sockets` TCP path is unverified; an optional ElastiCache serverless module.
-- [ ] M7g1: owner-run GCP archive probe; M7g2: Cloud Run archive role if D9 allows. M7i: libSQL store (optional). M7j: documentation closure.
+- [ ] M7g1: owner-run GCP archive probe; M7g2: Cloud Run archive role if D9 allows. M7j: documentation closure.
 - [ ] MySQL: verify a platform bundle containing `mysql2` (the `build.ts` CommonJS banner) before a stack selects `mysql()`; RDS/Aurora and Cloud SQL for MySQL modules and IAM auth; Hyperdrive on Workers (`mysql2` >= 3.13.0, `nodejs_compat`); a PlanetScale transport; FULLTEXT `textSearch`. Session settings are per pooled connection, so MySQL is direct or session-pooled only (document it). — M7f
 - [ ] MySQL lock rows: 1024 buckets can serialize unrelated issues that hash together; measure under load and widen `LOCK_BUCKETS` if it shows. — M7f
 - [ ] M8 (only on request): Azure cloud, Vercel (blocked on Vercel Queues beta), email alert channel, notification outbox.
 - [x] M7h: Supabase recipe (`supabase` issuer preset, transaction-pooler guard, `stacks/supabase.ts`, docs page). Not run against `supabase start` or a live project.
 - [ ] `blob-s3`: a first-class "existing S3-compatible bucket" selection (no AWS provider, bucket from env), replacing the stack-local `infra` descriptor in `stacks/supabase.ts`; the same would serve R2, GCS interop and MinIO. — M7h
 - [ ] Supabase (optional, owner-run): `blobStoreContract` against `supabase start` (`http://127.0.0.1:54321/storage/v1/s3`, region `local`) and a real-project check; confirm whether the store actually breaks on the 6543 transaction pooler (the store's advisory lock is `pg_advisory_xact_lock`, transaction-scoped; the remaining reason is prepared statements) and relax the guard or add an escape hatch if not. — M7h
+- [x] M7i: libSQL store (`store-sql/libsql`, the D1 store's batch operations over `libsqlBinding`; `pnpm test:libsql` on sqld, 119 of 119).
+- [ ] libSQL: prove the store inside workerd (Miniflare plus a reachable sqld); run the lane once against `turso dev` and a real Turso database (owner-run). — M7i
+- [ ] libSQL in production: raise `maxParameters` and the row budget (kept at D1's) for libSQL only when measured. — M7i

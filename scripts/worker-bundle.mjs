@@ -37,6 +37,6 @@ export async function checkWorkerBundle(entry) {
     program,
     program.getSourceFile(name),
     {},
-    { workers: true },
+    { workers: true, allowGuardedGlobals: true },
   );
 }
