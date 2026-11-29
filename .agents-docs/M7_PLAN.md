@@ -455,6 +455,12 @@ Blocking marks: **B** blocks the first slice M7a; **S** blocks the slice named.
 | D12 | Whether M8 (Azure, Vercel) is wanted at all | defer until a user asks | none |
 | D13 | Include the `resolved` trigger | yes if the status-change path has one hook | S (M7a) |
 
+**Owner decisions (2026-11-29).** D1: the recommended scope (new issue, regression, frequency; webhook, Slack, Discord, Teams;
+email in M8). D13: the `resolved` trigger is in if the status-change path has one hook, as recommended. D2: `Project.alertRules`
+with the API version check. D3: stack-defined channels. D4: at-least-once with the crash gap documented; the outbox is M8. D5: a
+dedicated `notifier` role. D10: `mysql2`, `redis` (node-redis) and `@libsql/client` approved. D6, D7, D8, D9, D11 and D12 stay
+as recommended until the owner says otherwise; D9 waits for the M7g1 probe.
+
 **First slice:** M7a needs D1, D2, D3, D5 and (for the trigger list) D13. If the owner prefers not to start with alerts, M7f (mysql)
 needs only D8 and D10 and has no shared-model change.
 

@@ -347,3 +347,9 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 ## UI-i follow-up
 
 - [x] FS-reload: the reload test observed optimistic status before its PUT completed; the browser trace showed the resolve PUT without a response and the next GET returning unresolved. The test now waits for and verifies each PUT response before reload; 50 GCP repetitions passed.
+
+## M7 (plan 2026-11-29, `.agents-docs/M7_PLAN.md`)
+
+- [ ] M7a to M7d: alerts (rules on `Project.alertRules`, stack-defined channels, `notifier` role, webhook, Slack, Discord, Teams). Owner decisions D1-D5, D10, D13 taken 2026-11-29 (plan section 5).
+- [ ] M7e: `kv-redis` (REST transport first). M7f: the mysql dialect. M7g1: owner-run GCP archive probe; M7g2: Cloud Run archive role if D9 allows. M7h: Supabase recipe. M7i: libSQL store (optional). M7j: documentation closure.
+- [ ] M8 (only on request): Azure cloud, Vercel (blocked on Vercel Queues beta), email alert channel, notification outbox.
