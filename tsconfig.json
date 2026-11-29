@@ -32,6 +32,9 @@
       "path": "./packages/adapters/queue-memory"
     },
     {
+      "path": "./packages/adapters/queue-nats"
+    },
+    {
       "path": "./packages/adapters/blob-fs"
     },
     {

@@ -43,7 +43,8 @@
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",
     "emulate:aws-ui": "node scripts/aws-emulated/ui/run.mjs",
     "emulate:gcp-ui": "node scripts/gcp-emulated/ui/run.mjs",
-    "emulate:cf-ui": "node scripts/cloudflare-emulated/ui/run.mjs"
+    "emulate:cf-ui": "node scripts/cloudflare-emulated/ui/run.mjs",
+    "test:nats": "node scripts/test-nats.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
@@ -66,11 +67,12 @@
     "@moriyoshi/errtraq-platform-standalone": "workspace:*",
     "@moriyoshi/errtraq-queue-cf": "workspace:*",
     "@moriyoshi/errtraq-queue-memory": "workspace:*",
+    "@moriyoshi/errtraq-queue-nats": "workspace:*",
     "@moriyoshi/errtraq-queue-pubsub": "workspace:*",
+    "@moriyoshi/errtraq-queue-sqs": "workspace:*",
     "@moriyoshi/errtraq-signer-aws-kms": "workspace:*",
     "@moriyoshi/errtraq-signer-gcp-kms": "workspace:*",
     "@moriyoshi/errtraq-signer-secret": "workspace:*",
-    "@moriyoshi/errtraq-queue-sqs": "workspace:*",
     "@moriyoshi/errtraq-store-dynamodb": "workspace:*",
     "@moriyoshi/errtraq-store-firestore": "workspace:*",
     "@moriyoshi/errtraq-store-sql": "workspace:*",

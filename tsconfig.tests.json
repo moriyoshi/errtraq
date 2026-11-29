@@ -23,6 +23,12 @@
       "@moriyoshi/errtraq-store-sql/stack": [
         "packages/adapters/store-sql/src/stack.ts"
       ],
+      "@moriyoshi/errtraq-queue-nats": [
+        "packages/adapters/queue-nats/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-queue-nats/stack": [
+        "packages/adapters/queue-nats/src/stack.ts"
+      ],
       "@moriyoshi/errtraq-queue-memory": [
         "packages/adapters/queue-memory/src/index.ts"
       ],

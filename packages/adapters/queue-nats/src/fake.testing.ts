@@ -1,0 +1,149 @@
+import type {
+  ConsumerSpec,
+  FetchedMessage,
+  NatsTransport,
+  PublishOptions,
+  StreamSpec,
+} from "./transport.js";
+
+interface Stored {
+  sequence: number;
+  subject: string;
+  data: Uint8Array;
+  headers: Record<string, string>;
+  /** Epoch ms; the message is invisible before it. */
+  availableAt: number;
+  deliveries: number;
+  leaseUntil: number;
+}
+interface FakeStream {
+  spec: StreamSpec;
+  messages: Stored[];
+  next: number;
+}
+interface FakeConsumer {
+  spec: ConsumerSpec;
+}
+
+/**
+ * An in-process stand-in for the parts of JetStream the queue uses: work-queue streams, a durable
+ * pull consumer with explicit acks, ack wait, `max_deliver`, nak with delay, in-progress acks and
+ * scheduled publishes. Real timers: it has no controllable clock.
+ */
+export class FakeJetStream implements NatsTransport {
+  maxPayload = 1_048_576;
+  readonly streams = new Map<string, FakeStream>();
+  readonly consumers = new Map<string, FakeConsumer>();
+  readonly created: string[] = [];
+  failPublishTo: string | undefined;
+  async ensureStream(spec: StreamSpec): Promise<void> {
+    if (this.streams.has(spec.name)) return;
+    this.streams.set(spec.name, { spec, messages: [], next: 1 });
+    this.created.push(`stream:${spec.name}`);
+  }
+  async ensureConsumer(spec: ConsumerSpec): Promise<void> {
+    const key = `${spec.stream}/${spec.name}`;
+    if (this.consumers.has(key)) return;
+    this.consumers.set(key, { spec });
+    this.created.push(`consumer:${key}`);
+  }
+  async publish(
+    subject: string,
+    data: Uint8Array,
+    options: PublishOptions = {},
+  ): Promise<void> {
+    if (this.failPublishTo === subject) throw new Error("publish refused");
+    const target = options.schedule?.target ?? subject;
+    const stream = [...this.streams.values()].find((s) =>
+      s.spec.subjects.some((pattern) => matches(pattern, subject)),
+    );
+    if (!stream) throw new Error(`no stream for ${subject}`);
+    stream.messages.push({
+      sequence: stream.next++,
+      subject: target,
+      data: data.slice(),
+      headers: Object.fromEntries(
+        Object.entries(options.headers ?? {}).map(([k, v]) => [
+          k.toLowerCase(),
+          v,
+        ]),
+      ),
+      availableAt: options.schedule?.at.getTime() ?? 0,
+      deliveries: 0,
+      leaseUntil: 0,
+    });
+  }
+  /** Messages still stored in a stream (acknowledged ones are gone). */
+  stored(stream: string, subject?: string): Stored[] {
+    return (this.streams.get(stream)?.messages ?? []).filter(
+      (m) => subject === undefined || m.subject === subject,
+    );
+  }
+  async fetch(
+    streamName: string,
+    consumerName: string,
+    options: { max: number; expiresMs: number; signal: AbortSignal },
+  ): Promise<FetchedMessage[]> {
+    const stream = this.streams.get(streamName);
+    const consumer = this.consumers.get(`${streamName}/${consumerName}`);
+    if (!stream || !consumer) throw new Error("no such consumer");
+    const { spec } = consumer;
+    const deadline = Date.now() + options.expiresMs;
+    const out: FetchedMessage[] = [];
+    while (!options.signal.aborted && Date.now() < deadline) {
+      const now = Date.now();
+      for (const stored of stream.messages) {
+        if (out.length >= options.max) break;
+        if (
+          stored.subject !== spec.filterSubject ||
+          stored.availableAt > now ||
+          stored.leaseUntil > now ||
+          stored.deliveries >= spec.maxDeliver
+        )
+          continue;
+        stored.deliveries++;
+        stored.leaseUntil = now + spec.ackWaitSec * 1000;
+        out.push(this.wrap(stream, stored, spec));
+      }
+      if (out.length) return out;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return out;
+  }
+  private wrap(
+    stream: FakeStream,
+    stored: Stored,
+    spec: ConsumerSpec,
+  ): FetchedMessage {
+    const delivery = stored.deliveries;
+    const current = () => stored.deliveries === delivery;
+    return {
+      data: stored.data,
+      headers: stored.headers,
+      sequence: stored.sequence,
+      deliveryCount: delivery,
+      ack: async () => {
+        if (!current()) return;
+        stream.messages.splice(stream.messages.indexOf(stored), 1);
+      },
+      nak: (delayMs) => {
+        if (!current()) return;
+        stored.leaseUntil = 0;
+        stored.availableAt = Date.now() + (delayMs ?? 0);
+      },
+      working: () => {
+        if (current()) stored.leaseUntil = Date.now() + spec.ackWaitSec * 1000;
+      },
+    };
+  }
+  async close(): Promise<void> {}
+}
+
+function matches(pattern: string, subject: string): boolean {
+  const p = pattern.split("."),
+    s = subject.split(".");
+  return (
+    p.length === s.length &&
+    p.every((token, i) => token === "*" || token === s[i])
+  );
+}

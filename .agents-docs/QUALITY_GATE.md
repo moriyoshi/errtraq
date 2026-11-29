@@ -49,6 +49,20 @@ checks, and stops its container. It skips clearly when Docker is unavailable; th
 pull the image. The planner tests use default cost settings after `ANALYZE`; plans can differ
 with other statistics, distributions and PostgreSQL configurations.
 
+The NATS JetStream queue contract is opt-in:
+
+```sh
+pnpm test:nats
+```
+
+This starts the pinned `nats:2.12.15-alpine` image by digest (`-js`, loopback ports only), runs
+`queueContract` against `queue-nats` (real-time delays through message scheduling, lease-lapse
+redelivery, competing consumers, drain on abort) plus a two-connection and a dead-letter test, and
+stops its container. It skips with a `SKIP:` line when Docker or the image is unavailable. The
+default `pnpm test` runs the same contract against an in-process JetStream stand-in
+(`packages/adapters/queue-nats/src/fake.testing.ts`); the real-server lane is what proves ack wait,
+`nak` delay, `max_deliver` and `Nats-Schedule` behaviour, so run it after changing the adapter.
+
 A standalone stack can select `postgres(variable("postgres_secret"))` from
 `@moriyoshi/errtraq-store-sql/postgres/stack`. Declare `postgres_secret` as a non-sensitive string
 stack variable holding the *name* of an environment variable, such as `DATABASE_URL`;

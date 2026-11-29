@@ -1,0 +1,205 @@
+import {
+  type AdapterManifest,
+  type AdapterSelection,
+  type Binding,
+  type EnvRef,
+  type InfraDescriptor,
+  isEnvRef,
+  isVariableRef,
+  type RoutedTopic,
+  type TopicMapping,
+  type VariableRef,
+} from "@moriyoshi/errtraq-core";
+import { z } from "zod";
+
+/**
+ * The default `max_payload` of a NATS server is 1 MiB. The runtime lowers `capabilities.maxBytes`
+ * to the connected server's value; the manifest states the default less the room the subject, the
+ * headers and the JSON envelope take.
+ */
+export const NATS_DEFAULT_MAX_PAYLOAD = 1_048_576;
+export const NATS_ENVELOPE_RESERVE_BYTES = 8192;
+export const NATS_MAX_BYTES =
+  NATS_DEFAULT_MAX_PAYLOAD - NATS_ENVELOPE_RESERVE_BYTES;
+
+/**
+ * Secret binding carrying the credential for `auth` other than "none": one per physical queue key
+ * (a binding's purpose is a resource key), all with the same value. The runtime reads whichever
+ * of them its function was given.
+ */
+export const natsCredentialsBinding = (key: string) =>
+  `ERRTRAQ_QUEUE_${key.toUpperCase()}_NATS_CREDENTIALS`;
+
+const serverUrl = z
+  .string()
+  .regex(/^(nats|tls):\/\/[^\s,]+$/, "Expected a nats:// or tls:// URL");
+export const configSchema = z.strictObject({
+  /** The operator's existing NATS servers (K-D4: connect to existing services by default). */
+  servers: z.array(serverUrl).min(1),
+  /**
+   * Prepended to every stream, consumer and subject, so one NATS account can hold several stacks.
+   * Streams are `<prefix>_<physical>`, consumers `<prefix>_<physical>_pull` and dead letters
+   * `<prefix>_<physical>_dlq`.
+   */
+  streamPrefix: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/)
+    .default("errtraq"),
+  mode: z.enum(["shared", "per-topic"]).default("shared"),
+  /**
+   * `none`: no credential. `token`: the secret is the token. `userpass`: the secret is
+   * `user:password`. `creds`: the secret is the content of a NATS `.creds` file.
+   */
+  auth: z.enum(["none", "token", "userpass", "creds"]).default("none"),
+  /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
+  secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
+  /**
+   * Create the streams and consumers that are absent (never modifying existing ones). Turn off
+   * when the operator provisions them; the adapter then only binds to them.
+   */
+  provision: z.boolean().default(true),
+  storage: z.enum(["file", "memory"]).default("file"),
+  replicas: z.number().int().min(1).max(5).default(1),
+  /** Stream `max_age`; also declared as `capabilities.retentionSec` for the erasure drain. */
+  retentionSec: z.number().int().min(60).max(31_536_000).default(604_800),
+  /**
+   * Consumer `ack_wait`: how long after a consumer stops (crash, partition) its messages return.
+   * Live handlers keep their messages with in-progress acks, so this does not bound handler time.
+   */
+  ackWaitSec: z.number().int().min(5).max(3600).default(60),
+  /** Consumer `max_deliver` and the attempt at which a failing message is dead-lettered. */
+  maxDeliveryAttempts: z.number().int().min(1).max(1000).default(5),
+  dlq: z.boolean().default(true),
+  dlqRetentionSec: z.number().int().min(60).max(31_536_000).default(1_209_600),
+  /** Most messages handed to the handler in one call. */
+  batchSize: z.number().int().min(1).max(256).default(10),
+  /** After an abort, how long to wait for an in-flight handler before giving up its messages. */
+  shutdownGraceMs: z.number().int().min(0).max(300_000).default(30_000),
+});
+export type Config = z.input<typeof configSchema>;
+export type ResolvedConfig = z.output<typeof configSchema>;
+
+export const manifest: AdapterManifest = {
+  id: "queue-nats",
+  kind: "queue",
+  configSchema,
+  runtimes: ["node"],
+  requires: ["long-lived-process"],
+  capabilities: {
+    delivery: "pull",
+    maxBytes: NATS_MAX_BYTES,
+    // Producer and retry delays: message scheduling (`Nats-Schedule: @at`, server 2.12+) and `nak`
+    // with a delay. Neither is emulated by the adapter.
+    delay: true,
+    dlq: true,
+    // Ack wait is extended by in-progress acks while a handler lives, so there is no fixed
+    // visibility bound for stack validation to size.
+    visibilityTimeout: false,
+    // Grouped recording needs per-key serial delivery, which this first slice does not offer.
+    grouping: "none",
+  },
+};
+
+const PHYSICAL = {
+  shared: {
+    ingest: "shared",
+    "archive.project": "shared",
+    notifications: "shared",
+  },
+  "per-topic": {
+    ingest: "ingest",
+    "archive.project": "archive_project",
+    notifications: "notifications",
+  },
+} as const satisfies Record<
+  ResolvedConfig["mode"],
+  Record<Exclude<RoutedTopic, "record">, string>
+>;
+
+function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
+  const physical = PHYSICAL[config.mode];
+  const keys = [...new Set(Object.values(physical))];
+  const topics: TopicMapping = {
+    mode: config.mode,
+    routes: {
+      ingest: { physical: physical.ingest },
+      "archive.project": { physical: physical["archive.project"] },
+      notifications: { physical: physical.notifications },
+    },
+    settings: Object.fromEntries(
+      keys.map((key) => [
+        key,
+        {
+          batchSize: config.batchSize,
+          dlq: config.dlq
+            ? { enabled: true, maxReceiveCount: config.maxDeliveryAttempts }
+            : { enabled: false },
+        },
+      ]),
+    ),
+  };
+  return {
+    // NATS is a service the operator provides (K-D4): there is no module to apply. The selection
+    // carries `existing: {}`, as kv-redis does.
+    // The server URLs travel in the config, not in a binding.
+    // TODO(K8s-c): the Kubernetes platform and the chart plug in here (optional NATS subchart
+    // values, the credentials secret reference, per-role NetworkPolicy for the NATS port).
+    module: { provider: "local", component: "queue-nats", outputs: {} },
+    inputs: () => ({}),
+    resources: Object.fromEntries(keys.map((key) => [key, key])),
+    capabilities: Object.fromEntries(
+      ["produce", "consume"].map((capability) => [
+        capability,
+        Object.fromEntries(keys.map((key) => [key, null])),
+      ]),
+    ),
+    bindings: [],
+    topics,
+  };
+}
+/** Default descriptor; the helper specializes it to the chosen config. */
+export const infra: InfraDescriptor<Config> = descriptor(
+  configSchema.parse({ servers: ["nats://localhost:4222"] }),
+);
+
+export interface NatsQueueOptions extends Config {
+  /**
+   * The credential for `auth` other than "none": a variable reference delivers a secret-store
+   * identifier, a runtime environment reference delivers the value itself.
+   */
+  secret?: VariableRef | EnvRef;
+}
+export function natsQueue(options: NatsQueueOptions): AdapterSelection<Config> {
+  const { secret, ...rest } = options;
+  if (secret !== undefined && !isVariableRef(secret) && !isEnvRef(secret))
+    throw new Error("NATS secret must be a variable or runtime env reference");
+  if (secret !== undefined && isEnvRef(secret) && secret.phase !== "runtime")
+    throw new Error("NATS secret must be a variable or runtime env reference");
+  const delivery =
+    secret !== undefined && isEnvRef(secret) ? "value" : "identifier";
+  const config = configSchema.parse({ ...rest, secretDelivery: delivery });
+  if ((config.auth === "none") !== (secret === undefined))
+    throw new Error(
+      config.auth === "none"
+        ? 'NATS auth "none" takes no secret'
+        : `NATS auth "${config.auth}" requires a secret`,
+    );
+  const base = descriptor(config);
+  const bindings: Binding[] =
+    secret === undefined
+      ? []
+      : Object.keys(base.resources).map((key) => ({
+          name: natsCredentialsBinding(key),
+          kind: "secret" as const,
+          purpose: key,
+          value: secret,
+          ...(delivery === "value" ? { secretDelivery: "value" as const } : {}),
+        }));
+  return {
+    manifest,
+    infra: { ...base, bindings },
+    config,
+    runtimeModule: "@moriyoshi/errtraq-queue-nats",
+    existing: {},
+  };
+}

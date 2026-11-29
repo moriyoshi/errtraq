@@ -2147,6 +2147,17 @@ export function activeStoreContract(
 }
 
 export interface QueueContractOptions extends ContractOptions {
+  /**
+   * The queue's delays run on a real server clock that `advance` cannot drive: the delay tests
+   * then use a short real delay and wait for it.
+   */
+  realTimeDelay?: boolean;
+  /**
+   * A pull queue whose in-flight deliveries come back when their lease lapses (a consumer that
+   * stops answering). The queue aborts a stuck handler after a short grace and redelivers within
+   * `timeoutMs`. Queues without a lease (memory) leave this out.
+   */
+  redeliversAfterLapse?: { timeoutMs: number };
   /** Deliver a platform event to push.handle; the source applies acknowledgements. */
   deliverPush?: (
     queue: Queue,
@@ -2370,7 +2381,7 @@ export function queueContract(
         options.skip?.pull
       )
         return;
-      if (!q.pull || !options.advance)
+      if (!q.pull || (!options.advance && !options.realTimeDelay))
         throw new Error("Delay test needs pull and a controllable clock");
       const seen: Message[] = [];
       const controller = new AbortController();
@@ -2380,12 +2391,14 @@ export function queueContract(
       }, controller.signal);
       try {
         await q.producer.send("contract", [{ key: "delayed", body: null }], {
-          delaySec: 10,
+          delaySec: options.advance ? 10 : 2,
         });
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(seen).toHaveLength(0);
-        await options.advance(10000);
-        await vi.waitFor(() => expect(seen).toHaveLength(1));
+        await options.advance?.(10000);
+        await vi.waitFor(() => expect(seen).toHaveLength(1), {
+          timeout: options.advance ? 1000 : 15000,
+        });
       } finally {
         controller.abort();
         await running;
@@ -2407,7 +2420,7 @@ export function queueContract(
               ? ("retry" as const)
               : ("ack" as const),
           ...(seen.length === 2 && q.capabilities.delay && !options.skip?.delay
-            ? { delaySec: 10 }
+            ? { delaySec: options.advance ? 10 : 2 }
             : {}),
         }));
       }, controller.signal);
@@ -2416,18 +2429,143 @@ export function queueContract(
         await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(2));
         expect(seen[1]?.attempt).toBeGreaterThan(seen[0]?.attempt ?? 0);
         if (q.capabilities.delay && !options.skip?.delay) {
-          if (!options.advance)
+          if (!options.advance && !options.realTimeDelay)
             throw new Error("Retry delay test needs a controllable clock");
           await new Promise((resolve) => setTimeout(resolve, 30));
           expect(seen).toHaveLength(2);
-          await options.advance(10000);
-          await vi.waitFor(() => expect(seen).toHaveLength(3));
+          await options.advance?.(10000);
+          await vi.waitFor(() => expect(seen).toHaveLength(3), {
+            timeout: options.advance ? 1000 : 15000,
+          });
         }
       } finally {
         controller.abort();
         await running;
       }
     });
+    it("shares one subscription between competing consumers without duplicating acknowledged messages", async () => {
+      const q = await factory();
+      if (q.capabilities.delivery === "push" || options.skip?.pull) return;
+      if (!q.pull) throw new Error("Missing pull source");
+      const controller = new AbortController();
+      const seen: string[] = [];
+      const handler = async (batch: Delivery[]) => {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        seen.push(...batch.map((d) => d.message.key));
+        return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+      };
+      const one = q.pull.run(handler, controller.signal),
+        two = q.pull.run(handler, controller.signal);
+      const keys = Array.from({ length: 20 }, (_, i) => `m${i}`);
+      try {
+        await q.producer.send(
+          "contract",
+          keys.map((key) => ({ key, body: null })),
+        );
+        await vi.waitFor(() => expect(seen).toHaveLength(keys.length), {
+          timeout: 5000,
+        });
+        // Nothing is redelivered after its acknowledgement.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect([...seen].sort()).toEqual([...keys].sort());
+      } finally {
+        controller.abort();
+        await Promise.all([one, two]);
+      }
+    });
+    it("drains cleanly on abort: the running handler's result is applied and nothing is redelivered", async () => {
+      const q = await factory();
+      if (q.capabilities.delivery === "push" || options.skip?.pull) return;
+      if (!q.pull) throw new Error("Missing pull source");
+      const idle = new AbortController();
+      idle.abort();
+      await q.pull.run(async () => [], idle.signal);
+      const controller = new AbortController();
+      let release: (() => void) | undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const seen: Delivery[] = [];
+      const handler = async (batch: Delivery[]) => {
+        seen.push(...batch);
+        await gate;
+        return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+      };
+      await q.producer.send("contract", [{ key: "drain", body: null }]);
+      const running = q.pull.run(handler, controller.signal);
+      let finished = false;
+      void running.then(() => {
+        finished = true;
+      });
+      try {
+        await vi.waitFor(() => expect(seen).toHaveLength(1));
+        controller.abort();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // The handler is still running: the run has not abandoned it yet.
+        expect(finished).toBe(false);
+        release?.();
+        await running;
+      } finally {
+        release?.();
+        controller.abort();
+        await running;
+      }
+      // A new consumer sees nothing: the abort did not lose the acknowledgement.
+      const again = new AbortController();
+      const later: Delivery[] = [];
+      const second = q.pull.run(async (batch) => {
+        later.push(...batch);
+        return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+      }, again.signal);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(later).toEqual([]);
+      } finally {
+        again.abort();
+        await second;
+      }
+    });
+    it(
+      "redelivers an unacknowledged delivery after its lease lapses",
+      async () => {
+        const q = await factory();
+        const lapse = options.redeliversAfterLapse;
+        if (!lapse || q.capabilities.delivery === "push" || options.skip?.pull)
+          return;
+        if (!q.pull) throw new Error("Missing pull source");
+        const stuck = new AbortController();
+        const first: Delivery[] = [];
+        const hung = q.pull.run(async (batch) => {
+          first.push(...batch);
+          // Never answers, as a consumer that stopped responding.
+          return new Promise<never>(() => {});
+        }, stuck.signal);
+        await q.producer.send("contract", [{ key: "lapse", body: 1 }]);
+        await vi.waitFor(() => expect(first).toHaveLength(1));
+        stuck.abort();
+        await hung;
+        const live = new AbortController();
+        const second: Delivery[] = [];
+        const running = q.pull.run(async (batch) => {
+          second.push(...batch);
+          return batch.map((d) => ({
+            deliveryId: d.id,
+            action: "ack" as const,
+          }));
+        }, live.signal);
+        try {
+          await vi.waitFor(() => expect(second).toHaveLength(1), {
+            timeout: lapse.timeoutMs,
+          });
+          expect(second[0]?.message).toEqual(first[0]?.message);
+          expect(second[0]?.attempt).toBe((first[0]?.attempt ?? 0) + 1);
+        } finally {
+          live.abort();
+          await running;
+        }
+      },
+      (options.redeliversAfterLapse?.timeoutMs ?? 0) + 10000,
+    );
     it("supports retry and acknowledgement through push delivery", async () => {
       const q = await factory();
       if (q.capabilities.delivery === "pull" || options.skip?.push) return;

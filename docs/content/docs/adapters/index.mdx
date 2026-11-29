@@ -19,6 +19,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Queue | In-memory | `queue-memory` | `memoryQueue` |
 | Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
 | Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
+| Queue | NATS JetStream (pull, durable consumer; an existing server, 2.12 or later; no grouped mode) | `queue-nats` | `natsQueue` from `queue-nats/stack` |
 | Queue | Cloudflare Queues (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
 | Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` (provisions an AWS bucket), `existingS3Blob` (an existing S3-compatible bucket, key pair as secrets) |
@@ -46,13 +47,13 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 
 | Platform | Stores | Queue | Blob | KV | Archive |
 | --- | --- | --- | --- | --- | --- |
-| Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory | Filesystem | In-memory, Redis | DuckDB engine |
+| Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory, NATS JetStream | Filesystem | In-memory, Redis | DuckDB engine |
 | AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB | DuckDB engine |
 | Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore | not yet |
 | Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
-Queues). MySQL, libSQL and Redis are external services without generated infrastructure, and their use on the function
+Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract against a real server and validates with the standalone platform, but has not yet been run end to end through it. MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
 platforms has not been verified yet.
 
 ## Planned
@@ -64,6 +65,6 @@ platforms has not been verified yet.
 | Vercel | The platform | Only on request (M8), blocked on Vercel Queues leaving beta |
 | Alerts | A transactional outbox for exactly-once notification | Only on request (M8); notifications are at least once today |
 
-Redis Streams, NATS and Cloud Tasks queues, and a Cosmos store, were considered and dropped. Planned items have no package
+Redis Streams and Cloud Tasks queues, and a Cosmos store, were considered and dropped. Planned items have no package
 yet, and the dates are not committed. The authoritative list is the Milestones section of ARCHITECTURE.md in the
 repository.
