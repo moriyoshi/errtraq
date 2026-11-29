@@ -123,6 +123,47 @@ describe("retention cron job", () => {
     ).not.toBeNull();
   });
 
+  it("runs only the subject-index maintenance with subjectIndexOnly", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    const fired: Timestamp[] = [];
+    const cron = createCronHandler(logger, undefined, undefined, undefined, {
+      store: s.store,
+      blobs: s.blobs,
+      subjectIndexOnly: true,
+      subjectIndex: async (at) => {
+        fired.push(at);
+      },
+    });
+    await cron("retention", s.clock.now());
+    expect(fired).toEqual([s.clock.now()]);
+    // No event sweep: the expired events and their blobs are all still there.
+    expect(await s.activeOldIds()).toHaveLength(5);
+    expect(await s.blobs.head("payloads/1/old2")).not.toBeNull();
+    // Without a subject index the job has nothing to do and still does not sweep.
+    const bare = createCronHandler(logger, undefined, undefined, undefined, {
+      store: s.store,
+      blobs: s.blobs,
+      subjectIndexOnly: true,
+    });
+    await bare("retention", s.clock.now());
+    expect(await s.activeOldIds()).toHaveLength(5);
+  });
+
+  it("keeps sweeping events and running the index maintenance on every other stack", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    let runs = 0;
+    const cron = createCronHandler(logger, undefined, undefined, undefined, {
+      store: s.store,
+      blobs: s.blobs,
+      subjectIndex: async () => {
+        runs++;
+      },
+    });
+    await cron("retention", s.clock.now());
+    expect(runs).toBe(1);
+    expect(await s.activeOldIds()).toEqual([]);
+  });
+
   it("runs archive housekeeping from the retention job when wired", async () => {
     const s = await scenario(async () => new MemoryActiveStore());
     await s.worker().run("1" as ProjectId);

@@ -1904,6 +1904,28 @@ describe("infrastructure model", () => {
         ),
       ).toBe(false);
     });
+    it("schedules the housekeeping job on cron only for a subject index without an archive", () => {
+      const retention = (v: Parameters<typeof deriveDeployment>[0]) =>
+        deriveDeployment(v).triggers.filter(
+          (trigger) => trigger.kind === "cron" && trigger.name === "retention",
+        );
+      expect(retention(withSubjectIndex(stack()))).toEqual([
+        {
+          kind: "cron",
+          functionId: "cron",
+          name: "retention",
+          schedule: "15 * * * *",
+        },
+      ]);
+      // Unchanged: nothing without the section, the archive role with an archive.
+      expect(retention(stack())).toEqual([]);
+      expect(retention(withArchive(stack()))).toEqual([
+        expect.objectContaining({ functionId: "archive" }),
+      ]);
+      expect(retention(withSubjectIndex(withArchive(stack())))).toEqual([
+        expect.objectContaining({ functionId: "archive" }),
+      ]);
+    });
     it("moves the erasure worker to the archive role when an archive is selected", () => {
       const v = withSubjectIndex(withArchive(stack()));
       expect(validateStack(v)).toEqual([]);

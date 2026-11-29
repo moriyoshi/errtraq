@@ -2740,3 +2740,15 @@ A module delivering the variable was not enough. Cloudflare's `worker.ts` and Cl
 Subject-index maintenance on function platforms without an archive (M4k3) stopped on an owner decision. Scheduling `retention` there would also turn on event and stats sweeps on stacks that never ran them, so the alternative is a subject-index-only job.
 
 Implemented by a Sonnet subagent, reviewed and completed by Claude. The subagent ran `infra:validate` and `infra:mutate` (both clean); Claude re-ran the gate and the GCP lane after the `build.ts` change.
+
+## 2026-11-29 — TODO sweep D: housekeeping entrypoint
+
+The owner decided that subject-index maintenance on function platforms without an archive shares the `retention` entrypoint, repurposed as housekeeping.
+
+- **Entrypoint:** `createCronHandler`'s retention config gained `subjectIndexOnly`. With it the job runs only `subjectIndex` and never the stats or event sweeps.
+- **Scheduling:** `deploymentFor` schedules `retention` on `cron` when a function platform has a `subjectIndex` and no archive. The Cloud Run and Workers hosted-job filters include it when an erasure host exists; Lambda already hosted it.
+- **Grants:** no new requirement rows. The `erasure-cron` rows already cover maintenance.
+- **Name kept:** the job is still `retention`. The standalone `cronJobs` enum, the cron route and the Lambda event payload all use that name, and a rename would also rename the scheduler resources.
+- **Infra change:** only new stacks with a `subjectIndex` and no archive gain one more cron trigger. No snapshot changed.
+
+Implemented by a Sonnet subagent, reviewed by Claude. The subagent ran the gate, the three emulated lanes, `infra:mutate` and `infra:validate`, all clean.

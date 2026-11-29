@@ -425,7 +425,8 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
       roles.includes("cron") &&
       cronJobRole(job, roles.includes("archive")) === "cron" &&
       (FUNCTION_CRON_JOBS.has(job.name) ||
-        (job.name === "erasure-worker" && !!erasureHost))
+        ((job.name === "erasure-worker" || job.name === "retention") &&
+          !!erasureHost))
     );
   });
   const cron =
@@ -506,6 +507,7 @@ function defaultCron(
           store: adapters.store,
           blobs: adapters.blob,
           archived: !!archival,
+          subjectIndexOnly: !archival,
           ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
           // The lease and the store live here, so housekeeping runs on this role (D6): hard
           // retention, snapshot expiry and the orphan sweep of the native archive.

@@ -682,7 +682,9 @@ function deploymentFor(
   // engine, lease and grants live only there). Without an archive they are not scheduled, as
   // before. The exception is `erasure-worker` (M4k3): with a `subjectIndex` section it runs on the
   // `archive` role when there is an archive, and on the `cron` role (lease-only, no engine) when
-  // there is none. Without the section it is not scheduled on a function platform.
+  // there is none. Without the section it is not scheduled on a function platform. `retention`
+  // (the housekeeping job) follows the same rule and, there, runs only the subject-index
+  // maintenance; it never turns on event or statistics sweeps on a stack without an archive.
   const archiveSplit =
     !!stack.archive && stack.platform.manifest.compute === "function";
   for (const job of CRON_JOBS) {
@@ -698,7 +700,11 @@ function deploymentFor(
       (!FUNCTION_CRON_JOBS.has(job.name) &&
         (stack.archive ||
           // A stack with a subject index runs the erasure worker without an archive.
-          (job.name === "erasure-worker" && stack.subjectIndex)))
+          (job.name === "erasure-worker" && stack.subjectIndex) ||
+          // Housekeeping without an archive is the subject-index maintenance alone (M4k3).
+          (job.name === "retention" &&
+            stack.subjectIndex &&
+            stack.platform.manifest.compute === "function")))
     ) {
       const jobRole = cronJobRole(job, archiveSplit);
       const fn = functions.find((item) => item.roles.includes(jobRole));

@@ -527,6 +527,7 @@ export function createHandler(
                 store: adapters.store,
                 blobs: adapters.blob,
                 archived: !!archival,
+                subjectIndexOnly: !archival,
                 ...(erasureHost
                   ? { subjectIndex: erasureHost.maintenance }
                   : {}),

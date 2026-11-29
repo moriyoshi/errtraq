@@ -1281,10 +1281,15 @@ on function platforms (the single-process platform keeps hosting everything in o
   timeout (six times the archive role's 300 s timeout; the worker stops starting batches at 60% of
   its timeout and continues through a message to itself).
 - The `archive-planner` and `retention` cron jobs run on `archive` (the `retention` job's
-  housekeeping needs the lease and the engine); `retention` without an archive stays on `cron` and,
-  as before, is not scheduled on function platforms. `erasure-worker` is scheduled on a function
-  platform only when the stack has a `subjectIndex` section: on `archive` with an archive, on `cron`
-  without one (M4k3).
+  housekeeping needs the lease and the engine); `retention` is the stack's housekeeping entrypoint and
+  runs the tasks the stack has: statistics and event retention (single process, no archive), archive
+  housekeeping (with an archive) and subject-index maintenance (with a `subjectIndex`). Without an
+  archive it is not scheduled on a function platform, except with a `subjectIndex` section: then it
+  is scheduled on `cron` and runs only the index maintenance (`subjectIndexOnly`), never event or
+  statistics sweeps. `erasure-worker` is scheduled on a function platform only when the stack has a
+  `subjectIndex` section: on `archive` with an archive, on `cron` without one (M4k3). The job keeps
+  the name `retention` so that cron triggers, scheduler resources and the standalone `cronJobs`
+  names do not change.
 - Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `write`,
   `delete`, `list` (overflow payloads and the `archive-overflow/` batch manifests) and archive
   `read`, `write`, `delete`; `api` gets archive `read` (federated queries); `consumer` and `cron`

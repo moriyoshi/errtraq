@@ -349,6 +349,8 @@ describe("erasure by subject (M4k3)", () => {
       secretSource,
     });
     expect((await without(cron("erasure-worker"))).status).toBe(404);
+    // The housekeeping job (`retention`) is hosted for the index maintenance alone.
+    expect((await without(cron("retention"))).status).toBe(404);
     const hosted = createHandler({
       roles: ["cron"],
       http: [],
@@ -359,6 +361,7 @@ describe("erasure by subject (M4k3)", () => {
       secretSource,
     });
     expect((await hosted(cron("erasure-worker"))).status).toBe(204);
+    expect((await hosted(cron("retention"))).status).toBe(204);
     const after = await runtime.service.get(boot.project.id, request.id);
     expect(after?.state).not.toBe("received");
     // A stack without the section never hosts it.
@@ -369,5 +372,6 @@ describe("erasure by subject (M4k3)", () => {
       adapters: { store, blob, kv, queue: new MemoryQueue() },
     });
     expect((await plain(cron("erasure-worker"))).status).toBe(404);
+    expect((await plain(cron("retention"))).status).toBe(404);
   });
 });

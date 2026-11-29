@@ -392,7 +392,8 @@ export function createHandler(
           (job) =>
             cronJobRole(job, false) === "cron" &&
             (FUNCTION_CRON_JOBS.has(job.name) ||
-              (job.name === "erasure-worker" && !!erasureHost)),
+              ((job.name === "erasure-worker" || job.name === "retention") &&
+                !!erasureHost)),
         ).map((job) => job.name)
       : [],
   );
@@ -478,7 +479,14 @@ function defaultCron(
       : undefined,
     undefined,
     adapters.blob && adapters.store
-      ? { store: adapters.store, blobs: adapters.blob, archived: false }
+      ? {
+          store: adapters.store,
+          blobs: adapters.blob,
+          archived: false,
+          // The only housekeeping task here is the subject-index maintenance (M4k3).
+          subjectIndexOnly: true,
+          ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
+        }
       : undefined,
     erasureHost?.worker,
   );
