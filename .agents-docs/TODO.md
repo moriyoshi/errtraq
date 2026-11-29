@@ -392,4 +392,4 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] Housekeeping: no Lambda or Workers handler test covers `subjectIndexOnly` wiring (only core and Cloud Run tests do). — sweep D
 - [ ] Project events list (UI-events): `message` is empty for overflow-payload events, because rows do not fetch the payload blob (a per-row projection would need a stored column); `statsPeriod`, `full` and `sample` are not supported.
 - [ ] Token issuer (owner request 2026-11-29): machine-to-machine; decided (D1 to D8): issuer role, private_key_jwt plus workload identity, clients in the stack config, 12-hour configurable default; next TI-a then TI-b. Design proposal in `TOKEN_ISSUER_DESIGN.md`.
-- [ ] Kubernetes (owner request 2026-11-29): a Helm-backed Kubernetes platform; design proposal in `KUBERNETES_DESIGN.md`, owner decisions pending.
+- [ ] Kubernetes (owner request 2026-11-29): a Helm-backed Kubernetes platform; decided (K-D1 to K-D4 in `KUBERNETES_DESIGN.md`): hand-written chart plus generated values, queue-nats first, then the full platform on a local cluster, optional subcharts.

@@ -5,6 +5,19 @@ and `ARCHITECTURE.md` is not edited until the owner decides (section 10). Compan
 model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trusted by the API directly), `GCP_PLAN.md` and
 `M3_PACKAGING_DESIGN.md` (the closest prior art for a per-role image).
 
+## Decisions (owner, 2026-11-29)
+
+- K-D1. Mechanism: the hand-written chart plus generated values (option b, as recommended).
+- K-D2. First deliverable, verbatim: the full platform first ("2. with a local Kubernetes cluster using k3s, kind,
+  etc."), not the single-pod chart. So the order becomes: `queue-nats` (the split workers need it), then the
+  `kubernetes` platform with per-role Deployments, CronJobs and the hook Job, verified on a local cluster (kind, k3d or
+  k3s) from the start; the K8s-a single-pod chart is folded into or dropped from that path. The local-cluster lane stays
+  opt-in and skipped without the tool, so the default `pnpm test` keeps needing no daemons.
+- K-D3. Queue: `queue-nats` (JetStream) first, as recommended.
+- K-D4. Backing services, verbatim: "Optional subcharts". The chart can optionally install Postgres, Redis and NATS as
+  subcharts for quick starts (off by default, pinned versions, never for production by default); connecting to existing
+  services stays the default. This replaces the "connect to existing only, no subcharts" recommendation of Q4.
+
 ## 0. Recommendation in brief
 
 1. **One new platform, `kubernetes`** (`packages/platforms/kubernetes`, compute `long-lived`, authorization `bindings` with
