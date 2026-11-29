@@ -98,7 +98,8 @@ export const ARCHIVE_CPU_MS = 300_000;
 /** What a Workers build artifact records: one ES module uploaded as the script's main module. */
 export const WORKERS_ARTIFACT = { handler: "index.mjs", runtime: "workerd" };
 /** Names a secret binding may take: an identifier that cannot collide with `ERRTRAQ_` platform names. */
-export const SECRET_BINDING_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+export const SECRET_BINDING_NAME_PATTERN = "^[A-Za-z][A-Za-z0-9_]{0,63}$";
+export const SECRET_BINDING_NAME = new RegExp(SECRET_BINDING_NAME_PATTERN);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -344,6 +345,11 @@ export const manifest: PlatformManifest = {
   valueSecrets: "external",
   queueTriggerExtrasSchema,
   bindingKinds: ["env", "secret", "platform"],
+  secretReference: {
+    pattern: SECRET_BINDING_NAME_PATTERN,
+    description:
+      "the name of a Worker secret: letters, digits and underscores, starting with a letter, at most 64 characters",
+  },
   configReferenceKinds: ["env", "variable"],
   deliversConfigBindings: true,
   deliversIngestRateLimit: true,

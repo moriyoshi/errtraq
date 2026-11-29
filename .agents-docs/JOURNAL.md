@@ -2787,3 +2787,14 @@ Built to `TOKEN_ISSUER_DESIGN.md` sections 1, 7 and 10 (TI-a). No service, no `i
 - **Contract**: the delay and lease-lapse tests need real time against a real server, so `queueContract` gained `realTimeDelay` and `redeliversAfterLapse`, plus competing-consumer and drain-on-abort tests; queue-memory, queue-sqs, queue-pubsub and queue-cf still pass.
 - **Bindings**: a binding's purpose must be a resource key, so NATS credentials are one secret binding per physical queue, not one shared binding.
 - **Docker**: `docker image inspect` on a `tag@digest` reference can miss an already-pulled image on this host, so `scripts/test-nats.mjs` re-pulls (a no-op when present).
+
+## 2026-11-29 — TODO sweeps E and F: subject-index bundling, secret references, shared SDK assertions, kv-d1 sweep, Cloudflare mutations
+
+- **Secret references:** each platform manifest's `secretReference` pattern mirrors what its `SecretSource` reads. On Lambda that is the full ARN only, because `createSecretsManagerSource` throws on a bare name.
+- **Keeping code out of bundles:** a manifest field computed from `Regex.source`, or a `stack.ts` import from a runtime module, makes esbuild keep the whole manifest and stack module in handler bundles. Keep such patterns as string constants in a tiny module. A dynamic `import()` does not exclude code from a single-file esbuild bundle either, so the generated entry injects `createParquetSubjectIndex` into the functions that need it: consumer, archive and cron.
+- **The "dropped" Workers regression event:** it was never dropped. Grouping keys on the in-app frames (`module:function`), so an error built in a different function opened a separate issue. The shared `firstError` now uses a fixed one-frame stack.
+- **The `kv-d1` sweep:** it runs on the `bundle-cleanup` tick, because every Workers stack schedules that, while `retention` is scheduled only with an archive or a subject index.
+- **Cloudflare mutations:** `prevent_destroy` is not observable by `terraform test`, so the new `cloudflareProtection` source contract checks it. The full AWS and Google `infra:mutate` run takes hours, so use `INFRA_MUTATE_ID` while iterating.
+
+Implemented by Sonnet subagents, reviewed by Claude. Committed by staging only these sweeps' hunks, because another session's token-issuer work shares the standalone files.
+

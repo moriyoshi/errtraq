@@ -22,6 +22,7 @@ import {
   BOOTSTRAP_SECRET_ENV,
   BOOTSTRAP_SECRET_NAME,
 } from "./bootstrap-constants.js";
+import { SECRET_ARN_PATTERN } from "./secret-reference.js";
 
 /** CloudFront is selected explicitly or by any CloudFront-specific option. */
 export function uiServedByCdn(
@@ -413,6 +414,10 @@ export const manifest: PlatformManifest = {
   provides: ["writable-filesystem", "aws-credentials"],
   authorization: "iam",
   bindingKinds: ["env", "secret"],
+  secretReference: {
+    pattern: SECRET_ARN_PATTERN,
+    description: "a Secrets Manager secret ARN",
+  },
   configReferenceKinds: ["env", "variable"],
   deliversConfigBindings: true,
   deliversIngestRateLimit: true,

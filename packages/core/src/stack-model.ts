@@ -150,6 +150,12 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   literalQueueNamePattern?: string;
   /** Secret values can be supplied without embedding them in generated infrastructure. */
   valueSecrets?: "external";
+  /**
+   * What the platform's `SecretSource` accepts as a secret reference (the erasure suppression
+   * secret and peppers in `subjectIndex`): an anchored pattern and a phrase for the message
+   * ("a Secrets Manager secret ARN"). Absent means any non-empty string.
+   */
+  secretReference?: { pattern: string; description: string };
   /** Adapter-owned schema for additional queue trigger settings. */
   queueTriggerExtrasSchema?: z.ZodType<Record<string, unknown>>;
   bindingKinds: Binding["kind"][];

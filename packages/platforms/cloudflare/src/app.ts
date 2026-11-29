@@ -22,6 +22,7 @@ import {
   FUNCTION_CRON_JOBS,
   type FunctionRole,
   IngestService,
+  isExpiringKV,
   type KV,
   type Logger,
   NOTIFICATIONS_TOPIC,
@@ -30,6 +31,8 @@ import {
   type RateRejectionConfig,
   releaseReader,
   type SecretSource,
+  SUBJECT_INDEX_ROLES,
+  type SubjectIndexFactory,
   type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
@@ -80,6 +83,12 @@ export interface HandlerOptions {
    * `erasure-worker` job. Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
+  /**
+   * Builds the Parquet subject index (`createParquetSubjectIndex`). The generated entry passes it
+   * only to a function with a consumer, archive or cron role, so the Parquet reader and writer
+   * are bundled nowhere else; such a function without it fails at construction.
+   */
+  createSubjectIndex?: SubjectIndexFactory;
   /**
    * The stack's `alerts` section (M7d). The consumer (direct recording only here) and the API's
    * `resolved` change evaluate the rules and publish to `notifications`; the `notifier` role
@@ -145,6 +154,8 @@ export function retryableInitialization<T>(
 export const ORPHAN_GRACE_MARGIN_MS = 10 * 60 * 1000;
 /** The cron budget when the script sets no limit: a scheduled invocation may run for minutes. */
 export const DEFAULT_CRON_BUDGET_MS = 300_000;
+/** Expired KV rows removed per `bundle-cleanup` tick (every 15 minutes). */
+const KV_SWEEP_LIMIT = 500;
 /**
  * The three handlers of one Worker. `fetch` serves the ingest and API apps (they authenticate DSN
  * keys and tokens) and a health route; `queue` hands the original `MessageBatch` to the queue
@@ -195,8 +206,14 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         );
       return undefined;
     }
+    const needsIndex = roles.some((role) =>
+      (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
+    );
+    if (needsIndex && !options.createSubjectIndex)
+      throw new Error("The subject index factory is missing");
     return createSubjectRuntime({
       config,
+      ...(needsIndex ? { createIndex: options.createSubjectIndex } : {}),
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,
@@ -485,7 +502,7 @@ function defaultCron(
     options.archiveOrphanGraceMs ?? 0,
     ARCHIVE_LEASE_FACTOR * archiveTimeoutMs + ORPHAN_GRACE_MARGIN_MS,
   );
-  return createCronHandler(
+  const handler = createCronHandler(
     log,
     adapters.blob && adapters.queue
       ? { blobs: adapters.blob, queue: adapters.queue.producer }
@@ -531,4 +548,30 @@ function defaultCron(
       : undefined,
     erasureHost?.worker,
   );
+  const { kv } = adapters;
+  if (!kv || !isExpiringKV(kv)) return handler;
+  // A KV that removes expired rows only on writes (kv-d1) is swept here, bounded per run. The
+  // `bundle-cleanup` job is the carrier because every Workers stack schedules it on the cron role;
+  // `retention` exists only with an archive or a subject index.
+  return async (name, firedAt) => {
+    if (name !== "bundle-cleanup") return handler(name, firedAt);
+    let failure: unknown;
+    try {
+      await handler(name, firedAt);
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      const removed = await kv.sweepExpired(KV_SWEEP_LIMIT);
+      if (removed)
+        log.info("KV expiry sweep", {
+          removed,
+          hasMore: removed >= KV_SWEEP_LIMIT,
+        });
+    } catch {
+      log.error("KV expiry sweep failed", { job: name });
+      failure ??= new Error("KV expiry sweep failed");
+    }
+    if (failure) throw failure;
+  };
 }

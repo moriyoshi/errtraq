@@ -1,5 +1,6 @@
 import {
   bootstrapProject,
+  createParquetSubjectIndex,
   createSubjectRuntime,
   type Delivery,
   toTimestamp,
@@ -369,6 +370,55 @@ describe("worker handler", () => {
       await handler.scheduled({ cron: "* * * * 1" });
       expect(cronHandler).not.toHaveBeenCalled();
     });
+    describe("expired KV rows", () => {
+      const sweeping = (sweepExpired: (limit?: number) => Promise<number>) => ({
+        roles: ["cron"] as ["cron"],
+        http: [],
+        adapters: {
+          store: new MemoryActiveStore(),
+          blob: new MemoryBlobStore(),
+          queue: new MemoryQueue(),
+          kv: Object.assign(new MemoryKV(), { sweepExpired }),
+        },
+      });
+      it("sweeps a bounded number on the bundle-cleanup tick and not on the other jobs", async () => {
+        const sweepExpired = vi.fn(async (_limit?: number) => 3);
+        const handler = createHandler(sweeping(sweepExpired));
+        await handler.scheduled({ cron: "*/5 * * * *" });
+        expect(sweepExpired).not.toHaveBeenCalled();
+        await handler.scheduled({ cron: "*/15 * * * *" });
+        expect(sweepExpired).toHaveBeenCalledTimes(1);
+        expect(sweepExpired).toHaveBeenCalledWith(500);
+      });
+      it("fails the invocation, without details, when the sweep fails", async () => {
+        const handler = createHandler(
+          sweeping(async () => {
+            throw new Error("d1 secret detail");
+          }),
+        );
+        const error = await handler
+          .scheduled({ cron: "*/15 * * * *" })
+          .catch((e: Error) => e);
+        expect((error as Error).message).toBe(
+          "Cron job failed: bundle-cleanup",
+        );
+      });
+      it("leaves a KV without a sweep alone", async () => {
+        const handler = createHandler({
+          roles: ["cron"],
+          http: [],
+          adapters: {
+            store: new MemoryActiveStore(),
+            blob: new MemoryBlobStore(),
+            queue: new MemoryQueue(),
+            kv: new MemoryKV(),
+          },
+        });
+        await expect(
+          handler.scheduled({ cron: "*/15 * * * *" }),
+        ).resolves.toBeUndefined();
+      });
+    });
     it("hosts no job on a Worker without the cron role", async () => {
       const { handler, cronHandler } = make(undefined, ["consumer"] as never);
       await handler.scheduled({ cron: "*/5 * * * *" });
@@ -417,6 +467,7 @@ describe("erasure by subject (M4k3)", () => {
       projectSlug: "web",
     });
     const runtime = createSubjectRuntime({
+      createIndex: createParquetSubjectIndex,
       config: subjectIndex,
       secrets: secretSource,
       store,
@@ -476,6 +527,7 @@ describe("erasure by subject (M4k3)", () => {
       http: [],
       adapters: { store, blob, kv, queue: new MemoryQueue() },
       subjectIndex,
+      createSubjectIndex: createParquetSubjectIndex,
       secretSource,
     });
     // The erasure worker shares the five-minute schedule with the staged-envelope recovery.

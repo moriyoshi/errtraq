@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   bootstrapProject,
+  createParquetSubjectIndex,
   createSubjectRuntime,
   type EventId,
   env,
@@ -455,6 +456,7 @@ describe("standalone erasure by subject", () => {
     });
     const server = await platform.start();
     const runtime = createSubjectRuntime({
+      createIndex: createParquetSubjectIndex,
       config: subjectIndex,
       secrets: secretSource,
       store,

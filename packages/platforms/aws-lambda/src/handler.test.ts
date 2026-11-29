@@ -6,6 +6,7 @@ import {
 } from "node:zlib";
 import {
   bootstrapProject,
+  createParquetSubjectIndex,
   createSubjectRuntime,
   type Message,
   toTimestamp,
@@ -900,6 +901,7 @@ it("runs the erasure worker on the cron role without an archive, and not where t
     projectSlug: "web",
   });
   const runtime = createSubjectRuntime({
+    createIndex: createParquetSubjectIndex,
     config: SUBJECT_INDEX,
     secrets: secretSource,
     store,
@@ -922,6 +924,7 @@ it("runs the erasure worker on the cron role without an archive, and not where t
     http: [],
     adapters: { store, blob, kv, queue },
     subjectIndex: SUBJECT_INDEX,
+    createSubjectIndex: createParquetSubjectIndex,
     secretSource,
     archiveInvocationTimeoutMs: 30_000,
     logger,
@@ -960,6 +963,7 @@ it("runs the erasure worker on the archive role with the archive's lease discipl
     projectSlug: "web",
   });
   const runtime = createSubjectRuntime({
+    createIndex: createParquetSubjectIndex,
     config: SUBJECT_INDEX,
     secrets: secretSource,
     store,
@@ -982,9 +986,35 @@ it("runs the erasure worker on the archive role with the archive's lease discipl
       archive: new MemoryArchiveStore(),
     },
     subjectIndex: SUBJECT_INDEX,
+    createSubjectIndex: createParquetSubjectIndex,
     secretSource,
   });
   await handler({ job: "erasure-worker" });
   const after = await runtime.service.get(boot.project.id, request.id);
   expect(after?.state).not.toBe("received");
+});
+
+it("requires the subject index factory on the roles that build the index and not on the others", () => {
+  const adapters = {
+    store: new MemoryActiveStore(),
+    blob: new MemoryBlobStore(),
+    kv: new MemoryKV(),
+    queue: new MemoryQueue(),
+  };
+  const base = {
+    http: [],
+    adapters,
+    subjectIndex: SUBJECT_INDEX,
+    secretSource,
+  };
+  for (const role of ["consumer", "archive", "cron"] as const)
+    expect(() => createHandler({ ...base, roles: [role] })).toThrow(
+      "The subject index factory is missing",
+    );
+  // The record role only reads the suppression list and the API only files requests: neither
+  // needs the factory, so their bundles carry no Parquet code.
+  expect(() => createHandler({ ...base, roles: ["record"] })).not.toThrow();
+  expect(() =>
+    createHandler({ ...base, roles: ["api"], http: ["api"] }),
+  ).not.toThrow();
 });

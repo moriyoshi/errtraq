@@ -203,6 +203,12 @@ export const manifest: PlatformManifest = {
   ],
   authorization: "none",
   bindingKinds: ["env", "secret"],
+  // The process's secret source reads the reference as the name of an environment variable.
+  secretReference: {
+    pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
+    description:
+      "the name of an environment variable: letters, digits and underscores, not starting with a digit",
+  },
   configReferenceKinds: ["env", "variable"],
   reservedBindings: [],
   configSchema: stackConfigSchema,

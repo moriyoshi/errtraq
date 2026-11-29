@@ -2611,5 +2611,703 @@
     "file": "main.tf",
     "find": "    sign = {\n      primary",
     "replace": "    signing = {\n      primary"
+  },
+  {
+    "id": "cf-d1-production-count",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "count                 = var.protection == \"production\" ? 1 : 0",
+    "replace": "count                 = var.protection == \"disposable\" ? 1 : 0"
+  },
+  {
+    "id": "cf-d1-drop-prevent-destroy",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "prevent_destroy = true",
+    "replace": "prevent_destroy = false"
+  },
+  {
+    "id": "cf-d1-name-drops-purpose",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "\"${var.name}-${var.purpose}\"",
+    "replace": "var.name"
+  },
+  {
+    "id": "cf-d1-drop-location-hint",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "  primary_location_hint = var.primary_location_hint\n  jurisdiction          = var.jurisdiction\n  lifecycle {",
+    "replace": "  primary_location_hint = null\n  jurisdiction          = var.jurisdiction\n  lifecycle {"
+  },
+  {
+    "id": "cf-d1-drop-jurisdiction",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "  jurisdiction          = var.jurisdiction\n  lifecycle {",
+    "replace": "  jurisdiction          = null\n  lifecycle {"
+  },
+  {
+    "id": "cf-d1-output-id",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "outputs.tf",
+    "find": "cloudflare_d1_database.production[0].id",
+    "replace": "cloudflare_d1_database.production[0].name"
+  },
+  {
+    "id": "cf-queues-dlq-for-all",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "if queue.dlq_enabled]",
+    "replace": "if true]"
+  },
+  {
+    "id": "cf-queues-name-keeps-underscore",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "replace(key, \"_\", \"-\")",
+    "replace": "key"
+  },
+  {
+    "id": "cf-queues-consumer-without-script",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "var.consumer_script_name == null ? {} : var.physical_queues",
+    "replace": "var.physical_queues"
+  },
+  {
+    "id": "cf-queues-consumer-drops-dlq",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "dead_letter_queue = each.value.dlq_enabled ? cloudflare_queue.dlq[each.key].queue_name : null",
+    "replace": "dead_letter_queue = null"
+  },
+  {
+    "id": "cf-queues-wait-in-seconds",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "each.value.max_batch_timeout_sec * 1000",
+    "replace": "each.value.max_batch_timeout_sec"
+  },
+  {
+    "id": "cf-queues-drop-retries",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "max_retries      = each.value.max_retries",
+    "replace": "max_retries      = 0"
+  },
+  {
+    "id": "cf-queues-drop-concurrency",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "max_concurrency  = each.value.max_concurrency",
+    "replace": "max_concurrency  = null"
+  },
+  {
+    "id": "cf-queues-dlq-retention",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "message_retention_period = var.dlq_retention_sec",
+    "replace": "message_retention_period = 86400"
+  },
+  {
+    "id": "cf-queues-dlq-name",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "\"${local.queue_names[each.key]}-dlq\"",
+    "replace": "local.queue_names[each.key]"
+  },
+  {
+    "id": "cf-queues-main-jurisdiction",
+    "provider": "cloudflare",
+    "module": "queues",
+    "file": "main.tf",
+    "find": "  queue_name   = local.queue_names[each.key]\n  jurisdiction = var.jurisdiction",
+    "replace": "  queue_name   = local.queue_names[each.key]\n  jurisdiction = null"
+  },
+  {
+    "id": "cf-r2-bucket-name",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "\"${var.name}-blob\"",
+    "replace": "\"${var.name}-data\""
+  },
+  {
+    "id": "cf-r2-production-count",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "count         = var.protection == \"production\" ? 1 : 0",
+    "replace": "count         = var.protection == \"disposable\" ? 1 : 0"
+  },
+  {
+    "id": "cf-r2-drop-prevent-destroy",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "prevent_destroy = true",
+    "replace": "prevent_destroy = false"
+  },
+  {
+    "id": "cf-r2-day-length",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "day         = 86400",
+    "replace": "day         = 3600"
+  },
+  {
+    "id": "cf-r2-abort-days",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "max_age = 7 * local.day",
+    "replace": "max_age = 30 * local.day"
+  },
+  {
+    "id": "cf-r2-abort-disabled",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "id         = \"abort-incomplete-uploads\"\n      enabled    = true",
+    "replace": "id         = \"abort-incomplete-uploads\"\n      enabled    = false"
+  },
+  {
+    "id": "cf-r2-expiry-disabled",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "      enabled    = true\n      conditions = { prefix = rule.prefix }",
+    "replace": "      enabled    = false\n      conditions = { prefix = rule.prefix }"
+  },
+  {
+    "id": "cf-r2-envelope-prefix",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "prefix = \"envelopes/\"",
+    "replace": "prefix = \"envelopes\""
+  },
+  {
+    "id": "cf-r2-record-claim-days",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "days = var.record_claim_retention_days",
+    "replace": "days = var.raw_retention_days"
+  },
+  {
+    "id": "cf-r2-chunk-days",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "days = var.artifact_chunk_retention_days",
+    "replace": "days = var.raw_retention_days"
+  },
+  {
+    "id": "cf-r2-overflow-digits",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "range(10)",
+    "replace": "range(9)"
+  },
+  {
+    "id": "cf-r2-overflow-margin",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "var.max_event_retention_days + var.overflow_orphan_margin_days",
+    "replace": "var.max_event_retention_days"
+  },
+  {
+    "id": "cf-r2-expire-live-artifacts",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "prefix = \"artifacts/chunks/\"",
+    "replace": "prefix = \"artifacts/\""
+  },
+  {
+    "id": "cf-r2-storage-class",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "  jurisdiction  = var.jurisdiction\n  storage_class = var.storage_class\n  lifecycle {",
+    "replace": "  jurisdiction  = var.jurisdiction\n  storage_class = null\n  lifecycle {"
+  },
+  {
+    "id": "cf-catalog-bucket-name",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "\"${var.name}-archive\"",
+    "replace": "\"${var.name}-blob\""
+  },
+  {
+    "id": "cf-catalog-bucket-jurisdiction",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "jurisdiction = \"default\"\n  lifecycle {",
+    "replace": "jurisdiction = \"eu\"\n  lifecycle {"
+  },
+  {
+    "id": "cf-catalog-drop-prevent-destroy-bucket",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "  jurisdiction = \"default\"\n  lifecycle {\n    prevent_destroy = true",
+    "replace": "  jurisdiction = \"default\"\n  lifecycle {\n    prevent_destroy = false"
+  },
+  {
+    "id": "cf-catalog-drop-prevent-destroy-catalog",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "bucket_name = local.bucket_resource.name\n  lifecycle {\n    prevent_destroy = true",
+    "replace": "bucket_name = local.bucket_resource.name\n  lifecycle {\n    prevent_destroy = false"
+  },
+  {
+    "id": "cf-catalog-warehouse-name",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "\"${var.account_id}_${local.catalog_resource.bucket_name}\"",
+    "replace": "local.catalog_resource.bucket_name"
+  },
+  {
+    "id": "cf-catalog-uri",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "https://catalog.cloudflarestorage.com/${var.account_id}/",
+    "replace": "https://catalog.cloudflarestorage.com/"
+  },
+  {
+    "id": "cf-catalog-production-count",
+    "provider": "cloudflare",
+    "module": "r2-data-catalog",
+    "file": "main.tf",
+    "find": "count       = var.protection == \"production\" ? 1 : 0",
+    "replace": "count       = var.protection == \"disposable\" ? 1 : 0"
+  },
+  {
+    "id": "cf-worker-drop-keep-bindings",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "keep_bindings      = [\"secret_text\"]",
+    "replace": "keep_bindings      = []"
+  },
+  {
+    "id": "cf-worker-workers-dev-always",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "enabled          = each.value.exposure.kind == \"workers_dev\"",
+    "replace": "enabled          = true"
+  },
+  {
+    "id": "cf-worker-previews-enabled",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "previews_enabled = false",
+    "replace": "previews_enabled = true"
+  },
+  {
+    "id": "cf-worker-main-module",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "main_module        = \"index.mjs\"",
+    "replace": "main_module        = \"main.mjs\""
+  },
+  {
+    "id": "cf-worker-drop-content-hash",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "content_sha256     = filesha256(each.value.artifact)",
+    "replace": "content_sha256     = null"
+  },
+  {
+    "id": "cf-worker-compatibility-date",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "compatibility_date = var.compatibility_date",
+    "replace": "compatibility_date = \"2020-01-01\""
+  },
+  {
+    "id": "cf-worker-script-name",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "\"${var.name}-${id}\"",
+    "replace": "id"
+  },
+  {
+    "id": "cf-worker-auth-vars-to-all",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "contains(fn.http, \"api\") ? merge(local.auth_vars, local.cors_vars) : {}",
+    "replace": "merge(local.auth_vars, local.cors_vars)"
+  },
+  {
+    "id": "cf-worker-drop-ui-hash",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "      lookup(local.ui_vars, id, {}),\n",
+    "replace": ""
+  },
+  {
+    "id": "cf-worker-constant-ui-hash",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "ERRTRAQ_UI_ASSETS_SHA256 = hash",
+    "replace": "ERRTRAQ_UI_ASSETS_SHA256 = \"static\""
+  },
+  {
+    "id": "cf-worker-r2-binding-name",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "bucket_name = fn.r2[name]",
+    "replace": "bucket_name = name"
+  },
+  {
+    "id": "cf-worker-queue-binding-name",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "queue_name = fn.queues[name]",
+    "replace": "queue_name = name"
+  },
+  {
+    "id": "cf-worker-d1-binding-name",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "id = fn.d1[name]",
+    "replace": "id = name"
+  },
+  {
+    "id": "cf-worker-assets-binding-always",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "fn.assets == null ? [] : [{ type",
+    "replace": "false ? [] : [{ type"
+  },
+  {
+    "id": "cf-worker-assets-spa-fallback",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "not_found_handling = each.value.assets.not_found_handling",
+    "replace": "not_found_handling = \"single-page-application\""
+  },
+  {
+    "id": "cf-worker-assets-worker-first",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "run_worker_first   = each.value.assets.run_worker_first",
+    "replace": "run_worker_first   = false"
+  },
+  {
+    "id": "cf-worker-assets-headers",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "headers            = each.value.assets.headers",
+    "replace": "headers            = null"
+  },
+  {
+    "id": "cf-worker-limits-swapped",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "cpu_ms      = each.value.cpu_ms",
+    "replace": "cpu_ms      = each.value.subrequests"
+  },
+  {
+    "id": "cf-worker-consumer-drops-dlq",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "dead_letter_queue = each.value.dlq_name",
+    "replace": "dead_letter_queue = null"
+  },
+  {
+    "id": "cf-worker-consumer-wait-seconds",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "each.value.max_batch_wait_sec * 1000",
+    "replace": "each.value.max_batch_wait_sec"
+  },
+  {
+    "id": "cf-worker-consumer-retries",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "max_retries      = each.value.max_retries",
+    "replace": "max_retries      = 0"
+  },
+  {
+    "id": "cf-worker-consumer-type",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "type              = \"worker\"",
+    "replace": "type              = \"http_pull\""
+  },
+  {
+    "id": "cf-worker-cron-first-only",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "[for cron in each.value : { cron = cron }]",
+    "replace": "[{ cron = each.value[0] }]"
+  },
+  {
+    "id": "cf-worker-domain-zone",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "zone_id    = each.value.zone_id",
+    "replace": "zone_id    = var.account_id"
+  },
+  {
+    "id": "cf-worker-workers-dev-url-scheme",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "\"https://${local.script_names[id]}.${fn.exposure.subdomain}.workers.dev\"",
+    "replace": "\"http://${local.script_names[id]}.${fn.exposure.subdomain}.workers.dev\""
+  },
+  {
+    "id": "cf-worker-ingest-url-role",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "contains(var.functions[id].http, \"ingest\")",
+    "replace": "contains(var.functions[id].http, \"api\")"
+  },
+  {
+    "id": "cf-worker-bootstrap-url-role",
+    "provider": "cloudflare",
+    "module": "worker-app",
+    "file": "main.tf",
+    "find": "contains(var.functions[id].roles, \"bootstrap\")",
+    "replace": "contains(var.functions[id].roles, \"api\")"
+  },
+  {
+    "id": "cf-root-drop-d1-binding",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-d1-binding"
+  },
+  {
+    "id": "cf-root-drop-r2-binding",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-r2-binding"
+  },
+  {
+    "id": "cf-root-archive-bucket-to-consumer",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-archive-bucket-to-consumer"
+  },
+  {
+    "id": "cf-root-drop-queue-binding",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-queue-binding"
+  },
+  {
+    "id": "cf-root-drop-variable",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-variable"
+  },
+  {
+    "id": "cf-root-drop-public-url",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-public-url"
+  },
+  {
+    "id": "cf-root-drop-secret-name",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-secret-name"
+  },
+  {
+    "id": "cf-root-secret-name-to-consumer",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-secret-name-to-consumer"
+  },
+  {
+    "id": "cf-root-drop-consumer",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-consumer"
+  },
+  {
+    "id": "cf-root-consumer-to-cron",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-consumer-to-cron"
+  },
+  {
+    "id": "cf-root-consumer-drop-dlq",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-consumer-drop-dlq"
+  },
+  {
+    "id": "cf-root-consumer-batch-size",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-consumer-batch-size"
+  },
+  {
+    "id": "cf-root-consumer-retries",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-consumer-retries"
+  },
+  {
+    "id": "cf-root-drop-cron-script",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-cron-script"
+  },
+  {
+    "id": "cf-root-retention-to-cron",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-retention-to-cron"
+  },
+  {
+    "id": "cf-root-drop-cron-schedule",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-drop-cron-schedule"
+  },
+  {
+    "id": "cf-root-cron-to-api",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-cron-to-api"
+  },
+  {
+    "id": "cf-root-consumer-workers-dev",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-consumer-workers-dev"
+  },
+  {
+    "id": "cf-root-api-unexposed",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-api-unexposed"
+  },
+  {
+    "id": "cf-root-api-hostname",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-api-hostname"
+  },
+  {
+    "id": "cf-root-artifact-swap",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-artifact-swap"
+  },
+  {
+    "id": "cf-root-script-name",
+    "provider": "cloudflare",
+    "root": "cloudflare-archive",
+    "operation": "cf-script-name"
+  },
+  {
+    "id": "cf-root-ui-drop-assets",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-drop-assets"
+  },
+  {
+    "id": "cf-root-ui-spa-fallback",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-spa-fallback"
+  },
+  {
+    "id": "cf-root-ui-run-worker-first",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-run-worker-first"
+  },
+  {
+    "id": "cf-root-ui-drop-headers",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-drop-headers"
+  },
+  {
+    "id": "cf-root-ui-drop-auth",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-drop-auth"
+  },
+  {
+    "id": "cf-root-ui-drop-cors",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-drop-cors"
+  },
+  {
+    "id": "cf-root-ui-assets-to-ingest",
+    "provider": "cloudflare",
+    "root": "cloudflare-ui",
+    "operation": "cf-ui-assets-to-ingest"
+  },
+  {
+    "id": "cf-root-erasure-drop-secret",
+    "provider": "cloudflare",
+    "root": "cloudflare-erasure",
+    "operation": "cf-erasure-drop-secret"
+  },
+  {
+    "id": "cf-root-erasure-secret-to-ingest",
+    "provider": "cloudflare",
+    "root": "cloudflare-erasure",
+    "operation": "cf-erasure-secret-to-ingest"
   }
 ]

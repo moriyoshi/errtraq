@@ -11,6 +11,7 @@ import {
 import { resolve } from "node:path";
 import { copyChildren } from "./infra-children.mjs";
 import {
+  cloudflareProtection,
   dynamoMetadataProtection,
   googleRoleContract,
   staticSiteContract,
@@ -29,6 +30,13 @@ const families = {
     version: "8.12.0",
     constraint: /version = ">= \d+\.\d+\.\d+, < 9\.0"/,
   },
+  // The Cloudflare modules pin `~> 5.29`; the mutation run uses exactly the cached 5.29.0.
+  cloudflare: {
+    root: resolve("infra/modules/cloudflare"),
+    version: "5.29.0",
+    namespace: "cloudflare",
+    constraint: /version = "~> \d+\.\d+"/,
+  },
 };
 const scratch = resolve(".agents-workspace/tmp");
 const cache = resolve(scratch, "terraform-plugin-cache");
@@ -43,7 +51,7 @@ for (const [name, family] of Object.entries(families))
       resolve(
         cache,
         "registry.terraform.io",
-        "hashicorp",
+        family.namespace ?? "hashicorp",
         name,
         family.version,
         platform,
@@ -55,10 +63,13 @@ const mutations = JSON.parse(
   readFileSync(resolve("scripts/infra-mutations.json"), "utf8"),
 );
 const providerOf = (item) => item.provider ?? "aws";
-// INFRA_MUTATE_PROVIDER=google (or aws) restricts the run to one provider family while iterating.
+// INFRA_MUTATE_PROVIDER=google (aws or cloudflare) restricts the run to one provider family while iterating.
+// INFRA_MUTATE_ID=<regular expression> further restricts it to the mutations whose id matches.
 const selected = (item) =>
-  !process.env.INFRA_MUTATE_PROVIDER ||
-  process.env.INFRA_MUTATE_PROVIDER === providerOf(item);
+  (!process.env.INFRA_MUTATE_PROVIDER ||
+    process.env.INFRA_MUTATE_PROVIDER === providerOf(item)) &&
+  (!process.env.INFRA_MUTATE_ID ||
+    new RegExp(process.env.INFRA_MUTATE_ID).test(item.id));
 const moduleMutations = mutations.filter(
   (item) => item.module && selected(item),
 );
@@ -128,6 +139,10 @@ function prepare(component, label, provider = "aws") {
     );
   return target;
 }
+// The stateful Cloudflare modules whose production resources must refuse destruction.
+const cloudflareProtected = new Set(["d1", "r2", "r2-data-catalog"]);
+const cloudflareModuleProtects = (component, target) =>
+  cloudflareProtected.has(component) ? cloudflareProtection(target) : [];
 function runShape(target, component, provider = "aws") {
   const fixture = resolve(target, "tests", "shapes.tftest.hcl");
   writeFileSync(
@@ -160,6 +175,9 @@ try {
   if (build.status !== 0) throw new Error("Workspace build failed");
   const { prepareRoot } = await import("./infra-roots.mjs");
   const { prepareGcpRoot } = await import("./infra-gcp-roots.mjs");
+  const { prepareCloudflareRoot } = await import(
+    "./infra-cloudflare-roots.mjs"
+  );
   const baselines = [
     ...new Set(
       moduleMutations.map((item) => `${providerOf(item)}/${item.module}`),
@@ -182,6 +200,13 @@ try {
     if (component === "static-site" && staticSiteContract(target).length)
       throw new Error(
         `Static site contract baseline failed: ${staticSiteContract(target)}`,
+      );
+    if (
+      provider === "cloudflare" &&
+      cloudflareModuleProtects(component, target).length
+    )
+      throw new Error(
+        `Cloudflare protection baseline failed for ${component}: ${cloudflareModuleProtects(component, target)}`,
       );
     if (provider === "google" && googleRoleContract(target).length)
       throw new Error(
@@ -224,6 +249,10 @@ try {
       provider === "google" && googleRoleContract(target).length
         ? "source"
         : "",
+      provider === "cloudflare" &&
+      cloudflareModuleProtects(mutation.module, target).length
+        ? "source"
+        : "",
     ].filter(Boolean);
     console.log(
       `${mutation.id}: ${caught.length ? caught.join(", ") : "MISSED"}`,
@@ -232,18 +261,16 @@ try {
   }
   for (const mutation of rootMutations) {
     const provider = providerOf(mutation);
-    const target =
-      provider === "google"
-        ? prepareGcpRoot(
-            resolve(temp, mutation.id),
-            mutation.root,
-            families.google.version,
-          )
-        : prepareRoot(
-            resolve(temp, mutation.id),
-            mutation.root,
-            families.aws.version,
-          );
+    const prepareFor = {
+      google: prepareGcpRoot,
+      cloudflare: prepareCloudflareRoot,
+      aws: prepareRoot,
+    }[provider];
+    const target = prepareFor(
+      resolve(temp, mutation.id),
+      mutation.root,
+      families[provider].version,
+    );
     const init = terraform(
       [
         "init",
@@ -451,6 +478,110 @@ try {
         break;
       case "gcp-drop-store-binding":
         delete platform.functions.api.environment.ERRTRAQ_STORE_DATABASE;
+        break;
+      case "cf-drop-d1-binding":
+        delete platform.functions.ingest.d1.ERRTRAQ_KV_D1;
+        break;
+      case "cf-drop-r2-binding":
+        delete platform.functions.consumer.r2.ERRTRAQ_BLOB_R2;
+        break;
+      case "cf-archive-bucket-to-consumer":
+        // The archive warehouse bucket reaches a Worker that has no archive role.
+        platform.functions.consumer.r2.ERRTRAQ_ARCHIVE_R2 =
+          platform.functions.archive.r2.ERRTRAQ_ARCHIVE_R2;
+        break;
+      case "cf-drop-queue-binding":
+        delete platform.functions.cron.queues.ERRTRAQ_QUEUE_INGEST;
+        break;
+      case "cf-drop-variable":
+        delete platform.functions.ingest.vars.ERRTRAQ_INGEST_RATE_LIMIT;
+        break;
+      case "cf-drop-public-url":
+        delete platform.functions.api.vars.ERRTRAQ_PUBLIC_INGEST_URL;
+        break;
+      case "cf-drop-secret-name":
+        platform.functions.api.secret_names = [];
+        break;
+      case "cf-secret-name-to-consumer":
+        platform.functions.consumer.secret_names = [
+          ...platform.functions.api.secret_names,
+        ];
+        break;
+      case "cf-drop-consumer":
+        delete platform.queue_consumers.archive_project;
+        break;
+      case "cf-consumer-to-cron":
+        platform.queue_consumers.ingest.function_id = "cron";
+        break;
+      case "cf-consumer-drop-dlq":
+        platform.queue_consumers.ingest.dlq_name = null;
+        break;
+      case "cf-consumer-batch-size":
+        platform.queue_consumers.ingest.batch_size = 1;
+        break;
+      case "cf-consumer-retries":
+        platform.queue_consumers.ingest.max_retries = 0;
+        break;
+      case "cf-drop-cron-script":
+        delete platform.cron_schedules.archive;
+        break;
+      case "cf-retention-to-cron":
+        platform.cron_schedules.cron.push("15 * * * *");
+        break;
+      case "cf-drop-cron-schedule":
+        platform.cron_schedules.cron.pop();
+        break;
+      case "cf-cron-to-api":
+        platform.cron_schedules.api = ["*/5 * * * *"];
+        break;
+      case "cf-consumer-workers-dev":
+        platform.functions.consumer.exposure = {
+          kind: "workers_dev",
+          subdomain: "example",
+        };
+        break;
+      case "cf-api-unexposed":
+        platform.functions.api.exposure = { kind: "none" };
+        break;
+      case "cf-api-hostname":
+        platform.functions.api.exposure.hostname = "other.example.com";
+        break;
+      case "cf-artifact-swap":
+        platform.functions.ingest.artifact = platform.functions.api.artifact;
+        break;
+      case "cf-script-name":
+        platform.name = "other";
+        break;
+      case "cf-ui-drop-assets":
+        platform.functions.api.assets = null;
+        break;
+      case "cf-ui-spa-fallback":
+        platform.functions.api.assets.not_found_handling =
+          "single-page-application";
+        break;
+      case "cf-ui-run-worker-first":
+        platform.functions.api.assets.run_worker_first = ["/api"];
+        break;
+      case "cf-ui-drop-headers":
+        platform.functions.api.assets.headers = "";
+        break;
+      case "cf-ui-drop-auth":
+        platform.auth_config = null;
+        break;
+      case "cf-ui-drop-cors":
+        platform.api_cors_origins = null;
+        break;
+      case "cf-ui-assets-to-ingest":
+        platform.functions.ingest.assets = platform.functions.api.assets;
+        break;
+      case "cf-erasure-drop-secret":
+        platform.functions.cron.secret_names =
+          platform.functions.cron.secret_names.slice(1);
+        break;
+      case "cf-erasure-secret-to-ingest":
+        platform.functions.ingest.secret_names = [
+          ...platform.functions.cron.secret_names,
+        ];
         break;
       default:
         throw new Error(`Unknown root mutation ${mutation.operation}`);

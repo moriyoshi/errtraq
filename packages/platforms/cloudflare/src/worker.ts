@@ -8,6 +8,7 @@ import {
   type FunctionRole,
   type KV,
   type Queue,
+  type SubjectIndexFactory,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
   createHandler,
@@ -41,6 +42,8 @@ export interface WorkerDefinition {
   kinds: Readonly<Record<string, string>>;
   roles: readonly FunctionRole[];
   http: readonly FunctionRole[];
+  /** `createParquetSubjectIndex`, passed only to a Worker with a consumer, archive or cron role. */
+  createSubjectIndex?: SubjectIndexFactory;
   /** Present on the bootstrap Worker only. */
   bootstrap?: {
     stackName: string;
@@ -138,7 +141,13 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           rateLimit: cloudflareRateLimit(strings[INGEST_RATE_LIMIT_ENV]),
           adapters,
           ...(definition.plan.subjectIndex
-            ? { subjectIndex: definition.plan.subjectIndex, secretSource }
+            ? {
+                subjectIndex: definition.plan.subjectIndex,
+                secretSource,
+                ...(definition.createSubjectIndex
+                  ? { createSubjectIndex: definition.createSubjectIndex }
+                  : {}),
+              }
             : {}),
           ...(definition.plan.alerts
             ? { alerts: definition.plan.alerts, secretSource }

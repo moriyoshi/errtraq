@@ -670,3 +670,12 @@ export class ParquetSubjectIndex implements SubjectIndex {
     return new Uint8Array(buffer);
   }
 }
+
+/** Builds the Parquet index of a function that touches it (see `SubjectRuntimeOptions.createIndex`). */
+export type SubjectIndexFactory = (
+  options: ParquetSubjectIndexOptions,
+) => ParquetSubjectIndex;
+
+/** The factory a function that appends to, looks up or maintains the index passes to the runtime. */
+export const createParquetSubjectIndex: SubjectIndexFactory = (options) =>
+  new ParquetSubjectIndex(options);

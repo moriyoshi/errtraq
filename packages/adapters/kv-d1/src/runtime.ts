@@ -23,6 +23,9 @@ const TABLE = "errtraq_kv";
 const MAX_SAFE = "9007199254740991";
 /** Expired rows removed per write; bounded so a write never turns into a cleanup job. */
 const SWEEP_LIMIT = 16;
+/** Default and largest number of expired rows one `sweepExpired` call removes. */
+const SWEEP_DEFAULT = 500;
+const SWEEP_MAX = 1000;
 const MAX_KEY_BYTES = 2048;
 
 // A stored counter is the decimal text /^-?\d+$/ whose value is a safe integer. SQLite has no
@@ -43,6 +46,7 @@ const PUT = `INSERT INTO ${TABLE} (key,value,expires_ms) VALUES (?1,?2,?3) ON CO
 const GET = `SELECT value FROM ${TABLE} WHERE key=?1 AND (expires_ms IS NULL OR expires_ms>?2)`;
 const DELETE = `DELETE FROM ${TABLE} WHERE key=?1`;
 const SWEEP = `DELETE FROM ${TABLE} WHERE key IN (SELECT key FROM ${TABLE} WHERE expires_ms IS NOT NULL AND expires_ms<=?1 ORDER BY expires_ms LIMIT ${SWEEP_LIMIT})`;
+const SWEEP_BOUNDED = `DELETE FROM ${TABLE} WHERE key IN (SELECT key FROM ${TABLE} WHERE expires_ms IS NOT NULL AND expires_ms<=?1 ORDER BY expires_ms LIMIT ?2) RETURNING key`;
 
 export class D1KV implements KV {
   constructor(
@@ -73,6 +77,20 @@ export class D1KV implements KV {
   /** Create or upgrade the schema; only the bootstrap role calls this, never a cold start. */
   async migrate(): Promise<void> {
     await migrateD1Kv(this.db);
+  }
+  /**
+   * Remove expired rows, at most `limit` (default 500, capped at 1000) so one cron run stays
+   * bounded; returns how many were removed. A result equal to `limit` means more may remain.
+   * Writes already remove 16 each; this is the sweep that needs no writer.
+   */
+  async sweepExpired(limit: number = SWEEP_DEFAULT): Promise<number> {
+    if (!Number.isInteger(limit) || limit < 1)
+      throw new RangeError("Invalid sweep limit");
+    const result = await this.db
+      .prepare(SWEEP_BOUNDED)
+      .bind(this.now(), Math.min(limit, SWEEP_MAX))
+      .all();
+    return result.results.length;
   }
   async get(key: string): Promise<string | null> {
     const k = this.key(key);

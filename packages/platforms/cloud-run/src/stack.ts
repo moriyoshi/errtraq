@@ -16,6 +16,7 @@ import {
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
+import { SECRET_IDENTIFIER_PATTERN } from "./secret-reference.js";
 
 /** Env binding names the platform delivers to every function that needs them. */
 export const OIDC_AUDIENCE_ENV = "ERRTRAQ_OIDC_AUDIENCE";
@@ -401,6 +402,11 @@ export const manifest: PlatformManifest = {
   // IAM role bindings (member, role, resource) are the GCP form of an IAM policy document.
   authorization: "iam",
   bindingKinds: ["env", "secret"],
+  secretReference: {
+    pattern: SECRET_IDENTIFIER_PATTERN,
+    description:
+      "a Secret Manager resource name (projects/<project>/secrets/<id>, optionally /versions/<n|latest>)",
+  },
   configReferenceKinds: ["env", "variable"],
   deliversConfigBindings: true,
   infrastructureConfigReferences: {

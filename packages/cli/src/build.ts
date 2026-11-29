@@ -24,6 +24,7 @@ import {
   isInfraRef,
   isVariableRef,
   type StackConfig,
+  SUBJECT_INDEX_ROLES,
   selections,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -334,6 +335,19 @@ export async function buildStack(
   for (const fn of view.functions) {
     let entry: string;
     let image = false;
+    // The Parquet subject index (hyparquet and its writer) is bundled only into a function whose
+    // roles build it; every other function's entry never references it.
+    const indexed =
+      !!stack.subjectIndex &&
+      fn.roles.some((role) =>
+        (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
+      );
+    const indexImport = indexed
+      ? 'import { createParquetSubjectIndex } from "@moriyoshi/errtraq-core/runtime";\n'
+      : "";
+    const indexOption = indexed
+      ? "createSubjectIndex:createParquetSubjectIndex,"
+      : "";
     if (stack.platform.manifest.id === "aws-lambda") {
       const plan = deployedPlan(stack, fn.id);
       const specs = [
@@ -372,8 +386,8 @@ export async function buildStack(
         ? "awsBootstrapVault, bootstrapSecretName, createBootstrapHandler"
         : "createHandler, createDirectoryUiHandler";
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:awsBootstrapVault(process.env),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
-      entry = `${imports}\n${engineImport}import { constructDeployedPlan, createLevelLogger, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { ${handlerImports}, createSecretsManagerSource, lambdaAwsCredentials, lambdaAuthSettings, lambdaIngestUrl, lambdaPublicApiUrl, lambdaRateLimit, retryableInitialization } from "@moriyoshi/errtraq-platform-aws-lambda/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createLevelLogger(process.env.ERRTRAQ_LOG_LEVEL,console);\nconst secretSource=createSecretsManagerSource({environment:process.env});
-const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,subjectIndex:plan.subjectIndex,alerts:plan.alerts,secretSource,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui"),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
+      entry = `${imports}\n${indexImport}${engineImport}import { constructDeployedPlan, createLevelLogger, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { ${handlerImports}, createSecretsManagerSource, lambdaAwsCredentials, lambdaAuthSettings, lambdaIngestUrl, lambdaPublicApiUrl, lambdaRateLimit, retryableInitialization } from "@moriyoshi/errtraq-platform-aws-lambda/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createLevelLogger(process.env.ERRTRAQ_LOG_LEVEL,console);\nconst secretSource=createSecretsManagerSource({environment:process.env});
+const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,subjectIndex:plan.subjectIndex,${indexOption}alerts:plan.alerts,secretSource,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui"),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
     } else if (stack.platform.manifest.id === "cloud-run") {
       const plan = deployedPlan(stack, fn.id);
       const specs = [
@@ -395,7 +409,7 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
         .projectId;
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:gcpBootstrapVault({projectId:${JSON.stringify(projectId)},tokens:auth.tokens}),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       // Fail closed: the verifiers reject every request when the deployment lacks a binding.
-      entry = `${imports}\nimport { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunApiOptions, cloudRunRateLimit, createBootstrapHandler, createCloudRunLogger, createGcpRuntimeAuth, createHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
+      entry = `${imports}\n${indexImport}import { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunApiOptions, cloudRunRateLimit, createBootstrapHandler, createCloudRunLogger, createGcpRuntimeAuth, createHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
 const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createCloudRunLogger(process.env.ERRTRAQ_LOG_LEVEL);
 const auth=createGcpRuntimeAuth(process.env); const secretSource=createSecretManagerSource({tokens:auth.tokens});
 const audience=process.env.ERRTRAQ_OIDC_AUDIENCE;
@@ -403,7 +417,7 @@ const verifyPush=createOidcVerifier({audience,email:process.env.ERRTRAQ_PUSH_SER
 const verifyCron=createOidcVerifier({audience,email:process.env.ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT,requireEmail:true,logger});
 const verifyOperator=createOidcVerifier({audience,logger});
 const queuePhysicals=${JSON.stringify(plan.queueConsumers.map((item) => item.physical))};
-const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource, gcpHostBindings(auth,(request)=>verifyPush(request.headers),process.env)); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); const handler=${bootstrapFn ? `createHandler({roles:${JSON.stringify(fn.roles)},http:[],adapters:{},verifyOperator,bootstrap:createBootstrapHandler(${bootstrapOptions}),logger})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:cloudRunRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),queuePhysicals,verifyCron,subjectIndex:plan.subjectIndex,alerts:plan.alerts,secretSource,invocationTimeoutMs:${(fn.settings.timeoutSec ?? 30) * 1000},adapters,logger${fn.http.includes("api") || fn.roles.includes("notifier") ? ",...await cloudRunApiOptions(process.env)" : ""}})`}; return {handler,close:()=>built.close()}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });
+const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource, gcpHostBindings(auth,(request)=>verifyPush(request.headers),process.env)); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); const handler=${bootstrapFn ? `createHandler({roles:${JSON.stringify(fn.roles)},http:[],adapters:{},verifyOperator,bootstrap:createBootstrapHandler(${bootstrapOptions}),logger})` : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:cloudRunRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),queuePhysicals,verifyCron,subjectIndex:plan.subjectIndex,${indexOption}alerts:plan.alerts,secretSource,invocationTimeoutMs:${(fn.settings.timeoutSec ?? 30) * 1000},adapters,logger${fn.http.includes("api") || fn.roles.includes("notifier") ? ",...await cloudRunApiOptions(process.env)" : ""}})`}; return {handler,close:()=>built.close()}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });
 const server=createServer(async(request)=>{ try { return (await getHandler()).handler(request); } catch(error) { logger.error("Initialization failed",{reason:error instanceof Error?error.name:"Error"}); return new Response(null,{status:503}); } },process.env);
 for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.close().then(async()=>{ try { await (await getHandler()).close(); } catch {} }).finally(()=>process.exit(0)); });
 `;
@@ -428,7 +442,7 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.cl
         : "";
       // One module Worker per function: the platform's `defineWorker` builds the adapters from the
       // first `env` and serves fetch, queue and scheduled; nothing here touches a binding.
-      entry = `${imports}\nimport { env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { defineWorker } from "@moriyoshi/errtraq-platform-cloudflare/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)};\nexport default defineWorker({plan,modules,kinds,roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)}${bootstrapOptions}});\n`;
+      entry = `${imports}\n${indexImport}import { env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { defineWorker } from "@moriyoshi/errtraq-platform-cloudflare/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)};\nexport default defineWorker({plan,modules,kinds,roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)}${indexed ? ",createSubjectIndex:createParquetSubjectIndex" : ""}${bootstrapOptions}});\n`;
     } else if (stack.platform.manifest.id === "standalone") {
       const localImport = (path: string) => {
         const location = relative(repo, path).split(sep).join("/");

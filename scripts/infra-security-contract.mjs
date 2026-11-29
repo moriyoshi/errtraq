@@ -15,6 +15,31 @@ export function dynamoMetadataProtection(directory) {
 }
 
 /**
+ * Cloudflare stateful modules (D1, R2, R2 Data Catalog) hold one resource per protection mode,
+ * because `prevent_destroy` must be a literal: every `production` resource must carry
+ * `prevent_destroy = true` and no `disposable` one may. Returns the violations in `main.tf`.
+ */
+export function cloudflareProtection(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const violations = [];
+  let production = 0;
+  for (const match of text.matchAll(
+    /resource "(cloudflare_\w+)" "(production|disposable)" \{([\s\S]*?)\n\}/g,
+  )) {
+    const protectedResource =
+      /lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/.test(match[3]);
+    if (match[2] === "production") {
+      production += 1;
+      if (!protectedResource)
+        violations.push(`${match[1]}.production lacks prevent_destroy = true`);
+    } else if (protectedResource)
+      violations.push(`${match[1]}.disposable must permit teardown`);
+  }
+  if (!production) violations.push("no production resource found");
+  return violations;
+}
+
+/**
  * Source-level rules for the Google modules (GCP_PLAN 5.2): no primitive or administrative roles, no
  * wildcard permissions in custom roles, no `allUsers` member, and `invoker_iam_disabled` only from the public flag.
  * Returns the violations found in the `.tf` files of one module directory (empty when clean).

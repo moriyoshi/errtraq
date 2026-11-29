@@ -18,6 +18,7 @@ import {
   createCronHandler,
   createLeaseHolder,
   createLevelLogger,
+  createParquetSubjectIndex,
   createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   ErasureWorker,
@@ -333,6 +334,7 @@ export function create({
       const subjects =
         subjectIndex && secretSource
           ? createSubjectRuntime({
+              createIndex: createParquetSubjectIndex,
               config: subjectIndex,
               secrets: secretSource,
               store: bindings.store,

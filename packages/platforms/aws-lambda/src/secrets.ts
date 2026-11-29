@@ -1,5 +1,6 @@
 import { AwsRequestError, awsRequest } from "@moriyoshi/errtraq-aws-signing";
 import type { SecretSource } from "@moriyoshi/errtraq-core";
+import { SECRET_ARN } from "./secret-reference.js";
 
 /** Errors never contain the identifier, provider response, or secret value. */
 export class SecretReadError extends Error {
@@ -30,11 +31,7 @@ export function createSecretsManagerSource(
   const pending = new Map<string, Promise<string>>();
   return {
     async read(identifier) {
-      if (
-        !/^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@!-]+-[A-Za-z0-9]{6}$/.test(
-          identifier,
-        )
-      )
+      if (!SECRET_ARN.test(identifier))
         throw new SecretReadError("InvalidIdentifier");
       const old = cache.get(identifier);
       if (old && old.expiresAt > now()) return old.value;

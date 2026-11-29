@@ -1,5 +1,6 @@
 import {
   bootstrapProject,
+  createParquetSubjectIndex,
   createSubjectRuntime,
   toTimestamp,
 } from "@moriyoshi/errtraq-core";
@@ -279,6 +280,7 @@ describe("erasure by subject (M4k3)", () => {
       projectSlug: "web",
     });
     const runtime = createSubjectRuntime({
+      createIndex: createParquetSubjectIndex,
       config: subjectIndex,
       secrets: secretSource,
       store,
@@ -358,6 +360,7 @@ describe("erasure by subject (M4k3)", () => {
       invocationTimeoutMs: 30_000,
       adapters: { store, blob, kv, queue: new MemoryQueue() },
       subjectIndex,
+      createSubjectIndex: createParquetSubjectIndex,
       secretSource,
     });
     expect((await hosted(cron("erasure-worker"))).status).toBe(204);

@@ -4,10 +4,17 @@ import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync } from "node:zlib";
 import { create as createBlobs } from "@moriyoshi/errtraq-blob-fs";
 import { parseEnvelope } from "@moriyoshi/errtraq-core";
 import * as Sentry from "@sentry/node";
+import {
+  assertFixtureIssues,
+  assertRegression,
+  captureFixtureEvents,
+  initSdk,
+  replayGzip,
+} from "./sdk-assertions.mjs";
 
 const root = resolve(".agents-workspace/tmp");
 await mkdir(root, { recursive: true });
@@ -239,28 +246,8 @@ try {
   const address = proxy.address();
   assert.ok(address && typeof address !== "string");
   const sdkDsn = `http://${parsed.username}@127.0.0.1:${address.port}${parsed.pathname}`;
-  Sentry.init({
-    dsn: sdkDsn,
-    maxValueLength: 500000,
-    release: "fixture-release",
-  });
-  function firstError(index) {
-    return new TypeError(`first failure ${index}`);
-  }
-  function secondError() {
-    return new RangeError("second failure");
-  }
-  for (let i = 0; i < 3; i++) Sentry.captureException(firstError(i));
-  Sentry.captureException(secondError());
-  Sentry.captureMessage("fixture message");
-  const huge = "x".repeat(220000);
-  Sentry.withScope((scope) => {
-    scope.setExtra("large", huge);
-    Sentry.captureMessage("large payload");
-  });
-  Sentry.startSession();
-  Sentry.captureSession();
-  assert.equal(await Sentry.flush(15000), true);
+  initSdk(Sentry, sdkDsn);
+  await captureFixtureEvents(Sentry);
   if (proxyError) throw proxyError;
   const headers = { authorization: `Bearer ${server.token}` };
   async function rawApi(path, init = {}) {
@@ -279,58 +266,20 @@ try {
     return response.json();
   }
   const base = "/api/0/projects/default/default";
-  let issues = await waitFor(async () => {
-    const rows = await api(`${base}/issues/`);
-    return rows.length === 4 && rows.some((x) => Number(x.count) === 3)
-      ? rows
-      : null;
-  }, "issues");
-  const first = issues.find((x) => x.title.includes("first failure")),
-    second = issues.find((x) => x.title.includes("second failure")),
-    message = issues.find((x) => x.title.includes("fixture message")),
-    large = issues.find((x) => x.title.includes("large payload"));
-  assert.ok(first && second && message && large);
-  assert.equal(first.count, "3");
-  assert.equal(second.count, "1");
-  assert.equal(message.count, "1");
+  const { issues: fixtureIssues, first } = await assertFixtureIssues({
+    base,
+    api,
+    rawApi,
+    waitFor,
+    unauthenticated: async (path) =>
+      (await fetch(`${server.origin}${path}`)).status,
+  });
+  let issues = fixtureIssues;
+  const second = issues.find((x) => x.title.includes("second failure"));
   assert.ok(sessionSeen, "default transport sent session");
-  const events = await api(`/api/0/issues/${first.id}/events/`);
-  assert.equal(events.length, 3);
-  const latest = await api(`/api/0/issues/${first.id}/events/latest/`);
-  assert.equal(
-    (await api(`${base}/events/${latest.eventID}/`)).eventID,
-    latest.eventID,
-  );
-  const largeEvent = await api(`/api/0/issues/${large.id}/events/latest/`);
-  assert.equal(largeEvent.extra.large, huge);
-  assert.equal((await fetch(`${server.origin}${base}/issues/`)).status, 401);
-  let cursor = "",
-    paged = [];
-  do {
-    const response = await rawApi(
-      `${base}/issues/?limit=2${cursor ? `&cursor=${cursor}` : ""}`,
-    );
-    assert.equal(response.status, 200);
-    paged.push(...(await response.json()));
-    cursor =
-      response.headers
-        .get("link")
-        ?.match(/rel="next"; results="true"; cursor="([^"]+)"/)?.[1] ?? "";
-  } while (cursor);
-  assert.equal(new Set(paged.map((x) => x.id)).size, 4);
   const counts = issues.map((x) => [x.id, x.count]).sort();
-  assert.ok(replay);
-  const raw =
-    replay.encoding === "gzip" ? gunzipSync(replay.bytes) : replay.bytes;
-  assert.equal(
-    (
-      await fetch(`${server.origin}${replay.url}`, {
-        method: "POST",
-        headers: { "content-encoding": "gzip" },
-        body: gzipSync(raw),
-      })
-    ).status,
-    200,
+  await replayGzip(replay, (url, init) =>
+    fetch(`${server.origin}${url}`, init),
   );
   await waitFor(
     async () =>
@@ -346,18 +295,7 @@ try {
   );
   issues = await api(`${base}/issues/`);
   assert.deepEqual(issues.map((x) => [x.id, x.count]).sort(), counts);
-  await api(`/api/0/issues/${first.id}/`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ status: "resolved" }),
-  });
-  await delay(20);
-  Sentry.captureException(firstError(4));
-  assert.equal(await Sentry.flush(10000), true);
-  await waitFor(async () => {
-    const issue = await api(`/api/0/issues/${first.id}/`);
-    return issue.count === "4" && issue.status === "unresolved";
-  }, "regression");
+  await assertRegression({ api, waitFor }, Sentry, first);
   await Sentry.close(2000);
   await new Promise((resolveClose) => proxy.close(resolveClose));
   proxy = undefined;

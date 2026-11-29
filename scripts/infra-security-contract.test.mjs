@@ -9,6 +9,7 @@ import {
 import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  cloudflareProtection,
   dynamoMetadataProtection,
   googleRoleContract,
   staticSiteContract,
@@ -17,6 +18,54 @@ import {
 describe("DynamoDB metadata lifecycle", () => {
   it("protects the production metadata item from destruction", () => {
     expect(dynamoMetadataProtection("infra/modules/aws/dynamodb")).toBe(true);
+  });
+});
+
+describe("Cloudflare protection contract", () => {
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/cf-protection-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  for (const name of ["d1", "r2", "r2-data-catalog"])
+    it(`${name} protects production and permits disposable teardown`, () => {
+      expect(cloudflareProtection(`infra/modules/cloudflare/${name}`)).toEqual(
+        [],
+      );
+    });
+  it("flags an unprotected production resource and a protected disposable one", () => {
+    const write = (name, text) => {
+      mkdirSync(resolve(temp, name), { recursive: true });
+      writeFileSync(resolve(temp, name, "main.tf"), text);
+      return resolve(temp, name);
+    };
+    const source = readFileSync(
+      "infra/modules/cloudflare/d1/main.tf",
+      "utf8",
+    ).split("\n");
+    const open = source.join("\n");
+    expect(
+      cloudflareProtection(
+        write(
+          "open",
+          open.replace("prevent_destroy = true", "prevent_destroy = false"),
+        ),
+      ),
+    ).toEqual([
+      "cloudflare_d1_database.production lacks prevent_destroy = true",
+    ]);
+    expect(
+      cloudflareProtection(
+        write(
+          "locked",
+          open.replace(
+            'resource "cloudflare_d1_database" "disposable" {',
+            'resource "cloudflare_d1_database" "disposable" {\n  lifecycle {\n    prevent_destroy = true\n  }',
+          ),
+        ),
+      ),
+    ).toEqual(["cloudflare_d1_database.disposable must permit teardown"]);
+    expect(cloudflareProtection(write("empty", ""))).toEqual([
+      "no production resource found",
+    ]);
   });
 });
 

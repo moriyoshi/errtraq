@@ -187,3 +187,98 @@ describe("Cloud Run stacks with a subject index", () => {
     expect(subjectPolicies(cron)).toHaveLength(4);
   });
 });
+
+/** The platform's secret source decides what a `subjectIndex` secret reference may be. */
+describe("subject index secret references per platform", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const refs = (
+    ref: string,
+    pepperRef = ref,
+  ): NonNullable<StackConfig["subjectIndex"]> => ({
+    suppressionSecretId: ref,
+    peppers: [{ id: "p1", secretId: pepperRef }],
+    writePepper: "p1",
+  });
+  const issues = (stack: StackConfig, section: StackConfig["subjectIndex"]) =>
+    validateStack({
+      ...(Object.fromEntries(Object.entries(stack)) as StackConfig),
+      subjectIndex: section,
+    }).filter((issue) => issue.path.startsWith("subjectIndex."));
+  const gcpEnv = () => {
+    vi.stubEnv("ERRTRAQ_GCP_PROJECT", "example-project");
+    vi.stubEnv("ERRTRAQ_GCP_REGION", "europe-west1");
+  };
+
+  it("Lambda accepts only a Secrets Manager secret ARN", async () => {
+    const { default: base } = await import("./aws-dynamodb.js");
+    expect(issues(base, awsSection)).toEqual([]);
+    const result = issues(
+      base,
+      refs("errtraq/erasure", "arn:aws:s3:::errtraq-bucket"),
+    );
+    expect(result.map((issue) => issue.path)).toEqual([
+      "subjectIndex.suppressionSecretId",
+      "subjectIndex.peppers.0.secretId",
+    ]);
+    expect(result[0]?.message).toBe(
+      'Platform aws-lambda reads a secret reference as a Secrets Manager secret ARN (got "errtraq/erasure")',
+    );
+  });
+  it("Cloud Run accepts a Secret Manager resource name, with or without a version", async () => {
+    gcpEnv();
+    const { default: base } = await import("./gcp-firestore.js");
+    expect(issues(base, gcpSection)).toEqual([]);
+    expect(
+      issues(
+        base,
+        refs(
+          "projects/example-project/secrets/erasure/versions/3",
+          "projects/example-project/secrets/pepper/versions/latest",
+        ),
+      ),
+    ).toEqual([]);
+    const result = issues(
+      base,
+      refs("ERASURE_SECRET", "projects/example-project/secrets/p/versions/0"),
+    );
+    expect(result.map((issue) => issue.path)).toEqual([
+      "subjectIndex.suppressionSecretId",
+      "subjectIndex.peppers.0.secretId",
+    ]);
+    expect(result[0]?.message).toContain("Secret Manager resource name");
+    expect(result[0]?.message).toContain('"ERASURE_SECRET"');
+  });
+  it("Workers accept a Worker secret name only", async () => {
+    const { default: base } = await import("./cloudflare.js");
+    expect(issues(base, refs("ERASURE_SECRET", "PEPPER_1"))).toEqual([]);
+    const result = issues(
+      base,
+      refs("arn:aws:secretsmanager:x", "9starts-with-digit"),
+    );
+    expect(result.map((issue) => issue.path)).toEqual([
+      "subjectIndex.suppressionSecretId",
+      "subjectIndex.peppers.0.secretId",
+    ]);
+    expect(result[0]?.message).toContain("name of a Worker secret");
+  });
+  it("Workers reject a platform-reserved secret name", async () => {
+    const { default: base } = await import("./cloudflare.js");
+    const result = issues(base, refs("ERRTRAQ_LOG_LEVEL", "PEPPER_1"));
+    expect(result).toEqual([
+      {
+        path: "subjectIndex.suppressionSecretId",
+        message: "Secret name ERRTRAQ_LOG_LEVEL is reserved by the platform",
+      },
+    ]);
+  });
+  it("standalone accepts the name of an environment variable", async () => {
+    const { default: base } = await import("./local.js");
+    expect(issues(base, refs("ERASURE_SECRET", "_PEPPER_1"))).toEqual([]);
+    const result = issues(base, refs("projects/p/secrets/x", "1PEPPER"));
+    expect(result.map((issue) => issue.path)).toEqual([
+      "subjectIndex.suppressionSecretId",
+      "subjectIndex.peppers.0.secretId",
+    ]);
+    expect(result[0]?.message).toContain("name of an environment variable");
+  });
+});

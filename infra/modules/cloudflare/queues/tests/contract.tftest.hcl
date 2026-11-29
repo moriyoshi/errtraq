@@ -62,6 +62,17 @@ run "underscores_become_hyphens_and_retention_applies" {
     error_message = "Names use hyphens; the DLQ carries the retention."
   }
 }
+run "jurisdiction_reaches_every_queue" {
+  command = apply
+  variables {
+    jurisdiction    = "eu"
+    physical_queues = { shared = {} }
+  }
+  assert {
+    condition     = cloudflare_queue.main["shared"].jurisdiction == "eu" && cloudflare_queue.dlq["shared"].jurisdiction == "eu"
+    error_message = "The jurisdiction applies to the queue and its dead-letter queue."
+  }
+}
 run "rejects_invalid_account" {
   command = plan
   variables {

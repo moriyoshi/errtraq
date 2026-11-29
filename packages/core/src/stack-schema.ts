@@ -96,6 +96,20 @@ export const platformSchema = manifestSchema.extend({
     })
     .optional(),
   valueSecrets: z.literal("external").optional(),
+  secretReference: z
+    .strictObject({
+      pattern: z.string().refine((pattern) => {
+        if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false;
+        try {
+          new RegExp(pattern);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+      description: z.string().min(1),
+    })
+    .optional(),
   queueTriggerExtrasSchema: z
     .custom<z.ZodType<Record<string, unknown>>>((v) => v instanceof z.ZodType)
     .optional(),

@@ -192,6 +192,26 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("D1 KV", () => {
     expect(await rows(binding, "expires_ms IS NOT NULL")).toHaveLength(0);
     expect(await kv.get("live")).toBe("v");
   });
+  it("sweeps expired rows on demand, oldest first and never more than the limit", async () => {
+    const { kv, binding } = await open();
+    for (let i = 0; i < 40; i++)
+      await kv.put(`s${i}`, "v", { ttlSec: 1 + (i % 2) });
+    await kv.put("live", "v", { ttlSec: 100000 });
+    await kv.put("forever", "v");
+    clock.advance(2000);
+    // Writes sweep 16 at a time; read the count back instead of assuming it.
+    const before = (await rows(binding, "expires_ms IS NOT NULL")).length;
+    expect(before).toBeGreaterThan(6);
+    expect(await kv.sweepExpired(5)).toBe(5);
+    expect(await rows(binding, "expires_ms IS NOT NULL")).toHaveLength(
+      before - 5,
+    );
+    expect(await kv.sweepExpired()).toBe(before - 5 - 1);
+    expect(await kv.sweepExpired()).toBe(0);
+    expect(await kv.get("live")).toBe("v");
+    expect(await kv.get("forever")).toBe("v");
+    await expect(kv.sweepExpired(0)).rejects.toThrow(RangeError);
+  });
   it("uses the expiry index for the sweep and the key index for the rest", async () => {
     const { binding } = await open();
     const plan = async (sql, ...values) =>

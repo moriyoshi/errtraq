@@ -4,6 +4,9 @@ import {
   type Fetch,
   type TokenSource,
 } from "@moriyoshi/errtraq-gcp-auth";
+import { SECRET_IDENTIFIER } from "./secret-reference.js";
+
+export { SECRET_IDENTIFIER };
 
 /** Errors never contain the identifier, provider response, or secret value. */
 export class SecretReadError extends Error {
@@ -16,9 +19,6 @@ export class SecretReadError extends Error {
   }
 }
 export const SECRET_MANAGER_ENDPOINT = "https://secretmanager.googleapis.com";
-/** `projects/<project>/secrets/<id>` (latest) or with an explicit `/versions/<n|latest>`. */
-export const SECRET_IDENTIFIER =
-  /^projects\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\/secrets\/[A-Za-z0-9_-]{1,255}(?:\/versions\/(?:latest|[1-9][0-9]*))?$/;
 export interface SecretManagerOptions {
   tokens: Pick<TokenSource, "getAccessToken">;
   ttlMs?: number;

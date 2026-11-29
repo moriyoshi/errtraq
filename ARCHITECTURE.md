@@ -318,7 +318,10 @@ keeps one `errtraq_kv` table in a database of its own (`ERRTRAQ_KV_D1`, a whole-
 `RETURNING`: a row past its logical expiry restarts at `by` with the new TTL, a live row keeps its
 TTL, and a stored value that is not a safe-integer decimal or would overflow skips the update and
 raises `InvalidCounterError`. `get`, `put` and `delete` honour logical expiry; each write removes at
-most 16 expired rows through a partial index on the expiry. `create` never migrates: `kv.migrate()`
+most 16 expired rows through a partial index on the expiry, and `sweepExpired(limit)` removes up to
+`limit` more (the Workers `bundle-cleanup` cron tick, every 15 minutes, calls it with 500, so expired rows
+go even when nothing writes; `retention` is scheduled only with an archive or a subject index, so it
+cannot carry the sweep). `create` never migrates: `kv.migrate()`
 creates the versioned schema and is for the Workers platform's bootstrap role to call (M6g).
 
 There is no scheduler port. On serverless platforms cron is declared in infrastructure and the
@@ -882,6 +885,14 @@ purpose (`subject-index/` and `erasure/` prefixes) with prefix-scoped policies (
 worker's host (read, write, delete, list). The `erasure-worker` job runs on the `archive` role when an archive
 exists, otherwise on the `cron` role with a lease-only holder (`createLeaseHolder`); the compaction and
 expiry of the index ride on `retention`, so a function platform without an archive does not run them.
+Secret references are checked at stack validation against what the platform's `SecretSource` reads (the
+manifest's `secretReference` pattern): a Secrets Manager secret ARN on Lambda, a Secret Manager resource
+name (`projects/<p>/secrets/<id>`, optionally `/versions/<n|latest>`) on Cloud Run, a Worker secret name on
+Workers, an environment variable name on standalone. The Parquet reader and writer are bundled only into the
+functions that build the index (`consumer`, `archive`, `cron`; `SUBJECT_INDEX_ROLES`): the generated entry
+passes `createParquetSubjectIndex` to those handlers as `createSubjectIndex`, and `createSubjectRuntime`
+never imports the index class, so `ingest`, `api` and `record` bundles carry no `hyparquet`. (A dynamic
+`import()` would not help: esbuild inlines it into the single-file bundle.)
 
 **Port additions**
 

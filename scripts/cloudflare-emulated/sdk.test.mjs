@@ -1,14 +1,18 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync } from "node:zlib";
 import { parseEnvelope } from "@moriyoshi/errtraq-core";
 import * as Sentry from "@sentry/node";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  assertFixtureIssues,
+  assertRegression,
+  captureFixtureEvents,
+  initSdk,
+  replayGzip,
+} from "../sdk-assertions.mjs";
 import { startWorkersStack, TOKEN } from "./harness.mjs";
 
-function firstError(index) {
-  return new TypeError(`first failure ${index}`);
-}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const python = process.env.ERRTRAQ_PYTHON ?? "python3";
 const pythonHasSdk =
@@ -73,6 +77,14 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
       throw new Error(`timed out: ${label}`);
     };
     const issuesOf = () => apiJson("/api/0/projects/acme/sdk/issues/");
+    // The environment the shared SDK assertions run against.
+    const env = {
+      base: "/api/0/projects/acme/sdk",
+      api: (path, init) => apiJson(path, init),
+      rawApi: (path, init) => api(path, init),
+      unauthenticated: async (path) => (await run.call("api", path)).status,
+      waitFor: (fn, label) => waitFor(fn, label),
+    };
     beforeAll(async () => {
       run = await startWorkersStack("m6i-sdk-");
       const auth = { authorization: `Bearer ${TOKEN}` };
@@ -135,99 +147,23 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
       await run?.dispose();
     });
     let counts;
+    let firstIssue;
     it("@sentry/node: groups, counts, sessions and large payloads through the ingest Worker", async () => {
-      Sentry.init({
-        dsn: project.sdkDsn,
-        maxValueLength: 500000,
-        release: "fixture-release",
-      });
-      for (let i = 0; i < 3; i++) Sentry.captureException(firstError(i));
-      Sentry.captureException(new RangeError("second failure"));
-      Sentry.captureMessage("fixture message");
-      const huge = "x".repeat(220000);
-      Sentry.withScope((scope) => {
-        scope.setExtra("large", huge);
-        Sentry.captureMessage("large payload");
-      });
-      Sentry.startSession();
-      Sentry.captureSession();
-      expect(await Sentry.flush(15000)).toBe(true);
+      initSdk(Sentry, project.sdkDsn);
+      await captureFixtureEvents(Sentry);
       expect(sessionSeen).toBe(true);
-      const issues = await waitFor(async () => {
-        const rows = await issuesOf();
-        return rows.length === 4 && rows.some((x) => Number(x.count) === 3)
-          ? rows
-          : null;
-      }, "node issues");
-      const find = (text) => issues.find((x) => x.title.includes(text));
-      const first = find("first failure");
-      const second = find("second failure");
-      const message = find("fixture message");
-      const large = find("large payload");
-      expect(first && second && message && large).toBeTruthy();
-      expect(first.count).toBe("3");
-      expect(second.count).toBe("1");
-      expect(message.count).toBe("1");
-      const events = await apiJson(`/api/0/issues/${first.id}/events/`);
-      expect(events).toHaveLength(3);
-      const latest = await apiJson(`/api/0/issues/${first.id}/events/latest/`);
-      expect(
-        (await apiJson(`/api/0/projects/acme/sdk/events/${latest.eventID}/`))
-          .eventID,
-      ).toBe(latest.eventID);
-      const largeEvent = await apiJson(
-        `/api/0/issues/${large.id}/events/latest/`,
-      );
-      expect(largeEvent.extra.large).toBe(huge);
-      // The API refuses an unauthenticated caller.
-      expect(
-        (await run.call("api", "/api/0/projects/acme/sdk/issues/")).status,
-      ).toBe(401);
-      // Cursor paging visits every issue exactly once.
-      let cursor = "";
-      const paged = [];
-      do {
-        const response = await api(
-          `/api/0/projects/acme/sdk/issues/?limit=2${cursor ? `&cursor=${cursor}` : ""}`,
-        );
-        paged.push(...(await response.json()));
-        cursor =
-          response.headers
-            .get("link")
-            ?.match(/rel="next"; results="true"; cursor="([^"]+)"/)?.[1] ?? "";
-      } while (cursor);
-      expect(new Set(paged.map((x) => x.id)).size).toBe(4);
+      const { issues, first } = await assertFixtureIssues(env);
       counts = issues.map((x) => [x.id, x.count]).sort();
-      globalThis.__m6iFirst = first;
+      firstIssue = first;
     }, 120_000);
     it("a gzip replay of an SDK envelope is idempotent on the event id", async () => {
-      expect(replay).toBeTruthy();
-      const raw =
-        replay.encoding === "gzip" ? gunzipSync(replay.bytes) : replay.bytes;
-      const response = await run.call("ingest", replay.url, {
-        method: "POST",
-        headers: { "content-encoding": "gzip" },
-        body: gzipSync(raw),
-      });
-      expect(response.status).toBe(200);
+      await replayGzip(replay, (url, init) => run.call("ingest", url, init));
       await sleep(2500);
       const issues = await issuesOf();
       expect(issues.map((x) => [x.id, x.count]).sort()).toEqual(counts);
     }, 60_000);
     it("a resolved issue regresses when the SDK reports it again", async () => {
-      const first = globalThis.__m6iFirst;
-      await api(`/api/0/issues/${first.id}/`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: "resolved" }),
-      });
-      await sleep(50);
-      Sentry.captureException(firstError(4));
-      expect(await Sentry.flush(10000)).toBe(true);
-      await waitFor(async () => {
-        const issue = await apiJson(`/api/0/issues/${first.id}/`);
-        return issue.count === "4" && issue.status === "unresolved";
-      }, "regression");
+      await assertRegression(env, Sentry, firstIssue);
     }, 60_000);
     it.skipIf(!pythonHasSdk)(
       "python sentry-sdk: groups and counts through the ingest Worker",

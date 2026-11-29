@@ -2735,6 +2735,29 @@ function validateSubjectIndex(
       fail(`subjectIndex.peppers.${index}.id`, "Duplicate pepper id");
     ids.add(pepper.id);
   }
+  // The platform's secret source reads each reference as it understands it; one it cannot read
+  // would fail at the first request, so it is rejected here.
+  const reference = stack.platform.manifest.secretReference;
+  if (reference) {
+    const pattern = new RegExp(reference.pattern);
+    const reserved = stack.platform.manifest.reservedBindings;
+    const refs: [string, string][] = [
+      ["subjectIndex.suppressionSecretId", config.suppressionSecretId],
+      ...config.peppers.map((pepper, index): [string, string] => [
+        `subjectIndex.peppers.${index}.secretId`,
+        pepper.secretId,
+      ]),
+    ];
+    for (const [path, ref] of refs) {
+      if (!pattern.test(ref))
+        fail(
+          path,
+          `Platform ${stack.platform.manifest.id} reads a secret reference as ${reference.description} (got ${JSON.stringify(ref)})`,
+        );
+      else if (reserved.includes(ref))
+        fail(path, `Secret name ${ref} is reserved by the platform`);
+    }
+  }
   if (!ids.has(config.writePepper))
     fail("subjectIndex.writePepper", "The write pepper must be one of peppers");
   for (const [field, mode] of Object.entries(config.fields ?? {}))

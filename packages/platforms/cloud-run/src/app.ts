@@ -28,6 +28,8 @@ import {
   RecordHandler,
   releaseReader,
   type SecretSource,
+  SUBJECT_INDEX_ROLES,
+  type SubjectIndexFactory,
   type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
@@ -63,6 +65,12 @@ export interface HandlerOptions {
    * no archive role). Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
+  /**
+   * Builds the Parquet subject index (`createParquetSubjectIndex`). The generated entry passes it
+   * only to a function with a consumer, archive or cron role, so the Parquet reader and writer
+   * are bundled nowhere else; such a function without it fails at construction.
+   */
+  createSubjectIndex?: SubjectIndexFactory;
   /**
    * The stack's `alerts` section (M7d). The roles that learn a transition (the direct consumer,
    * the record handler and the API's `resolved` change) evaluate the rules and publish to
@@ -180,8 +188,14 @@ export function createHandler(
         );
       return undefined;
     }
+    const needsIndex = roles.some((role) =>
+      (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
+    );
+    if (needsIndex && !options.createSubjectIndex)
+      throw new Error("The subject index factory is missing");
     return createSubjectRuntime({
       config,
+      ...(needsIndex ? { createIndex: options.createSubjectIndex } : {}),
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,

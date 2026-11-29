@@ -22,6 +22,16 @@ import { deleteExpiredEvents } from "./retention.js";
 import { CRON_JOBS } from "./stack-model.js";
 import { deleteExpiredStats } from "./stats.js";
 
+/**
+ * A KV whose expired rows are not removed by the store itself (D1) may sweep them on a cron tick:
+ * at most `limit` rows, returning how many were removed.
+ */
+export interface ExpiringKV {
+  sweepExpired(limit?: number): Promise<number>;
+}
+export const isExpiringKV = (kv: object): kv is ExpiringKV =>
+  typeof (kv as Partial<ExpiringKV>).sweepExpired === "function";
+
 /** Job registry: known jobs acknowledge after logging until implementations land. */
 export function createCronHandler(
   logger: Pick<Logger, "info" | "warn" | "error">,

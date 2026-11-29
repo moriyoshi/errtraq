@@ -21,7 +21,12 @@ import type {
   SecretSource,
 } from "./ports.js";
 import type { SubjectIndexStackConfig } from "./stack-model.js";
-import { ParquetSubjectIndex } from "./subject-index.js";
+// Type-only: the Parquet code (`hyparquet`, `hyparquet-writer`) must stay unreachable from a
+// function that never builds the index, so the runtime never imports the class itself.
+import type {
+  ParquetSubjectIndex,
+  SubjectIndexFactory,
+} from "./subject-index.js";
 import {
   HmacSubjectReducer,
   type SubjectReducerConfig,
@@ -71,7 +76,23 @@ export interface SubjectRuntimeOptions {
   kv: KV;
   clock: Clock;
   logger?: Pick<Logger, "warn">;
+  /**
+   * Builds the Parquet index. Pass `createParquetSubjectIndex` only on a function whose roles use
+   * the index (the consumer, and the host of the erasure worker and index maintenance): the index
+   * module, and with it the Parquet reader and writer, is then the only thing that bundles them.
+   * Without it `index` throws on use, which an API, record or ingest function never reaches.
+   */
+  createIndex?: SubjectIndexFactory;
 }
+
+/** The roles that build the index: they append to, look up in or maintain it. */
+export const SUBJECT_INDEX_ROLES = ["consumer", "archive", "cron"] as const;
+
+const unavailableIndex = new Proxy({} as ParquetSubjectIndex, {
+  get: () => () => {
+    throw new Error("The subject index is not built on this function");
+  },
+});
 
 /**
  * The erasure side of a stack with a `subjectIndex` section: reducer, Parquet index, indexer (the
@@ -84,10 +105,9 @@ export function createSubjectRuntime(options: SubjectRuntimeOptions) {
     secrets: options.secrets,
     config: reducerConfigOf(config),
   });
-  const index = new ParquetSubjectIndex({
-    blobs: options.blobs,
-    meta: options.store.meta,
-  });
+  const index = options.createIndex
+    ? options.createIndex({ blobs: options.blobs, meta: options.store.meta })
+    : unavailableIndex;
   const indexer = new SubjectIndexer({
     reducer,
     storage: storagePolicyOf(config),
