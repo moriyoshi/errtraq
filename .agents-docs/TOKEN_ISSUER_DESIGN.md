@@ -1,8 +1,8 @@
 # Token issuer: design proposal (machine-to-machine)
 
-Status: proposal, revised 2026-11-29 after the owner's answers (section 1); client-authentication decision pending
-(section 10). Design only: no code, stack or infra change accompanies this document, and `ARCHITECTURE.md` is not
-edited until the owner decides.
+Status: proposal, revised 2026-11-29; owner decisions D1 to D8 in section 1 settle placement, client authentication,
+registry, order and lifetimes. Design only so far: no code, stack or infra change accompanies this document, and `ARCHITECTURE.md` is not
+edited until a slice lands.
 
 The first draft (eb8419a) designed a human sign-in service (OIDC relying party, proxy sign-in, token page, `errtraq
 login`, personal access tokens). The owner's answers made the issuer mechanical-only, so that draft's human flows are
@@ -18,6 +18,21 @@ least privilege, one issuer per stack and the issuer's own origin.
 - D3. Sign-in and token kind, verbatim: "It's for the mechanical use only." Consequence: no human sign-in of any
   kind (no OIDC relying-party web flow, no proxy-assertion sign-in, no token page, no cookies, no CSRF surface, no
   `errtraq login`, no personal access tokens). Every caller is application code.
+- D4. Why a companion issuer at all: the API already trusts any OIDC issuer, but many users have no IdP that issues
+  machine tokens (cloud workload identities exist only on their platform, AWS IAM roles have no OIDC token for an
+  arbitrary audience, corporate IdPs are often set up for people only). The issuer lets errtraq work with no separate
+  IdP; trusting an external IdP stays available for teams that have one.
+- D5. Client authentication: `private_key_jwt` (RFC 7523) as the baseline, plus workload identity through token
+  exchange where the platform provides it (section 4.6 as recommended); `client_secret` only as an explicit opt-in;
+  no mTLS.
+- D6. Client registry: the stack config (`tokenIssuer.clients`, section 5.1); no store-backed registry.
+- D7. Order: TI-a (signer port and KMS custody) first, then TI-b (the issuer app with `private_key_jwt` on
+  standalone, the fetch helper and `errtraq token fetch`).
+- D8. Lifetimes, verbatim: "Depend on the configuration, 12h by default, considering the usage in SPAs." So the
+  issuer-wide default is 12 hours, configurable per issuer and per client (this replaces the 15-minute default and
+  1-hour per-client maximum proposed in sections 5 and 11; any hard cap is a configuration value). A browser cannot
+  hold a client's private key, so the assumed SPA pattern is that the SPA's own backend calls the issuer and hands the
+  token to the SPA; a stateless 12-hour token is revoked only by rotating the issuer key, which section 9 must state.
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
 per stack, own origin, the API trusts the issuer only through the existing `errtraq:<stack>` preset with inline JWKS
