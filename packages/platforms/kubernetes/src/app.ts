@@ -12,6 +12,7 @@ import {
   createErasureHost,
   createLeaseHolder,
   createSubjectRuntime,
+  errorFields,
   type FunctionRole,
   IngestService,
   type KV,
@@ -393,10 +394,16 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
       if (readiness && now - readiness.at < READY_CACHE_MS) return readiness.ok;
       let ok = true;
       const probes: Promise<unknown>[] = [];
-      if (adapters.store)
-        probes.push(adapters.store.projects.list(undefined, 1));
-      if (adapters.kv) probes.push(adapters.kv.get("errtraq/ready"));
-      if (adapters.blob) probes.push(adapters.blob.head("errtraq/ready"));
+      // Each probe names itself when it fails, so the one log line says which backend.
+      const probe = (backend: string, run: () => Promise<unknown>) =>
+        run().catch((error: unknown) => {
+          throw Object.assign(new Error(backend), { cause: error });
+        });
+      const { store, kv, blob } = adapters;
+      if (store)
+        probes.push(probe("store", () => store.projects.list(undefined, 1)));
+      if (kv) probes.push(probe("kv", () => kv.get("errtraq/ready")));
+      if (blob) probes.push(probe("blob", () => blob.head("cron/ready")));
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
@@ -408,8 +415,17 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
             );
           }),
         ]);
-      } catch {
+      } catch (error) {
         ok = false;
+        // On a state change only: a probe runs every few seconds. Names and codes, no messages.
+        if (readiness?.ok !== false)
+          log.warn("Readiness probe failed", {
+            backend:
+              error instanceof Error ? error.message.slice(0, 16) : "timeout",
+            ...errorFields(
+              error instanceof Error && error.cause ? error.cause : error,
+            ),
+          });
       } finally {
         clearTimeout(timer);
       }

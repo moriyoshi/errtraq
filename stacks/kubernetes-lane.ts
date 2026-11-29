@@ -46,6 +46,13 @@ export default defineStack({
     split: ["ingest", "api", "consumer", "cron", "bootstrap"],
     publicIngestUrl: "https://ingest.errtraq-lane.invalid",
     rateLimit: null,
+    // One pod per role and no HorizontalPodAutoscaler: a local cluster has no metrics-server (the
+    // HPAs would only report FailedGetResourceMetric), and the restart test kills the one consumer.
+    settings: {
+      ingest: { replicas: 1, autoscaling: { enabled: false } },
+      api: { replicas: 1, autoscaling: { enabled: false } },
+      consumer: { replicas: 1, autoscaling: { enabled: false } },
+    },
     issuers: [
       {
         preset: "errtraq",

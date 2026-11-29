@@ -6,6 +6,7 @@ import {
   createLevelLogger,
   type DeployedModuleLoader,
   type DeployedPlan,
+  errorFields,
   type FunctionRole,
   type KV,
   type Logger,
@@ -186,7 +187,7 @@ export async function runRole(options: RoleEntryOptions): Promise<void> {
       // Names only: provider messages can carry connection details.
       logger.error(mode.kind === "job" ? "Job failed" : "Bootstrap failed", {
         ...(mode.kind === "job" ? { job: mode.name } : {}),
-        errorName: error instanceof Error ? error.name.slice(0, 64) : "unknown",
+        ...errorFields(error),
       });
     }
     try {
@@ -262,10 +263,7 @@ async function serve(
         void utimes(heartbeat, now, now).catch(() => undefined);
       }, 10_000);
       pulling = runtime.pull(abort.signal).catch(async (error) => {
-        logger.error("Pull loop failed", {
-          errorName:
-            error instanceof Error ? error.name.slice(0, 64) : "unknown",
-        });
+        logger.error("Pull loop failed", errorFields(error));
         await stop(1);
       });
     }
@@ -275,9 +273,7 @@ async function serve(
       pull: runtime.pull !== undefined,
     });
   } catch (error) {
-    logger.error("Initialization failed", {
-      errorName: error instanceof Error ? error.name.slice(0, 64) : "unknown",
-    });
+    logger.error("Initialization failed", errorFields(error));
     // Exit so the kubelet restarts the pod with backoff; `/ready` was never true.
     await stop(1);
   }

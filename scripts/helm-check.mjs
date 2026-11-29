@@ -229,6 +229,13 @@ export function assertRendered(text, valuesFiles, { production }) {
     const deployment = byKind("Deployment").find(
       (item) => item.metadata.name === full,
     );
+    // A cron-only workload is only the template of the CronJobs: no pod stays up, so no Deployment
+    // (one would crash-loop on the heartbeat probe: nothing writes it).
+    const cronOnly = w.roles?.length === 1 && w.roles[0] === "cron";
+    if (cronOnly !== (deployment === undefined))
+      fail(
+        `${name}: ${cronOnly ? "a cron-only workload must not have a Deployment" : "the workload has no Deployment"}`,
+      );
     if (
       deployment &&
       w.autoscaling?.enabled &&
@@ -242,9 +249,9 @@ export function assertRendered(text, valuesFiles, { production }) {
     )
       fail(`${name}: replicas differ from values`);
     const container = deployment?.spec.template.spec.containers[0];
-    if (w.port && !container?.readinessProbe)
+    if (deployment && w.port && !container?.readinessProbe)
       fail(`${name}: HTTP workload has no readiness probe`);
-    if (!w.port && !container?.livenessProbe?.exec)
+    if (deployment && !w.port && !container?.livenessProbe?.exec)
       fail(`${name}: worker has no heartbeat liveness probe`);
     if (
       w.port &&

@@ -16,7 +16,7 @@ helm upgrade --install errtraq infra/helm/errtraq --namespace errtraq --create-n
 
 | Object | Per | Notes |
 | --- | --- | --- |
-| Deployment, ServiceAccount | role workload (`workloads.<id>`) | non-root, read-only root filesystem, `/tmp` emptyDir, token not mounted, no Role |
+| Deployment, ServiceAccount | role workload (`workloads.<id>`) | a workload whose only role is `cron` gets a ServiceAccount but no Deployment (its CronJobs run it); non-root, read-only root filesystem, `/tmp` emptyDir, token not mounted, no Role |
 | Service | HTTP workload | ClusterIP, port 8080; probes use 8081 and are never routed |
 | HorizontalPodAutoscaler, PodDisruptionBudget | workload | follow `autoscaling.enabled` and `pdb.enabled` |
 | CronJob | `cronJobs.<name>` | `concurrencyPolicy: Forbid`, runs `<bundle> --job <name>` |

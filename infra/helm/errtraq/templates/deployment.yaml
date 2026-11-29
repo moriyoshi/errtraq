@@ -1,5 +1,7 @@
 {{- $root := . }}
 {{- range $name, $w := .Values.workloads }}
+{{- /* A workload whose only role is cron runs as the CronJobs (they borrow its image command, env and secrets); no pod stays up, so no Deployment. */}}
+{{- if not (and (eq (len $w.roles) 1) (has "cron" $w.roles)) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -59,4 +61,5 @@ spec:
         {{- include "errtraq.container" (dict "root" $root "name" $name "workload" $w "command" $w.command "probes" (ternary "http" "heartbeat" (not (empty $w.port)))) | nindent 8 }}
       volumes:
         {{- include "errtraq.tmpVolume" $root | nindent 8 }}
+{{- end }}
 {{- end }}

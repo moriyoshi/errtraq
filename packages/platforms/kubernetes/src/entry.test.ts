@@ -246,6 +246,63 @@ describe("role runtime", () => {
     });
     expect(await failing.ready()).toBe(false);
   });
+  it("probes the blob store under a delivered blob purpose and names the failing backend", async () => {
+    // The S3 adapter refuses keys outside its purposes (envelopes/, cron/, ...) with
+    // BlobAccessDeniedError, which kept every pod unready on a real cluster.
+    const purposes = [
+      "envelopes/",
+      "payloads/",
+      "artifacts/",
+      "archive-overflow/",
+      "cron/",
+      "subject-index/",
+      "erasure/",
+    ];
+    const f = fixture();
+    const heads: string[] = [];
+    const warnings: Array<[string, Record<string, unknown> | undefined]> = [];
+    const logger = {
+      ...silent(),
+      warn: (m: string, x?: Record<string, unknown>) => warnings.push([m, x]),
+    };
+    const runtime = createRoleRuntime({
+      roles: ["cron"],
+      http: [],
+      adapters: {
+        ...f.instances,
+        blob: {
+          head: async (key: string) => {
+            heads.push(key);
+            if (!purposes.some((p) => key.startsWith(p)))
+              throw Object.assign(new Error("denied"), {
+                name: "BlobAccessDeniedError",
+              });
+            return null;
+          },
+        } as never,
+      },
+      logger,
+    });
+    expect(await runtime.ready()).toBe(true);
+    expect(heads).toHaveLength(1);
+    const broken = createRoleRuntime({
+      roles: ["cron"],
+      http: [],
+      adapters: {
+        ...f.instances,
+        blob: {
+          head: async () => {
+            throw new Error("unreachable");
+          },
+        } as never,
+      },
+      logger,
+    });
+    expect(await broken.ready()).toBe(false);
+    expect(warnings).toEqual([
+      ["Readiness probe failed", expect.objectContaining({ backend: "blob" })],
+    ]);
+  });
   it("serves only the public routes and pulls only when a role consumes", async () => {
     const f = fixture();
     const api = createRoleRuntime({
