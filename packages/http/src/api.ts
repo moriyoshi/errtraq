@@ -35,6 +35,7 @@ import {
   rateRejectionEnabled,
   readDropped,
   type StoredEvent,
+  type Timestamp,
   UnsupportedQueryError,
   VersionConflictError,
   WebCryptoIdGen,
@@ -882,6 +883,89 @@ export function createApiApp(options: {
     return event && event.issueId === issue.id
       ? c.json(await renderEventWithNeighbours(event, issue))
       : c.json({ detail: "Not found" }, 404);
+  });
+  // Sentry's "List a Project's Error Events" (docs.sentry.io/api/events/list-a-projects-error-events/,
+  // read 2026-11-29): newest first by receivedAt, Link-paged. `start` / `end` (ISO-8601, [start, end))
+  // are supported; `statsPeriod`, `full` and `sample` are rejected. Rows are built from the stored
+  // columns and the inline payload only (an overflow payload blob is not fetched per row, so
+  // `message` can be empty for those). `level` is an errtraq addition. Covers the archive too
+  // through the federated read path.
+  app.get("/api/0/projects/:org/:project/events", async (c) => {
+    const p = await project(
+      c.req.param("org"),
+      c.req.param("project"),
+      c.get("token"),
+    );
+    if (!p) return c.json({ detail: "Not found" }, 404);
+    allowed(c, ["cursor", "limit", "per_page", "start", "end"]);
+    const instant = (name: "start" | "end") => {
+      const raw = c.req.query(name);
+      if (raw === undefined || raw === "") return undefined;
+      const ms = Date.parse(raw);
+      if (Number.isNaN(ms))
+        throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
+      return new Date(ms).toISOString() as Timestamp;
+    };
+    const from = instant("start");
+    const to = instant("end");
+    const page = await events.listByIssue({
+      projectId: p.id,
+      order: "desc",
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
+      limit: size(c.req.query("limit") ?? c.req.query("per_page")),
+    });
+    link(c, page.nextCursor);
+    const issues = new Map<IssueId, Promise<Issue | null>>();
+    return c.json(
+      await Promise.all(
+        page.items.map(async (event) => {
+          let issue = issues.get(event.issueId);
+          if (!issue) {
+            issue = store.issues.get(p.id, event.issueId);
+            issues.set(event.issueId, issue);
+          }
+          const owner = await issue;
+          const payload = event.payload;
+          return {
+            id: event.eventId,
+            eventID: event.eventId,
+            groupID: event.issueId,
+            projectID: event.projectId,
+            title: owner?.title ?? "",
+            message:
+              (payload.message as string | undefined) ??
+              ((payload.logentry as Record<string, unknown> | undefined)
+                ?.formatted as string | undefined) ??
+              "",
+            culprit: owner?.culprit ?? null,
+            metadata: owner?.metadata ?? {},
+            platform: (payload.platform as string | undefined) ?? null,
+            "event.type": owner?.type ?? "error",
+            location: null,
+            crashFile: null,
+            dateCreated: event.timestamp,
+            dateReceived: event.receivedAt,
+            tags: Object.entries(event.tags).map(([key, value]) => ({
+              key,
+              value,
+            })),
+            user: event.user
+              ? {
+                  id: event.user.id,
+                  email: event.user.email,
+                  username: event.user.username,
+                  ip_address: event.user.ipAddress,
+                }
+              : null,
+            level: event.level,
+            release: event.release ?? null,
+            environment: event.environment ?? null,
+          };
+        }),
+      ),
+    );
   });
   app.get("/api/0/projects/:org/:project/events/:event", async (c) => {
     const p = await project(

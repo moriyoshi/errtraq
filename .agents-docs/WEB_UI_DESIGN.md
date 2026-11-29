@@ -225,6 +225,13 @@ implemented in UI-d:
 **Events tab**
 - Paged event list, prev / next / oldest / latest navigation, deep link per event.
 
+**Project Events tab**
+- `/$org/$project/events`: the project's events across issues, newest received first (time, level,
+  issue link, event deep link, environment, release), cursor-paged. Backed by
+  `GET /api/0/projects/{org}/{project}/events/` (`start` / `end` only), which reads through
+  `EventQueryService.listByIssue` without `issueId`, so archived events are included. Rows come
+  from stored columns and the inline payload: `message` is empty for overflow payloads.
+
 **Releases**
 - List and detail, deploys, artifact bundles (read-only).
 

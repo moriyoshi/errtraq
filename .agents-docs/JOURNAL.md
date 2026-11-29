@@ -2752,3 +2752,16 @@ The owner decided that subject-index maintenance on function platforms without a
 - **Infra change:** only new stacks with a `subjectIndex` and no archive gain one more cron trigger. No snapshot changed.
 
 Implemented by a Sonnet subagent, reviewed by Claude. The subagent ran the gate, the three emulated lanes, `infra:mutate` and `infra:validate`, all clean.
+
+## 2026-11-29 — UI-events: project Events tab
+
+`EventQuery.issueId` was already optional, so the project-wide listing behind the new Events tab needed no change to the port, the stores, their indexes or Terraform. The existing indexes already served it:
+- SQL: `events_scan`.
+- DynamoDB: the `event-project-time` GSI.
+- Firestore: the automatic `receivedAt` index.
+
+The contract suite covered only the per-issue form, so it now also covers project-wide paging, cursors and ranges. All store lanes pass: postgres, mysql, libsql, d1, aws-emulated and firestore-emulated.
+
+The route `GET /api/0/projects/{org}/{project}/events/` follows Sentry's "List a Project's Error Events", with the `event:read` scope where Sentry's docs name `project:*` scopes. It lists through `EventQueryService.listByIssue`, so archived events come along. Rows skip the payload blob, so `message` is empty for overflow events.
+
+Implemented by a Sonnet subagent, reviewed by Claude.

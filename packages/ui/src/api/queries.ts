@@ -39,6 +39,8 @@ export const keys = {
   issue: (id: string) => ["issue", id] as const,
   event: (issueId: string, which: string) => ["event", issueId, which] as const,
   events: (issueId: string) => ["events", issueId] as const,
+  projectEvents: (org: string, project: string) =>
+    ["project-events", org, project] as const,
   tags: (issueId: string) => ["tags", issueId] as const,
   tagValues: (issueId: string, key: string) =>
     ["tag-values", issueId, key] as const,
@@ -208,6 +210,24 @@ export function useEvents(issueId: Accessor<string>) {
         query: { limit: PAGE_SIZE, cursor: pageParam },
         signal,
       }),
+    getNextPageParam: (last) => last.next,
+  }));
+}
+
+/** Every event of a project, newest first (the project Events tab). */
+export function useProjectEvents(
+  org: Accessor<string>,
+  project: Accessor<string>,
+) {
+  return useInfiniteQuery(() => ({
+    queryKey: keys.projectEvents(org(), project()),
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      api.page(
+        `/api/0/projects/${enc(org())}/${enc(project())}/events/`,
+        eventsSchema,
+        { query: { limit: PAGE_SIZE, cursor: pageParam }, signal },
+      ),
     getNextPageParam: (last) => last.next,
   }));
 }

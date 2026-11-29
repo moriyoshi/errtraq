@@ -153,6 +153,28 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
   await expect(page.locator(".exception")).toBeVisible();
 });
 
+test("lists the project's events newest first and links into the issue", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page).toHaveURL(/\/default\/default\/events$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Events");
+  const rows = page.locator(".project-events-table tbody tr");
+  // Three checkout events and one inventory event, all in the one project.
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first().locator(".level")).toHaveText("error");
+  await expect(rows.first()).toContainText("e2e");
+  await expect(rows.first()).toContainText("ui-e2e@1.0.0");
+  await expect(
+    page.locator(".project-events-table tbody", { hasText: "inventory" }),
+  ).toBeVisible();
+  // The event id deep-links to that event in its issue.
+  await rows.first().locator("td.mono a").click();
+  await expect(page).toHaveURL(/\/issues\/[^/?]+\?event=[0-9a-f]{32}/);
+  await expect(page.locator(".exception")).toBeVisible();
+});
+
 test("resolves and unresolves an issue", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /inventory out of range/ }).click();

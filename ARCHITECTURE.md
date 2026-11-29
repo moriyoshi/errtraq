@@ -101,7 +101,7 @@ interface IssueRepo {
 interface EventRepo {
   capabilities: { deleteStrategy: 'explicit' | 'ttl'; deleteBySubject: boolean };   // false where a subject lookup would be a table scan (DynamoDB, Firestore)
   get(projectId, eventId): Promise<StoredEvent | null>;
-  listByIssue(q: EventQuery): Promise<EventPage>;                          // keyset paging, see Federation
+  listByIssue(q: EventQuery): Promise<EventPage>;                          // keyset paging, see Federation; `q.issueId` omitted lists the whole project (served by every store from its project/time index, never a scan)
   scanOlderThan(projectId, cutoff, { cursor?, limit? }): Promise<Page<StoredEvent>>;   // archival source, ascending, cutoff exclusive
   deleteBatch(projectId, ids): Promise<void>;
   deleteBySubject(...): Promise<{ deleted; hasMore; issueCounts; payloadBlobKeys }>; // SQL and memory; rejects UnsupportedQueryError when the capability is false

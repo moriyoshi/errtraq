@@ -208,6 +208,60 @@ describe("event navigation", () => {
     );
   });
 
+  it("lists the project's events newest first with Link paging, start/end and no per-issue scope", async () => {
+    const c = await setup({ events: 5 });
+    const first = await get(c, "/api/0/projects/org/project/events/?limit=2");
+    expect(first.status).toBe(200);
+    const page = await first.json();
+    expect(page.map((e: { eventID: string }) => e.eventID)).toEqual([
+      "event-5",
+      "event-4",
+    ]);
+    expect(page[0]).toMatchObject({
+      id: "event-5",
+      groupID: "issue-1",
+      title: "error",
+      message: "event 5",
+      level: "error",
+      environment: null,
+      release: null,
+      projectID: c.projectId,
+    });
+    const next = /cursor="([^"]+)"/.exec(
+      (first.headers.get("link") ?? "").split(", ")[1] ?? "",
+    )?.[1];
+    expect(next).toBeTruthy();
+    const second = await (
+      await get(
+        c,
+        `/api/0/projects/org/project/events/?limit=2&cursor=${encodeURIComponent(next ?? "")}`,
+      )
+    ).json();
+    expect(second.map((e: { eventID: string }) => e.eventID)).toEqual([
+      "event-3",
+      "event-2",
+    ]);
+    const start = c.rows[2]?.receivedAt ?? "";
+    const end = c.rows[4]?.receivedAt ?? "";
+    const range = await (
+      await get(
+        c,
+        `/api/0/projects/org/project/events/?start=${start}&end=${end}`,
+      )
+    ).json();
+    expect(range.map((e: { eventID: string }) => e.eventID)).toEqual([
+      "event-4",
+      "event-3",
+    ]);
+    for (const query of ["statsPeriod=24h", "full=true", "start=nope"])
+      expect(
+        (await get(c, `/api/0/projects/org/project/events/?${query}`)).status,
+      ).toBe(400);
+    expect((await get(c, "/api/0/projects/org/missing/events/")).status).toBe(
+      404,
+    );
+  });
+
   it("follows empty source pages that carry a cursor", async () => {
     const c = await setup();
     const real = c.store.events.listByIssue.bind(c.store.events);

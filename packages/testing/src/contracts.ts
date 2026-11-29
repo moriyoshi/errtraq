@@ -583,6 +583,77 @@ export function activeStoreContract(
       expect(await s.events.get(project, "a" as EventId)).not.toBeNull();
       expect(await s.events.get(otherProject, "z" as EventId)).not.toBeNull();
     });
+    it("lists a project's events across issues with the same keyset, cursor and range semantics", async () => {
+      const s = await factory();
+      const second = "issue-2" as IssueId;
+      for (const e of [
+        event("b", 2),
+        event("a", 2, { issueId: second }),
+        event("c", 3, { issueId: second }),
+        event("d", 4),
+        event("e", 5, { issueId: second }),
+        event("z", 1, { projectId: otherProject }),
+      ])
+        await seed(s, e);
+      const ids = (rows: StoredEvent[]) => rows.map((e) => e.eventId);
+      // No issueId: every issue of the project, newest first, never another project's rows.
+      expect(
+        ids(
+          await collectEvents((after) =>
+            s.events.listByIssue({ projectId: project, after, limit: 2 }),
+          ),
+        ),
+      ).toEqual(["e", "d", "c", "b", "a"]);
+      expect(
+        ids(
+          await collectEvents((after) =>
+            s.events.listByIssue({
+              projectId: project,
+              after,
+              limit: 2,
+              order: "asc",
+            }),
+          ),
+        ),
+      ).toEqual(["a", "b", "c", "d", "e"]);
+      // The independent cursor walks the same sequence.
+      expect(
+        ids(
+          await collect((cursor) =>
+            s.events.listByIssue({
+              projectId: project,
+              ...(cursor ? { cursor } : {}),
+              limit: 2,
+            }),
+          ),
+        ),
+      ).toEqual(["e", "d", "c", "b", "a"]);
+      // Range [from, to) applies across issues.
+      expect(
+        ids(
+          await collectEvents((after) =>
+            s.events.listByIssue({
+              projectId: project,
+              from: t(2),
+              to: t(4),
+              after,
+              limit: 2,
+            }),
+          ),
+        ),
+      ).toEqual(["c", "b", "a"]);
+      expect(
+        ids(
+          (
+            await s.events.listByIssue({
+              projectId: project,
+              issueId: second,
+              limit: 10,
+            })
+          ).items,
+        ),
+      ).toEqual(["e", "c", "a"]);
+    });
     it("deletes by subject where the store can, and rejects honestly where it cannot", async () => {
       const s = await factory();
       const user = (email: string) => ({ user: { email } });

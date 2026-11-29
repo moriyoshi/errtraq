@@ -390,3 +390,4 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [ ] libSQL in production: raise `maxParameters` and the row budget (kept at D1's) for libSQL only when measured. — M7i
 - [ ] `existingS3Blob`: standalone has no value-secret delivery, so the key pair needs secret-source identifiers (environment variable names) there; the endpoint and region are plain config (no `env` reference); no full `blobStoreContract` run through `create()` (the contract's keys fall outside the delivered prefixes); not run against `supabase start`, R2 or MinIO. — sweep C
 - [ ] Housekeeping: no Lambda or Workers handler test covers `subjectIndexOnly` wiring (only core and Cloud Run tests do). — sweep D
+- [ ] Project events list (UI-events): `message` is empty for overflow-payload events, because rows do not fetch the payload blob (a per-row projection would need a stored column); `statsPeriod`, `full` and `sample` are not supported.

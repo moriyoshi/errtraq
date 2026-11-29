@@ -1,6 +1,7 @@
 import { createRouter } from "@tanstack/solid-router";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { callbackRoute } from "./routes/callback";
+import { eventsRoute } from "./routes/events";
 import {
   issueEventRoute,
   issueEventsRoute,
@@ -22,6 +23,7 @@ const routeTree = rootRoute.addChildren([
     organizationsRoute,
     projectsRoute,
     issuesRoute,
+    eventsRoute,
     releasesRoute,
     releaseRoute,
     settingsRoute,

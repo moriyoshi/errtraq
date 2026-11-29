@@ -104,6 +104,7 @@ export const eventSchema = z.object({
   message: optionalString,
   culprit: optionalString,
   platform: optionalString,
+  level: optionalString,
   dateCreated: optionalString,
   dateReceived: optionalString,
   // `data` is validated per entry type when rendered.
