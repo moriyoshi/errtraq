@@ -232,6 +232,15 @@ importers:
       '@moriyoshi/errtraq-queue-sqs':
         specifier: workspace:*
         version: link:packages/adapters/queue-sqs
+      '@moriyoshi/errtraq-signer-aws-kms':
+        specifier: workspace:*
+        version: link:packages/adapters/signer-aws-kms
+      '@moriyoshi/errtraq-signer-gcp-kms':
+        specifier: workspace:*
+        version: link:packages/adapters/signer-gcp-kms
+      '@moriyoshi/errtraq-signer-secret':
+        specifier: workspace:*
+        version: link:packages/adapters/signer-secret
       '@moriyoshi/errtraq-store-dynamodb':
         specifier: workspace:*
         version: link:packages/adapters/store-dynamodb
@@ -521,6 +530,51 @@ importers:
         specifier: workspace:*
         version: link:../../testing
 
+  packages/adapters/signer-aws-kms:
+    dependencies:
+      '@moriyoshi/errtraq-aws-signing':
+        specifier: workspace:*
+        version: link:../../aws-signing
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/adapters/signer-gcp-kms:
+    dependencies:
+      '@moriyoshi/errtraq-gcp-auth':
+        specifier: workspace:*
+        version: link:../../gcp-auth
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/adapters/signer-secret:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
   packages/adapters/store-dynamodb:
     dependencies:
       '@moriyoshi/errtraq-aws-signing':
@@ -631,6 +685,12 @@ importers:
       '@moriyoshi/errtraq-queue-memory':
         specifier: workspace:*
         version: link:../adapters/queue-memory
+      '@moriyoshi/errtraq-signer-aws-kms':
+        specifier: workspace:*
+        version: link:../adapters/signer-aws-kms
+      '@moriyoshi/errtraq-signer-gcp-kms':
+        specifier: workspace:*
+        version: link:../adapters/signer-gcp-kms
       '@moriyoshi/errtraq-store-dynamodb':
         specifier: workspace:*
         version: link:../adapters/store-dynamodb

@@ -68,6 +68,15 @@
       }
     }
   },
+  "kms-signing-key": {
+    "key_version": "string",
+    "policies": {
+      "sign": {
+        "primary": "json-document"
+      }
+    },
+    "public_key": "string"
+  },
   "pubsub": {
     "policies": {
       "consume": {

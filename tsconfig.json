@@ -50,6 +50,15 @@
       "path": "./packages/adapters/blob-s3"
     },
     {
+      "path": "./packages/adapters/signer-aws-kms"
+    },
+    {
+      "path": "./packages/adapters/signer-gcp-kms"
+    },
+    {
+      "path": "./packages/adapters/signer-secret"
+    },
+    {
       "path": "./packages/adapters/blob-gcs"
     },
     {

@@ -40,7 +40,13 @@ import {
   invokeWorkersBootstrap,
   invokeWorkersMigrate,
 } from "./remote-bootstrap.js";
-import { generateKeys, mintToken, publicKeysOf } from "./token.js";
+import { openSigner, SIGNER_USAGE } from "./signer.js";
+import {
+  generateKeys,
+  mintToken,
+  publicKeysOf,
+  publicKeysOfSigner,
+} from "./token.js";
 import { formatValidation } from "./validation.js";
 
 interface DevPlatform {
@@ -74,7 +80,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public --key <private.jwk>\n       errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -129,9 +135,17 @@ async function keysCommand(args: string[]): Promise<void> {
     return;
   }
   if (sub === "public") {
-    const key = parseFlags(rest, ["--key"])["--key"]?.[0];
-    if (!key) throw new Error("keys public requires --key <private.jwk>");
-    console.log(await publicKeysOf(resolve(key)));
+    const flags = parseFlags(rest, ["--key", "--signer"]);
+    const key = flags["--key"]?.[0];
+    const spec = flags["--signer"]?.[0];
+    if (!key === !spec)
+      throw new Error(
+        `keys public requires --key <private.jwk> or ${SIGNER_USAGE}`,
+      );
+    // A KMS key prints its public JWK with the thumbprint kid, for `issuers[].jwks`.
+    if (spec)
+      console.log(publicKeysOfSigner(await openSigner(spec, process.env)));
+    else console.log(await publicKeysOf(resolve(key as string)));
     return;
   }
   throw new Error(USAGE);
@@ -168,17 +182,24 @@ async function tokenCommand(args: string[]): Promise<void> {
   if (sub !== "mint") throw new Error(USAGE);
   const flags = parseFlags(
     rest,
-    ["--key", "--stack", "--org", "--scope", "--ttl", "--subject"],
+    ["--key", "--signer", "--stack", "--org", "--scope", "--ttl", "--subject"],
     ["--scope"],
   );
   const key = flags["--key"]?.[0];
+  const spec = flags["--signer"]?.[0];
   const stackFile = flags["--stack"]?.[0];
   const org = flags["--org"]?.[0];
-  if (!key || !stackFile || !org)
-    throw new Error("token mint requires --key, --stack and --org");
+  if (!stackFile || !org)
+    throw new Error("token mint requires --stack and --org");
+  if (!key === !spec)
+    throw new Error(
+      `token mint requires --key <private.jwk> or ${SIGNER_USAGE}`,
+    );
   const { stack } = await loadStack(stackFile);
   const minted = await mintToken({
-    keyFile: resolve(key),
+    ...(spec
+      ? { signer: await openSigner(spec, process.env) }
+      : { keyFile: resolve(key as string) }),
     stack,
     org,
     ...(flags["--scope"]

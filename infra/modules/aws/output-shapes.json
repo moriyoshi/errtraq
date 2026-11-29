@@ -26,6 +26,15 @@
     "table_arn": "string",
     "table_name": "string"
   },
+  "kms-signing-key": {
+    "key_arn": "string",
+    "policies": {
+      "sign": {
+        "primary": "json-document"
+      }
+    },
+    "public_key": "string"
+  },
   "lambda-app": {
     "api_url": "string",
     "bootstrap_function_arn": "string",

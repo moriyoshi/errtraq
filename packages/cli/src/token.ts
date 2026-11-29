@@ -11,9 +11,11 @@ import {
   generateErrtraqKeyPair,
   type IssuerSettings,
   mintErrtraqJwt,
+  type PublicKeyTokenSigner,
   parseErrtraqPrivateJwk,
   publicJwksOf,
   type StackConfig,
+  type TokenSigner,
 } from "@moriyoshi/errtraq-core";
 
 /** File names `errtraq keys generate` writes inside `--out`. */
@@ -96,8 +98,13 @@ function errtraqIssuerOf(stack: StackConfig): IssuerSettings | undefined {
   );
 }
 
-export interface MintOptions {
-  keyFile: string;
+export type MintOptions = MintTokenOptions &
+  (
+    | { keyFile: string; signer?: never }
+    // A KMS signer: the private key never reaches this machine.
+    | { signer: TokenSigner; keyFile?: never }
+  );
+interface MintTokenOptions {
   stack: StackConfig;
   org: string;
   scopes?: string[];
@@ -108,20 +115,23 @@ export interface MintOptions {
 /**
  * `errtraq token mint`: a JWT for the stack's `errtraq` issuer. The issuer string is the
  * configured one or `errtraq:<stack name>`, and the audience is the issuer's (default
- * `errtraq`). The key file must not be readable by others.
+ * `errtraq`). A key file must not be readable by others; a signer (KMS) needs no file.
  */
 export async function mintToken(options: MintOptions): Promise<{
   token: string;
   expiresAt: string;
   warning?: string;
 }> {
-  if (((await stat(options.keyFile)).mode & 0o077) !== 0)
-    throw new Error(
-      `${options.keyFile} is readable by other users; run chmod 600 on it`,
+  let privateJwk: ReturnType<typeof parseErrtraqPrivateJwk> | undefined;
+  if (options.keyFile !== undefined) {
+    if (((await stat(options.keyFile)).mode & 0o077) !== 0)
+      throw new Error(
+        `${options.keyFile} is readable by other users; run chmod 600 on it`,
+      );
+    privateJwk = parseErrtraqPrivateJwk(
+      JSON.parse(await readFile(options.keyFile, "utf8")),
     );
-  const privateJwk = parseErrtraqPrivateJwk(
-    JSON.parse(await readFile(options.keyFile, "utf8")),
-  );
+  }
   const configured = errtraqIssuerOf(options.stack);
   // A value that is a config reference (not yet resolved) falls back to the default.
   const text = (value: unknown) =>
@@ -145,8 +155,11 @@ export async function mintToken(options: MintOptions): Promise<{
       `A ${ttlSec} second lifetime exceeds the issuer's maxLifetimeSec of ${cap}; raise maxLifetimeSec (at most ${ERRTRAQ_MAX_LIFETIME_SEC}) or mint a shorter token`,
     );
   const now = options.now ?? Math.floor(Date.now() / 1000);
+  const key = privateJwk
+    ? { privateJwk }
+    : { signer: options.signer as TokenSigner };
   const token = await mintErrtraqJwt({
-    privateJwk,
+    ...key,
     issuer,
     audience: text(configured?.audience) ?? ERRTRAQ_DEFAULT_AUDIENCE,
     org: options.org,
@@ -165,6 +178,11 @@ export async function mintToken(options: MintOptions): Promise<{
         }
       : {}),
   };
+}
+
+/** The public JWKS of a KMS signer (its thumbprint `kid` included): add it to the issuer's `jwks`. */
+export function publicKeysOfSigner(signer: PublicKeyTokenSigner): string {
+  return JSON.stringify({ keys: [signer.publicJwk] }, null, 2);
 }
 
 /** The public JWKS of a private key file, for rotation: add it to the issuer's key set. */

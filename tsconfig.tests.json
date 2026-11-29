@@ -121,6 +121,15 @@
       ],
       "@moriyoshi/errtraq-aws-signing": ["packages/aws-signing/src/index.ts"],
       "@moriyoshi/errtraq-gcp-auth": ["packages/gcp-auth/src/index.ts"],
+      "@moriyoshi/errtraq-signer-aws-kms": [
+        "packages/adapters/signer-aws-kms/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-signer-gcp-kms": [
+        "packages/adapters/signer-gcp-kms/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-signer-secret": [
+        "packages/adapters/signer-secret/src/index.ts"
+      ],
       "@moriyoshi/errtraq-blob-gcs": [
         "packages/adapters/blob-gcs/src/index.ts"
       ],

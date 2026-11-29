@@ -2439,5 +2439,177 @@
     "file": "variables.tf",
     "find": "(!contains(fn.roles, \"notifier\") || (length(fn.roles) == 1 && length(fn.http) == 0 && !fn.public))",
     "replace": "(!contains(fn.roles, \"notifier\") || (length(fn.http) == 0 && !fn.public))"
+  },
+  {
+    "id": "kms-aws-key-spec-rsa",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "customer_master_key_spec = \"ECC_NIST_P256\"",
+    "replace": "customer_master_key_spec = \"RSA_2048\""
+  },
+  {
+    "id": "kms-aws-key-usage-encrypt",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "key_usage                = \"SIGN_VERIFY\"",
+    "replace": "key_usage                = \"ENCRYPT_DECRYPT\""
+  },
+  {
+    "id": "kms-aws-policy-wildcard-action",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "Action = [\"kms:Sign\", \"kms:GetPublicKey\"]",
+    "replace": "Action = [\"kms:*\"]"
+  },
+  {
+    "id": "kms-aws-policy-extra-decrypt",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "Action = [\"kms:Sign\", \"kms:GetPublicKey\"]",
+    "replace": "Action = [\"kms:Sign\", \"kms:GetPublicKey\", \"kms:Decrypt\"]"
+  },
+  {
+    "id": "kms-aws-policy-missing-public-key",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "Action = [\"kms:Sign\", \"kms:GetPublicKey\"]",
+    "replace": "Action = [\"kms:Sign\"]"
+  },
+  {
+    "id": "kms-aws-policy-resource-star",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "Resource = aws_kms_key.this.arn }] })",
+    "replace": "Resource = \"*\" }] })"
+  },
+  {
+    "id": "kms-aws-deletion-window-short",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "deletion_window_in_days  = var.deletion_window_in_days",
+    "replace": "deletion_window_in_days  = 7"
+  },
+  {
+    "id": "kms-aws-tags-dropped",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "  tags                     = var.tags\n}\nresource \"aws_kms_alias\"",
+    "replace": "}\nresource \"aws_kms_alias\""
+  },
+  {
+    "id": "kms-aws-alias-name",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "alias/${var.name}-token-signing",
+    "replace": "alias/${var.name}-signing"
+  },
+  {
+    "id": "kms-aws-public-key-from-arn",
+    "module": "kms-signing-key",
+    "file": "outputs.tf",
+    "find": "value       = data.aws_kms_public_key.this.public_key",
+    "replace": "value       = aws_kms_key.this.arn"
+  },
+  {
+    "id": "kms-aws-key-arn-list",
+    "module": "kms-signing-key",
+    "file": "outputs.tf",
+    "find": "value       = aws_kms_key.this.arn",
+    "replace": "value       = [aws_kms_key.this.arn]"
+  },
+  {
+    "id": "kms-aws-policy-purpose-renamed",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "    sign = {\n      primary",
+    "replace": "    signing = {\n      primary"
+  },
+  {
+    "id": "kms-gcp-algorithm-rsa",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "algorithm        = \"EC_SIGN_P256_SHA256\"",
+    "replace": "algorithm        = \"RSA_SIGN_PKCS1_2048_SHA256\""
+  },
+  {
+    "id": "kms-gcp-purpose-decrypt",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "purpose                    = \"ASYMMETRIC_SIGN\"",
+    "replace": "purpose                    = \"ASYMMETRIC_DECRYPT\""
+  },
+  {
+    "id": "kms-gcp-role-admin",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "role     = \"roles/cloudkms.signerVerifier\"",
+    "replace": "role     = \"roles/cloudkms.admin\""
+  },
+  {
+    "id": "kms-gcp-role-operator",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "role     = \"roles/cloudkms.signerVerifier\"",
+    "replace": "role     = \"roles/cloudkms.cryptoOperator\""
+  },
+  {
+    "id": "kms-gcp-binding-key-ring",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "resource = google_kms_crypto_key.this.id\n      }])",
+    "replace": "resource = google_kms_key_ring.this.id\n      }])"
+  },
+  {
+    "id": "kms-gcp-destroy-window-short",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "destroy_scheduled_duration = var.destroy_scheduled_duration",
+    "replace": "destroy_scheduled_duration = \"86400s\""
+  },
+  {
+    "id": "kms-gcp-protection-fixed",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "protection_level = var.protection_level",
+    "replace": "protection_level = \"SOFTWARE\""
+  },
+  {
+    "id": "kms-gcp-version-two",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "version    = 1",
+    "replace": "version    = 2"
+  },
+  {
+    "id": "kms-gcp-ring-location",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "location = var.location\n}",
+    "replace": "location = \"global\"\n}"
+  },
+  {
+    "id": "kms-gcp-public-key-algorithm",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "outputs.tf",
+    "find": "public_key[0].pem",
+    "replace": "public_key[0].algorithm"
+  },
+  {
+    "id": "kms-gcp-policy-purpose-renamed",
+    "provider": "google",
+    "module": "kms-signing-key",
+    "file": "main.tf",
+    "find": "    sign = {\n      primary",
+    "replace": "    signing = {\n      primary"
   }
 ]

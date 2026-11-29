@@ -17,6 +17,7 @@ export const captureRuns = {
   sqs: "queues_and_policies",
   "static-site": "private_bucket_served_only_through_the_distribution",
   gcs: "policies_and_lifecycle",
+  "kms-signing-key": "signing_key_and_policy",
   pubsub: "queues_and_policies",
   firestore: "database_indexes_and_policies",
   "cloudsql-iam-access": "cloudsql_policies",

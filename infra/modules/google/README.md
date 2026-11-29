@@ -57,6 +57,7 @@ each grant after its role.
   beta-only; the agent exists once the Pub/Sub API is enabled.
   Projects whose Pub/Sub service agent predates April 2021 may need `roles/iam.serviceAccountTokenCreator`
   granted manually to that agent on the push service account.
+* `kms-signing-key`: the token issuer signing key (TI-a): a key ring and one `EC_SIGN_P256_SHA256` key (non-exportable, `ASYMMETRIC_SIGN`), outputs `key_version` (version 1), `public_key` (PEM) and a `policies.sign` binding of `roles/cloudkms.signerVerifier` on the one key. Not referenced by any generated root yet (TODO(TI-c); `cloud-run-app` gains the cryptoKeys resource form then). Destroying it only schedules destruction after `destroy_scheduled_duration`.
 * `artifact-registry`: optional and operator-owned (GCP_PLAN D12), not referenced by any generated root.
 
 Output shapes are pinned in `output-shapes.json` and compared by `pnpm infra:validate`.

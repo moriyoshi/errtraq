@@ -36,6 +36,12 @@
       "path": "../adapters/archive-iceberg"
     },
     {
+      "path": "../adapters/signer-aws-kms"
+    },
+    {
+      "path": "../adapters/signer-gcp-kms"
+    },
+    {
       "path": "../adapters/store-dynamodb"
     },
     {

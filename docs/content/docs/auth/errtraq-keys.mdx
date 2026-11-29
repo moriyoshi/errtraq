@@ -41,6 +41,37 @@ Grants come from the token: an `org` claim (the organization slug) and a space s
 refused. The default lifetime is one hour. **A long-lived JWT is a static secret that cannot be revoked**; prefer short
 lifetimes and rotation.
 
+## Keep the key in a cloud KMS
+
+A key file on a laptop or in a CI secret store can mint any organization and scope for up to 90 days. Where your cloud has a managed key service, keep the signing key there instead: the private half is created inside the KMS, cannot be exported, and signing is a call that your own cloud login is allowed (or not allowed) to make. Nothing is deployed for this; `errtraq token mint` signs with your credentials.
+
+Create an ES256 (P-256) signing key:
+
+* AWS KMS: key spec `ECC_NIST_P256`, usage `SIGN_VERIFY`. The repository's `infra/modules/aws/kms-signing-key` module creates it and outputs the key ARN and the public key.
+* Cloud KMS: algorithm `EC_SIGN_P256_SHA256`, purpose `ASYMMETRIC_SIGN`. The `infra/modules/google/kms-signing-key` module creates the key ring and key and outputs the key version name (use version `1` or the version you pick) and the public key.
+
+Print the public key as a JWK. Its `kid` is the key's thumbprint, and it is what goes into the issuer's `jwks`:
+
+```sh
+pnpm exec errtraq keys public --signer aws-kms:arn:aws:kms:eu-west-1:123456789012:key/<key id>
+pnpm exec errtraq keys public --signer gcp-kms:projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
+```
+
+Put the printed key set into the `errtraq` issuer's `jwks` exactly as for a key file, deploy, and mint with `--signer` in place of `--key`:
+
+```sh
+export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token mint \
+  --signer aws-kms:arn:aws:kms:eu-west-1:123456789012:key/<key id> \
+  --stack stacks/aws-dynamodb.ts --org my-org --scope event:read --ttl 1h --subject ci)
+```
+
+The same scopes, lifetime cap and `kid` rules apply as for a key file. Credentials are resolved the way the other operator commands do:
+
+* `aws-kms:`: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, otherwise the SDK chain (`AWS_PROFILE`, SSO, `credential_process`). The region comes from the key ARN. The principal needs `kms:Sign` and `kms:GetPublicKey` on that one key and nothing else.
+* `gcp-kms:`: application default credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`). The principal needs `roles/cloudkms.signerVerifier` on that one key.
+
+Every signature is checked against the key's public half before the token is printed, so a wrong key or a damaged response fails the command instead of producing a token the API would reject. AWS KMS signs at most 4096 bytes per call, far above a token's size. Rotation works as below: create a second key, list both public keys in `jwks`, mint with the new one, and remove the old public key after the old tokens expire. Asymmetric KMS keys do not rotate in place.
+
 ## Rotation and revocation
 
 1. `errtraq keys generate --out ./errtraq-keys-2`.
@@ -49,7 +80,7 @@ lifetimes and rotation.
 3. Mint with the new key. When the old tokens have expired, remove the old public key and deploy. Tokens signed by the
    removed key stop working at once.
 
-`errtraq keys public --key <private.jwk>` prints the public set of a key file. To cut off everything issued before a
+`errtraq keys public --key <private.jwk>` prints the public set of a key file (`--signer` does the same for a KMS key). To cut off everything issued before a
 moment (a leaked token), set the issuer's `notBefore`: tokens whose `iat` is earlier are rejected.
 
 ## After bootstrap

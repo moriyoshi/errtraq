@@ -125,6 +125,12 @@ at both pinned provider versions, captures actual output values and compares the
 shapes with that snapshot. Output descriptions are informational and are not trusted as type
 proof. The opt-in `pnpm infra:mutate` checks the contract against the reviewed fault catalog.
 
+The `kms-signing-key` module (TI-a) creates the token issuer's signing key: an `ECC_NIST_P256`, `SIGN_VERIFY` KMS key
+(asymmetric, so the private half is non-exportable and cannot rotate in place) with an alias. It outputs `key_arn`
+(the value of `errtraq token mint --signer aws-kms:<arn>`), `public_key` (base64 DER, which `errtraq keys public
+--signer` turns into the JWK for `issuers[].jwks`) and a `policies.sign.primary` document that allows exactly
+`kms:Sign` and `kms:GetPublicKey` on that one key. No generated root references it yet (TODO(TI-c)).
+
 The `s3tables` module provisions the archive tier's S3 Tables table bucket (default SSE-S3 or a
 customer-managed key, TLS-only bucket policy, bucket-level unreferenced-file-removal maintenance)
 and the Iceberg namespace. It does not create the `events` table: the archive engine creates it
