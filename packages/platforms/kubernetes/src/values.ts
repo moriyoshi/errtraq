@@ -112,6 +112,25 @@ function issuerSection(
     "",
   ];
 }
+/** What the README says about database users: per-role users where the stack names them. */
+function databaseUserLines(values: Record<string, YamlValue>): string[] {
+  const workloads = values.workloads as Record<
+    string,
+    { roles: string[]; env: Record<string, string> }
+  >;
+  const own = Object.entries(workloads).filter(([, w]) =>
+    Object.keys(w.env).some((name) =>
+      name.startsWith("ERRTRAQ_POSTGRES_SECRET_"),
+    ),
+  );
+  if (!own.length)
+    return [
+      "- All roles share the database user in the connection Secret. `roleUsers` on the `postgres` store gives a role a user of its own.",
+    ];
+  return [
+    `- The workloads ${own.map(([name]) => `\`${name}\``).join(", ")} each connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs CREATEROLE, or create them yourself with LOGIN and no other attribute) and re-grants after every migration. A role user's password is set at creation only; rotate it with \`ALTER ROLE\`, then the Secret.`,
+  ];
+}
 function readme(
   stack: ResolvedStack,
   values: Record<string, YamlValue>,
@@ -184,7 +203,7 @@ function readme(
     "",
     "- Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.",
     "- Every workload has its own ServiceAccount with no token mounted and no RBAC.",
-    "- All roles share the database user in the connection Secret until per-role users exist.",
+    ...databaseUserLines(values),
     "- The NetworkPolicy needs a CNI that enforces it. `networkPolicy.ingressFrom` is required while it is enabled.",
     "- Use a queue with one physical queue per topic (`per-topic` mode) when the notifier role is present: each workload pulls only the queues it owns.",
     "- Subcharts for Postgres, Valkey and NATS exist for quick starts only. They are off by default and are not for production.",

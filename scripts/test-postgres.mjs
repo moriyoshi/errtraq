@@ -48,6 +48,7 @@ try {
       "vitest",
       "run",
       "packages/adapters/store-sql/src/postgres.integration.test.ts",
+      "packages/adapters/store-sql/src/postgres-roles.integration.test.ts",
     ],
     {
       stdio: "inherit",

@@ -143,3 +143,45 @@ it("validates IAM configuration and requires AWS credentials from the platform",
     } as never),
   ).toThrow();
 });
+
+it("gives each role user its own binding, withholds the shared one, and validates roleUsers", () => {
+  const selection = postgres({
+    mode: "secret",
+    secret: variable("SHARED_URL"),
+    roleUsers: { ingest: variable("INGEST_URL"), notifier: variable("N_URL") },
+  });
+  expect(
+    selection.infra.bindings.map((b) => [
+      b.name,
+      b.dedicatedTo,
+      b.withheldWhenDedicated,
+    ]),
+  ).toEqual([
+    ["ERRTRAQ_POSTGRES_SECRET", undefined, true],
+    ["ERRTRAQ_POSTGRES_SECRET_INGEST", "ingest", undefined],
+    ["ERRTRAQ_POSTGRES_SECRET_NOTIFIER", "notifier", undefined],
+  ]);
+  // Without roleUsers nothing changes: one binding, never withheld.
+  expect(postgres(variable("SHARED_URL")).infra.bindings).toEqual([
+    {
+      name: "ERRTRAQ_POSTGRES_SECRET",
+      kind: "secret",
+      purpose: "primary",
+      value: variable("SHARED_URL"),
+    },
+  ]);
+  for (const roleUsers of [
+    { api: variable("A") },
+    { ingest: "plain" },
+    { ingest: variable("SHARED_URL") },
+    { ingest: variable("A"), consumer: variable("A") },
+    [],
+  ])
+    expect(() =>
+      postgres({
+        mode: "secret",
+        secret: variable("SHARED_URL"),
+        roleUsers: roleUsers as never,
+      }),
+    ).toThrow("Invalid Postgres roleUsers");
+});

@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 import type { CreateContext } from "@moriyoshi/errtraq-core";
-import { Kysely, sql } from "kysely";
+import { CompiledQuery, Kysely, sql } from "kysely";
 import {
+  ensureRoleUsers,
   memberTableStatements,
   parseAdminSecret,
+  parseRoleConnectionString,
   provisionIamUser,
 } from "./postgres-admin.js";
 import {
@@ -19,6 +21,11 @@ import {
   postgresStoreDialect,
   rdsIamPoolConfig,
 } from "./postgres-dialect.js";
+import {
+  ROLE_USER_ROLES,
+  roleSecretBinding,
+  SHARED_SECRET_BINDING,
+} from "./postgres-roles.js";
 import { ADMIN_SECRET_BINDING } from "./postgres-stack.js";
 import { assertNotSupabaseTransactionPooler } from "./postgres-supabase.js";
 import type { SqlDatabase } from "./schema.js";
@@ -40,6 +47,8 @@ export async function create({
   let provision: (() => Promise<void>) | undefined;
   // Table-level grants for the other function users, run as the migrating user that owns the tables.
   let members: string[] = [];
+  // Secret mode with per-role users: run by the workload that holds the shared credential.
+  let roleUsers: ((db: SqlDatabase) => Promise<void>) | undefined;
   if (mode === "iam") {
     const required = (name: string) => {
       const value = bindings[name];
@@ -182,9 +191,20 @@ export async function create({
       typeof config === "object" &&
       Object.keys(config).length === 0)
   ) {
-    const identifier = bindings.ERRTRAQ_POSTGRES_SECRET;
-    if (typeof identifier !== "string" || !identifier)
+    // The shared credential, or (a workload that hosts exactly one role) that role's own user.
+    const text = (name: string) => {
+      const value = bindings[name];
+      return typeof value === "string" && value ? value : undefined;
+    };
+    const shared = text(SHARED_SECRET_BINDING);
+    const dedicated = ROLE_USER_ROLES.filter((role) =>
+      text(roleSecretBinding(role)),
+    );
+    if (!shared && dedicated.length !== 1)
       throw new Error("Postgres secret binding is missing");
+    const first = dedicated[0];
+    const identifier = shared ?? (first ? text(roleSecretBinding(first)) : "");
+    if (!identifier) throw new Error("Postgres secret binding is missing");
     if (!secretSource)
       throw new Error(
         "Postgres requires a secret source to resolve its connection string",
@@ -192,10 +212,51 @@ export async function create({
     const connectionString = await secretSource.read(identifier);
     assertNotSupabaseTransactionPooler(connectionString);
     dialect = postgresDialect(connectionString);
+    // A workload that holds the shared credential and the role credentials is the bootstrap one:
+    // after migrating it creates the role users and grants each exactly its matrix.
+    if (shared && dedicated.length) {
+      const owner = (() => {
+        try {
+          return decodeURIComponent(new URL(connectionString).username);
+        } catch {
+          throw new Error("Invalid Postgres connection string");
+        }
+      })();
+      roleUsers = async (db) => {
+        const credentials = [];
+        for (const role of dedicated) {
+          const identifierOfRole = text(roleSecretBinding(role));
+          if (!identifierOfRole) continue;
+          credentials.push(
+            parseRoleConnectionString(
+              role,
+              await secretSource.read(identifierOfRole),
+            ),
+          );
+        }
+        const database = await sql<{
+          name: string;
+        }>`select current_database() as name`.execute(db);
+        await ensureRoleUsers(
+          {
+            query: async (statement, values) => {
+              const result = await db.executeQuery(
+                CompiledQuery.raw(statement, values ?? []),
+              );
+              return { rows: [...result.rows] };
+            },
+          },
+          owner,
+          credentials,
+          database.rows[0]?.name ?? "",
+        );
+      };
+    }
   } else throw new Error("Invalid Postgres authentication mode");
   const db: SqlDatabase = new Kysely({ dialect });
   const store = createSqlStore({ db, dialect: postgresStoreDialect });
   const migrate = store.migrate;
+  const withRoleUsers = roleUsers;
   return Object.assign(store, {
     // With administrator credentials, migration first makes sure the IAM user exists with the
     // privileges to create and own the schema, then migrates as that user.
@@ -206,7 +267,12 @@ export async function create({
           for (const statement of memberTableStatements(members))
             await sql.raw(statement).execute(db);
         }
-      : migrate,
+      : withRoleUsers
+        ? async () => {
+            await migrate();
+            await withRoleUsers(db);
+          }
+        : migrate,
     close: () => db.destroy(),
   });
 }

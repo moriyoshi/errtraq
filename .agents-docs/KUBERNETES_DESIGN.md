@@ -24,7 +24,9 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
 - K-D7 (2026-11-30). Per-role database users: open. The owner asked what necessitates them; the answer given is that it
   is defence in depth (today every role shares one database user, so a compromised internet-facing pod could read or
   delete everything), not a functional need. Decided the same day, verbatim: "Land ingestion role and others first."
-  So per-role database users are built, starting with the internet-facing ingest role and then the other roles.
+  So per-role database users are built, starting with the internet-facing ingest role and then the other roles. Landed
+  2026-11-30 for ingest, consumer, record and notifier (`roleUsers`, design and matrix in `PER_ROLE_DB_USERS.md`); api and cron
+  follow.
 
 ## 0. Recommendation in brief
 
@@ -211,7 +213,7 @@ Postgres (CloudNativePG, Zalando, a plain StatefulSet) or an external one (RDS, 
 "secret-binding"` already models "the external service's privileges enforce the operation". MySQL (`mysql-stack.ts`) and libSQL
 are also valid and need no chart change. SQLite works only in K8s-a single-pod mode (PVC).
 
-Extension for least privilege (K8s-c): per-role database users (section 4). Not done at first.
+Extension for least privilege (K8s-c): per-role database users (section 4), landed for ingest, consumer, record and notifier.
 
 ### 3.2 KV
 
@@ -300,10 +302,11 @@ Least privilege that Kubernetes can enforce:
   them. The administrator database credential goes to the bootstrap hook Job only; the notifier's channel secrets to the
   notifier only; the issuer signing material (token issuer role) to that role only. This is the same derivation core already does
   (`deriveAccess`, `bindingsForRoles`, `SecretReadRequirement`), rendered as env entries instead of IAM statements.
-- **Database users per role** where the store supports it: with Postgres `secret` mode there is one shared user. K8s-c adds a
-  per-role mode to the `postgres` selection (`roleUsers: true`): bootstrap creates `errtraq_<role>` users with the grants from
-  the requirement rows (ingest key-read only, consumer read/write, API read/write), reusing the administrator path of
-  `postgres-admin.ts`. Until then the README states that all roles share one database user.
+- **Database users per role** where the store supports it: Postgres `secret` mode takes `roleUsers: { ingest: variable(...), ... }`
+  (one connection Secret key per role, each naming its own user). Bootstrap creates the users and grants each exactly the matrix
+  of its role's code after the migrations, reusing the administrator path of `postgres-admin.ts`; the workload that hosts exactly
+  that role receives its credential instead of the shared one (`PER_ROLE_DB_USERS.md`). Roles without an entry keep the shared
+  user, and the README of a release says which workloads have their own.
 - **Network policy** (section 2.3) is the enforced boundary between roles.
 
 **Kubernetes service-account tokens as API credentials** (token issuer D9, `TOKEN_ISSUER_DESIGN.md`): another workload in the
@@ -438,7 +441,7 @@ Names `K8s-a` to `K8s-e`. Each is independently useful and offline-testable unle
 - **K8s-d, the emulated lane** `pnpm test:k8s-emulated` (kind, Postgres, Valkey or NATS, winterbaume, real-SDK E2E, a consumer
   restart test), documented in `ARCHITECTURE.md` "Opt-in and emulated lanes". Can be done together with K8s-c if the owner has
   `kind`.
-- **K8s-e, hardening and breadth**: per-role database users (`roleUsers`), KEDA scaler values, `queue-redis` if wanted,
+- **K8s-e, hardening and breadth**: per-role database users (`roleUsers`; ingest, consumer, record and notifier done, api and cron open), KEDA scaler values, `queue-redis` if wanted,
   the issuer role (token issuer) as a workload (done as K8s-e1, 2026-11-30), an archive role workload (after the owner's archive decision), a
   `helm test` hook, signed chart and image recipes, a Terraform `helm-release` wrapper module if requested.
 

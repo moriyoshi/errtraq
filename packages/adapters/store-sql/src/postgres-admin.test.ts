@@ -6,11 +6,15 @@ import {
   ADMIN_OWNED_OBJECTS,
   adminOwnedGrants,
   ensureIamUser,
+  ensureRoleUsers,
   PostgresProvisionError,
   parseAdminSecret,
+  parseRoleConnectionString,
   privilegeStatements,
   provisionIamUser,
   quoteIdentifier,
+  quoteLiteral,
+  SCHEMA_TABLES,
 } from "./postgres-admin.js";
 
 function client(
@@ -229,5 +233,123 @@ describe("Postgres adapter administrator wiring", () => {
     await expect(runtime.migrate()).rejects.toThrow();
     expect(calls).toHaveLength(1);
     await runtime.close();
+  });
+});
+
+describe("per-role user provisioning", () => {
+  const ingest = parseRoleConnectionString(
+    "ingest",
+    "postgres://errtraq_ingest:p%40ss'w%5Cd@db:5432/errtraq",
+  );
+  function roleClient(existing?: Record<string, boolean>, createCode?: string) {
+    const statements: { text: string; values?: unknown[] }[] = [];
+    return {
+      statements,
+      async query(text: string, values?: unknown[]) {
+        statements.push({ text, values });
+        if (text === SCHEMA_TABLES)
+          return { rows: [{ name: "keys" }, { name: "events" }] };
+        if (text.startsWith("select rolsuper"))
+          return { rows: existing ? [existing] : [] };
+        if (text.startsWith("create role") && createCode)
+          throw Object.assign(new Error("driver text with a secret"), {
+            code: createCode,
+          });
+        return { rows: [] };
+      },
+    };
+  }
+  const plain = {
+    rolsuper: false,
+    rolcreaterole: false,
+    rolcreatedb: false,
+    rolbypassrls: false,
+    rolcanlogin: true,
+  };
+  it("takes the login and password from the connection string, decoded", () => {
+    expect(ingest).toEqual({
+      role: "ingest",
+      user: "errtraq_ingest",
+      password: "p@ss'w\\d",
+    });
+    for (const bad of [
+      "not a url",
+      "mysql://u:p@h/d",
+      "postgres://h/d",
+      "postgres://u@h/d",
+      "postgres://pg_x:p@h/d",
+      "postgres://a%22b:p@h/d",
+    ])
+      expect(() => parseRoleConnectionString("ingest", bad)).toThrow(
+        /invalid-connection-string/,
+      );
+  });
+  it("quotes a password literal, using an escape string when it holds a backslash", () => {
+    expect(quoteLiteral("plain")).toBe("'plain'");
+    expect(quoteLiteral("it's")).toBe("'it''s'");
+    expect(quoteLiteral("a\\b'c")).toBe("E'a\\\\b''c'");
+  });
+  it("creates a missing user without privileges, then grants exactly the matrix", async () => {
+    const c = roleClient();
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    const texts = c.statements.map((s) => s.text);
+    expect(texts[2]).toBe(
+      "create role \"errtraq_ingest\" login nosuperuser nocreatedb nocreaterole noinherit nobypassrls password E'p@ss''w\\\\d'",
+    );
+    expect(texts.slice(3)).toEqual([
+      'revoke all on all tables in schema "public" from "errtraq_ingest"',
+      'revoke all on all sequences in schema "public" from "errtraq_ingest"',
+      'grant connect on database "errtraq" to "errtraq_ingest"',
+      'grant usage on schema "public" to "errtraq_ingest"',
+      'grant select on table "public"."keys" to "errtraq_ingest"',
+    ]);
+    // The user name is bound as a value in the lookup, never interpolated.
+    expect(c.statements[1]?.values).toEqual(["errtraq_ingest"]);
+  });
+  it("only grants for an existing user, so an operator may create the users", async () => {
+    const c = roleClient(plain);
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    expect(c.statements.some((s) => s.text.startsWith("create"))).toBe(false);
+    expect(c.statements.at(-1)?.text).toContain("grant select");
+  });
+  it("refuses an existing user with excess attributes, the owner as a role user, and hides driver text", async () => {
+    for (const attribute of [
+      "rolsuper",
+      "rolcreaterole",
+      "rolcreatedb",
+      "rolbypassrls",
+    ])
+      await expect(
+        ensureRoleUsers(
+          roleClient({ ...plain, [attribute]: true }),
+          "owner",
+          [ingest],
+          "errtraq",
+        ),
+      ).rejects.toMatchObject({ reason: "excess-attributes" });
+    await expect(
+      ensureRoleUsers(
+        roleClient({ ...plain, rolcanlogin: false }),
+        "owner",
+        [ingest],
+        "errtraq",
+      ),
+    ).rejects.toMatchObject({ reason: "excess-attributes" });
+    await expect(
+      ensureRoleUsers(roleClient(plain), "errtraq_ingest", [ingest], "errtraq"),
+    ).rejects.toMatchObject({ reason: "same-as-owner" });
+    const refused = await ensureRoleUsers(
+      roleClient(undefined, "42501"),
+      "owner",
+      [ingest],
+      "errtraq",
+    ).catch((error: Error) => error);
+    expect(refused).toMatchObject({ reason: "create-refused" });
+    expect(String((refused as Error).message)).not.toContain("secret");
+    expect(String((refused as Error).message)).not.toContain("p@ss");
+    // A lost race (the user appeared meanwhile) is tolerated and still granted.
+    const raced = roleClient(undefined, "42710");
+    await ensureRoleUsers(raced, "owner", [ingest], "errtraq");
+    expect(raced.statements.at(-1)?.text).toContain("grant select");
   });
 });

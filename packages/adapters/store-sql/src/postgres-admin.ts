@@ -1,4 +1,9 @@
 import pg from "pg";
+import {
+  type RoleUserName,
+  roleUserGrantStatements,
+  validRoleUserName,
+} from "./postgres-roles.js";
 
 /** The PostgreSQL schema the store's tables live in (the default search path of the user). */
 const SCHEMA = "public";
@@ -243,5 +248,121 @@ export async function provisionIamUser(
     throw new PostgresProvisionError(safeCode(error));
   } finally {
     await client?.end().catch(() => undefined);
+  }
+}
+
+/** One per-role login: the user and password come from the role's own connection string. */
+export interface RoleUserCredential {
+  role: RoleUserName;
+  user: string;
+  password: string;
+}
+/** Failure with a fixed message: neither the user, the password nor a driver message is kept. */
+export class RoleUserProvisionError extends Error {
+  override name = "RoleUserProvisionError";
+  constructor(
+    readonly reason:
+      | "invalid-connection-string"
+      | "same-as-owner"
+      | "excess-attributes"
+      | "create-refused",
+    readonly role: string,
+  ) {
+    super(`Unable to provision the ${role} database user: ${reason}`);
+  }
+}
+/** The login and password of a `postgres://user:password@host/db` connection string. */
+export function parseRoleConnectionString(
+  role: RoleUserName,
+  connectionString: string,
+): RoleUserCredential {
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    throw new RoleUserProvisionError("invalid-connection-string", role);
+  }
+  let user: string, password: string;
+  try {
+    user = decodeURIComponent(url.username);
+    password = decodeURIComponent(url.password);
+  } catch {
+    throw new RoleUserProvisionError("invalid-connection-string", role);
+  }
+  if (
+    !["postgres:", "postgresql:"].includes(url.protocol) ||
+    !validRoleUserName(user) ||
+    !password ||
+    password.includes("\0")
+  )
+    throw new RoleUserProvisionError("invalid-connection-string", role);
+  return { role, user, password };
+}
+/** A string literal for a statement that cannot take a bind parameter (`create role ... password`). */
+export function quoteLiteral(value: string): string {
+  const escaped = value.replaceAll("'", "''");
+  return value.includes("\\")
+    ? `E'${escaped.replaceAll("\\", "\\\\")}'`
+    : `'${escaped}'`;
+}
+/** Tables of the schema, to grant on those of the matrix that exist. */
+export const SCHEMA_TABLES = `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = '${SCHEMA}' and c.relkind in ('r', 'p')`;
+/**
+ * Create the per-role login users and bring each to exactly its privilege matrix. Run by the
+ * schema owner (the shared credential) after the migrations, on every bootstrap, so it converges
+ * after a new migration too. A missing user is created without superuser, database, role-creation
+ * or row-security-bypass attributes, which needs CREATEROLE; an existing user is only granted
+ * (so an operator can create the users and keep CREATEROLE away from the owner) and is refused
+ * when it has any of those attributes. The password is set at creation only: rotate it with
+ * `alter role` and the Secret, never by re-running this.
+ */
+export async function ensureRoleUsers(
+  client: Queryable,
+  owner: string,
+  credentials: readonly RoleUserCredential[],
+  database: string,
+): Promise<void> {
+  const tables = new Set(
+    ((await client.query(SCHEMA_TABLES)).rows as { name: string }[]).map(
+      (row) => row.name,
+    ),
+  );
+  for (const { role, user, password } of credentials) {
+    if (user === owner) throw new RoleUserProvisionError("same-as-owner", role);
+    const found = await client.query(
+      "select rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin from pg_roles where rolname = $1",
+      [user],
+    );
+    const existing = found.rows[0] as
+      | Record<string, boolean | undefined>
+      | undefined;
+    if (existing) {
+      if (
+        existing.rolsuper ||
+        existing.rolcreaterole ||
+        existing.rolcreatedb ||
+        existing.rolbypassrls ||
+        !existing.rolcanlogin
+      )
+        throw new RoleUserProvisionError("excess-attributes", role);
+    } else
+      try {
+        await client.query(
+          `create role ${quoteIdentifier(user)} login nosuperuser nocreatedb nocreaterole noinherit nobypassrls password ${quoteLiteral(password)}`,
+        );
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        // A concurrent bootstrap created it first.
+        if (code !== DUPLICATE_OBJECT)
+          throw new RoleUserProvisionError("create-refused", role);
+      }
+    for (const statement of roleUserGrantStatements(
+      role,
+      user,
+      database,
+      tables,
+      SCHEMA,
+    ))
+      await client.query(statement);
   }
 }

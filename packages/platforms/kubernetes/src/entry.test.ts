@@ -250,6 +250,33 @@ describe("role runtime", () => {
     });
     expect(await failing.ready()).toBe(false);
   });
+  it("probes an ingest-only workload by key lookup, so its database user needs no other table", async () => {
+    const f = fixture();
+    const calls: string[] = [];
+    const store = {
+      projects: {
+        getKey: async () => {
+          calls.push("getKey");
+          return null;
+        },
+        list: async () => {
+          calls.push("list");
+          return { items: [], nextCursor: null };
+        },
+      },
+    };
+    const ready = (roles: ("ingest" | "api")[]) =>
+      createRoleRuntime({
+        roles,
+        http: [],
+        adapters: { ...f.instances, store: store as never },
+        logger: silent(),
+      }).ready();
+    expect(await ready(["ingest"])).toBe(true);
+    expect(calls).toEqual(["getKey"]);
+    expect(await ready(["ingest", "api"])).toBe(true);
+    expect(calls).toEqual(["getKey", "list"]);
+  });
   it("probes the blob store under a delivered blob purpose and names the failing backend", async () => {
     // The S3 adapter refuses keys outside its purposes (envelopes/, cron/, ...) with
     // BlobAccessDeniedError, which kept every pod unready on a real cluster.

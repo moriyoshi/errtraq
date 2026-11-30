@@ -159,3 +159,63 @@ describe("yaml writer", () => {
     );
   });
 });
+
+describe("per-role database users", () => {
+  const { values } = kubernetesValues(resolveStack(kubernetesStack), {
+    imageDigest: digest,
+  });
+  const workloads = values.workloads as Record<
+    string,
+    { secrets: string[]; env: Record<string, string> }
+  >;
+  const bootstrap = values.bootstrap as {
+    secrets: string[];
+    env: Record<string, string>;
+  };
+  it("gives the internet-facing ingest pod its own user and never the shared credential", () => {
+    const ingest = workloads.ingest;
+    expect(ingest?.secrets).toContain("ERRTRAQ_DATABASE_URL_INGEST");
+    expect(ingest?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
+    expect(ingest?.env).toHaveProperty("ERRTRAQ_POSTGRES_SECRET_INGEST");
+    expect(ingest?.env).not.toHaveProperty("ERRTRAQ_POSTGRES_SECRET");
+    expect(
+      Object.keys(ingest?.env ?? {}).filter((name) =>
+        name.startsWith("ERRTRAQ_POSTGRES_SECRET_"),
+      ),
+    ).toEqual(["ERRTRAQ_POSTGRES_SECRET_INGEST"]);
+  });
+  it("keeps the shared credential on the workloads without a user of their own and on the bootstrap Job", () => {
+    for (const name of ["api", "cron"])
+      expect(workloads[name]?.secrets).toContain("ERRTRAQ_DATABASE_URL");
+    expect(bootstrap.secrets).toEqual(
+      expect.arrayContaining([
+        "ERRTRAQ_DATABASE_URL",
+        "ERRTRAQ_DATABASE_URL_INGEST",
+        "ERRTRAQ_DATABASE_URL_CONSUMER",
+        "ERRTRAQ_DATABASE_URL_NOTIFIER",
+      ]),
+    );
+    expect(workloads.consumer?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
+    expect(workloads.notifier?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
+  });
+  it("lists the workloads that receive each Secret key, the shared one never including ingest", () => {
+    const required = (
+      values.secrets as { required: { name: string; workloads: string[] }[] }
+    ).required;
+    const shared = required.find(
+      (item) => item.name === "ERRTRAQ_DATABASE_URL",
+    );
+    expect(shared?.workloads).not.toContain("ingest");
+    expect(
+      required.find((item) => item.name === "ERRTRAQ_DATABASE_URL_INGEST")
+        ?.workloads,
+    ).toEqual(["bootstrap", "ingest"]);
+  });
+  it("keeps a workload that hosts several roles on the shared credential", () => {
+    // The shared stack runs every role in one workload: nothing is withheld, no role user needed.
+    const { values: one } = kubernetesValues(resolveStack(sharedStack), {
+      imageDigest: digest,
+    });
+    expect(JSON.stringify(one)).not.toContain("ERRTRAQ_POSTGRES_SECRET_");
+  });
+});

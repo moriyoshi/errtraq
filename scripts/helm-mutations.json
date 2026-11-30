@@ -140,5 +140,11 @@
     "find": "{{- if not (and (eq (len $w.roles) 1) (has \"cron\" $w.roles)) }}",
     "replace": "{{- if not (or (has \"issuer\" $w.roles) (and (eq (len $w.roles) 1) (has \"cron\" $w.roles))) }}",
     "fixture": "issuer"
+  },
+  {
+    "name": "shared-database-secret-for-every-workload",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- range $name := .workload.secrets }}",
+    "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_DATABASE_URL\")) }}"
   }
 ]

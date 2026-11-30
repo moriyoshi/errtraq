@@ -12,6 +12,9 @@ bootstrap:
     ERRTRAQ_KV_REDIS_SECRET: "ERRTRAQ_REDIS_URL"
     ERRTRAQ_LOG_LEVEL: "info"
     ERRTRAQ_POSTGRES_SECRET: "ERRTRAQ_DATABASE_URL"
+    ERRTRAQ_POSTGRES_SECRET_CONSUMER: "ERRTRAQ_DATABASE_URL_CONSUMER"
+    ERRTRAQ_POSTGRES_SECRET_INGEST: "ERRTRAQ_DATABASE_URL_INGEST"
+    ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "ERRTRAQ_DATABASE_URL_NOTIFIER"
     ERRTRAQ_PUBLIC_INGEST_URL: "https://ingest.example.com"
   resources:
     limits:
@@ -21,6 +24,9 @@ bootstrap:
       memory: "256Mi"
   secrets:
     - "ERRTRAQ_DATABASE_URL"
+    - "ERRTRAQ_DATABASE_URL_CONSUMER"
+    - "ERRTRAQ_DATABASE_URL_INGEST"
+    - "ERRTRAQ_DATABASE_URL_NOTIFIER"
     - "ERRTRAQ_REDIS_URL"
   workload: "bootstrap"
 cronJobs:
@@ -71,9 +77,21 @@ secrets:
       workloads:
         - "api"
         - "bootstrap"
-        - "consumer"
         - "cron"
+    - name: "ERRTRAQ_DATABASE_URL_CONSUMER"
+      purpose: "primary"
+      workloads:
+        - "bootstrap"
+        - "consumer"
+    - name: "ERRTRAQ_DATABASE_URL_INGEST"
+      purpose: "primary"
+      workloads:
+        - "bootstrap"
         - "ingest"
+    - name: "ERRTRAQ_DATABASE_URL_NOTIFIER"
+      purpose: "primary"
+      workloads:
+        - "bootstrap"
         - "notifier"
     - name: "ERRTRAQ_NATS_CREDENTIALS"
       purpose: "ingest"
@@ -164,7 +182,7 @@ workloads:
       ERRTRAQ_BLOB_SECRET_ACCESS_KEY: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
       ERRTRAQ_KV_REDIS_SECRET: "ERRTRAQ_REDIS_URL"
       ERRTRAQ_LOG_LEVEL: "info"
-      ERRTRAQ_POSTGRES_SECRET: "ERRTRAQ_DATABASE_URL"
+      ERRTRAQ_POSTGRES_SECRET_CONSUMER: "ERRTRAQ_DATABASE_URL_CONSUMER"
       ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS: "ERRTRAQ_NATS_CREDENTIALS"
       ERRTRAQ_QUEUE_INGEST_NATS_STREAM: "errtraq_ingest"
       ERRTRAQ_QUEUE_NOTIFICATIONS_NATS_CREDENTIALS: "ERRTRAQ_NATS_CREDENTIALS"
@@ -184,7 +202,7 @@ workloads:
     roles:
       - "consumer"
     secrets:
-      - "ERRTRAQ_DATABASE_URL"
+      - "ERRTRAQ_DATABASE_URL_CONSUMER"
       - "ERRTRAQ_NATS_CREDENTIALS"
       - "ERRTRAQ_REDIS_URL"
       - "ERRTRAQ_S3_ACCESS_KEY_ID"
@@ -243,7 +261,7 @@ workloads:
       ERRTRAQ_INGEST_RATE_LIMIT: "60"
       ERRTRAQ_KV_REDIS_SECRET: "ERRTRAQ_REDIS_URL"
       ERRTRAQ_LOG_LEVEL: "info"
-      ERRTRAQ_POSTGRES_SECRET: "ERRTRAQ_DATABASE_URL"
+      ERRTRAQ_POSTGRES_SECRET_INGEST: "ERRTRAQ_DATABASE_URL_INGEST"
       ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS: "ERRTRAQ_NATS_CREDENTIALS"
       ERRTRAQ_QUEUE_INGEST_NATS_STREAM: "errtraq_ingest"
     http:
@@ -262,7 +280,7 @@ workloads:
     roles:
       - "ingest"
     secrets:
-      - "ERRTRAQ_DATABASE_URL"
+      - "ERRTRAQ_DATABASE_URL_INGEST"
       - "ERRTRAQ_NATS_CREDENTIALS"
       - "ERRTRAQ_REDIS_URL"
       - "ERRTRAQ_S3_ACCESS_KEY_ID"
@@ -279,7 +297,7 @@ workloads:
       - "/app/notifier/index.mjs"
     env:
       ERRTRAQ_LOG_LEVEL: "info"
-      ERRTRAQ_POSTGRES_SECRET: "ERRTRAQ_DATABASE_URL"
+      ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "ERRTRAQ_DATABASE_URL_NOTIFIER"
       ERRTRAQ_PUBLIC_API_URL: "https://errtraq.example.com"
       ERRTRAQ_QUEUE_NOTIFICATIONS_NATS_CREDENTIALS: "ERRTRAQ_NATS_CREDENTIALS"
       ERRTRAQ_QUEUE_NOTIFICATIONS_NATS_STREAM: "errtraq_notifications"
@@ -299,6 +317,6 @@ workloads:
       - "notifier"
     secrets:
       - "ERRTRAQ_ALERTS_OPS_URL"
-      - "ERRTRAQ_DATABASE_URL"
+      - "ERRTRAQ_DATABASE_URL_NOTIFIER"
       - "ERRTRAQ_NATS_CREDENTIALS"
     terminationGracePeriodSeconds: 60

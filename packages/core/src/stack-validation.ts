@@ -21,6 +21,7 @@ import {
   ALWAYS_SPLIT_ROLES,
   ARCHIVE_ROLE_DEFAULTS,
   artifact,
+  type Binding,
   CRON_JOBS,
   configBinding,
   configReferenceBindingName,
@@ -249,6 +250,38 @@ function accessRequirements(
     }
   return result;
 }
+/**
+ * A dedicated binding (a per-role credential) goes to a function that hosts exactly that role,
+ * and to the bootstrap function, which provisions it. Other functions need the shared credential.
+ */
+function dedicatedBindingApplies(
+  binding: Binding,
+  roles: readonly FunctionRole[],
+): boolean {
+  const role = binding.dedicatedTo;
+  if (role === undefined) return true;
+  return (
+    roles.includes("bootstrap") || (roles.length === 1 && roles[0] === role)
+  );
+}
+/** Drop the shared credential from a function that holds its own dedicated one. */
+function withoutSupersededBindings(
+  bindings: ScopedBinding[],
+  functions: readonly PhysicalFunction[],
+): ScopedBinding[] {
+  return bindings.filter((item) => {
+    if (!item.binding.withheldWhenDedicated) return true;
+    const roles = functions.find((fn) => fn.id === item.functionId)?.roles;
+    if (roles?.length !== 1) return true;
+    return !bindings.some(
+      (other) =>
+        other.functionId === item.functionId &&
+        other.selection === item.selection &&
+        other.binding.purpose === item.binding.purpose &&
+        other.binding.dedicatedTo === roles[0],
+    );
+  });
+}
 function deriveAccessFor(
   stack: StackConfig,
   functions: PhysicalFunction[],
@@ -289,7 +322,8 @@ function deriveAccessFor(
       for (const binding of sel.infra.bindings.filter(
         (b) =>
           b.purpose === row.purpose &&
-          (!b.capabilities || b.capabilities.includes(row.capability)),
+          (!b.capabilities || b.capabilities.includes(row.capability)) &&
+          dedicatedBindingApplies(b, fn.roles),
       ))
         if (
           !bindings.some(
@@ -349,11 +383,12 @@ function deriveAccessFor(
       }
     }
   }
+  const delivered = withoutSupersededBindings(bindings, functions);
   return {
     grants,
-    bindings,
+    bindings: delivered,
     secretReads: [
-      ...bindings
+      ...delivered
         .filter(
           (item) =>
             item.binding.kind === "secret" &&

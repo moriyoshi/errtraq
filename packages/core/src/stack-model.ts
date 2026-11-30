@@ -436,6 +436,19 @@ export interface Binding {
   platformType?: string;
   /** Defaults to identifier for compatibility; value is supplied externally, not generated. */
   secretDelivery?: "identifier" | "value";
+  /**
+   * A credential only this role uses (a per-role database user). It is delivered to a function
+   * whose roles are exactly `[dedicatedTo]`, and to the `bootstrap` function, which provisions it
+   * and holds the shared credential anyway. A function that hosts other roles as well never
+   * receives it, because it needs the shared credential.
+   */
+  dedicatedTo?: FunctionRole;
+  /**
+   * The shared credential the dedicated ones stand in for. It is withheld from a function that
+   * receives a binding of the same selection and purpose with `dedicatedTo` equal to that
+   * function's one role, so a pod that has its own credential does not also hold the shared one.
+   */
+  withheldWhenDedicated?: boolean;
 }
 export interface DerivedGrant {
   functionId: string;

@@ -10,12 +10,16 @@ import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
  * hook Job, and the operator's existing Postgres, Valkey, NATS and S3-compatible store. Every
  * `variable(...)` names a key of the Secret the operator creates; no value is in this file. The
  * notifier is split with its own queue (`per-topic`), so it pulls `notifications` and nothing else.
+ * The ingest, consumer and notifier workloads each connect as a PostgreSQL user of their own.
  */
 export default defineStack({
   name: "errtraq-k8s",
   providers: {},
   variables: {
     ERRTRAQ_DATABASE_URL: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_INGEST: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_CONSUMER: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_NOTIFIER: { type: "string", sensitive: false },
     ERRTRAQ_REDIS_URL: { type: "string", sensitive: false },
     ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
     ERRTRAQ_S3_ACCESS_KEY_ID: { type: "string", sensitive: false },
@@ -43,7 +47,18 @@ export default defineStack({
       consumer: { timeoutSec: 30 },
     },
   }),
-  store: postgres(variable("ERRTRAQ_DATABASE_URL")),
+  // The shared URL (the schema owner) goes to the workloads that have no user of their own and to
+  // the bootstrap Job, which creates and grants the role users; the internet-facing ingest pod
+  // holds only its read-only keys user.
+  store: postgres({
+    mode: "secret",
+    secret: variable("ERRTRAQ_DATABASE_URL"),
+    roleUsers: {
+      ingest: variable("ERRTRAQ_DATABASE_URL_INGEST"),
+      consumer: variable("ERRTRAQ_DATABASE_URL_CONSUMER"),
+      notifier: variable("ERRTRAQ_DATABASE_URL_NOTIFIER"),
+    },
+  }),
   queue: natsQueue({
     servers: ["nats://nats.messaging.svc:4222"],
     mode: "per-topic",

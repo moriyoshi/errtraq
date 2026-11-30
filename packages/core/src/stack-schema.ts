@@ -157,6 +157,8 @@ const descriptorSchema = z.strictObject({
       value: infraValue,
       platformType: z.string().min(1).optional(),
       secretDelivery: z.enum(["identifier", "value"]).optional(),
+      dedicatedTo: role.optional(),
+      withheldWhenDedicated: z.boolean().optional(),
     }),
   ),
   capabilities: z.record(

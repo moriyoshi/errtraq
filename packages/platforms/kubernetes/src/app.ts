@@ -421,8 +421,17 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           throw Object.assign(new Error(backend), { cause: error });
         });
       const { store, kv, blob } = adapters;
+      // An ingest-only workload may hold a database user that reads project keys and nothing else
+      // (per-role database users), so its probe is a key lookup that finds nothing.
+      const keysOnly = roles.length === 1 && roles[0] === "ingest";
       if (store)
-        probes.push(probe("store", () => store.projects.list(undefined, 1)));
+        probes.push(
+          probe("store", () =>
+            keysOnly
+              ? store.projects.getKey("errtraq-readiness-probe")
+              : store.projects.list(undefined, 1),
+          ),
+        );
       if (kv) probes.push(probe("kv", () => kv.get("errtraq/ready")));
       if (blob) probes.push(probe("blob", () => blob.head("cron/ready")));
       let timer: ReturnType<typeof setTimeout> | undefined;

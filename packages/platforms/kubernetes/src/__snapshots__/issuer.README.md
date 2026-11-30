@@ -63,7 +63,7 @@ Pods do not see a changed Secret until they restart (`kubectl rollout restart de
 
 - Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.
 - Every workload has its own ServiceAccount with no token mounted and no RBAC.
-- All roles share the database user in the connection Secret until per-role users exist.
+- All roles share the database user in the connection Secret. `roleUsers` on the `postgres` store gives a role a user of its own.
 - The NetworkPolicy needs a CNI that enforces it. `networkPolicy.ingressFrom` is required while it is enabled.
 - Use a queue with one physical queue per topic (`per-topic` mode) when the notifier role is present: each workload pulls only the queues it owns.
 - Subcharts for Postgres, Valkey and NATS exist for quick starts only. They are off by default and are not for production.

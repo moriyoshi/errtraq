@@ -17,6 +17,12 @@ import {
   cloudSqlInfra,
   cloudSqlRuntimeSchema,
 } from "./postgres-cloudsql.js";
+import {
+  ROLE_USER_ROLES,
+  type RoleUserName,
+  roleSecretBinding,
+  SHARED_SECRET_BINDING,
+} from "./postgres-roles.js";
 
 /** Binding that delivers the administrator secret ARN to the bootstrap role only. */
 export const ADMIN_SECRET_BINDING = "ERRTRAQ_POSTGRES_ADMIN_SECRET";
@@ -85,7 +91,16 @@ export const infra: InfraDescriptor<Config> = {
 };
 export type { CloudSqlIamConfig } from "./postgres-cloudsql.js";
 export type PostgresIamConfig = z.input<typeof iamSchema>;
-export type PostgresSecretConfig = { mode: "secret"; secret: VariableRef };
+export type PostgresSecretConfig = {
+  mode: "secret";
+  secret: VariableRef;
+  /**
+   * One connection secret per role, each naming its own database user. The workload that hosts
+   * exactly that role receives it instead of `secret`; the bootstrap workload receives all of them
+   * (it creates and grants the users), and a workload that hosts several roles keeps `secret`.
+   */
+  roleUsers?: Partial<Record<RoleUserName, VariableRef>>;
+};
 /** Existing database: a secret identifier or a role-bound RDS IAM identity. */
 export function postgres(
   input:
@@ -99,9 +114,30 @@ export function postgres(
     if (
       !isVariableRef(secret) ||
       (!isVariableRef(input) &&
-        Object.keys(input).some((key) => !["mode", "secret"].includes(key)))
+        Object.keys(input).some(
+          (key) => !["mode", "secret", "roleUsers"].includes(key),
+        ))
     )
       throw new Error("Invalid Postgres secret authentication configuration");
+    const roleUsers = isVariableRef(input) ? undefined : input.roleUsers;
+    if (roleUsers !== undefined) {
+      const entries = Object.entries(roleUsers);
+      if (
+        typeof roleUsers !== "object" ||
+        roleUsers === null ||
+        Array.isArray(roleUsers) ||
+        entries.some(
+          ([role, ref]) =>
+            !(ROLE_USER_ROLES as readonly string[]).includes(role) ||
+            !isVariableRef(ref),
+        ) ||
+        new Set([secret.name, ...entries.map(([, ref]) => ref.name)]).size !==
+          entries.length + 1
+      )
+        throw new Error(
+          `Invalid Postgres roleUsers: keys must be among ${ROLE_USER_ROLES.join(", ")}, values variables, and every secret distinct`,
+        );
+    }
     return {
       manifest: {
         ...manifest,
@@ -109,18 +145,37 @@ export function postgres(
         capabilities: {
           ...manifest.capabilities,
           authorizationScope:
-            "Secrets Manager supplies one PostgreSQL user; PostgreSQL privileges enforce read, write and delete.",
+            roleUsers && Object.keys(roleUsers).length
+              ? `Each of the roles ${Object.keys(roleUsers).join(", ")} has its own PostgreSQL user, limited by table privileges to what the role's code uses; the other roles share one user.`
+              : "Secrets Manager supplies one PostgreSQL user; PostgreSQL privileges enforce read, write and delete.",
         },
       },
       infra: {
         ...infra,
         bindings: [
           {
-            name: "ERRTRAQ_POSTGRES_SECRET",
+            name: SHARED_SECRET_BINDING,
             kind: "secret",
             purpose: "primary",
             value: secret,
+            ...(roleUsers && Object.keys(roleUsers).length
+              ? { withheldWhenDedicated: true }
+              : {}),
           },
+          ...ROLE_USER_ROLES.flatMap((role) => {
+            const ref = roleUsers?.[role];
+            return ref
+              ? [
+                  {
+                    name: roleSecretBinding(role),
+                    kind: "secret" as const,
+                    purpose: "primary",
+                    value: ref,
+                    dedicatedTo: role,
+                  },
+                ]
+              : [];
+          }),
         ],
       },
       runtimeModule: "@moriyoshi/errtraq-store-sql/postgres",

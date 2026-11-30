@@ -332,6 +332,8 @@ try {
   // 1. The namespace, the Secrets and the S3-compatible store.
   must(kubectl(["create", "namespace", namespace]), "create namespace");
   const pg = secret(),
+    pgIngest = secret(),
+    pgConsumer = secret(),
     vk = secret(),
     nats = secret(),
     s3Key = `AK${secret().slice(0, 16)}`,
@@ -349,6 +351,9 @@ try {
     secretObject("lane-nats", { token: nats }),
     secretObject(`${STACK_NAME}-secrets`, {
       ERRTRAQ_DATABASE_URL: `postgres://errtraq:${pg}@${RELEASE}-postgresql:5432/errtraq`,
+      // Per-role database users: the bootstrap Job creates them with these passwords.
+      ERRTRAQ_DATABASE_URL_INGEST: `postgres://errtraq_ingest:${pgIngest}@${RELEASE}-postgresql:5432/errtraq`,
+      ERRTRAQ_DATABASE_URL_CONSUMER: `postgres://errtraq_consumer:${pgConsumer}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_REDIS_URL: `redis://:${vk}@${RELEASE}-valkey:6379`,
       ERRTRAQ_NATS_CREDENTIALS: nats,
       ERRTRAQ_S3_ACCESS_KEY_ID: s3Key,
@@ -524,6 +529,69 @@ try {
         `${component} holds nothing of the issuer`,
       );
     }
+  // Per-role database users: the ingest pod holds its own credential and neither the shared one
+  // (the schema owner's) nor anything else of the database; the database refuses that user
+  // anything beyond reading the project keys.
+  for (const pod of podsOf("ingest")) {
+    const names = envOfPod(pod);
+    assert.ok(names.includes("ERRTRAQ_DATABASE_URL_INGEST"), "ingest own user");
+    assert.ok(
+      !names.includes("ERRTRAQ_DATABASE_URL") &&
+        !names.includes("ERRTRAQ_POSTGRES_SECRET") &&
+        !names.includes("ERRTRAQ_DATABASE_URL_CONSUMER"),
+      `the ingest pod holds a shared or foreign database credential: ${names.join(",")}`,
+    );
+  }
+  for (const pod of podsOf("consumer"))
+    assert.ok(
+      !envOfPod(pod).includes("ERRTRAQ_DATABASE_URL"),
+      "the consumer pod holds the shared database credential",
+    );
+  const psql = (user, password, sql) =>
+    inNs([
+      "exec",
+      `${RELEASE}-postgresql-0`,
+      "--",
+      "env",
+      `PGPASSWORD=${password}`,
+      "psql",
+      "-h",
+      "127.0.0.1",
+      "-U",
+      user,
+      "-d",
+      "errtraq",
+      "-tAc",
+      sql,
+    ]);
+  assert.equal(
+    psql("errtraq_ingest", pgIngest, "select count(*) from keys").status,
+    0,
+    "the ingest user reads keys",
+  );
+  for (const sql of [
+    "select 1 from events",
+    "select 1 from projects",
+    "delete from keys",
+    "insert into keys (pk, data) values ('x', '{}')",
+    "create table intruder (x int)",
+  ]) {
+    const refused = psql("errtraq_ingest", pgIngest, sql);
+    assert.notEqual(
+      refused.status,
+      0,
+      `the ingest user must be refused: ${sql}`,
+    );
+    assert.match(refused.stderr, /permission denied/, sql);
+  }
+  assert.notEqual(
+    psql("errtraq_consumer", pgConsumer, "select 1 from keys").status,
+    0,
+    "the consumer user must not read keys",
+  );
+  log(
+    "database users: ingest and consumer have their own; the ingest user is refused beyond keys",
+  );
   json(["get", "service", `${RELEASE}-issuer`]);
   log(
     "issuer: its own Deployment and Service; signing key and settings in that pod only",
