@@ -295,7 +295,7 @@ export const configSchema = z
         "tokenIssuer is required with the issuer role and invalid without it",
       );
     if (issuerRole && config.tokenIssuer !== undefined) {
-      const issuerProblem = tokenIssuerProblem(config);
+      const issuerProblem = tokenIssuerProblem(config, { mtls: true });
       if (issuerProblem) issue(issuerProblem);
       else if (
         deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >

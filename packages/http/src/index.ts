@@ -2,6 +2,7 @@ export * from "./api.js";
 export * from "./auth.js";
 export * from "./aws-iam-auth.js";
 export * from "./client-auth.js";
+export * from "./client-cert-auth.js";
 export * from "./identity-proxy.js";
 export * from "./ingest.js";
 export * from "./issuer-app.js";

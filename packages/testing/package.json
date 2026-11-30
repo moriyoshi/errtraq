@@ -8,6 +8,11 @@
       "development": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./x509": {
+      "development": "./src/x509-fixture.ts",
+      "types": "./dist/x509-fixture.d.ts",
+      "import": "./dist/x509-fixture.js"
     }
   },
   "files": [

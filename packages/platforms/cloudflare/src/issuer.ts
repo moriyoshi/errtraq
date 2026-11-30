@@ -4,7 +4,49 @@ import {
   type PublicKeyTokenSigner,
   parseDeliveredIssuerConfig,
 } from "@moriyoshi/errtraq-core/runtime";
-import { createIssuerApp } from "@moriyoshi/errtraq-http";
+import {
+  type ClientCertificate,
+  createIssuerApp,
+  normalizeThumbprint,
+} from "@moriyoshi/errtraq-http";
+
+/**
+ * The client certificate as Cloudflare's edge reports it (`request.cf.tlsClientAuth`, filled by the
+ * edge from the TLS handshake; a client cannot set it, unlike a header). `certVerified` must be
+ * `SUCCESS` and the certificate not revoked for the chain to count as verified. The edge exposes no
+ * SANs, so SAN entries never match here. Documented fields:
+ * https://developers.cloudflare.com/ssl/client-certificates/client-certificate-variables/
+ */
+export function cloudflareClientCertificate(
+  request: Request,
+): ClientCertificate | undefined {
+  const auth = (request as { cf?: { tlsClientAuth?: Record<string, unknown> } })
+    .cf?.tlsClientAuth;
+  if (auth?.certPresented !== "1" || !auth) return undefined;
+  const text = (key: string) =>
+    typeof auth[key] === "string" && auth[key]
+      ? (auth[key] as string)
+      : undefined;
+  const fingerprint = text("certFingerprintSHA256");
+  if (!fingerprint) return undefined;
+  const seconds = (key: string) => {
+    const value = text(key);
+    const ms = value === undefined ? Number.NaN : Date.parse(value);
+    return Number.isNaN(ms) ? undefined : Math.floor(ms / 1000);
+  };
+  const notBefore = seconds("certNotBefore");
+  const notAfter = seconds("certNotAfter");
+  const subjectDn = text("certSubjectDNRFC2253");
+  const issuerDn = text("certIssuerDNRFC2253");
+  return {
+    chainVerified: auth.certVerified === "SUCCESS" && auth.certRevoked !== "1",
+    ...(subjectDn ? { subjectDn } : {}),
+    ...(issuerDn ? { issuerDn } : {}),
+    fingerprintSha256: normalizeThumbprint(fingerprint),
+    ...(notBefore === undefined ? {} : { notBefore }),
+    ...(notAfter === undefined ? {} : { notAfter }),
+  };
+}
 
 export interface IssuerFetchOptions {
   signer: PublicKeyTokenSigner;
@@ -31,6 +73,7 @@ export function createIssuerFetch(
     signer: options.signer,
     issuer: delivered.issuer,
     audience: delivered.audience,
+    peerCertificate: cloudflareClientCertificate,
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.now ? { now: options.now } : {}),
   });

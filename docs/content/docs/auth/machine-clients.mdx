@@ -144,6 +144,48 @@ pnpm exec errtraq token secret generate
   secret to the application. The old secret stops working when the new config is live (there is no overlap, so
   switch both at once, or add a second client entry for the new secret first and remove the old one afterwards).
 
+## Client certificates (mTLS), opt-in
+
+Off unless a client names it, and available on two platforms only: the standalone issuer (which terminates TLS
+itself) and Cloudflare Workers (the edge verifies the certificate). The other platforms refuse the configuration, at
+stack validation and again at start-up: a certificate forwarded in a header (by an ingress, a load balancer or API
+Gateway) is never trusted, because nothing in the stack can prove the proxy is the only way to reach the issuer.
+
+Two methods, both RFC 8705 without certificate-bound tokens (the issued token is an ordinary bearer token and the
+metadata says `tls_client_certificate_bound_access_tokens: false`):
+
+```ts
+// PKI: the chain is verified against your CA, then the entry says which certificate is this client.
+{ id: "ci", org: "my-org", scopes: ["event:write"],
+  auth: { method: "tls_client_auth", subjectDn: "CN=ci,O=Acme", issuerDn: "CN=Acme CA" } },
+// or by SAN: sanDns, sanUri or sanEmail (at least one of subjectDn and the SANs is required)
+
+// Self-signed: no CA; pin the certificate by SHA-256 thumbprint (list two while rotating).
+{ id: "ci-2", org: "my-org", scopes: ["event:write"],
+  auth: { method: "self_signed_tls_client_auth", certificateSha256: ["<64 lowercase hex>"] } },
+```
+
+The thumbprint is `openssl x509 -in client.pem -noout -fingerprint -sha256`, lowercased and without the colons.
+RFC 8705 registers the public key of a self-signed certificate; errtraq pins the certificate instead (what Cloudflare
+exposes), so a renewed certificate needs its thumbprint added.
+
+The client sends `client_id` in the form body and presents its certificate in the TLS handshake:
+`curl --cert client.pem --key client.key -d grant_type=client_credentials -d client_id=ci https://tokens.example.com/token`.
+A request that also carries an assertion, a secret or an `Authorization` header uses that method instead. Expiry is
+checked against the certificate's own dates. Every failure (wrong CA, expired, wrong subject, unknown thumbprint, no
+certificate) is the same `invalid_client`; the audit log has the client, the method and the certificate's SHA-256
+fingerprint, never the certificate.
+
+- Standalone: `tokenIssuer.tls: { certFile, keyFile, clientCaFile }` makes the issuer listener HTTPS and requests a
+  client certificate. `clientCaFile` is the only trust anchor (the system roots are never used) and is required for
+  `tls_client_auth`. `publicUrl` must be the HTTPS origin clients use.
+- Cloudflare: enable mTLS for the issuer's hostname (API Shield) and upload your CA. The Worker reads
+  `request.cf.tlsClientAuth`, which the edge fills in and a client cannot set. `tls_client_auth` needs
+  `certVerified` of `SUCCESS` and a certificate that is not revoked. The edge reports no SANs, so use `subjectDn`
+  there; a WAF rule can additionally block certificate-less requests, but the issuer refuses them either way.
+- Revocation is removing the entry and redeploying (and, on Cloudflare, the edge's revocation status). errtraq does
+  not consult CRLs or OCSP.
+
 ## On the cloud platforms
 
 The `tokenIssuer` settings (`publicUrl`, lifetimes, `clients`) and the `errtraq` entry in `issuers` are the same as on

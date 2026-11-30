@@ -64,6 +64,13 @@ function issuerListenerSchema(references: boolean) {
     host: text.optional(),
     port: (references ? configReference(port) : port).optional(),
     signer: signerSchema(text),
+    tls: z
+      .strictObject({
+        certFile: text,
+        keyFile: text,
+        clientCaFile: text.optional(),
+      })
+      .optional(),
   });
 }
 /** The first problem in `tokenIssuer`, or undefined: shape of the listener and signer, then core policy. */
@@ -73,7 +80,7 @@ function tokenIssuerSettingsProblem(
 ): string | undefined {
   if (config.tokenIssuer === undefined) return undefined;
   if (!isObject(config.tokenIssuer)) return "tokenIssuer must be an object";
-  const { host, port, signer, ...policy } = config.tokenIssuer as Record<
+  const { host, port, signer, tls, ...policy } = config.tokenIssuer as Record<
     string,
     unknown
   >;
@@ -81,6 +88,7 @@ function tokenIssuerSettingsProblem(
     host,
     port,
     signer,
+    tls,
   });
   if (!shape.success) {
     const issue = shape.error.issues[0];
@@ -90,10 +98,29 @@ function tokenIssuerSettingsProblem(
         : issue?.message
     }`;
   }
-  return tokenIssuerProblem(
+  const problem = tokenIssuerProblem(
     { tokenIssuer: policy, issuers: config.issuers },
-    { resolved: !references },
+    { resolved: !references, mtls: true },
   );
+  if (problem) return problem;
+  // mTLS needs the issuer's own TLS listener (design section 4.4.1): the TLS stack is the verifier.
+  const methods = new Set(
+    (Array.isArray(policy.clients) ? policy.clients : []).map(
+      (client) => (client as { auth?: { method?: unknown } })?.auth?.method,
+    ),
+  );
+  const tlsConfig = tls as { clientCaFile?: string } | undefined;
+  if (
+    (methods.has("tls_client_auth") ||
+      methods.has("self_signed_tls_client_auth")) &&
+    !tlsConfig
+  )
+    return "tokenIssuer.tls { certFile, keyFile } is required with an mTLS client: the issuer terminates TLS itself";
+  if (methods.has("tls_client_auth") && !tlsConfig?.clientCaFile)
+    return "tokenIssuer.tls.clientCaFile is required with a tls_client_auth client: the CA the client certificates chain to";
+  if (tlsConfig && !methods.has("tls_client_auth") && tlsConfig.clientCaFile)
+    return "tokenIssuer.tls.clientCaFile is only for tls_client_auth clients";
+  return undefined;
 }
 /** Default port of the issuer's own listener. */
 export const TOKEN_ISSUER_DEFAULT_PORT = 8788;

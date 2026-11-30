@@ -5,6 +5,8 @@ import {
   type TokenIssuerSettings,
 } from "@moriyoshi/errtraq-core/runtime";
 import { AWS_IAM_ASSERTION_TYPE, awsIamAuthenticator } from "./aws-iam-auth.js";
+import type { ClientCertificate } from "./client-cert-auth.js";
+import { mtlsAuthenticators } from "./client-cert-auth.js";
 import { timingSafeEqual } from "./identity-proxy.js";
 import {
   AuthError,
@@ -33,6 +35,11 @@ export interface ClientAuthRequest {
   tokenEndpoint: string;
   /** Seconds since the epoch. */
   now: number;
+  /**
+   * The verified client certificate of the connection, from the platform's TLS layer or edge only
+   * (never from a header; design section 4.4.1).
+   */
+  clientCertificate?: ClientCertificate;
 }
 export type ClientAuthResult =
   | {
@@ -45,6 +52,8 @@ export type ClientAuthResult =
         kid?: string;
         /** The verified IAM ARN (`aws-iam`): shown in the audit log only. */
         principal?: string;
+        /** SHA-256 of the client certificate (mTLS): shown in the audit log only. */
+        certificate?: string;
       };
     }
   | {
@@ -167,6 +176,7 @@ export function authenticatorsFor(
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
     );
+  list.push(...mtlsAuthenticators({ clients: settings.clients }));
   return list;
 }
 

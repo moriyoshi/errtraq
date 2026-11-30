@@ -11,6 +11,9 @@
     "paths": {
       "@moriyoshi/errtraq-core": ["packages/core/src/index.ts"],
       "@moriyoshi/errtraq-testing": ["packages/testing/src/index.ts"],
+      "@moriyoshi/errtraq-testing/x509": [
+        "packages/testing/src/x509-fixture.ts"
+      ],
       "@moriyoshi/errtraq-http": ["packages/http/src/index.ts"],
       "@moriyoshi/errtraq-cli": ["packages/cli/src/index.ts"],
       "@moriyoshi/errtraq-cli/standalone-entry": [

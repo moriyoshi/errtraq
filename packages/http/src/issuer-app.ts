@@ -1,5 +1,6 @@
 import {
   type Logger,
+  MTLS_AUTH_METHODS,
   mintErrtraqJwt,
   type PublicKeyTokenSigner,
   parseScopeParameter,
@@ -12,6 +13,7 @@ import {
   type ClientAuthenticator,
   type ClientAuthResult,
 } from "./client-auth.js";
+import type { ClientCertificate } from "./client-cert-auth.js";
 
 /** Largest form body the token endpoint reads. */
 const MAX_BODY_BYTES = 8 * 1024;
@@ -29,6 +31,16 @@ export interface IssuerAppOptions {
   authenticators?: readonly ClientAuthenticator[];
   /** Reaches STS for the `aws-iam` method (the issuer's only outbound call); replaced in tests. */
   fetch?: typeof fetch;
+  /**
+   * The mTLS source (design section 4.4.1): the verified client certificate of this request, taken
+   * from the TLS layer or the edge that terminated it (`env` is Hono's per-request environment).
+   * Never derived from a header. Required when a client uses an mTLS method, which otherwise
+   * fails at initialization.
+   */
+  peerCertificate?: (
+    request: Request,
+    env: unknown,
+  ) => ClientCertificate | undefined;
   logger?: Pick<Logger, "info" | "warn" | "error">;
   /** Seconds since the epoch. */
   now?: () => number;
@@ -116,6 +128,13 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
   const clients = new Map(
     settings.clients.map((client) => [client.id, client]),
   );
+  const mtlsClient = settings.clients.find((client) =>
+    (MTLS_AUTH_METHODS as readonly string[]).includes(client.auth.method),
+  );
+  if (mtlsClient && !options.peerCertificate)
+    throw new Error(
+      `Client ${mtlsClient.id} uses ${mtlsClient.auth.method}, but this platform supplies no verified client certificate (a forwarded certificate header is never trusted)`,
+    );
   const methods = authenticators.flatMap((a) =>
     a.method === "client_secret"
       ? ["client_secret_basic", "client_secret_post"]
@@ -186,11 +205,13 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
         "Only client_credentials is supported",
       );
 
+    const clientCertificate = options.peerCertificate?.(c.req.raw, c.env);
     const request = {
       params,
       headers: c.req.raw.headers,
       tokenEndpoint,
       now: now(),
+      ...(clientCertificate ? { clientCertificate } : {}),
     };
     const applying = authenticators.filter((a) => a.applies(request));
     // RFC 6749 2.3: one authentication method per request.
@@ -280,6 +301,9 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
       ...(result.evidence.principal
         ? { principal: result.evidence.principal }
         : {}),
+      ...(result.evidence.certificate
+        ? { certificate: result.evidence.certificate }
+        : {}),
     });
     return c.json({
       access_token: token,
@@ -305,6 +329,12 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
       grant_types_supported: ["client_credentials"],
       token_endpoint_auth_methods_supported: methods,
       token_endpoint_auth_signing_alg_values_supported: ["ES256"],
+      // Issued tokens are bearer tokens: no `cnf` `x5t#S256` binding (design section 4.4.1).
+      ...(methods.some((m) =>
+        (MTLS_AUTH_METHODS as readonly string[]).includes(m),
+      )
+        ? { tls_client_certificate_bound_access_tokens: false }
+        : {}),
     });
   });
   // Nothing else is served: no UI, no health detail beyond liveness.

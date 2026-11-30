@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { createServer as createHttpsServer } from "node:https";
 import { resolve as resolvePath } from "node:path";
 import { serve } from "@hono/node-server";
 import {
@@ -63,6 +64,11 @@ import {
   DEV_ISSUER_PATH,
   DEV_SUBJECT,
 } from "./dev-issuer.js";
+import {
+  type IssuerTlsConfig,
+  issuerTlsOptions,
+  peerCertificateFrom,
+} from "./issuer-tls.js";
 import {
   configSchema,
   devIssuerProblem,
@@ -257,10 +263,12 @@ export function create({
       host,
       port,
       signer: signerConfig,
+      tls,
       ...policy
     } = cfg.tokenIssuer as {
       host?: string;
       port?: number;
+      tls?: IssuerTlsConfig;
       signer: { keyFile?: string; secretId?: string };
     };
     const errtraq = errtraqIssuerOf(cfg.issuers);
@@ -307,15 +315,26 @@ export function create({
       throw new Error(
         `The token issuer's signing key (kid ${signer.kid}) is not in the errtraq issuer's jwks; add the output of "errtraq keys public"`,
       );
+    // mTLS (design section 4.4.1): the issuer terminates TLS itself, so the verified certificate
+    // comes from the socket; the stack validation already required `tls` and the CA for the methods.
+    const tlsOptions = tls
+      ? await issuerTlsOptions(tls, resolvePath)
+      : undefined;
     return {
       host: listenHost,
       port: listenPort,
       settings,
+      ...(tlsOptions ? { tlsOptions } : {}),
       app: createIssuerApp({
         settings,
         signer,
         issuer: errtraq.issuer,
         audience: errtraq.audience || ERRTRAQ_DEFAULT_AUDIENCE,
+        ...(tlsOptions
+          ? {
+              peerCertificate: peerCertificateFrom(tlsOptions.ca !== undefined),
+            }
+          : {}),
         logger,
       }),
     };
@@ -832,7 +851,13 @@ export function create({
             fetch: tokenIssuer.app.fetch,
             hostname: tokenIssuer.host,
             port: tokenIssuer.port,
-          });
+            ...(tokenIssuer.tlsOptions
+              ? {
+                  createServer: createHttpsServer,
+                  serverOptions: tokenIssuer.tlsOptions,
+                }
+              : {}),
+          } as Parameters<typeof serve>[0]);
           const listening = issuerServer;
           await new Promise<void>((resolve, reject) => {
             listening.once("listening", resolve);

@@ -110,6 +110,13 @@ credentials five minutes before they expire.
   off for the issuer and enforce it at an egress gateway or a CNI that understands FQDNs. With egress control off (the
   chart's default) every pod, the issuer included, can reach any address.
 
+## Client certificates
+
+Not available yet. mTLS here would mean the issuer terminating TLS in the pod (the chart does not mount a TLS Secret
+or pass TLS through the ingress yet); a certificate forwarded by an ingress is never trusted. A client with an mTLS
+method fails stack validation and the pod would refuse to start. See
+[Client certificates (mTLS)](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
 ## Operating it
 
 - Clients get a URL to the issuer host; the endpoint, the wire format and the client libraries are the same as

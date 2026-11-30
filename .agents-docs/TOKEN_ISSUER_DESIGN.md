@@ -318,6 +318,61 @@ The bridge as built:
 - Verdict: not recommended; defer unless an owner has an existing mTLS fleet. Everything it provides, (a) gives with
   less infrastructure.
 
+#### 4.4.1 As designed and built (TI-g, 2026-11-30)
+
+Owner decision D12: "opt-in". mTLS is a per-client method, off unless a client names it, and a stack without such a
+client behaves exactly as before. Two RFC 8705 methods are offered:
+
+- `tls_client_auth` (PKI): the TLS layer validated the certificate chain to a CA the operator configured; the client
+  entry then pins which certificate it is: `subjectDn` (RFC 2253 string) or one of `sanDns`, `sanUri`, `sanEmail`,
+  and optionally `issuerDn` (needed when several CAs are trusted, so that one CA's `CN=ci` is not another's).
+  `{ method: "tls_client_auth", subjectDn?, sanDns?, sanUri?, sanEmail?, issuerDn? }` with at least one of the first
+  four.
+- `self_signed_tls_client_auth`: no CA; the entry lists SHA-256 thumbprints of the accepted certificates (up to 5, so a
+  rotation overlaps): `{ method: "self_signed_tls_client_auth", certificateSha256: ["<64 hex>"] }`. Deviation from RFC
+  8705, which registers the certificate's public key as a JWK: pinning the certificate thumbprint works on every
+  platform that can offer the method (Cloudflare exposes the fingerprint, not the key) and a key-only rotation is
+  just a second thumbprint. Possession of the key is proven by the TLS handshake itself.
+
+Where the chain is verified. The core and http code contain no X.509 parser (Web APIs only), so neither method
+validates a chain there; the chain check belongs to the TLS terminator, as RFC 8705 section 2.1 intends. The platform
+hands the app a normalized `ClientCertificate` (`chainVerified`, subject and issuer DN, SANs, SHA-256 fingerprint,
+validity) through a separate, typed channel (`IssuerAppOptions.peerCertificate`), never from request headers. The
+authenticator takes it from there: the `client_id` form parameter is required and selects the entry (a certificate is
+never searched across clients), the entry's method must match, PKI needs `chainVerified`, validity is re-checked
+against `now` (no skew), then the DN or SAN or thumbprint must match. Every failure is the generic `invalid_client`.
+The method applies only when a verified certificate is present and the request carries no other client credential
+(an `Authorization` header, `client_assertion*` or `client_secret`), so a client that authenticates another way over an
+mTLS listener is not disturbed.
+
+Per platform (the trust mechanism decides):
+
+| Platform | Decision | Trust mechanism |
+|---|---|---|
+| standalone | accepted | the issuer terminates TLS itself: `tokenIssuer.tls { certFile, keyFile, clientCaFile? }`, Node `https` with `requestCert`; `chainVerified` is the TLS stack's own `authorized` against exactly `clientCaFile` (never the system roots) |
+| Cloudflare | accepted | `request.cf.tlsClientAuth`, filled by the edge from the handshake; a client cannot set it. PKI needs `certVerified === "SUCCESS"` and `certRevoked !== "1"`. The edge exposes no SANs, so SAN entries never match there (use `subjectDn`); the operator must enable mTLS on the issuer host (a WAF rule may or may not block certificate-less requests: the issuer refuses them itself) |
+| Kubernetes | design accepts in-process TLS only; wiring deferred (TODO) | the chart would have to mount a TLS Secret and the ingress pass TLS through; an ingress that verifies and forwards a certificate header is refused (below) |
+| AWS Lambda function URL | refused | no client-certificate support. API Gateway HTTP API mTLS fills `requestContext.authentication.clientCert` (not forgeable), but it changes the platform shape (custom domain, truststore in S3, disabled default endpoint) and hands over a PEM that needs an X.509 parser; follow-up if asked |
+| Cloud Run | refused | an external HTTPS load balancer with mTLS can forward certificate headers, but nothing in the stack can prove that the load balancer is the only path to the service (a `run.app` URL or another ingress route reaches it without the header being set by Google) |
+
+A forwarded certificate header is never trusted: there is no code path that reads one. A reverse proxy cannot sign a
+header the way `proxyAuth` assertions are signed, and "the proxy is the sole network path" is something the stack
+config cannot assert, so a header-forwarding mode is not offered at all. Refusal at configuration time: stack
+validation of every platform other than standalone and Cloudflare rejects these two methods, and `createIssuerApp`
+throws at initialization when a client uses them but the platform supplied no certificate source (so a Lambda, Cloud
+Run or Kubernetes issuer cannot start with them).
+
+Audit: the log line carries `method`, `client` and the certificate's SHA-256 fingerprint and, for `tls_client_auth`,
+the matched subject DN; never the certificate body or a chain. Metadata lists `tls_client_auth` and
+`self_signed_tls_client_auth` in `token_endpoint_auth_methods_supported` and `tls_client_certificate_bound_access_tokens:
+false`.
+
+Out of scope: certificate-bound access tokens (`cnf` `x5t#S256`). They also need the API to compare the presented
+certificate on every request, which makes it a TLS terminator too; the issued tokens stay bearer tokens like the other
+methods'. CRL and OCSP are not consulted by errtraq; revocation is "remove the entry" (and, on Cloudflare, the edge's
+`certRevoked`). Replay of a certificate is not a threat in itself (the handshake proves key possession), but a stolen
+private key mints tokens inside the client's ceiling until the entry is removed, like any other method.
+
 ### 4.5 Comparison
 
 | | Application holds | Issuer stores | Rotation | Revocation | Offline-testable | Platforms |
@@ -339,7 +394,7 @@ A combination, delivered in this order, with every method selectable per client:
    documented recipes; the issuer does no OIDC token exchange.
 3. `client_secret` (b) as an explicit per-client opt-in (`method: "client_secret"`), documented as the weakest
    choice, for `curl`-only scripts. Off unless a client names it.
-4. mTLS (d): not implemented; revisit on request (Open question Q8).
+4. mTLS (d): opt-in per client (D12), standalone and Cloudflare only: section 4.4.1.
 
 Decided by the owner (D5 as narrowed by D9 and D10); the design keeps the methods behind one `ClientAuthenticator` interface
 (`authenticate(request) -> { clientId, evidence } | refusal`) so that adding one never touches policy or signing.

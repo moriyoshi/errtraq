@@ -60,6 +60,12 @@ service.
 | Environment | `ERRTRAQ_SIGNER_KEY_VERSION` (the key version's resource name) and `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes and the client registry: public keys and ids, no secret). Both reach this service only. |
 | Credentials | The service account's own metadata-server token. No key file. |
 
+## Client certificates
+
+Not available. Cloud Run has no client-certificate authentication of its own, and a certificate forwarded by an
+external load balancer cannot be trusted (the service is reachable by other routes), so a client with an mTLS method
+fails stack validation. See [Client certificates (mTLS)](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
 ## Rotating the signing key
 
 Cloud KMS asymmetric keys cannot rotate in place. Create a second signer, list both public keys in the `errtraq`

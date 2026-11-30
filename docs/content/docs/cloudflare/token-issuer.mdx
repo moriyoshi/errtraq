@@ -66,6 +66,12 @@ pnpm exec errtraq keys public --key ./issuer-keys/errtraq-private.jwk   # the va
 Because Workers grant access by binding presence, "no store access" here means the Worker has no store binding at all,
 which is the strongest form: there is nothing to widen.
 
+## Client certificates
+
+The Worker can authenticate clients by mTLS (`tls_client_auth`, `self_signed_tls_client_auth`) from the edge's
+verification in `request.cf.tlsClientAuth`; it is opt-in per client. See
+[Client certificates (mTLS)](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
 ## Rotating the signing key
 
 Generate a new key, list both public keys in the `ISSUER_JWKS` variable, apply, set the new secret on the issuer Worker,

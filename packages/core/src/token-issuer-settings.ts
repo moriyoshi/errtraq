@@ -68,10 +68,37 @@ export interface ClientSecretAuthSetting {
   /** `sha256:` and 64 lowercase hex digits. */
   secretHash: string;
 }
+/**
+ * mTLS, PKI mode (RFC 8705, design section 4.4.1): the TLS layer validated the chain to a configured
+ * CA; the client is the certificate with this subject DN (RFC 2253) or SAN. Opt-in per client.
+ */
+export interface TlsClientAuthSetting {
+  method: "tls_client_auth";
+  subjectDn?: string;
+  sanDns?: string;
+  sanUri?: string;
+  sanEmail?: string;
+  /** Pins the CA when several are trusted. */
+  issuerDn?: string;
+}
+/** mTLS with self-signed certificates: the accepted certificates are pinned by SHA-256 thumbprint. */
+export interface SelfSignedTlsClientAuthSetting {
+  method: "self_signed_tls_client_auth";
+  /** 64 lowercase hex digits each, at most 5 (a rotation overlap). */
+  certificateSha256: string[];
+}
 export type ClientAuthSetting =
   | PrivateKeyJwtAuthSetting
   | AwsIamAuthSetting
-  | ClientSecretAuthSetting;
+  | ClientSecretAuthSetting
+  | TlsClientAuthSetting
+  | SelfSignedTlsClientAuthSetting;
+
+/** The mTLS methods: a platform must be able to hand over a verified client certificate to offer them. */
+export const MTLS_AUTH_METHODS = [
+  "tls_client_auth",
+  "self_signed_tls_client_auth",
+] as const;
 
 /** Where the issuer may send a client's signed request: the regional STS endpoints, as an explicit list. */
 export interface AwsIamSettings {
@@ -230,8 +257,82 @@ function awsIamSettings(value: unknown, at: string): AwsIamSettings {
   return { stsRegions: [...new Set(regions as string[])] };
 }
 
+const THUMBPRINT = /^[0-9a-f]{64}$/;
+function dnText(value: unknown, at: string): string {
+  if (
+    typeof value !== "string" ||
+    !value.includes("=") ||
+    value.length > 1024 ||
+    [...value].some((ch) => ch.charCodeAt(0) < 0x20)
+  )
+    fail(`${at} must be an RFC 2253 distinguished name such as "CN=ci,O=Acme"`);
+  return value as string;
+}
+function sanText(value: unknown, at: string): string {
+  if (typeof value !== "string" || !value || value.length > 512)
+    fail(`${at} must be a non-empty string`);
+  return value as string;
+}
+function mtlsAuthSetting(
+  value: Record<string, unknown>,
+  at: string,
+): TlsClientAuthSetting | SelfSignedTlsClientAuthSetting {
+  if (value.method === "self_signed_tls_client_auth") {
+    exactKeys(value, ["method", "certificateSha256"], at);
+    const list = value.certificateSha256;
+    if (
+      !Array.isArray(list) ||
+      list.length === 0 ||
+      list.length > MAX_KEYS_PER_CLIENT ||
+      !list.every((item) => typeof item === "string" && THUMBPRINT.test(item))
+    )
+      fail(
+        `${at}.certificateSha256 must list 1 to ${MAX_KEYS_PER_CLIENT} certificate SHA-256 thumbprints (64 lowercase hex digits)`,
+      );
+    return {
+      method: "self_signed_tls_client_auth",
+      certificateSha256: [...new Set(list as string[])],
+    };
+  }
+  exactKeys(
+    value,
+    ["method", "subjectDn", "sanDns", "sanUri", "sanEmail", "issuerDn"],
+    at,
+  );
+  const identity = ["subjectDn", "sanDns", "sanUri", "sanEmail"].filter(
+    (key) => value[key] !== undefined,
+  );
+  if (identity.length === 0)
+    fail(
+      `${at} needs one of subjectDn, sanDns, sanUri or sanEmail: a certificate chain alone identifies nobody`,
+    );
+  return {
+    method: "tls_client_auth",
+    ...(value.subjectDn === undefined
+      ? {}
+      : { subjectDn: dnText(value.subjectDn, `${at}.subjectDn`) }),
+    ...(value.sanDns === undefined
+      ? {}
+      : { sanDns: sanText(value.sanDns, `${at}.sanDns`) }),
+    ...(value.sanUri === undefined
+      ? {}
+      : { sanUri: sanText(value.sanUri, `${at}.sanUri`) }),
+    ...(value.sanEmail === undefined
+      ? {}
+      : { sanEmail: sanText(value.sanEmail, `${at}.sanEmail`) }),
+    ...(value.issuerDn === undefined
+      ? {}
+      : { issuerDn: dnText(value.issuerDn, `${at}.issuerDn`) }),
+  };
+}
+
 function authSetting(value: unknown, at: string): ClientAuthSetting {
   if (!isRecord(value)) return fail(`${at} must be an object`);
+  if (
+    value.method === "tls_client_auth" ||
+    value.method === "self_signed_tls_client_auth"
+  )
+    return mtlsAuthSetting(value, at);
   if (value.method === "aws-iam") return awsIamAuthSetting(value, at);
   if (value.method === "client_secret") {
     exactKeys(value, ["method", "secretHash"], at);
@@ -247,7 +348,7 @@ function authSetting(value: unknown, at: string): ClientAuthSetting {
   }
   if (value.method !== "private_key_jwt")
     fail(
-      `${at}.method must be "private_key_jwt", "aws-iam" or "client_secret"`,
+      `${at}.method must be "private_key_jwt", "aws-iam", "client_secret", "tls_client_auth" or "self_signed_tls_client_auth"`,
     );
   exactKeys(value, ["method", "jwks"], at);
   const jwks = value.jwks;
@@ -426,7 +527,7 @@ export function errtraqIssuerOf(issuers: unknown): IssuerSettings | undefined {
  */
 export function tokenIssuerProblem(
   config: { tokenIssuer?: unknown; issuers?: unknown },
-  options: { resolved?: boolean } = {},
+  options: { resolved?: boolean; mtls?: boolean } = {},
 ): string | undefined {
   if (config.tokenIssuer === undefined) return undefined;
   try {
@@ -439,10 +540,18 @@ export function tokenIssuerProblem(
       ? config.tokenIssuer
       : withoutReferences(config.tokenIssuer).value;
     const cap = errtraq.maxLifetimeSec;
-    parseTokenIssuerSettings(value, {
+    const parsed = parseTokenIssuerSettings(value, {
       apiMaxLifetimeSec:
         typeof cap === "number" ? cap : ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
     });
+    // Only a platform that verifies client certificates itself (or reads the edge's verdict) may offer mTLS.
+    const mtls = parsed.clients.find((client) =>
+      (MTLS_AUTH_METHODS as readonly string[]).includes(client.auth.method),
+    );
+    if (mtls && !options.mtls)
+      fail(
+        `tokenIssuer client ${mtls.id}: ${mtls.auth.method} is not available on this platform (no verified client certificate source; a forwarded certificate header is never trusted). See TOKEN_ISSUER_DESIGN.md section 4.4.1`,
+      );
     return undefined;
   } catch (error) {
     return error instanceof Error ? error.message : "invalid tokenIssuer";

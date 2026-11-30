@@ -81,6 +81,12 @@ issuer function needs egress to STS, which the function URL deployment has by de
 gateway or an STS interface endpoint for. See [Machine clients](/docs/auth/machine-clients#from-aws-without-a-key) for
 the details, the replay note and AWS's own native token as an alternative.
 
+## Client certificates
+
+Not available. A Lambda function URL has no client-certificate authentication, and a certificate forwarded by a front
+end such as API Gateway is never trusted from a header, so a client with an mTLS method fails stack validation. See
+[Client certificates (mTLS)](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
 ## Rotating the signing key
 
 KMS asymmetric keys cannot rotate in place. Create a second signer module, list both public keys in the `errtraq`
