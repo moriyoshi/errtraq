@@ -43,6 +43,14 @@ least privilege, one issuer per stack and the issuer's own origin.
   returned role ARN to a configured client and mints the token. Before building it, check whether AWS now offers a
   native OIDC token for IAM principals (outbound identity federation); if it does, document that path as well and
   keep the bridge only where it is still needed.
+- D11 (2026-11-30). Replay cache and rate limiting: "plan those later" (TI-f; not started).
+- D12 (2026-11-30). mTLS: "opt-in". A future slice, off by default; the platform limits stay to be designed (Lambda
+  function URLs and Cloud Run have no native client-certificate auth, so on those it means a trusted front end that
+  forwards the verified certificate, like `proxyAuth`; standalone and Kubernetes can terminate TLS themselves).
+- D13 (2026-11-30). `client_secret` method and a store-backed client registry: open. The owner asked for elaboration;
+  the trade-offs given were a long-lived bearer secret (only for clients that cannot sign a JWT) and runtime
+  registration at the cost of store access for the issuer, a new repository on every store and an admin API.
+
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
 per stack, own origin, the API trusts the issuer only through the existing `errtraq:<stack>` preset with inline JWKS

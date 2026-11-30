@@ -17,6 +17,13 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
 - K-D4. Backing services, verbatim: "Optional subcharts". The chart can optionally install Postgres, Redis and NATS as
   subcharts for quick starts (off by default, pinned versions, never for production by default); connecting to existing
   services stays the default. This replaces the "connect to existing only, no subcharts" recommendation of Q4.
+- K-D5 (2026-11-30). KEDA scaling values: postponed (owner: "postpone it").
+- K-D6 (2026-11-30). Archive role on Kubernetes: "support only workload identity scenarios". The archive workload reaches
+  its object store and catalog only through the cluster's workload identity (EKS IRSA or Pod Identity, GKE Workload
+  Identity), never through static access keys in a Secret.
+- K-D7 (2026-11-30). Per-role database users: open. The owner asked what necessitates them; the answer given is that it
+  is defence in depth (today every role shares one database user, so a compromised internet-facing pod could read or
+  delete everything), not a functional need. Not started until the owner decides.
 
 ## 0. Recommendation in brief
 
