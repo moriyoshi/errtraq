@@ -26,8 +26,10 @@ By default each key is read from the Secret `errtraq-k8s-secrets`; override per 
 | Key | Purpose | Workloads |
 | --- | --- | --- |
 | `ERRTRAQ_ALERTS_OPS_URL` | alerts.ops.url | notifier |
-| `ERRTRAQ_DATABASE_URL` | primary | api, bootstrap, cron |
+| `ERRTRAQ_DATABASE_URL` | primary | bootstrap |
+| `ERRTRAQ_DATABASE_URL_API` | primary | api, bootstrap |
 | `ERRTRAQ_DATABASE_URL_CONSUMER` | primary | bootstrap, consumer |
+| `ERRTRAQ_DATABASE_URL_CRON` | primary | bootstrap, cron |
 | `ERRTRAQ_DATABASE_URL_INGEST` | primary | bootstrap, ingest |
 | `ERRTRAQ_DATABASE_URL_NOTIFIER` | primary | bootstrap, notifier |
 | `ERRTRAQ_NATS_CREDENTIALS` | ingest | api, consumer, cron, ingest, notifier |
@@ -39,7 +41,9 @@ By default each key is read from the Secret `errtraq-k8s-secrets`; override per 
 kubectl create secret generic errtraq-k8s-secrets --namespace <namespace> \
   --from-literal=ERRTRAQ_ALERTS_OPS_URL=<value> \
   --from-literal=ERRTRAQ_DATABASE_URL=<value> \
+  --from-literal=ERRTRAQ_DATABASE_URL_API=<value> \
   --from-literal=ERRTRAQ_DATABASE_URL_CONSUMER=<value> \
+  --from-literal=ERRTRAQ_DATABASE_URL_CRON=<value> \
   --from-literal=ERRTRAQ_DATABASE_URL_INGEST=<value> \
   --from-literal=ERRTRAQ_DATABASE_URL_NOTIFIER=<value> \
   --from-literal=ERRTRAQ_NATS_CREDENTIALS=<value> \
@@ -61,7 +65,7 @@ Pods do not see a changed Secret until they restart (`kubectl rollout restart de
 
 - Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.
 - Every workload has its own ServiceAccount with no token mounted and no RBAC.
-- The workloads `ingest`, `consumer`, `notifier` each connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs CREATEROLE, or create them yourself with LOGIN and no other attribute) and re-grants after every migration. A role user's password is set at creation only; rotate it with `ALTER ROLE`, then the Secret.
+- The workloads `ingest`, `api`, `consumer`, `cron`, `notifier` each connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs CREATEROLE, or create them yourself with LOGIN and no other attribute) and re-grants after every migration. A role user's password is set at creation only; rotate it with `ALTER ROLE`, then the Secret.
 - The NetworkPolicy needs a CNI that enforces it. `networkPolicy.ingressFrom` is required while it is enabled.
 - Use a queue with one physical queue per topic (`per-topic` mode) when the notifier role is present: each workload pulls only the queues it owns.
 - Subcharts for Postgres, Valkey and NATS exist for quick starts only. They are off by default and are not for production.

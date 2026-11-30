@@ -1,17 +1,42 @@
 import {
+  type ArchiveStore,
+  ArchiveWorker,
+  type ArtifactBundle,
+  type ArtifactBundleId,
   type BootstrapVault,
   bootstrapDeployed,
+  bundleDebugIdsDigest,
+  createLeaseHolder,
+  type Day,
+  deleteExpiredEvents,
+  deleteExpiredStats,
+  type ErasureId,
+  type ErasureRequest,
   type EventId,
   type IssueId,
+  leaseTokenOf,
   type ProjectId,
+  type Release,
+  type ReleaseId,
+  runBundleCleanup,
   type SecretSource,
   type Timestamp,
+  toTimestamp,
 } from "@moriyoshi/errtraq-core";
-import { MemoryKV } from "@moriyoshi/errtraq-testing";
+import {
+  MemoryArchiveStore,
+  MemoryBlobStore,
+  MemoryKV,
+  MemoryQueue,
+} from "@moriyoshi/errtraq-testing";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { create } from "./postgres.js";
-import { ROLE_PRIVILEGES } from "./postgres-roles.js";
+import {
+  ensureRoleUsers,
+  parseRoleConnectionString,
+} from "./postgres-admin.js";
+import { ROLE_PRIVILEGES, ROLE_USER_ROLES } from "./postgres-roles.js";
 
 // Opt-in lane (`pnpm test:postgres`): a real server and a schema owner that is NOT a superuser
 // (CREATEROLE only, as on a managed service), proving what each role user can do and is refused.
@@ -25,13 +50,18 @@ const users = {
   consumer: `rt_consumer_${tag}`,
   record: `rt_record_${tag}`,
   notifier: `rt_notifier_${tag}`,
+  api: `rt_api_${tag}`,
+  cron: `rt_cron_${tag}`,
+  archive: `rt_archive_${tag}`,
 } as const;
+const hardeningDatabase = `${database}_h`;
+const hardeningUser = `rt_hard_${tag}`;
 const password = "pw-for-the-role-lane";
-const urlFor = (user: string) => {
+const urlFor = (user: string, name = database) => {
   const url = new URL(connection ?? "postgres://x@127.0.0.1/x");
   url.username = user;
   url.password = password;
-  url.pathname = `/${database}`;
+  url.pathname = `/${name}`;
   return url.toString();
 };
 const secrets: Record<string, string> = {
@@ -40,6 +70,9 @@ const secrets: Record<string, string> = {
   CONSUMER: "",
   RECORD: "",
   NOTIFIER: "",
+  API: "",
+  CRON: "",
+  ARCHIVE: "",
 };
 const secretSource: SecretSource = {
   async read(identifier) {
@@ -47,6 +80,15 @@ const secretSource: SecretSource = {
     if (!value) throw new Error("missing");
     return value;
   },
+};
+const ALL_ROLE_BINDINGS = {
+  ERRTRAQ_POSTGRES_SECRET_INGEST: "INGEST",
+  ERRTRAQ_POSTGRES_SECRET_CONSUMER: "CONSUMER",
+  ERRTRAQ_POSTGRES_SECRET_RECORD: "RECORD",
+  ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "NOTIFIER",
+  ERRTRAQ_POSTGRES_SECRET_API: "API",
+  ERRTRAQ_POSTGRES_SECRET_CRON: "CRON",
+  ERRTRAQ_POSTGRES_SECRET_ARCHIVE: "ARCHIVE",
 };
 const bindingsOf = (names: Record<string, string>) => names;
 const time = "2025-01-01T00:00:00.000Z" as Timestamp;
@@ -78,6 +120,12 @@ suite("Postgres per-role users", () => {
       return (error as { code?: string }).code ?? "error";
     }
   };
+  /** A superuser connection to another database of the server. */
+  const adminOn = (name: string) => {
+    const url = new URL(connection ?? "postgres://x@127.0.0.1/x");
+    url.pathname = `/${name}`;
+    return new pg.Pool({ connectionString: url.toString(), max: 1 });
+  };
   let projectId = "" as ProjectId;
   let publicKey = "";
 
@@ -87,17 +135,23 @@ suite("Postgres per-role users", () => {
     secrets.CONSUMER = urlFor(users.consumer);
     secrets.RECORD = urlFor(users.record);
     secrets.NOTIFIER = urlFor(users.notifier);
+    secrets.API = urlFor(users.api);
+    secrets.CRON = urlFor(users.cron);
+    secrets.ARCHIVE = urlFor(users.archive);
     await admin.query(
       `create role "${users.owner}" login createrole password '${password}'`,
     );
     await admin.query(`create database "${database}" owner "${users.owner}"`);
+    // On a server older than 15 the schema belongs to the bootstrap superuser and PUBLIC may
+    // create in it, so the operator closes it once; bootstrap refuses to run otherwise (below).
+    const setup = adminOn(database);
+    await setup.query(`grant create on schema public to "${users.owner}"`);
+    await setup.query("revoke create on schema public from public");
+    await setup.end();
     // The bootstrap workload: the shared credential and every role credential.
     const store = await open({
       ERRTRAQ_POSTGRES_SECRET: "SHARED",
-      ERRTRAQ_POSTGRES_SECRET_INGEST: "INGEST",
-      ERRTRAQ_POSTGRES_SECRET_CONSUMER: "CONSUMER",
-      ERRTRAQ_POSTGRES_SECRET_RECORD: "RECORD",
-      ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "NOTIFIER",
+      ...ALL_ROLE_BINDINGS,
     });
     await store.migrate();
     let saved: string | undefined;
@@ -125,8 +179,9 @@ suite("Postgres per-role users", () => {
   }, 60_000);
   afterAll(async () => {
     for (const close of closers.splice(0)) await close().catch(() => {});
-    await admin.query(`drop database if exists "${database}"`).catch(() => {});
-    for (const user of Object.values(users))
+    for (const name of [database, hardeningDatabase])
+      await admin.query(`drop database if exists "${name}"`).catch(() => {});
+    for (const user of [...Object.values(users), hardeningUser])
       await admin.query(`drop role if exists "${user}"`).catch(() => {});
     await admin.end();
   });
@@ -137,7 +192,7 @@ suite("Postgres per-role users", () => {
       "select rolname, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin from pg_roles where rolname = any($1)",
       [Object.values(users).filter((user) => user !== users.owner)],
     );
-    expect(attributes.rows).toHaveLength(4);
+    expect(attributes.rows).toHaveLength(ROLE_USER_ROLES.length);
     for (const row of attributes.rows)
       expect(row).toMatchObject({
         rolsuper: false,
@@ -151,7 +206,7 @@ suite("Postgres per-role users", () => {
         "select tablename from pg_tables where schemaname = 'public'",
       )
     ).rows.map((row) => row.tablename as string);
-    for (const role of ["ingest", "consumer", "record", "notifier"] as const)
+    for (const role of ROLE_USER_ROLES)
       for (const table of tables)
         for (const operation of [
           "select",
@@ -297,12 +352,528 @@ suite("Postgres per-role users", () => {
     expect(await store.events.get(projectId, "e2" as EventId)).not.toBeNull();
     const pool = await as(users.notifier);
     for (const text of [
-      "insert into issues (pk, project_id, issue_id, fingerprint, status, first_seen, last_seen, count, data) values ('p', 'p', 'p', 'p', 'p', 'p', 'p', 1, '{}')",
+      "insert into issues default values",
       "update events set level = 'x'",
       "delete from events",
       "select 1 from keys",
     ])
       expect(await attempt(pool, text)).toBe("42501");
+  });
+
+  /** A record of one event for the issue, through the record user's store. */
+  const record = async (issue: string, event: string, at = time) => {
+    const store = await open({ ERRTRAQ_POSTGRES_SECRET_RECORD: "RECORD" });
+    const common = {
+      projectId,
+      issueId: issue as IssueId,
+      eventId: event as EventId,
+      timestamp: at,
+      receivedAt: at,
+    };
+    await store.recordEvents([
+      {
+        occurrence: {
+          ...common,
+          fingerprint: `fp-${issue}`,
+          title: "title",
+          culprit: "",
+          level: "error",
+          type: "error",
+          metadata: {},
+        },
+        event: {
+          ...common,
+          level: "error",
+          tags: { environment: "prod" },
+          payload: {},
+        },
+      },
+    ]);
+  };
+  const bundleOf = async (
+    id: string,
+    releaseId: ReleaseId,
+    ids: string[],
+    pendingExpiresAt: Timestamp,
+  ) => {
+    const manifest = {
+      blobKey: `manifests/${id}`,
+      digest: await bundleDebugIdsDigest(ids),
+      debugIdCount: ids.length,
+    };
+    const bundle: ArtifactBundle = {
+      id: id as ArtifactBundleId,
+      projectId,
+      releaseId,
+      blobKey: `bundles/${id}`,
+      state: "pending",
+      pendingExpiresAt,
+      manifest,
+    };
+    return { bundle, manifest, ids };
+  };
+  const erasureOf = (
+    id: string,
+    version: number,
+    state: "received" | "active-purged" = "received",
+  ): ErasureRequest => ({
+    id: id as ErasureId,
+    projectId,
+    version,
+    requestedAt: time,
+    stateChangedAt: time,
+    state,
+    selector: { kind: "eventIds", eventIds: ["e2" as EventId] },
+  });
+
+  it("lets the api user run every route's repository calls and refuses the rest", async () => {
+    const store = await open({ ERRTRAQ_POSTGRES_SECRET_API: "API" });
+    // Projects, organizations, keys (the listings, the lookups, the alert rules write).
+    const project = await store.projects.get(projectId);
+    expect(project?.id).toBe(projectId);
+    const orgId = project?.orgId as NonNullable<typeof project>["orgId"];
+    expect((await store.projects.getOrg(orgId))?.id).toBe(orgId);
+    expect((await store.projects.getOrgBySlug("org"))?.id).toBe(orgId);
+    expect((await store.projects.getProjectBySlug(orgId, "project"))?.id).toBe(
+      projectId,
+    );
+    expect((await store.projects.list(undefined, 10)).items).toHaveLength(1);
+    expect(
+      (await store.projects.listByOrg(orgId, undefined, 10)).items,
+    ).toHaveLength(1);
+    expect(await store.projects.listKeys(projectId)).toHaveLength(1);
+    await store.projects.put({
+      ...(project as NonNullable<typeof project>),
+      alertRulesVersion: 1,
+    });
+    expect((await store.projects.get(projectId))?.alertRulesVersion).toBe(1);
+    // Issues and events (reads) and the status change.
+    const issueId = "issue-2" as IssueId;
+    expect(await store.issues.getById(issueId)).toHaveLength(1);
+    expect((await store.issues.get(projectId, issueId))?.status).toBe(
+      "unresolved",
+    );
+    expect(
+      (await store.issues.list({ projectId, sort: "lastSeen", limit: 10 }))
+        .items.length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await store.issues.update(projectId, issueId, { status: "resolved" }))
+        .status,
+    ).toBe("resolved");
+    expect((await store.events.get(projectId, "e2" as EventId))?.eventId).toBe(
+      "e2",
+    );
+    expect(
+      (await store.events.listByIssue({ projectId, issueId, limit: 10 })).items,
+    ).toHaveLength(1);
+    // Statistics (reads).
+    const stats = store.stats;
+    expect(stats).toBeDefined();
+    const window = {
+      from: "2024-12-31T00:00:00.000Z" as Timestamp,
+      to: "2025-01-02T00:00:00.000Z" as Timestamp,
+    };
+    await stats?.series(projectId, [issueId], window);
+    await stats?.tagFacets(projectId, issueId, { limit: 3 });
+    await stats?.tagValues(projectId, issueId, "environment", { limit: 5 });
+    // Releases and the bundle upload protocol: begin, chunk, activate, read.
+    const release: Release = {
+      id: "rel-1" as ReleaseId,
+      projectId,
+      version: "1.0.0",
+      createdAt: time,
+    };
+    await store.releases.put(release);
+    await store.releases.put({ ...release, finalizedAt: time });
+    expect((await store.releases.get(projectId, release.id))?.finalizedAt).toBe(
+      time,
+    );
+    expect(
+      (await store.releases.getReleaseByVersion(projectId, "1.0.0"))?.id,
+    ).toBe(release.id);
+    expect(
+      (await store.releases.list(projectId, undefined, 10)).items,
+    ).toHaveLength(1);
+    const active = await bundleOf(
+      "b-active",
+      release.id,
+      ["d1", "d2"],
+      "2999-01-01T00:00:00.000Z" as Timestamp,
+    );
+    await store.releases.beginBundle(active.bundle, active.manifest);
+    await store.releases.putBundleDebugIds(
+      projectId,
+      active.bundle.id,
+      active.ids,
+      active.ids,
+    );
+    await store.releases.verifyAndActivateBundle(
+      projectId,
+      active.bundle.id,
+      active.ids,
+    );
+    expect(
+      (await store.releases.getBundle(projectId, active.bundle.id))?.state,
+    ).toBe("active");
+    expect(
+      (await store.releases.listBundles(projectId, release.id, undefined, 10))
+        .items,
+    ).toHaveLength(1);
+    expect(
+      (await store.releases.findBundleByDebugId(projectId, "d1"))?.id,
+    ).toBe(active.bundle.id);
+    // An expired pending bundle with a marker, left for the cron role's cleanup.
+    const stale = await bundleOf(
+      "b-stale",
+      release.id,
+      ["s1", "s2"],
+      "2025-01-01T00:00:00.000Z" as Timestamp,
+    );
+    await store.releases.beginBundle(stale.bundle, stale.manifest);
+    await store.releases.putBundleDebugIds(
+      projectId,
+      stale.bundle.id,
+      ["s1"],
+      stale.ids,
+    );
+    // The erasure ledger: the API creates the requests, and reads and lists them. Two of them,
+    // one each for the cron and the archive role to advance.
+    await store.meta.compareAndSetErasureRequest(
+      projectId,
+      "er-cron" as ErasureId,
+      null,
+      erasureOf("er-cron", 0),
+    );
+    await store.meta.compareAndSetErasureRequest(
+      projectId,
+      "er-archive" as ErasureId,
+      null,
+      erasureOf("er-archive", 0),
+    );
+    expect(
+      (await store.meta.getErasureRequest(projectId, "er-cron" as ErasureId))
+        ?.version,
+    ).toBe(0);
+    expect(
+      (
+        await store.meta.listErasureRequests({
+          projectId,
+          state: "received",
+          limit: 10,
+        })
+      ).items,
+    ).toHaveLength(2);
+    // The federated query's watermark: no archive state yet.
+    expect(await store.meta.getArchiveState(projectId)).toBeNull();
+
+    const pool = await as(users.api);
+    for (const text of [
+      "insert into keys (pk, data) values ('x', '{}')",
+      "update keys set data = '{}'",
+      "delete from keys",
+      "delete from projects",
+      "delete from orgs",
+      "update orgs set data = '{}'",
+      "insert into orgs (pk, data) values ('x', '{}')",
+      "delete from issues",
+      "insert into issues default values",
+      "delete from events",
+      "update events set level = 'x'",
+      "update issue_stats_hourly set count = 0",
+      "delete from issue_tag_counts",
+      "update issue_tag_totals set total_count = 0",
+      "delete from releases",
+      "delete from bundles",
+      "delete from bundle_debug_ids",
+      "update bundle_debug_ids set debug_id = 'x'",
+      "insert into archive_states (pk, data) values ('x', '{}')",
+      "update archive_states set data = '{}'",
+      "update erasures set data = '{}'",
+      "delete from erasures",
+      "select 1 from subject_manifests",
+      "select 1 from schema_version",
+      "create table intruder (x int)",
+    ])
+      expect(await attempt(pool, text), text).toBe("42501");
+  });
+
+  it("lets the cron user run the erasure worker's, the retention sweep's and the bundle cleanup's calls", async () => {
+    await record("issue-3", "e3");
+    const store = await open({ ERRTRAQ_POSTGRES_SECRET_CRON: "CRON" });
+    const logger = { info() {}, warn() {}, error() {} };
+    const blobs = new MemoryBlobStore();
+    const now = toTimestamp(new Date());
+    // Bundle cleanup: the expired pending bundle goes, with its marker and manifest blob.
+    await blobs.put(
+      "manifests/b-stale",
+      new TextEncoder().encode(JSON.stringify(["s1", "s2"])),
+    );
+    expect(
+      await runBundleCleanup(
+        {
+          projects: store.projects,
+          releases: store.releases,
+          blobs,
+          logger,
+          persistCursor: true,
+        },
+        now,
+      ),
+    ).toBe(1);
+    expect(await store.projects.get(projectId)).not.toBeNull();
+    // The erasure worker's lease (archive_states), its purge of the subject's events (events,
+    // issues), its ledger transition (erasures) and a subject-index manifest.
+    const queue = new MemoryQueue();
+    const leases = createLeaseHolder({
+      store,
+      blobs,
+      queue: queue.producer,
+      logger,
+      clock: { now: () => toTimestamp(new Date()) },
+    });
+    const lease = await leases.acquire(projectId);
+    expect(lease).not.toBeNull();
+    if (!lease) return;
+    await leases.renew(lease);
+    const listed = await store.meta.listErasureRequests({
+      projectId,
+      state: "received",
+      limit: 10,
+    });
+    expect(listed.items.length).toBe(2);
+    await store.meta.compareAndSetErasureRequest(
+      projectId,
+      "er-cron" as ErasureId,
+      0,
+      erasureOf("er-cron", 1, "active-purged"),
+    );
+    expect(await store.events.get(projectId, "e2" as EventId)).not.toBeNull();
+    await store.events.deleteBatch(projectId, ["e2" as EventId]);
+    expect(
+      (await store.issues.repairAfterErasure(projectId, "issue-2" as IssueId))
+        .id,
+    ).toBe("issue-2");
+    const token = leaseTokenOf(lease);
+    expect(token).not.toBeNull();
+    const day = "2025-01-01" as Day;
+    const ref = { projectId, day, version: 0, blobKey: "subject-index/x" };
+    if (token) {
+      await store.meta.compareAndSetSubjectManifest(
+        projectId,
+        day,
+        null,
+        ref,
+        token,
+      );
+      await store.meta.compareAndSetSubjectManifest(
+        projectId,
+        day,
+        0,
+        { ...ref, version: 1 },
+        token,
+      );
+    }
+    expect((await store.meta.getSubjectManifest(projectId, day))?.version).toBe(
+      1,
+    );
+    expect((await store.meta.getArchiveState(projectId))?.lease?.owner).toBe(
+      lease.owner,
+    );
+    await leases.release(lease);
+    // The retention sweep: expired events and expired statistics buckets.
+    const swept = await deleteExpiredEvents({
+      store,
+      blobs,
+      logger,
+      projectId,
+      retentionDays: 1,
+      now,
+    });
+    expect(swept.deleted).toBe(1);
+    expect(
+      (await deleteExpiredStats({ store, projectId, now })).deleted,
+    ).toBeGreaterThan(0);
+
+    const pool = await as(users.cron);
+    for (const text of [
+      "select 1 from keys",
+      "select 1 from orgs",
+      "select 1 from releases",
+      "select 1 from issue_tag_counts",
+      "select 1 from issue_tag_totals",
+      "select 1 from schema_version",
+      "insert into events default values",
+      "update events set level = 'x'",
+      "delete from issues",
+      "update issue_stats_hourly set count = 0",
+      "insert into issue_stats_hourly default values",
+      "delete from projects",
+      "update projects set data = '{}'",
+      "insert into bundles (pk, data) values ('x', '{}')",
+      "update bundle_debug_ids set debug_id = 'x'",
+      "insert into bundle_debug_ids default values",
+      "delete from archive_states",
+      "delete from erasures",
+      "insert into erasures (pk, data) values ('x', '{}')",
+      "delete from subject_manifests",
+      "create table intruder (x int)",
+    ])
+      expect(await attempt(pool, text), text).toBe("42501");
+  });
+
+  it("lets the archive user archive, delete the archived rows, run the erasure ledger and refuses the rest", async () => {
+    await record("issue-4", "e4");
+    const store = await open({ ERRTRAQ_POSTGRES_SECRET_ARCHIVE: "ARCHIVE" });
+    const logger = { info() {}, warn() {}, error() {} };
+    const blobs = new MemoryBlobStore();
+    const archive: ArchiveStore = new MemoryArchiveStore();
+    const worker = new ArchiveWorker({
+      store,
+      blobs,
+      archive,
+      queue: new MemoryQueue().producer,
+      logger,
+      clock: { now: () => toTimestamp(new Date()) },
+    });
+    // The archival worker: lease, scan, mark, commit, delete the archived rows.
+    expect((await store.projects.list(undefined, 10)).items).toHaveLength(1);
+    expect((await store.projects.get(projectId))?.id).toBe(projectId);
+    expect(await worker.run(projectId)).toMatchObject({
+      status: "done",
+      rows: 1,
+    });
+    expect(await store.events.get(projectId, "e4" as EventId)).toBeNull();
+    const lease = await worker.acquire(projectId);
+    expect(lease).not.toBeNull();
+    if (!lease) return;
+    expect((await store.meta.getArchiveState(projectId))?.seq).toBeGreaterThan(
+      0,
+    );
+    // Housekeeping's scan and the erasure host's purge, repair and ledger.
+    await store.events.scanOlderThan(projectId, toTimestamp(new Date()), {
+      limit: 1,
+    });
+    expect(await store.events.get(projectId, "e4" as EventId)).toBeNull();
+    await expect(
+      store.issues.repairAfterErasure(projectId, "issue-4" as IssueId),
+    ).resolves.toMatchObject({ id: "issue-4" });
+    await store.meta.compareAndSetErasureRequest(
+      projectId,
+      "er-archive" as ErasureId,
+      0,
+      erasureOf("er-archive", 1, "active-purged"),
+    );
+    expect(
+      (await store.meta.getErasureRequest(projectId, "er-archive" as ErasureId))
+        ?.version,
+    ).toBe(1);
+    const token = leaseTokenOf(lease);
+    const day = "2025-01-02" as Day;
+    if (token)
+      await store.meta.compareAndSetSubjectManifest(
+        projectId,
+        day,
+        null,
+        { projectId, day, version: 0, blobKey: "subject-index/y" },
+        token,
+      );
+    expect((await store.meta.getSubjectManifest(projectId, day))?.version).toBe(
+      0,
+    );
+    await worker.release(lease);
+    expect(
+      (
+        await deleteExpiredStats({
+          store,
+          projectId,
+          now: toTimestamp(new Date()),
+        })
+      ).hasMore,
+    ).toBe(false);
+
+    const pool = await as(users.archive);
+    for (const text of [
+      "select 1 from keys",
+      "select 1 from orgs",
+      "select 1 from releases",
+      "select 1 from bundles",
+      "select 1 from bundle_debug_ids",
+      "select 1 from issue_tag_counts",
+      "select 1 from schema_version",
+      "insert into events default values",
+      "update events set level = 'x'",
+      "delete from issues",
+      "update projects set data = '{}'",
+      "delete from projects",
+      "update issue_stats_hourly set count = 0",
+      "delete from archive_states",
+      "delete from erasures",
+      "insert into erasures (pk, data) values ('x', '{}')",
+      "delete from subject_manifests",
+      "create table intruder (x int)",
+    ])
+      expect(await attempt(pool, text), text).toBe("42501");
+  });
+
+  it("closes CREATE on the schema to PUBLIC, whichever the server's default, and re-running is a no-op", async () => {
+    await admin.query(
+      `create database "${hardeningDatabase}" owner "${users.owner}"`,
+    );
+    const target = new URL(urlFor(users.owner, hardeningDatabase));
+    const asAdmin = adminOn(hardeningDatabase);
+    closers.push(() => asAdmin.end());
+    // The state an older server starts in: PUBLIC may create tables.
+    await asAdmin.query("grant create on schema public to public");
+    const owner = new pg.Pool({ connectionString: target.toString(), max: 1 });
+    closers.push(() => owner.end());
+    const queryable = {
+      query: async (text: string, values?: unknown[]) => ({
+        rows: (await owner.query(text, values)).rows as unknown[],
+      }),
+    };
+    const credential = parseRoleConnectionString(
+      "ingest",
+      urlFor(hardeningUser, hardeningDatabase),
+    );
+    const version = Number(
+      (await owner.query("show server_version_num")).rows[0].server_version_num,
+    );
+    if (version < 150000) {
+      // On 14 and older the schema belongs to the bootstrap superuser, so the owner's REVOKE does
+      // nothing; bootstrap refuses instead of leaving the role users able to create tables.
+      await expect(
+        ensureRoleUsers(
+          queryable,
+          users.owner,
+          [credential],
+          hardeningDatabase,
+        ),
+      ).rejects.toMatchObject({ reason: "public-create-open" });
+      await asAdmin.query(`grant create on schema public to "${users.owner}"`);
+      await asAdmin.query("revoke create on schema public from public");
+    }
+    await ensureRoleUsers(
+      queryable,
+      users.owner,
+      [credential],
+      hardeningDatabase,
+    );
+    await ensureRoleUsers(
+      queryable,
+      users.owner,
+      [credential],
+      hardeningDatabase,
+    );
+    const roleUser = new pg.Pool({
+      connectionString: urlFor(hardeningUser, hardeningDatabase),
+      max: 1,
+    });
+    roleUser.on("error", () => {});
+    closers.push(() => roleUser.end());
+    expect(await attempt(roleUser, "create table intruder (x int)")).toBe(
+      "42501",
+    );
   });
 
   it("converges after a later migration: a new table stays closed until the matrix names it", async () => {
@@ -311,14 +882,11 @@ suite("Postgres per-role users", () => {
     await owner.query("insert into later_migration values (1)");
     const store = await open({
       ERRTRAQ_POSTGRES_SECRET: "SHARED",
-      ERRTRAQ_POSTGRES_SECRET_INGEST: "INGEST",
-      ERRTRAQ_POSTGRES_SECRET_CONSUMER: "CONSUMER",
-      ERRTRAQ_POSTGRES_SECRET_RECORD: "RECORD",
-      ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "NOTIFIER",
+      ...ALL_ROLE_BINDINGS,
     });
     await store.migrate();
     await store.migrate();
-    for (const user of [users.ingest, users.consumer, users.notifier])
+    for (const user of Object.values(users).filter((u) => u !== users.owner))
       expect(
         await attempt(await as(user), "select 1 from later_migration"),
       ).toBe("42501");

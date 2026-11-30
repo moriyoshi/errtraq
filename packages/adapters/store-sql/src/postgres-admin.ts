@@ -265,7 +265,8 @@ export class RoleUserProvisionError extends Error {
       | "invalid-connection-string"
       | "same-as-owner"
       | "excess-attributes"
-      | "create-refused",
+      | "create-refused"
+      | "public-create-open",
     readonly role: string,
   ) {
     super(`Unable to provision the ${role} database user: ${reason}`);
@@ -305,6 +306,22 @@ export function quoteLiteral(value: string): string {
     ? `E'${escaped.replaceAll("\\", "\\\\")}'`
     : `'${escaped}'`;
 }
+/** Does `PUBLIC` hold `CREATE` on the schema? (A server older than 15 grants it by default.) */
+export const PUBLIC_CREATE_OPEN = `select exists (select 1 from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a where n.nspname = '${SCHEMA}' and a.grantee = 0 and a.privilege_type = 'CREATE') as open`;
+/**
+ * Close `CREATE` on the schema to `PUBLIC`, which every role user inherits (a server older than 15
+ * grants it by default; 15 and newer do not, so this is a no-op there). Idempotent. Only the
+ * schema's owner can revoke it: when the owner is someone else (on 14 the schema belongs to the
+ * bootstrap superuser) the revoke changes nothing, and the check refuses instead of leaving the
+ * role users able to create tables. The operator revokes it once as that owner.
+ */
+export async function closePublicCreate(client: Queryable): Promise<void> {
+  await client.query(`revoke create on schema ${SCHEMA} from public`);
+  const open = (await client.query(PUBLIC_CREATE_OPEN)).rows[0] as
+    | { open?: boolean }
+    | undefined;
+  if (open?.open) throw new RoleUserProvisionError("public-create-open", "all");
+}
 /** Tables of the schema, to grant on those of the matrix that exist. */
 export const SCHEMA_TABLES = `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = '${SCHEMA}' and c.relkind in ('r', 'p')`;
 /**
@@ -322,6 +339,7 @@ export async function ensureRoleUsers(
   credentials: readonly RoleUserCredential[],
   database: string,
 ): Promise<void> {
+  await closePublicCreate(client);
   const tables = new Set(
     ((await client.query(SCHEMA_TABLES)).rows as { name: string }[]).map(
       (row) => row.name,

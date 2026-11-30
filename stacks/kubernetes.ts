@@ -18,7 +18,9 @@ export default defineStack({
   variables: {
     ERRTRAQ_DATABASE_URL: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_INGEST: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_API: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_CONSUMER: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_CRON: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_NOTIFIER: { type: "string", sensitive: false },
     ERRTRAQ_REDIS_URL: { type: "string", sensitive: false },
     ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
@@ -47,15 +49,17 @@ export default defineStack({
       consumer: { timeoutSec: 30 },
     },
   }),
-  // The shared URL (the schema owner) goes to the workloads that have no user of their own and to
-  // the bootstrap Job, which creates and grants the role users; the internet-facing ingest pod
-  // holds only its read-only keys user.
+  // Every workload that touches the database has a user of its own, limited to what its code uses
+  // (`.agents-docs/PER_ROLE_DB_USERS.md`). The shared URL (the schema owner) goes to the bootstrap
+  // Job alone, which migrates and creates and grants the role users.
   store: postgres({
     mode: "secret",
     secret: variable("ERRTRAQ_DATABASE_URL"),
     roleUsers: {
       ingest: variable("ERRTRAQ_DATABASE_URL_INGEST"),
+      api: variable("ERRTRAQ_DATABASE_URL_API"),
       consumer: variable("ERRTRAQ_DATABASE_URL_CONSUMER"),
+      cron: variable("ERRTRAQ_DATABASE_URL_CRON"),
       notifier: variable("ERRTRAQ_DATABASE_URL_NOTIFIER"),
     },
   }),

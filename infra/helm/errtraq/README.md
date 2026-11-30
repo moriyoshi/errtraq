@@ -47,7 +47,7 @@ inline`, and keeps the quick-start subcharts off.
 ## Database users per role
 
 With `roleUsers` on the stack's `postgres` store (`.agents-docs/PER_ROLE_DB_USERS.md`) the generated values give the ingest,
-consumer, record or notifier workload its own Secret key (a connection string of a user of its own) instead of the shared one, and
+api, consumer, record, notifier or cron workload its own Secret key (a connection string of a user of its own) instead of the shared one, and
 only the bootstrap Job holds the shared (schema owner) key together with every role key. The chart needs no template for this: a
 workload's Secret keys come from its `secrets` list. `scripts/helm-check.mjs` fails a render in which a pod with a role credential
 also holds the shared one.

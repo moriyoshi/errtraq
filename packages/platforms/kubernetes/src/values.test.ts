@@ -184,19 +184,26 @@ describe("per-role database users", () => {
       ),
     ).toEqual(["ERRTRAQ_POSTGRES_SECRET_INGEST"]);
   });
-  it("keeps the shared credential on the workloads without a user of their own and on the bootstrap Job", () => {
-    for (const name of ["api", "cron"])
-      expect(workloads[name]?.secrets).toContain("ERRTRAQ_DATABASE_URL");
+  it("gives every dedicated workload its own user alone and the shared credential to the bootstrap Job only", () => {
+    const own: Record<string, string> = {
+      ingest: "ERRTRAQ_DATABASE_URL_INGEST",
+      api: "ERRTRAQ_DATABASE_URL_API",
+      consumer: "ERRTRAQ_DATABASE_URL_CONSUMER",
+      cron: "ERRTRAQ_DATABASE_URL_CRON",
+      notifier: "ERRTRAQ_DATABASE_URL_NOTIFIER",
+    };
+    for (const [name, secret] of Object.entries(own)) {
+      const workload = workloads[name];
+      expect(workload?.secrets, name).toContain(secret);
+      expect(workload?.secrets, name).not.toContain("ERRTRAQ_DATABASE_URL");
+      // Nor does it get another role's credential.
+      for (const other of Object.values(own).filter((v) => v !== secret))
+        expect(workload?.secrets, name).not.toContain(other);
+      expect(workload?.env, name).not.toHaveProperty("ERRTRAQ_POSTGRES_SECRET");
+    }
     expect(bootstrap.secrets).toEqual(
-      expect.arrayContaining([
-        "ERRTRAQ_DATABASE_URL",
-        "ERRTRAQ_DATABASE_URL_INGEST",
-        "ERRTRAQ_DATABASE_URL_CONSUMER",
-        "ERRTRAQ_DATABASE_URL_NOTIFIER",
-      ]),
+      expect.arrayContaining(["ERRTRAQ_DATABASE_URL", ...Object.values(own)]),
     );
-    expect(workloads.consumer?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
-    expect(workloads.notifier?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
   });
   it("lists the workloads that receive each Secret key, the shared one never including ingest", () => {
     const required = (

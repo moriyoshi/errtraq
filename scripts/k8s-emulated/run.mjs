@@ -334,6 +334,8 @@ try {
   const pg = secret(),
     pgIngest = secret(),
     pgConsumer = secret(),
+    pgApi = secret(),
+    pgCron = secret(),
     vk = secret(),
     nats = secret(),
     s3Key = `AK${secret().slice(0, 16)}`,
@@ -354,6 +356,8 @@ try {
       // Per-role database users: the bootstrap Job creates them with these passwords.
       ERRTRAQ_DATABASE_URL_INGEST: `postgres://errtraq_ingest:${pgIngest}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_DATABASE_URL_CONSUMER: `postgres://errtraq_consumer:${pgConsumer}@${RELEASE}-postgresql:5432/errtraq`,
+      ERRTRAQ_DATABASE_URL_API: `postgres://errtraq_api:${pgApi}@${RELEASE}-postgresql:5432/errtraq`,
+      ERRTRAQ_DATABASE_URL_CRON: `postgres://errtraq_cron:${pgCron}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_REDIS_URL: `redis://:${vk}@${RELEASE}-valkey:6379`,
       ERRTRAQ_NATS_CREDENTIALS: nats,
       ERRTRAQ_S3_ACCESS_KEY_ID: s3Key,
@@ -542,11 +546,23 @@ try {
       `the ingest pod holds a shared or foreign database credential: ${names.join(",")}`,
     );
   }
-  for (const pod of podsOf("consumer"))
-    assert.ok(
-      !envOfPod(pod).includes("ERRTRAQ_DATABASE_URL"),
-      "the consumer pod holds the shared database credential",
-    );
+  // Every other database-facing workload holds its own user alone, never the shared one.
+  for (const [component, own] of [
+    ["api", "ERRTRAQ_DATABASE_URL_API"],
+    ["consumer", "ERRTRAQ_DATABASE_URL_CONSUMER"],
+    ["cron", "ERRTRAQ_DATABASE_URL_CRON"],
+  ])
+    for (const pod of podsOf(component)) {
+      const names = envOfPod(pod);
+      assert.ok(names.includes(own), `${component} own user`);
+      assert.ok(
+        !names.includes("ERRTRAQ_DATABASE_URL") &&
+          !names.includes("ERRTRAQ_POSTGRES_SECRET") &&
+          names.filter((name) => /^ERRTRAQ_DATABASE_URL_/.test(name)).length ===
+            1,
+        `the ${component} pod holds the shared or a foreign database credential: ${names.join(",")}`,
+      );
+    }
   const psql = (user, password, sql) =>
     inNs([
       "exec",
@@ -589,8 +605,26 @@ try {
     0,
     "the consumer user must not read keys",
   );
+  // The api and cron users read what their code reads and are refused the rest.
+  for (const [user, password, sql] of [
+    ["errtraq_api", pgApi, "delete from events"],
+    ["errtraq_api", pgApi, "delete from projects"],
+    ["errtraq_api", pgApi, "insert into keys (pk, data) values ('x', '{}')"],
+    ["errtraq_cron", pgCron, "select 1 from keys"],
+    ["errtraq_cron", pgCron, "delete from projects"],
+    ["errtraq_cron", pgCron, "create table intruder (x int)"],
+  ]) {
+    const refused = psql(user, password, sql);
+    assert.notEqual(refused.status, 0, `${user} must be refused: ${sql}`);
+    assert.match(refused.stderr, /permission denied/, `${user}: ${sql}`);
+  }
+  for (const [user, password, sql] of [
+    ["errtraq_api", pgApi, "select count(*) from projects"],
+    ["errtraq_cron", pgCron, "select count(*) from projects"],
+  ])
+    assert.equal(psql(user, password, sql).status, 0, `${user}: ${sql}`);
   log(
-    "database users: ingest and consumer have their own; the ingest user is refused beyond keys",
+    "database users: ingest, api, consumer and cron have their own; each is refused beyond its privileges",
   );
   json(["get", "service", `${RELEASE}-issuer`]);
   log(
@@ -855,8 +889,21 @@ try {
   log("consumer killed mid-run: 40 of 40 events delivered, none duplicated");
 
   // 6. Every CronJob once, by a Job created from it.
-  const cronJobs = json(["get", "cronjobs"]).items.map((c) => c.metadata.name);
+  const cronItems = json(["get", "cronjobs"]).items;
+  const cronJobs = cronItems.map((c) => c.metadata.name);
   assert.equal(cronJobs.length, 3, `three CronJobs: ${cronJobs}`);
+  // A CronJob has no standing pod, so its user is checked on the template: its own, never the shared.
+  for (const item of cronItems) {
+    const names = item.spec.jobTemplate.spec.template.spec.containers
+      .flatMap((c) => c.env ?? [])
+      .map((e) => e.name);
+    assert.ok(
+      names.includes("ERRTRAQ_DATABASE_URL_CRON") &&
+        !names.includes("ERRTRAQ_DATABASE_URL") &&
+        !names.includes("ERRTRAQ_POSTGRES_SECRET"),
+      `${item.metadata.name} runs as the cron database user alone: ${names.join(",")}`,
+    );
+  }
   for (const name of cronJobs) {
     const job = `lane-${name.replace(`${RELEASE}-cron-`, "")}`;
     must(

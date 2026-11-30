@@ -25,8 +25,7 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
   is defence in depth (today every role shares one database user, so a compromised internet-facing pod could read or
   delete everything), not a functional need. Decided the same day, verbatim: "Land ingestion role and others first."
   So per-role database users are built, starting with the internet-facing ingest role and then the other roles. Landed
-  2026-11-30 for ingest, consumer, record and notifier (`roleUsers`, design and matrix in `PER_ROLE_DB_USERS.md`); api and cron
-  follow.
+  2026-11-30 for ingest, consumer, record, notifier, api, cron and archive (`roleUsers`, design and matrix in `PER_ROLE_DB_USERS.md`).
 
 ## 0. Recommendation in brief
 
@@ -441,7 +440,7 @@ Names `K8s-a` to `K8s-e`. Each is independently useful and offline-testable unle
 - **K8s-d, the emulated lane** `pnpm test:k8s-emulated` (kind, Postgres, Valkey or NATS, winterbaume, real-SDK E2E, a consumer
   restart test), documented in `ARCHITECTURE.md` "Opt-in and emulated lanes". Can be done together with K8s-c if the owner has
   `kind`.
-- **K8s-e, hardening and breadth**: per-role database users (`roleUsers`; ingest, consumer, record and notifier done, api and cron open), KEDA scaler values, `queue-redis` if wanted,
+- **K8s-e, hardening and breadth**: per-role database users (`roleUsers`; every store-touching role done in Postgres `secret` mode; RDS iam and Cloud SQL narrowing open), KEDA scaler values, `queue-redis` if wanted,
   the issuer role (token issuer) as a workload (done as K8s-e1, 2026-11-30), an archive role workload (after the owner's archive decision), a
   `helm test` hook, signed chart and image recipes, a Terraform `helm-release` wrapper module if requested.
 

@@ -8,7 +8,10 @@ if (docker("info").status !== 0) {
   );
   process.exit(0);
 }
+// ERRTRAQ_TEST_POSTGRES_IMAGE runs the same suites on another server, e.g. `postgres:14-alpine`
+// to prove the PUBLIC-CREATE hardening where PUBLIC holds CREATE on schema public by default.
 const image =
+  process.env.ERRTRAQ_TEST_POSTGRES_IMAGE ??
   "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94";
 const created = docker(
   "run",

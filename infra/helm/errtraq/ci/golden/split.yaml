@@ -363,8 +363,8 @@ spec:
               value: "ERRTRAQ_REDIS_URL"
             - name: ERRTRAQ_LOG_LEVEL
               value: "info"
-            - name: ERRTRAQ_POSTGRES_SECRET
-              value: "ERRTRAQ_DATABASE_URL"
+            - name: ERRTRAQ_POSTGRES_SECRET_API
+              value: "ERRTRAQ_DATABASE_URL_API"
             - name: ERRTRAQ_PUBLIC_API_URL
               value: "https://errtraq.example.com"
             - name: ERRTRAQ_PUBLIC_INGEST_URL
@@ -375,11 +375,11 @@ spec:
               value: "errtraq_notifications"
             - name: ERRTRAQ_UI_DIR
               value: "/app/ui"
-            - name: ERRTRAQ_DATABASE_URL
+            - name: ERRTRAQ_DATABASE_URL_API
               valueFrom:
                 secretKeyRef:
                   name: errtraq-k8s-secrets
-                  key: ERRTRAQ_DATABASE_URL
+                  key: ERRTRAQ_DATABASE_URL_API
             - name: ERRTRAQ_NATS_CREDENTIALS
               valueFrom:
                 secretKeyRef:
@@ -1019,17 +1019,17 @@ spec:
                   value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
                 - name: ERRTRAQ_LOG_LEVEL
                   value: "info"
-                - name: ERRTRAQ_POSTGRES_SECRET
-                  value: "ERRTRAQ_DATABASE_URL"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
                   value: "ERRTRAQ_NATS_CREDENTIALS"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
                   value: "errtraq_ingest"
-                - name: ERRTRAQ_DATABASE_URL
+                - name: ERRTRAQ_DATABASE_URL_CRON
                   valueFrom:
                     secretKeyRef:
                       name: errtraq-k8s-secrets
-                      key: ERRTRAQ_DATABASE_URL
+                      key: ERRTRAQ_DATABASE_URL_CRON
                 - name: ERRTRAQ_NATS_CREDENTIALS
                   valueFrom:
                     secretKeyRef:
@@ -1132,17 +1132,17 @@ spec:
                   value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
                 - name: ERRTRAQ_LOG_LEVEL
                   value: "info"
-                - name: ERRTRAQ_POSTGRES_SECRET
-                  value: "ERRTRAQ_DATABASE_URL"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
                   value: "ERRTRAQ_NATS_CREDENTIALS"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
                   value: "errtraq_ingest"
-                - name: ERRTRAQ_DATABASE_URL
+                - name: ERRTRAQ_DATABASE_URL_CRON
                   valueFrom:
                     secretKeyRef:
                       name: errtraq-k8s-secrets
-                      key: ERRTRAQ_DATABASE_URL
+                      key: ERRTRAQ_DATABASE_URL_CRON
                 - name: ERRTRAQ_NATS_CREDENTIALS
                   valueFrom:
                     secretKeyRef:
@@ -1245,17 +1245,17 @@ spec:
                   value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
                 - name: ERRTRAQ_LOG_LEVEL
                   value: "info"
-                - name: ERRTRAQ_POSTGRES_SECRET
-                  value: "ERRTRAQ_DATABASE_URL"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
                   value: "ERRTRAQ_NATS_CREDENTIALS"
                 - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
                   value: "errtraq_ingest"
-                - name: ERRTRAQ_DATABASE_URL
+                - name: ERRTRAQ_DATABASE_URL_CRON
                   valueFrom:
                     secretKeyRef:
                       name: errtraq-k8s-secrets
-                      key: ERRTRAQ_DATABASE_URL
+                      key: ERRTRAQ_DATABASE_URL_CRON
                 - name: ERRTRAQ_NATS_CREDENTIALS
                   valueFrom:
                     secretKeyRef:
@@ -1411,8 +1411,12 @@ spec:
               value: "info"
             - name: ERRTRAQ_POSTGRES_SECRET
               value: "ERRTRAQ_DATABASE_URL"
+            - name: ERRTRAQ_POSTGRES_SECRET_API
+              value: "ERRTRAQ_DATABASE_URL_API"
             - name: ERRTRAQ_POSTGRES_SECRET_CONSUMER
               value: "ERRTRAQ_DATABASE_URL_CONSUMER"
+            - name: ERRTRAQ_POSTGRES_SECRET_CRON
+              value: "ERRTRAQ_DATABASE_URL_CRON"
             - name: ERRTRAQ_POSTGRES_SECRET_INGEST
               value: "ERRTRAQ_DATABASE_URL_INGEST"
             - name: ERRTRAQ_POSTGRES_SECRET_NOTIFIER
@@ -1424,11 +1428,21 @@ spec:
                 secretKeyRef:
                   name: errtraq-k8s-secrets
                   key: ERRTRAQ_DATABASE_URL
+            - name: ERRTRAQ_DATABASE_URL_API
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-secrets
+                  key: ERRTRAQ_DATABASE_URL_API
             - name: ERRTRAQ_DATABASE_URL_CONSUMER
               valueFrom:
                 secretKeyRef:
                   name: errtraq-k8s-secrets
                   key: ERRTRAQ_DATABASE_URL_CONSUMER
+            - name: ERRTRAQ_DATABASE_URL_CRON
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-secrets
+                  key: ERRTRAQ_DATABASE_URL_CRON
             - name: ERRTRAQ_DATABASE_URL_INGEST
               valueFrom:
                 secretKeyRef:

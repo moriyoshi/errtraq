@@ -42,7 +42,13 @@ content, and no reloader is bundled.
 - Every workload has its own ServiceAccount with no token mounted and no RBAC. The one opt-in exception is the
   [token issuer](/docs/kubernetes/token-issuer), when a cloud KMS signer's identity setup needs it. A compromised pod has no Kubernetes API
   access.
-- All roles share the database user in the connection Secret. Per-role database users are not built yet.
+- With `roleUsers` on the `postgres` store (password-secret mode), the ingest, api, consumer, record, notifier and cron workloads each
+  connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses; the shared connection
+  Secret (the schema owner) goes to the bootstrap Job alone. Without `roleUsers` every workload shares one user. The bootstrap
+  Job creates the users (the owner needs `CREATEROLE`, or create them with `LOGIN` and no other attribute) and re-grants after
+  every migration; a password is set at creation only, so rotate it with `ALTER ROLE` and then the Secret. On PostgreSQL 14 and
+  older the bootstrap refuses until `PUBLIC` loses `CREATE` on schema `public` (as the schema's owner: `grant create on schema
+  public to <owner>; revoke create on schema public from public;`).
 - Pods run as non-root with a read-only root filesystem (writable `/tmp` only), no privilege escalation, all capabilities
   dropped and the `RuntimeDefault` seccomp profile, which fits the `restricted` Pod Security Standard.
 - NetworkPolicy isolates ingress per release and needs a CNI that enforces it. The notifier is the only role that calls
@@ -53,5 +59,5 @@ content, and no reloader is bundled.
 
 ## Not built yet
 
-The archive role, KEDA scaling values, per-role database users and the local-cluster
-(kind) test lane are not part of this release.
+The archive role, KEDA scaling values and the local-cluster (kind) test lane are not part of this release. Per-role
+database users exist for PostgreSQL password-secret mode only (not RDS IAM or Cloud SQL).

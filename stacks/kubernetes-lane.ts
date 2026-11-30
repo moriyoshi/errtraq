@@ -53,7 +53,9 @@ export default defineStack({
   variables: {
     ERRTRAQ_DATABASE_URL: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_INGEST: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_API: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_CONSUMER: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_CRON: { type: "string", sensitive: false },
     ERRTRAQ_REDIS_URL: { type: "string", sensitive: false },
     ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
     ERRTRAQ_S3_ACCESS_KEY_ID: { type: "string", sensitive: false },
@@ -100,15 +102,17 @@ export default defineStack({
   // The same key the lane mints API tokens with (its public half is the API's `jwks` above): the
   // private JWK is a key of the lane's Secret, held by the issuer pod only.
   signer: secretSigner({ secret: variable("ERRTRAQ_ISSUER_SIGNING_KEY") }),
-  // The internet-facing ingest pod and the consumer connect as users of their own (the lane checks
+  // The ingest, API, consumer and cron pods connect as users of their own (the lane checks
   // that, and that those users are refused outside their privileges); the shared URL is the schema
-  // owner's, held by the bootstrap Job and the workloads without a user of their own.
+  // owner's, held by the bootstrap Job alone (the issuer has no database).
   store: postgres({
     mode: "secret",
     secret: variable("ERRTRAQ_DATABASE_URL"),
     roleUsers: {
       ingest: variable("ERRTRAQ_DATABASE_URL_INGEST"),
+      api: variable("ERRTRAQ_DATABASE_URL_API"),
       consumer: variable("ERRTRAQ_DATABASE_URL_CONSUMER"),
+      cron: variable("ERRTRAQ_DATABASE_URL_CRON"),
     },
   }),
   queue: natsQueue({

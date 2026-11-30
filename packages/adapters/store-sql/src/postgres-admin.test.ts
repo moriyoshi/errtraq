@@ -8,6 +8,7 @@ import {
   ensureIamUser,
   ensureRoleUsers,
   PostgresProvisionError,
+  PUBLIC_CREATE_OPEN,
   parseAdminSecret,
   parseRoleConnectionString,
   privilegeStatements,
@@ -241,12 +242,18 @@ describe("per-role user provisioning", () => {
     "ingest",
     "postgres://errtraq_ingest:p%40ss'w%5Cd@db:5432/errtraq",
   );
-  function roleClient(existing?: Record<string, boolean>, createCode?: string) {
+  function roleClient(
+    existing?: Record<string, boolean>,
+    createCode?: string,
+    publicCreateOpen = false,
+  ) {
     const statements: { text: string; values?: unknown[] }[] = [];
     return {
       statements,
       async query(text: string, values?: unknown[]) {
         statements.push({ text, values });
+        if (text === PUBLIC_CREATE_OPEN)
+          return { rows: [{ open: publicCreateOpen }] };
         if (text === SCHEMA_TABLES)
           return { rows: [{ name: "keys" }, { name: "events" }] };
         if (text.startsWith("select rolsuper"))
@@ -293,10 +300,10 @@ describe("per-role user provisioning", () => {
     const c = roleClient();
     await ensureRoleUsers(c, "owner", [ingest], "errtraq");
     const texts = c.statements.map((s) => s.text);
-    expect(texts[2]).toBe(
+    expect(texts[4]).toBe(
       "create role \"errtraq_ingest\" login nosuperuser nocreatedb nocreaterole noinherit nobypassrls password E'p@ss''w\\\\d'",
     );
-    expect(texts.slice(3)).toEqual([
+    expect(texts.slice(5)).toEqual([
       'revoke all on all tables in schema "public" from "errtraq_ingest"',
       'revoke all on all sequences in schema "public" from "errtraq_ingest"',
       'grant connect on database "errtraq" to "errtraq_ingest"',
@@ -304,7 +311,23 @@ describe("per-role user provisioning", () => {
       'grant select on table "public"."keys" to "errtraq_ingest"',
     ]);
     // The user name is bound as a value in the lookup, never interpolated.
-    expect(c.statements[1]?.values).toEqual(["errtraq_ingest"]);
+    expect(c.statements[3]?.values).toEqual(["errtraq_ingest"]);
+  });
+  it("closes CREATE on the schema to PUBLIC first, and refuses when it stays open", async () => {
+    const c = roleClient();
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    expect(c.statements.slice(0, 2).map((s) => s.text)).toEqual([
+      "revoke create on schema public from public",
+      PUBLIC_CREATE_OPEN,
+    ]);
+    // The revoke changed nothing (the owner does not own the schema): nothing is created.
+    const open = roleClient(undefined, undefined, true);
+    await expect(
+      ensureRoleUsers(open, "owner", [ingest], "errtraq"),
+    ).rejects.toMatchObject({ reason: "public-create-open" });
+    expect(open.statements.some((s) => s.text.startsWith("create role"))).toBe(
+      false,
+    );
   });
   it("only grants for an existing user, so an operator may create the users", async () => {
     const c = roleClient(plain);

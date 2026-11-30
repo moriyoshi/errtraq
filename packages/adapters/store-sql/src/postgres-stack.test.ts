@@ -171,7 +171,7 @@ it("gives each role user its own binding, withholds the shared one, and validate
     },
   ]);
   for (const roleUsers of [
-    { api: variable("A") },
+    { issuer: variable("A") },
     { ingest: "plain" },
     { ingest: variable("SHARED_URL") },
     { ingest: variable("A"), consumer: variable("A") },

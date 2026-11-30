@@ -1,8 +1,8 @@
 # Per-role database users (Postgres)
 
-Status: ingest, consumer, record and notifier have a user of their own (landed 2026-11-30). api, cron and archive do not yet; the
-bootstrap role is the schema owner by design. Owner decision, K-D7 in `KUBERNETES_DESIGN.md`, verbatim: "Land ingestion role and
-others first."
+Status: every role that touches the store has a user of its own in `secret` mode: ingest, consumer, record and notifier (landed
+2026-11-30), api, cron and archive (landed 2026-11-30, second slice). The bootstrap role is the schema owner by design. Owner
+decision, K-D7 in `KUBERNETES_DESIGN.md`, verbatim: "Land ingestion role and others first."
 
 ## Why
 
@@ -41,7 +41,8 @@ user per function (`postgres-cloudsql.ts`, `memberTableStatements`); it stays as
   has both (bootstrap) provisions.
 - **Readiness.** The pods' `/ready` probe used `projects.list`, which would have forced a `projects` grant on ingest. An
   ingest-only workload now probes with a key lookup that finds nothing (`getKey` in `packages/platforms/kubernetes/src/app.ts`).
-- **Kubernetes**: the chart needed no change. The values generator already puts each Secret key only in the workloads whose
+- **Kubernetes**: the chart needed no change; `stacks/kubernetes.ts` and the lane stack give ingest, api, consumer, cron (and notifier in
+  the first) a user each, so the shared credential reaches the bootstrap Job alone. The values generator already puts each Secret key only in the workloads whose
   bindings carry it, so ingest's `secretKeyRef` set is its own URL only. `scripts/helm-check.mjs` (`assertRoleUsers`, plus the
   mutation `shared-database-secret-for-every-workload`) fails a render in which a pod holding a role credential also holds the
   shared one; `packages/platforms/kubernetes/src/values.test.ts` asserts the same on the generated values; the live lane checks the
@@ -54,19 +55,23 @@ method (`packages/core/src/*.ts`, `packages/http/src/*.ts`, `packages/platforms/
 D delete. `ROLE_PRIVILEGES` in `postgres-roles.ts` is the executable form; `postgres-roles.integration.test.ts` checks every cell
 (every table, every operation, per role) against a real server and exercises each role's store.
 
-| Table | ingest | consumer | record | notifier |
-| --- | --- | --- | --- | --- |
-| `keys` | S | - | - | - |
-| `projects` | - | S | S | S |
-| `orgs` | - | - | - | S |
-| `issues` | - | S I U | S I U | S |
-| `events` | - | S I U D | S I U | S |
-| `issue_stats_hourly` | - | S I U | S I U | - |
-| `issue_tag_counts` | - | S I U | S I U | - |
-| `issue_tag_totals` | - | S I U | S I U | - |
-| `bundle_debug_ids` | - | S | - | - |
-| `bundles` | - | S | - | - |
-| every other table | - | - | - | - |
+| Table | ingest | consumer | record | notifier | api | cron | archive |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `keys` | S | - | - | - | S | - | - |
+| `orgs` | - | - | - | S | S | - | - |
+| `projects` | - | S | S | S | S I U | S | S |
+| `issues` | - | S I U | S I U | S | S U | S U | S U |
+| `events` | - | S I U D | S I U | S | S | S D | S D |
+| `issue_stats_hourly` | - | S I U | S I U | - | S | S D | S D |
+| `issue_tag_counts` | - | S I U | S I U | - | S | - | - |
+| `issue_tag_totals` | - | S I U | S I U | - | S | - | - |
+| `releases` | - | - | - | - | S I U | - | - |
+| `bundles` | - | S | - | - | S I U | S U D | - |
+| `bundle_debug_ids` | - | S | - | - | S I | S D | - |
+| `archive_states` | - | - | - | - | S | S I U | S I U |
+| `erasures` | - | - | - | - | S I | S U | S U |
+| `subject_manifests` | - | - | - | - | - | S I U | S I U |
+| `schema_version` | - | - | - | - | - | - | - |
 
 Where each cell comes from:
 
@@ -85,22 +90,73 @@ Where each cell comes from:
   repositories. Not a role user.
 - **issuer**: no store access at all (`ISSUER_ROWS` in `core/src/stack-requirements.ts`); it never receives a database binding.
 
-Still open (provisional reading of the code, to be verified role by role before they land, each with a live test as above):
+- **api** (`packages/http/src/api.ts`, `release-routes.ts`, `alert-routes.ts`, `core/src/artifact-bundles.ts`, `core/src/event-query.ts`,
+  `core/src/erasure.ts` `ErasureService`): the project, organization, key and issue reads; `issues.update` (status; `S U`);
+  `events.get` and `listByIssue`; the three statistics tables (`series`, `tagFacets`, `tagValues`); releases (`put` is an upsert,
+  hence `I`) and the bundle upload protocol (`beginBundle` inserts into `bundles`, `putBundleDebugIds` inserts markers,
+  `verifyAndActivateBundle` updates the bundle, `findBundleByDebugId` joins the two); `projects.put` for the alert rules; the
+  erasure requests (`compareAndSetErasureRequest` with `expected = null` inserts, `get` and `list` read); and
+  `EventQueryService` reading `archive_states` for the federated watermark (only a stack with an archive does; the grant is
+  there for it).
+- **cron** (`core/src/cron.ts`): `bundle-cleanup` (`listPendingBundles`, `claimPendingBundleCleanup`,
+  `clearPendingBundleDebugIds`, `finishPendingBundleCleanup`: `bundles` S U D, `bundle_debug_ids` S D, `projects.list`); on a stack
+  without an archive also `retention` (`projects.list`, `events.scanOlderThan` and `deleteBatch`, `stats.deleteBefore`, which is
+  `delete ... where (issue_id, hour) in (select ...)` and needs S) and the erasure worker with the subject-index maintenance
+  (`erasure.ts`: lease on `archive_states` through `createLeaseHolder`, ledger `erasures` list and CAS update,
+  `events.get` and `deleteBatch`, `issues.repairAfterErasure` which reads `issues` and `events` and updates `issues`,
+  `subject_manifests` through `SubjectIndex.compact` and `expire`).
+- **archive** (`core/src/archival.ts`, `archive-housekeeping.ts`, `archive-planner.ts`, the erasure host of `subject-runtime.ts`):
+  `projects.get` and `list`, `events.scanOlderThan` and `deleteBatch`, the lease and watermark in `archive_states`
+  (`acquire` inserts at version 0), and, as the erasure host on a function platform with an archive, the same ledger,
+  repair and manifest calls as cron, plus the statistics sweep (`retention` moves to the archive role there).
 
-| Table | api | cron | archive |
-| --- | --- | --- | --- |
-| `orgs`, `projects` | S, U on `projects` (`alert-routes.ts` `projects.put`; `getOrCreateActiveKey` is bootstrap only) | S | S |
-| `keys` | S (`listKeys`) | - | - |
-| `issues` | S U (`issues.update`) | S U (`repairAfterErasure` through the erasure worker) | - |
-| `events` | S | S D (`retention.ts`, `erasure.ts`) | S D (`archival.ts`) |
-| stats tables | S | `issue_stats_hourly` S D (`stats.deleteBefore`) | - |
-| `releases`, `bundles`, `bundle_debug_ids` | S I U, D on bundles and ids (`release-routes.ts`, `deleteBundle`) | S U D (`bundle-cleanup.ts`) | - |
-| `archive_states`, `erasures`, `subject_manifests` | S, I U on `erasures` | S I U | S I U |
+### Corrections to the provisional tables
 
-Why they wait: the api and cron roles run several features (erasure, archive, retention, bundle cleanup, alerts), each conditioned
-on stack features, and a wrong cell fails a request or a job at runtime, so each gets the same live test (a real call per
-repository method) before it ships. Adding one is: a matrix entry in `ROLE_PRIVILEGES`, the role name in `ROLE_USER_ROLES`, the live
-test; no core, platform or chart change.
+The provisional tables of the first slice were derived from the repository names, not from the call sites. Corrected:
+
+- **api**: no `D` on `bundles` or `bundle_debug_ids` (`deleteBundle` has no caller outside the contract suite; a future delete route
+  must extend the matrix and its live test); `erasures` is `S I`, not `S I U` (the API only creates requests and reads them; the
+  worker advances them); `archive_states` `S` was missing (federated watermark); `projects` is `S I U`, not `S U`, because
+  `projects.put` is `insert ... on conflict do update`, which Postgres authorizes as INSERT plus UPDATE; no `subject_manifests`.
+- **cron**: it needs `events` `S D` and `issues` `S U` for the erasure worker and the retention sweep (the table had `events` for
+  `retention.ts` but not the repair); `bundle_debug_ids` is `S D` and `bundles` `S U D` (the table had `releases` and `U` on the
+  marker table, neither is used); `issue_stats_hourly` `S D`; `erasures` is `S U` (the worker never creates a request, it CASes
+  an existing version); no `orgs`.
+- **archive**: it also hosts the erasure worker (`issues` `S U`, `erasures` `S U`) and the statistics sweep (`issue_stats_hourly` `S D`);
+  `orgs` is not read; `erasures` is `S U`.
+
+### What the table-level model cannot express
+
+- `projects` `S I U` for api: the API writes only the alert rules (one JSON column) and never creates a project, but the upsert needs
+  INSERT, and UPDATE covers every column and row. A column-level grant (`UPDATE (data)`) would not remove INSERT.
+- `issues` `U` for api, cron and archive: api changes `status` and `data`, cron and archive only move the latest-event pointer in
+  `data`. Postgres could grant `UPDATE (status, data)`; the model is table-level, so it stays table-level.
+- `events` `D` for cron and archive: they delete only rows older than retention (or the erased subject's). Row-level security
+  could express that and would add a policy per table; not done.
+- **cron is the union.** With an archive on a function platform the erasure host, the retention sweep and the index maintenance move
+  to the `archive` role, so there `cron` keeps `S D` on `events`, `S U` on `issues` and the ledger grants it does not use; the role
+  user cannot know the stack's shape (`ROLE_PRIVILEGES` is static). Kubernetes has no archive role yet, so there it is exact. A later
+  slice could derive the matrix from the stack features (`stack-requirements.ts` already does for IAM).
+- `archive_states` `S` for api is unused on a stack without an archive (every Kubernetes stack today).
+- `keys` is `S` for api although the API lists only keys of one project; the public part is not secret (it is in every DSN), and the
+  project key table holds nothing else.
+
+## Hardening: `PUBLIC` and `CREATE` on schema `public`
+
+Before Postgres 15, `PUBLIC` holds `CREATE` on the schema `public` by default, so every role user could create tables despite having
+no `CREATE` of its own. `ensureRoleUsers` therefore runs `revoke create on schema public from public` first, on every bootstrap
+(idempotent; a no-op on 15 and newer, where the default is already closed), then checks `aclexplode(nspacl)` and refuses with
+`RoleUserProvisionError("public-create-open")` when `PUBLIC` still holds it. The revoke works only for the schema's owner: on 14
+the schema belongs to the bootstrap superuser, so a plain database owner's revoke changes nothing and bootstrap refuses instead of
+silently leaving the hole. The operator then runs once, as that superuser, in the application database:
+
+    grant create on schema public to <schema owner>;
+    revoke create on schema public from public;
+
+(on 15 and newer the database owner owns the schema and nothing is needed). The live test covers both: it grants `CREATE` to
+`PUBLIC` first, runs the provisioning twice, and proves the role user's `create table` fails with 42501. It ran on the pinned
+17.6 image and on `postgres:14-alpine` (`ERRTRAQ_TEST_POSTGRES_IMAGE=postgres:14-alpine pnpm test:postgres`; on 14 it also proves the
+refusal path before the operator step). The default lane stays on the one pinned image.
 
 ## Other modes
 
