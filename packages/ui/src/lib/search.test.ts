@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseSearch, stringifySearch, validateIssueSearch } from "./search";
+import {
+  parseSearch,
+  stringifySearch,
+  validateEventsSearch,
+  validateIssueSearch,
+} from "./search";
 
 describe("validateIssueSearch", () => {
   it("drops defaults and unknown values", () => {
@@ -31,5 +36,14 @@ describe("search params", () => {
     expect(parseSearch(stringifySearch({ q: "a b&c" }))).toEqual({
       q: "a b&c",
     });
+  });
+});
+
+describe("validateEventsSearch", () => {
+  it("keeps a known range and drops the default and unknown values", () => {
+    expect(validateEventsSearch({ range: "24h" })).toEqual({ range: "24h" });
+    expect(validateEventsSearch({ range: "all" })).toEqual({});
+    expect(validateEventsSearch({ range: "2y" })).toEqual({});
+    expect(validateEventsSearch({})).toEqual({});
   });
 });

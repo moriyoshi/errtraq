@@ -32,6 +32,22 @@ export function validateIssueSearch(
   };
 }
 
+/** Time ranges of the project Events tab; `all` (the default) sends no `statsPeriod`. */
+export const EVENT_RANGES = ["1h", "24h", "7d", "14d", "30d", "all"] as const;
+export type EventRange = (typeof EVENT_RANGES)[number];
+
+export interface EventsSearch {
+  range?: Exclude<EventRange, "all">;
+}
+
+/** An unknown range falls back to `all`, which is omitted from the URL. */
+export function validateEventsSearch(
+  search: Record<string, unknown>,
+): EventsSearch {
+  const range = EVENT_RANGES.find((r) => r === search.range);
+  return range && range !== "all" ? { range } : {};
+}
+
 /**
  * Search params are plain strings. TanStack's default parser JSON-decodes values, which would
  * turn an all-digit event id into a lossy number; ours never does.

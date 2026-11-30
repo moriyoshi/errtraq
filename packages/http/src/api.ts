@@ -83,6 +83,16 @@ function corsOrigin(value: string): string {
     throw new Error(`Invalid CORS origin: ${value}`);
   return origin;
 }
+/** Parallel overflow-blob reads per project events page. */
+const EVENTS_PAYLOAD_CONCURRENCY = 4;
+const EVENTS_PERIOD_UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
 /** Minimal Sentry-compatible project and issue API; every resource is scoped to the token organization. */
 export function createApiApp(options: {
   store: ActiveStore;
@@ -90,7 +100,7 @@ export function createApiApp(options: {
   blobs?: BlobStore;
   kv?: KV;
   rateRejection?: RateRejectionConfig;
-  logger?: Pick<Logger, "error">;
+  logger?: Pick<Logger, "error"> & Partial<Pick<Logger, "warn">>;
   /**
    * Alert evaluation for the `resolved` trigger (M7a): called once per issue whose status changed
    * to `resolved`, after the update committed. It must not throw (`AlertEmitter.resolved` does
@@ -886,10 +896,11 @@ export function createApiApp(options: {
   });
   // Sentry's "List a Project's Error Events" (docs.sentry.io/api/events/list-a-projects-error-events/,
   // read 2026-11-29): newest first by receivedAt, Link-paged. `start` / `end` (ISO-8601, [start, end))
-  // are supported; `statsPeriod`, `full` and `sample` are rejected. Rows are built from the stored
-  // columns and the inline payload only (an overflow payload blob is not fetched per row, so
-  // `message` can be empty for those). `level` is an errtraq addition. Covers the archive too
-  // through the federated read path.
+  // and `statsPeriod` (`<n>s|m|h|d|w`, meaning the last period) are supported; as in Sentry the two
+  // forms are mutually exclusive (400). `full` and `sample` are rejected. `message` comes from the
+  // payload: an overflow payload blob is fetched for the rows of the page that need it (bounded
+  // concurrency; a missing or unreadable blob leaves `message` empty and logs a warning). `level` is
+  // an errtraq addition. Covers the archive too through the federated read path.
   app.get("/api/0/projects/:org/:project/events", async (c) => {
     const p = await project(
       c.req.param("org"),
@@ -897,7 +908,7 @@ export function createApiApp(options: {
       c.get("token"),
     );
     if (!p) return c.json({ detail: "Not found" }, 404);
-    allowed(c, ["cursor", "limit", "per_page", "start", "end"]);
+    allowed(c, ["cursor", "limit", "per_page", "start", "end", "statsPeriod"]);
     const instant = (name: "start" | "end") => {
       const raw = c.req.query(name);
       if (raw === undefined || raw === "") return undefined;
@@ -906,8 +917,26 @@ export function createApiApp(options: {
         throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
       return new Date(ms).toISOString() as Timestamp;
     };
-    const from = instant("start");
+    let from = instant("start");
     const to = instant("end");
+    const period = c.req.query("statsPeriod");
+    if (period !== undefined && period !== "") {
+      if (from || to)
+        throw new UnsupportedQueryError(
+          "statsPeriod cannot be combined with start or end",
+        );
+      const match = /^([1-9]\d{0,5})([smhdw])$/.exec(period);
+      const ms = match
+        ? Number(match[1]) *
+          (EVENTS_PERIOD_UNIT_MS[match[2] ?? ""] ?? Number.NaN)
+        : Number.NaN;
+      const lower = Date.parse(clock.now()) - ms;
+      if (Number.isNaN(lower) || Number.isNaN(new Date(lower).getTime()))
+        throw new UnsupportedQueryError(
+          `Invalid statsPeriod: ${period} (use <n>s, m, h, d or w, such as 24h or 14d)`,
+        );
+      from = new Date(lower).toISOString() as Timestamp;
+    }
     const page = await events.listByIssue({
       projectId: p.id,
       order: "desc",
@@ -916,6 +945,29 @@ export function createApiApp(options: {
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
       limit: size(c.req.query("limit") ?? c.req.query("per_page")),
     });
+    // Overflow payloads of this page, fetched with bounded concurrency; failures degrade to {}.
+    const payloads = new Map<EventId, Record<string, unknown>>();
+    const overflow = page.items.filter((event) => event.payloadBlobKey);
+    let nextOverflow = 0;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(EVENTS_PAYLOAD_CONCURRENCY, overflow.length) },
+        async () => {
+          for (let event = overflow[nextOverflow++]; event; ) {
+            try {
+              payloads.set(event.eventId, await payloadOf(event));
+            } catch (error) {
+              options.logger?.warn?.("Event payload unavailable for list", {
+                projectId: event.projectId,
+                eventId: event.eventId,
+                reason: error instanceof Error ? error.message : String(error),
+              });
+            }
+            event = overflow[nextOverflow++];
+          }
+        },
+      ),
+    );
     link(c, page.nextCursor);
     const issues = new Map<IssueId, Promise<Issue | null>>();
     return c.json(
@@ -927,7 +979,7 @@ export function createApiApp(options: {
             issues.set(event.issueId, issue);
           }
           const owner = await issue;
-          const payload = event.payload;
+          const payload = payloads.get(event.eventId) ?? event.payload;
           return {
             id: event.eventId,
             eventID: event.eventId,

@@ -1,16 +1,31 @@
-import { createRoute, Link, useParams } from "@tanstack/solid-router";
+import {
+  createRoute,
+  Link,
+  useNavigate,
+  useParams,
+  useSearch,
+} from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
 import { createSentinel, flatten, useProjectEvents } from "../api/queries";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
 import { ProjectTabs } from "../components/ProjectTabs";
+import {
+  EVENT_RANGES,
+  type EventRange,
+  validateEventsSearch,
+} from "../lib/search";
 import { authedRoute } from "./root";
 
 /** Every event of the project across issues, newest received first. */
 function ProjectEvents() {
   const params = useParams({ from: "/authed/$org/$project/events" });
+  const search = useSearch({ from: "/authed/$org/$project/events" });
+  const navigate = useNavigate();
+  const range = (): EventRange => search().range ?? "all";
   const events = useProjectEvents(
     () => params().org,
     () => params().project,
+    () => (range() === "all" ? undefined : range()),
   );
   const rows = () => flatten(events.data);
   const sentinel = createSentinel(events);
@@ -29,6 +44,23 @@ function ProjectEvents() {
         current="events"
       />
       <h1>Events</h1>
+      <label class="sort">
+        Time range
+        <select
+          value={range()}
+          onChange={(e) =>
+            void navigate({
+              to: "/$org/$project/events",
+              params: params(),
+              search: validateEventsSearch({ range: e.currentTarget.value }),
+            })
+          }
+        >
+          <For each={EVENT_RANGES}>
+            {(r) => <option value={r}>{r === "all" ? "All time" : r}</option>}
+          </For>
+        </select>
+      </label>
       <Show when={events.isError}>
         <ErrorNotice error={events.error} retry={() => events.refetch()} />
       </Show>
@@ -128,5 +160,6 @@ function ProjectEvents() {
 export const eventsRoute = createRoute({
   getParentRoute: () => authedRoute,
   path: "/$org/$project/events",
+  validateSearch: validateEventsSearch,
   component: ProjectEvents,
 });

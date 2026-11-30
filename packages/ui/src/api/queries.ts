@@ -39,8 +39,8 @@ export const keys = {
   issue: (id: string) => ["issue", id] as const,
   event: (issueId: string, which: string) => ["event", issueId, which] as const,
   events: (issueId: string) => ["events", issueId] as const,
-  projectEvents: (org: string, project: string) =>
-    ["project-events", org, project] as const,
+  projectEvents: (org: string, project: string, range: string) =>
+    ["project-events", org, project, range] as const,
   tags: (issueId: string) => ["tags", issueId] as const,
   tagValues: (issueId: string, key: string) =>
     ["tag-values", issueId, key] as const,
@@ -218,15 +218,24 @@ export function useEvents(issueId: Accessor<string>) {
 export function useProjectEvents(
   org: Accessor<string>,
   project: Accessor<string>,
+  /** A `statsPeriod` such as `24h`; absent means every event. */
+  range: Accessor<string | undefined> = () => undefined,
 ) {
   return useInfiniteQuery(() => ({
-    queryKey: keys.projectEvents(org(), project()),
+    queryKey: keys.projectEvents(org(), project(), range() ?? ""),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.page(
         `/api/0/projects/${enc(org())}/${enc(project())}/events/`,
         eventsSchema,
-        { query: { limit: PAGE_SIZE, cursor: pageParam }, signal },
+        {
+          query: {
+            limit: PAGE_SIZE,
+            cursor: pageParam,
+            statsPeriod: range(),
+          },
+          signal,
+        },
       ),
     getNextPageParam: (last) => last.next,
   }));

@@ -227,10 +227,13 @@ implemented in UI-d:
 
 **Project Events tab**
 - `/$org/$project/events`: the project's events across issues, newest received first (time, level,
-  issue link, event deep link, environment, release), cursor-paged. Backed by
-  `GET /api/0/projects/{org}/{project}/events/` (`start` / `end` only), which reads through
-  `EventQueryService.listByIssue` without `issueId`, so archived events are included. Rows come
-  from stored columns and the inline payload: `message` is empty for overflow payloads.
+  issue link, event deep link, environment, release), cursor-paged, with a time-range selector
+  (`1h`, `24h`, `7d`, `14d`, `30d`, `all`) kept in the URL as `?range=`. Backed by
+  `GET /api/0/projects/{org}/{project}/events/` (`start` / `end` or `statsPeriod`, which are
+  mutually exclusive; `full` and `sample` are rejected), which reads through
+  `EventQueryService.listByIssue` without `issueId`, so archived events are included. `message`
+  comes from the payload; overflow payload blobs of the page are fetched (4 at a time), and a
+  missing or unreadable blob leaves `message` empty with a logged warning.
 
 **Releases**
 - List and detail, deploys, artifact bundles (read-only).

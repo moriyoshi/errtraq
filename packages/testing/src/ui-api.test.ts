@@ -34,6 +34,7 @@ async function setup(
     ingestUrl?: string;
     cors?: { origins: string[]; maxAgeSec?: number };
     events?: number;
+    logger?: { error(m: string): void; warn(m: string, f?: object): void };
   } = {},
 ) {
   const store = new MemoryActiveStore();
@@ -82,16 +83,18 @@ async function setup(
       row,
     );
   }
+  const blobs = new MemoryBlobStore();
   const app = createApiApp({
     auth: ta.settings,
     store,
     clock,
-    blobs: new MemoryBlobStore(),
+    blobs,
+    ...(options.logger ? { logger: options.logger } : {}),
     ...(options.archive ? { archive } : {}),
     ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
     ...(options.cors ? { cors: options.cors } : {}),
   });
-  return { store, archive, app, boot, rows, projectId, clock };
+  return { store, archive, app, boot, rows, projectId, clock, blobs };
 }
 const get = (c: Requester, path: string) =>
   Promise.resolve(c.app.request(path, { headers: auth }));
@@ -253,13 +256,112 @@ describe("event navigation", () => {
       "event-4",
       "event-3",
     ]);
-    for (const query of ["statsPeriod=24h", "full=true", "start=nope"])
+    for (const query of ["full=true", "sample=1", "start=nope"])
       expect(
         (await get(c, `/api/0/projects/org/project/events/?${query}`)).status,
       ).toBe(400);
     expect((await get(c, "/api/0/projects/org/missing/events/")).status).toBe(
       404,
     );
+  });
+
+  it("narrows the project's events with statsPeriod, exclusive with start and end", async () => {
+    const c = await setup({ events: 5 });
+    // Events were received 1 to 5 seconds after the clock's start; now is 3.5 seconds in.
+    c.clock.advance(3500);
+    const ids = async (query: string) =>
+      (
+        (await (
+          await get(c, `/api/0/projects/org/project/events/?${query}`)
+        ).json()) as { eventID: string }[]
+      ).map((e) => e.eventID);
+    expect(await ids("statsPeriod=2s")).toEqual([
+      "event-5",
+      "event-4",
+      "event-3",
+      "event-2",
+    ]);
+    expect(await ids("statsPeriod=24h")).toHaveLength(5);
+    expect(await ids("statsPeriod=1w")).toHaveLength(5);
+    expect(await ids("statsPeriod=")).toHaveLength(5);
+    for (const query of [
+      "statsPeriod=nope",
+      "statsPeriod=24",
+      "statsPeriod=0h",
+      "statsPeriod=-1h",
+      "statsPeriod=1y",
+      "statsPeriod=24h&start=2024-01-01T00:00:00Z",
+      "statsPeriod=24h&end=2030-01-01T00:00:00Z",
+    ]) {
+      const response = await get(
+        c,
+        `/api/0/projects/org/project/events/?${query}`,
+      );
+      expect(response.status, query).toBe(400);
+      expect(await response.json()).toHaveProperty("detail");
+    }
+  });
+
+  it("returns the message of overflow-payload events and degrades when the blob is gone", async () => {
+    const warn = vi.fn();
+    const c = await setup({ events: 2, logger: { error: vi.fn(), warn } });
+    const receivedAt = toTimestamp(new Date(Date.parse(c.clock.now()) + 9000));
+    let n = 0;
+    for (const [eventId, key, body] of [
+      ["big-1", "overflow/big-1", '{"message":"large body 1"}'],
+      ["big-2", "overflow/big-2", '{"logentry":{"formatted":"large body 2"}}'],
+      ["big-3", "overflow/big-3", "not json"],
+      ["big-4", "overflow/gone", ""],
+    ] as const) {
+      n++;
+      const at = toTimestamp(new Date(Date.parse(receivedAt) + n * 1000));
+      if (eventId !== "big-4")
+        await c.blobs.put(key, new TextEncoder().encode(body));
+      await c.store.recordEvent(
+        {
+          projectId: c.projectId,
+          issueId: "issue-1" as IssueId,
+          eventId: eventId as EventId,
+          receivedAt: at,
+          timestamp: at,
+          fingerprint: "fp",
+          title: "error",
+          culprit: "test",
+          type: "Error",
+          metadata: {},
+          level: "error",
+        },
+        {
+          projectId: c.projectId,
+          issueId: "issue-1" as IssueId,
+          eventId: eventId as EventId,
+          receivedAt: at,
+          timestamp: at,
+          level: "error",
+          tags: {},
+          payload: {},
+          payloadBlobKey: key,
+        },
+      );
+    }
+    const response = await get(c, "/api/0/projects/org/project/events/");
+    expect(response.status).toBe(200);
+    const byId = Object.fromEntries(
+      (
+        (await response.json()) as {
+          eventID: string;
+          message: string;
+          title: string;
+        }[]
+      ).map((e) => [e.eventID, e]),
+    );
+    expect(byId["big-1"]?.message).toBe("large body 1");
+    expect(byId["big-2"]?.message).toBe("large body 2");
+    expect(byId["big-3"]).toMatchObject({ message: "", title: "error" });
+    expect(byId["big-4"]).toMatchObject({ message: "", title: "error" });
+    // Inline rows on the same page are unaffected.
+    expect(byId["event-2"]?.message).toBe("event 2");
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it("follows empty source pages that carry a cursor", async () => {

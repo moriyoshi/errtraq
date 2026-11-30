@@ -175,6 +175,30 @@ test("lists the project's events newest first and links into the issue", async (
   await expect(page.locator(".exception")).toBeVisible();
 });
 
+test("narrows the project's events with the time range, kept in the URL", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole("tab", { name: "Events" }).click();
+  const rows = page.locator(".project-events-table tbody tr");
+  await expect(rows).toHaveCount(4);
+  const request = page.waitForRequest(
+    (r) =>
+      /\/projects\/default\/default\/events\//.test(r.url()) &&
+      new URL(r.url()).searchParams.get("statsPeriod") === "24h",
+  );
+  await page.getByLabel("Time range").selectOption("24h");
+  await request;
+  await expect(page).toHaveURL(/\/default\/default\/events\?range=24h$/);
+  // The seeded events were just received, so they all fall within 24 hours.
+  await expect(rows).toHaveCount(4);
+  await page.reload();
+  await expect(page.getByLabel("Time range")).toHaveValue("24h");
+  await page.getByLabel("Time range").selectOption("all");
+  await expect(page).toHaveURL(/\/default\/default\/events$/);
+  await expect(rows).toHaveCount(4);
+});
+
 test("resolves and unresolves an issue", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /inventory out of range/ }).click();
