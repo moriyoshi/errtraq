@@ -23,7 +23,8 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
   Identity), never through static access keys in a Secret.
 - K-D7 (2026-11-30). Per-role database users: open. The owner asked what necessitates them; the answer given is that it
   is defence in depth (today every role shares one database user, so a compromised internet-facing pod could read or
-  delete everything), not a functional need. Not started until the owner decides.
+  delete everything), not a functional need. Decided the same day, verbatim: "Land ingestion role and others first."
+  So per-role database users are built, starting with the internet-facing ingest role and then the other roles.
 
 ## 0. Recommendation in brief
 

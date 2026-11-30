@@ -50,6 +50,9 @@ least privilege, one issuer per stack and the issuer's own origin.
 - D13 (2026-11-30). `client_secret` method and a store-backed client registry: open. The owner asked for elaboration;
   the trade-offs given were a long-lived bearer secret (only for clients that cannot sign a JWT) and runtime
   registration at the cost of store access for the issuer, a new repository on every store and an admin API.
+  Decided the same day: `client_secret` is added as an explicit per-client opt-in (owner: "Add as opt-in"; hash-only
+  storage, documented as the weakest method); the client registry stays in the stack config (owner: "Stay with stack
+  config").
 
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
