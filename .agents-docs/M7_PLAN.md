@@ -461,6 +461,8 @@ with the API version check. D3: stack-defined channels. D4: at-least-once with t
 dedicated `notifier` role. D10: `mysql2`, `redis` (node-redis) and `@libsql/client` approved. D6, D7, D8, D9, D11 and D12 stay
 as recommended until the owner says otherwise; D9 waits for the M7g1 probe.
 
+**Owner decision (2026-11-30), D9.** Lakekeeper on Cloud Run, specifically the owner's `lakekeeper-firestore` (github.com/moriyoshi/lakekeeper-firestore: Lakekeeper with a Firestore catalog store, a GCS warehouse, a private Cloud Run service behind IAM, STS-vended GCS tokens; checked on a real sandbox project 2026-11-25). The catalog is deployed by errtraq's own Terraform (a `google/lakekeeper-firestore` module, pinned to a released image), the way the S3 Tables catalog is on AWS; the archive role calls it with a Cloud Run ID token (`roles/run.invoker`). The BigLake probe (M7g1) is no longer needed for D9; it stays in the repo, unrun. Next: plan M7g2 against this route.
+
 **First slice:** M7a needs D1, D2, D3, D5 and (for the trigger list) D13. If the owner prefers not to start with alerts, M7f (mysql)
 needs only D8 and D10 and has no shared-model change.
 
