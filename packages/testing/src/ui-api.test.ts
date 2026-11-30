@@ -730,6 +730,57 @@ describe("issue events filter", () => {
     expect((await ids(c, "query=")).ids).toHaveLength(12);
   });
 
+  it("pages single events within the list's filter", async () => {
+    const c = await filtered();
+    const one = async (path: string) => {
+      const response = await get(c, path);
+      expect(response.status, `${path} ${await response.clone().text()}`).toBe(
+        200,
+      );
+      return (await response.json()) as {
+        eventID: string;
+        previousEventID: string | null;
+        nextEventID: string | null;
+      };
+    };
+    const base = "/api/0/issues/issue-1/events";
+    // Unfiltered: the issue's own order (event-n is n seconds in).
+    expect(await one(`${base}/event-4/`)).toMatchObject({
+      previousEventID: "event-3",
+      nextEventID: "event-5",
+    });
+    // Even events are prod: the neighbours of event-4 skip the staging ones.
+    const prod = `query=${encodeURIComponent("environment:prod")}`;
+    expect(await one(`${base}/event-4/?${prod}`)).toMatchObject({
+      previousEventID: "event-2",
+      nextEventID: "event-6",
+    });
+    expect(await one(`${base}/latest/?${prod}`)).toMatchObject({
+      eventID: "event-12",
+      nextEventID: null,
+    });
+    expect(await one(`${base}/oldest/?${prod}`)).toMatchObject({
+      eventID: "event-2",
+      previousEventID: null,
+    });
+    const firefox = `query=${encodeURIComponent("browser:Firefox")}`;
+    expect(await one(`${base}/event-6/?${firefox}`)).toMatchObject({
+      previousEventID: "event-3",
+      nextEventID: "event-9",
+    });
+    expect(await one(`${base}/latest/?${firefox}`)).toMatchObject({
+      eventID: "event-12",
+    });
+    // Nothing matches: latest and oldest are 404, an id still shows with no neighbours.
+    const none = `query=${encodeURIComponent("environment:nowhere")}`;
+    expect((await get(c, `${base}/latest/?${none}`)).status).toBe(404);
+    expect(await one(`${base}/event-4/?${none}`)).toMatchObject({
+      previousEventID: null,
+      nextEventID: null,
+    });
+    expect((await get(c, `${base}/event-4/?query=boom`)).status).toBe(400);
+  });
+
   it("counts filtered events per bucket for the trend chart", async () => {
     const c = await filtered();
     const counts = async (query: string, period?: string) => {

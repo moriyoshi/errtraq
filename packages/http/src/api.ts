@@ -84,6 +84,16 @@ function corsOrigin(value: string): string {
     throw new Error(`Invalid CORS origin: ${value}`);
   return origin;
 }
+/** What the single-event routes page within: the list's filter terms and period. */
+interface EventScope {
+  filter: EventFilterTerm[];
+  from?: Timestamp;
+  to?: Timestamp;
+}
+const NO_SCOPE: EventScope = { filter: [] };
+const isScoped = (scope: EventScope) =>
+  scope.filter.length > 0 || scope.from !== undefined || scope.to !== undefined;
+
 /** Windows of the issue event-counts route: hourly for a day, daily otherwise. */
 const EVENT_COUNT_PERIODS: Record<string, { step: number; points: number }> = {
   "24h": { step: 3600, points: 24 },
@@ -256,7 +266,8 @@ export function createApiApp(options: {
     return eventJson(event, issue, await payloadOf(event));
   }
   /**
-   * The first event of an issue in `order`, strictly after `after` when given. A source page may
+   * The first event of an issue in `order`, strictly after `after` when given, within `scope` (the
+   * events list's filters and period, so the pager stays inside what the list shows). A page may
    * be empty and still carry a continuation, so the walk follows it, at most MAX_EMPTY_PAGES
    * times; running out of that budget reads as "no neighbour" rather than scanning on.
    */
@@ -264,35 +275,35 @@ export function createApiApp(options: {
     issue: Issue,
     order: "asc" | "desc",
     after?: StoredEvent,
+    scope: EventScope = NO_SCOPE,
   ): Promise<StoredEvent | null> {
-    let cursor: Cursor | undefined;
-    for (let page = 0; page < MAX_EMPTY_PAGES; page++) {
-      const result = await events.listByIssue({
+    return events.firstByIssueFiltered(
+      {
         projectId: issue.projectId,
         issueId: issue.id,
         order,
-        limit: 1,
-        // A continuation cursor replaces `after`; the two are exclusive.
-        ...(cursor
-          ? { cursor }
-          : after
-            ? {
-                after: { receivedAt: after.receivedAt, eventId: after.eventId },
-              }
-            : {}),
-      });
-      const [item] = result.items;
-      if (item) return item;
-      if (!result.nextCursor) return null;
-      cursor = result.nextCursor;
-    }
-    return null;
+        ...(scope.from ? { from: scope.from } : {}),
+        ...(scope.to ? { to: scope.to } : {}),
+        ...(after
+          ? { after: { receivedAt: after.receivedAt, eventId: after.eventId } }
+          : {}),
+      },
+      scope.filter,
+      MAX_EMPTY_PAGES,
+    );
   }
-  /** Single-event response with Sentry's neighbours; previous is older, next is newer. */
-  async function renderEventWithNeighbours(event: StoredEvent, issue: Issue) {
+  /**
+   * Single-event response with Sentry's neighbours; previous is older, next is newer. With a
+   * scope (the list's `query=` and period) the neighbours are the adjacent events inside it.
+   */
+  async function renderEventWithNeighbours(
+    event: StoredEvent,
+    issue: Issue,
+    scope: EventScope = NO_SCOPE,
+  ) {
     const [previous, next] = await Promise.all([
-      firstEvent(issue, "desc", event),
-      firstEvent(issue, "asc", event),
+      firstEvent(issue, "desc", event, scope),
+      firstEvent(issue, "asc", event, scope),
     ]);
     return {
       ...(await renderEvent(event, issue)),
@@ -499,6 +510,15 @@ export function createApiApp(options: {
    * `start` / `end` (ISO-8601, [start, end)) or `statsPeriod` (`<n>s|m|h|d|w`, the last period),
    * mutually exclusive; shared by the project and the issue events routes. Call after `allowed`.
    */
+  /** The events list's filters and period, for the single-event routes' neighbours. */
+  function eventScope(c: import("hono").Context<Env>): EventScope {
+    const { from, to } = eventsPeriod(c);
+    return {
+      filter: parseEventsQuery(c.req.query("query") ?? ""),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+    };
+  }
   function eventsPeriod(c: import("hono").Context<Env>): {
     from: Timestamp | undefined;
     to: Timestamp | undefined;
@@ -1028,35 +1048,43 @@ export function createApiApp(options: {
       complete: result.complete,
     });
   });
+  // The single-event routes take the events list's `query=`, `statsPeriod` / `start` / `end` (an
+  // errtraq addition): `latest` and `oldest` are then the newest and oldest matching events, and
+  // `previousEventID` / `nextEventID` the adjacent matching ones, so a pager stays in the list.
   app.get("/api/0/issues/:id/events/latest", async (c) => {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
-    const event = await events.getEvent(
-      issue.projectId,
-      issue.lastEventId,
-      issue.lastEventReceivedAt,
-    );
+    const scope = eventScope(c);
+    const event = isScoped(scope)
+      ? await firstEvent(issue, "desc", undefined, scope)
+      : await events.getEvent(
+          issue.projectId,
+          issue.lastEventId,
+          issue.lastEventReceivedAt,
+        );
     return event
-      ? c.json(await renderEventWithNeighbours(event, issue))
+      ? c.json(await renderEventWithNeighbours(event, issue, scope))
       : c.json({ detail: "Not found" }, 404);
   });
   app.get("/api/0/issues/:id/events/oldest", async (c) => {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
-    const event = await firstEvent(issue, "asc");
+    const scope = eventScope(c);
+    const event = await firstEvent(issue, "asc", undefined, scope);
     return event
-      ? c.json(await renderEventWithNeighbours(event, issue))
+      ? c.json(await renderEventWithNeighbours(event, issue, scope))
       : c.json({ detail: "Not found" }, 404);
   });
   app.get("/api/0/issues/:id/events/:event", async (c) => {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
+    const scope = eventScope(c);
     const event = await events.getEvent(
       issue.projectId,
       c.req.param("event") as EventId,
     );
     return event && event.issueId === issue.id
-      ? c.json(await renderEventWithNeighbours(event, issue))
+      ? c.json(await renderEventWithNeighbours(event, issue, scope))
       : c.json({ detail: "Not found" }, 404);
   });
   // Sentry's "List a Project's Error Events" (docs.sentry.io/api/events/list-a-projects-error-events/,

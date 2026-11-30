@@ -197,6 +197,34 @@ describe.each([
     }
   });
 
+  it("walks on from an `after` position across continuations", async () => {
+    const { service, all } = await world(100, cold);
+    // Firefox every 7th event: sparse, so the walk needs continuations past `after`.
+    const f: EventFilterTerm[] = [{ key: "browser", value: "Firefox" }];
+    const start = all[10] as StoredEvent; // the 11th newest
+    const after = { receivedAt: start.receivedAt, eventId: start.eventId };
+    const seen: string[] = [];
+    let cursor: Cursor | undefined;
+    for (let guard = 0; guard < 200; guard++) {
+      const page = await service.listByIssueFiltered(
+        {
+          projectId,
+          issueId,
+          order: "desc",
+          limit: 1,
+          after,
+          ...(cursor ? { cursor } : {}),
+        },
+        f,
+        { examineRows: 3 },
+      );
+      seen.push(...page.items.map((e) => e.eventId));
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual(expected(all.slice(11), f));
+  });
+
   it("returns short and empty pages with a cursor when the budget is spent", async () => {
     const { service, all } = await world(100, cold);
     // Only every 42nd event matches both; a tiny budget leaves pages short or empty.

@@ -226,13 +226,13 @@ export class EventQueryService {
     let cursor = first;
     let examined = 0;
     for (let requests = 0; ; ) {
-      const page = await this.listByIssue({
-        ...rest,
-        // `after` and `cursor` are exclusive; the cursor takes over once the walk has moved.
-        ...(after && cursor === undefined ? { after } : {}),
-        ...(cursor !== undefined ? { cursor } : {}),
-        limit: limit - matches.length,
-      });
+      const page = await this.listByIssue(
+        this.continuation(
+          { ...rest, ...(after ? { after } : {}) },
+          cursor,
+          limit - matches.length,
+        ),
+      );
       requests++;
       examined += page.items.length;
       for (const row of page.items)
@@ -269,7 +269,7 @@ export class EventQueryService {
     const maxRows = options.examineRows ?? COUNT_EXAMINE_ROWS;
     const maxRequests = options.examineRequests ?? COUNT_EXAMINE_REQUESTS;
     const counts = new Map<number, number>();
-    const { cursor: first, after: _after, ...rest } = query;
+    const { cursor: first, ...rest } = query;
     let cursor = first;
     let examined = 0;
     for (let requests = 0; ; ) {
@@ -293,6 +293,47 @@ export class EventQueryService {
         return { counts, examined, complete: false };
       cursor = page.nextCursor;
     }
+  }
+
+  /**
+   * The first event in the query's order (after `query.after` when given) that matches every
+   * filter term, or null. Filtered pages can be empty with a cursor, so it follows them for up to
+   * `maxCalls` filtered pages (each bounded by the examine budget).
+   */
+  async firstByIssueFiltered(
+    query: EventQuery,
+    filter: readonly EventFilterTerm[],
+    maxCalls = 20,
+  ): Promise<StoredEvent | null> {
+    const { cursor: first, ...rest } = query;
+    let cursor = first;
+    for (let call = 0; call < maxCalls; call++) {
+      const page = await this.listByIssueFiltered(
+        this.continuation(rest, cursor, 1),
+        filter,
+      );
+      const [item] = page.items;
+      if (item) return item;
+      if (!page.nextCursor) return null;
+      cursor = page.nextCursor;
+    }
+    return null;
+  }
+
+  /**
+   * The query for one more page. A single-tier store's cursor is scoped to `after`, so it is
+   * repeated; the federated cursor holds the position itself and `after` must not come with it.
+   */
+  private continuation(
+    query: EventQuery,
+    cursor: Cursor | undefined,
+    limit: number,
+  ): EventQuery {
+    if (cursor === undefined) return { ...query, limit };
+    const { after, ...rest } = query;
+    return this.options.archive
+      ? { ...rest, cursor, limit }
+      : { ...rest, ...(after ? { after } : {}), cursor, limit };
   }
 
   /** `hintTs` (for example `issue.lastEventReceivedAt`) lets an engine prune to one day. */

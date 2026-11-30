@@ -38,7 +38,8 @@ export const keys = {
     statsPeriod?: string,
   ) => ["issues", org, project, filter, statsPeriod ?? ""] as const,
   issue: (id: string) => ["issue", id] as const,
-  event: (issueId: string, which: string) => ["event", issueId, which] as const,
+  event: (issueId: string, which: string, range = "", q = "") =>
+    ["event", issueId, which, range, q] as const,
   events: (issueId: string, range = "", q = "") =>
     ["events", issueId, range, q] as const,
   projectEvents: (org: string, project: string, range: string) =>
@@ -189,16 +190,27 @@ export function useTagValues(issueId: Accessor<string>, key: Accessor<string>) {
 }
 
 /** `which` is an event id, `"latest"` or `"oldest"`. */
-export function useEvent(issueId: Accessor<string>, which: Accessor<string>) {
+/**
+ * One event of an issue (an id, `latest` or `oldest`). With the events list's filter, `latest`,
+ * `oldest` and the previous / next neighbours stay inside what the list shows.
+ */
+export function useEvent(
+  issueId: Accessor<string>,
+  which: Accessor<string>,
+  filter: Accessor<IssueEventsFilter> = () => ({}),
+) {
   return useQuery(() => ({
-    queryKey: keys.event(issueId(), which()),
+    queryKey: keys.event(issueId(), which(), filter().range, filter().q),
     queryFn: ({ signal }) =>
       api.get(
         `/api/0/issues/${enc(issueId())}/events/${enc(which())}/`,
         // Loose: fields this UI does not know stay in the object, so the raw view and the JSON
         // download show what the server sent (entry payloads are never stripped either way).
         eventSchema.loose(),
-        { signal },
+        {
+          query: { statsPeriod: filter().range, query: filter().q },
+          signal,
+        },
       ),
     // Paging keeps the shown event until the next one arrives, so the modal does not flicker.
     placeholderData: (previous) => previous,

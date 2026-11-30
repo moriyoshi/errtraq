@@ -817,4 +817,30 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
     )
     .toBe(String(total / 2 + 1));
   await expect(rows.last().locator("td").nth(2)).toHaveText("bulk-a");
+  // The pager in the modal stays inside the filter: every event it reaches is a bulk-a one, and
+  // Older goes to the next row of the filtered list, not the next event of the issue.
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const ids = await rows.evaluateAll((trs) =>
+    trs.slice(0, 3).map((tr) => tr.querySelector("td a")?.textContent ?? ""),
+  );
+  await rows.first().locator("td").nth(1).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const meta = dialog.locator(".meta");
+  const shownId = dialog.locator(".meta .mono").first();
+  await expect(meta).toContainText("bulk-a");
+  for (const id of ids.slice(1)) {
+    await dialog.getByRole("link", { name: "Older" }).click();
+    await expect(shownId).toContainText(id);
+    await expect(meta).toContainText("bulk-a");
+    await expect(meta).not.toContainText("bulk-b");
+  }
+  await dialog.getByRole("link", { name: "Oldest" }).click();
+  await expect(meta).toContainText("bulk-a");
+  await expect(dialog.getByRole("link", { name: "Older" })).toHaveCount(0);
+  await dialog.getByRole("link", { name: "Latest" }).click();
+  await expect(shownId).toContainText(ids[0] ?? "");
+  await expect(dialog.getByRole("link", { name: "Newer" })).toHaveCount(0);
 });

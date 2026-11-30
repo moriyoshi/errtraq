@@ -414,6 +414,7 @@ function IssueEvent() {
           eventId={shown() as string}
           base={params()}
           searchFor={searchFor}
+          filter={{ range: search().range, q: search().q }}
           onClose={close}
           active={open()}
         />
@@ -426,20 +427,25 @@ function EventModalContent(props: {
   eventId: string;
   base: { org: string; project: string; id: string };
   searchFor: (event: string) => IssueEventsSearch;
+  /** The events list's filter: the pager pages within it. */
+  filter: { range?: string | undefined; q?: string | undefined };
   onClose: () => void;
   active: boolean;
 }) {
   const event = useEvent(
     () => props.base.id,
     () => props.eventId,
+    () => props.filter,
   );
   const oldest = useEvent(
     () => props.base.id,
     () => "oldest",
+    () => props.filter,
   );
   const latest = useEvent(
     () => props.base.id,
     () => "latest",
+    () => props.filter,
   );
   const navigate = useNavigate();
   // [ and ] go to the older and newer event, as the Older / Newer buttons do.
