@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { create } from "./postgres.js";
 import { rdsIamPoolConfig } from "./postgres-dialect.js";
 
@@ -86,4 +86,113 @@ it("keeps the original empty-config password construction working", async () => 
     },
   });
   await store.close();
+});
+
+describe("RDS IAM per-role users at runtime", () => {
+  const common = {
+    ERRTRAQ_POSTGRES_HOST: "db.example",
+    ERRTRAQ_POSTGRES_PORT: "5432",
+    ERRTRAQ_POSTGRES_DATABASE: "db",
+    ERRTRAQ_POSTGRES_REGION: "us-east-1",
+    ERRTRAQ_POSTGRES_CA_PATH: "package.json",
+  };
+  const seen: { provisioned: unknown[]; users: string[] } = {
+    provisioned: [],
+    users: [],
+  };
+  async function mocked() {
+    seen.provisioned = [];
+    seen.users = [];
+    vi.doMock("./postgres-admin.js", async (original) => ({
+      ...(await original<typeof import("./postgres-admin.js")>()),
+      provisionIamUser: async (options: unknown) => {
+        seen.provisioned.push(options);
+      },
+    }));
+    vi.doMock("./postgres-dialect.js", async (original) => {
+      const real = await original<typeof import("./postgres-dialect.js")>();
+      return {
+        ...real,
+        rdsIamPoolConfig: (options: { user: string }) => {
+          seen.users.push(options.user);
+          return real.rdsIamPoolConfig({
+            ...options,
+            ca: "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----",
+          } as never);
+        },
+      };
+    });
+    vi.resetModules();
+    return (await import("./postgres.js")).create;
+  }
+  afterEach(() => {
+    vi.doUnmock("./postgres-admin.js");
+    vi.doUnmock("./postgres-dialect.js");
+    vi.resetModules();
+  });
+  it("connects a single-role function as its own database user", async () => {
+    const create = await mocked();
+    const store = await create({
+      config: { mode: "iam" },
+      bindings: { ...common, ERRTRAQ_POSTGRES_USER_INGEST: "errtraq_ingest" },
+      dependencies: {},
+    });
+    await store.close();
+    expect(seen.users).toEqual(["errtraq_ingest"]);
+    expect(seen.provisioned).toEqual([]);
+  });
+  it("gives the bootstrap function the owner, and has it create the role users", async () => {
+    const create = await mocked();
+    const store = await create({
+      config: { mode: "iam" },
+      bindings: {
+        ...common,
+        ERRTRAQ_POSTGRES_USER: "app_owner",
+        ERRTRAQ_POSTGRES_USER_INGEST: "errtraq_ingest",
+        ERRTRAQ_POSTGRES_USER_API: "errtraq_api",
+        ERRTRAQ_POSTGRES_ADMIN_SECRET: "admin",
+      },
+      dependencies: {},
+      secretSource: {
+        read: async () => JSON.stringify({ username: "a", password: "b" }),
+      },
+      archive: true,
+    });
+    // The migration needs a server; only the administrator's step is observed here.
+    await store.migrate().catch(() => undefined);
+    await store.close();
+    expect(seen.users).toEqual(["app_owner"]);
+    expect(seen.provisioned[0]).toMatchObject({
+      user: "app_owner",
+      members: ["errtraq_ingest", "errtraq_api"],
+    });
+  });
+  it("needs a user: neither the owner nor exactly one role user is a refusal, and a role user may not be the owner", async () => {
+    const create = await mocked();
+    await expect(
+      create({ config: { mode: "iam" }, bindings: common, dependencies: {} }),
+    ).rejects.toThrow("ERRTRAQ_POSTGRES_USER");
+    await expect(
+      create({
+        config: { mode: "iam" },
+        bindings: {
+          ...common,
+          ERRTRAQ_POSTGRES_USER_INGEST: "a",
+          ERRTRAQ_POSTGRES_USER_API: "b",
+        },
+        dependencies: {},
+      }),
+    ).rejects.toThrow("ERRTRAQ_POSTGRES_USER");
+    await expect(
+      create({
+        config: { mode: "iam" },
+        bindings: {
+          ...common,
+          ERRTRAQ_POSTGRES_USER: "same",
+          ERRTRAQ_POSTGRES_USER_INGEST: "same",
+        },
+        dependencies: {},
+      }),
+    ).rejects.toThrow("schema owner");
+  });
 });

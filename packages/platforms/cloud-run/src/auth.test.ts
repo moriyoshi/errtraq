@@ -157,9 +157,13 @@ describe("metadata-backed runtime auth", () => {
     const selection = { path: "store", id: "postgres", kind: "store" };
     const withList = gcpHostBindings(auth, verifyPush, {
       ERRTRAQ_POSTGRES_GRANT_USERS: "a@p.iam,b@p.iam",
+      ERRTRAQ_POSTGRES_GRANT_ROLES: "a@p.iam=api,b@p.iam=cron",
       ERRTRAQ_UNRELATED: "x",
     })(selection);
     expect(withList.ERRTRAQ_POSTGRES_GRANT_USERS).toBe("a@p.iam,b@p.iam");
+    expect(withList.ERRTRAQ_POSTGRES_GRANT_ROLES).toBe(
+      "a@p.iam=api,b@p.iam=cron",
+    );
     expect(withList).not.toHaveProperty("ERRTRAQ_UNRELATED");
     // Functions other than bootstrap have no list; nothing is added for them or for other adapters.
     expect(gcpHostBindings(auth, verifyPush, {})(selection)).not.toHaveProperty(
@@ -170,5 +174,10 @@ describe("metadata-backed runtime auth", () => {
         ERRTRAQ_POSTGRES_GRANT_USERS: "a@p.iam",
       })({ path: "kv", id: "kv-firestore", kind: "kv" }),
     ).not.toHaveProperty("ERRTRAQ_POSTGRES_GRANT_USERS");
+    expect(
+      gcpHostBindings(auth, verifyPush, {
+        ERRTRAQ_POSTGRES_GRANT_ROLES: "a@p.iam=api",
+      })({ path: "kv", id: "kv-firestore", kind: "kv" }),
+    ).not.toHaveProperty("ERRTRAQ_POSTGRES_GRANT_ROLES");
   });
 });

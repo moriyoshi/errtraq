@@ -210,15 +210,78 @@
     "id": "rds-iam-broad-action",
     "module": "rds-iam-access",
     "file": "main.tf",
-    "find": "[\"rds-db:connect\"]",
-    "replace": "[\"rds-db:*\"]"
+    "find": "      Action   = [\"rds-db:connect\"]\n      Resource = [\"${local.dbuser_arn_prefix}${var.database_user}\"]",
+    "replace": "      Action   = [\"rds-db:*\"]\n      Resource = [\"${local.dbuser_arn_prefix}${var.database_user}\"]"
   },
   {
     "id": "rds-iam-wildcard-resource",
     "module": "rds-iam-access",
     "file": "main.tf",
-    "find": "dbuser:${var.resource_id}/${var.database_user}",
-    "replace": "dbuser:*/*"
+    "find": ":dbuser:${var.resource_id}/\"",
+    "replace": ":dbuser:*/*\""
+  },
+  {
+    "id": "rds-role-policy-wildcard-user",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "Resource = [\"${local.dbuser_arn_prefix}${user}\"]",
+    "replace": "Resource = [\"${local.dbuser_arn_prefix}*\"]"
+  },
+  {
+    "id": "rds-role-policy-owner-user",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "Resource = [\"${local.dbuser_arn_prefix}${user}\"]",
+    "replace": "Resource = [\"${local.dbuser_arn_prefix}${var.database_user}\"]"
+  },
+  {
+    "id": "rds-role-policy-broad-action",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "Action   = [\"rds-db:connect\"]\n        Resource = [\"${local.dbuser_arn_prefix}${user}\"]",
+    "replace": "Action   = [\"rds-db:*\"]\n        Resource = [\"${local.dbuser_arn_prefix}${user}\"]"
+  },
+  {
+    "id": "rds-role-policy-extra-statement",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "        Resource = [\"${local.dbuser_arn_prefix}${user}\"]\n      }]",
+    "replace": "        Resource = [\"${local.dbuser_arn_prefix}${user}\", \"${local.dbuser_arn_prefix}${var.database_user}\"]\n      }]"
+  },
+  {
+    "id": "rds-role-policies-dropped",
+    "module": "rds-iam-access",
+    "file": "outputs.tf",
+    "find": "{ for key, policy in local.role_connect_policies : key => { primary = policy } }",
+    "replace": "{}"
+  },
+  {
+    "id": "rds-role-policy-wrong-key",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "\"role-${role}\" => jsonencode",
+    "replace": "\"role-x-${role}\" => jsonencode"
+  },
+  {
+    "id": "rds-owner-policy-lost",
+    "module": "rds-iam-access",
+    "file": "main.tf",
+    "find": "Resource = [\"${local.dbuser_arn_prefix}${var.database_user}\"]",
+    "replace": "Resource = [\"${local.dbuser_arn_prefix}unknown\"]"
+  },
+  {
+    "id": "rds-role-users-validation-dropped",
+    "module": "rds-iam-access",
+    "file": "variables.tf",
+    "find": "alltrue([for role, user in var.role_users : can(regex(\"^[a-z][a-z0-9-]{0,31}$\", role)) && can(regex(\"^[A-Za-z_][A-Za-z0-9_.@-]{0,62}$\", user))])",
+    "replace": "true"
+  },
+  {
+    "id": "rds-role-users-distinct-dropped",
+    "module": "rds-iam-access",
+    "file": "variables.tf",
+    "find": "length(distinct(concat([var.database_user], values(var.role_users)))) == length(var.role_users) + 1",
+    "replace": "true"
   },
   {
     "id": "lambda-vpc-no-eni-create",
@@ -3522,6 +3585,38 @@
     "replace": "condition     = true"
   },
   {
+    "id": "run-grant-roles-dropped",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)",
+    "replace": "ERRTRAQ_POSTGRES_GRANT_ROLES = \"\""
+  },
+  {
+    "id": "run-grant-roles-wrong-function",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "join(\"+\", var.functions[user.function].roles)",
+    "replace": "join(\"+\", var.functions[\"bootstrap\"].roles)"
+  },
+  {
+    "id": "run-grant-roles-all-roles",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "join(\"+\", var.functions[user.function].roles)",
+    "replace": "join(\"+\", distinct(flatten([for f in var.functions : f.roles])))"
+  },
+  {
+    "id": "run-grant-roles-to-everyone",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)\n    } : {}",
+    "replace": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)\n    } : { ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles) }"
+  },
+  {
     "id": "cf-worker-issuer-vars-everywhere",
     "provider": "cloudflare",
     "module": "worker-app",
@@ -3633,5 +3728,111 @@
     "provider": "cloudflare",
     "root": "cloudflare-issuer",
     "operation": "cf-issuer-d1-binding"
+  },
+  {
+    "id": "pg-secret-owner-to-ingest",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-owner-to-ingest"
+  },
+  {
+    "id": "pg-secret-owner-read-for-ingest",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-owner-read-for-ingest"
+  },
+  {
+    "id": "pg-secret-other-role-read-for-ingest",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-other-role-read-for-ingest"
+  },
+  {
+    "id": "pg-secret-other-role-env-to-ingest",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-other-role-env-to-ingest"
+  },
+  {
+    "id": "pg-secret-drop-own-read",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-drop-own-read"
+  },
+  {
+    "id": "pg-secret-bootstrap-drops-role",
+    "root": "postgres-secret-roles",
+    "operation": "pg-secret-bootstrap-drops-role"
+  },
+  {
+    "id": "pg-iam-ingest-owner-policy",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-ingest-owner-policy"
+  },
+  {
+    "id": "pg-iam-ingest-other-role-policy",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-ingest-other-role-policy"
+  },
+  {
+    "id": "pg-iam-add-other-role-policy",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-add-other-role-policy"
+  },
+  {
+    "id": "pg-iam-bootstrap-role-policy",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-bootstrap-role-policy"
+  },
+  {
+    "id": "pg-iam-drop-role-user",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-drop-role-user"
+  },
+  {
+    "id": "pg-iam-owner-user-to-ingest",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-owner-user-to-ingest"
+  },
+  {
+    "id": "pg-iam-other-role-user-to-ingest",
+    "root": "postgres-iam-roles",
+    "operation": "pg-iam-other-role-user-to-ingest"
+  },
+  {
+    "id": "pg-iam-admin-secret-to-runtime",
+    "root": "postgres-iam-roles",
+    "operation": "bootstrap-admin-to-runtime"
+  },
+  {
+    "id": "gcp-pg-secret-owner-to-ingest",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-owner-to-ingest"
+  },
+  {
+    "id": "gcp-pg-secret-owner-read-for-ingest",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-owner-read-for-ingest"
+  },
+  {
+    "id": "gcp-pg-secret-other-role-read-for-ingest",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-other-role-read-for-ingest"
+  },
+  {
+    "id": "gcp-pg-secret-other-role-env-to-ingest",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-other-role-env-to-ingest"
+  },
+  {
+    "id": "gcp-pg-secret-drop-own-read",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-drop-own-read"
+  },
+  {
+    "id": "gcp-pg-secret-bootstrap-drops-role",
+    "provider": "google",
+    "root": "gcp-postgres-roles",
+    "operation": "pg-secret-bootstrap-drops-role"
   }
 ]

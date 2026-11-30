@@ -93,3 +93,41 @@ describe("deployed platform bindings", () => {
     ).rejects.toThrow("Platform bindings require");
   });
 });
+
+describe("the stack's archive reaches the store only", () => {
+  const selection = (kind: string) => ({
+    path: kind,
+    id: "example",
+    kind,
+    runtimeModule: kind,
+    config: {},
+    dependsOn: {},
+    bindings: [],
+  });
+  const seen = new Map<string, unknown>();
+  const loader = async (name: string) => ({
+    create: async (ctx: { archive?: boolean }) => {
+      seen.set(name, ctx.archive);
+      return {};
+    },
+  });
+  it("tells the store whether the stack has an archive, as a stack fact", async () => {
+    for (const archive of [true, undefined]) {
+      seen.clear();
+      const built = await constructDeployedPlan(
+        {
+          variables: {},
+          ...(archive ? { archive } : {}),
+          selections: [selection("store"), selection("kv")],
+          topics: {},
+          queueConsumers: [],
+        } as DeployedPlan,
+        {},
+        loader,
+      );
+      expect(seen.get("store")).toBe(archive === true);
+      expect(seen.get("kv")).toBeUndefined();
+      await built.close();
+    }
+  });
+});

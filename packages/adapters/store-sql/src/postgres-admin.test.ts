@@ -18,6 +18,8 @@ import {
   SCHEMA_TABLES,
 } from "./postgres-admin.js";
 
+const SHAPE = { archive: false } as const;
+
 function client(
   exists: boolean,
   failCreate?: { code: string },
@@ -298,7 +300,7 @@ describe("per-role user provisioning", () => {
   });
   it("creates a missing user without privileges, then grants exactly the matrix", async () => {
     const c = roleClient();
-    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq", SHAPE);
     const texts = c.statements.map((s) => s.text);
     expect(texts[4]).toBe(
       "create role \"errtraq_ingest\" login nosuperuser nocreatedb nocreaterole noinherit nobypassrls password E'p@ss''w\\\\d'",
@@ -315,7 +317,7 @@ describe("per-role user provisioning", () => {
   });
   it("closes CREATE on the schema to PUBLIC first, and refuses when it stays open", async () => {
     const c = roleClient();
-    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq", SHAPE);
     expect(c.statements.slice(0, 2).map((s) => s.text)).toEqual([
       "revoke create on schema public from public",
       PUBLIC_CREATE_OPEN,
@@ -323,7 +325,7 @@ describe("per-role user provisioning", () => {
     // The revoke changed nothing (the owner does not own the schema): nothing is created.
     const open = roleClient(undefined, undefined, true);
     await expect(
-      ensureRoleUsers(open, "owner", [ingest], "errtraq"),
+      ensureRoleUsers(open, "owner", [ingest], "errtraq", SHAPE),
     ).rejects.toMatchObject({ reason: "public-create-open" });
     expect(open.statements.some((s) => s.text.startsWith("create role"))).toBe(
       false,
@@ -331,7 +333,7 @@ describe("per-role user provisioning", () => {
   });
   it("only grants for an existing user, so an operator may create the users", async () => {
     const c = roleClient(plain);
-    await ensureRoleUsers(c, "owner", [ingest], "errtraq");
+    await ensureRoleUsers(c, "owner", [ingest], "errtraq", SHAPE);
     expect(c.statements.some((s) => s.text.startsWith("create"))).toBe(false);
     expect(c.statements.at(-1)?.text).toContain("grant select");
   });
@@ -348,6 +350,7 @@ describe("per-role user provisioning", () => {
           "owner",
           [ingest],
           "errtraq",
+          SHAPE,
         ),
       ).rejects.toMatchObject({ reason: "excess-attributes" });
     await expect(
@@ -356,23 +359,31 @@ describe("per-role user provisioning", () => {
         "owner",
         [ingest],
         "errtraq",
+        SHAPE,
       ),
     ).rejects.toMatchObject({ reason: "excess-attributes" });
     await expect(
-      ensureRoleUsers(roleClient(plain), "errtraq_ingest", [ingest], "errtraq"),
+      ensureRoleUsers(
+        roleClient(plain),
+        "errtraq_ingest",
+        [ingest],
+        "errtraq",
+        SHAPE,
+      ),
     ).rejects.toMatchObject({ reason: "same-as-owner" });
     const refused = await ensureRoleUsers(
       roleClient(undefined, "42501"),
       "owner",
       [ingest],
       "errtraq",
+      SHAPE,
     ).catch((error: Error) => error);
     expect(refused).toMatchObject({ reason: "create-refused" });
     expect(String((refused as Error).message)).not.toContain("secret");
     expect(String((refused as Error).message)).not.toContain("p@ss");
     // A lost race (the user appeared meanwhile) is tolerated and still granted.
     const raced = roleClient(undefined, "42710");
-    await ensureRoleUsers(raced, "owner", [ingest], "errtraq");
+    await ensureRoleUsers(raced, "owner", [ingest], "errtraq", SHAPE);
     expect(raced.statements.at(-1)?.text).toContain("grant select");
   });
 });

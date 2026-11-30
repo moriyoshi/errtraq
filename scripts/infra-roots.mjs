@@ -27,6 +27,8 @@ import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
+import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
+import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
 const policy = JSON.stringify({ Version: "2012-10-17", Statement: [] });
 // The signing key's public half the mock KMS data source returns (a real P-256 key): the key set the
@@ -288,6 +290,11 @@ export const fixtures = {
       },
     },
   }),
+  // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secrets Manager connection
+  // string per role, each function reading only its own; the owner's for bootstrap alone.
+  "postgres-secret-roles": postgresRoles,
+  // RDS IAM, one database user per role: each function's connect policy names its own user only.
+  "postgres-iam-roles": postgresIamRoles,
   "postgres-vpc": variant(shared, {
     recordMode: "direct",
     store: postgres({
@@ -660,11 +667,16 @@ function assertBootstrapScope(name, stack, view) {
     .sort();
   if (
     JSON.stringify(grants) !==
-    JSON.stringify(["kv:read", "kv:write", "store:read", "store:write"])
+    JSON.stringify(
+      // A password-secret store has no IAM grant: its credential travels as a secret binding.
+      name === "postgres-secret-roles"
+        ? ["kv:read", "kv:write"]
+        : ["kv:read", "kv:write", "store:read", "store:write"],
+    )
   )
     throw new Error(`Incorrect bootstrap grants in ${name}: ${grants}`);
   const admin = fn.secretBindings.filter((b) => b.binding.name === ADMIN);
-  const wantAdmin = name === "bootstrap-postgres";
+  const wantAdmin = ["bootstrap-postgres", "postgres-iam-roles"].includes(name);
   if (
     admin.length !== (wantAdmin ? 1 : 0) ||
     fn.secretReads.some((item) => item.bindingName === ADMIN) !== wantAdmin
@@ -1150,6 +1162,29 @@ override_data {
   }
 `
       : "";
+  // One rds-db:connect policy per function, naming exactly its own database user: the role user
+  // for a single-role function, the schema owner for the bootstrap function.
+  const roleUsers =
+    name === "postgres-iam-roles"
+      ? stack.store.infra.inputs(stack.store.config, view).role_users
+      : {};
+  const rdsRoleAssertions =
+    name === "postgres-iam-roles"
+      ? `
+  assert {
+    condition = alltrue([${view.functions
+      .map((fn) => {
+        const user =
+          fn.roles.length === 1 && roleUsers[fn.roles[0]]
+            ? roleUsers[fn.roles[0]]
+            : stack.store.config.user;
+        return `toset([for p in module.platform.test_policies[${JSON.stringify(fn.id)}] : jsondecode(p).Statement[0].Resource[0] if jsonencode(try(jsondecode(p).Statement[0].Action, null)) == "[\\"rds-db:connect\\"]"]) == toset(["arn:aws:rds-db:us-east-1:123456789012:dbuser:db-ABC123/${user}"])`;
+      })
+      .join(",\n      ")}])
+    error_message = "Every function must be allowed to connect as its own database user alone."
+  }
+`
+      : "";
   const queueAlarmAssertion = stack.queue.existing
     ? ""
     : `
@@ -1195,7 +1230,7 @@ override_data {
         : "";
   const rootTest = test.replace(
     /\n}\s*$/,
-    `${vpcAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
+    `${vpcAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
   );
   writeFileSync(
     resolve(target, "tests/root.tftest.hcl"),

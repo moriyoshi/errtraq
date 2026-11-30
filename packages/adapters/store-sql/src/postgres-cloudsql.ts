@@ -10,6 +10,7 @@ import {
 } from "@moriyoshi/errtraq-core";
 import type pg from "pg";
 import { z } from "zod";
+import { isRoleUserRole, type RoleUserName } from "./postgres-roles.js";
 
 /**
  * Cloud SQL for PostgreSQL with IAM database authentication. Everything specific to the
@@ -59,6 +60,38 @@ export function parseGrantUsers(raw: string | undefined): string[] {
   )
     throw new Error("Invalid Cloud SQL IAM user list");
   return [...new Set(users)];
+}
+
+/**
+ * Parse `user=role+role,user2=role` (the store roles each function user hosts) as the bootstrap
+ * role receives it. Only roles that have a privilege matrix are kept; a user that hosts none keeps
+ * login and schema usage, and no table privilege.
+ */
+export function parseGrantRoles(
+  raw: string | undefined,
+): Map<string, RoleUserName[]> {
+  const result = new Map<string, RoleUserName[]>();
+  if (!raw) return result;
+  const entries = raw.split(",").map((item) => item.trim());
+  if (entries.length > 32) throw new Error("Invalid Cloud SQL IAM role list");
+  for (const entry of entries) {
+    const separator = entry.indexOf("=");
+    const user = entry.slice(0, separator);
+    if (
+      separator < 1 ||
+      !iamUserName.safeParse(user).success ||
+      result.has(user)
+    )
+      throw new Error("Invalid Cloud SQL IAM role list");
+    const roles = entry
+      .slice(separator + 1)
+      .split("+")
+      .filter((role) => role);
+    if (!roles.every((role) => /^[a-z][a-z0-9-]{0,31}$/.test(role)))
+      throw new Error("Invalid Cloud SQL IAM role list");
+    result.set(user, [...new Set(roles.filter(isRoleUserRole))]);
+  }
+  return result;
 }
 
 /** The database user of a service account: the email without `.gserviceaccount.com`. */
@@ -149,6 +182,8 @@ export const CLOUDSQL_BINDINGS = {
   serverName: "ERRTRAQ_POSTGRES_SERVER_NAME",
   /** Set by the platform module on the bootstrap role: the function users that get data access. */
   grantUsers: "ERRTRAQ_POSTGRES_GRANT_USERS",
+  /** Set with it: `user=role+role,...`, the roles each of those users' functions hosts. */
+  grantRoles: "ERRTRAQ_POSTGRES_GRANT_ROLES",
 } as const;
 
 export interface CloudSqlPoolOptions {

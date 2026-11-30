@@ -179,6 +179,7 @@ const descriptorSchema = z.strictObject({
     name,
     z.record(name, z.union([z.custom(isOutputRef), z.null()])),
   ),
+  rolePolicies: z.partialRecord(role, z.custom(isOutputRef)).optional(),
   resources: z.record(name, infraValue),
   topics: z
     .strictObject({

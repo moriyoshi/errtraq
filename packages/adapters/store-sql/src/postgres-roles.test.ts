@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  ROLE_PRIVILEGES,
   ROLE_USER_ROLES,
+  rolePrivileges,
   roleSecretBinding,
   roleUserGrantStatements,
+  unionPrivileges,
   validRoleUserName,
 } from "./postgres-roles.js";
 
@@ -25,11 +26,20 @@ const TABLES = new Set([
   "subject_manifests",
 ]);
 
+const NO_ARCHIVE = { archive: false } as const;
+const ARCHIVE = { archive: true } as const;
+
 describe("per-role privilege matrix", () => {
   it("gives the ingest user the key lookup and nothing else", () => {
-    expect(ROLE_PRIVILEGES.ingest).toEqual({ keys: ["select"] });
+    expect(rolePrivileges("ingest", NO_ARCHIVE)).toEqual({ keys: ["select"] });
     expect(
-      roleUserGrantStatements("ingest", "errtraq_ingest", "errtraq", TABLES),
+      roleUserGrantStatements(
+        "ingest",
+        "errtraq_ingest",
+        "errtraq",
+        TABLES,
+        NO_ARCHIVE,
+      ),
     ).toEqual([
       'revoke all on all tables in schema "public" from "errtraq_ingest"',
       'revoke all on all sequences in schema "public" from "errtraq_ingest"',
@@ -39,29 +49,32 @@ describe("per-role privilege matrix", () => {
     ]);
   });
   it("never lets a runtime user delete the registries, change keys or touch the migration table", () => {
-    for (const role of ROLE_USER_ROLES) {
-      const matrix = ROLE_PRIVILEGES[role];
-      for (const table of Object.keys(matrix))
-        expect(TABLES.has(table), `${role}: unknown table ${table}`).toBe(true);
-      expect(matrix).not.toHaveProperty("schema_version");
-      for (const table of [
-        "keys",
-        "orgs",
-        "projects",
-        "releases",
-        "archive_states",
-        "erasures",
-        "subject_manifests",
-      ])
-        expect(matrix[table] ?? []).not.toContain("delete");
-      expect(matrix.keys ?? []).not.toContain("insert");
-      expect(matrix.keys ?? []).not.toContain("update");
-    }
+    for (const shape of [NO_ARCHIVE, ARCHIVE])
+      for (const role of ROLE_USER_ROLES) {
+        const matrix = rolePrivileges(role, shape);
+        for (const table of Object.keys(matrix))
+          expect(TABLES.has(table), `${role}: unknown table ${table}`).toBe(
+            true,
+          );
+        expect(matrix).not.toHaveProperty("schema_version");
+        for (const table of [
+          "keys",
+          "orgs",
+          "projects",
+          "releases",
+          "archive_states",
+          "erasures",
+          "subject_manifests",
+        ])
+          expect(matrix[table] ?? []).not.toContain("delete");
+        expect(matrix.keys ?? []).not.toContain("insert");
+        expect(matrix.keys ?? []).not.toContain("update");
+      }
   });
   it("keeps the notifier read-only and the ingest user off every table but keys", () => {
-    for (const operations of Object.values(ROLE_PRIVILEGES.notifier))
+    for (const operations of Object.values(rolePrivileges("notifier", ARCHIVE)))
       expect(operations).toEqual(["select"]);
-    expect(Object.keys(ROLE_PRIVILEGES.ingest)).toEqual(["keys"]);
+    expect(Object.keys(rolePrivileges("ingest", ARCHIVE))).toEqual(["keys"]);
   });
   it("skips a table the schema does not have yet and quotes every name", () => {
     const statements = roleUserGrantStatements(
@@ -69,6 +82,7 @@ describe("per-role privilege matrix", () => {
       "a_b",
       'd"b',
       new Set(["issues"]),
+      NO_ARCHIVE,
     );
     expect(statements).toContain('grant connect on database "d""b" to "a_b"');
     expect(statements.filter((s) => s.startsWith("grant select"))).toEqual([
@@ -79,11 +93,80 @@ describe("per-role privilege matrix", () => {
     for (const bad of ["", 'x"; drop', "a b", "pg_read_all_data", "1abc"])
       expect(validRoleUserName(bad), bad).toBe(false);
     expect(() =>
-      roleUserGrantStatements("ingest", 'x" login superuser', "d", TABLES),
+      roleUserGrantStatements(
+        "ingest",
+        'x" login superuser',
+        "d",
+        TABLES,
+        NO_ARCHIVE,
+      ),
     ).toThrow("Invalid role user name");
     expect(validRoleUserName("errtraq_ingest")).toBe(true);
   });
   it("names the binding after the role", () => {
     expect(roleSecretBinding("ingest")).toBe("ERRTRAQ_POSTGRES_SECRET_INGEST");
+  });
+  it("derives cron from the stack: with an archive it keeps bundle cleanup only", () => {
+    expect(rolePrivileges("cron", ARCHIVE)).toEqual({
+      projects: ["select"],
+      bundles: ["select", "update", "delete"],
+      bundle_debug_ids: ["select", "delete"],
+    });
+    const without = rolePrivileges("cron", NO_ARCHIVE);
+    expect(without.events).toEqual(["select", "delete"]);
+    expect(without.issues).toEqual(["select", "update"]);
+    expect(Object.keys(without)).toEqual(
+      expect.arrayContaining([
+        "erasures",
+        "archive_states",
+        "subject_manifests",
+        "issue_stats_hourly",
+      ]),
+    );
+    // Whatever the archive role needs it has itself, so nothing is lost by narrowing cron.
+    const archive = rolePrivileges("archive", ARCHIVE);
+    for (const table of Object.keys(without))
+      if (table !== "bundles" && table !== "bundle_debug_ids")
+        expect(archive, table).toHaveProperty(table);
+  });
+  it("derives api from the stack: it reads archive_states only with an archive", () => {
+    expect(rolePrivileges("api", NO_ARCHIVE)).not.toHaveProperty(
+      "archive_states",
+    );
+    expect(rolePrivileges("api", ARCHIVE).archive_states).toEqual(["select"]);
+    expect({
+      ...rolePrivileges("api", ARCHIVE),
+      archive_states: undefined,
+    }).toEqual({
+      ...rolePrivileges("api", NO_ARCHIVE),
+      archive_states: undefined,
+    });
+  });
+  it("leaves every other role independent of the shape", () => {
+    for (const role of [
+      "ingest",
+      "consumer",
+      "record",
+      "notifier",
+      "archive",
+    ] as const)
+      expect(rolePrivileges(role, ARCHIVE)).toEqual(
+        rolePrivileges(role, NO_ARCHIVE),
+      );
+  });
+  it("merges the matrices of the roles one function hosts", () => {
+    expect(unionPrivileges(["ingest", "notifier"], NO_ARCHIVE)).toEqual({
+      keys: ["select"],
+      projects: ["select"],
+      orgs: ["select"],
+      issues: ["select"],
+      events: ["select"],
+    });
+    expect(unionPrivileges([], NO_ARCHIVE)).toEqual({});
+    expect(unionPrivileges(["consumer", "api"], ARCHIVE).projects).toEqual([
+      "select",
+      "insert",
+      "update",
+    ]);
   });
 });

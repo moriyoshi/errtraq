@@ -37,6 +37,9 @@ export const gcpFixtures = {
     },
   }),
   "gcp-cloudsql": await load("gcp-cloudsql.ts"),
+  // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secret Manager connection
+  // string per role, each service reading only its own; the owner's for bootstrap alone.
+  "gcp-postgres-roles": await load("gcp-postgres-roles.ts"),
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
@@ -73,6 +76,7 @@ const delivered = [
   "ERRTRAQ_INGEST_RATE_LIMIT",
   "ERRTRAQ_BOOTSTRAP_SECRET_NAME",
   "ERRTRAQ_POSTGRES_GRANT_USERS",
+  "ERRTRAQ_POSTGRES_GRANT_ROLES",
   "ERRTRAQ_PUBLIC_API_URL",
   "ERRTRAQ_PUBLIC_INGEST_URL",
   "ERRTRAQ_AUTH_CONFIG",
@@ -296,13 +300,46 @@ export function prepareGcpRoot(parent, name, version) {
     `${JSON.stringify({ output: Object.fromEntries(Object.entries(expectations).map(([key, value]) => [key, { value }])) }, null, 2)}\n`,
   );
   mkdirSync(resolve(target, "tests"), { recursive: true });
+  // Independent of the deployment view: with per-role database users each service may access
+  // its own role's secret only, and the owner's belongs to bootstrap alone.
+  const roleSecretAssertion =
+    name === "gcp-postgres-roles"
+      ? `  assert {
+    condition = jsonencode(module.platform.test_secret_reads) == jsonencode({
+${view.functions
+  .map((fn) => {
+    const secrets = fn.roles.includes("bootstrap")
+      ? ["owner", "ingest", "api", "consumer", "cron"]
+      : [fn.roles[0]];
+    const names = secrets
+      .map(
+        (role) => `projects/example-project/secrets/errtraq-postgres-${role}`,
+      )
+      .sort();
+    return `      ${JSON.stringify(fn.id)} = ${JSON.stringify(names)}`;
+  })
+  .sort()
+  .join(",\n")}
+    })
+    error_message = "Each service may access its own role's database secret only; the owner's secret only the bootstrap service."
+  }
+`
+      : "";
+  const withRoleAssertion = roleSecretAssertion
+    ? test.replace(
+        "  assert {\n    condition = output.ingest_url",
+        `${roleSecretAssertion}  assert {\n    condition = output.ingest_url`,
+      )
+    : test;
+  if (roleSecretAssertion && withRoleAssertion === test)
+    throw new Error("The role secret assertion has no place in the root test");
   const fixtureTest =
     name === "gcp-cloudsql"
-      ? test.replace(
+      ? withRoleAssertion.replace(
           "  CLOUD_RUN_IMAGE = ",
           '  SQL_ADMIN_SECRET = "projects/example-project/secrets/example-sql-admin"\n  CLOUD_RUN_IMAGE = ',
         )
-      : test;
+      : withRoleAssertion;
   writeFileSync(resolve(target, "tests/root.tftest.hcl"), fixtureTest);
   return target;
 }

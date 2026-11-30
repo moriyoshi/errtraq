@@ -19,7 +19,7 @@ const adminUser = env("DRV_ADMIN_USER");
 const adminPassword = env("DRV_ADMIN_PASSWORD");
 const runtimeUser = env("DRV_RUNTIME_USER");
 const runtimePassword = env("DRV_RUNTIME_PASSWORD");
-// The IAM user of another function: it gets data access, the runtime (migrating) user owns the tables.
+// The IAM user of another function (it hosts the api role): it gets that role's privileges only; the runtime (migrating) user owns the tables.
 const memberUser = env("DRV_MEMBER_USER");
 const memberPassword = env("DRV_MEMBER_PASSWORD");
 const check = (condition: unknown, message: string) => {
@@ -83,6 +83,7 @@ const store = await create({
     ...base,
     ERRTRAQ_POSTGRES_ADMIN_SECRET: "admin-secret",
     ERRTRAQ_POSTGRES_GRANT_USERS: `${runtimeUser},${memberUser}`,
+    ERRTRAQ_POSTGRES_GRANT_ROLES: `${memberUser}=api`,
     accessToken: async () => {
       tokens++;
       return runtimePassword;
@@ -110,15 +111,6 @@ await store.close();
     password: memberPassword,
   });
   await member.connect();
-  const owner = await member.query(
-    "select tableowner from pg_tables where schemaname = 'public' and tablename = 'projects'",
-  );
-  check(
-    owner.rows[0]?.tableowner === runtimeUser,
-    "the migrating user owns the tables",
-  );
-  await member.query("select count(*) from projects");
-  check(true, "the member user can read the migrated tables");
   const denied = async (statement: string) => {
     try {
       await member.query(statement);
@@ -127,6 +119,23 @@ await store.close();
     }
     return false;
   };
+  const owner = await member.query(
+    "select tableowner from pg_tables where schemaname = 'public' and tablename = 'projects'",
+  );
+  check(
+    owner.rows[0]?.tableowner === runtimeUser,
+    "the migrating user owns the tables",
+  );
+  await member.query("select count(*) from projects");
+  check(true, "the member user can read the tables of its role");
+  check(
+    await denied("delete from events"),
+    "the member user cannot delete where its role may not",
+  );
+  check(
+    await denied("select 1 from subject_manifests"),
+    "the member user cannot read a table its role does not use",
+  );
   check(
     await denied("create table member_made (id int)"),
     "the member user cannot create tables",
@@ -135,8 +144,7 @@ await store.close();
     await denied("drop table projects"),
     "the member user cannot drop tables",
   );
-  await member.end();
-  // A later migration run by the owner: default privileges cover the new table.
+  // A later migration run by the owner: the new table stays closed until the matrix names it.
   const owned = new pg.Client({
     host: `/cloudsql/${instance}`,
     database,
@@ -144,19 +152,13 @@ await store.close();
     password: runtimePassword,
   });
   await owned.connect();
-  // Default privileges are those the owner set while migrating.
   await owned.query("create table later_table (id int)");
   await owned.end();
-  const again = new pg.Client({
-    host: `/cloudsql/${instance}`,
-    database,
-    user: memberUser,
-    password: memberPassword,
-  });
-  await again.connect();
-  await again.query("select count(*) from later_table");
-  check(true, "tables created by a later migration are readable too");
-  await again.end();
+  check(
+    await denied("select count(*) from later_table"),
+    "a table created by a later migration is closed to the member until the matrix names it",
+  );
+  await member.end();
 }
 
 // 3. The pool configuration alone, with a connection per call: a token per connection.

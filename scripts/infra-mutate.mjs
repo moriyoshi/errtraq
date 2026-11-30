@@ -74,6 +74,11 @@ const moduleMutations = mutations.filter(
   (item) => item.module && selected(item),
 );
 const rootMutations = mutations.filter((item) => item.root && selected(item));
+/** The generated reference to one of the store module's policy outputs. */
+const storePolicy = (key) =>
+  ["$", "{module.store.policies[", JSON.stringify(key), '["primary"]}'].join(
+    "",
+  );
 function terraform(args, cwd) {
   const env = {
     ...process.env,
@@ -352,6 +357,70 @@ try {
         platform.functions.ingest.secret_reads.push(admin[name]);
         break;
       }
+      // Per-role database users: a function's own credential and nothing else.
+      case "pg-secret-owner-to-ingest": {
+        const owner =
+          platform.functions.bootstrap.secrets.ERRTRAQ_POSTGRES_SECRET;
+        if (!owner) throw new Error("Owner secret mutation target missing");
+        platform.functions.ingest.secrets.ERRTRAQ_POSTGRES_SECRET = owner;
+        platform.functions.ingest.secret_reads.push(owner);
+        break;
+      }
+      case "pg-secret-owner-read-for-ingest":
+        platform.functions.ingest.secret_reads.push(
+          platform.functions.bootstrap.secrets.ERRTRAQ_POSTGRES_SECRET,
+        );
+        break;
+      case "pg-secret-other-role-read-for-ingest":
+        platform.functions.ingest.secret_reads.push(
+          platform.functions.api.secrets.ERRTRAQ_POSTGRES_SECRET_API,
+        );
+        break;
+      case "pg-secret-other-role-env-to-ingest":
+        platform.functions.ingest.secrets.ERRTRAQ_POSTGRES_SECRET_API =
+          platform.functions.api.secrets.ERRTRAQ_POSTGRES_SECRET_API;
+        break;
+      case "pg-secret-drop-own-read":
+        platform.functions.ingest.secret_reads = [];
+        break;
+      case "pg-secret-bootstrap-drops-role":
+        delete platform.functions.bootstrap.secrets
+          .ERRTRAQ_POSTGRES_SECRET_CRON;
+        break;
+      case "pg-iam-ingest-owner-policy":
+      case "pg-iam-ingest-other-role-policy": {
+        const replacement =
+          mutation.operation === "pg-iam-ingest-owner-policy"
+            ? storePolicy("write")
+            : storePolicy("role-api");
+        const policies = platform.functions.ingest.policies;
+        const index = policies.findIndex((p) => p.includes("module.store"));
+        if (index < 0) throw new Error("Store policy mutation target missing");
+        policies[index] = replacement;
+        break;
+      }
+      case "pg-iam-add-other-role-policy":
+        platform.functions.ingest.policies.push(storePolicy("role-api"));
+        break;
+      case "pg-iam-bootstrap-role-policy": {
+        const policies = platform.functions.bootstrap.policies;
+        for (const [index, p] of policies.entries())
+          if (p.includes("module.store"))
+            policies[index] = storePolicy("role-cron");
+        break;
+      }
+      case "pg-iam-drop-role-user":
+        delete platform.functions.ingest.environment
+          .ERRTRAQ_POSTGRES_USER_INGEST;
+        break;
+      case "pg-iam-owner-user-to-ingest":
+        platform.functions.ingest.environment.ERRTRAQ_POSTGRES_USER =
+          platform.functions.bootstrap.environment.ERRTRAQ_POSTGRES_USER;
+        break;
+      case "pg-iam-other-role-user-to-ingest":
+        platform.functions.ingest.environment.ERRTRAQ_POSTGRES_USER_API =
+          platform.functions.api.environment.ERRTRAQ_POSTGRES_USER_API;
+        break;
       case "bootstrap-drop-admin-binding": {
         const secrets = platform.functions.bootstrap.secrets;
         const name = Object.keys(secrets).find((key) =>

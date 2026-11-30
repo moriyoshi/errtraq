@@ -6,6 +6,15 @@ The `cloudsql-iam-access` module emits the instance identity in the login policy
 
 In `postgres-admin.ts`, bootstrap connects as the administrator and grants the migrating bootstrap user database CONNECT, schema USAGE and CREATE, and access to any administrator-owned tables and sequences. It grants the other function users CONNECT and schema USAGE. Migration runs as the bootstrap IAM user, which owns the tables it creates; afterward that owner grants other users table and sequence access and configures its own default privileges for future objects. Administrator-owned objects, objects owned by other roles, defaults of other owners, and grants in other databases may also exist. PostgreSQL roles and database privileges are cluster-wide; most object and default-privilege dependencies are database-local. Never assume the administrator can revoke grants on objects owned by the bootstrap user: Cloud SQL's administrator is not a PostgreSQL superuser.
 
+## Note: the grants are now per role (2026-11-30)
+
+Bootstrap no longer gives every function user blanket DML plus default privileges: after each migration the owner revokes everything
+the user holds in the schema and the owner's default privileges for it, then grants only the table privileges of the roles the function
+hosts (`PER_ROLE_DB_USERS.md`). The procedure below stays valid and is simpler to verify: the user holds `CONNECT`, schema `USAGE` and a
+short list of table grants, no default-privilege entries for the owner (a deployment bootstrapped by an earlier version loses them at its
+next bootstrap). A user that is removed from the function list is not re-granted, but its old grants stay until the operator revokes
+them, as before.
+
 ## Cleanup before deletion
 
 Quiesce the retiring functions and migrations first, and preserve the old instance, its database and a usable privileged connection until cleanup succeeds. Inventory ownership, grants, default privileges and role memberships across **every database** in the instance, including shared objects such as database ownership. Quote role identifiers; IAM user names contain punctuation. The operation must be idempotent, scoped to the retiring role and checked before Terraform deletes the user.

@@ -223,6 +223,9 @@ export async function constructDeployedPlan(
         environment,
         logger,
         secretSource,
+        ...(selection.kind === "store"
+          ? { archive: plan.archive === true }
+          : {}),
         ...queueContext,
       });
       instances.set(selection.path, instance);

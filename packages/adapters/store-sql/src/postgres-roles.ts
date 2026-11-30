@@ -52,81 +52,150 @@ const RECORD_TABLES = {
 } as const satisfies TablePrivileges;
 
 /**
- * Table privileges per role. A table that is absent is refused. No role has DELETE on `keys`,
- * `orgs`, `projects`, `releases` or the `*_states`, `erasures` and `subject_manifests` tables, no
- * role owns a table, and none has TRUNCATE, REFERENCES, TRIGGER or any DDL.
+ * The facts of the stack that decide which role hosts what. With an archive the erasure worker,
+ * the retention sweep and the index maintenance move from `cron` to `archive`, and the API reads
+ * the archive watermark; without one `cron` hosts them and the API never touches `archive_states`.
+ * Delivered to the store at construction (`CreateContext.archive`), never guessed at runtime.
  */
-export const ROLE_PRIVILEGES: Readonly<Record<RoleUserName, TablePrivileges>> =
-  {
-    // `ingest.authenticate` reads the key by its public part. The readiness probe of an
-    // ingest-only workload is the same lookup (packages/platforms/kubernetes/src/app.ts).
-    ingest: { keys: SELECT },
-    // Direct-mode consumer: the record transaction, the erasure repair (`deleteBatch`,
-    // `repairAfterErasure`), the project (rate limits, readiness) and the debug-ID resolution
-    // (`findBundleByDebugId` joins bundle_debug_ids and bundles).
-    consumer: {
-      ...RECORD_TABLES,
-      events: FULL,
-      projects: SELECT,
-      bundle_debug_ids: SELECT,
-      bundles: SELECT,
-    },
-    // The grouped-mode record handler: `issues.get`, `recordEvents`, the project (rate limits,
-    // readiness).
-    record: { ...RECORD_TABLES, projects: SELECT },
-    // The notifier loads the project, the organization, the issue and the event; it writes nothing.
-    notifier: {
-      projects: SELECT,
-      orgs: SELECT,
-      issues: SELECT,
-      events: SELECT,
-    },
-    // The HTTP API (`api.ts`, `release-routes.ts`, `alert-routes.ts`, `artifact-bundles.ts`,
-    // `event-query.ts`). `projects` needs INSERT as well as UPDATE because `projects.put`
-    // (alert rules) is an upsert (`insert ... on conflict do update`), which Postgres authorizes
-    // as both; the same holds for `releases.put`. `archive_states` is read only by the federated
-    // event query of a stack that has an archive. No delete: nothing in the API deletes a row
-    // (`deleteBundle` has no caller outside the contract suite). `erasures` is S I: the request is
-    // created by the API, advanced by the worker.
-    api: {
-      orgs: SELECT,
-      projects: WRITE_ROWS,
-      keys: SELECT,
-      issues: SELECT_UPDATE,
-      events: SELECT,
-      issue_stats_hourly: SELECT,
-      issue_tag_counts: SELECT,
-      issue_tag_totals: SELECT,
-      releases: WRITE_ROWS,
-      bundles: WRITE_ROWS,
-      bundle_debug_ids: SELECT_INSERT,
-      archive_states: SELECT,
-      erasures: SELECT_INSERT,
-    },
-    // The cron role: bundle cleanup (`bundle-cleanup.ts`; always), plus, on a stack without an
-    // archive, the erasure worker and the subject-index maintenance (`ERASURE_HOST`) and the
-    // retention sweep (events and hourly statistics). With an archive the first three move to the
-    // `archive` role and the stats sweep with them, so a split stack leaves `cron` with grants it
-    // does not use; the matrix is the union because the role user cannot know the stack's shape.
-    cron: {
-      ...ERASURE_HOST,
-      issue_stats_hourly: SELECT_DELETE,
-      bundles: SELECT_UPDATE_DELETE,
-      bundle_debug_ids: SELECT_DELETE,
-    },
-    // The archive role: the archival worker (`archival.ts`), housekeeping, the retention sweep of
-    // statistics, and the erasure worker with the index maintenance (`ERASURE_HOST`).
-    archive: {
-      ...ERASURE_HOST,
-      issue_stats_hourly: SELECT_DELETE,
-    },
-  };
+export interface StackShape {
+  readonly archive: boolean;
+}
+
+/** The matrix of a role that does not depend on the stack's shape. */
+const STATIC_PRIVILEGES: Readonly<
+  Record<Exclude<RoleUserName, "api" | "cron">, TablePrivileges>
+> = {
+  // `ingest.authenticate` reads the key by its public part. The readiness probe of an
+  // ingest-only workload is the same lookup (packages/platforms/kubernetes/src/app.ts).
+  ingest: { keys: SELECT },
+  // Direct-mode consumer: the record transaction, the erasure repair (`deleteBatch`,
+  // `repairAfterErasure`), the project (rate limits, readiness) and the debug-ID resolution
+  // (`findBundleByDebugId` joins bundle_debug_ids and bundles).
+  consumer: {
+    ...RECORD_TABLES,
+    events: FULL,
+    projects: SELECT,
+    bundle_debug_ids: SELECT,
+    bundles: SELECT,
+  },
+  // The grouped-mode record handler: `issues.get`, `recordEvents`, the project (rate limits,
+  // readiness).
+  record: { ...RECORD_TABLES, projects: SELECT },
+  // The notifier loads the project, the organization, the issue and the event; it writes nothing.
+  notifier: {
+    projects: SELECT,
+    orgs: SELECT,
+    issues: SELECT,
+    events: SELECT,
+  },
+  // The archive role: the archival worker (`archival.ts`), housekeeping, the retention sweep of
+  // statistics, and the erasure worker with the index maintenance (`ERASURE_HOST`).
+  archive: {
+    ...ERASURE_HOST,
+    issue_stats_hourly: SELECT_DELETE,
+  },
+};
+/**
+ * The HTTP API (`api.ts`, `release-routes.ts`, `alert-routes.ts`, `artifact-bundles.ts`,
+ * `event-query.ts`). `projects` needs INSERT as well as UPDATE because `projects.put` (alert
+ * rules) is an upsert (`insert ... on conflict do update`), which Postgres authorizes as both;
+ * the same holds for `releases.put`. `archive_states` is read only by the federated event query of
+ * a stack that has an archive. No delete: nothing in the API deletes a row (`deleteBundle` has no
+ * caller outside the contract suite). `erasures` is S I: the request is created by the API,
+ * advanced by the worker.
+ */
+const API_PRIVILEGES: TablePrivileges = {
+  orgs: SELECT,
+  projects: WRITE_ROWS,
+  keys: SELECT,
+  issues: SELECT_UPDATE,
+  events: SELECT,
+  issue_stats_hourly: SELECT,
+  issue_tag_counts: SELECT,
+  issue_tag_totals: SELECT,
+  releases: WRITE_ROWS,
+  bundles: WRITE_ROWS,
+  bundle_debug_ids: SELECT_INSERT,
+  erasures: SELECT_INSERT,
+};
+/** Bundle cleanup (`bundle-cleanup.ts`): what the cron role runs on every stack. */
+const CRON_ALWAYS: TablePrivileges = {
+  projects: SELECT,
+  bundles: SELECT_UPDATE_DELETE,
+  bundle_debug_ids: SELECT_DELETE,
+};
+
+/**
+ * Table privileges of a role in a stack of the given shape. A table that is absent is refused.
+ * No role has DELETE on `keys`, `orgs`, `projects`, `releases` or the `*_states`, `erasures` and
+ * `subject_manifests` tables, no role owns a table, and none has TRUNCATE, REFERENCES, TRIGGER or
+ * any DDL.
+ *
+ * - `api` reads `archive_states` (the federated watermark) only in a stack with an archive.
+ * - `cron` runs bundle cleanup always. Without an archive it also hosts the erasure worker, the
+ *   subject-index maintenance (`ERASURE_HOST`) and the retention sweep (events and hourly
+ *   statistics). With an archive those move to the `archive` role, so `cron` keeps bundle cleanup
+ *   alone.
+ */
+export function rolePrivileges(
+  role: RoleUserName,
+  shape: StackShape,
+): TablePrivileges {
+  if (role === "api")
+    return shape.archive
+      ? { ...API_PRIVILEGES, archive_states: SELECT }
+      : API_PRIVILEGES;
+  if (role === "cron")
+    return shape.archive
+      ? CRON_ALWAYS
+      : {
+          ...ERASURE_HOST,
+          ...CRON_ALWAYS,
+          issue_stats_hourly: SELECT_DELETE,
+        };
+  return STATIC_PRIVILEGES[role];
+}
+/** The union of the matrices of the roles one function hosts (a grouped function, a Cloud SQL user). */
+export function unionPrivileges(
+  roles: readonly RoleUserName[],
+  shape: StackShape,
+): TablePrivileges {
+  const merged = new Map<string, Set<SqlOperation>>();
+  for (const role of roles)
+    for (const [table, operations] of Object.entries(
+      rolePrivileges(role, shape),
+    ))
+      for (const operation of operations) {
+        const set = merged.get(table) ?? new Set<SqlOperation>();
+        set.add(operation);
+        merged.set(table, set);
+      }
+  const order: SqlOperation[] = ["select", "insert", "update", "delete"];
+  return Object.fromEntries(
+    [...merged].map(([table, set]) => [
+      table,
+      order.filter((operation) => set.has(operation)),
+    ]),
+  );
+}
+/** Is this one of the roles that has a matrix (a function may also host `bootstrap` or `issuer`)? */
+export function isRoleUserRole(role: string): role is RoleUserName {
+  return (ROLE_USER_ROLES as readonly string[]).includes(role);
+}
 
 /** Environment name of the binding that carries a role's connection secret identifier. */
 export function roleSecretBinding(role: string): string {
   return `ERRTRAQ_POSTGRES_SECRET_${role.toUpperCase()}`;
 }
 export const SHARED_SECRET_BINDING = "ERRTRAQ_POSTGRES_SECRET";
+/**
+ * RDS `iam` mode: the schema owner's database user, and one more binding per role that carries
+ * that role's own IAM database user name.
+ */
+export const SHARED_USER_BINDING = "ERRTRAQ_POSTGRES_USER";
+export function roleUserBinding(role: string): string {
+  return `ERRTRAQ_POSTGRES_USER_${role.toUpperCase()}`;
+}
 
 const ROLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 /** The login name a role's connection string must carry. */
@@ -135,23 +204,31 @@ export function validRoleUserName(name: string): boolean {
 }
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+/** A user name safe to quote: a plain login, or a cloud IAM database user (`name@project.iam`). */
+const GRANTABLE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.@-]*$/;
 /**
  * The statements that bring a role user to exactly its matrix, run by the schema owner after the
  * migrations. They converge: all table and sequence privileges are revoked first, then the matrix
  * is granted on the tables that exist. Re-run after every migration instead of default
  * privileges, so a table a later migration adds stays closed until the matrix names it.
- * Tables of the matrix that do not exist (an older schema version) are skipped.
+ * Tables of the matrix that do not exist (an older schema version) are skipped. A user that
+ * serves several roles (a grouped function on a cloud platform) gets the union of their matrices.
  */
 export function roleUserGrantStatements(
-  role: RoleUserName,
+  roles: RoleUserName | readonly RoleUserName[],
   user: string,
   database: string,
   existingTables: ReadonlySet<string>,
+  shape: StackShape,
   schema = "public",
 ): string[] {
-  if (!validRoleUserName(user)) throw new Error("Invalid role user name");
+  if (!GRANTABLE_USER.test(user) || user.startsWith("pg_"))
+    throw new Error("Invalid role user name");
   const who = quote(user);
-  const matrix = ROLE_PRIVILEGES[role];
+  const matrix = unionPrivileges(
+    typeof roles === "string" ? [roles] : roles,
+    shape,
+  );
   return [
     `revoke all on all tables in schema ${quote(schema)} from ${who}`,
     `revoke all on all sequences in schema ${quote(schema)} from ${who}`,
@@ -163,5 +240,21 @@ export function roleUserGrantStatements(
         ([table, operations]) =>
           `grant ${operations.join(", ")} on table ${quote(schema)}.${quote(table)} to ${who}`,
       ),
+  ];
+}
+/**
+ * Cloud SQL and RDS IAM deployments before the matrix granted the schema owner's default
+ * privileges to every function user (`alter default privileges ... grant ... to user`); revoke
+ * them so a later table does not reach a user the matrix does not name it for. Idempotent.
+ */
+export function revokeDefaultPrivilegeStatements(
+  user: string,
+  schema = "public",
+): string[] {
+  if (!GRANTABLE_USER.test(user)) throw new Error("Invalid role user name");
+  const who = quote(user);
+  return [
+    `alter default privileges in schema ${quote(schema)} revoke all on tables from ${who}`,
+    `alter default privileges in schema ${quote(schema)} revoke all on sequences from ${who}`,
   ];
 }

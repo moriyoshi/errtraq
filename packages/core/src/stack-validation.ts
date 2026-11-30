@@ -314,10 +314,17 @@ function deriveAccessFor(
             g.purpose === row.purpose,
         )
       ) {
-        const policyOutput = ownValue(
+        const capabilityPolicy = ownValue(
           ownValue(sel.infra.capabilities, row.capability),
           row.purpose,
         );
+        // A function that hosts exactly one role with its own database user connects as that
+        // user: its policy names that user alone.
+        const policyOutput =
+          capabilityPolicy && fn.roles.length === 1 && fn.roles[0]
+            ? (ownValue(sel.infra.rolePolicies, fn.roles[0]) ??
+              capabilityPolicy)
+            : capabilityPolicy;
         grants.push({
           functionId: fn.id,
           selection: row.selection,

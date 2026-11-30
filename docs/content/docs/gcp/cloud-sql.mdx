@@ -28,8 +28,18 @@ for the unix socket). A configured shared user is not accepted, because a functi
 Terraform creates the users; SQL privileges are the bootstrap service's job. With `adminSecret` (a Secret Manager
 secret holding `{ "username": ..., "password": ... }` of a built-in user in `cloudsqlsuperuser`), the bootstrap
 service grants the bootstrap user what migrations need, runs the migrations as that user, which therefore owns the
-tables, and grants each function user access to them. Only the bootstrap service receives the secret. Use
+tables, and grants each function user the table privileges of the errtraq roles that function hosts, and nothing else
+(an ingest service can read the keys table and no other; the union for a service that hosts several roles; a service
+that hosts no store role has login and schema usage only). The grants are re-applied after every migration, so a table
+a later migration adds stays closed to every function user until the privilege matrix names it, and the default
+privileges an earlier version granted are revoked. With an archive in the stack the cron user loses the erasure and
+retention tables, which belong to the archive role. Only the bootstrap service receives the secret. Use
 [remote bootstrap](/docs/gcp/bootstrap#remote-bootstrap---remote): your machine usually has no route to the instance.
+The platform tells the bootstrap service which roles each function user hosts (`ERRTRAQ_POSTGRES_GRANT_ROLES`); the
+privilege matrix is `PER_ROLE_DB_USERS.md` in the repository. Not yet proven against a real Cloud SQL instance.
+
+With a password connection string per role instead (`postgres({ mode: "secret", secret, roleUsers })`), every service
+holds, and may access in Secret Manager, only its own secret; the owner's reaches the bootstrap service alone.
 
 ## Connection
 

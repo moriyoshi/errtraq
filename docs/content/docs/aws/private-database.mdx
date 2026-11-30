@@ -24,9 +24,42 @@ store: postgres({
 - A fresh 15-minute token is generated for each new connection. RDS Proxy is recommended to limit connection fan-in.
 - TLS verifies the certificate and hostname. The Lambda runtime CA bundle is the default; set `sslRootCert` for another
   bundle.
-- IAM mode uses **one database user** for all store capabilities. The read, write and delete grants each allow only
-  `rds-db:connect` for that user, so SQL privileges, not IAM, control what each function can do. Any function holding the
-  connect grant inherits the privileges of that user. `errtraq validate` prints this scope.
+- By default IAM mode uses **one database user** for all store capabilities. The read, write and delete grants each
+  allow only `rds-db:connect` for that user, so SQL privileges, not IAM, control what each function can do. Any
+  function holding the connect grant inherits the privileges of that user. `errtraq validate` prints this scope.
+  Set `roleUsers` (below) to give each role a user of its own.
+
+## One database user per role (`roleUsers`)
+
+```ts
+store: postgres({
+  mode: "iam",
+  // ... as above; `user` stays the schema owner
+  adminSecret: variable("ADMIN_SECRET_ARN"),
+  roleUsers: {
+    ingest: "errtraq_ingest",
+    api: "errtraq_api",
+    consumer: "errtraq_consumer",
+    cron: "errtraq_cron",
+  },
+}),
+```
+
+Each role's function connects as its own database user and its IAM policy allows `rds-db:connect` for **that user's ARN
+only**, so a compromised ingest function cannot log in as the owner or as the API user. The user is limited, by table
+privileges, to what that role's code uses (the matrix is in the repository's `PER_ROLE_DB_USERS.md`). `user` remains the
+schema owner: only the bootstrap function connects as it. A function that hosts several roles keeps the owner. The
+administrator step creates each role user as a plain login without superuser, database, role or row-security-bypass
+attributes and grants it `rds_iam`; after the migrations the owner re-grants each user exactly its matrix (so a table a
+later migration adds stays closed to every role user until the matrix names it). Roles: ingest, consumer, record,
+notifier, api, cron, archive. `roleUsers` names must differ from each other and from `user`, and need `adminSecret` (or
+users you created yourself, with `rds_iam`). On PostgreSQL 14 and older the bootstrap refuses until `PUBLIC` loses
+`CREATE` on schema `public` (revoke it once as the schema's owner). The cron role's grants depend on whether the stack
+has an archive. Not yet proven against a real RDS instance.
+
+For the password-secret mode on Lambda, `postgres({ mode: "secret", secret, roleUsers: { ingest: variable("...") } })`
+gives each role its own Secrets Manager connection string: each function's environment holds, and its role may read, only
+its own secret ARN; the owner's secret reaches the bootstrap function alone.
 
 ## adminSecret
 

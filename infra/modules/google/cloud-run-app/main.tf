@@ -367,8 +367,14 @@ locals {
 # independent of the user resources.
 locals {
   sql_user_names = sort(distinct([for key, user in local.sql_users : trimsuffix(google_service_account.function[user.function].email, ".gserviceaccount.com")]))
+  # The store roles each of those functions hosts, as user=role+role: the bootstrap role grants every
+  # user the privilege matrix of exactly those roles instead of blanket data access.
+  sql_user_roles = sort(distinct([for key, user in local.sql_users : "${trimsuffix(google_service_account.function[user.function].email, ".gserviceaccount.com")}=${join("+", var.functions[user.function].roles)}"]))
   grant_users_env = {
-    for id, fn in var.functions : id => contains(fn.roles, "bootstrap") && length(local.sql_user_names) > 0 ? { ERRTRAQ_POSTGRES_GRANT_USERS = join(",", local.sql_user_names) } : {}
+    for id, fn in var.functions : id => contains(fn.roles, "bootstrap") && length(local.sql_user_names) > 0 ? {
+      ERRTRAQ_POSTGRES_GRANT_USERS = join(",", local.sql_user_names)
+      ERRTRAQ_POSTGRES_GRANT_ROLES = join(",", local.sql_user_roles)
+    } : {}
   }
 }
 resource "terraform_data" "binding_forms" {

@@ -567,6 +567,13 @@ export interface InfraDescriptor<
   bindings: Binding[];
   /** A null policy means the capability needs no IAM policy on this adapter. */
   capabilities: Record<string, Record<string, OutputRef | null>>;
+  /**
+   * A policy output that replaces the capability's own for a function that hosts exactly that one
+   * role (a per-role database user whose connect grant names that user alone). A function that
+   * hosts several roles, or the bootstrap function, keeps the capability's policy (the shared
+   * user). Only a non-null capability policy is replaced.
+   */
+  rolePolicies?: Partial<Record<FunctionRole, OutputRef>>;
   resources: Record<string, InfraValue>;
   topics?: TopicMapping;
 }
@@ -590,6 +597,11 @@ export interface CreateContext<
   secretSource?: SecretSource;
   logger?: Logger;
   cronJobs?: readonly string[];
+  /**
+   * Supplied only to a store: the stack selects an archive. It decides which role hosts the
+   * erasure worker and the retention sweep, and so which tables a per-role database user needs.
+   */
+  archive?: boolean;
   /** Supplied only to a platform: the stack-wide archive retention bound (days). */
   archiveRetentionDays?: number;
   /** Supplied only to a queue adapter. */

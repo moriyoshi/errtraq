@@ -1,7 +1,10 @@
 import pg from "pg";
 import {
+  isRoleUserRole,
   type RoleUserName,
+  revokeDefaultPrivilegeStatements,
   roleUserGrantStatements,
+  type StackShape,
   validRoleUserName,
 } from "./postgres-roles.js";
 
@@ -98,21 +101,34 @@ export function memberPrivilegeStatements(
     `grant usage on schema ${SCHEMA} to ${role}`,
   ];
 }
+/** One function's database user and the store roles it hosts. */
+export interface MemberGrant {
+  user: string;
+  roles: readonly string[];
+}
 /**
  * Table-level privileges of the other users, run by the migrating user: it owns the tables and
- * can therefore grant on them. Data access only (no DDL, no truncate), existing objects and,
- * through default privileges of the migrating user, every object a later migration creates.
+ * can therefore grant on them. Each user gets exactly the matrix of the roles its function hosts
+ * (the union when it hosts several), nothing a later migration adds, and none of the default
+ * privileges an earlier version granted. Run after every migration so it converges.
  */
-export function memberTableStatements(users: readonly string[]): string[] {
-  return users.flatMap((user) => {
-    const role = quoteIdentifier(user);
-    return [
-      `grant select, insert, update, delete on all tables in schema ${SCHEMA} to ${role}`,
-      `grant usage, select on all sequences in schema ${SCHEMA} to ${role}`,
-      `alter default privileges in schema ${SCHEMA} grant select, insert, update, delete on tables to ${role}`,
-      `alter default privileges in schema ${SCHEMA} grant usage, select on sequences to ${role}`,
-    ];
-  });
+export function memberTableStatements(
+  members: readonly MemberGrant[],
+  database: string,
+  existingTables: ReadonlySet<string>,
+  shape: StackShape,
+): string[] {
+  return members.flatMap(({ user, roles }) => [
+    ...revokeDefaultPrivilegeStatements(user, SCHEMA),
+    ...roleUserGrantStatements(
+      roles.filter(isRoleUserRole),
+      user,
+      database,
+      existingTables,
+      shape,
+      SCHEMA,
+    ),
+  ]);
 }
 /**
  * `rds`: create the login role and grant `rds_iam`. `cloudsql`: the IAM user is created through
@@ -159,7 +175,11 @@ export async function ensureIamUser(
 }
 /**
  * {@link ensureIamUser} for the migrating user, plus the connection-level grants of the other
- * users of the same database (each must exist already: Terraform creates the IAM users).
+ * users of the same database. Cloud SQL: each must exist already (Terraform creates the IAM
+ * users). RDS: a missing user is created as a plain login without superuser, database, role or
+ * row-security-bypass attributes and made a member of `rds_iam`, and an existing one with such an
+ * attribute is refused. With other users, `CREATE` on the schema is closed to `PUBLIC` as well
+ * (they inherit it otherwise on a server older than 15).
  */
 export async function ensureIamUsers(
   client: Queryable,
@@ -169,19 +189,68 @@ export async function ensureIamUsers(
   flavor: ProvisionFlavor = "rds",
 ): Promise<void> {
   await ensureIamUser(client, migrator, database, flavor);
-  for (const member of new Set(members)) {
-    if (member === migrator) continue;
-    const exists = await client.query(
-      "select 1 from pg_roles where rolname = $1",
+  const others = [...new Set(members)].filter((member) => member !== migrator);
+  if (others.length) await closePublicCreate(client);
+  for (const member of others) {
+    const found = await client.query(
+      "select rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin from pg_roles where rolname = $1",
       [member],
     );
-    if (!exists.rows.length)
+    const existing = found.rows[0] as
+      | Record<string, boolean | undefined>
+      | undefined;
+    if (!existing && flavor === "cloudsql")
       throw Object.assign(new Error("IAM database user is missing"), {
         code: "ROLE_MISSING",
       });
+    if (existing && flavor === "rds") {
+      if (
+        existing.rolsuper ||
+        existing.rolcreaterole ||
+        existing.rolcreatedb ||
+        existing.rolbypassrls ||
+        !existing.rolcanlogin
+      )
+        throw new RoleUserProvisionError("excess-attributes", "iam");
+    } else if (!existing)
+      try {
+        await client.query(
+          `create role ${quoteIdentifier(member)} login nosuperuser nocreatedb nocreaterole nobypassrls`,
+        );
+      } catch (error) {
+        // A concurrent bootstrap created it first.
+        if ((error as { code?: unknown }).code !== DUPLICATE_OBJECT)
+          throw error;
+      }
+    if (flavor === "rds")
+      await client.query(`grant rds_iam to ${quoteIdentifier(member)}`);
     for (const statement of memberPrivilegeStatements(member, database))
       await client.query(statement);
   }
+}
+/**
+ * After the migrations, as the migrating user: bring each member to exactly its matrix. Grants
+ * only on tables that exist; the tables of a newer schema than this code stay closed.
+ */
+export async function ensureMemberGrants(
+  client: Queryable,
+  members: readonly MemberGrant[],
+  database: string,
+  shape: StackShape,
+): Promise<void> {
+  if (!members.length) return;
+  const tables = new Set(
+    ((await client.query(SCHEMA_TABLES)).rows as { name: string }[]).map(
+      (row) => row.name,
+    ),
+  );
+  for (const statement of memberTableStatements(
+    members,
+    database,
+    tables,
+    shape,
+  ))
+    await client.query(statement);
 }
 function safeCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
@@ -195,7 +264,10 @@ export interface AdminConnection {
   database: string;
   /** The runtime IAM database user to create; it migrates and owns the tables. */
   user: string;
-  /** Other IAM database users (one per function service account) that get data access. */
+  /**
+   * Other IAM database users (one per function, or per role) that get a login and, after the
+   * migrations, their matrix. On RDS they are created here and made members of `rds_iam`.
+   */
   members?: readonly string[];
   ca?: string;
   /** Overrides the TLS settings derived from `ca`; `false` for a mounted unix socket. */
@@ -245,7 +317,11 @@ export async function provisionIamUser(
       options.flavor,
     );
   } catch (error) {
-    throw new PostgresProvisionError(safeCode(error));
+    throw new PostgresProvisionError(
+      error instanceof RoleUserProvisionError
+        ? error.reason.toUpperCase().replaceAll("-", "_")
+        : safeCode(error),
+    );
   } finally {
     await client?.end().catch(() => undefined);
   }
@@ -338,6 +414,7 @@ export async function ensureRoleUsers(
   owner: string,
   credentials: readonly RoleUserCredential[],
   database: string,
+  shape: StackShape,
 ): Promise<void> {
   await closePublicCreate(client);
   const tables = new Set(
@@ -379,6 +456,7 @@ export async function ensureRoleUsers(
       user,
       database,
       tables,
+      shape,
       SCHEMA,
     ))
       await client.query(statement);

@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises";
 import type { CreateContext } from "@moriyoshi/errtraq-core";
 import { CompiledQuery, Kysely, sql } from "kysely";
 import {
+  ensureMemberGrants,
   ensureRoleUsers,
-  memberTableStatements,
+  type MemberGrant,
   parseAdminSecret,
   parseRoleConnectionString,
   provisionIamUser,
@@ -14,6 +15,7 @@ import {
   cloudSqlIamPoolConfig,
   cloudSqlIamUserName,
   cloudSqlTransport,
+  parseGrantRoles,
   parseGrantUsers,
 } from "./postgres-cloudsql.js";
 import {
@@ -24,7 +26,10 @@ import {
 import {
   ROLE_USER_ROLES,
   roleSecretBinding,
+  roleUserBinding,
   SHARED_SECRET_BINDING,
+  SHARED_USER_BINDING,
+  type StackShape,
 } from "./postgres-roles.js";
 import { ADMIN_SECRET_BINDING } from "./postgres-stack.js";
 import { assertNotSupabaseTransactionPooler } from "./postgres-supabase.js";
@@ -33,12 +38,28 @@ import { createSqlStore } from "./store.js";
 
 export { infra, manifest } from "./postgres-stack.js";
 
+/** Run statements through a Kysely connection (the migrating user's own). */
+function queryableOf(db: SqlDatabase) {
+  return {
+    query: async (statement: string, values?: unknown[]) => {
+      const result = await db.executeQuery(
+        CompiledQuery.raw(statement, values ?? []),
+      );
+      return { rows: [...result.rows] };
+    },
+  };
+}
+
 export async function create({
   config,
   bindings,
   secretSource,
   environment,
+  archive,
 }: CreateContext) {
+  // The stack's shape decides which role hosts the erasure worker and the retention sweep, and so
+  // each role user's grants. It comes from the stack (the deployed plan), never from a guess.
+  const shape: StackShape = { archive: archive === true };
   const mode =
     config && typeof config === "object" && "mode" in config
       ? config.mode
@@ -47,6 +68,7 @@ export async function create({
   let provision: (() => Promise<void>) | undefined;
   // Table-level grants for the other function users, run as the migrating user that owns the tables.
   let members: string[] = [];
+  let memberGrants: MemberGrant[] = [];
   // Secret mode with per-role users: run by the workload that holds the shared credential.
   let roleUsers: ((db: SqlDatabase) => Promise<void>) | undefined;
   if (mode === "iam") {
@@ -56,10 +78,33 @@ export async function create({
         throw new Error(`Missing Postgres binding ${name}`);
       return value;
     };
+    const optional = (name: string) => {
+      const value = bindings[name];
+      return typeof value === "string" && value ? value : undefined;
+    };
     const host = required("ERRTRAQ_POSTGRES_HOST"),
       port = Number(required("ERRTRAQ_POSTGRES_PORT"));
-    const database = required("ERRTRAQ_POSTGRES_DATABASE"),
-      user = required("ERRTRAQ_POSTGRES_USER");
+    const database = required("ERRTRAQ_POSTGRES_DATABASE");
+    // The shared user (the schema owner), or, in a workload that hosts exactly one role with an
+    // IAM database user of its own, that user. The bootstrap workload holds both: it connects as
+    // the owner and creates and grants the role users.
+    const sharedUser = optional(SHARED_USER_BINDING);
+    const iamRoleUsers = ROLE_USER_ROLES.flatMap((role) => {
+      const name = optional(roleUserBinding(role));
+      return name ? [{ role, user: name }] : [];
+    });
+    const user =
+      sharedUser ??
+      (iamRoleUsers.length === 1 ? iamRoleUsers[0]?.user : undefined);
+    if (!user)
+      throw new Error(`Missing Postgres binding ${SHARED_USER_BINDING}`);
+    if (iamRoleUsers.some((item) => item.user === sharedUser))
+      throw new Error("A role database user must not be the schema owner");
+    if (sharedUser && iamRoleUsers.length)
+      memberGrants = iamRoleUsers.map(({ role, user: name }) => ({
+        user: name,
+        roles: [role],
+      }));
     const region = required("ERRTRAQ_POSTGRES_REGION"),
       path = required("ERRTRAQ_POSTGRES_CA_PATH");
     if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -76,12 +121,15 @@ export async function create({
     if (typeof adminSecret === "string" && adminSecret) {
       if (!secretSource)
         throw new Error("Postgres administration requires a secret source");
+      const owner = user;
+      members = memberGrants.map((member) => member.user);
       provision = async () =>
         provisionIamUser({
           host,
           port,
           database,
-          user,
+          user: owner,
+          members,
           ca,
           admin: parseAdminSecret(await secretSource.read(adminSecret)),
         });
@@ -156,6 +204,12 @@ export async function create({
       members = parseGrantUsers(text(CS.grantUsers)).filter(
         (member) => member !== runtimeUser,
       );
+      // The store roles each function hosts: its user gets the matrix of exactly those.
+      const hosted = parseGrantRoles(text(CS.grantRoles));
+      memberGrants = members.map((member) => ({
+        user: member,
+        roles: hosted.get(member) ?? [],
+      }));
       provision = async () => {
         const transport = cloudSqlTransport({
           instanceConnectionName,
@@ -238,17 +292,11 @@ export async function create({
           name: string;
         }>`select current_database() as name`.execute(db);
         await ensureRoleUsers(
-          {
-            query: async (statement, values) => {
-              const result = await db.executeQuery(
-                CompiledQuery.raw(statement, values ?? []),
-              );
-              return { rows: [...result.rows] };
-            },
-          },
+          queryableOf(db),
           owner,
           credentials,
           database.rows[0]?.name ?? "",
+          shape,
         );
       };
     }
@@ -257,20 +305,30 @@ export async function create({
   const store = createSqlStore({ db, dialect: postgresStoreDialect });
   const migrate = store.migrate;
   const withRoleUsers = roleUsers;
+  const grantMembers = memberGrants.length
+    ? async () => {
+        const named = await sql<{
+          name: string;
+        }>`select current_database() as name`.execute(db);
+        await ensureMemberGrants(
+          queryableOf(db),
+          memberGrants,
+          named.rows[0]?.name ?? "",
+          shape,
+        );
+      }
+    : undefined;
   return Object.assign(store, {
     // With administrator credentials, migration first makes sure the IAM user exists with the
-    // privileges to create and own the schema, then migrates as that user.
-    migrate: provision
-      ? async () => {
-          await provision();
-          await migrate();
-          for (const statement of memberTableStatements(members))
-            await sql.raw(statement).execute(db);
-        }
-      : withRoleUsers
+    // privileges to create and own the schema, then migrates as that user, then (the other
+    // function users, one per role or function) grants each exactly its matrix.
+    migrate:
+      provision || withRoleUsers || grantMembers
         ? async () => {
+            await provision?.();
             await migrate();
-            await withRoleUsers(db);
+            await grantMembers?.();
+            await withRoleUsers?.(db);
           }
         : migrate,
     close: () => db.destroy(),

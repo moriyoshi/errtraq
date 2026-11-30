@@ -56,3 +56,73 @@ run "reject_wildcard_resource" {
   }
   expect_failures = [var.resource_id]
 }
+run "role_users_get_one_policy_each" {
+  command = apply
+  variables {
+    resource_id   = "db-ABCDEFGHI"
+    database_user = "owner_user"
+    region        = "us-east-1"
+    role_users = {
+      ingest   = "errtraq_ingest"
+      consumer = "errtraq_consumer"
+    }
+  }
+  assert {
+    condition     = jsonencode(jsondecode(output.policies["role-ingest"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["rds-db:connect"], Resource = ["arn:aws:rds-db:us-east-1:123456789012:dbuser:db-ABCDEFGHI/errtraq_ingest"] }] })
+    error_message = "A role policy must allow rds-db:connect to that role's user alone."
+  }
+  assert {
+    condition     = jsondecode(output.policies["role-consumer"].primary).Statement[0].Resource[0] == "arn:aws:rds-db:us-east-1:123456789012:dbuser:db-ABCDEFGHI/errtraq_consumer"
+    error_message = "Each role has its own user ARN."
+  }
+  assert {
+    condition     = alltrue([for capability in ["read", "write", "delete"] : jsondecode(output.policies[capability].primary).Statement[0].Resource[0] == "arn:aws:rds-db:us-east-1:123456789012:dbuser:db-ABCDEFGHI/owner_user"])
+    error_message = "The capability policies keep naming the owner user, for the bootstrap and multi-role functions."
+  }
+  assert {
+    condition     = length(output.policies) == 5 && alltrue([for key, policy in output.policies : length(jsondecode(policy.primary).Statement) == 1 && length(jsondecode(policy.primary).Statement[0].Resource) == 1 && !strcontains(jsondecode(policy.primary).Statement[0].Resource[0], "*")])
+    error_message = "Exactly one single-user, wildcard-free statement per policy."
+  }
+}
+run "no_role_users_is_unchanged" {
+  command = apply
+  variables {
+    resource_id   = "db-ABCDEFGHI"
+    database_user = "app_user"
+    region        = "us-east-1"
+  }
+  assert {
+    condition     = length(output.policies) == 3
+    error_message = "Without role_users only the three capability policies exist."
+  }
+}
+run "reject_duplicate_role_user" {
+  command = plan
+  variables {
+    resource_id   = "db-ABCD"
+    database_user = "app"
+    region        = "us-east-1"
+    role_users    = { ingest = "app" }
+  }
+  expect_failures = [var.role_users]
+}
+run "reject_wildcard_role_user" {
+  command = plan
+  variables {
+    resource_id   = "db-ABCD"
+    database_user = "app"
+    region        = "us-east-1"
+    role_users    = { ingest = "*" }
+  }
+  expect_failures = [var.role_users]
+}
+run "reject_shared_role_user" {
+  command = plan
+  variables {
+    resource_id   = "db-ABCD"
+    database_user = "app"
+    region        = "us-east-1"
+    role_users    = { ingest = "same", api = "same" }
+  }
+  expect_failures = [var.role_users]
+}

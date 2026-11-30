@@ -360,6 +360,13 @@ run "functions_triggers_and_urls" {
     ])
     error_message = "Only the bootstrap role learns the list of function database users to grant data access to."
   }
+  assert {
+    condition = alltrue([
+      [for env in google_cloud_run_v2_service.function["bootstrap"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_POSTGRES_GRANT_ROLES"] == ["api-sa@example-project.iam=api,bootstrap-sa@example-project.iam=bootstrap"],
+      alltrue([for id in ["ingest", "api", "consumer", "cron"] : length([for env in google_cloud_run_v2_service.function[id].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_POSTGRES_GRANT_ROLES"]) == 0]),
+    ])
+    error_message = "Only the bootstrap role learns which store roles each function database user hosts, and each user is paired with exactly its own function's roles."
+  }
 }
 
 run "derived_invoker_account_ids" {

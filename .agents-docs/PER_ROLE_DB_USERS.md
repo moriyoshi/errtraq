@@ -1,16 +1,20 @@
 # Per-role database users (Postgres)
 
 Status: every role that touches the store has a user of its own in `secret` mode: ingest, consumer, record and notifier (landed
-2026-11-30), api, cron and archive (landed 2026-11-30, second slice). The bootstrap role is the schema owner by design. Owner
-decision, K-D7 in `KUBERNETES_DESIGN.md`, verbatim: "Land ingestion role and others first."
+2026-11-30), api, cron and archive (landed 2026-11-30, second slice). Third slice (2026-11-30): the grants follow the stack's
+shape (archive or not), the same mechanism on AWS Lambda and Cloud Run in `secret` mode (offline-proven), one IAM database user
+per role on RDS `iam` mode, and the Cloud SQL `cloudsql-iam` users narrowed from blanket DML to the role matrix. The cloud
+paths are proven offline and against stand-in users on a real Postgres only, never on a real cloud (see "Unproven"). The
+bootstrap role is the schema owner by design. Owner decision, K-D7 in `KUBERNETES_DESIGN.md`, verbatim: "Land ingestion role
+and others first."
 
 ## Why
 
 In Postgres `secret` mode (Kubernetes, standalone, any password stack) and in RDS `iam` mode, every role logs in as one user that
 owns the schema. A compromised internet-facing pod (ingest takes untrusted bytes from the public internet) could therefore read,
 change or delete everything: events, issues and the project keys in the store. It is defence in
-depth, not a functional need: the code of the ingest role only ever reads one table. Cloud SQL `cloudsql-iam` already has one IAM
-user per function (`postgres-cloudsql.ts`, `memberTableStatements`); it stays as is, with the gap noted below.
+depth, not a functional need: the code of the ingest role only ever reads one table. Cloud SQL `cloudsql-iam` already had one IAM
+user per function; it now gets the matrix of the roles that function hosts instead of blanket DML (below).
 
 ## Design
 
@@ -28,7 +32,7 @@ user per function (`postgres-cloudsql.ts`, `memberTableStatements`); it stays as
   `ddl` on the owner's session, or create the users yourself.)
 - **Grants converge after every migration, instead of default privileges.** Each bootstrap run revokes every table and sequence
   privilege of the role in the schema and grants the matrix on the tables that exist. A table a later migration adds therefore
-  stays closed to every role user until the matrix (`ROLE_PRIVILEGES` in `postgres-roles.ts`) names it; default privileges would
+  stays closed to every role user until the matrix (`rolePrivileges` in `postgres-roles.ts`) names it; default privileges would
   hand ingest every future table. A stray manual grant is revoked at the next bootstrap. Cost: one revoke and a handful of grants
   per role per bootstrap, which is negligible next to the migration lock. A schema that is newer than the code (a rollback) keeps
   the role's matrix tables only.
@@ -52,8 +56,12 @@ user per function (`postgres-cloudsql.ts`, `memberTableStatements`); it stays as
 
 Derived from the store repositories (`packages/adapters/store-sql/src/store.ts`, one row per method) and from which role calls which
 method (`packages/core/src/*.ts`, `packages/http/src/*.ts`, `packages/platforms/kubernetes/src/app.ts`). S select, I insert, U update,
-D delete. `ROLE_PRIVILEGES` in `postgres-roles.ts` is the executable form; `postgres-roles.integration.test.ts` checks every cell
+D delete. `rolePrivileges(role, shape)` in `postgres-roles.ts` is the executable form; `postgres-roles.integration.test.ts` checks every cell
 (every table, every operation, per role) against a real server and exercises each role's store.
+
+The table is the stack without an archive. With an archive (`StackShape.archive`) two columns change: `api` also has `archive_states` S
+(the federated watermark), and `cron` keeps only `projects` S, `bundles` S U D and `bundle_debug_ids` S D (bundle cleanup), because
+the erasure worker, the retention sweep and the index maintenance run in the `archive` role.
 
 | Table | ingest | consumer | record | notifier | api | cron | archive |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -68,7 +76,7 @@ D delete. `ROLE_PRIVILEGES` in `postgres-roles.ts` is the executable form; `post
 | `releases` | - | - | - | - | S I U | - | - |
 | `bundles` | - | S | - | - | S I U | S U D | - |
 | `bundle_debug_ids` | - | S | - | - | S I | S D | - |
-| `archive_states` | - | - | - | - | S | S I U | S I U |
+| `archive_states` | - | - | - | - | - (S with an archive) | S I U (- with an archive) | S I U |
 | `erasures` | - | - | - | - | S I | S U | S U |
 | `subject_manifests` | - | - | - | - | - | S I U | S I U |
 | `schema_version` | - | - | - | - | - | - | - |
@@ -133,11 +141,6 @@ The provisional tables of the first slice were derived from the repository names
   `data`. Postgres could grant `UPDATE (status, data)`; the model is table-level, so it stays table-level.
 - `events` `D` for cron and archive: they delete only rows older than retention (or the erased subject's). Row-level security
   could express that and would add a policy per table; not done.
-- **cron is the union.** With an archive on a function platform the erasure host, the retention sweep and the index maintenance move
-  to the `archive` role, so there `cron` keeps `S D` on `events`, `S U` on `issues` and the ledger grants it does not use; the role
-  user cannot know the stack's shape (`ROLE_PRIVILEGES` is static). On Kubernetes the archive role is its own workload (K-D6), so there too, with an archive, cron's erasure and retention grants go unused. A later
-  slice could derive the matrix from the stack features (`stack-requirements.ts` already does for IAM).
-- `archive_states` `S` for api is unused on a stack without an archive.
 - `keys` is `S` for api although the API lists only keys of one project; the public part is not secret (it is in every DSN), and the
   project key table holds nothing else.
 
@@ -158,14 +161,72 @@ silently leaving the hole. The operator then runs once, as that superuser, in th
 17.6 image and on `postgres:14-alpine` (`ERRTRAQ_TEST_POSTGRES_IMAGE=postgres:14-alpine pnpm test:postgres`; on 14 it also proves the
 refusal path before the operator step). The default lane stays on the one pinned image.
 
+## The stack's shape reaches the store as a stack fact
+
+`ROLE_PRIVILEGES` was one static table; `cron` carried the union of the stack shapes. `rolePrivileges(role, { archive })` now takes
+the shape. The bootstrap workload learns it the same way every adapter learns stack facts: `deployedPlan` already carries
+`archive: true` for a stack that selects an archive, and `constructDeployedPlan` passes `archive` to the **store** selection's
+`create()` (`CreateContext.archive`, core `deployed-execution.ts`). Nothing is guessed at runtime and nothing new is delivered through
+the environment. Every bootstrap re-grants, so toggling the archive in the stack converges at the next bootstrap (live test: the
+shape changes both ways on one database and every cell of the matrix is checked). Platforms that dedicate the archive role
+(function platforms, Kubernetes) are the only ones that use per-role users, so `archive` always means the archive role exists.
+
+## Function platforms (AWS Lambda, Cloud Run), `secret` mode
+
+The mechanism is platform-independent and needed no platform code: `Binding.dedicatedTo` and `withheldWhenDedicated` decide delivery,
+and the platforms derive their secret reads from the delivered bindings. `stacks/aws-postgres-roles.ts` and
+`stacks/gcp-postgres-roles.ts` are the examples. Tests: `stacks/postgres-role-users.test.ts` (each function's environment and secret
+reads name only its own credential, the owner's only the bootstrap function, the Lambda 4 KB budget holds; a function's environment
+carries one secret ARN, not five, so the budget does not grow except for the bootstrap function), and generated roots
+`postgres-secret-roles` (AWS) and `gcp-postgres-roles` (Cloud Run) whose HCL tests compare the module's per-function secret grants
+(IAM `secretsmanager:GetSecretValue` on Lambda, Secret Manager `secretAccessor` bindings on Cloud Run) with the deployment view and
+with an independent expectation; root mutations try to hand a function another role's secret, the owner's, or drop its own.
+
+## RDS `iam` mode: one IAM database user per role
+
+`postgres({ mode: "iam", ..., user: <owner>, roleUsers: { ingest: "errtraq_ingest", ... } })`.
+
+- **Delivery.** The owner name stays in `ERRTRAQ_POSTGRES_USER` (`withheldWhenDedicated`); each role user is
+  `ERRTRAQ_POSTGRES_USER_<ROLE>` with `dedicatedTo`. A function that hosts exactly one such role receives its user name only; the
+  bootstrap function receives the owner and all of them; a multi-role function keeps the owner.
+- **IAM.** `InfraDescriptor.rolePolicies` (core) names, per role, a policy output that replaces the capability's own for a function that
+  hosts exactly that role. `rds-iam-access` takes `role_users` and emits `policies["role-<role>"].primary`: one `rds-db:connect`
+  policy per database user, resource `arn:...:dbuser:<resource id>/<user>` (no wildcard). The three capability policies keep naming the
+  owner (bootstrap and multi-role functions). So a role's function can sign in as its own user and no other.
+- **Provisioning** (`ensureIamUsers`, `flavor: "rds"`, as the administrator): a missing role user is created as a plain `LOGIN`
+  (`nosuperuser nocreatedb nocreaterole nobypassrls`; `noinherit` is left off so `rds_iam` membership is unaffected, to confirm on RDS)
+  and granted `rds_iam`, `CONNECT` and schema `USAGE`; an existing one with excess attributes is refused. `CREATE` on `public` is closed
+  to `PUBLIC` first (refuses on 14 and older until the operator does it once).
+- **Grants** (`ensureMemberGrants`, as the owner, after the migrations): revoke everything the user holds in the schema, revoke the owner's
+  default privileges for it, grant the matrix for the stack shape on the tables that exist.
+- **Tests.** Module contract tests (one policy per user, exact ARN, no wildcard, distinctness, validations); generated root
+  `postgres-iam-roles` with an independent per-function assertion of the one `rds-db:connect` ARN; descriptor and runtime unit tests;
+  `postgres-iam-roles.integration.test.ts` on a real Postgres with stand-in users (an IAM login cannot be emulated): creation and
+  `rds_iam` membership, the exact matrix per role and shape, convergence, refusal of excess attributes, a later table staying closed.
+  Mutations: 9 module and 8 root mutations (see `infra-mutations.json`, ids `rds-role-*` and `pg-iam-*`).
+
+## Cloud SQL `cloudsql-iam`: the matrix instead of blanket DML
+
+Cloud SQL already had one IAM database user per function (`google_sql_user` in `cloud-run-app`). The bootstrap service now receives, next to
+`ERRTRAQ_POSTGRES_GRANT_USERS`, `ERRTRAQ_POSTGRES_GRANT_ROLES` (`user=role+role,...`, built by the module from each function's `roles`;
+the Cloud Run host passes it to the postgres adapter like the user list). After the migrations the owner runs `ensureMemberGrants`: per
+user the union of the matrices of its roles for the stack shape; roles without a matrix (`bootstrap`, `issuer`) grant nothing; a user
+absent from the list keeps login and schema usage only. The default privileges of the earlier model are revoked
+(`alter default privileges ... revoke all`), so a later table is closed. `CLOUDSQL_USER_REMOVAL.md` stays valid: removing a user still needs
+`REVOKE CONNECT`, the schema grant and ownership clean-up; the table and default-privilege grants it lists are now smaller and already
+narrowed, and re-running bootstrap never re-grants a user that left the function list.
+
+## Unproven (no cloud account was used)
+
+- RDS: that `rds_iam` membership works with the created role without `noinherit`, that a real `rds_superuser` can create the role users and
+  revoke `CREATE` from `PUBLIC` on 14 and older, and IAM login as each role user through an RDS Proxy (the role users and the policies
+  are per user; Proxy IAM authentication is by user too).
+- Cloud SQL: that the owner (a `CLOUD_IAM_SERVICE_ACCOUNT` user) can `REVOKE` and `GRANT` on its own tables for other IAM users and alter its
+  own default privileges, and that `cloudsqlsuperuser` can revoke `CREATE` from `PUBLIC`.
+- Lambda and Cloud Run `secret` mode: the real IAM and Secret Manager evaluation of the per-function secret grants.
+- A hostile-user probe per function on a real cloud (each role's function trying the others' tables).
+
 ## Other modes
 
-- **Cloud SQL `cloudsql-iam`**: unchanged. One IAM user per function, created by Terraform; the bootstrap user owns the tables and
-  grants the others full DML on every table plus default privileges (`memberTableStatements`). It could reuse `ROLE_PRIVILEGES`
-  and the revoke-then-grant statements (`roleUserGrantStatements`) per function role instead of blanket DML; not done because the
-  function-to-role map there is by service account, and a wrong cell would again fail at runtime. Gap, open.
-- **RDS `iam`**: one IAM database user per stack (`rds-iam-access` takes one `database_user`, the policy grants `rds-db:connect`
-  for that user). Per-role users do not fit without changing that module to emit one policy per role user and per function, and
-  `ensureIamUsers` to create them with `rds_iam` (the member path of Cloud SQL, `members`, is the pattern). Gap, open; no cloud
-  account was used.
 - **Standalone, libSQL, D1, MySQL**: one process hosts every role (or the store has no users); nothing to split.
+- Still open: a function that hosts several roles keeps the owner in `secret` and RDS modes by design (Cloud SQL gives it the union).

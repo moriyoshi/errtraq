@@ -8,7 +8,7 @@ import {
   ADMIN_OWNED_OBJECTS,
   ensureIamUser,
   ensureIamUsers,
-  memberPrivilegeStatements,
+  ensureMemberGrants,
   memberTableStatements,
   privilegeStatements,
 } from "./postgres-admin.js";
@@ -17,6 +17,7 @@ import {
   cloudSqlIamPoolConfig,
   cloudSqlIamUserName,
   cloudSqlTransport,
+  parseGrantRoles,
   parseGrantUsers,
 } from "./postgres-cloudsql.js";
 import { postgres } from "./postgres-stack.js";
@@ -451,8 +452,7 @@ describe("Cloud SQL grants for every function user", () => {
         statements.push(text);
         return {
           rows:
-            text.startsWith("select 1") &&
-            existing.includes(String(values?.[0]))
+            text.startsWith("select ") && existing.includes(String(values?.[0]))
               ? [{}]
               : [],
         };
@@ -488,23 +488,149 @@ describe("Cloud SQL grants for every function user", () => {
       ensureIamUsers(recorder([a]), a, [b], "db", "cloudsql"),
     ).rejects.toMatchObject({ code: "ROLE_MISSING" });
   });
-  it("gives members data access only, now and for later migrations", () => {
-    const statements = memberTableStatements([b]);
-    expect(statements).toContain(
-      'grant select, insert, update, delete on all tables in schema public to "consumer@p.iam"',
+  const TABLES = new Set([
+    "keys",
+    "projects",
+    "issues",
+    "events",
+    "bundles",
+    "bundle_debug_ids",
+    "archive_states",
+    "erasures",
+    "subject_manifests",
+    "issue_stats_hourly",
+  ]);
+  const grantsOf = (statements: string[], user: string) =>
+    statements.filter(
+      (s) => s.startsWith("grant ") && s.endsWith(`to "${user}"`),
     );
+  it("gives each member exactly the matrix of the roles its function hosts, revoking the old defaults", () => {
+    const statements = memberTableStatements(
+      [
+        { user: a, roles: ["ingest"] },
+        { user: b, roles: ["consumer", "bootstrap"] },
+        { user: c, roles: ["cron"] },
+      ],
+      "db",
+      TABLES,
+      { archive: false },
+    );
+    expect(grantsOf(statements, a)).toEqual([
+      'grant connect on database "db" to "api@p.iam"',
+      'grant usage on schema "public" to "api@p.iam"',
+      'grant select on table "public"."keys" to "api@p.iam"',
+    ]);
+    // The default privileges of the earlier blanket model are revoked, never granted.
+    for (const user of [a, b, c]) {
+      expect(statements).toContain(
+        `alter default privileges in schema "public" revoke all on tables from "${user}"`,
+      );
+      expect(statements).toContain(
+        `revoke all on all tables in schema "public" from "${user}"`,
+      );
+    }
     expect(
-      statements.some((s) => s.startsWith("alter default privileges")),
-    ).toBe(true);
-    const all =
-      statements.join("\n") + memberPrivilegeStatements(b, "db").join("\n");
-    expect(all).not.toMatch(/grant all|truncate|create/);
-    expect(memberTableStatements([])).toEqual([]);
-  });
-  it("quotes hostile user names", () => {
-    expect(memberTableStatements(['x" to public; --'])[0]).toContain(
-      '"x"" to public; --"',
+      statements.some((s) => /alter default privileges.* grant /.test(s)),
+    ).toBe(false);
+    expect(grantsOf(statements, b)).toContain(
+      'grant select, insert, update, delete on table "public"."events" to "consumer@p.iam"',
     );
+    // cron without an archive hosts the erasure worker; with one it keeps bundle cleanup only.
+    expect(grantsOf(statements, c)).toContain(
+      'grant select, delete on table "public"."events" to "cron@p.iam"',
+    );
+    const withArchive = memberTableStatements(
+      [{ user: c, roles: ["cron"] }],
+      "db",
+      TABLES,
+      { archive: true },
+    );
+    expect(grantsOf(withArchive, c).filter((s) => s.includes("table"))).toEqual(
+      [
+        'grant select on table "public"."projects" to "cron@p.iam"',
+        'grant select, update, delete on table "public"."bundles" to "cron@p.iam"',
+        'grant select, delete on table "public"."bundle_debug_ids" to "cron@p.iam"',
+      ],
+    );
+    const all = statements.join("\n");
+    expect(all).not.toMatch(/grant all|truncate|create/);
+    expect(memberTableStatements([], "db", TABLES, { archive: false })).toEqual(
+      [],
+    );
+  });
+  it("gives a function that hosts no store role login and usage only", () => {
+    const statements = memberTableStatements(
+      [{ user: a, roles: ["issuer"] }],
+      "db",
+      TABLES,
+      { archive: false },
+    );
+    expect(grantsOf(statements, a)).toEqual([
+      'grant connect on database "db" to "api@p.iam"',
+      'grant usage on schema "public" to "api@p.iam"',
+    ]);
+  });
+  it("quotes hostile user names, or refuses them", () => {
+    expect(() =>
+      memberTableStatements(
+        [{ user: 'x" to public; --', roles: ["ingest"] }],
+        "db",
+        TABLES,
+        { archive: false },
+      ),
+    ).toThrow("Invalid role user name");
+  });
+  it("closes CREATE on the schema to PUBLIC before the members are used", async () => {
+    const client = recorder([a, b]);
+    await ensureIamUsers(client, a, [b], "db", "cloudsql");
+    expect(client.statements).toContain(
+      "revoke create on schema public from public",
+    );
+  });
+  it("applies the grants as the migrating user through ensureMemberGrants", async () => {
+    const statements: string[] = [];
+    await ensureMemberGrants(
+      {
+        query: async (text: string) => {
+          statements.push(text);
+          return { rows: text.includes("pg_class") ? [{ name: "keys" }] : [] };
+        },
+      },
+      [{ user: a, roles: ["ingest"] }],
+      "db",
+      { archive: false },
+    );
+    expect(statements).toContain(
+      'grant select on table "public"."keys" to "api@p.iam"',
+    );
+  });
+});
+describe("Cloud SQL grant role list", () => {
+  it("parses users and the store roles they host, ignoring roles without a matrix", () => {
+    expect(parseGrantRoles(undefined).size).toBe(0);
+    expect([
+      ...parseGrantRoles(
+        "a@p.iam=ingest,b@p.iam=api+cron+bootstrap,c@p.iam=issuer",
+      ),
+    ]).toEqual([
+      ["a@p.iam", ["ingest"]],
+      ["b@p.iam", ["api", "cron"]],
+      ["c@p.iam", []],
+    ]);
+  });
+  it("rejects a malformed or hostile list", () => {
+    for (const bad of [
+      "a@p.iam",
+      "=ingest",
+      'x"@p.iam=ingest',
+      "a@p.iam=ingest,a@p.iam=api",
+      "a@p.iam=In gest",
+      "a@p.iam=ingest;drop",
+      Array.from({ length: 33 }, (_, i) => `u${i}@p.iam=api`).join(","),
+    ])
+      expect(() => parseGrantRoles(bad), bad).toThrow(
+        "Invalid Cloud SQL IAM role list",
+      );
   });
 });
 describe("Cloud SQL grant user list", () => {
@@ -542,6 +668,8 @@ describe("Cloud SQL grant user list", () => {
         ERRTRAQ_POSTGRES_DATABASE: "db",
         ERRTRAQ_POSTGRES_USER: "boot@p.iam",
         ERRTRAQ_POSTGRES_GRANT_USERS: "boot@p.iam,api@p.iam,cron@p.iam",
+        ERRTRAQ_POSTGRES_GRANT_ROLES:
+          "boot@p.iam=bootstrap,api@p.iam=api,cron@p.iam=cron",
         ERRTRAQ_POSTGRES_ADMIN_SECRET: "x",
         accessToken: async () => "tok",
       },

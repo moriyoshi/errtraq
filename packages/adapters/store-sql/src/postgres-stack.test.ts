@@ -4,7 +4,7 @@ import {
   validateStack,
   variable,
 } from "@moriyoshi/errtraq-core";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import local from "../../../../stacks/local.js";
 import { constructStack } from "../../../cli/src/construction.js";
 import { formatValidation } from "../../../cli/src/validation.js";
@@ -184,4 +184,86 @@ it("gives each role user its own binding, withholds the shared one, and validate
         roleUsers: roleUsers as never,
       }),
     ).toThrow("Invalid Postgres roleUsers");
+});
+
+describe("RDS IAM role users", () => {
+  const base = {
+    mode: "iam" as const,
+    host: "db.example.rds.amazonaws.com",
+    database: "errtraq",
+    user: "app_owner",
+    region: "us-east-1",
+    resourceId: "db-ABC123",
+  };
+  const selection = postgres({
+    ...base,
+    roleUsers: { ingest: "errtraq_ingest", api: "errtraq_api" },
+  });
+  it("delivers one user name per role, withholds the owner from a function with its own, and points each role at its own policy", () => {
+    const users = selection.infra.bindings.filter((b) =>
+      b.name.startsWith("ERRTRAQ_POSTGRES_USER"),
+    );
+    expect(
+      users.map((b) => [
+        b.name,
+        b.value,
+        b.dedicatedTo,
+        b.withheldWhenDedicated,
+      ]),
+    ).toEqual([
+      ["ERRTRAQ_POSTGRES_USER", "app_owner", undefined, true],
+      ["ERRTRAQ_POSTGRES_USER_INGEST", "errtraq_ingest", "ingest", undefined],
+      ["ERRTRAQ_POSTGRES_USER_API", "errtraq_api", "api", undefined],
+    ]);
+    expect(
+      Object.entries(selection.infra.rolePolicies ?? {}).map(([role, ref]) => [
+        role,
+        ref?.name,
+        ref?.path,
+      ]),
+    ).toEqual([
+      ["ingest", "policies", ["role-ingest", "primary"]],
+      ["api", "policies", ["role-api", "primary"]],
+    ]);
+    expect(
+      selection.infra.inputs(selection.config as never, {
+        functions: [],
+        triggers: [],
+      }),
+    ).toMatchObject({
+      database_user: "app_owner",
+      role_users: { ingest: "errtraq_ingest", api: "errtraq_api" },
+    });
+    // The role users never reach the runtime configuration: they travel as bindings.
+    expect(JSON.stringify(selection.config)).not.toContain("errtraq_ingest");
+  });
+  it("is unchanged without roleUsers: one shared user, never withheld, no role policy", () => {
+    const plain = postgres(base);
+    const user = plain.infra.bindings.find(
+      (b) => b.name === "ERRTRAQ_POSTGRES_USER",
+    );
+    expect(user).toEqual({
+      name: "ERRTRAQ_POSTGRES_USER",
+      kind: "env",
+      purpose: "primary",
+      value: "app_owner",
+    });
+    expect(plain.infra.rolePolicies).toEqual({});
+    expect(
+      plain.infra.inputs(plain.config as never, {
+        functions: [],
+        triggers: [],
+      }),
+    ).toMatchObject({ role_users: {} });
+  });
+  it("rejects names that are not distinct, not safe, or for an unknown role", () => {
+    for (const roleUsers of [
+      { ingest: "app_owner" },
+      { ingest: "same", api: "same" },
+      { ingest: "*" },
+      { ingest: 'a"b' },
+      { issuer: "errtraq_issuer" },
+    ])
+      expect(() => postgres({ ...base, roleUsers } as never)).toThrow();
+  });
 });

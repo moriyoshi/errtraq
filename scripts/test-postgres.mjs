@@ -52,6 +52,7 @@ try {
       "run",
       "packages/adapters/store-sql/src/postgres.integration.test.ts",
       "packages/adapters/store-sql/src/postgres-roles.integration.test.ts",
+      "packages/adapters/store-sql/src/postgres-iam-roles.integration.test.ts",
     ],
     {
       stdio: "inherit",

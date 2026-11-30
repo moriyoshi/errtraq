@@ -145,7 +145,8 @@ export function gcpAuthFromTokens(
  *
  * `environment` supplies what the platform module itself sets, which no adapter declares:
  * `ERRTRAQ_POSTGRES_GRANT_USERS` (the IAM database users of every function, on the bootstrap
- * service only). The runtime delivers declared bindings only, so without this the owner granted
+ * service only) and `ERRTRAQ_POSTGRES_GRANT_ROLES` (the store roles each of them hosts, which
+ * decide the table privileges it gets). The runtime delivers declared bindings only, so without this the owner granted
  * no one (G8 run 2: every role but bootstrap got `permission denied for table`).
  */
 export function gcpHostBindings(
@@ -167,10 +168,12 @@ export function gcpHostBindings(
       case "postgres": {
         // RDS mode ignores these; Cloud SQL IAM mode reads them.
         const grantUsers = environment.ERRTRAQ_POSTGRES_GRANT_USERS;
+        const grantRoles = environment.ERRTRAQ_POSTGRES_GRANT_ROLES;
         return {
           accessToken: auth.sqlAccessToken,
           serviceAccountEmail: auth.serviceAccountEmail,
           ...(grantUsers ? { ERRTRAQ_POSTGRES_GRANT_USERS: grantUsers } : {}),
+          ...(grantRoles ? { ERRTRAQ_POSTGRES_GRANT_ROLES: grantRoles } : {}),
         };
       }
       default:

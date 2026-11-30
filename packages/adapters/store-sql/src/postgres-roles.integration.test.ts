@@ -36,7 +36,11 @@ import {
   ensureRoleUsers,
   parseRoleConnectionString,
 } from "./postgres-admin.js";
-import { ROLE_PRIVILEGES, ROLE_USER_ROLES } from "./postgres-roles.js";
+import {
+  ROLE_USER_ROLES,
+  rolePrivileges,
+  type StackShape,
+} from "./postgres-roles.js";
 
 // Opt-in lane (`pnpm test:postgres`): a real server and a schema owner that is NOT a superuser
 // (CREATEROLE only, as on a managed service), proving what each role user can do and is refused.
@@ -55,6 +59,7 @@ const users = {
   archive: `rt_archive_${tag}`,
 } as const;
 const hardeningDatabase = `${database}_h`;
+const archiveDatabase = `${database}_a`;
 const hardeningUser = `rt_hard_${tag}`;
 const password = "pw-for-the-role-lane";
 const urlFor = (user: string, name = database) => {
@@ -102,11 +107,12 @@ suite("Postgres per-role users", () => {
     closers.push(() => pool.end());
     return pool;
   };
-  const open = async (names: Record<string, string>) => {
+  const open = async (names: Record<string, string>, archive?: boolean) => {
     const store = await create({
       config: { mode: "secret" },
       bindings: bindingsOf(names),
       secretSource,
+      ...(archive === undefined ? {} : { archive }),
     } as never);
     closers.push(() => store.close());
     return store;
@@ -179,7 +185,7 @@ suite("Postgres per-role users", () => {
   }, 60_000);
   afterAll(async () => {
     for (const close of closers.splice(0)) await close().catch(() => {});
-    for (const name of [database, hardeningDatabase])
+    for (const name of [database, hardeningDatabase, archiveDatabase])
       await admin.query(`drop database if exists "${name}"`).catch(() => {});
     for (const user of [...Object.values(users), hardeningUser])
       await admin.query(`drop role if exists "${user}"`).catch(() => {});
@@ -225,7 +231,9 @@ suite("Postgres per-role users", () => {
             ])
           ).rows[0].ok as boolean;
           const expected = (
-            ROLE_PRIVILEGES[role][table] as readonly string[] | undefined
+            rolePrivileges(role, { archive: false })[table] as
+              | readonly string[]
+              | undefined
           )?.includes(operation);
           expect(granted, `${role} ${operation} on ${table}`).toBe(
             expected ?? false,
@@ -564,11 +572,14 @@ suite("Postgres per-role users", () => {
         })
       ).items,
     ).toHaveLength(2);
-    // The federated query's watermark: no archive state yet.
-    expect(await store.meta.getArchiveState(projectId)).toBeNull();
+    // Without an archive the federated query never reads the watermark: no grant for it.
+    await expect(store.meta.getArchiveState(projectId)).rejects.toMatchObject({
+      code: "42501",
+    });
 
     const pool = await as(users.api);
     for (const text of [
+      "select 1 from archive_states",
       "insert into keys (pk, data) values ('x', '{}')",
       "update keys set data = '{}'",
       "delete from keys",
@@ -816,6 +827,122 @@ suite("Postgres per-role users", () => {
       expect(await attempt(pool, text), text).toBe("42501");
   });
 
+  it("derives cron's and api's grants from the stack's shape, and converges when the shape changes", async () => {
+    await admin.query(
+      `create database "${archiveDatabase}" owner "${users.owner}"`,
+    );
+    const setup = adminOn(archiveDatabase);
+    await setup.query(`grant create on schema public to "${users.owner}"`);
+    await setup.query("revoke create on schema public from public");
+    await setup.end();
+    const names: Record<string, string> = {
+      ERRTRAQ_POSTGRES_SECRET: "A_SHARED",
+    };
+    secrets.A_SHARED = urlFor(users.owner, archiveDatabase);
+    for (const role of ROLE_USER_ROLES) {
+      secrets[`A_${role.toUpperCase()}`] = urlFor(users[role], archiveDatabase);
+      names[`ERRTRAQ_POSTGRES_SECRET_${role.toUpperCase()}`] =
+        `A_${role.toUpperCase()}`;
+    }
+    const ownerPool = new pg.Pool({
+      connectionString: urlFor(users.owner, archiveDatabase),
+      max: 1,
+    });
+    closers.push(() => ownerPool.end());
+    const asHere = (user: string) => {
+      const pool = new pg.Pool({
+        connectionString: urlFor(user, archiveDatabase),
+        max: 1,
+      });
+      pool.on("error", () => {});
+      closers.push(() => pool.end());
+      return pool;
+    };
+    const matrixIsExactly = async (shape: StackShape) => {
+      const tables = (
+        await ownerPool.query(
+          "select tablename from pg_tables where schemaname = 'public'",
+        )
+      ).rows.map((row) => row.tablename as string);
+      for (const role of ROLE_USER_ROLES)
+        for (const table of tables)
+          for (const operation of ["select", "insert", "update", "delete"]) {
+            const granted = (
+              await ownerPool.query(
+                "select has_table_privilege($1, $2, $3) as ok",
+                [users[role], `public.${table}`, operation],
+              )
+            ).rows[0].ok as boolean;
+            const expected = (
+              rolePrivileges(role, shape)[table] as
+                | readonly string[]
+                | undefined
+            )?.includes(operation);
+            expect(
+              granted,
+              `${shape.archive ? "archive" : "no archive"}: ${role} ${operation} on ${table}`,
+            ).toBe(expected ?? false);
+          }
+    };
+    // A stack with an archive: the erasure worker, the retention sweep and the index maintenance
+    // belong to the archive role, so cron keeps bundle cleanup only and api may read the watermark.
+    const withArchive = await open(names, true);
+    await withArchive.migrate();
+    await matrixIsExactly({ archive: true });
+    const cron = asHere(users.cron);
+    for (const text of [
+      "select 1 from events",
+      "select 1 from issues",
+      "select 1 from issue_stats_hourly",
+      "select 1 from archive_states",
+      "select 1 from erasures",
+      "select 1 from subject_manifests",
+      "delete from events",
+      "update issues set status = status",
+    ])
+      expect(await attempt(cron, text), text).toBe("42501");
+    for (const text of [
+      "select 1 from projects",
+      "select 1 from bundles",
+      "delete from bundles where false",
+      "update bundles set pk = pk where false",
+      "delete from bundle_debug_ids where false",
+    ])
+      expect(await attempt(cron, text), text).toBe("ok");
+    const cronStore = await open(
+      { ERRTRAQ_POSTGRES_SECRET_CRON: "A_CRON" },
+      true,
+    );
+    expect(
+      await runBundleCleanup(
+        {
+          projects: cronStore.projects,
+          releases: cronStore.releases,
+          blobs: new MemoryBlobStore(),
+          logger: { info() {}, warn() {}, error() {} },
+          persistCursor: true,
+        },
+        toTimestamp(new Date()),
+      ),
+    ).toBe(0);
+    const api = asHere(users.api);
+    expect(await attempt(api, "select 1 from archive_states")).toBe("ok");
+    expect(await attempt(api, "update archive_states set data = '{}'")).toBe(
+      "42501",
+    );
+    // The shape changes (the archive is removed): the next bootstrap grants cron its erasure and
+    // retention tables again and takes the watermark away from api.
+    const withoutArchive = await open(names, false);
+    await withoutArchive.migrate();
+    await matrixIsExactly({ archive: false });
+    expect(await attempt(cron, "select 1 from erasures")).toBe("ok");
+    expect(await attempt(api, "select 1 from archive_states")).toBe("42501");
+    // And back.
+    await (await open(names, true)).migrate();
+    await matrixIsExactly({ archive: true });
+    expect(await attempt(cron, "select 1 from erasures")).toBe("42501");
+  }, 60_000);
+
   it("closes CREATE on the schema to PUBLIC, whichever the server's default, and re-running is a no-op", async () => {
     await admin.query(
       `create database "${hardeningDatabase}" owner "${users.owner}"`,
@@ -848,6 +975,7 @@ suite("Postgres per-role users", () => {
           users.owner,
           [credential],
           hardeningDatabase,
+          { archive: false },
         ),
       ).rejects.toMatchObject({ reason: "public-create-open" });
       await asAdmin.query(`grant create on schema public to "${users.owner}"`);
@@ -858,12 +986,14 @@ suite("Postgres per-role users", () => {
       users.owner,
       [credential],
       hardeningDatabase,
+      { archive: false },
     );
     await ensureRoleUsers(
       queryable,
       users.owner,
       [credential],
       hardeningDatabase,
+      { archive: false },
     );
     const roleUser = new pg.Pool({
       connectionString: urlFor(hardeningUser, hardeningDatabase),
