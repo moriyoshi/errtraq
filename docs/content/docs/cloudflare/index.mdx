@@ -8,6 +8,8 @@ KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled 
 `stacks/cloudflare.ts` (the base stack) and the variants `cloudflare-bootstrap.ts`, `cloudflare-ui.ts`,
 `cloudflare-archive.ts`, `cloudflare-erasure.ts` and `cloudflare-alerts.ts`.
 
+<StackDiagram name="cloudflare" />
+
 <Callout type="warn">
 The Cloudflare adapters pass their contract tests on Miniflare, the real Sentry SDKs work end to end against the
 emulated stack, and the generated Terraform validates offline. It has not yet been applied to a real Cloudflare

@@ -8,6 +8,8 @@ Supabase is Postgres plus services, so errtraq has no Supabase adapter. You comb
 example; it runs errtraq as a long-lived process (a VM, Fly.io, an always-on Cloud Run instance). Nothing is
 provisioned: the Supabase project exists already.
 
+<StackDiagram name="supabase" />
+
 Supabase Edge Functions are not a compute target: they are limited to 256 MB, 2 seconds of CPU and a 20 MB bundle
 ([limits](https://supabase.com/docs/guides/functions/limits)), which sourcemap symbolication alone can exceed. Supabase
 Queues and Cron are not used either.

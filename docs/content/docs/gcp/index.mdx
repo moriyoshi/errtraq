@@ -8,6 +8,8 @@ subscriptions deliver the queue, Cloud Scheduler triggers the cron jobs, Cloud S
 store is either Firestore or an existing Cloud SQL for PostgreSQL instance. Firestore also serves the KV (rate
 counters). The shipped examples are `stacks/gcp-firestore.ts` and `stacks/gcp-cloudsql.ts`.
 
+<StackDiagram name="gcp" />
+
 <Callout type="warn">
 The Google Cloud adapters have passed two real deployments (Firestore, and Cloud SQL over the unix socket and private
 IP), but errtraq is pre-release software. Test your own configuration in a non-production project first. There is

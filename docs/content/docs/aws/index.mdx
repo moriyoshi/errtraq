@@ -6,6 +6,8 @@ description: Overview of the AWS stack and the deployment flow.
 The AWS stack runs on Lambda with function URLs, SQS for the queue, S3 for raw envelopes and either DynamoDB or
 PostgreSQL (for example RDS, Aurora or RDS Proxy) for the store. The shipped example is `stacks/aws-dynamodb.ts`.
 
+<StackDiagram name="aws" />
+
 <Callout type="warn">
 The AWS runtime adapters are implemented and have passed a real deployment, but errtraq is pre-release software.
 Test your own configuration in a non-production account first.

@@ -1,3 +1,121 @@
 @import "tailwindcss";
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
+
+/* Diagrams (components/diagram.tsx). Hues carry the kind; shape and dashes carry it too. */
+.dg-svg,
+.dg-swatch {
+  --dg-line: color-mix(in oklab, var(--color-fd-foreground) 55%, transparent);
+  --dg-actor: 0.55 0.02 260;
+  --dg-entry: 0.55 0.16 300;
+  --dg-compute: 0.55 0.15 250;
+  --dg-queue: 0.62 0.14 70;
+  --dg-store: 0.55 0.13 160;
+  --dg-service: 0.55 0.02 260;
+}
+.dark .dg-svg,
+.dark .dg-swatch {
+  --dg-actor: 0.75 0.02 260;
+  --dg-entry: 0.78 0.12 300;
+  --dg-compute: 0.76 0.11 250;
+  --dg-queue: 0.8 0.12 80;
+  --dg-store: 0.76 0.12 160;
+  --dg-service: 0.75 0.02 260;
+}
+.dg-svg {
+  font-family: inherit;
+}
+.dg-node {
+  stroke-width: 1.4;
+}
+.dg-node.dg-actor {
+  fill: none;
+  stroke: oklch(var(--dg-actor));
+}
+.dg-node.dg-entry {
+  fill: oklch(var(--dg-entry) / 0.13);
+  stroke: oklch(var(--dg-entry));
+}
+.dg-node.dg-compute {
+  fill: oklch(var(--dg-compute) / 0.13);
+  stroke: oklch(var(--dg-compute));
+}
+.dg-node.dg-queue {
+  fill: oklch(var(--dg-queue) / 0.16);
+  stroke: oklch(var(--dg-queue));
+}
+.dg-node.dg-store {
+  fill: oklch(var(--dg-store) / 0.14);
+  stroke: oklch(var(--dg-store));
+}
+.dg-node.dg-service {
+  fill: oklch(var(--dg-service) / 0.1);
+  stroke: oklch(var(--dg-service));
+}
+.dg-node.dg-lid {
+  fill: none;
+}
+.dg-node.dg-optional,
+.dg-optional .dg-line {
+  stroke-dasharray: 5 4;
+}
+.dg-label {
+  fill: var(--color-fd-foreground);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dg-sub {
+  fill: var(--color-fd-muted-foreground);
+  font-size: 10.5px;
+}
+.dg-head {
+  fill: var(--color-fd-muted-foreground);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dg-line {
+  stroke: var(--dg-line);
+  stroke-width: 1.4;
+}
+.dg-head-fill {
+  fill: var(--dg-line);
+}
+.dg-edge-label {
+  fill: var(--color-fd-muted-foreground);
+  font-size: 10.5px;
+  paint-order: stroke;
+  stroke: var(--color-fd-background);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.dg-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1.4px solid;
+}
+.dg-swatch.dg-actor {
+  border-color: oklch(var(--dg-actor));
+}
+.dg-swatch.dg-entry {
+  background: oklch(var(--dg-entry) / 0.13);
+  border-color: oklch(var(--dg-entry));
+}
+.dg-swatch.dg-compute {
+  background: oklch(var(--dg-compute) / 0.13);
+  border-color: oklch(var(--dg-compute));
+}
+.dg-swatch.dg-queue {
+  background: oklch(var(--dg-queue) / 0.16);
+  border-color: oklch(var(--dg-queue));
+  border-radius: 6px;
+}
+.dg-swatch.dg-store {
+  background: oklch(var(--dg-store) / 0.14);
+  border-color: oklch(var(--dg-store));
+}
+.dg-swatch.dg-optional {
+  border-style: dashed;
+}

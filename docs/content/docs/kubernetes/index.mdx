@@ -9,6 +9,8 @@ CronJobs, and the first organization, project and DSN come from a Helm hook Job.
 `stacks/kubernetes.ts` (role-split, Ingress), `stacks/kubernetes-shared.ts` (one shared Deployment, Gateway API) and
 `stacks/kubernetes-issuer.ts` (the role-split release plus the [token issuer](/docs/kubernetes/token-issuer)).
 
+<StackDiagram name="kubernetes" />
+
 <Callout type="warn">
 The chart and the platform are verified offline (configuration, rendering, golden manifests) and by an opt-in lane on a
 local single-node cluster (k3s) that runs the real Sentry SDK end to end. They have not been run on a managed cluster

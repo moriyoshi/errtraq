@@ -1,0 +1,186 @@
+---
+title: Typical stacks
+description: Diagrams and trimmed stack files of the typical configurations, side by side.
+---
+
+Every stack is the same model with different adapters. This page draws the model once, then each typical
+configuration with the essential part of its example stack. The full files are in `stacks/` of the repository; the
+excerpts below drop the imports, the `providers` block, the variables and the outputs, and keep what decides the shape.
+
+## The role and port model
+
+A stack deploys **roles**. Roles never call each other: they exchange small messages over **queue topics**, and they
+reach storage only through **ports**. A stack file names one adapter for each port, and the platform decides how the
+roles are packaged (functions, services, Workers, workloads).
+
+<StackDiagram name="model" />
+
+| Piece | What it is |
+| --- | --- |
+| Roles | `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`, `archive`, `bootstrap` and `issuer`. Which of them a platform supports differs; see [platforms](/docs/stack-config/platforms). |
+| Topics | `events` (ingest to consumer), `record` (grouped mode only), `notifications` (alerts only) and `archive.project` (archive only). A cloud queue is either `shared` (one physical queue) or `per-topic`. |
+| Ports | `ActiveStore`, `Queue`, `BlobStore`, `KV` and `ArchiveStore`. See [ports and adapters](/docs/concepts/ports-and-adapters). |
+| Adapters | One package per technology, each exporting `manifest`, `create(config, bindings)` and `infra`. |
+
+### One config, two outputs
+
+The same stack file drives what runs and what is provisioned, so the two cannot drift.
+
+<StackDiagram name="config-flow" />
+
+## Direct and grouped recording
+
+The [record mode](/docs/concepts/record-modes) decides whether the consumer writes issues itself or hands them to an
+ordered `record` stage. It is one line in the stack (`recordMode: "direct"` or `"grouped"`), and the platforms differ
+in their default.
+
+<StackDiagram name="record-direct" />
+
+<StackDiagram name="record-grouped" />
+
+## AWS: Lambda, SQS, DynamoDB and S3
+
+Function URLs front the ingest and API functions, EventBridge Scheduler runs cron, and the grouped record mode is the
+default with SQS (a FIFO queue carries the `record` topic even when the queue is `shared`).
+
+<StackDiagram name="aws" />
+
+```ts
+// stacks/aws-dynamodb.ts (trimmed)
+export default defineStack({
+  name: "aws-dynamodb",
+  platform: awsLambda(),
+  store: dynamoStore(),
+  queue: sqsQueue({ mode: "shared" }),
+  blob: s3Blob(),
+  kv: dynamoKv(),
+});
+```
+
+To add alerts, switch the queue to `per-topic` and add an `alerts` section; the platform adds the `notifier` function
+and the `notifications` queue by itself. To choose direct recording, add `recordMode: "direct"`. See
+[deploying to AWS](/docs/aws).
+
+## Google Cloud: Cloud Run, Pub/Sub and Firestore
+
+Every role is a Cloud Run service from one image, Pub/Sub push subscriptions deliver the queue, and Cloud Scheduler
+calls the cron service. Recording is direct by default. There is no archive tier.
+
+<StackDiagram name="gcp" />
+
+```ts
+// stacks/gcp-firestore.ts (trimmed)
+const projectId = requiredEnv("ERRTRAQ_GCP_PROJECT");
+const region = requiredEnv("ERRTRAQ_GCP_REGION");
+
+export default defineStack({
+  name: "gcp-firestore",
+  platform: cloudRun({ projectId, region, image: variable(IMAGE_VARIABLE) }),
+  store: firestoreStore({ projectId, location: region }),
+  queue: pubsubQueue({ projectId, region, mode: "shared" }),
+  blob: gcsBlob({ location: region }),
+  kv: firestoreKv({ projectId, location: region }),
+});
+```
+
+`gcp-cloudsql.ts` replaces the store with an existing Cloud SQL for PostgreSQL instance. See
+[deploying to Google Cloud](/docs/gcp).
+
+## Cloudflare: Workers, Queues, D1 and R2
+
+Every role is a Worker, Cloudflare Queues deliver the queue, and D1 holds the store and (as a second database) the KV.
+Recording is direct only, because Queues give no ordering.
+
+<StackDiagram name="cloudflare" />
+
+```ts
+// stacks/cloudflare.ts (trimmed)
+export default defineStack({
+  name: "cloudflare",
+  platform: cloudflare({
+    accountId: ACCOUNT_ID,
+    exposure: {
+      ingest: { hostname: "ingest.example.com", zoneId: ZONE_ID },
+      api: { hostname: "api.example.com", zoneId: ZONE_ID },
+    },
+    publicIngestUrl: variable("public_ingest_url"),
+  }),
+  store: d1Store({ accountId: ACCOUNT_ID }),
+  queue: cloudflareQueue({ accountId: ACCOUNT_ID, mode: "shared" }),
+  blob: r2Blob({ accountId: ACCOUNT_ID }),
+  kv: d1Kv({ accountId: ACCOUNT_ID }),
+});
+```
+
+See [deploying to Cloudflare](/docs/cloudflare).
+
+## Kubernetes: Deployments, NATS, PostgreSQL, Redis and S3
+
+One workload per role on a cluster you run, installed with the generated Helm values. The backing services already
+exist; this stack has alerts, so the queue is per-topic and the notifier is a workload of its own.
+
+<StackDiagram name="kubernetes" />
+
+```ts
+// stacks/kubernetes.ts (trimmed)
+export default defineStack({
+  name: "errtraq-k8s",
+  platform: kubernetes({
+    image: "registry.example.com/errtraq/errtraq",
+    roles: ["ingest", "api", "consumer", "cron", "notifier", "bootstrap"],
+    split: ["ingest", "api", "consumer", "cron", "notifier", "bootstrap"],
+    exposure: {
+      kind: "ingress",
+      ingestHost: "ingest.example.com",
+      apiHost: "errtraq.example.com",
+      className: "nginx",
+      tlsSecretName: "errtraq-tls",
+    },
+  }),
+  store: postgres({ mode: "secret", secret: variable("ERRTRAQ_DATABASE_URL") }),
+  queue: natsQueue({
+    servers: ["nats://nats.messaging.svc:4222"],
+    mode: "per-topic",
+    auth: "token",
+    secret: variable("ERRTRAQ_NATS_CREDENTIALS"),
+  }),
+  blob: existingS3Blob({
+    bucket: "errtraq-events",
+    endpoint: "https://s3.example.com",
+    region: "us-east-1",
+    forcePathStyle: true,
+    accessKeyId: variable("ERRTRAQ_S3_ACCESS_KEY_ID"),
+    secretAccessKey: variable("ERRTRAQ_S3_SECRET_ACCESS_KEY"),
+  }),
+  kv: redisKv({ transport: "tcp", secret: variable("ERRTRAQ_REDIS_URL") }),
+  alerts: { channels: { ops: { type: "slack", urlRef: "ERRTRAQ_ALERTS_OPS_URL" } } },
+});
+```
+
+See [deploying to Kubernetes](/docs/kubernetes).
+
+## Supabase: one process on a Supabase project
+
+Supabase has no adapter of its own. One long-lived process uses Supabase's Postgres and Storage through the existing
+`postgres` and `blob-s3` adapters and accepts Supabase Auth tokens.
+
+<StackDiagram name="supabase" />
+
+```ts
+// stacks/supabase.ts (trimmed)
+export default defineStack({
+  name: "supabase",
+  platform: standalone({
+    roles: ["ingest", "api", "consumer", "cron"],
+    split: [],
+    http: ["ingest", "api"],
+    issuers: [{ preset: "supabase", projectRef: PROJECT_REF, audience: "authenticated", grants: [/* ... */] }],
+  }),
+  store: postgres(variable("SUPABASE_DATABASE_URL")),
+  queue: memoryQueue(),
+  blob: existingS3Blob({ /* the Storage S3 endpoint, path style */ }),
+  kv: memoryKv(),
+});
+```
+
+See [using Supabase](/docs/supabase).
