@@ -444,3 +444,10 @@ NATS:
   - raw JetStream with no new dependency (10);
   - the Memorystore CA as a Terraform output delivered to the function (11);
   - real-account runs after the slices land, with the runbook in slice 9 (12).
+- **Stack examples (owner, 2026-12-01):**
+  - Every slice that adds or changes a stack selection also adds example stack configuration files under `stacks/`, with tests in the style of `stacks/*.test.ts` (validation, plus generated-infra snapshots where infra is generated).
+  - ElastiCache: an operator-VPC and a created-VPC variant.
+  - Memorystore: an operator network, and a created network once slice 5 lands.
+  - MemoryDB.
+  - kv-nats: standalone and a function platform with a reachable server.
+  - The durable-KV group: a stack that splits the two groups across backends.
