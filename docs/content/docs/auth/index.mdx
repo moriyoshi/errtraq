@@ -44,7 +44,7 @@ awsLambda({
 | `algorithms`, `tokenUse`, `typ` | Accepted `alg` values, a required claim value such as `token_use: access`, accepted `typ` headers. |
 | `maxLifetimeSec` | Cap on a token's lifetime from `iat` (default 24 hours; up to 30 days, 90 days for the errtraq preset). |
 | `notBefore` | Seconds since the epoch or an ISO 8601 time: tokens whose `iat` is earlier are rejected. |
-| `grants` | `{ claim, value, org, scopes }` rules: a top-level claim equal to (or an array containing) `value`, no wildcards. |
+| `grants` | `{ claim, value, all, org, scopes }` rules. `claim` is a top-level claim name, or an array path into nested objects (`["kubernetes.io", "namespace"]`); it matches when equal to (or an array containing) `value`, a string, number or boolean, type-strict, no wildcards. `all` is an optional list of further `{ claim, value }` conditions that must all hold. See [machine clients](/docs/auth/machine-clients#grants-conjunctions-and-nested-claims). |
 | `preset` | `github-actions`, `gitlab`, `supabase` or `errtraq`: defaults and stricter rules for that family. |
 | `projectRef` | `supabase` preset only: the project reference, from which `issuer` and the key set URL derive. |
 

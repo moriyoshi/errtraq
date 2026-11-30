@@ -24,9 +24,14 @@ on each request, so fetch it right before the upload and keep the upload shorter
 ```
 
 The preset fixes the issuer to `https://token.actions.githubusercontent.com` (for GitHub Enterprise Server set `issuer`),
-reads keys by discovery and accepts RS256. Any workflow in a granted repository can obtain a token for your audience. To restrict to a branch or environment, grant on
-`sub` (`repo:acme/web:ref:refs/heads/main`, `repo:acme/web:environment:production`): grants are alternatives, so a
-`repository` grant next to a `ref` grant admits both. See [machine clients](/docs/auth/machine-clients#github-actions-and-gitlab-ci).
+reads keys by discovery and accepts RS256. Any workflow in a granted repository can obtain a token for your audience. To restrict to a branch or environment, require both facts in one grant with `all`:
+
+```ts
+{ claim: "repository", value: "acme/web", all: [{ claim: "ref", value: "refs/heads/main" }], org: "my-org", scopes: ["event:read", "event:write"] }
+```
+
+Granting on `sub` (`repo:acme/web:ref:refs/heads/main`, `repo:acme/web:environment:production`) is an alternative that
+needs no `all`. Separate grants are alternatives (OR), so a `repository` grant next to a `ref` grant admits both. See [machine clients](/docs/auth/machine-clients#github-actions-and-gitlab-ci).
 
 ```yaml
 permissions:
@@ -62,6 +67,9 @@ with `algorithms` and `jwksUri`.
   ],
 }
 ```
+
+To require a protected ref as well, add `all: [{ claim: "ref_protected", value: "true" }]` to the grant; the claim is the
+string `"true"`, and the boolean `true` does not match it.
 
 ```yaml
 upload-sourcemaps:

@@ -358,12 +358,32 @@ Four rules hold for all of them:
   replay the token here.
 - **Never grant on a claim the workload can choose** (a pod label, a session name, a branch name without the repository,
   a user-set display name). Grant on the claim the platform sets from its own records.
-- **Grants match top-level claims only, by exact string or array membership, and several grants are alternatives (OR),
-  not a conjunction.** Two grants, one on `repository` and one on `ref`, admit every branch of the repository and every
-  repository's `main`. To require two facts together, grant on one claim that contains both (the `sub` of CI tokens
-  does). A claim nested in an object (the Kubernetes `kubernetes.io` claim) cannot be matched at all.
+- **Several grants of one issuer are alternatives (OR); use `all` inside one grant to require several facts together.**
+  Two grants, one on `repository` and one on `ref`, admit every branch of the repository and every repository's `main`;
+  one grant with `claim: "repository"` and `all: [{ claim: "ref", ... }]` admits only that branch of that repository.
+  See [Grants, conjunctions and nested claims](#grants-conjunctions-and-nested-claims).
 - A provider token is a bearer credential for its whole lifetime (1 hour for GCP and Kubernetes by default, 24 hours for
   Azure managed identity, minutes for CI). Fetch it right before use; there is no per-token revocation here either.
+
+### Grants, conjunctions and nested claims
+
+A grant is `{ claim, value, all, org, scopes }`.
+
+- `claim` is a string (one top-level claim, matched by its exact key, dots included: `"kubernetes.io"` is the single
+  key of that name, not a path) or an array of strings (a path into nested objects: `["kubernetes.io", "namespace"]`).
+  There is no dotted or escaped syntax. At most 5 segments, none empty.
+- `value` is a string, number or boolean. The claim matches when it equals `value` or is an array containing it. The
+  comparison is type-strict: the string `"true"` does not match the boolean `true` (GitLab's `ref_protected` is the
+  string `"true"`). No wildcards, regular expressions or partial matches; a missing claim, or a path that runs through
+  something that is not an object, does not match.
+- `all` is an optional list (at most 10) of further `{ claim, value }` conditions. The grant matches only when its own
+  `claim`/`value` (if given) and every `all` entry match. A grant may have `all` alone. `claim` and `value` go together.
+- Grants of one issuer are still unioned (OR). The existing form, one `claim` and one `value`, is unchanged.
+
+```ts
+// GitHub: this repository AND the production environment (a `sub` grant works as well)
+{ claim: "repository", value: "acme/web", all: [{ claim: "environment", value: "production" }], org: "my-org", scopes: ["event:read"] }
+```
 
 ### GCP service accounts
 
@@ -410,8 +430,21 @@ volumes:
 
 The issuer is the cluster's service account issuer (`--service-account-issuer`: on EKS
 `https://oidc.eks.<region>.amazonaws.com/id/<id>`, on GKE `https://container.googleapis.com/v1/projects/<project>/locations/<location>/clusters/<cluster>`).
-Grants must use `sub`, which is `system:serviceaccount:<namespace>:<name>`; the namespace, service account and pod are
-also in the nested `kubernetes.io` claim, which a grant cannot match.
+`sub` is `system:serviceaccount:<namespace>:<name>` and is one valid grant; the namespace, service account and pod are
+also in the nested `kubernetes.io` claim, which a grant reaches with an array path (namespace plus service account):
+
+```ts
+grants: [
+  {
+    all: [
+      { claim: ["kubernetes.io", "namespace"], value: "apps" },
+      { claim: ["kubernetes.io", "serviceaccount", "name"], value: "reporter" },
+    ],
+    org: "my-org",
+    scopes: ["event:read"],
+  },
+]
+```
 
 With public discovery (EKS, GKE; the issuer serves `/.well-known/openid-configuration` and its keys to anyone):
 

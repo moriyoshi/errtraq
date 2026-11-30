@@ -3,6 +3,7 @@ import {
   API_SCOPES,
   type AuthSettings,
   type GrantSetting,
+  grantMatches,
   type IssuerSettings,
   type Logger,
   type OrgId,
@@ -94,19 +95,9 @@ async function resolveGrants(
   claims: Claims,
   emailTrusted: boolean,
 ): Promise<{ orgId: OrgId; scopes: string[] } | typeof NO_GRANT> {
-  const matched = grants.filter((grant) => {
-    const value = claims[grant.claim];
-    if (grant.claim === "email") {
-      if (claims.email_verified !== true && !emailTrusted) return false;
-      const want = grant.value.toLowerCase();
-      return Array.isArray(value)
-        ? false
-        : typeof value === "string" && value.toLowerCase() === want;
-    }
-    return Array.isArray(value)
-      ? value.includes(grant.value)
-      : value === grant.value;
-  });
+  const matched = grants.filter((grant) =>
+    grantMatches(grant, claims, emailTrusted),
+  );
   if (matched.length === 0) return NO_GRANT;
   const slugs = new Set(matched.map((grant) => grant.org));
   // The API is single organization per principal: two organizations at once is refused.

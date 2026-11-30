@@ -221,7 +221,7 @@ describe("Kubernetes projected service-account tokens", () => {
     ).toBe(401);
     expect(f.calls).toEqual([]);
   });
-  it("cannot grant on the nested kubernetes.io claim, so sub is the grant", async () => {
+  it("a plain kubernetes.io claim is one exact key, not a path, so it matches nothing", async () => {
     const ISS = "https://kubernetes.default.svc.cluster.local";
     const { status } = await setup({
       issuer: ISS,
@@ -237,6 +237,42 @@ describe("Kubernetes projected service-account tokens", () => {
       ],
     });
     expect(await status(await mint(key, claims(ISS)))).toBe(403);
+  });
+  it("namespace and service account through the nested claim", async () => {
+    const ISS = "https://kubernetes.default.svc.cluster.local";
+    const { status } = await setup({
+      issuer: ISS,
+      audience: "https://errtraq.example.com",
+      jwks: { keys: [key.publicJwk] },
+      grants: [
+        {
+          all: [
+            { claim: ["kubernetes.io", "namespace"], value: "apps" },
+            {
+              claim: ["kubernetes.io", "serviceaccount", "name"],
+              value: "reporter",
+            },
+          ],
+          org: "my-org",
+          scopes: [...RO],
+        },
+      ],
+    });
+    expect(await status(await mint(key, claims(ISS)))).toBe(200);
+    const k = (ns: string, sa: string) => ({
+      "kubernetes.io": { namespace: ns, serviceaccount: { name: sa } },
+    });
+    expect(
+      await status(await mint(key, claims(ISS, k("other", "reporter")))),
+    ).toBe(403);
+    expect(await status(await mint(key, claims(ISS, k("apps", "other"))))).toBe(
+      403,
+    );
+    expect(
+      await status(
+        await mint(key, claims(ISS, { "kubernetes.io": undefined })),
+      ),
+    ).toBe(403);
   });
 });
 
@@ -356,6 +392,61 @@ describe("GitHub Actions and GitLab CI presets for machine clients", () => {
     });
     expect(await status(token)).toBe(200);
   });
+  it("github-actions: repository AND ref in one grant, and repository AND environment", async () => {
+    const f = discovery(GH, `${GH}/.well-known/jwks`);
+    const { status } = await setup(
+      {
+        preset: "github-actions",
+        audience: "https://errtraq.example.com",
+        grants: [
+          {
+            claim: "repository",
+            value: "acme/web",
+            all: [{ claim: "ref", value: "refs/heads/main" }],
+            org: "my-org",
+            scopes: [...RO],
+          },
+          {
+            all: [
+              { claim: "repository", value: "acme/web" },
+              { claim: "environment", value: "production" },
+            ],
+            org: "my-org",
+            scopes: [...RO],
+          },
+        ],
+      },
+      f.fetch,
+    );
+    const c = (extra: Record<string, unknown>) => ({
+      iss: GH,
+      aud: "https://errtraq.example.com",
+      sub: "repo:acme/web:x",
+      repository: "acme/web",
+      ...timing(300),
+      ...extra,
+    });
+    expect(await status(await mint(key, c({ ref: "refs/heads/main" })))).toBe(
+      200,
+    );
+    expect(
+      await status(await mint(key, c({ environment: "production" }))),
+    ).toBe(200);
+    expect(
+      await status(await mint(key, c({ ref: "refs/heads/feature" }))),
+    ).toBe(403);
+    expect(
+      await status(
+        await mint(
+          key,
+          c({ repository: "acme/other", ref: "refs/heads/main" }),
+        ),
+      ),
+    ).toBe(403);
+    expect(await status(await mint(key, c({ environment: "staging" })))).toBe(
+      403,
+    );
+  });
   it("gitlab: grant on sub for a branch of one project", async () => {
     const f = discovery(GL, `${GL}/oauth/discovery/keys`);
     const { status, settings } = await setup(
@@ -434,6 +525,42 @@ describe("GitHub Actions and GitLab CI presets for machine clients", () => {
     expect(await status(await mint(key, c("true")))).toBe(200);
     expect(await status(await mint(key, c(true)))).toBe(403);
     expect(await status(await mint(key, c("false")))).toBe(403);
+  });
+  it("gitlab: project AND protected ref in one grant", async () => {
+    const f = discovery(GL, `${GL}/oauth/discovery/keys`);
+    const { status } = await setup(
+      {
+        preset: "gitlab",
+        issuer: GL,
+        audience: "https://errtraq.example.com",
+        grants: [
+          {
+            claim: "project_path",
+            value: "acme/web",
+            all: [{ claim: "ref_protected", value: "true" }],
+            org: "my-org",
+            scopes: [...RO],
+          },
+        ],
+      },
+      f.fetch,
+    );
+    const c = (extra: Record<string, unknown>) => ({
+      iss: GL,
+      aud: "https://errtraq.example.com",
+      sub: "project_path:acme/web:ref_type:branch:ref:main",
+      project_path: "acme/web",
+      ref_protected: "true",
+      ...timing(300),
+      ...extra,
+    });
+    expect(await status(await mint(key, c({})))).toBe(200);
+    expect(await status(await mint(key, c({ ref_protected: "false" })))).toBe(
+      403,
+    );
+    expect(
+      await status(await mint(key, c({ project_path: "acme/other" }))),
+    ).toBe(403);
   });
   it("both presets refuse a missing audience", () => {
     for (const preset of ["github-actions", "gitlab"])

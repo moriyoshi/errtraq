@@ -1210,8 +1210,15 @@ to 5 min to 24 h; an unknown `kid` refetches at most once, and fetches are limit
 fail closed and log a class only. Plain HTTP is accepted for loopback hosts only. (The design
 originally cached the JWKS in KV; per-instance memory avoids a new KV grant on the API role.)
 
-Grants (`{ claim, value, org, scopes }`, `claim` a top-level claim, `value` equal or contained in
-an array, no wildcards; `email` also needs `email_verified`) are unioned within one organization;
+Grants (`{ claim, value, all, org, scopes }`) are unioned within one organization. `claim` is a string (one
+top-level claim by its exact key; dots are part of the key) or a non-empty array path into nested objects
+(`["kubernetes.io", "namespace"]`, at most 5 non-empty segments; no dotted or escaped syntax, so no existing config
+changes meaning). `value` is a string, number or boolean, equal to the claim or contained in an array claim,
+type-strict, no wildcards or partial matches; a missing claim or a path through a non-object does not match. `all`
+is an optional list (at most 10) of further `{ claim, value }` conditions: a grant matches only when its own
+`claim`/`value` (if given, both or neither) and every `all` entry match, and a grant may carry `all` alone. `email`
+(as a one-segment path too) also needs `email_verified` and compares case-insensitively. Matching is the pure
+`grantMatches` in `core` (`auth-settings.ts`), used by the http verifier;
 two organizations at once, no match, or an unknown slug is a 403. Scopes are limited to the ones
 the API checks (`event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`). The erasure
 and alerts scopes are never implied by the event scopes and come on top of them: a rules or erasure route needs

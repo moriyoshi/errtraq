@@ -42,11 +42,26 @@ export type Refable<T> = T extends OutputRef | EnvRef | VariableRef
         ? { [K in keyof T]: Refable<T[K]> }
         : T;
 
-export interface GrantSetting {
-  /** Top-level claim name: `groups`, `cognito:groups`, `roles`, `email`, `hd`, ... */
-  claim: string;
+/**
+ * A claim to read. A plain string is one top-level claim, matched by its exact key (so
+ * `kubernetes.io` is the single key of that name, never a path). A non-empty array is a path
+ * into nested objects: `["kubernetes.io", "namespace"]`. There is no dotted or escaped syntax.
+ */
+export type ClaimPath = string | string[];
+/** A value a claim can be compared with. The comparison is type-strict: "true" is not true. */
+export type ClaimValue = string | number | boolean;
+export interface ClaimMatch {
+  claim: ClaimPath;
   /** Matches when the claim equals it or is an array containing it. No wildcards. */
-  value: string;
+  value: ClaimValue;
+}
+export interface GrantSetting {
+  /** The claim to read (see `ClaimPath`). With `value`; both or neither. */
+  claim?: ClaimPath;
+  /** Matches when the claim equals it or is an array containing it. No wildcards. */
+  value?: ClaimValue;
+  /** More conditions; the grant matches only when its own claim/value (if any) and all of these match. */
+  all?: ClaimMatch[];
   /** Organization slug, resolved at request time. */
   org: string;
   scopes: ApiScope[];
@@ -206,6 +221,9 @@ export type AuthSettingsInput = Refable<AuthSettingsRaw>;
 const HEADER_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const MAX_GRANTS = 50;
+/** Bounds of a grant's `all` list and of a nested claim path. */
+export const MAX_GRANT_CONDITIONS = 10;
+export const MAX_CLAIM_PATH_DEPTH = 5;
 const MIN_SECRET_LENGTH = 16;
 /** Stands in for a config reference while validating a stack file. */
 export const REFERENCE_PLACEHOLDER = "https://reference.invalid";
@@ -311,6 +329,44 @@ function inlineJwks(value: unknown, at: string): IssuerSettings["jwks"] {
     fail(`${at} must be { keys: [...] } with at least one key`);
   return value as IssuerSettings["jwks"];
 }
+function claimPath(value: unknown, at: string): ClaimPath {
+  if (typeof value === "string") return str(value, at, 100);
+  if (!Array.isArray(value) || value.length === 0)
+    return fail(
+      `${at} must be a claim name or a non-empty list of claim names`,
+    );
+  if (value.length > MAX_CLAIM_PATH_DEPTH)
+    fail(`${at} has more than ${MAX_CLAIM_PATH_DEPTH} segments`);
+  return value.map((seg, i) => str(seg, `${at}[${i}]`, 100));
+}
+function claimValue(value: unknown, at: string): ClaimValue {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) fail(`${at} must be a finite number`);
+    return value;
+  }
+  if (typeof value === "boolean") return value;
+  const val = str(value, at, 256);
+  if (val.includes("*") || val.includes("?"))
+    fail(`${at} must not contain wildcards`);
+  return val;
+}
+function claimMatches(value: unknown, at: string): ClaimMatch[] {
+  if (!Array.isArray(value) || value.length === 0)
+    return fail(`${at} must be a non-empty list`);
+  if (value.length > MAX_GRANT_CONDITIONS)
+    fail(`${at} has more than ${MAX_GRANT_CONDITIONS} entries`);
+  return value.map((raw, i): ClaimMatch => {
+    const where = `${at}[${i}]`;
+    if (!isRecord(raw)) return fail(`${where} must be an object`);
+    exactKeys(raw, ["claim", "value"], where);
+    if (raw.claim === undefined || raw.value === undefined)
+      fail(`${where} needs both claim and value`);
+    return {
+      claim: claimPath(raw.claim, `${where}.claim`),
+      value: claimValue(raw.value, `${where}.value`),
+    };
+  });
+}
 function grants(value: unknown, at: string): GrantSetting[] {
   if (!Array.isArray(value) || value.length === 0)
     fail(`${at} must be a non-empty list`);
@@ -319,11 +375,20 @@ function grants(value: unknown, at: string): GrantSetting[] {
   return value.map((raw, i): GrantSetting => {
     const where = `${at}[${i}]`;
     if (!isRecord(raw)) return fail(`${where} must be an object`);
-    exactKeys(raw, ["claim", "value", "org", "scopes"], where);
-    const claim = str(raw.claim, `${where}.claim`, 100);
-    const val = str(raw.value, `${where}.value`, 256);
-    if (val.includes("*") || val.includes("?"))
-      fail(`${where}.value must not contain wildcards`);
+    exactKeys(raw, ["claim", "value", "all", "org", "scopes"], where);
+    if ((raw.claim === undefined) !== (raw.value === undefined))
+      fail(`${where}.claim and ${where}.value go together`);
+    if (raw.claim === undefined && raw.all === undefined)
+      fail(`${where} needs claim and value, or all`);
+    const own =
+      raw.claim !== undefined
+        ? {
+            claim: claimPath(raw.claim, `${where}.claim`),
+            value: claimValue(raw.value, `${where}.value`),
+          }
+        : {};
+    const all =
+      raw.all !== undefined ? claimMatches(raw.all, `${where}.all`) : undefined;
     const org = str(raw.org, `${where}.org`, 100);
     if (!SLUG.test(org)) fail(`${where}.org is not a valid organization slug`);
     if (
@@ -335,12 +400,66 @@ function grants(value: unknown, at: string): GrantSetting[] {
         `${where}.scopes must be a non-empty subset of ${API_SCOPES.join(", ")}`,
       );
     return {
-      claim,
-      value: val,
+      ...own,
+      ...(all ? { all } : {}),
       org,
       scopes: [...new Set(raw.scopes as ApiScope[])],
     };
   });
+}
+/** The claim a path selects, or undefined when any step is missing or not an object. */
+export function claimAt(
+  claims: Readonly<Record<string, unknown>>,
+  path: ClaimPath,
+): unknown {
+  const segments = typeof path === "string" ? [path] : path;
+  let current: unknown = claims;
+  for (const seg of segments) {
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      Array.isArray(current) ||
+      !Object.hasOwn(current, seg)
+    )
+      return undefined;
+    current = (current as Record<string, unknown>)[seg];
+  }
+  return current;
+}
+function claimMatch(
+  claims: Readonly<Record<string, unknown>>,
+  path: ClaimPath,
+  want: ClaimValue,
+  emailTrusted: boolean,
+): boolean {
+  const value = claimAt(claims, path);
+  const single =
+    typeof path === "string" ? path : path.length === 1 ? path[0] : undefined;
+  if (single === "email") {
+    // An email is compared case-insensitively and only when verified (or the issuer is trusted).
+    if (claims.email_verified !== true && !emailTrusted) return false;
+    return typeof want === "string" && typeof value === "string"
+      ? value.toLowerCase() === want.toLowerCase()
+      : false;
+  }
+  return Array.isArray(value) ? value.includes(want) : value === want;
+}
+/** Whether a grant's conditions all hold for verified claims (org and scopes are not looked at). */
+export function grantMatches(
+  grant: Pick<GrantSetting, "claim" | "value" | "all">,
+  claims: Readonly<Record<string, unknown>>,
+  emailTrusted: boolean,
+): boolean {
+  if (
+    grant.claim !== undefined &&
+    grant.value !== undefined &&
+    !claimMatch(claims, grant.claim, grant.value, emailTrusted)
+  )
+    return false;
+  for (const c of grant.all ?? [])
+    if (!claimMatch(claims, c.claim, c.value, emailTrusted)) return false;
+  // A grant with no condition at all never matches (validation refuses it; this is the backstop).
+  return grant.claim !== undefined || (grant.all?.length ?? 0) > 0;
 }
 function headerName(value: unknown, at: string): string {
   const name = str(value, at, 64).toLowerCase();
