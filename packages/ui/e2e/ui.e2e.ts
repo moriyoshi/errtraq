@@ -178,6 +178,13 @@ test("the issue page lists its events in a scrolling list above the selected eve
       return [style.overflowY, style.maxHeight !== "none"];
     }),
   ).toEqual(["auto", true]);
+  // The boxed table insets its first column rather than touching the border.
+  expect(
+    await scroller
+      .locator("td")
+      .first()
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingLeft)),
+  ).toBeGreaterThan(0);
   // Choosing a row anywhere shows that event below and leaves the page where it was.
   const rows = events.locator(".events-table tbody tr");
   await expect(rows).toHaveCount(3);

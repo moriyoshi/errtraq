@@ -1065,6 +1065,12 @@ dialog.help form {
   z-index: 1;
 }
 
+/* Inside the bordered box the edge columns need their own inset (plain tables align with the page). */
+.events-scroller .table th:first-child,
+.events-scroller .table td:first-child {
+  padding-left: 0.75rem;
+}
+
 .events-table tbody tr {
   cursor: pointer;
 }
