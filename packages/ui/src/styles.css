@@ -13,6 +13,8 @@
   --line: #dde1e8;
   --accent: #2f5bea;
   --accent-ink: #ffffff;
+  /* Chart marks (histogram, facet and sparkline bars): kept apart from the link colour. */
+  --chart: #0e9384;
   --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-line: #fda29b;
@@ -36,6 +38,7 @@
     --line: #2f3a49;
     --accent: #7c9cff;
     --accent-ink: #0b1020;
+    --chart: #2ed3b7;
     --danger: #ff9a90;
     --danger-bg: #2d1618;
     --danger-line: #7a2f2a;
@@ -57,6 +60,7 @@
   --line: #2f3a49;
   --accent: #7c9cff;
   --accent-ink: #0b1020;
+  --chart: #2ed3b7;
   --danger: #ff9a90;
   --danger-bg: #2d1618;
   --danger-line: #7a2f2a;
@@ -681,7 +685,7 @@ select {
 }
 
 .spark-line {
-  stroke: var(--accent);
+  stroke: var(--chart);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
@@ -754,7 +758,7 @@ select {
 }
 
 .bar {
-  fill: var(--accent);
+  fill: var(--chart);
 }
 
 .bar-empty {
@@ -807,7 +811,7 @@ select {
 .tag-bar span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--chart);
   border-radius: 2px;
 }
 

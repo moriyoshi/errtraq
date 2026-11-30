@@ -89,6 +89,21 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   await expect(chart).toBeVisible();
   await expect(events.locator(".events-table")).toBeVisible();
   await expect(page.getByRole("region", { name: "Trends" })).toHaveCount(0);
+  // Chart marks use their own colour, not the link colour.
+  const linkColour = await page
+    .locator(".crumbs a")
+    .first()
+    .evaluate((el) => getComputedStyle(el).color);
+  const barColour = await chart
+    .locator("rect.bar:not(.bar-empty)")
+    .last()
+    .evaluate((el) => getComputedStyle(el).fill);
+  const facetColour = await page
+    .locator(".tag-bar span")
+    .first()
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(barColour).not.toBe(linkColour);
+  expect(facetColour).toBe(barColour);
   // "All time" shows the 30 days the counters keep.
   await expect(chart.locator("rect.bar")).toHaveCount(30);
   await expect(chart.getByRole("img")).toHaveAttribute(
