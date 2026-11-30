@@ -15,6 +15,33 @@ pnpm --filter @moriyoshi/errtraq-ui preview
 The dev and preview servers proxy `/api/0` to `http://127.0.0.1:8787`, the default address of
 `errtraq dev --stack stacks/local.ts`. Override it with `ERRTRAQ_API_TARGET=http://host:port`.
 
+### Smoke-test data
+
+`pnpm seed:ui -- --dsn <DSN> --token <JWT>` fills a running server with enough to click through
+every screen. Pass the `DSN:` and `JWT:` lines `errtraq dev` prints. It sends about 105 events
+with the real Sentry SDK, which make 37 issues: more than one page of 25. They cover:
+
+- one hot issue of 40 events and several issues of 8 to 12 events;
+- levels from fatal to debug, and message events with no stack;
+- a chained exception (`cause`), long and non-ASCII messages, and a payload over the 200 KB inline
+  limit (stored as an overflow blob);
+- three releases and three environments;
+- six users, tags and browser and OS contexts, so the tags panel has facets;
+- breadcrumbs and request data on the issue page.
+
+With the token it also creates the releases (two with release dates, one in progress), resolves
+three issues, ignores two, and makes one regress. Without the token it sends only the events.
+
+Running it again adds more events to the same issues. Use a fresh `ERRTRAQ_DATA_DIR` for a clean
+set. Statistics are bucketed by receive time, so sparklines and histograms show the current hour
+only.
+
+```sh
+ERRTRAQ_DATA_DIR=.agents-workspace/tmp/ui-smoke node packages/cli/dist/bin.js dev --stack stacks/local.ts
+pnpm seed:ui -- --dsn '<DSN line>' --token '<JWT line>'
+pnpm --filter @moriyoshi/errtraq-ui dev
+```
+
 For an API on another origin, build with `VITE_ERRTRAQ_API_BASE=https://api.example.com`. The CSP
 `connect-src` then lists that origin, and the API must allow it through CORS (UI-a); the default
 is same origin, which needs no CORS.
