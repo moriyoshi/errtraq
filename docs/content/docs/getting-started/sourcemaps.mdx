@@ -1,0 +1,40 @@
+---
+title: Upload sourcemaps
+description: Upload JavaScript sourcemaps and create releases with sentry-cli.
+---
+
+errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the `event:write` scope:
+`errtraq dev` prints one, a deployed stack uses `errtraq token mint` (see [signing in](/docs/auth)), and CI can use its
+provider's OIDC token (see [CI](/docs/auth/ci)).
+
+```sh
+export SENTRY_URL=https://errtraq.example.com SENTRY_AUTH_TOKEN=<jwt> SENTRY_ORG=<org> SENTRY_PROJECT=<project>
+sentry-cli releases new "$VERSION"
+sentry-cli sourcemaps inject ./dist          # writes debug IDs into the files and maps
+sentry-cli sourcemaps upload --release "$VERSION" ./dist
+sentry-cli releases finalize "$VERSION"
+sentry-cli deploys new --release "$VERSION" -e production
+```
+
+Bundles must carry debug IDs, so run `inject` first. Legacy release-file uploads, commits and refs are rejected with a
+clear error. Bundles are limited to 32 MiB.
+
+## Symbolication
+
+Frames of incoming JavaScript events are symbolicated. The consumer reads the `sourcemap` entries of
+`debug_meta.images` (the SDK sends them when the build was injected), finds the bundle that owns each debug ID in the
+event's project, and rewrites matching frames to the original file, line, column, function name and source context
+(when the map carries `sourcesContent`). The minified location stays in each frame's `data.minified`.
+
+<Callout type="warn">
+Grouping uses the symbolicated frames, so upload maps before the errors arrive. An event processed without its map is
+grouped by its minified frames and is not re-symbolicated later.
+</Callout>
+
+Problems (no bundle, no map, unreadable map, per-event limits) are recorded in the event's `errors` and never reject
+the event.
+
+## Cleanup
+
+Pending uploads that were never assembled are removed by the `bundle-cleanup` job. It runs every 15 minutes on AWS;
+the standalone stack runs it itself and also expires abandoned `artifacts/chunks/` after 7 days.

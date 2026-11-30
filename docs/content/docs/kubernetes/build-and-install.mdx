@@ -28,6 +28,9 @@ the image reference, one block per workload (command, replicas, autoscaling, res
 names of the secret keys it receives), the cron schedules, the bootstrap settings and the exposure. The README lists
 every Secret key, the workloads that receive it, and the install and rollback commands.
 
+In the errtraq repository, `pnpm helm:check` runs the offline chart checks (lint and template rendering) without a
+cluster.
+
 ## Secrets
 
 By default each key is read from the Secret `<stack name>-secrets`. Create it (or let External Secrets, Sealed Secrets or

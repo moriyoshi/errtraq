@@ -85,6 +85,25 @@ wildcard listener prints a localhost DSN with a note.
 The in-memory queue and key-value store do not survive a restart. The local stack is for development and evaluation.
 </Callout>
 
+## Check it end to end (repository checkout)
+
+In a checkout of the errtraq repository, these scripts run the SDK end-to-end test against the local stack:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm e2e              # starts the local stack from source and sends events with a Sentry SDK
+pnpm e2e --bundle     # the same against the built bundle
+pnpm container:check  # builds the container image and runs the SDK e2e against it
+```
+
+`container:check` needs a Docker daemon that can mount the repository's ignored temporary workspace (with Colima, keep
+the repository under your home directory). It skips when Docker is unavailable; otherwise it builds the image and runs
+the e2e on a randomly assigned loopback port. The generated image uses the `node:22.23-bookworm-slim` minor line, which
+includes `node:sqlite` without an extra flag. To bump the image minor, update the tag in `packages/cli/src/build.ts`,
+update the Dockerfile assertion in `packages/cli/src/build.test.ts`, then run `pnpm container:check` and the quality
+gate. Builds default to `dist/<stack name>`, which is ignored by Git.
+
 ## Emulate deployed UI stacks
 
 `pnpm emulate:aws-ui` runs the Lambda UI against winterbaume; add `--cdn` to exercise the CloudFront rewrite stand-in. `pnpm emulate:gcp-ui` runs the Cloud Run UI against local Firestore, Pub/Sub and GCS emulator containers; add `--iap` for a locally signed IAP stand-in. Add `--serve` to either command to keep it running and print the local URL, JWT and DSN. These local checks do not prove cloud IAM, TLS, cold starts or actual edge and IAP enforcement.

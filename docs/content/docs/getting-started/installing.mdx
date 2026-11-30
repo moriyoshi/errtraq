@@ -30,6 +30,11 @@ CLI, the CLI refuses it with an explanatory error.
 
 The [adapter table](/docs/adapters) lists the package for each adapter.
 
+## Verify the packaging
+
+In the errtraq repository, `pnpm verify:packaging` packs every public package and exercises them from a throwaway
+project. It is opt-in and needs npm, the npm registry and Terraform.
+
 ## Terraform modules
 
 `errtraq infra generate` references the Terraform modules the stack uses. Outside this repository the default

@@ -21,6 +21,8 @@ store: postgres({
 ```
 
 - Use the real RDS, Aurora or RDS Proxy endpoint as `host`, and the resource ID, not the display name.
+- The AWS provider account must own the named resource. The database user is restricted to a 1-63 character ASCII
+  identifier without IAM wildcard or path characters.
 - A fresh 15-minute token is generated for each new connection. RDS Proxy is recommended to limit connection fan-in.
 - TLS verifies the certificate and hostname. The Lambda runtime CA bundle is the default; set `sslRootCert` for another
   bundle.
@@ -66,7 +68,10 @@ its own secret ARN; the owner's secret reaches the bootstrap function alone.
 The database user must exist with the `rds_iam` role before IAM logins work. Pass `adminSecret` (the ARN of a secret
 holding `username` and `password`, such as the RDS-managed master secret) and the bootstrap function creates the user,
 grants `rds_iam`, connect and schema privileges, and then runs migrations as the IAM user, which therefore owns the
-tables. Only the bootstrap function receives the secret. The administrator must be allowed to create roles.
+tables. Only the bootstrap function receives the secret (`secretsmanager:GetSecretValue` on that ARN and the binding
+`ERRTRAQ_POSTGRES_ADMIN_SECRET`); runtime functions never do. The secret JSON needs `username` and `password`. On each
+run the function connects as that administrator over verified TLS (the CA bundle used for IAM logins) and does the
+steps idempotently. The administrator must be allowed to create roles (the RDS master user is).
 
 ## Networking
 

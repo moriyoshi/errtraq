@@ -31,6 +31,15 @@ directories, lock files, state, plans and crash logs.
 | `--module-base <prefix>` | Git source prefix for `remote`, for example `git::https://github.com/moriyoshi/errtraq.git//infra/modules`. |
 | `--allow-missing-artifacts` | Generate without a build. |
 
+Builds default to `dist/<stack name>` and generated Terraform to `infra/generated/<stack name>`; both are ignored by Git.
+Terraform state and provider credentials remain your responsibility. In the errtraq repository, `pnpm infra:validate`
+validates generated roots without applying them.
+
+## Existing resources
+
+When the stack uses `existing` resources, the function receives exactly the policy documents you supply; an empty
+document grants no access.
+
 ## Web UI hosting
 
 Set `ui: { directory: "../packages/ui/dist" }` on the Lambda platform to bundle the UI in the API function. Ingest must use a separate function URL. Set `cdn: true` to use CloudFront and S3; custom domain aliases and certificate, WAF, or price class also select CloudFront. CloudFront offers edge caching, HTTP/3 and custom domain TLS, while direct Lambda hosting can start separate environments for parallel cold asset requests. In CDN mode the API origin read timeout matches the API function timeout; set `settings.api.timeoutSec` to at most 120 seconds or use Lambda-served UI. CloudFront uses 120 seconds as its [default response timeout quota](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html). Direct function URLs add no separately configured origin read timeout, although [clients and intermediaries may disconnect](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html).
