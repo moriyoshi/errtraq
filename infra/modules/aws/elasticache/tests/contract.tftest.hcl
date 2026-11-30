@@ -1,0 +1,159 @@
+mock_provider "aws" {
+  mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
+  mock_data "aws_partition" { defaults = { partition = "aws" } }
+  mock_resource "aws_elasticache_serverless_cache" {
+    defaults = {
+      arn      = "arn:aws:elasticache:us-east-1:123456789012:serverlesscache:example-kv"
+      endpoint = [{ address = "example-kv-abc123.serverless.use1.cache.amazonaws.com", port = 6379 }]
+    }
+  }
+}
+variables {
+  name                      = "example"
+  tags                      = { app = "errtraq" }
+  region                    = "us-east-1"
+  vpc_id                    = "vpc-12345678"
+  subnet_ids                = ["subnet-12345678", "subnet-87654321"]
+  client_security_group_ids = ["sg-12345678"]
+}
+run "cache_user_and_policies" {
+  command = apply
+  assert {
+    condition     = jsonencode(jsondecode(output.policies.read.primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["elasticache:Connect"], Resource = ["arn:aws:elasticache:us-east-1:123456789012:serverlesscache:example-kv", "arn:aws:elasticache:us-east-1:123456789012:user:example-kv-iam"] }] })
+    error_message = "The connect policy must allow only elasticache:Connect on the cache and its IAM user."
+  }
+  assert {
+    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete"]) && alltrue([for capability in ["read", "write", "delete"] : output.policies[capability].primary == output.policies.read.primary && !strcontains(output.policies[capability].primary, "*")])
+    error_message = "Every capability gets the one wildcard-free policy."
+  }
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.engine == "valkey" && aws_elasticache_serverless_cache.this.name == "example-kv" && aws_elasticache_serverless_cache.this.user_group_id == aws_elasticache_user_group.this.user_group_id && toset(aws_elasticache_serverless_cache.this.subnet_ids) == toset(["subnet-12345678", "subnet-87654321"]) && toset(aws_elasticache_serverless_cache.this.security_group_ids) == toset([aws_security_group.server.id])
+    error_message = "The cache must be Valkey, in the operator's subnets, behind the server security group and the IAM user group."
+  }
+  assert {
+    condition     = aws_elasticache_user.iam.user_id == aws_elasticache_user.iam.user_name && one(aws_elasticache_user.iam.authentication_mode).type == "iam" && output.user_name == "example-kv-iam" && output.cache_name == "example-kv"
+    error_message = "The IAM user's id must equal its name (verify) and use IAM authentication."
+  }
+  assert {
+    condition     = aws_elasticache_user.default.user_name == "default" && startswith(aws_elasticache_user.default.access_string, "off ") && toset(aws_elasticache_user_group.this.user_ids) == toset(["example-kv-default", "example-kv-iam"])
+    error_message = "The required default user must be disabled and the group must hold exactly the two users."
+  }
+  assert {
+    condition     = strcontains(aws_elasticache_user.iam.access_string, " ~* ") && startswith(aws_elasticache_user.iam.access_string, "on ") && strcontains(aws_elasticache_user.iam.access_string, "-@all") && alltrue([for command in ["get", "set", "del", "eval", "incrby", "pexpire"] : strcontains(aws_elasticache_user.iam.access_string, "+${command}")]) && !strcontains(aws_elasticache_user.iam.access_string, "+@")
+    error_message = "The ACL must switch the user on for all keys and allow only the commands kv.ts and its counter script use."
+  }
+  assert {
+    condition     = toset([for token in split(" ", aws_elasticache_user.iam.access_string) : token if startswith(token, "+")]) == toset(["+get", "+set", "+del", "+eval", "+incrby", "+pexpire", "+ping", "+hello", "+cluster|slots", "+cluster|shards", "+client|setinfo"])
+    error_message = "The ACL must allow exactly the listed commands and no others."
+  }
+  assert {
+    condition     = output.endpoint_address == "example-kv-abc123.serverless.use1.cache.amazonaws.com" && output.port == "6379" && output.cache_arn == "arn:aws:elasticache:us-east-1:123456789012:serverlesscache:example-kv"
+    error_message = "The endpoint, port (a string) and ARN must come from the cache."
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.clients) == 1 && alltrue([for rule in values(aws_vpc_security_group_ingress_rule.clients) : rule.from_port == 6379 && rule.to_port == 6379 && rule.ip_protocol == "tcp" && rule.referenced_security_group_id == "sg-12345678" && rule.cidr_ipv4 == null && rule.cidr_ipv6 == null]) && aws_security_group.server.vpc_id == "vpc-12345678"
+    error_message = "Ingress must be port 6379 from each function security group only, never a CIDR."
+  }
+}
+run "several_client_groups_get_one_rule_each" {
+  command = apply
+  variables {
+    client_security_group_ids = ["sg-12345678", "sg-abcdef12"]
+  }
+  assert {
+    condition     = toset([for rule in values(aws_vpc_security_group_ingress_rule.clients) : rule.referenced_security_group_id]) == toset(["sg-12345678", "sg-abcdef12"])
+    error_message = "Every function security group needs its own ingress rule."
+  }
+}
+run "key_prefix_narrows_the_acl" {
+  command = apply
+  variables {
+    key_prefix = "errtraq:"
+  }
+  assert {
+    condition     = startswith(aws_elasticache_user.iam.access_string, "on ~errtraq:* ") && !strcontains(aws_elasticache_user.iam.access_string, "~* ")
+    error_message = "A key prefix must restrict the user's key pattern to it."
+  }
+}
+run "kms_and_cost_caps" {
+  command = apply
+  variables {
+    kms_key_id          = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+    max_data_gb         = 2
+    max_ecpu_per_second = 5000
+  }
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.kms_key_id == "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555" && one(one(aws_elasticache_serverless_cache.this.cache_usage_limits).data_storage).maximum == 2 && one(one(aws_elasticache_serverless_cache.this.cache_usage_limits).ecpu_per_second).maximum == 5000
+    error_message = "KMS and the usage limits must reach the cache."
+  }
+}
+run "no_kms_and_no_caps_by_default" {
+  command = apply
+  assert {
+    condition     = aws_elasticache_serverless_cache.this.kms_key_id == null && length(aws_elasticache_serverless_cache.this.cache_usage_limits) == 0
+    error_message = "Without the options the cache uses the AWS-owned key and has no caps."
+  }
+}
+run "reject_long_name" {
+  command = plan
+  variables {
+    name = "a-name-that-is-far-too-long-for-the-ids"
+  }
+  expect_failures = [var.name]
+}
+run "reject_uppercase_name" {
+  command = plan
+  variables {
+    name = "Example"
+  }
+  expect_failures = [var.name]
+}
+run "reject_no_client_security_group" {
+  command = plan
+  variables {
+    client_security_group_ids = []
+  }
+  expect_failures = [var.client_security_group_ids]
+}
+run "reject_wildcard_security_group" {
+  command = plan
+  variables {
+    client_security_group_ids = ["*"]
+  }
+  expect_failures = [var.client_security_group_ids]
+}
+run "reject_bad_subnet" {
+  command = plan
+  variables {
+    subnet_ids = ["not-a-subnet"]
+  }
+  expect_failures = [var.subnet_ids]
+}
+run "reject_bad_vpc" {
+  command = plan
+  variables {
+    vpc_id = "default"
+  }
+  expect_failures = [var.vpc_id]
+}
+run "reject_acl_metacharacters_in_key_prefix" {
+  command = plan
+  variables {
+    key_prefix = "a ~* +@all"
+  }
+  expect_failures = [var.key_prefix]
+}
+run "reject_bad_region" {
+  command = plan
+  variables {
+    region = "us-east"
+  }
+  expect_failures = [var.region]
+}
+run "reject_small_ecpu_cap" {
+  command = plan
+  variables {
+    max_ecpu_per_second = 10
+  }
+  expect_failures = [var.max_ecpu_per_second]
+}

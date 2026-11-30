@@ -284,6 +284,160 @@
     "replace": "true"
   },
   {
+    "id": "elasticache-broad-action",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "Action   = [\"elasticache:Connect\"]",
+    "replace": "Action   = [\"elasticache:*\"]"
+  },
+  {
+    "id": "elasticache-wildcard-cache",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": ":serverlesscache:${local.cache_name}",
+    "replace": ":serverlesscache:*"
+  },
+  {
+    "id": "elasticache-wildcard-user",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": ":user:${local.user_name}\"]",
+    "replace": ":user:*\"]"
+  },
+  {
+    "id": "elasticache-ingress-open-cidr",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "referenced_security_group_id = each.value",
+    "replace": "cidr_ipv4                   = \"0.0.0.0/0\""
+  },
+  {
+    "id": "elasticache-ingress-wide-ports",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "from_port                    = 6379",
+    "replace": "from_port                    = 0"
+  },
+  {
+    "id": "elasticache-acl-all-commands",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "-@all +get",
+    "replace": "+@all +get"
+  },
+  {
+    "id": "elasticache-acl-dangerous-command",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "+pexpire +ping",
+    "replace": "+pexpire +flushall +ping"
+  },
+  {
+    "id": "elasticache-acl-ignores-key-prefix",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "key_pattern     = \"~${var.key_prefix}*\"",
+    "replace": "key_pattern     = \"~*\""
+  },
+  {
+    "id": "elasticache-default-user-enabled",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "access_string = \"off -@all\"",
+    "replace": "access_string = \"on ~* +@all\""
+  },
+  {
+    "id": "elasticache-user-not-iam",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "type = \"iam\"",
+    "replace": "type = \"no-password-required\""
+  },
+  {
+    "id": "elasticache-user-id-differs",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "user_id       = local.user_name\n  user_name     = local.user_name",
+    "replace": "user_id       = \"${local.user_name}-id\"\n  user_name     = local.user_name"
+  },
+  {
+    "id": "elasticache-cache-without-user-group",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "user_group_id        = aws_elasticache_user_group.this.user_group_id",
+    "replace": "user_group_id        = null"
+  },
+  {
+    "id": "elasticache-engine-not-valkey",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "engine               = \"valkey\"",
+    "replace": "engine               = \"redis\""
+  },
+  {
+    "id": "elasticache-write-policy-differs",
+    "module": "elasticache",
+    "file": "outputs.tf",
+    "find": "write  = { primary = local.connect_policy }",
+    "replace": "write  = { primary = jsonencode({ Version = \"2012-10-17\", Statement = [] }) }"
+  },
+  {
+    "id": "elasticache-client-groups-validation-dropped",
+    "module": "elasticache",
+    "file": "variables.tf",
+    "find": "length(var.client_security_group_ids) >= 1 && length(var.client_security_group_ids) <= 5 && ",
+    "replace": "true && "
+  },
+  {
+    "id": "elasticache-key-prefix-validation-dropped",
+    "module": "elasticache",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[A-Za-z0-9:_./-]{0,64}$\", var.key_prefix))",
+    "replace": "true"
+  },
+  {
+    "id": "elasticache-name-validation-dropped",
+    "module": "elasticache",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,28}$\", var.name))",
+    "replace": "true"
+  },
+  {
+    "id": "elasticache-iam-broad-action",
+    "module": "elasticache-iam-access",
+    "file": "main.tf",
+    "find": "Action   = [\"elasticache:Connect\"]",
+    "replace": "Action   = [\"elasticache:*\"]"
+  },
+  {
+    "id": "elasticache-iam-wildcard-cache",
+    "module": "elasticache-iam-access",
+    "file": "main.tf",
+    "find": ":serverlesscache:${var.cache_name}",
+    "replace": ":serverlesscache:*"
+  },
+  {
+    "id": "elasticache-iam-wildcard-user",
+    "module": "elasticache-iam-access",
+    "file": "main.tf",
+    "find": ":user:${var.user_name}\"]",
+    "replace": ":user:*\"]"
+  },
+  {
+    "id": "elasticache-iam-cache-validation-dropped",
+    "module": "elasticache-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.cache_name))",
+    "replace": "true"
+  },
+  {
+    "id": "elasticache-iam-user-validation-dropped",
+    "module": "elasticache-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.user_name))",
+    "replace": "true"
+  },
+  {
     "id": "lambda-vpc-no-eni-create",
     "module": "lambda-app",
     "file": "main.tf",

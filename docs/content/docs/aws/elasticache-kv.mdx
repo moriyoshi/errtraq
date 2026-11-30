@@ -1,0 +1,78 @@
+---
+title: ElastiCache KV (Valkey)
+description: Keep the KV in an ElastiCache Serverless (Valkey) cache with IAM authentication inside your VPC.
+---
+
+The KV port (rate-limit counters, caches) can live in Amazon ElastiCache Serverless for Valkey instead of DynamoDB.
+The `kv-redis` adapter speaks the Redis protocol over TLS and authenticates with a short-lived IAM token, so no
+password or secret exists. The example stacks are `stacks/aws-elasticache.ts` (errtraq creates the cache) and
+`stacks/aws-elasticache-existing.ts` (you already run one).
+
+<Callout type="warn">
+Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
+the hour). Functions that hold the KV, and today every function of the stack, then need a NAT gateway or VPC endpoints
+to reach SQS, S3, DynamoDB and Secrets Manager. The `api` role also needs egress to an OIDC issuer's JWKS and the
+notifier to alert webhooks; use inline `jwks` where there is no NAT. Test the network in a real account first.
+</Callout>
+
+## Create the cache
+
+```ts
+import { elasticacheKv } from "@moriyoshi/errtraq-kv-redis/elasticache/stack";
+
+platform: awsLambda({
+  vpcSubnetIds: variable("SUBNETS"),
+  vpcSecurityGroupIds: variable("SECURITY_GROUPS"),
+}),
+kv: elasticacheKv({
+  region: "us-east-1",
+  vpc: {
+    vpcId: variable("VPC_ID"),
+    subnetIds: variable("SUBNETS"),
+    securityGroupIds: variable("SECURITY_GROUPS"),
+  },
+}),
+```
+
+- Give the platform and the cache the **same** subnets and security groups. errtraq cannot check that the platform has
+  a VPC (a stack that omits it deploys, and its functions cannot reach the cache); a stack-created VPC and attaching
+  only the functions that need the KV are planned (slice 3).
+- The module creates the serverless cache (Valkey), its security group (port 6379 from the listed function security
+  groups only, never a CIDR), a user group, an IAM-authenticated user and the disabled `default` user that a user group
+  requires.
+- The user's access string switches the user on, starts from `-@all` and allows `GET`, `SET`, `DEL`, `EVAL`, `INCRBY`
+  and `PEXPIRE` (what the adapter and its counter script run) plus the connection housekeeping the cluster client needs.
+  With `keyPrefix` it allows only keys that start with the prefix.
+- Every function that holds the KV gets `elasticache:Connect` on exactly two ARNs, the cache and the user. IAM does not
+  separate reads, writes and deletes: the user's ACL is the limit.
+- The function's endpoint, cache name and user arrive as the environment variables `ERRTRAQ_KV_REDIS_HOST`,
+  `ERRTRAQ_KV_REDIS_PORT`, `ERRTRAQ_KV_REDIS_CACHE_NAME` and `ERRTRAQ_KV_REDIS_USER`. The runtime signs a token with the
+  function's own role credentials (SigV4 presign for `elasticache`), uses it as the `AUTH` password over TLS with
+  certificate and host name verification, and reconnects before the 12 hour connection limit.
+- Options: `name` (prefix of the cache and user names, at most 29 characters, default the stack name), `keyPrefix`,
+  `kmsKeyId` (a customer-managed key for encryption at rest), `maxDataGb` and `maxEcpuPerSecond` (cost caps).
+- Cloudflare Workers is rejected: it cannot open a TCP connection into a VPC.
+
+## Use an existing cache
+
+```ts
+kv: elasticacheKv({
+  existing: {
+    host: "<cache>.serverless.<region-code>.cache.amazonaws.com",
+    cacheName: "<serverless cache name>",
+    user: "<iam user>",
+    region: "us-east-1",
+  },
+}),
+```
+
+errtraq then creates only the `elasticache:Connect` policy for that cache and user. The cache must already have an
+IAM-authenticated user whose id equals its name, in the cache's user group, with an access string that allows the
+commands above; it must accept port 6379 from the functions' security groups. Use the DNS name, never an IP address:
+the certificate names the host.
+
+## Verify before you rely on it
+
+The access-string syntax, the ARN forms of the policy, the token signing scope and the minimum Valkey version are marked
+`(verify)` in `infra/modules/aws/elasticache/README.md`: they have not been run against a real account. Run
+`errtraq infra generate`, read the plan, and test an ingest request in a non-production account first.

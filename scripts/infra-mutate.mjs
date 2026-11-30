@@ -13,6 +13,7 @@ import { copyChildren } from "./infra-children.mjs";
 import {
   cloudflareProtection,
   dynamoMetadataProtection,
+  elasticacheContract,
   googleRoleContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
@@ -206,6 +207,10 @@ try {
       throw new Error(
         `Static site contract baseline failed: ${staticSiteContract(target)}`,
       );
+    if (component === "elasticache" && elasticacheContract(target).length)
+      throw new Error(
+        `ElastiCache contract baseline failed: ${elasticacheContract(target)}`,
+      );
     if (
       provider === "cloudflare" &&
       cloudflareModuleProtects(component, target).length
@@ -249,6 +254,9 @@ try {
         ? "source"
         : "",
       mutation.module === "static-site" && staticSiteContract(target).length
+        ? "source"
+        : "",
+      mutation.module === "elasticache" && elasticacheContract(target).length
         ? "source"
         : "",
       provider === "google" && googleRoleContract(target).length

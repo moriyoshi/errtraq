@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ElastiCache KV example stacks > matches the generated Terraform of the created cache 1`] = `
+{
+  "kv": {
+    "client_security_group_ids": "\${var.SECURITY_GROUPS}",
+    "key_prefix": "",
+    "kms_key_id": null,
+    "max_data_gb": null,
+    "max_ecpu_per_second": null,
+    "name": "aws-elasticache",
+    "region": "us-east-1",
+    "source": "../../modules/aws/elasticache",
+    "subnet_ids": "\${var.SUBNETS}",
+    "tags": {
+      "app": "errtraq",
+    },
+    "vpc_id": "\${var.VPC_ID}",
+  },
+  "kvEnvironment": {
+    "ERRTRAQ_KV_REDIS_CACHE_NAME": "\${module.kv.cache_name}",
+    "ERRTRAQ_KV_REDIS_HOST": "\${module.kv.endpoint_address}",
+    "ERRTRAQ_KV_REDIS_PORT": "\${module.kv.port}",
+    "ERRTRAQ_KV_REDIS_USER": "\${module.kv.user_name}",
+  },
+  "kvPolicies": [
+    "\${module.kv.policies["read"]["primary"]}",
+    "\${module.kv.policies["write"]["primary"]}",
+  ],
+}
+`;

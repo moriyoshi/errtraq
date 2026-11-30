@@ -202,3 +202,64 @@ export function staticSiteContract(directory) {
   }
   return violations;
 }
+
+/**
+ * Source-level rules for the ElastiCache KV cache (KV slice 2): the cache accepts connections only
+ * from referenced security groups (no CIDR, no inline `ingress` block, port 6379 alone), the IAM
+ * user is switched on with `-@all` and never gets a command category (`+@`), the required default
+ * user is switched off, the user authenticates by IAM, and the connect policy allows only
+ * `elasticache:Connect`. Returns the violations in `main.tf` and `outputs.tf` (empty when clean).
+ */
+export function elasticacheContract(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const violations = [];
+  if (/\bingress\s*\{/.test(text) || /\bcidr_ipv[46]\b/.test(text))
+    violations.push("ingress must be a referenced-security-group rule only");
+  const rules = [
+    ...text.matchAll(
+      /resource "aws_vpc_security_group_ingress_rule" "[^"]+" \{([\s\S]*?)\n\}/g,
+    ),
+  ];
+  if (rules.length !== 1)
+    violations.push("exactly one ingress rule is expected");
+  for (const rule of rules) {
+    if (!/referenced_security_group_id\s*=\s*each\.value/.test(rule[1] ?? ""))
+      violations.push("ingress must reference a function security group");
+    if (
+      !/from_port\s*=\s*6379/.test(rule[1] ?? "") ||
+      !/to_port\s*=\s*6379/.test(rule[1] ?? "")
+    )
+      violations.push("ingress must be port 6379 alone");
+  }
+  const iam = text.match(
+    /resource "aws_elasticache_user" "iam" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!iam) violations.push("IAM user not found");
+  else if (!/authentication_mode\s*\{\s*type\s*=\s*"iam"/.test(iam))
+    violations.push("the user must authenticate by IAM");
+  const fallback = text.match(
+    /resource "aws_elasticache_user" "default" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!fallback || !/access_string\s*=\s*"off /.test(fallback))
+    violations.push("the default user must be switched off");
+  const access =
+    text.match(/^\s*access_string\s*=\s*"(on \$\{[^"]*)"/m)?.[1] ?? "";
+  if (
+    !/-@all/.test(access) ||
+    /\+@/.test(access) ||
+    /\+flushall|\+config|\+acl/i.test(access)
+  )
+    violations.push(
+      `access string must start from -@all and add commands one by one (${access})`,
+    );
+  const policy =
+    text.match(/connect_policy = jsonencode\(([\s\S]*?)\n {2}\}\)/)?.[1] ?? "";
+  if (
+    !/Action\s*=\s*\["elasticache:Connect"\]/.test(policy) ||
+    /\*/.test(policy)
+  )
+    violations.push(
+      "the connect policy must allow only elasticache:Connect on exact ARNs",
+    );
+  return violations;
+}

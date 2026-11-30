@@ -149,6 +149,27 @@ describe("kv-redis tcp config: IAM auth", () => {
     ])
       expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
   });
+  it("takes the endpoint, cache name and user from the bindings with endpointFrom", () => {
+    const { cacheName: _c, user: _u, ...bare } = aws;
+    expect(parse({ auth: bare, endpointFrom: "bindings" }).success).toBe(true);
+    expect(
+      parse({
+        auth: { kind: "gcp-iam" },
+        endpointFrom: "bindings",
+        tls: true,
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { auth: bare }, // no host and no endpointFrom
+      { auth: aws, endpointFrom: "bindings" }, // names also in the config
+      { auth: bare, endpointFrom: "bindings", host: "h" },
+      { auth: bare, endpointFrom: "bindings", port: 6379 },
+      { auth: bare, endpointFrom: "bindings", tls: false },
+      { auth: bare, endpointFrom: "env" },
+      { endpointFrom: "bindings" }, // the URL form carries its own
+    ])
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
   it("rejects auth on the rest transport", () => {
     expect(
       configSchema.safeParse({

@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   cloudflareProtection,
   dynamoMetadataProtection,
+  elasticacheContract,
   googleRoleContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
@@ -232,5 +233,55 @@ describe("static site contract", () => {
         'signing_behavior                  = "never"',
       ),
     ).toEqual(["origin access control must always sign"]);
+  });
+});
+
+describe("ElastiCache contract", () => {
+  const source = readFileSync("infra/modules/aws/elasticache/main.tf", "utf8");
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/elasticache-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  /** The violations of the module's main.tf after one textual change. */
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return elasticacheContract(directory);
+  }
+  it("holds for the module", () => {
+    expect(elasticacheContract("infra/modules/aws/elasticache")).toEqual([]);
+  });
+  it("flags an open or widened ingress", () => {
+    expect(
+      mutated(
+        "referenced_security_group_id = each.value",
+        'cidr_ipv4 = "0.0.0.0/0"',
+      ),
+    ).toEqual([
+      "ingress must be a referenced-security-group rule only",
+      "ingress must reference a function security group",
+    ]);
+    expect(
+      mutated("from_port                    = 6379", "from_port = 0"),
+    ).toEqual(["ingress must be port 6379 alone"]);
+  });
+  it("flags a broad ACL, an enabled default user and a non-IAM user", () => {
+    expect(mutated("-@all +get", "+@all +get")).toHaveLength(1);
+    expect(
+      mutated('access_string = "off -@all"', 'access_string = "on ~* +@all"'),
+    ).toEqual(["the default user must be switched off"]);
+    expect(mutated('type = "iam"', 'type = "no-password-required"')).toEqual([
+      "the user must authenticate by IAM",
+    ]);
+  });
+  it("flags a broad connect policy", () => {
+    expect(
+      mutated(
+        'Action   = ["elasticache:Connect"]',
+        'Action   = ["elasticache:*"]',
+      ),
+    ).toEqual([
+      "the connect policy must allow only elasticache:Connect on exact ARNs",
+    ]);
   });
 });

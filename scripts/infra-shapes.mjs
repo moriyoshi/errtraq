@@ -11,6 +11,8 @@ export const snapshotPath = snapshotPaths.aws;
 export const captureRuns = {
   dynamodb: "store_indexes_and_permissions",
   "rds-iam-access": "rds_connect_policies",
+  elasticache: "cache_user_and_policies",
+  "elasticache-iam-access": "elasticache_policies",
   "lambda-app": "functions_triggers_and_urls",
   s3: "policies_and_lifecycle",
   s3tables: "bucket_namespace_and_policies",

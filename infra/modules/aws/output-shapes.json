@@ -26,6 +26,38 @@
     "table_arn": "string",
     "table_name": "string"
   },
+  "elasticache": {
+    "cache_arn": "string",
+    "cache_name": "string",
+    "endpoint_address": "string",
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    },
+    "port": "string",
+    "server_security_group_id": "string",
+    "user_name": "string"
+  },
+  "elasticache-iam-access": {
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    }
+  },
   "kms-signing-key": {
     "key_arn": "string",
     "policies": {

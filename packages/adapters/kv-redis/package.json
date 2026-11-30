@@ -22,6 +22,11 @@
       "development": "./src/tcp.ts",
       "types": "./dist/tcp.d.ts",
       "import": "./dist/tcp.js"
+    },
+    "./elasticache/stack": {
+      "development": "./src/elasticache-stack.ts",
+      "types": "./dist/elasticache-stack.d.ts",
+      "import": "./dist/elasticache-stack.js"
     }
   },
   "publishConfig": {
@@ -42,6 +47,10 @@
       "./tcp": {
         "types": "./dist/tcp.d.ts",
         "import": "./dist/tcp.js"
+      },
+      "./elasticache/stack": {
+        "types": "./dist/elasticache-stack.d.ts",
+        "import": "./dist/elasticache-stack.js"
       }
     }
   },
@@ -55,6 +64,7 @@
     "node": "^22.18.0 || >=23.6.0"
   },
   "dependencies": {
+    "@moriyoshi/errtraq-aws-signing": "workspace:*",
     "redis": "6.4.0",
     "zod": "4.6.7"
   },

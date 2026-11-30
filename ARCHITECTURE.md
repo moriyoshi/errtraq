@@ -331,8 +331,18 @@ credentials provider asked on every (re)connect (AWS, re-signed within its 15 mi
 connection (GCP); the connection is recycled before the servers' 12 h cap (default 11 h). `cluster` uses the
 node-redis cluster client, which needs the key of each command: every command `kv.ts` sends has exactly one key
 (`GET`, `SET`, `DEL`, and `EVAL ... 1 key`), pinned by a unit test so a later multi-key command cannot cause
-`CROSSSLOT`. The ElastiCache, MemoryDB and Memorystore selections and their modules are planned (see
-`.agents-docs/KV_MANAGED_PLAN.md`); only the transport and the config schema exist.
+`CROSSSLOT`. With no `signToken` injected the AWS token is signed by `@moriyoshi/errtraq-aws-signing`
+(`signElastiCacheAuthToken`, `signMemoryDbAuthToken`) from the function's environment credentials, as the RDS IAM
+runtime does. The `elasticacheKv` selection (`kv-redis/elasticache/stack`, KV slice 2) exists in two forms: created by
+the stack in the operator's VPC (module `infra/modules/aws/elasticache`: an ElastiCache Serverless Valkey cache, a
+security group that admits port 6379 from the function security groups only, an IAM-authenticated user with a
+`-@all` plus listed commands ACL, the required disabled `default` user, and one `elasticache:Connect` policy on the
+cache and user ARNs for read, write and delete; the endpoint, cache name and user reach the functions as env
+bindings, read at runtime through `endpointFrom: "bindings"`), or over an existing endpoint
+(`infra/modules/aws/elasticache-iam-access`, the policy only). Both are `node` runtime and Lambda needs the same VPC
+(`vpcSubnetIds`, `vpcSecurityGroupIds`); errtraq does not check that and creates no NAT gateway, so functions in the
+VPC lose internet egress unless the operator routes it. A stack-created VPC with per-function attachment, MemoryDB and
+Memorystore are planned (see `.agents-docs/KV_MANAGED_PLAN.md`).
 
 `kv-nats` speaks a NATS JetStream KV-shaped bucket (stream `KV_<bucket>`, subjects `$KV.<bucket>.>`, one message per
 subject), runtime `node`, an existing server of NATS 2.11 or later (per-message TTL), no Terraform module. Keys are

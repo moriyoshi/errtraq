@@ -5,7 +5,13 @@ import {
 import { ErrorReply, ReconnectStrategyError } from "redis";
 import { describe, expect, it } from "vitest";
 import { RedisKV } from "./kv.js";
-import { REDIS_SECRET_BINDING } from "./stack.js";
+import {
+  REDIS_CACHE_NAME_BINDING,
+  REDIS_HOST_BINDING,
+  REDIS_PORT_BINDING,
+  REDIS_SECRET_BINDING,
+  REDIS_USER_BINDING,
+} from "./stack.js";
 import {
   create,
   type TcpClientLike,
@@ -269,8 +275,8 @@ describe("TCP create with IAM auth", () => {
       ),
     ).toThrow(/excludes a connection URL secret/);
   });
-  it("needs a signer for AWS and an access-token getter for GCP", () => {
-    expect(() => make()).toThrow(/token signer/);
+  it("needs an access-token getter for GCP, while AWS signs by default", () => {
+    expect(() => make()).not.toThrow();
     expect(() => make({ auth: { kind: "gcp-iam" } }, {}, {})).toThrow(
       /accessToken/,
     );
@@ -297,6 +303,143 @@ describe("TCP create with IAM auth", () => {
       ca: "PEM:/ca.pem",
       servername: "real.name",
     });
+  });
+});
+
+describe("TCP transport: ElastiCache from the function's environment", () => {
+  const environment = {
+    AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
+    AWS_SECRET_ACCESS_KEY: "secret-example",
+    AWS_SESSION_TOKEN: "session-example",
+  };
+  const bindings = {
+    [REDIS_HOST_BINDING]: "kv-abc.serverless.use1.cache.amazonaws.com",
+    [REDIS_PORT_BINDING]: "6379",
+    [REDIS_CACHE_NAME_BINDING]: "stack-kv",
+    [REDIS_USER_BINDING]: "stack-kv-iam",
+  };
+  const config = {
+    transport: "tcp",
+    endpointFrom: "bindings",
+    auth: {
+      kind: "aws-iam",
+      service: "elasticache",
+      region: "us-east-1",
+      serverless: true,
+    },
+  };
+  async function connect(
+    over: {
+      bindings?: Record<string, unknown>;
+      environment?: Record<string, string | undefined>;
+    } = {},
+  ) {
+    const seen: TcpTarget[] = [];
+    const kv = create(
+      {
+        config: config as never,
+        bindings: over.bindings ?? bindings,
+        dependencies: {},
+        environment: over.environment ?? environment,
+      },
+      {
+        connect: (target) => {
+          seen.push(target);
+          return client(() => "v");
+        },
+      },
+    );
+    await kv.get("a");
+    await kv.close();
+    return seen[0] as TcpTarget & { endpoint: TcpEndpoint };
+  }
+  it("connects to the endpoint of the bindings and signs the token with the environment credentials", async () => {
+    const target = await connect();
+    expect(target.cluster).toBe(true);
+    expect(target.endpoint).toMatchObject({
+      host: "kv-abc.serverless.use1.cache.amazonaws.com",
+      port: 6379,
+      tls: true,
+    });
+    const provider = target.endpoint.credentials as {
+      credentials(): Promise<{ username: string; password: string }>;
+    };
+    const { username, password } = await provider.credentials();
+    expect(username).toBe("stack-kv-iam");
+    // The token names the cache (not the endpoint), the user and the serverless resource type.
+    expect(password).toMatch(
+      /^stack-kv\/\?Action=connect&User=stack-kv-iam&ResourceType=ServerlessCache&X-Amz-Expires=900&/,
+    );
+    expect(password).toContain("X-Amz-Credential=AKIDEXAMPLE%2F");
+    expect(password).toContain("us-east-1%2Felasticache%2Faws4_request");
+    expect(password).toContain("X-Amz-Security-Token=session-example");
+    expect(password).not.toContain("secret-example");
+    expect(password).not.toContain("https://");
+  });
+  it("reads the environment credentials when it signs, so a rotated key reaches the next connection", async () => {
+    const live: Record<string, string | undefined> = { ...environment };
+    const target = await connect({ environment: live });
+    const provider = target.endpoint.credentials as {
+      credentials(): Promise<{ password: string }>;
+    };
+    expect((await provider.credentials()).password).toContain("AKIDEXAMPLE");
+    live.AWS_ACCESS_KEY_ID = "AKIDROTATED";
+    // A token is cached for a few minutes; a new connection signs again with the rotated key.
+    const again = await connect({ environment: live });
+    expect(
+      (
+        await (
+          again.endpoint.credentials as {
+            credentials(): Promise<{ password: string }>;
+          }
+        ).credentials()
+      ).password,
+    ).toContain("AKIDROTATED");
+  });
+  it("fails the connection when the function has no AWS credentials", async () => {
+    const target = await connect({ environment: {} });
+    const provider = target.endpoint.credentials as {
+      credentials(): Promise<unknown>;
+    };
+    await expect(provider.credentials()).rejects.toThrow(
+      /Invalid elasticache IAM signing parameters/,
+    );
+  });
+  it("keeps the injected signer ahead of the default one", async () => {
+    const seen: TcpTarget[] = [];
+    const kv = create(
+      { config: config as never, bindings, dependencies: {} },
+      {
+        signToken: async (input) => `injected:${input.cacheName}:${input.user}`,
+        connect: (target) => {
+          seen.push(target);
+          return client(() => "v");
+        },
+      },
+    );
+    await kv.get("a");
+    const provider = (seen[0] as TcpTarget & { endpoint: TcpEndpoint }).endpoint
+      .credentials as { credentials(): Promise<{ password: string }> };
+    expect((await provider.credentials()).password).toBe(
+      "injected:stack-kv:stack-kv-iam",
+    );
+  });
+  it("names the missing or invalid binding", () => {
+    for (const name of Object.keys(bindings))
+      expect(() =>
+        create({
+          config: config as never,
+          bindings: { ...bindings, [name]: undefined },
+          dependencies: {},
+        }),
+      ).toThrow(new RegExp(`Missing Redis binding ${name}`));
+    expect(() =>
+      create({
+        config: config as never,
+        bindings: { ...bindings, [REDIS_PORT_BINDING]: "99999" },
+        dependencies: {},
+      }),
+    ).toThrow(/Invalid Redis binding/);
   });
 });
 

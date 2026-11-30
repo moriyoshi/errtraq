@@ -27,6 +27,8 @@ import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
+import elasticache from "../stacks/aws-elasticache.ts";
+import elasticacheExisting from "../stacks/aws-elasticache-existing.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
@@ -295,6 +297,10 @@ export const fixtures = {
   "postgres-secret-roles": postgresRoles,
   // RDS IAM, one database user per role: each function's connect policy names its own user only.
   "postgres-iam-roles": postgresIamRoles,
+  // KV slice 2: ElastiCache Serverless (Valkey) with IAM, created in the operator's VPC, and over an
+  // existing cache (only the connect policy). The Postgres VPC fixtures cover the VPC attachment.
+  elasticache,
+  "elasticache-existing": elasticacheExisting,
   "postgres-vpc": variant(shared, {
     recordMode: "direct",
     store: postgres({
@@ -1149,6 +1155,59 @@ override_data {
   values = { dns_suffix = "amazonaws.com" }
 }`
       : "";
+  // The cache module's computed endpoint and the account behind its connect policy are mocked.
+  const kvModule = stack.kv.infra.module;
+  const elasticacheKv =
+    kvModule.provider === "aws" && kvModule.component.startsWith("elasticache");
+  const kvOverride = elasticacheKv
+    ? `
+override_data {
+  target = module.kv.data.aws_caller_identity.current
+  values = { account_id = "123456789012" }
+}
+override_data {
+  target = module.kv.data.aws_partition.current
+  values = { partition = "aws" }
+}${
+        kvModule.component === "elasticache"
+          ? `
+override_resource {
+  target = module.kv.aws_elasticache_serverless_cache.this
+  values = {
+    arn      = "arn:aws:elasticache:us-east-1:123456789012:serverlesscache:${stack.name}-kv"
+    endpoint = [{ address = "${stack.name}-kv.serverless.use1.cache.amazonaws.com", port = 6379 }]
+  }
+}`
+          : ""
+      }`
+    : "";
+  // Every function that holds a KV grant is allowed elasticache:Connect on the cache and its user,
+  // and no function without one is.
+  const cacheName =
+    kvModule.component === "elasticache"
+      ? `${stack.name}-kv`
+      : stack.kv.config.auth?.cacheName;
+  const cacheUser =
+    kvModule.component === "elasticache"
+      ? `${stack.name}-kv-iam`
+      : stack.kv.config.auth?.user;
+  const kvAssertions = elasticacheKv
+    ? `
+  assert {
+    condition = alltrue([${view.functions
+      .map((fn) => {
+        const holds = fn.policies.some((item) => item.selection === "kv");
+        return `toset([for p in module.platform.test_policies[${JSON.stringify(fn.id)}] : jsondecode(p).Statement[0].Resource if jsonencode(try(jsondecode(p).Statement[0].Action, null)) == "[\\"elasticache:Connect\\"]"]) == toset(${
+          holds
+            ? `[["arn:aws:elasticache:us-east-1:123456789012:serverlesscache:${cacheName}", "arn:aws:elasticache:us-east-1:123456789012:user:${cacheUser}"]]`
+            : "[]"
+        })`;
+      })
+      .join(",\n      ")}])
+    error_message = "Exactly the functions holding the KV may connect to the cache, as its one IAM user."
+  }
+`
+    : "";
   const vpcAssertions =
     name === "postgres-vpc"
       ? `
@@ -1230,11 +1289,11 @@ override_data {
         : "";
   const rootTest = test.replace(
     /\n}\s*$/,
-    `${vpcAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
+    `${vpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
   );
   writeFileSync(
     resolve(target, "tests/root.tftest.hcl"),
-    `${functionOverrides}\n${queueOverrides}${archiveOverride}\n${rootTest}`,
+    `${functionOverrides}\n${queueOverrides}${archiveOverride}${kvOverride}\n${rootTest}`,
   );
   return target;
 }

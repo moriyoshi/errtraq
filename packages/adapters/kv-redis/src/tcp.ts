@@ -1,4 +1,8 @@
 import { readFile } from "node:fs/promises";
+import {
+  signElastiCacheAuthToken,
+  signMemoryDbAuthToken,
+} from "@moriyoshi/errtraq-aws-signing";
 import type { CreateContext } from "@moriyoshi/errtraq-core";
 import {
   createClient,
@@ -24,8 +28,13 @@ import {
 import { secretReader } from "./runtime.js";
 import {
   configSchema,
+  REDIS_CACHE_NAME_BINDING,
+  REDIS_HOST_BINDING,
+  REDIS_PORT_BINDING,
   REDIS_SECRET_BINDING,
+  REDIS_USER_BINDING,
   type RedisKvConfig,
+  type RedisKvParsedConfig,
 } from "./stack.js";
 
 export interface TcpClientLike {
@@ -275,12 +284,37 @@ export type AwsTokenSigner = (input: {
   region: string;
   serverless?: boolean;
 }) => Promise<string>;
+/**
+ * The default AWS token signer: `signElastiCacheAuthToken` or `signMemoryDbAuthToken` from
+ * `@moriyoshi/errtraq-aws-signing` with the function's credentials from the environment
+ * (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`), as the RDS IAM runtime does.
+ * The environment is read at every signing, so refreshed credentials are picked up.
+ */
+export function awsEnvironmentTokenSigner(
+  environment: () => Readonly<Record<string, string | undefined>>,
+): AwsTokenSigner {
+  return async ({ service, cacheName, user, region, serverless }) => {
+    const env = environment();
+    const credentials = {
+      accessKeyId: env.AWS_ACCESS_KEY_ID ?? "",
+      secretAccessKey: env.AWS_SECRET_ACCESS_KEY ?? "",
+      ...(env.AWS_SESSION_TOKEN ? { sessionToken: env.AWS_SESSION_TOKEN } : {}),
+    };
+    return service === "memorydb"
+      ? signMemoryDbAuthToken({ cacheName, user, region, credentials })
+      : signElastiCacheAuthToken({
+          cacheName,
+          user,
+          region,
+          credentials,
+          ...(serverless === undefined ? {} : { serverless }),
+        });
+  };
+}
 export interface TcpCreateOptions {
   /**
-   * The AWS token signer: `signElastiCacheAuthToken` or `signMemoryDbAuthToken` from
-   * `@moriyoshi/errtraq-aws-signing` with the credentials of the function. Also read from the host
-   * binding `awsIamToken`. TODO(KV-2): add the aws-signing dependency to this package and wire the
-   * default here when the ElastiCache selection lands.
+   * Replaces the AWS token signer (tests). Also read from the host binding `awsIamToken`. Absent,
+   * `awsEnvironmentTokenSigner` signs with the function's environment credentials.
    */
   signToken?: AwsTokenSigner;
   /** The GCP access-token getter; also read from the `accessToken` host binding (Cloud Run). */
@@ -292,10 +326,17 @@ export interface TcpCreateOptions {
 /** Connections of an IAM-authenticated server are recycled before the 12 h cap (verify). */
 export const DEFAULT_IAM_MAX_AGE_MS = 11 * 60 * 60 * 1000;
 
+type ResolvedAuth =
+  | Extract<NonNullable<RedisKvParsedTcp["auth"]>, { kind: "gcp-iam" }>
+  | (Extract<NonNullable<RedisKvParsedTcp["auth"]>, { kind: "aws-iam" }> & {
+      cacheName: string;
+      user: string;
+    });
 function credentialsFor(
-  auth: NonNullable<RedisKvParsedTcp["auth"]>,
+  auth: ResolvedAuth,
   bindings: Record<string, unknown>,
   options: TcpCreateOptions,
+  environment: () => Readonly<Record<string, string | undefined>>,
 ): CredentialsProviderLike {
   if (auth.kind === "gcp-iam") {
     const accessToken =
@@ -314,9 +355,7 @@ function credentialsFor(
     options.signToken ??
     (typeof bindings.awsIamToken === "function"
       ? (bindings.awsIamToken as AwsTokenSigner)
-      : undefined);
-  if (!signer)
-    throw new Error("aws-iam auth requires a token signer (awsIamToken)");
+      : awsEnvironmentTokenSigner(environment));
   const { service, cacheName, user, region, serverless } = auth;
   return awsIamCredentials({
     user,
@@ -338,6 +377,41 @@ type RedisKvParsedTcp = Extract<
   { transport: "tcp" }
 >;
 
+function bindingString(bindings: Record<string, unknown>, name: string) {
+  const value = bindings[name];
+  if (typeof value !== "string" || !value)
+    throw new Error(`Missing Redis binding ${name}`);
+  return value;
+}
+/** The endpoint, cache name and user of a stack-created server, from the module-output bindings. */
+function resolveEndpoint(
+  config: Extract<RedisKvParsedConfig, { transport: "tcp" }>,
+  bindings: Record<string, unknown>,
+): { host: string; port: number; auth: ResolvedAuth } {
+  const auth = config.auth as NonNullable<typeof config.auth>;
+  if (config.endpointFrom !== "bindings")
+    return {
+      host: config.host as string,
+      port: config.port ?? 6379,
+      auth: auth as ResolvedAuth,
+    };
+  const port = Number(bindingString(bindings, REDIS_PORT_BINDING));
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error(`Invalid Redis binding ${REDIS_PORT_BINDING}`);
+  return {
+    host: bindingString(bindings, REDIS_HOST_BINDING),
+    port,
+    auth:
+      auth.kind === "aws-iam"
+        ? {
+            ...auth,
+            cacheName: bindingString(bindings, REDIS_CACHE_NAME_BINDING),
+            user: bindingString(bindings, REDIS_USER_BINDING),
+          }
+        : auth,
+  };
+}
+
 /** Build the TCP-transport KV (Node only). */
 export function create(
   context: CreateContext<RedisKvConfig, Record<string, unknown>>,
@@ -356,15 +430,21 @@ export function create(
       throw new Error(
         `Redis auth ${auth.kind} excludes a connection URL secret (${REDIS_SECRET_BINDING})`,
       );
-    const credentials = credentialsFor(auth, context.bindings, options);
+    const endpoint = resolveEndpoint(config, context.bindings);
+    const credentials = credentialsFor(
+      endpoint.auth,
+      context.bindings,
+      options,
+      () => context.environment ?? process.env,
+    );
     const tls = config.tls ?? true;
     const tlsOptions = typeof tls === "object" ? tls : {};
     const readCa =
       options.readFile ?? ((path: string) => readFile(path, "utf8"));
     source = {
       endpoint: async () => ({
-        host: config.host as string,
-        port: config.port ?? 6379,
+        host: endpoint.host,
+        port: endpoint.port,
         tls: tls !== false,
         ...(tlsOptions.servername ? { servername: tlsOptions.servername } : {}),
         ...(tlsOptions.caPath ? { ca: await readCa(tlsOptions.caPath) } : {}),

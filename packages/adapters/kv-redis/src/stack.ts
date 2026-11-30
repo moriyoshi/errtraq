@@ -12,6 +12,15 @@ import { z } from "zod";
 
 /** Binding that delivers the secret: the REST token or the TCP connection URL (a secret value). */
 export const REDIS_SECRET_BINDING = "ERRTRAQ_KV_REDIS_SECRET";
+/**
+ * Env bindings of a stack-created managed server (`elasticacheKv`): the module outputs, delivered
+ * to every role that holds the KV grant. A selection over an existing endpoint carries the same
+ * values in its config instead.
+ */
+export const REDIS_HOST_BINDING = "ERRTRAQ_KV_REDIS_HOST";
+export const REDIS_PORT_BINDING = "ERRTRAQ_KV_REDIS_PORT";
+export const REDIS_CACHE_NAME_BINDING = "ERRTRAQ_KV_REDIS_CACHE_NAME";
+export const REDIS_USER_BINDING = "ERRTRAQ_KV_REDIS_USER";
 const common = {
   /** Prepended to every key, so one server can hold several stacks. */
   keyPrefix: z.string().max(256).optional(),
@@ -29,17 +38,23 @@ export const restConfigSchema = z.strictObject({
 });
 /**
  * How a managed server is authenticated: a short-lived token is the password (ElastiCache and
- * MemoryDB IAM, Memorystore IAM). No password is ever configured. TODO(KV-2): the `elasticacheKv`,
- * `memorydbKv` and `memorystoreKv` selections and their Terraform modules that fill this in.
+ * MemoryDB IAM, Memorystore IAM). No password is ever configured. `elasticacheKv` fills this in
+ * (`./elasticache-stack.ts`). TODO(KV-5): `memorydbKv`; TODO(KV-4): `memorystoreKv`.
  */
 export const authSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("aws-iam"),
     service: z.enum(["elasticache", "memorydb"]),
-    /** Replication group, serverless cache or cluster name the token is signed for. */
-    cacheName: z.string().min(1).max(253),
-    /** The IAM-authenticated user; its id equals its name (verify). */
-    user: z.string().min(1).max(128),
+    /**
+     * Replication group, serverless cache or cluster name the token is signed for. Absent only
+     * with `endpointFrom: "bindings"`, which reads it from `ERRTRAQ_KV_REDIS_CACHE_NAME`.
+     */
+    cacheName: z.string().min(1).max(253).optional(),
+    /**
+     * The IAM-authenticated user; its id equals its name (verify). Absent only with
+     * `endpointFrom: "bindings"` (`ERRTRAQ_KV_REDIS_USER`).
+     */
+    user: z.string().min(1).max(128).optional(),
     region: z.string().min(1).max(64),
     /** ElastiCache only: adds `ResourceType=ServerlessCache` to the token. */
     serverless: z.boolean().optional(),
@@ -71,6 +86,13 @@ export const tcpConfigSchema = z
     /** Use the cluster client (follows `MOVED`); on by default with `auth`. */
     cluster: z.boolean().optional(),
     auth: authSchema.optional(),
+    /**
+     * The endpoint and the AWS cache name and user come from the env bindings the stack-created
+     * module fills (`ERRTRAQ_KV_REDIS_HOST`, `_PORT`, `_CACHE_NAME`, `_USER`), because their values
+     * are module outputs that cannot sit in runtime config. Then `host`, `port`, `auth.cacheName`
+     * and `auth.user` are absent here.
+     */
+    endpointFrom: z.literal("bindings").optional(),
     /** Recycle the connection after this long, ahead of the server's 12 h cap; 11 h with `auth`. */
     connectionMaxAgeMs: z.number().int().min(1000).optional(),
     ...common,
@@ -79,7 +101,7 @@ export const tcpConfigSchema = z
     const issue = (path: string, message: string) =>
       context.addIssue({ code: "custom", path: [path], message });
     if (value.auth === undefined) {
-      for (const key of ["host", "port", "tls"] as const)
+      for (const key of ["host", "port", "tls", "endpointFrom"] as const)
         if (value[key] !== undefined)
           issue(
             key,
@@ -87,7 +109,27 @@ export const tcpConfigSchema = z
           );
       return;
     }
-    if (value.host === undefined) issue("host", "auth requires host");
+    const fromBindings = value.endpointFrom === "bindings";
+    if (fromBindings) {
+      for (const key of ["host", "port"] as const)
+        if (value[key] !== undefined)
+          issue(key, `${key} comes from the bindings with endpointFrom`);
+      if (
+        value.auth.kind === "aws-iam" &&
+        (value.auth.cacheName !== undefined || value.auth.user !== undefined)
+      )
+        issue(
+          "auth",
+          "cacheName and user come from the bindings with endpointFrom",
+        );
+    } else {
+      if (value.host === undefined) issue("host", "auth requires host");
+      if (
+        value.auth.kind === "aws-iam" &&
+        (value.auth.cacheName === undefined || value.auth.user === undefined)
+      )
+        issue("auth", "aws-iam auth requires cacheName and user");
+    }
     if (value.tls === false) issue("tls", "IAM authentication requires TLS");
     if (
       value.auth.kind === "aws-iam" &&

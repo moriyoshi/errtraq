@@ -141,6 +141,13 @@ actions and `GetTableData` / `PutTableData` on the bucket's tables; no function 
 reconfigure the bucket. `catalog_uri` and `table_bucket_arn` are the REST endpoint and warehouse
 the adapter uses.
 
+The `elasticache` module (KV slice 2) creates an ElastiCache Serverless (Valkey) cache for the KV in the operator's VPC,
+authenticated by IAM; `elasticache-iam-access` is its policy-only twin for a cache the operator already runs (see each
+module's README and `docs/content/docs/aws/elasticache-kv.mdx`). Both output `policies` with `read`, `write` and `delete`,
+the same `elasticache:Connect` document on exactly the cache and user ARNs. The module creates no VPC, subnet or NAT
+gateway: the functions it serves are attached to the same operator-supplied subnets and lose internet egress without a
+route.
+
 ## Web UI (static-site)
 
 `static-site` is called by `lambda-app` when CDN hosting is selected (`awsLambda({ ui: { directory, cdn: true } })`); Lambda serves the UI itself by default. It is also a module of its own with its contract test. It
