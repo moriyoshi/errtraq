@@ -165,12 +165,14 @@ test("switching the issue page tabs keeps the scroll position", async ({
   await tabs.evaluate((el) => el.scrollIntoView({ block: "start" }));
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
+  const before = (await tabs.boundingBox())?.y ?? -1;
+  // The tabs stay exactly where they were on screen, whichever panel is shorter.
   const stillInView = async () => {
-    const box = await tabs.boundingBox();
-    expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
-    expect(box?.y ?? 1e9).toBeLessThan(480);
-    // A shorter tab can clamp the position, but never back to the top.
-    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    expect(Math.round((await tabs.boundingBox())?.y ?? -1)).toBe(
+      Math.round(before),
+    );
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
   };
   await page.getByRole("tab", { name: "Events" }).click();
   await expect(page.locator(".events-table tbody tr")).toHaveCount(3);

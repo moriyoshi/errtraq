@@ -210,7 +210,10 @@ function IssueLayout() {
                 Events
               </Link>
             </div>
-            <Outlet />
+            {/* At least a viewport tall, so a shorter tab cannot pull the tabs down the screen. */}
+            <div class="tab-panel" role="tabpanel">
+              <Outlet />
+            </div>
           </>
         )}
       </Show>

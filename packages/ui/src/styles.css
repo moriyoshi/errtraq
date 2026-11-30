@@ -291,6 +291,11 @@ select {
   margin-bottom: 1rem;
 }
 
+/* Below a tab strip: tall enough that switching to a short tab keeps the scroll position. */
+.tab-panel {
+  min-height: 100vh;
+}
+
 .toolbar .tabs {
   border: 0;
   margin: 0;
