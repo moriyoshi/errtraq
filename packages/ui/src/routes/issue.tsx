@@ -188,10 +188,12 @@ function IssueLayout() {
               org={params().org}
               project={params().project}
             />
+            {/* The router scrolls to the top on navigation; switching tabs keeps the reader's place. */}
             <div class="tabs" role="tablist" aria-label="Issue sections">
               <Link
                 to="/$org/$project/issues/$id"
                 params={params()}
+                resetScroll={false}
                 activeOptions={{ exact: true, includeSearch: false }}
                 role="tab"
                 activeProps={{ class: "active" }}
@@ -201,6 +203,7 @@ function IssueLayout() {
               <Link
                 to="/$org/$project/issues/$id/events"
                 params={params()}
+                resetScroll={false}
                 role="tab"
                 activeProps={{ class: "active" }}
               >

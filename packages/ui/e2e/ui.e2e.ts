@@ -153,6 +153,33 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
   await expect(page.locator(".exception")).toBeVisible();
 });
 
+test("switching the issue page tabs keeps the scroll position", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await login(page);
+  await page.getByRole("link", { name: /checkout failed/ }).click();
+  await expect(page.locator(".exception")).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Issue sections" });
+  // Bring the tabs to the top of the viewport, below the page header.
+  await tabs.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+  const stillInView = async () => {
+    const box = await tabs.boundingBox();
+    expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
+    expect(box?.y ?? 1e9).toBeLessThan(480);
+    // A shorter tab can clamp the position, but never back to the top.
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  };
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page.locator(".events-table tbody tr")).toHaveCount(3);
+  await stillInView();
+  await page.getByRole("tab", { name: "Details" }).click();
+  await expect(page.locator(".exception")).toBeVisible();
+  await stillInView();
+});
+
 test("lists the project's events newest first and links into the issue", async ({
   page,
 }) => {
