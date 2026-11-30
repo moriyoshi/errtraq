@@ -146,40 +146,64 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Older" })).toHaveCount(0);
   await page.getByRole("link", { name: "Latest" }).click();
   await expect(page.locator(".meta .mono").first()).toHaveText(latestId ?? "");
-  await page.getByRole("tab", { name: "Events" }).click();
-  await expect(page.locator(".events-table tbody tr")).toHaveCount(3);
-  await page.locator(".events-table tbody tr a").first().click();
-  await expect(page).toHaveURL(/[?&]event=/);
+  // The issue's events are the list above the event, on the same page.
+  const rows = page.locator(".events-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  await rows.last().locator("a").click();
+  await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
+  await expect(rows.last()).toHaveAttribute("aria-current", "true");
   await expect(page.locator(".exception")).toBeVisible();
 });
 
-test("switching the issue page tabs keeps the scroll position", async ({
+test("the issue page lists its events in a scrolling list above the selected event", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.setViewportSize({ width: 1280, height: 600 });
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();
-  await expect(page.locator(".exception")).toBeVisible();
-  const tabs = page.getByRole("tablist", { name: "Issue sections" });
-  // Bring the tabs to the top of the viewport, below the page header.
-  await tabs.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const events = page.getByRole("region", { name: "Events" });
+  const details = page.getByRole("region", { name: "Event details" });
+  await expect(details.locator(".exception")).toBeVisible();
+  await expect(
+    page.getByRole("tablist", { name: "Issue sections" }),
+  ).toHaveCount(0);
+  // The list comes first and scrolls on its own, within a bounded height.
+  const top = async (l: typeof details) => (await l.boundingBox())?.y ?? -1;
+  expect(await top(events)).toBeLessThan(await top(details));
+  const scroller = events.locator(".events-scroller");
+  expect(
+    await scroller.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.overflowY, style.maxHeight !== "none"];
+    }),
+  ).toEqual(["auto", true]);
+  // Choosing a row anywhere shows that event below and leaves the page where it was.
+  const rows = events.locator(".events-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  // Playwright scrolls a target into view before clicking, so bring the rows in first.
+  await rows.nth(1).scrollIntoViewIfNeeded();
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
-  const before = (await tabs.boundingBox())?.y ?? -1;
-  // The tabs stay exactly where they were on screen, whichever panel is shorter.
-  const stillInView = async () => {
-    await page.waitForTimeout(300);
-    expect(Math.round((await tabs.boundingBox())?.y ?? -1)).toBe(
-      Math.round(before),
-    );
-    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
-  };
-  await page.getByRole("tab", { name: "Events" }).click();
-  await expect(page.locator(".events-table tbody tr")).toHaveCount(3);
-  await stillInView();
-  await page.getByRole("tab", { name: "Details" }).click();
-  await expect(page.locator(".exception")).toBeVisible();
-  await stillInView();
+  const chosen = (await rows.nth(1).locator("a").textContent()) ?? "";
+  await rows.nth(1).locator("td").nth(1).click();
+  await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(details.locator(".meta .mono").first()).toContainText(chosen);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  // Older / Newer keep the page in place too.
+  const older = details.getByRole("link", { name: "Older" });
+  await older.scrollIntoViewIfNeeded();
+  const beforeOlder = await page.evaluate(() => window.scrollY);
+  await older.click();
+  await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+  expect(await page.evaluate(() => window.scrollY)).toBe(beforeOlder);
+  // The former Events tab URL lands on the events pane of the same page.
+  const issueUrl = page.url().split(/[?#]/)[0];
+  await page.goto(`${issueUrl}/events`);
+  await expect(page).toHaveURL(`${issueUrl}#events`);
+  await expect(details.locator(".exception")).toBeVisible();
 });
 
 test("lists the project's events newest first and links into the issue", async ({

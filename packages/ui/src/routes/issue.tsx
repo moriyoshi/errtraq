@@ -3,11 +3,13 @@ import {
   createRoute,
   Link,
   Outlet,
+  redirect,
+  useLocation,
   useNavigate,
   useParams,
   useSearch,
 } from "@tanstack/solid-router";
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
 import {
   createSentinel,
   flatten,
@@ -164,6 +166,20 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
   );
 }
 
+/**
+ * Scrolls to the URL's `#event` or `#events` pane once the page has rendered. On a fresh load (or
+ * the old `/events` URL) the router looks for the target before the issue arrives and finds none.
+ */
+function ScrollToPane() {
+  const location = useLocation();
+  onMount(() => {
+    const id = location().hash;
+    if (id === "event" || id === "events")
+      document.getElementById(id)?.scrollIntoView({ block: "start" });
+  });
+  return null;
+}
+
 function IssueLayout() {
   const params = useParams({ from: "/authed/$org/$project/issues/$id" });
   const issue = useIssue(() => params().id);
@@ -188,32 +204,20 @@ function IssueLayout() {
               org={params().org}
               project={params().project}
             />
-            {/* The router scrolls to the top on navigation; switching tabs keeps the reader's place. */}
-            <div class="tabs" role="tablist" aria-label="Issue sections">
-              <Link
-                to="/$org/$project/issues/$id"
-                params={params()}
-                resetScroll={false}
-                activeOptions={{ exact: true, includeSearch: false }}
-                role="tab"
-                activeProps={{ class: "active" }}
-              >
-                Details
-              </Link>
-              <Link
-                to="/$org/$project/issues/$id/events"
-                params={params()}
-                resetScroll={false}
-                role="tab"
-                activeProps={{ class: "active" }}
-              >
-                Events
-              </Link>
-            </div>
-            {/* At least a viewport tall, so a shorter tab cannot pull the tabs down the screen. */}
-            <div class="tab-panel" role="tabpanel">
+            {/* One page, two panes: the issue's events in a scrolling list, then the selected
+                event (or a tag's values) below it. */}
+            <section
+              id="events"
+              class="issue-pane"
+              aria-labelledby="issue-events-heading"
+            >
+              <h2 id="issue-events-heading">Events</h2>
+              <IssueEvents />
+            </section>
+            <section id="event" class="issue-pane" aria-label="Event details">
               <Outlet />
-            </div>
+            </section>
+            <ScrollToPane />
           </>
         )}
       </Show>
@@ -252,6 +256,7 @@ function EventNav(props: {
         to="/$org/$project/issues/$id"
         params={props.base}
         search={{ event: event ?? undefined }}
+        resetScroll={false}
         class="btn"
         rel={rel}
       >
@@ -295,6 +300,7 @@ function IssueEvent() {
       to: "/$org/$project/issues/$id",
       params: params(),
       search: { event: target },
+      resetScroll: false,
     });
     return true;
   });
@@ -335,11 +341,26 @@ export const issueEventRoute = createRoute({
   component: IssueEvent,
 });
 
+/**
+ * The issue's events, the upper pane of the issue page: a list that scrolls on its own. Choosing a
+ * row shows that event in the pane below without moving the page.
+ */
 function IssueEvents() {
-  const params = useParams({ from: "/authed/$org/$project/issues/$id/events" });
+  const params = useParams({ from: "/authed/$org/$project/issues/$id" });
+  const search = useSearch({ strict: false }) as () => { event?: string };
   const events = useEvents(() => params().id);
   const rows = () => flatten(events.data);
   const sentinel = createSentinel(events);
+  const navigate = useNavigate();
+  // No `event` in the URL means the latest, the first row (the list is newest first).
+  const selected = () => search().event ?? rows()[0]?.eventID;
+  const choose = (eventID: string) =>
+    void navigate({
+      to: "/$org/$project/issues/$id",
+      params: params(),
+      search: { event: eventID },
+      resetScroll: false,
+    });
   return (
     <>
       <Show when={events.isError}>
@@ -358,7 +379,7 @@ function IssueEvents() {
       >
         <p class="muted empty">No events.</p>
       </Show>
-      <div class="scroll-x">
+      <div class="events-scroller">
         <table class="table events-table">
           <thead>
             <tr>
@@ -372,7 +393,17 @@ function IssueEvents() {
           <tbody>
             <For each={rows()}>
               {(event) => (
-                <tr>
+                <tr
+                  classList={{ selected: event.eventID === selected() }}
+                  aria-current={
+                    event.eventID === selected() ? "true" : undefined
+                  }
+                  onClick={(e) => {
+                    // The link handles its own clicks; the rest of the row selects too.
+                    if (!(e.target as Element).closest("a"))
+                      choose(event.eventID);
+                  }}
+                >
                   <td class="mono">
                     <Link
                       to="/$org/$project/issues/$id"
@@ -382,6 +413,7 @@ function IssueEvents() {
                         id: params().id,
                       }}
                       search={{ event: event.eventID }}
+                      resetScroll={false}
                     >
                       {event.eventID.slice(0, 12)}
                     </Link>
@@ -415,10 +447,18 @@ function IssueEvents() {
   );
 }
 
+/** The former Events tab: its URL now lands on the events pane of the issue page. */
 export const issueEventsRoute = createRoute({
   getParentRoute: () => issueRoute,
   path: "/events",
-  component: IssueEvents,
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/$org/$project/issues/$id",
+      params,
+      hash: "events",
+      replace: true,
+    });
+  },
 });
 
 function TagValues() {

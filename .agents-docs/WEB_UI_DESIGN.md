@@ -222,8 +222,13 @@ implemented in UI-d:
   - request, user, contexts (OS, browser, runtime, device), SDK, tags
   - raw JSON view and download
 
-**Events tab**
-- Paged event list, prev / next / oldest / latest navigation, deep link per event.
+**Issue events (above the event, no tabs)**
+- The issue page has no Details / Events tabs (owner request 2026-11-30). The issue's events are a
+  paged list that scrolls on its own (bounded height, sticky header) above the selected event.
+  Choosing a row, or the event id link, shows that event below without moving the page; the
+  selected row is highlighted (`aria-current`).
+- Prev / next / oldest / latest navigation and `[` / `]` keep the page position too. A deep link
+  per event (`?event=`). The former `/issues/$id/events` URL redirects to the page's `#events`.
 
 **Project Events tab**
 - `/$org/$project/events`: the project's events across issues, newest received first (time, level,

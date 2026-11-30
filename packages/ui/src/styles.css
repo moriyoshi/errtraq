@@ -291,9 +291,16 @@ select {
   margin-bottom: 1rem;
 }
 
-/* Below a tab strip: tall enough that switching to a short tab keeps the scroll position. */
-.tab-panel {
-  min-height: 100vh;
+/* The issue page's stacked panes: the event, then the issue's events. */
+.issue-pane + .issue-pane {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.issue-pane > h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
 }
 
 .toolbar .tabs {
@@ -1041,4 +1048,27 @@ dialog.help form {
 
 .rule-check {
   display: block;
+}
+
+/* The issue's events: a list that scrolls on its own above the event details. */
+.events-scroller {
+  max-height: 16rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.events-scroller thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+
+.events-table tbody tr {
+  cursor: pointer;
+}
+
+.events-table tbody tr.selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
