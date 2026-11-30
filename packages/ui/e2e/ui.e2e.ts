@@ -187,11 +187,16 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
     dialog.getByRole("heading", { name: /Breadcrumbs/ }),
   ).toBeVisible();
   const latestId = await dialog.locator(".meta .mono").first().textContent();
-  // Latest event: no newer one.
-  await expect(dialog.locator(".event-nav .btn.disabled")).toContainText([
-    "Newer",
-    "Latest",
-  ]);
+  // Latest event: no newer one. The buttons are icons, named by their labels.
+  const disabled = dialog.locator(".event-nav .btn.disabled");
+  await expect(disabled).toHaveCount(2);
+  expect(
+    await disabled.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("aria-label")),
+    ),
+  ).toEqual(["Newer", "Latest"]);
+  await expect(dialog.locator(".event-nav svg.icon")).toHaveCount(4);
+  await expect(dialog.locator(".event-nav")).toHaveText("");
   await dialog.getByRole("link", { name: "Older" }).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}/);
   await expect(dialog.locator(".meta .mono").first()).not.toHaveText(

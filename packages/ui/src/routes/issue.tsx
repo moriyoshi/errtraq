@@ -40,6 +40,7 @@ import { IssueTrend } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
 import { EventFilterBar } from "../components/EventFilterBar";
 import { EventView } from "../components/EventView";
+import { Icon, type IconName } from "../components/Icons";
 import { TagsPanel } from "../components/TagsPanel";
 import {
   type EventTerm,
@@ -295,16 +296,24 @@ function EventNav(props: {
   /** The URL search for showing another event, keeping the list's filters. */
   searchFor: (event: string) => IssueEventsSearch;
 }) {
+  // Icon buttons; the label stays the accessible name and the tooltip.
   const link = (
     label: string,
+    icon: IconName,
     event: string | null | undefined,
     rel: string,
   ) => (
     <Show
       when={event && event !== props.current}
       fallback={
-        <span class="btn disabled" aria-disabled="true">
-          {label}
+        <span
+          class="btn icon-btn disabled"
+          aria-disabled="true"
+          role="img"
+          aria-label={label}
+          title={label}
+        >
+          <Icon name={icon} />
         </span>
       }
     >
@@ -313,19 +322,21 @@ function EventNav(props: {
         params={props.base}
         search={props.searchFor(event ?? "")}
         resetScroll={false}
-        class="btn"
+        class="btn icon-btn"
         rel={rel}
+        aria-label={label}
+        title={label}
       >
-        {label}
+        <Icon name={icon} />
       </Link>
     </Show>
   );
   return (
     <nav class="event-nav" aria-label="Event navigation">
-      {link("Oldest", props.oldest, "first")}
-      {link("Older", props.previous, "prev")}
-      {link("Newer", props.next, "next")}
-      {link("Latest", props.latest, "last")}
+      {link("Oldest", "firstPage", props.oldest, "first")}
+      {link("Older", "arrowBack2", props.previous, "prev")}
+      {link("Newer", "playArrow", props.next, "next")}
+      {link("Latest", "lastPage", props.latest, "last")}
     </nav>
   );
 }
