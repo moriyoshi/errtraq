@@ -223,14 +223,26 @@ test("issue header layout and a modal that rises from below the viewport", async
   // Only the visible part scrolls: the scroll area (and its scrollbar) ends at the viewport edge.
   const body = await box(dialog.locator(".event-modal-body"));
   expect(Math.abs(body.y + body.height - 800)).toBeLessThanOrEqual(1);
-  // Two lanes when the view is wide: the exception and breadcrumbs left, the rest right.
+  // Two lanes when the view is wide: the exception left, the rest right; the breadcrumbs below
+  // both, across the full width.
   const main = dialog.locator(".event-lane-main");
   const side = dialog.locator(".event-lane-side");
   await expect(main.locator(".exception")).toBeVisible();
-  await expect(
-    main.getByRole("heading", { name: /Breadcrumbs/ }),
-  ).toBeVisible();
   await expect(side.getByRole("heading", { name: "Tags" })).toBeVisible();
+  const crumbs = dialog
+    .locator(".panel")
+    .filter({ has: page.getByRole("heading", { name: /Breadcrumbs/ }) });
+  await expect(main.locator(".panel", { hasText: "Breadcrumbs" })).toHaveCount(
+    0,
+  );
+  await expect(side.locator(".panel", { hasText: "Breadcrumbs" })).toHaveCount(
+    0,
+  );
+  const lanes = await box(dialog.locator(".event-lanes"));
+  const wide = await box(crumbs);
+  expect(Math.abs(wide.x - lanes.x)).toBeLessThan(2);
+  expect(Math.abs(wide.width - lanes.width)).toBeLessThan(2);
+  expect(wide.y).toBeGreaterThanOrEqual(lanes.y + lanes.height - 1);
   expect((await box(side)).x).toBeGreaterThan(
     (await box(main)).x + (await box(main)).width,
   );

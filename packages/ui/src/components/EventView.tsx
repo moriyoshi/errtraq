@@ -166,10 +166,11 @@ function Raw(props: { event: ErrtraqEvent }) {
 
 /** One stored event. Every payload field is optional and rendered as text only. */
 export function EventView(props: { event: ErrtraqEvent }) {
-  // The exception (or message) and the breadcrumbs go to the main lane; the other entries join
-  // the side lane.
+  // The exception (or message) goes to the main lane, the breadcrumbs below both lanes at full
+  // width, and the other entries join the side lane.
   const sections = createMemo(() => {
     const main: JSX.Element[] = [];
+    const wide: JSX.Element[] = [];
     const out: JSX.Element[] = [];
     for (const entry of props.event.entries) {
       if (entry.type === "exception") {
@@ -196,7 +197,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
         const parsed = breadcrumbsSchema.safeParse(entry.data);
         const values = parsed.success ? parsed.data : [];
         if (values.length)
-          main.push(
+          wide.push(
             <Section title={`Breadcrumbs (${values.length})`}>
               <Breadcrumbs values={values} />
             </Section>,
@@ -225,7 +226,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
         }
       }
     }
-    return { main, side: out };
+    return { main, wide, side: out };
   });
   const user = () => {
     const u = props.event.user;
@@ -317,6 +318,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
           </Show>
         </div>
       </div>
+      {sections().wide}
       <Raw event={props.event} />
     </div>
   );
