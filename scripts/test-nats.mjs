@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// Opt-in lane (`pnpm test:nats`): the queue contract over TCP against a local JetStream server.
+// Opt-in lane (`pnpm test:nats`): the queue contract over TCP against a local JetStream server, and
+// the standalone platform running grouped recording on it.
 // Skips, exit 0, when Docker is unavailable or the image is not present and cannot be pulled.
 // 2.12 is the first release with message scheduling (`Nats-Schedule: @at`), which producer delay uses.
 const docker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
@@ -65,6 +66,7 @@ try {
       "vitest",
       "run",
       "packages/adapters/queue-nats/src/contract.nats.test.ts",
+      "packages/cli/src/standalone-nats.e2e.test.ts",
     ],
     {
       stdio: "inherit",

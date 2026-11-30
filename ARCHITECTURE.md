@@ -209,6 +209,13 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   + 1); after that a message goes to the dead-letter queue `<queue>-dlq` or is deleted when none is
   configured. The queue and consumer come from `infra/modules/cloudflare/queues`; the consumer
   script is supplied by the Workers platform (M6g).
+- `queue-nats` (JetStream, pull, long-lived compute) serializes only its `record` physical queue: the stream's subjects are
+  split into `groupPartitions` partitions (`fnv1a(groupKey) mod N`) and each partition has one durable consumer with
+  `max_ack_pending: 1`, so the server allows one unacknowledged message per partition across every connection and a redelivery
+  precedes later messages. The record queue has no delay, always has a dead-letter stream (what releases a key behind a poison
+  message), and runs one message per handler call; every other queue is unordered. It implements `Queue.idle` (nothing running
+  here and nothing left in the consumed streams), which the standalone platform needs. Design and trade-offs:
+  `.agents-docs/KUBERNETES_DESIGN.md` section 3.5.
 - Push sources are driven by the platform entrypoint; pull sources need a long-lived process
   (standalone / container). Stack validation rejects pull-only queue + function-only compute.
 - **Claim-check**: ingest writes the raw envelope to BlobStore and enqueues a small reference,
@@ -1518,7 +1525,7 @@ First implementation round = **M0–M2** (plus `git init`).
   automated yet, see `TODO.md`).
 - **Infra-gen (M2)**: snapshot tests of generated `main.tf.json` per example stack;
   `terraform validate` on each generated root in CI; `errtraq validate` negative tests
-  (e.g. a pull-only queue, the in-memory queue, with Lambda-only compute is rejected; no NATS adapter exists).
+  (e.g. a pull-only queue, the in-memory queue or `queue-nats`, with Lambda-only compute is rejected).
 - **AWS (M3)**: `terraform apply` of `stacks/aws-dynamodb.ts` into a sandbox account, run the same E2E script against the function URL, `terraform destroy`.
 - **Archival crash-safety (M4)**: a fault-injection test kills the worker after each of the six
   steps in turn, reruns it, and asserts no event is lost, none is duplicated in Iceberg, and

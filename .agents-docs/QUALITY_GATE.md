@@ -57,8 +57,11 @@ pnpm test:nats
 
 This starts the pinned `nats:2.12.15-alpine` image by digest (`-js`, loopback ports only), runs
 `queueContract` against `queue-nats` (real-time delays through message scheduling, lease-lapse
-redelivery, competing consumers, drain on abort) plus a two-connection and a dead-letter test, and
-stops its container. It skips with a `SKIP:` line when Docker or the image is unavailable. The
+redelivery, competing consumers, drain on abort, and per-key serial delivery of the grouped `record`
+queue) plus a two-connection, a dead-letter, a grouped two-connection ordering and a poison-unblocks-the-key
+test, then `packages/cli/src/standalone-nats.e2e.test.ts` (two standalone processes' adapters on one
+server, one SQLite file and one blob directory, grouped recording from ingest to issues), and stops its
+container. It skips with a `SKIP:` line when Docker or the image is unavailable. The
 default `pnpm test` runs the same contract against an in-process JetStream stand-in
 (`packages/adapters/queue-nats/src/fake.testing.ts`); the real-server lane is what proves ack wait,
 `nak` delay, `max_deliver` and `Nats-Schedule` behaviour, so run it after changing the adapter.
@@ -98,7 +101,7 @@ It builds the `stacks/kubernetes-lane.ts` image from the checkout, installs the 
 Postgres, Valkey and NATS subcharts, plus a pinned versitygw S3 gateway, all in the run namespace)
 with `helm upgrade --install --wait`, and asserts rollout, the bootstrap Job, the real Sentry SDK
 through `kubectl port-forward` with a JWT minted from the run's key (`scripts/sdk-assertions.mjs`),
-the token issuer (a `private_key_jwt` client gets a token through a port-forward and the API accepts it, enforces its scope, and the issuer pod holds the signing key and no backing-service setting), a consumer pod killed mid-run (40 of 40 events counted once), one Job from each CronJob, and a
+the token issuer (a `private_key_jwt` client gets a token through a port-forward and the API accepts it, enforces its scope, and the issuer pod holds the signing key and no backing-service setting), the consumer and record pods (grouped recording on NATS, `stacks/kubernetes-lane.ts`) killed mid-run (40 of 40 events counted once), one Job from each CronJob, and a
 `helm upgrade` through the pre-upgrade hook. Isolation holds on every cluster: one namespace named
 `errtraq-k8sd-<random>` deleted in `finally` (also on failure), nothing cluster-scoped, only the
 image tags the run built are removed, and the namespace list is compared before and after. The

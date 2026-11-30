@@ -362,6 +362,7 @@ try {
     pgConsumer = secret(),
     pgApi = secret(),
     pgCron = secret(),
+    pgRecord = secret(),
     vk = secret(),
     nats = secret(),
     s3Key = `AK${secret().slice(0, 16)}`,
@@ -397,6 +398,7 @@ try {
       ERRTRAQ_DATABASE_URL_CONSUMER: `postgres://errtraq_consumer:${pgConsumer}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_DATABASE_URL_API: `postgres://errtraq_api:${pgApi}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_DATABASE_URL_CRON: `postgres://errtraq_cron:${pgCron}@${RELEASE}-postgresql:5432/errtraq`,
+      ERRTRAQ_DATABASE_URL_RECORD: `postgres://errtraq_record:${pgRecord}@${RELEASE}-postgresql:5432/errtraq`,
       ERRTRAQ_REDIS_URL: `redis://:${vk}@${RELEASE}-valkey:6379`,
       ERRTRAQ_NATS_CREDENTIALS: nats,
       ERRTRAQ_S3_ACCESS_KEY_ID: s3Key,
@@ -511,7 +513,7 @@ try {
 
   // 3. Rollout and bootstrap.
   const deployments = json(["get", "deployments"]).items;
-  for (const role of ["ingest", "api", "consumer", "issuer"])
+  for (const role of ["ingest", "api", "consumer", "record", "issuer"])
     assert.ok(
       deployments.some((d) => d.metadata.name === `${RELEASE}-${role}`),
       `deployment ${role}`,
@@ -620,6 +622,7 @@ try {
     ["api", "ERRTRAQ_DATABASE_URL_API"],
     ["consumer", "ERRTRAQ_DATABASE_URL_CONSUMER"],
     ["cron", "ERRTRAQ_DATABASE_URL_CRON"],
+    ["record", "ERRTRAQ_DATABASE_URL_RECORD"],
   ])
     for (const pod of podsOf(component)) {
       const names = envOfPod(pod);
@@ -970,7 +973,8 @@ try {
     "issuer (TLS in the pod): a private_key_jwt client and an mTLS client got tokens through port-forward; the API accepted them and enforced the scope; no certificate, another CA and a mismatched client were refused",
   );
 
-  // 5. The restart test: kill the consumer mid-run; no event is lost or double counted.
+  // 5. The restart test: kill the consumer and the record pod (grouped recording on queue-nats) mid-run;
+  // no event is lost or double counted.
   const burstUrl = `http://127.0.0.1:${ingestPort}/api/${projectPath.slice(1)}/envelope/?sentry_key=${dsn.username}`;
   const send = (n) =>
     Promise.all(
@@ -984,39 +988,54 @@ try {
         });
       }),
     );
-  const consumerPods = () =>
-    json(["get", "pods", "-l", "app.kubernetes.io/component=consumer"]).items;
-  const [victim] = consumerPods();
-  assert.ok(victim, "a consumer pod");
-  assert.ok((await send(1)).every((r) => r.status === 200));
-  must(
-    inNs([
-      "delete",
-      "pod",
-      victim.metadata.name,
-      "--grace-period=0",
-      "--force",
-      "--wait=false",
-    ]),
-    "delete consumer pod",
+  const queuePods = (component) =>
+    json(["get", "pods", "-l", `app.kubernetes.io/component=${component}`])
+      .items;
+  const victims = ["consumer", "record"].map((component) => {
+    const [victim] = queuePods(component);
+    assert.ok(victim, `a ${component} pod`);
+    return [component, victim];
+  });
+  // Grouped recording: the record workload consumes the record stream; the consumer produces to it.
+  assert.ok(
+    envOfPod(victims[1][1]).includes("ERRTRAQ_QUEUE_RECORD_NATS_STREAM"),
+    "the record pod is bound to the record stream",
   );
   assert.ok(
+    envOfPod(victims[0][1]).includes("ERRTRAQ_QUEUE_RECORD_NATS_STREAM"),
+    "the consumer pod is bound to the record stream it produces to",
+  );
+  assert.ok((await send(1)).every((r) => r.status === 200));
+  for (const [component, victim] of victims)
+    must(
+      inNs([
+        "delete",
+        "pod",
+        victim.metadata.name,
+        "--grace-period=0",
+        "--force",
+        "--wait=false",
+      ]),
+      `delete ${component} pod`,
+    );
+  assert.ok(
     (await send(2)).every((r) => r.status === 200),
-    "ingest keeps accepting while the consumer is down",
+    "ingest keeps accepting while the consumer and the record role are down",
   );
-  await waitFor(
-    () => {
-      const pods = consumerPods();
-      return (
-        pods.length === 1 &&
-        pods[0].metadata.name !== victim.metadata.name &&
-        pods[0].status.containerStatuses?.every((c) => c.ready)
-      );
-    },
-    "the replacement consumer pod to become ready",
-    180000,
-    1000,
-  );
+  for (const [component, victim] of victims)
+    await waitFor(
+      () => {
+        const pods = queuePods(component);
+        return (
+          pods.length === 1 &&
+          pods[0].metadata.name !== victim.metadata.name &&
+          pods[0].status.containerStatuses?.every((c) => c.ready)
+        );
+      },
+      `the replacement ${component} pod to become ready`,
+      180000,
+      1000,
+    );
   bearer = await token();
   await waitFor(
     async () =>
@@ -1027,7 +1046,9 @@ try {
     120000,
     1000,
   );
-  log("consumer killed mid-run: 40 of 40 events delivered, none duplicated");
+  log(
+    "consumer and record pods killed mid-run (grouped recording on NATS): 40 of 40 events delivered, none duplicated",
+  );
 
   // 6. Every CronJob once, by a Job created from it.
   const cronItems = json(["get", "cronjobs"]).items;

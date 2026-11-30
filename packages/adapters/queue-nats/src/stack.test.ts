@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { assertStackHelper } from "../../../../scripts/adapter-stack-check.js";
 import aws from "../../../../stacks/aws-dynamodb.js";
 import local from "../../../../stacks/local.js";
+import localNats from "../../../../stacks/local-nats.js";
 import {
   configSchema,
   natsCredentialsBinding,
@@ -44,14 +45,35 @@ describe("queue-nats in a stack", () => {
       "queue: Pull-only queues require long-lived compute",
     );
   });
-  it("rejects grouped recording, which the queue does not offer", () => {
-    const stack = {
-      ...withQueue(local, natsQueue({ servers })),
-      recordMode: "grouped",
-    } as StackConfig;
-    expect(issues(stack).join("\n")).toMatch(
-      /Grouped recording requires per-key serial delivery/,
-    );
+  it("accepts grouped recording on a long-lived platform: the record queue is its own, serialized per key", () => {
+    expect(issues(localNats)).toEqual([]);
+    expect(localNats.recordMode).toBe("grouped");
+    // Without the record role the stack is refused, never silently direct.
+    expect(
+      issues({
+        ...withQueue(local, natsQueue({ servers })),
+        recordMode: "grouped",
+      } as StackConfig).join("\n"),
+    ).toContain("Grouped recording requires the record role");
+    const selection = natsQueue({ servers });
+    expect(selection.manifest.capabilities.grouping).toBe("per-key-serial");
+    expect(selection.infra.topics?.routes.record).toEqual({
+      physical: "record",
+      producerBinding: natsStreamBinding("record"),
+      grouping: "per-key-serial",
+    });
+    expect(selection.infra.topics?.settings?.record).toEqual({
+      batchSize: 1,
+      dlq: { enabled: true, maxReceiveCount: 5 },
+    });
+    // Only the record queue is serialized; no other topic shares its physical queue.
+    for (const [topic, route] of Object.entries(
+      selection.infra.topics?.routes ?? {},
+    ))
+      if (topic !== "record") {
+        expect(route.grouping).toBeUndefined();
+        expect(route.physical).not.toBe("record");
+      }
   });
   it("describes an existing service: no module outputs, one stream binding per queue and no secret", () => {
     const selection = natsQueue({ servers });
@@ -64,6 +86,12 @@ describe("queue-nats in a stack", () => {
         purpose: "shared",
         value: "errtraq_shared",
       },
+      {
+        name: natsStreamBinding("record"),
+        kind: "env",
+        purpose: "record",
+        value: "errtraq_record",
+      },
     ]);
     expect(selection.infra.topics?.routes.ingest.producerBinding).toBe(
       natsStreamBinding("shared"),
@@ -72,7 +100,6 @@ describe("queue-nats in a stack", () => {
       batchSize: 10,
       dlq: { enabled: true, maxReceiveCount: 5 },
     });
-    expect(selection.infra.topics?.routes.record).toBeUndefined();
   });
   it("delivers a credential as a secret binding, by identifier or by value", () => {
     const byId = natsQueue({
@@ -80,8 +107,8 @@ describe("queue-nats in a stack", () => {
       auth: "token",
       secret: variable("nats_token"),
     });
-    expect(byId.infra.bindings).toHaveLength(2);
-    expect(byId.infra.bindings[1]).toMatchObject({
+    expect(byId.infra.bindings).toHaveLength(4);
+    expect(byId.infra.bindings[2]).toMatchObject({
       name: natsCredentialsBinding("shared"),
       kind: "secret",
       purpose: "shared",
@@ -95,7 +122,7 @@ describe("queue-nats in a stack", () => {
       })
         .infra.bindings.filter((b) => b.kind === "secret")
         .map((b) => b.purpose),
-    ).toEqual(["ingest", "archive_project", "notifications"]);
+    ).toEqual(["ingest", "archive_project", "notifications", "record"]);
     expect(byId.config).toMatchObject({ secretDelivery: "identifier" });
     const byValue = natsQueue({
       servers,
@@ -114,6 +141,13 @@ describe("queue-nats in a stack", () => {
     expect(() => natsQueue({ servers, secret: variable("x") })).toThrow(
       '"none" takes no secret',
     );
+  });
+  it("bounds the partition count", () => {
+    expect(configSchema.parse({ servers }).groupPartitions).toBe(16);
+    expect(() => configSchema.parse({ servers, groupPartitions: 0 })).toThrow();
+    expect(() =>
+      configSchema.parse({ servers, groupPartitions: 257 }),
+    ).toThrow();
   });
   it("validates the config", () => {
     expect(() => configSchema.parse({ servers: ["http://x"] })).toThrow();

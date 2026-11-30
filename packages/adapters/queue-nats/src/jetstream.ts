@@ -38,6 +38,13 @@ const CONSUMER_NOT_FOUND = 10014;
 const isApiError = (error: unknown, code: number): boolean =>
   error instanceof JetStreamApiError && error.code === code;
 
+function assertAckPending(spec: ConsumerSpec, actual: number | undefined) {
+  if (spec.maxAckPending !== undefined && actual !== spec.maxAckPending)
+    throw new Error(
+      `NATS consumer ${spec.stream}/${spec.name} has max_ack_pending ${actual}, expected ${spec.maxAckPending}: grouped delivery depends on it`,
+    );
+}
+
 /** Collect a pull request's messages, closing it shortly after the first (a batch window). */
 const BATCH_WINDOW_MS = 15;
 
@@ -88,7 +95,8 @@ class JetStreamTransport implements NatsTransport {
   }
   async ensureConsumer(spec: ConsumerSpec): Promise<void> {
     try {
-      await this.jsm.consumers.info(spec.stream, spec.name);
+      const info = await this.jsm.consumers.info(spec.stream, spec.name);
+      assertAckPending(spec, info.config.max_ack_pending);
       return;
     } catch (error) {
       if (!isApiError(error, CONSUMER_NOT_FOUND)) throw error;
@@ -101,11 +109,17 @@ class JetStreamTransport implements NatsTransport {
         filter_subject: spec.filterSubject,
         ack_wait: nanos(spec.ackWaitSec * 1000),
         max_deliver: spec.maxDeliver,
+        ...(spec.maxAckPending === undefined
+          ? {}
+          : { max_ack_pending: spec.maxAckPending }),
       });
     } catch (error) {
-      await this.jsm.consumers.info(spec.stream, spec.name).catch(() => {
-        throw error;
-      });
+      const info = await this.jsm.consumers
+        .info(spec.stream, spec.name)
+        .catch(() => {
+          throw error;
+        });
+      assertAckPending(spec, info.config.max_ack_pending);
     }
   }
   async publish(
@@ -164,6 +178,14 @@ class JetStreamTransport implements NatsTransport {
       close();
     }
     return found.map(wrap);
+  }
+  async streamMessages(stream: string): Promise<number> {
+    try {
+      return (await this.jsm.streams.info(stream)).state.messages;
+    } catch (error) {
+      if (isApiError(error, STREAM_NOT_FOUND)) return 0;
+      throw error;
+    }
   }
   async close(): Promise<void> {
     await this.nc.drain();

@@ -21,7 +21,7 @@ errtraq creates none of its backing services. You provide:
 
 - PostgreSQL, MySQL or libSQL for the store;
 - Redis or Valkey for the KV (rate counters and markers; a memory KV cannot be shared by replicas);
-- NATS JetStream for the queue (`natsQueue`; use `mode: "per-topic"` when the stack has alerts). The credential is optional: with `auth: "none"` the pods receive only the stream names, and with `token`, `userpass` or `creds` plus a `secret` each role that uses the queue also receives the credential Secret. Use a credential for anything but a trusted network;
+- NATS JetStream for the queue (`natsQueue`; use `mode: "per-topic"` when the stack has alerts). The credential is optional: with `auth: "none"` the pods receive only the stream names, and with `token`, `userpass` or `creds` plus a `secret` each role that uses the queue also receives the credential Secret. Use a credential for anything but a trusted network. `recordMode: "grouped"` works with it: add the `record` role, and the record queue is delivered in order per issue (one JetStream stream whose subjects are split into `groupPartitions` partitions, default 16, each with one consumer that holds one message in flight). The partition count caps the record stage's concurrency and cannot change while the queue holds messages;
 - an S3-compatible bucket with path-style addressing;
 - an ingress controller or Gateway API implementation, TLS and DNS, and a CNI that enforces NetworkPolicy.
 

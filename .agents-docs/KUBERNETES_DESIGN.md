@@ -285,8 +285,8 @@ this proposal revisits the first two because Kubernetes is the first target wher
 
 Requirements from the `Queue` port: at-least-once, idempotent on `eventId`; `capabilities` of `delivery: "pull"`, `maxBytes`,
 `delay`, `dlq`, `visibilityTimeout`, `grouping`. Grouped recording (`recordMode: "grouped"`, `record` topic) needs
-`per-key-serial` and is **not offered** on the first adapter (direct mode only, like `queue-cf`: "Grouped recording requires per-key
-serial delivery" is the validation message, never emulated). Claim-check keeps messages tiny.
+`per-key-serial`. It was not offered by the first slice of `queue-nats` (direct mode only, like `queue-cf`) and is offered since the
+follow-up below ("Grouped delivery on JetStream"); never emulated on a queue that cannot serialize. Claim-check keeps messages tiny.
 
 | | `queue-redis` (Streams, consumer groups) | `queue-nats` (JetStream) | SQS or Pub/Sub pulled from the cluster |
 |---|---|---|---|
@@ -295,7 +295,7 @@ serial delivery" is the validation message, never emulated). Claim-check keeps m
 | Retry delay | needs a delayed set (`ZADD` score, mover) or a requeue: custom code | `NakWithDelay` (a native retry delay) | SQS visibility change (works); Pub/Sub none |
 | DLQ | custom: attempt count from `XPENDING`, move to a dead stream | `MaxDeliver` plus advisory subject or a republish: configurable stream | native redrive / dead-letter topic |
 | Durability | Redis AOF, async replication: acknowledged messages can be lost on failover; acceptable only because claim-check recovery republishes staged envelopes | replicated, `file` storage, fsync policy: stronger | cloud-grade |
-| Per-key serial | hard (one stream per partition, consumer pinned) | doable (subject partitioning, `MaxAckPending: 1` per partition consumer) but not first | SQS FIFO only |
+| Per-key serial | hard (one stream per partition, consumer pinned) | subject partitioning, `max_ack_pending: 1` per partition consumer (implemented, see "Grouped delivery on JetStream") | SQS FIFO only |
 | Client | `node-redis` already used by `kv-redis` TCP, no new dependency | `nats` (nats.js), pure JS, Node-only here | existing `aws-signing` / `gcp-auth` for REST |
 | Emulator test | Valkey container exists (`pnpm test:redis`) | `nats:2` container (single binary, `-js`) | winterbaume has SQS; Pub/Sub emulator exists |
 
@@ -317,7 +317,44 @@ Contract suite and tests (CLAUDE.md: new port behaviour extends the contract sui
   on. The real-server contract run is a separate lane, `pnpm test:nats` (container `nats:2` with `-js`), which **prints `SKIP`
   when Docker or the image is absent**, like `test:redis` and `test:postgres`. It is not part of `pnpm test`.
 - Stack tests: validation accepts `queue-nats` with a long-lived platform and rejects it with function compute
-  (`Pull-only queues require long-lived compute`), and rejects `recordMode: "grouped"` with it.
+  (`Pull-only queues require long-lived compute`), accepts `recordMode: "grouped"` with the `record` role, and rejects it
+  without the role.
+
+**Grouped delivery on JetStream (follow-up to K8s-b).** What the port requires: messages with one `groupKey` are delivered in
+queue acceptance order, and no second live batch for that key is dispatched until the first is settled or its lease (ack wait)
+lapses; other keys proceed; a batch may hold several keys; still at-least-once (expired lease, crash, redelivery can overlap).
+The record handler tolerates this and fails a poison record plus the later unprocessed ones of its group.
+
+Options compared:
+
+| | A. Partitioned subjects, one consumer per partition, `max_ack_pending: 1` (chosen) | B. One consumer, ordering by `max_ack_pending` alone | C. Leases in a KV bucket (one owner per partition) | D. Pinned-client priority groups |
+|---|---|---|---|---|
+| Serial guarantee | server-enforced: at most one unacknowledged message per partition, across every connection | none: `max_ack_pending: 1` on one consumer serializes everything, there is no per-key notion | adapter-enforced, fenced by a lease that can expire under a running handler | one puller per partition, but `max_ack_pending` must be above one to batch, which breaks order on a partial nak |
+| Throughput | partitions x one message at a time; `groupPartitions` (default 16, max 256) is the concurrency | one message at a time in all | batches of many, per partition | batches, per partition |
+| Pods come and go | nothing to rebalance: every replica pulls every partition, the server hands the next message to whichever pull request waits; a dead pod's message returns after ack wait | same | ownership must be moved on join, leave and crash (lease expiry), with fencing | pin moves after `priority_timeout`; a new pin can take new messages while the old batch is still pending |
+| Poison message | blocks its partition (the keys that hash to it) through `maxDeliveryAttempts` deliveries with the existing backoff (250 ms doubling), then moves to the DLQ and the key continues | blocks everything | blocks the owned partition | blocks the partition |
+| New code | partition hash, N consumers, `max_ack_pending` check | none | lease protocol and fencing | needs a newer server and client |
+
+A is chosen: the only option where the server, not errtraq, guarantees the serialization, and nothing outside JetStream is needed.
+Costs, stated plainly: (1) a partition serializes all keys that hash to it, so two issues can delay each other (false sharing);
+(2) every message is its own handler call (no multi-record `recordEvents` groups, which is only an optimization of the record
+stage); (3) throughput is bounded by `groupPartitions` divided by the handler latency; (4) changing `groupPartitions` re-maps keys,
+so it is fixed once messages are stored (drain first). A redelivery (nak, with or without delay) stays pending and so precedes
+any later message of the partition: order holds across retries, which the grouped contract case checks against a real server.
+
+Mapping: the `record` topic is its own physical queue `record` (stream `<prefix>_record`, subjects `<prefix>.record.msg.<p>`,
+`p = fnv1a(groupKey) mod groupPartitions`, consumers `<prefix>_record_pull_<p>` filtered on one partition subject with
+`max_ack_pending: 1`). Producers publish a group's messages one at a time per partition so the stream order is the send order. The
+record queue has no scheduled messages (a producer `delaySec` is a `RangeError`: a delayed message would overtake later ones;
+`capabilities.physicalQueues.record.delay` is false), always has a dead-letter stream (like SQS FIFO and Pub/Sub ordered queues:
+it is what unblocks a key), and a missing `groupKey` is rejected as on the memory queue. An existing consumer whose
+`max_ack_pending` is not 1 is refused, not adopted (an operator-provisioned queue, `provision: false`, must create the
+partition consumers with `max_ack_pending: 1` itself). Other physical queues are unchanged (one work-queue stream, one consumer,
+unordered), so `capabilities.grouping` is `per-key-serial` with `physicalQueues` telling which.
+
+`Queue.idle`: used by the standalone platform for its bounded graceful shutdown (it refuses a queue without it). Implemented by
+`queue-nats` as "no handler running in this process and no message left in the streams this process consumes" (a stream's
+message count covers undelivered, unacknowledged and scheduled messages).
 
 ## 4. Identity and grants
 
@@ -404,7 +441,7 @@ entrypoint, with the container command selecting the bundle. Kubernetes uses it 
 Default `pnpm test` stays daemon-free. Layers, cheapest first:
 
 1. **Pure TypeScript, always on**: platform config schema tests and validation negative tests (pull-only queue with function
-   compute, grouped recording with `queue-nats`, `proxyAuth` plain headers without a shared secret, a role requiring scope
+   compute, grouped recording without the `record` role, `proxyAuth` plain headers without a shared secret, a role requiring scope
    enforcement), the values generator (stack in, values object out), and snapshot tests of `values.generated.yaml` per example
    stack under `stacks/` (a `stacks/kubernetes.ts`, `kubernetes-split.ts`, `kubernetes-single-pod.ts`), in the style of the
    Terraform root snapshots. A **no-secret-in-output** test greps generated files for the canary secrets used by the other

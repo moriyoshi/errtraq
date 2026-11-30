@@ -1,8 +1,8 @@
 import type { Queue } from "@moriyoshi/errtraq-core";
 import { queueContract } from "@moriyoshi/errtraq-testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeJetStream } from "./fake.testing.js";
-import { NatsQueue, namesFor } from "./queue.js";
+import { NatsQueue, namesFor, partitionOf } from "./queue.js";
 import { configSchema } from "./stack.js";
 
 const topics = {
@@ -10,6 +10,7 @@ const topics = {
   "archive.project": { physical: "shared" },
   notifications: { physical: "shared" },
   contract: { physical: "shared" },
+  record: { physical: "record", grouping: "per-key-serial" as const },
 };
 const settings = {
   servers: ["nats://localhost:4222"],
@@ -30,6 +31,7 @@ export function makeQueue(
 
 describe("queue-nats on the in-process JetStream fake", () => {
   queueContract((): Queue => makeQueue(), {
+    groupedTopic: "record",
     realTimeDelay: true,
     redeliversAfterLapse: { timeoutMs: 10000 },
   });
@@ -44,7 +46,11 @@ describe("queue-nats behaviour", () => {
       delivery: "pull",
       delay: true,
       dlq: true,
-      grouping: "none",
+      grouping: "per-key-serial",
+      physicalQueues: {
+        shared: { grouping: "none", delay: true },
+        record: { grouping: "per-key-serial", delay: false },
+      },
       retentionSec: 604800,
     });
     expect(queue.capabilities.maxBytes).toBe(65536 - 8192);
@@ -206,5 +212,194 @@ describe("queue-nats behaviour", () => {
       controller.abort();
       await running;
     }
+  });
+});
+
+describe("queue-nats grouped delivery", () => {
+  const run = (
+    queue: NatsQueue,
+    handler: Parameters<NatsQueue["pull"]["run"]>[0],
+  ) => {
+    const controller = new AbortController();
+    return {
+      controller,
+      done: queue.pull.run(handler, controller.signal),
+    };
+  };
+  it("maps a group to a stable partition", () => {
+    expect(partitionOf("issue-a", 16)).toBe(partitionOf("issue-a", 16));
+    expect(partitionOf("", 16)).toBe(0x811c9dc5 % 16);
+    expect(partitionOf("a", 1)).toBe(0);
+    const spread = new Set(
+      Array.from({ length: 200 }, (_, i) => partitionOf(`issue-${i}`, 16)),
+    );
+    expect(spread.size).toBe(16);
+  });
+  it("provisions one consumer per partition with one message in flight, and no schedules", async () => {
+    const fake = new FakeJetStream();
+    const queue = makeQueue(fake, { groupPartitions: 4 });
+    await queue.producer.send("record", [{ key: "a", groupKey: "g", body: 1 }]);
+    const stream = fake.streams.get("errtraq_record");
+    expect(stream?.spec).toMatchObject({
+      workQueue: true,
+      schedules: false,
+      subjects: ["errtraq.record.msg.*"],
+    });
+    expect(fake.streams.has("errtraq_record_dlq")).toBe(true);
+    const consumers = [...fake.consumers].filter(([key]) =>
+      key.startsWith("errtraq_record/"),
+    );
+    expect(consumers.map(([, c]) => c.spec.maxAckPending)).toEqual([
+      1, 1, 1, 1,
+    ]);
+    expect(consumers.map(([, c]) => c.spec.filterSubject)).toEqual(
+      [0, 1, 2, 3].map((p) => `errtraq.record.msg.${p}`),
+    );
+    // The unordered queue is untouched.
+    expect(fake.streams.has("errtraq_shared")).toBe(false);
+  });
+  it("stores a group's messages on its partition, in send order", async () => {
+    const fake = new FakeJetStream();
+    const queue = makeQueue(fake, { groupPartitions: 8 });
+    await queue.producer.send(
+      "record",
+      Array.from({ length: 6 }, (_, i) => ({
+        key: `e${i}`,
+        groupKey: "issue-1",
+        body: i,
+      })),
+    );
+    const subject = `errtraq.record.msg.${partitionOf("issue-1", 8)}`;
+    const stored = fake.stored("errtraq_record", subject);
+    expect(
+      stored.map((m) => JSON.parse(new TextDecoder().decode(m.data)).key),
+    ).toEqual(["e0", "e1", "e2", "e3", "e4", "e5"]);
+  });
+  it("rejects a delay and a missing group key on a grouped topic", async () => {
+    const queue = makeQueue();
+    await expect(
+      queue.producer.send("record", [{ key: "a", groupKey: "g", body: 1 }], {
+        delaySec: 5,
+      }),
+    ).rejects.toThrow(RangeError);
+    await expect(
+      queue.producer.send("record", [{ key: "a", body: 1 }]),
+    ).rejects.toThrow("requires a group key");
+  });
+  it("hands a grouped queue one message per call", async () => {
+    const queue = makeQueue(new FakeJetStream(), { groupPartitions: 1 });
+    await queue.producer.send(
+      "record",
+      ["a", "b", "c"].map((key) => ({ key, groupKey: "g", body: 1 })),
+    );
+    const sizes: number[] = [];
+    const { controller, done } = run(queue, async (batch) => {
+      sizes.push(batch.length);
+      return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+    });
+    try {
+      await vi.waitFor(() => expect(sizes).toHaveLength(3));
+      expect(sizes).toEqual([1, 1, 1]);
+    } finally {
+      controller.abort();
+      await done;
+    }
+  });
+  it("lets a poison message block only its partition until it is dead-lettered, then releases the key", async () => {
+    const fake = new FakeJetStream();
+    const queue = makeQueue(fake, {
+      maxDeliveryAttempts: 2,
+      groupPartitions: 1,
+    });
+    await queue.producer.send("record", [
+      { key: "poison", groupKey: "g", body: 1 },
+      { key: "after", groupKey: "g", body: 2 },
+    ]);
+    const seen: string[] = [];
+    const { controller, done } = run(queue, async (batch) => {
+      const first = batch[0];
+      if (!first) return [];
+      seen.push(`${first.message.key}#${first.attempt}`);
+      return [
+        {
+          deliveryId: first.id,
+          action:
+            first.message.key === "poison"
+              ? ("retry" as const)
+              : ("ack" as const),
+        },
+      ];
+    });
+    try {
+      await vi.waitFor(() => expect(seen).toContain("after#1"), {
+        timeout: 5000,
+      });
+      // The key is blocked behind the poison message through all its attempts, in order.
+      expect(seen).toEqual(["poison#1", "poison#2", "after#1"]);
+      expect(fake.stored("errtraq_record_dlq")).toHaveLength(1);
+    } finally {
+      controller.abort();
+      await done;
+    }
+  });
+  it("reports idle only when nothing is stored or running", async () => {
+    const queue = makeQueue(new FakeJetStream(), { groupPartitions: 1 });
+    expect(await queue.idle()).toBe(true);
+    await queue.producer.send("record", [{ key: "a", groupKey: "g", body: 1 }]);
+    expect(await queue.idle()).toBe(false);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started = false;
+    const { controller, done } = run(queue, async (batch) => {
+      started = true;
+      await gate;
+      return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+    });
+    try {
+      await vi.waitFor(() => expect(started).toBe(true));
+      expect(await queue.idle()).toBe(false);
+      release?.();
+      await vi.waitFor(async () => expect(await queue.idle()).toBe(true));
+    } finally {
+      release?.();
+      controller.abort();
+      await done;
+    }
+  });
+  it("rejects a conflicting grouping of one physical queue", () => {
+    expect(
+      () =>
+        new NatsQueue({
+          transport: new FakeJetStream(),
+          config: configSchema.parse(settings),
+          topics: {
+            a: { physical: "x", grouping: "per-key-serial" },
+            b: { physical: "x" },
+          },
+        }),
+    ).toThrow("Conflicting physical queue grouping");
+  });
+  it("refuses a consumer that exists with another max_ack_pending", async () => {
+    const fake = new FakeJetStream();
+    await fake.ensureConsumer({
+      stream: "s",
+      name: "c",
+      filterSubject: "x",
+      ackWaitSec: 5,
+      maxDeliver: 3,
+      maxAckPending: 100,
+    });
+    await expect(
+      fake.ensureConsumer({
+        stream: "s",
+        name: "c",
+        filterSubject: "x",
+        ackWaitSec: 5,
+        maxDeliver: 3,
+        maxAckPending: 1,
+      }),
+    ).rejects.toThrow("max_ack_pending");
   });
 });

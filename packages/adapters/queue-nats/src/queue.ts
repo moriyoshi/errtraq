@@ -23,6 +23,9 @@ export interface Names {
   /** Scheduled messages sit here until due; unique token per message. */
   scheduleSubject(token: string): string;
   dlqSubject: string;
+  /** A grouped queue stores a message on one partition subject and has a consumer per partition. */
+  partitionSubject(partition: number): string;
+  partitionConsumer(partition: number): string;
 }
 /** Names derived from the prefix and the physical queue, the way the other queues derive theirs. */
 export function namesFor(prefix: string, physical: string): Names {
@@ -35,10 +38,25 @@ export function namesFor(prefix: string, physical: string): Names {
     subject: `${subjects}.msg`,
     scheduleSubject: (token) => `${subjects}.sched.${token}`,
     dlqSubject: `${subjects}.dlq`,
+    partitionSubject: (partition) => `${subjects}.msg.${partition}`,
+    partitionConsumer: (partition) => `${base}_pull_${partition}`,
   };
 }
 
-type TopicMap = Record<string, { physical: string }>;
+/** FNV-1a over the UTF-8 bytes: stable across processes, versions and languages. */
+export function partitionOf(groupKey: string, partitions: number): number {
+  let hash = 0x811c9dc5;
+  for (const byte of encoder.encode(groupKey)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % partitions;
+}
+
+type TopicMap = Record<
+  string,
+  { physical: string; grouping?: "per-key-serial" | "none" }
+>;
 export interface NatsQueueOptions {
   transport: NatsTransport;
   config: ResolvedConfig;
@@ -56,6 +74,13 @@ type Outcome =
   | { kind: "done"; results: BatchResult }
   | { kind: "failed" }
   | { kind: "abandoned" };
+/** What one physical queue is: its names, and whether it is serialized per group. */
+interface Physical {
+  names: Names;
+  grouped: boolean;
+  /** Dead-letter stream present: configured, and always for a grouped queue. */
+  dlq: boolean;
+}
 interface Entry {
   message: FetchedMessage;
   delivery: Delivery;
@@ -74,7 +99,10 @@ export class NatsQueue implements Queue {
   private readonly consumes: readonly string[] | undefined;
   private readonly logger: Pick<Logger, "error" | "warn">;
   private readonly token: () => string;
-  private ready: Promise<void> | undefined;
+  private readonly ready = new Map<string, Promise<void>>();
+  private readonly groupedPhysicals: ReadonlySet<string>;
+  /** Handler invocations running in this process (`idle`). */
+  private running = 0;
   constructor(options: NatsQueueOptions) {
     this.transport = options.transport;
     this.config = options.config;
@@ -88,14 +116,66 @@ export class NatsQueue implements Queue {
       warn: (message, fields) => console.warn(message, fields),
     };
     this.token = options.token ?? (() => crypto.randomUUID());
+    const grouping = new Map<string, boolean>();
+    for (const route of Object.values(this.topics ?? {})) {
+      const grouped = route.grouping === "per-key-serial";
+      const old = grouping.get(route.physical);
+      if (old !== undefined && old !== grouped)
+        throw new Error("Conflicting physical queue grouping");
+      grouping.set(route.physical, grouped);
+    }
+    this.groupedPhysicals = new Set(
+      [...grouping].flatMap(([physical, grouped]) =>
+        grouped ? [physical] : [],
+      ),
+    );
     this.capabilities = {
       delivery: "pull",
       maxBytes: this.transport.maxPayload - NATS_ENVELOPE_RESERVE_BYTES,
       delay: true,
       dlq: this.config.dlq,
-      grouping: "none",
+      grouping: this.groupedPhysicals.size ? "per-key-serial" : "none",
       retentionSec: this.config.retentionSec,
+      ...(this.groupedPhysicals.size
+        ? {
+            physicalQueues: Object.fromEntries(
+              this.physicals().map((physical) => {
+                const grouped = this.groupedPhysicals.has(physical);
+                return [
+                  physical,
+                  {
+                    grouping: grouped
+                      ? ("per-key-serial" as const)
+                      : ("none" as const),
+                    // A scheduled message would overtake the ones sent after it.
+                    delay: !grouped,
+                  },
+                ];
+              }),
+            ),
+          }
+        : {}),
     };
+  }
+  private describe(physical: string): Physical {
+    const grouped = this.groupedPhysicals.has(physical);
+    return {
+      names: namesFor(this.config.streamPrefix, physical),
+      grouped,
+      dlq: this.config.dlq || grouped,
+    };
+  }
+  /** True when no message is stored or in flight on the queues this process consumes. */
+  async idle(): Promise<boolean> {
+    if (this.running > 0) return false;
+    for (const physical of this.consumes ?? this.physicals())
+      if (
+        (await this.transport.streamMessages(
+          this.describe(physical).names.stream,
+        )) > 0
+      )
+        return false;
+    return true;
   }
   private physical(topic: string): string {
     if (!this.topics) return "shared";
@@ -110,56 +190,81 @@ export class NatsQueue implements Queue {
       ? [...new Set(Object.values(this.topics).map((t) => t.physical))]
       : ["shared"];
   }
-  /** Create what is absent, once. Existing streams and consumers are left as the operator has them. */
-  private ensure(): Promise<void> {
+  /** Create what is absent, once per physical queue. Existing streams and consumers are left as the operator has them. */
+  private ensure(physical: string): Promise<void> {
     if (!this.config.provision) return Promise.resolve();
-    this.ready ??= (async () => {
-      for (const physical of this.physicals()) {
-        const names = namesFor(this.config.streamPrefix, physical);
-        const base: Omit<StreamSpec, "name" | "subjects" | "maxAgeSec"> = {
-          storage: this.config.storage,
-          replicas: this.config.replicas,
-          workQueue: true,
-          schedules: true,
-        };
-        await this.transport.ensureStream({
-          ...base,
-          name: names.stream,
-          subjects: [names.subject, names.scheduleSubject("*")],
-          maxAgeSec: this.config.retentionSec,
-        });
-        if (this.config.dlq)
-          await this.transport.ensureStream({
-            ...base,
-            name: names.dlqStream,
-            subjects: [names.dlqSubject],
-            maxAgeSec: this.config.dlqRetentionSec,
-            workQueue: false,
-            schedules: false,
-          });
-        await this.transport.ensureConsumer({
-          stream: names.stream,
-          name: names.consumer,
-          filterSubject: names.subject,
-          ackWaitSec: this.config.ackWaitSec,
-          // One more than the dead-letter attempt: a worker that dies on the last attempt, or a
-          // failed dead-letter move, is retried by one more delivery that goes straight to the DLQ.
-          maxDeliver: this.config.maxDeliveryAttempts + 1,
-        });
-      }
-    })().catch((error) => {
-      this.ready = undefined;
-      throw error;
+    let ready = this.ready.get(physical);
+    if (!ready) {
+      ready = this.provision(physical).catch((error) => {
+        this.ready.delete(physical);
+        throw error;
+      });
+      this.ready.set(physical, ready);
+    }
+    return ready;
+  }
+  private async provision(physical: string): Promise<void> {
+    const { names, grouped, dlq } = this.describe(physical);
+    const base: Omit<StreamSpec, "name" | "subjects" | "maxAgeSec"> = {
+      storage: this.config.storage,
+      replicas: this.config.replicas,
+      workQueue: true,
+      schedules: !grouped,
+    };
+    await this.transport.ensureStream({
+      ...base,
+      name: names.stream,
+      subjects: grouped
+        ? [`${names.subject}.*`]
+        : [names.subject, names.scheduleSubject("*")],
+      maxAgeSec: this.config.retentionSec,
     });
-    return this.ready;
+    if (dlq)
+      await this.transport.ensureStream({
+        ...base,
+        name: names.dlqStream,
+        subjects: [names.dlqSubject],
+        maxAgeSec: this.config.dlqRetentionSec,
+        workQueue: false,
+        schedules: false,
+      });
+    const consumer = {
+      stream: names.stream,
+      ackWaitSec: this.config.ackWaitSec,
+      // One more than the dead-letter attempt: a worker that dies on the last attempt, or a
+      // failed dead-letter move, is retried by one more delivery that goes straight to the DLQ.
+      maxDeliver: this.config.maxDeliveryAttempts + 1,
+    };
+    if (grouped)
+      // One consumer per partition, one message in flight on it: that is the serial delivery.
+      for (
+        let partition = 0;
+        partition < this.config.groupPartitions;
+        partition++
+      )
+        await this.transport.ensureConsumer({
+          ...consumer,
+          name: names.partitionConsumer(partition),
+          filterSubject: names.partitionSubject(partition),
+          maxAckPending: 1,
+        });
+    else
+      await this.transport.ensureConsumer({
+        ...consumer,
+        name: names.consumer,
+        filterSubject: names.subject,
+      });
   }
 
   producer: Queue["producer"] = {
     send: async (topic, messages, options) => {
       const physical = this.physical(topic);
+      const { names, grouped } = this.describe(physical);
       const delay = options?.delaySec ?? 0;
       if (!Number.isFinite(delay) || delay < 0)
         throw new RangeError("Invalid queue delay");
+      if (grouped && delay > 0)
+        throw new RangeError("A grouped queue does not support delay");
       const encoded = messages.map((message) => {
         validateQueueBody(message.body);
         if (
@@ -167,21 +272,49 @@ export class NatsQueue implements Queue {
           (typeof message.groupKey !== "string" || !message.groupKey)
         )
           throw new TypeError("Invalid group key");
+        if (grouped && !message.groupKey)
+          throw new TypeError("Grouped topic requires a group key");
         const json = JSON.stringify(message);
         const bytes = encoder.encode(json ?? "");
         if (json === undefined || bytes.byteLength > this.capabilities.maxBytes)
           throw new Error("Message exceeds queue maxBytes");
-        return bytes;
+        return {
+          bytes,
+          subject: grouped
+            ? names.partitionSubject(
+                partitionOf(
+                  message.groupKey as string,
+                  this.config.groupPartitions,
+                ),
+              )
+            : names.subject,
+        };
       });
-      await this.ensure();
-      const names = namesFor(this.config.streamPrefix, physical);
+      await this.ensure(physical);
       const headers = { [TOPIC_HEADER]: topic };
+      if (grouped) {
+        // Acceptance order within a group is the send order: one publish at a time per partition
+        // (the groups' partitions are independent, so those run side by side).
+        const byPartition = new Map<string, Uint8Array[]>();
+        for (const { bytes, subject } of encoded)
+          byPartition.set(subject, [
+            ...(byPartition.get(subject) ?? []),
+            bytes,
+          ]);
+        await Promise.all(
+          [...byPartition].map(async ([subject, items]) => {
+            for (const data of items)
+              await this.transport.publish(subject, data, { headers });
+          }),
+        );
+        return;
+      }
       const at = delay > 0 ? new Date(Date.now() + delay * 1000) : undefined;
       for (let i = 0; i < encoded.length; i += 32)
         await Promise.all(
           encoded
             .slice(i, i + 32)
-            .map((data) =>
+            .map(({ bytes: data }) =>
               at
                 ? this.transport.publish(
                     names.scheduleSubject(this.token()),
@@ -197,26 +330,51 @@ export class NatsQueue implements Queue {
   pull: NonNullable<Queue["pull"]> = {
     run: async (handler, signal) => {
       if (signal.aborted) return;
-      await this.ensure();
+      const physicals = this.consumes ?? this.physicals();
+      await Promise.all(physicals.map((physical) => this.ensure(physical)));
       await Promise.all(
-        (this.consumes ?? this.physicals()).map((physical) =>
-          this.loop(physical, handler, signal),
-        ),
+        physicals.flatMap((physical) => {
+          const description = this.describe(physical);
+          return description.grouped
+            ? Array.from({ length: this.config.groupPartitions }, (_, p) =>
+                this.loop(
+                  description,
+                  physical,
+                  description.names.partitionConsumer(p),
+                  1,
+                  handler,
+                  signal,
+                ),
+              )
+            : [
+                this.loop(
+                  description,
+                  physical,
+                  description.names.consumer,
+                  this.config.batchSize,
+                  handler,
+                  signal,
+                ),
+              ];
+        }),
       );
     },
   };
 
   private async loop(
+    description: Physical,
     physical: string,
+    consumer: string,
+    batch: number,
     handler: BatchHandler,
     signal: AbortSignal,
   ): Promise<void> {
-    const names = namesFor(this.config.streamPrefix, physical);
+    const { names } = description;
     while (!signal.aborted) {
       let fetched: FetchedMessage[];
       try {
-        fetched = await this.transport.fetch(names.stream, names.consumer, {
-          max: this.config.batchSize,
+        fetched = await this.transport.fetch(names.stream, consumer, {
+          max: batch,
           expiresMs: 5000,
           signal,
         });
@@ -237,7 +395,8 @@ export class NatsQueue implements Queue {
         });
         continue;
       }
-      if (fetched.length) await this.process(names, fetched, handler, signal);
+      if (fetched.length)
+        await this.process(description, fetched, handler, signal);
     }
   }
 
@@ -267,11 +426,13 @@ export class NatsQueue implements Queue {
   }
 
   private async process(
-    names: Names,
+    description: Physical,
     fetched: FetchedMessage[],
     handler: BatchHandler,
     signal: AbortSignal,
   ): Promise<void> {
+    const { names } = description;
+    this.running++;
     const heartbeat = setInterval(
       () => {
         for (const message of fetched) message.working();
@@ -282,9 +443,9 @@ export class NatsQueue implements Queue {
       const entries: Entry[] = [];
       for (const message of fetched) {
         const entry = this.decode(names, message);
-        if (!entry) await this.exhaust(names, message, "undecodable");
+        if (!entry) await this.exhaust(description, message, "undecodable");
         else if (message.deliveryCount > this.config.maxDeliveryAttempts)
-          await this.exhaust(names, message, "attempts exhausted");
+          await this.exhaust(description, message, "attempts exhausted");
         else entries.push(entry);
       }
       if (!entries.length) return;
@@ -300,13 +461,14 @@ export class NatsQueue implements Queue {
         for (const entry of entries) {
           const single = await this.invoke(handler, [entry.delivery], signal);
           if (single.kind === "abandoned") return;
-          await this.settle(names, [entry], single);
+          await this.settle(description, [entry], single);
         }
         return;
       }
-      await this.settle(names, entries, outcome);
+      await this.settle(description, entries, outcome);
     } finally {
       clearInterval(heartbeat);
+      this.running--;
     }
   }
 
@@ -350,7 +512,7 @@ export class NatsQueue implements Queue {
   }
 
   private async settle(
-    names: Names,
+    description: Physical,
     entries: Entry[],
     outcome: Outcome,
   ): Promise<void> {
@@ -364,7 +526,9 @@ export class NatsQueue implements Queue {
         // A lost confirmation only means a redelivery, which handlers tolerate.
         acks.push(message.ack().catch(() => {}));
       } else if (delivery.attempt >= this.config.maxDeliveryAttempts) {
-        acks.push(this.exhaust(names, message, "handler failed", delivery));
+        acks.push(
+          this.exhaust(description, message, "handler failed", delivery),
+        );
       } else if (result?.action === "retry") {
         message.nak(Math.round((result.delaySec ?? 0) * 1000));
       } else {
@@ -376,7 +540,7 @@ export class NatsQueue implements Queue {
 
   /** Move to the dead-letter stream, then acknowledge; without a DLQ the message is dropped loudly. */
   private async exhaust(
-    names: Names,
+    { names, dlq }: Physical,
     message: FetchedMessage,
     reason: string,
     delivery?: Delivery,
@@ -388,7 +552,7 @@ export class NatsQueue implements Queue {
       reason,
       ...(delivery ? { topic: delivery.topic, key: delivery.message.key } : {}),
     };
-    if (!this.config.dlq) {
+    if (!dlq) {
       this.logger.error(
         "Dropping queue message after maximum attempts",
         fields,

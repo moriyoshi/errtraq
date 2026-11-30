@@ -19,7 +19,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Queue | In-memory | `queue-memory` | `memoryQueue` |
 | Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
 | Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
-| Queue | NATS JetStream (pull, durable consumer; an existing server, 2.12 or later; no grouped mode) | `queue-nats` | `natsQueue` from `queue-nats/stack` |
+| Queue | NATS JetStream (pull, durable consumer; an existing server, 2.12 or later; grouped mode on its own `record` queue) | `queue-nats` | `natsQueue` from `queue-nats/stack` |
 | Queue | Cloudflare Queues (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
 | Blob store | Filesystem | `blob-fs` | `fsBlob` |
 | Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` (provisions an AWS bucket), `existingS3Blob` (an existing S3-compatible bucket, key pair as secrets) |
@@ -61,7 +61,7 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | not yet |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
-Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract against a real server and validates with the standalone platform, but has not yet been run end to end through it. MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
+Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract (including per-key serial delivery of the `record` queue) against a real server, and runs end to end through the standalone platform (two processes sharing one server, grouped recording; `pnpm test:nats`) and the Kubernetes platform (`pnpm test:k8s-emulated`). MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
 platforms has not been verified yet. On Kubernetes they are the supported choice: every backing service is one you run, and the platform creates none.
 
 ## Planned

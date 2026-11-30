@@ -53,6 +53,13 @@ describe("Kubernetes build", () => {
     expect(api).toContain("ERRTRAQ_UI_DIR");
     expect(api).not.toContain("errtraq-platform-cloud-run");
     expect(api).not.toContain("@aws-sdk/client-sqs");
+    // The selected queue's runtime (NATS JetStream) is in every workload that builds the adapters.
+    expect(api).toContain("Errtraq-Topic");
+    const consumer = await readFile(
+      resolve(output, "consumer/index.mjs"),
+      "utf8",
+    );
+    expect(consumer).toContain("Errtraq-Topic");
   }, 120000);
 
   it("builds the archive and the API into an image of their own with DuckDB and baked extensions (K-D6)", async () => {

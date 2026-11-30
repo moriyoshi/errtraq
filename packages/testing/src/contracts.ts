@@ -2158,6 +2158,11 @@ export interface QueueContractOptions extends ContractOptions {
    * `timeoutMs`. Queues without a lease (memory) leave this out.
    */
   redeliversAfterLapse?: { timeoutMs: number };
+  /**
+   * The topic the grouped-delivery cases send to, for a queue that serializes only some physical
+   * queues; absent, "contract" (every topic of a queue that is grouped throughout).
+   */
+  groupedTopic?: string;
   /** Deliver a platform event to push.handle; the source applies acknowledgements. */
   deliverPush?: (
     queue: Queue,
@@ -2176,6 +2181,7 @@ export function queueContract(
       const queue = await factory();
       expect(["none", "per-key-serial"]).toContain(queue.capabilities.grouping);
     });
+    const groupedTopic = options.groupedTopic ?? "contract";
     it("serializes each group while allowing other groups to make progress", async () => {
       const q = await factory();
       if (
@@ -2200,7 +2206,7 @@ export function queueContract(
         }
         return [{ deliveryId: item.id, action: "ack" as const }];
       };
-      await q.producer.send("contract", [
+      await q.producer.send(groupedTopic, [
         { key: "first", groupKey: "a", body: null },
         { key: "second", groupKey: "a", body: null },
         { key: "other", groupKey: "b", body: null },
@@ -2221,6 +2227,67 @@ export function queueContract(
         release?.();
         controller.abort();
         await Promise.all([one, two]);
+      }
+    });
+    it("keeps each group in send order and never overlaps one group, under competing consumers", async () => {
+      const q = await factory();
+      if (
+        q.capabilities.grouping !== "per-key-serial" ||
+        !q.pull ||
+        options.skip?.pull
+      )
+        return;
+      const controller = new AbortController();
+      const groups = ["a", "b", "c"];
+      const perGroup = 12;
+      const live = new Map<string, number>();
+      const order = new Map<string, string[]>();
+      let overlapped = false;
+      const handler = async (batch: Delivery[]) => {
+        const inBatch = new Set(batch.map((d) => d.message.groupKey ?? ""));
+        for (const group of inBatch) {
+          if ((live.get(group) ?? 0) > 0) overlapped = true;
+          live.set(group, (live.get(group) ?? 0) + 1);
+        }
+        for (const d of batch) {
+          const group = d.message.groupKey ?? "";
+          order.set(group, [...(order.get(group) ?? []), d.message.key]);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        for (const group of inBatch)
+          live.set(group, (live.get(group) ?? 1) - 1);
+        return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+      };
+      const sent = groups.flatMap((group) =>
+        Array.from({ length: perGroup }, (_, i) => ({
+          key: `${group}${i}`,
+          groupKey: group,
+          body: i,
+        })),
+      );
+      // Interleaved across groups, in order within each.
+      sent.sort((x, y) => Number(x.body) - Number(y.body));
+      await q.producer.send(groupedTopic, sent);
+      const runs = [
+        q.pull.run(handler, controller.signal),
+        q.pull.run(handler, controller.signal),
+      ];
+      try {
+        await vi.waitFor(
+          () =>
+            expect(
+              [...order.values()].reduce((n, keys) => n + keys.length, 0),
+            ).toBe(groups.length * perGroup),
+          { timeout: 15000 },
+        );
+        expect(overlapped).toBe(false);
+        for (const group of groups)
+          expect(order.get(group)).toEqual(
+            Array.from({ length: perGroup }, (_, i) => `${group}${i}`),
+          );
+      } finally {
+        controller.abort();
+        await Promise.all(runs);
       }
     });
     it("exposes exactly the consumer shapes declared by capabilities", async () => {

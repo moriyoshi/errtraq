@@ -50,12 +50,16 @@ const clientJwks = process.env.ERRTRAQ_K8S_LANE_CLIENT_JWKS
 export default defineStack({
   name: "errtraq-k8s-lane",
   providers: {},
+  // Grouped recording through queue-nats: the consumer only normalizes and queues, the record role
+  // (one consumer per partition of the record stream, one message in flight each) writes issues.
+  recordMode: "grouped",
   variables: {
     ERRTRAQ_DATABASE_URL: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_INGEST: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_API: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_CONSUMER: { type: "string", sensitive: false },
     ERRTRAQ_DATABASE_URL_CRON: { type: "string", sensitive: false },
+    ERRTRAQ_DATABASE_URL_RECORD: { type: "string", sensitive: false },
     ERRTRAQ_REDIS_URL: { type: "string", sensitive: false },
     ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
     ERRTRAQ_S3_ACCESS_KEY_ID: { type: "string", sensitive: false },
@@ -65,8 +69,24 @@ export default defineStack({
   platform: kubernetes({
     // The lane overrides repository and tag at install time; no registry holds this image.
     image: "errtraq.invalid/lane/errtraq",
-    roles: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"],
-    split: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"],
+    roles: [
+      "ingest",
+      "api",
+      "consumer",
+      "record",
+      "cron",
+      "issuer",
+      "bootstrap",
+    ],
+    split: [
+      "ingest",
+      "api",
+      "consumer",
+      "record",
+      "cron",
+      "issuer",
+      "bootstrap",
+    ],
     publicIngestUrl: "https://ingest.errtraq-lane.invalid",
     rateLimit: null,
     // One pod per role and no HorizontalPodAutoscaler: a local cluster has no metrics-server (the
@@ -75,6 +95,7 @@ export default defineStack({
       ingest: { replicas: 1, autoscaling: { enabled: false } },
       api: { replicas: 1, autoscaling: { enabled: false } },
       consumer: { replicas: 1, autoscaling: { enabled: false } },
+      record: { replicas: 1, autoscaling: { enabled: false } },
       issuer: { replicas: 1, autoscaling: { enabled: false } },
     },
     issuers: [
@@ -125,6 +146,7 @@ export default defineStack({
       api: variable("ERRTRAQ_DATABASE_URL_API"),
       consumer: variable("ERRTRAQ_DATABASE_URL_CONSUMER"),
       cron: variable("ERRTRAQ_DATABASE_URL_CRON"),
+      record: variable("ERRTRAQ_DATABASE_URL_RECORD"),
     },
   }),
   queue: natsQueue({

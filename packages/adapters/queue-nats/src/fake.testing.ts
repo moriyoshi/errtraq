@@ -43,7 +43,15 @@ export class FakeJetStream implements NatsTransport {
   }
   async ensureConsumer(spec: ConsumerSpec): Promise<void> {
     const key = `${spec.stream}/${spec.name}`;
-    if (this.consumers.has(key)) return;
+    const existing = this.consumers.get(key);
+    if (existing) {
+      if (
+        spec.maxAckPending !== undefined &&
+        existing.spec.maxAckPending !== spec.maxAckPending
+      )
+        throw new Error(`consumer ${key} has another max_ack_pending`);
+      return;
+    }
     this.consumers.set(key, { spec });
     this.created.push(`consumer:${key}`);
   }
@@ -92,15 +100,44 @@ export class FakeJetStream implements NatsTransport {
     const out: FetchedMessage[] = [];
     while (!options.signal.aborted && Date.now() < deadline) {
       const now = Date.now();
-      for (const stored of stream.messages) {
+      // Like the server: a delivered message stays pending (also while a nak delay runs) until it
+      // is acknowledged or exhausted, and a redelivery goes before a message not yet delivered.
+      const pending = () =>
+        stream.messages.filter(
+          (m) =>
+            m.subject === spec.filterSubject &&
+            m.deliveries > 0 &&
+            m.deliveries < spec.maxDeliver + (m.leaseUntil > now ? 1 : 0),
+        ).length;
+      const redeliveries = stream.messages.filter(
+        (m) => m.subject === spec.filterSubject && m.deliveries > 0,
+      );
+      const candidates = [
+        ...redeliveries,
+        ...stream.messages.filter(
+          (m) => m.subject === spec.filterSubject && m.deliveries === 0,
+        ),
+      ];
+      for (const stored of candidates) {
         if (out.length >= options.max) break;
         if (
-          stored.subject !== spec.filterSubject ||
           stored.availableAt > now ||
           stored.leaseUntil > now ||
           stored.deliveries >= spec.maxDeliver
         )
           continue;
+        if (
+          spec.maxAckPending !== undefined &&
+          stored.deliveries === 0 &&
+          pending() >= spec.maxAckPending
+        )
+          break;
+        if (
+          spec.maxAckPending !== undefined &&
+          stored.deliveries > 0 &&
+          out.length >= spec.maxAckPending
+        )
+          break;
         stored.deliveries++;
         stored.leaseUntil = now + spec.ackWaitSec * 1000;
         out.push(this.wrap(stream, stored, spec));
@@ -135,6 +172,9 @@ export class FakeJetStream implements NatsTransport {
         if (current()) stored.leaseUntil = Date.now() + spec.ackWaitSec * 1000;
       },
     };
+  }
+  async streamMessages(stream: string): Promise<number> {
+    return this.streams.get(stream)?.messages.length ?? 0;
   }
   async close(): Promise<void> {}
 }

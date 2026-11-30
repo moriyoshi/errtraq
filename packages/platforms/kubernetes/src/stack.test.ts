@@ -206,10 +206,36 @@ describe("queue rules on a cluster", () => {
     const stack = swap(sharedStack, { blob: fsBlob({ root: "/data" }) });
     expect(issues(stack).join("\n")).toContain("writable-filesystem");
   });
-  it("rejects grouped recording, which the queue does not offer", () => {
+  it("rejects grouped recording without the record role, accepts it with the role (queue-nats serializes per key)", () => {
     expect(
       issues(swap(sharedStack, { recordMode: "grouped" })).join("\n"),
-    ).toContain("Grouped recording requires per-key serial delivery");
+    ).toContain("Grouped recording requires the record role");
+    const grouped = swap(sharedStack, {
+      recordMode: "grouped",
+      platform: kubernetes({
+        image,
+        imageDigest:
+          "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        roles: ["ingest", "api", "consumer", "record", "cron", "bootstrap"],
+        split: ["record", "bootstrap"],
+        exposure: {
+          kind: "gateway-api",
+          host: "errtraq.example.com",
+          tlsSecretName: "errtraq-tls",
+          parentRefs: [{ name: "public", namespace: "gateway-system" }],
+        },
+      }),
+    });
+    expect(issues(grouped)).toEqual([]);
+    const { values } = kubernetesValues(resolveStack(grouped as never));
+    const workloads = values.workloads as Record<
+      string,
+      { env: Record<string, string> }
+    >;
+    // The record workload is a consumer of the grouped queue and a producer of nothing else.
+    expect(Object.keys(workloads.record?.env ?? {})).toContain(
+      "ERRTRAQ_QUEUE_RECORD_NATS_STREAM",
+    );
   });
   it("accepts a queue without a credential: the env stream binding proves each role's use (K-D8)", () => {
     const stack = swap(kubernetesStack, {

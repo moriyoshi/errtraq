@@ -16,6 +16,11 @@ export interface ConsumerSpec {
   filterSubject: string;
   ackWaitSec: number;
   maxDeliver: number;
+  /**
+   * Consumer `max_ack_pending`; absent, the server default. A consumer that exists with another
+   * value is a configuration error, not something to adopt (`ensureConsumer` rejects it).
+   */
+  maxAckPending?: number;
 }
 export interface FetchedMessage {
   data: Uint8Array;
@@ -42,7 +47,10 @@ export interface NatsTransport {
   readonly maxPayload: number;
   /** Create the stream when absent; an existing stream is never modified. */
   ensureStream(spec: StreamSpec): Promise<void>;
-  /** Create the durable pull consumer when absent; an existing consumer is never modified. */
+  /**
+   * Create the durable pull consumer when absent; an existing consumer is never modified, but one
+   * whose `max_ack_pending` differs from `spec.maxAckPending` (when given) is rejected.
+   */
   ensureConsumer(spec: ConsumerSpec): Promise<void>;
   publish(
     subject: string,
@@ -58,5 +66,7 @@ export interface NatsTransport {
     consumer: string,
     options: { max: number; expiresMs: number; signal: AbortSignal },
   ): Promise<FetchedMessage[]>;
+  /** Messages the stream still holds (unacknowledged, undelivered or scheduled); 0 when it is absent. */
+  streamMessages(stream: string): Promise<number>;
   close(): Promise<void>;
 }

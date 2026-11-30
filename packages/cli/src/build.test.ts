@@ -37,6 +37,7 @@ import issuerStack from "../../../stacks/aws-dynamodb-issuer.js";
 import perTopic from "../../../stacks/aws-dynamodb-per-topic.js";
 import local from "../../../stacks/local.js";
 import localArchive from "../../../stacks/local-archive.js";
+import localNats from "../../../stacks/local-nats.js";
 import {
   buildStack,
   DUCKDB_NODE_API_VERSION,
@@ -972,6 +973,34 @@ describe("built stacks", () => {
       buildStack(local, repo, output, resolve(repo, "stacks/local.ts")),
     ).rejects.toThrow("Invalid generated Dockerfile");
   }, 30000);
+  it("bundles the NATS queue runtime into a standalone bundle only when the stack selects it", async () => {
+    const withNats = join(temp, "local-nats");
+    await buildStack(
+      localNats,
+      repo,
+      withNats,
+      resolve(repo, "stacks/local-nats.ts"),
+    );
+    const natsMeta = JSON.parse(
+      await readFile(join(withNats, "shared/meta.json"), "utf8"),
+    ) as { inputs: Record<string, unknown> };
+    const natsInputs = Object.keys(natsMeta.inputs).join("\n");
+    expect(natsInputs).toContain("packages/adapters/queue-nats/");
+    expect(natsInputs).not.toContain("packages/adapters/queue-memory/");
+    const natsBundle = await readFile(
+      join(withNats, "shared/index.mjs"),
+      "utf8",
+    );
+    expect(natsBundle).toContain("@nats-io/jetstream");
+    expect(natsBundle).toContain("Errtraq-Topic");
+    await assertNoLocalPaths(withNats);
+    // The in-process queue's stack carries no NATS client code.
+    const output = join(temp, "local-without-nats");
+    await buildStack(local, repo, output, resolve(repo, "stacks/local.ts"));
+    const bundle = await readFile(join(output, "shared/index.mjs"), "utf8");
+    expect(bundle).not.toContain("Errtraq-Topic");
+    expect(bundle).not.toContain("jetstream");
+  }, 60000);
   it("copies the UI into the standalone container and points the platform at it", async () => {
     const source = join(temp, "standalone-ui-src");
     await mkdir(join(source, "assets"), { recursive: true });

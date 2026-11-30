@@ -79,6 +79,13 @@ export const configSchema = z.strictObject({
   maxDeliveryAttempts: z.number().int().min(1).max(1000).default(5),
   dlq: z.boolean().default(true),
   dlqRetentionSec: z.number().int().min(60).max(31_536_000).default(1_209_600),
+  /**
+   * Partitions of a grouped physical queue (the `record` queue): a message goes to partition
+   * `fnv1a(groupKey) mod groupPartitions`, each partition has one consumer with `max_ack_pending: 1`.
+   * Concurrency of the grouped stage is bounded by this number. Fixed once the queue holds
+   * messages: changing it re-maps keys, so drain the queue first.
+   */
+  groupPartitions: z.number().int().min(1).max(256).default(16),
   /** Most messages handed to the handler in one call. */
   batchSize: z.number().int().min(1).max(256).default(10),
   /** After an abort, how long to wait for an in-flight handler before giving up its messages. */
@@ -103,8 +110,9 @@ export const manifest: AdapterManifest = {
     // Ack wait is extended by in-progress acks while a handler lives, so there is no fixed
     // visibility bound for stack validation to size.
     visibilityTimeout: false,
-    // Grouped recording needs per-key serial delivery, which this first slice does not offer.
-    grouping: "none",
+    // The `record` physical queue is serialized per group key (partitioned subjects, one consumer
+    // with `max_ack_pending: 1` each); the others are unordered. Design: KUBERNETES_DESIGN.md 3.5.
+    grouping: "per-key-serial",
   },
 };
 
@@ -113,15 +121,17 @@ const PHYSICAL = {
     ingest: "shared",
     "archive.project": "shared",
     notifications: "shared",
+    record: "record",
   },
   "per-topic": {
     ingest: "ingest",
     "archive.project": "archive_project",
     notifications: "notifications",
+    record: "record",
   },
 } as const satisfies Record<
   ResolvedConfig["mode"],
-  Record<Exclude<RoutedTopic, "record">, string>
+  Record<RoutedTopic, string>
 >;
 
 function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
@@ -142,15 +152,23 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         physical: physical.notifications,
         producerBinding: natsStreamBinding(physical.notifications),
       },
+      record: {
+        physical: physical.record,
+        producerBinding: natsStreamBinding(physical.record),
+        grouping: "per-key-serial",
+      },
     },
     settings: Object.fromEntries(
       keys.map((key) => [
         key,
         {
-          batchSize: config.batchSize,
-          dlq: config.dlq
-            ? { enabled: true, maxReceiveCount: config.maxDeliveryAttempts }
-            : { enabled: false },
+          // A grouped partition holds one message in flight: no batches, and always a dead-letter
+          // stream (it is what unblocks a key behind a poison message).
+          batchSize: key === physical.record ? 1 : config.batchSize,
+          dlq:
+            config.dlq || key === physical.record
+              ? { enabled: true, maxReceiveCount: config.maxDeliveryAttempts }
+              : { enabled: false },
         },
       ]),
     ),
