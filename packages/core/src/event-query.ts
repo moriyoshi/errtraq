@@ -62,6 +62,29 @@ async function drain(
   }
 }
 
+/** One filter term: `level`, `environment` and `release` match those fields, any other key a tag. */
+export interface EventFilterTerm {
+  key: string;
+  value: string;
+}
+
+/** Rows one filtered listing may examine, and the underlying requests it may issue. */
+export const FILTER_EXAMINE_ROWS = 1000;
+export const FILTER_EXAMINE_REQUESTS = 20;
+
+/** Exact, case-sensitive match of every term (AND). */
+export function matchesEventFilter(
+  event: StoredEvent,
+  filter: readonly EventFilterTerm[],
+): boolean {
+  return filter.every(({ key, value }) => {
+    if (key === "level") return event.level === value;
+    if (key === "environment") return event.environment === value;
+    if (key === "release") return event.release === value;
+    return Object.hasOwn(event.tags, key) && event.tags[key] === value;
+  });
+}
+
 export interface EventQueryServiceOptions {
   store: Pick<ActiveStore, "events" | "meta">;
   /** Absent means a single tier: every call passes straight through to the active store. */
@@ -152,6 +175,56 @@ export class EventQueryService {
           ? encodeCursor(scope, [last.receivedAt, last.eventId])
           : null,
     };
+  }
+
+  /**
+   * `listByIssue` keeping only the rows that match every filter term, newest or oldest first as
+   * the query says. The walk goes through the federated `listByIssue` of the issue's own index
+   * (never a table scan), asking each time for exactly the matches still needed, so a page never
+   * holds more matches than `limit` and its `nextCursor` is an exact resume point: concatenating
+   * the pages gives the filtered list with nothing skipped or repeated.
+   *
+   * The walk stops when `limit` matches are held, the source is exhausted, or the examine budget
+   * (`FILTER_EXAMINE_ROWS` rows or `FILTER_EXAMINE_REQUESTS` requests) is spent. Like
+   * `ProjectRepo.listByOrg`, a page can therefore be short, or even empty, while `nextCursor` is
+   * non-null: the caller must follow the cursor until it is null. With an empty filter this is
+   * `listByIssue`.
+   */
+  async listByIssueFiltered(
+    query: EventQuery,
+    filter: readonly EventFilterTerm[],
+    options: { examineRows?: number; examineRequests?: number } = {},
+  ): Promise<EventPage> {
+    if (filter.length === 0) return this.listByIssue(query);
+    const limit = pageLimit(query.limit);
+    const maxRows = options.examineRows ?? FILTER_EXAMINE_ROWS;
+    const maxRequests = options.examineRequests ?? FILTER_EXAMINE_REQUESTS;
+    const matches: StoredEvent[] = [];
+    const { after, cursor: first, ...rest } = query;
+    let cursor = first;
+    let examined = 0;
+    for (let requests = 0; ; ) {
+      const page = await this.listByIssue({
+        ...rest,
+        // `after` and `cursor` are exclusive; the cursor takes over once the walk has moved.
+        ...(after && cursor === undefined ? { after } : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+        limit: limit - matches.length,
+      });
+      requests++;
+      examined += page.items.length;
+      for (const row of page.items)
+        if (matchesEventFilter(row, filter)) matches.push(row);
+      cursor = page.nextCursor ?? undefined;
+      if (!page.hasMore || !page.nextCursor)
+        return { items: matches, hasMore: false, nextCursor: null };
+      if (
+        matches.length >= limit ||
+        examined >= maxRows ||
+        requests >= maxRequests
+      )
+        return { items: matches, hasMore: true, nextCursor: page.nextCursor };
+    }
   }
 
   /** `hintTs` (for example `issue.lastEventReceivedAt`) lets an engine prune to one day. */

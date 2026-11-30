@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatEventTerms,
+  parseEventTerms,
   parseSearch,
   stringifySearch,
   validateEventsSearch,
+  validateIssueEventsSearch,
   validateIssueSearch,
+  withEventTerm,
 } from "./search";
 
 describe("validateIssueSearch", () => {
@@ -45,5 +49,67 @@ describe("validateEventsSearch", () => {
     expect(validateEventsSearch({ range: "all" })).toEqual({});
     expect(validateEventsSearch({ range: "2y" })).toEqual({});
     expect(validateEventsSearch({})).toEqual({});
+  });
+});
+
+describe("issue events filter search", () => {
+  it("round-trips terms through the query grammar", () => {
+    const terms = [
+      { key: "environment", value: "prod" },
+      { key: "ua", value: "Mozilla Firefox" },
+    ];
+    const text = formatEventTerms(terms);
+    expect(text).toBe('environment:prod ua:"Mozilla Firefox"');
+    expect(parseEventTerms(text)).toEqual(terms);
+    expect(parseEventTerms("")).toEqual([]);
+  });
+
+  it("rejects what the server would reject", () => {
+    for (const text of [
+      "boom",
+      "!a:b",
+      "a:!b",
+      "a:b*",
+      "a:[b,c]",
+      ":b",
+      "a:",
+      'a:"b',
+      'a:"b"c',
+      Array.from({ length: 11 }, (_, i) => `k${i}:v`).join(" "),
+    ])
+      expect(parseEventTerms(text), text).toBeUndefined();
+  });
+
+  it("validates range and q beside event, dropping defaults and junk", () => {
+    expect(
+      validateIssueEventsSearch({
+        event: "abc",
+        range: "24h",
+        q: " environment:prod   release:r1 ",
+      }),
+    ).toEqual({ event: "abc", range: "24h", q: "environment:prod release:r1" });
+    expect(
+      validateIssueEventsSearch({ event: "", range: "all", q: "  " }),
+    ).toEqual({});
+    expect(validateIssueEventsSearch({ range: "3y", q: "free text" })).toEqual(
+      {},
+    );
+    expect(validateIssueEventsSearch({ event: 5, q: 7 })).toEqual({});
+  });
+});
+
+describe("withEventTerm", () => {
+  it("adds a term, replacing one on the same key, and keeps event and range", () => {
+    const first = withEventTerm(
+      { event: "e1", range: "7d" },
+      { key: "environment", value: "prod" },
+    );
+    expect(first).toEqual({ event: "e1", range: "7d", q: "environment:prod" });
+    expect(withEventTerm(first, { key: "release", value: "r 1" }).q).toBe(
+      'environment:prod release:"r 1"',
+    );
+    expect(withEventTerm(first, { key: "environment", value: "dev" }).q).toBe(
+      "environment:dev",
+    );
   });
 });

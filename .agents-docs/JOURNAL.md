@@ -2992,3 +2992,10 @@ Built to the owner's K-D6 ("support only workload identity scenarios"). Gate: `p
 ## 2026-11-30 — Project events list: statsPeriod and overflow messages
 
 * Event rows carry no summary column, so the list fetches the overflow payload blobs of the current page (4 at a time) and derives `message` as the inline path does; a bad blob logs a warning and leaves `message` empty. `statsPeriod` (`<n>s|m|h|d|w`) maps to `from` and is exclusive with `start`/`end`, as in Sentry. `full` and `sample` remain 400. The UI keeps the range in `?range=`. Implemented by a Sonnet subagent, reviewed by Claude.
+
+## 2026-11-30 — Issue events: filters and a virtualized list (owner request)
+
+* `EventQueryService.listByIssueFiltered` keeps cursors exact by asking each underlying page for `limit - matches` rows; the cost is that a filtered page can be short or empty with a cursor (budget 1000 rows / 20 requests). The UI chains fetches (cap 10), then shows "Keep searching". No store or schema change: event rows already carry level, environment, release and tags.
+* The UI validates `q` with the same grammar as the server's `query=`, so a hand-edited URL drops the filter instead of producing a 400. Same-key terms replace each other (two values on one key match nothing).
+* Solid pitfall: `createEffect(on(() => [search().range, search().q]))` re-fired on every URL change (the search memo returns a new object) and reset the list scroll when an event was chosen; a string memo for the filter key fixed it.
+* Virtualization is a small helper (`ui/src/lib/virtual.ts`, fixed 36px rows, spacer rows inside the table) instead of a dependency. Earlier the same day: the Details / Events tabs were replaced by a scrolling event list above the selected event; a `tabindex` on the scroller would have made the browser scroll the focused box into view on every row click. Implemented by a Sonnet subagent, reviewed by Claude.

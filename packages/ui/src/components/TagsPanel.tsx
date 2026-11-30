@@ -7,6 +7,8 @@ import { percent, percentLabel } from "../lib/series";
 export function TagsPanel(props: {
   tags: readonly Tag[];
   base: { org: string; project: string; id: string };
+  /** Clicking a value filters the issue's events by it. */
+  onFilter?: (term: { key: string; value: string }) => void;
 }) {
   return (
     <section
@@ -44,9 +46,33 @@ export function TagsPanel(props: {
                     {(value) => (
                       <li>
                         <div class="tag-row">
-                          <span class="tag-value ellipsis" title={value.value}>
-                            {value.value}
-                          </span>
+                          <Show
+                            when={props.onFilter}
+                            fallback={
+                              <span
+                                class="tag-value ellipsis"
+                                title={value.value}
+                              >
+                                {value.value}
+                              </span>
+                            }
+                          >
+                            {(onFilter) => (
+                              <button
+                                type="button"
+                                class="link tag-value ellipsis"
+                                title={`Filter events by ${tag.key}:${value.value}`}
+                                onClick={() =>
+                                  onFilter()({
+                                    key: tag.key,
+                                    value: value.value,
+                                  })
+                                }
+                              >
+                                {value.value}
+                              </button>
+                            )}
+                          </Show>
                           <span class="tag-count">
                             {value.count}{" "}
                             <span class="muted">

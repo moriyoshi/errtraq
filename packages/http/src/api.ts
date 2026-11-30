@@ -13,6 +13,7 @@ import {
   type ErasureRequest,
   type ErasureService,
   type ErasureStatus,
+  type EventFilterTerm,
   type EventId,
   EventQueryService,
   type FacetKey,
@@ -92,6 +93,79 @@ const EVENTS_PERIOD_UNIT_MS: Record<string, number> = {
   d: 86_400_000,
   w: 604_800_000,
 };
+
+/** Most terms one `query=` of the issue events route may carry. */
+const EVENTS_QUERY_MAX_TERMS = 10;
+
+/**
+ * The issue events `query=`: space-separated `key:value` terms (ANDed), a value optionally in
+ * double quotes so it can hold spaces. Free text, `!` negation, `*` wildcards, `[a,b]` lists,
+ * empty keys or values and more than ten terms are rejected, never ignored.
+ */
+function parseEventsQuery(text: string): EventFilterTerm[] {
+  const terms: EventFilterTerm[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (/\s/.test(text[i] ?? "")) {
+      i++;
+      continue;
+    }
+    const start = i;
+    const colon = text.indexOf(":", i);
+    const space = text.slice(i).search(/\s/);
+    const spaceAt = space < 0 ? text.length : i + space;
+    if (colon < 0 || colon > spaceAt) {
+      const word = text.slice(start, spaceAt);
+      throw new UnsupportedQueryError(
+        word.startsWith("!")
+          ? `Unsupported query: negation in ${word}`
+          : `Unsupported query: free text ${word} (use key:value)`,
+      );
+    }
+    const key = text.slice(i, colon);
+    i = colon + 1;
+    let value: string;
+    if (text[i] === '"') {
+      const close = text.indexOf('"', i + 1);
+      if (close < 0)
+        throw new UnsupportedQueryError(
+          `Unsupported query: unterminated quote in ${text.slice(start)}`,
+        );
+      value = text.slice(i + 1, close);
+      i = close + 1;
+      if (i < text.length && !/\s/.test(text[i] ?? ""))
+        throw new UnsupportedQueryError(
+          `Unsupported query: ${text.slice(start, spaceAt)}`,
+        );
+    } else {
+      const end = (() => {
+        const s = text.slice(i).search(/\s/);
+        return s < 0 ? text.length : i + s;
+      })();
+      value = text.slice(i, end);
+      i = end;
+    }
+    const term = text.slice(start, i);
+    if (!key || !value)
+      throw new UnsupportedQueryError(
+        `Unsupported query: empty key or value in ${term}`,
+      );
+    if (key.startsWith("!") || value.startsWith("!"))
+      throw new UnsupportedQueryError(`Unsupported query: negation in ${term}`);
+    if (key.includes("*") || value.includes("*"))
+      throw new UnsupportedQueryError(`Unsupported query: wildcard in ${term}`);
+    if (value.startsWith("[") || key.includes('"'))
+      throw new UnsupportedQueryError(
+        `Unsupported query: list or malformed term ${term}`,
+      );
+    terms.push({ key, value });
+    if (terms.length > EVENTS_QUERY_MAX_TERMS)
+      throw new UnsupportedQueryError(
+        `Unsupported query: more than ${EVENTS_QUERY_MAX_TERMS} terms`,
+      );
+  }
+  return terms;
+}
 
 /** Minimal Sentry-compatible project and issue API; every resource is scoped to the token organization. */
 export function createApiApp(options: {
@@ -410,6 +484,44 @@ export function createApiApp(options: {
       "Link",
       `<${url.toString()}>; rel="previous"; results="false"; cursor="", <${url.toString()}>; rel="next"; results="${next ? "true" : "false"}"; cursor="${next ?? ""}"`,
     );
+  }
+  /**
+   * `start` / `end` (ISO-8601, [start, end)) or `statsPeriod` (`<n>s|m|h|d|w`, the last period),
+   * mutually exclusive; shared by the project and the issue events routes. Call after `allowed`.
+   */
+  function eventsPeriod(c: import("hono").Context<Env>): {
+    from: Timestamp | undefined;
+    to: Timestamp | undefined;
+  } {
+    const instant = (name: "start" | "end") => {
+      const raw = c.req.query(name);
+      if (raw === undefined || raw === "") return undefined;
+      const ms = Date.parse(raw);
+      if (Number.isNaN(ms))
+        throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
+      return new Date(ms).toISOString() as Timestamp;
+    };
+    let from = instant("start");
+    const to = instant("end");
+    const period = c.req.query("statsPeriod");
+    if (period !== undefined && period !== "") {
+      if (from || to)
+        throw new UnsupportedQueryError(
+          "statsPeriod cannot be combined with start or end",
+        );
+      const match = /^([1-9]\d{0,5})([smhdw])$/.exec(period);
+      const ms = match
+        ? Number(match[1]) *
+          (EVENTS_PERIOD_UNIT_MS[match[2] ?? ""] ?? Number.NaN)
+        : Number.NaN;
+      const lower = Date.parse(clock.now()) - ms;
+      if (Number.isNaN(lower) || Number.isNaN(new Date(lower).getTime()))
+        throw new UnsupportedQueryError(
+          `Invalid statsPeriod: ${period} (use <n>s, m, h, d or w, such as 24h or 14d)`,
+        );
+      from = new Date(lower).toISOString() as Timestamp;
+    }
+    return { from, to };
   }
   async function listIssues(
     c: import("hono").Context<Env>,
@@ -848,16 +960,22 @@ export function createApiApp(options: {
     );
   }
   app.get("/api/0/issues/:id/events", async (c) => {
-    allowed(c, ["cursor", "limit"]);
+    allowed(c, ["cursor", "limit", "start", "end", "statsPeriod", "query"]);
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
-    const page = await events.listByIssue({
+    const { from, to } = eventsPeriod(c);
+    const filter = parseEventsQuery(c.req.query("query") ?? "");
+    const request = {
       projectId: issue.projectId,
       issueId: issue.id,
-      order: "desc",
+      order: "desc" as const,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
       limit: size(c.req.query("limit")),
-    });
+    };
+    // A filtered page can be short, even empty, with a cursor: `link` says so (`results="true"`).
+    const page = await events.listByIssueFiltered(request, filter);
     link(c, page.nextCursor);
     return c.json(
       await Promise.all(page.items.map((event) => renderEvent(event, issue))),
@@ -909,34 +1027,7 @@ export function createApiApp(options: {
     );
     if (!p) return c.json({ detail: "Not found" }, 404);
     allowed(c, ["cursor", "limit", "per_page", "start", "end", "statsPeriod"]);
-    const instant = (name: "start" | "end") => {
-      const raw = c.req.query(name);
-      if (raw === undefined || raw === "") return undefined;
-      const ms = Date.parse(raw);
-      if (Number.isNaN(ms))
-        throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
-      return new Date(ms).toISOString() as Timestamp;
-    };
-    let from = instant("start");
-    const to = instant("end");
-    const period = c.req.query("statsPeriod");
-    if (period !== undefined && period !== "") {
-      if (from || to)
-        throw new UnsupportedQueryError(
-          "statsPeriod cannot be combined with start or end",
-        );
-      const match = /^([1-9]\d{0,5})([smhdw])$/.exec(period);
-      const ms = match
-        ? Number(match[1]) *
-          (EVENTS_PERIOD_UNIT_MS[match[2] ?? ""] ?? Number.NaN)
-        : Number.NaN;
-      const lower = Date.parse(clock.now()) - ms;
-      if (Number.isNaN(lower) || Number.isNaN(new Date(lower).getTime()))
-        throw new UnsupportedQueryError(
-          `Invalid statsPeriod: ${period} (use <n>s, m, h, d or w, such as 24h or 14d)`,
-        );
-      from = new Date(lower).toISOString() as Timestamp;
-    }
+    const { from, to } = eventsPeriod(c);
     const page = await events.listByIssue({
       projectId: p.id,
       order: "desc",

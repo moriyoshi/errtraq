@@ -229,6 +229,31 @@ implemented in UI-d:
   selected row is highlighted (`aria-current`).
 - Prev / next / oldest / latest navigation and `[` / `]` keep the page position too. A deep link
   per event (`?event=`). The former `/issues/$id/events` URL redirects to the page's `#events`.
+- **Filters** (above the list): a period select (`EVENT_RANGES`, as the project Events tab) and
+  `key:value` filters shown as removable chips with a "Clear". Keys are the event fields
+  `environment`, `release` and `level` plus the issue's tag keys (`useTags`); values are suggested
+  from the tag's top values and any value can be typed. Adding a key that is already filtered
+  replaces its chip. Clicking a value in the tags panel adds it as a filter. URL state:
+  `?range=` and `?q=` beside `?event=` (validated in `validateIssueEventsSearch`; an invalid `q`
+  is dropped, not sent). Changing a filter keeps `event`; a selected event the filter hides still
+  shows in the details. Every link between events (row, Older / Newer, `[` / `]`) keeps the
+  filters.
+- **API**: `GET /api/0/issues/{id}/events/` takes `statsPeriod` or `start` / `end` (same parsing,
+  limits and errors as the project route, one shared helper) and `query=`: up to 10 space-separated
+  `key:value` terms, ANDed, a value optionally in double quotes. Free text, `!` negation, `*`
+  wildcards, `[a,b]` lists and empty keys or values are 400. `level`, `environment` and `release`
+  match those fields, any other key `tags[key]`, exactly and case-sensitively. A filtered request
+  walks the issue's own index through `EventQueryService.listByIssueFiltered`, asking for exactly
+  the matches still needed, so `nextCursor` is an exact resume point. The walk is bounded (1000
+  rows, 20 requests), so a page can be short or empty with a cursor; the `Link` header says
+  `results="true"` whenever the cursor continues, and the UI keeps following it.
+- **Virtualized list**: no library; `lib/virtual.ts` computes the window. Rows are one line of a
+  fixed 36px (ellipsis, the full message in `title`); only the visible rows plus overscan are in
+  the DOM, with spacer rows above and below inside the same table so the sticky header and column
+  widths stay. `aria-rowcount` is -1 while more pages exist, `aria-rowindex` is the absolute row.
+  The next page loads when the window nears the loaded end. Short filtered pages chain
+  automatically (at most 10 requests until the user scrolls), then "Keep searching" continues.
+  "No matching events." shows only once the cursor is exhausted.
 
 **Project Events tab**
 - `/$org/$project/events`: the project's events across issues, newest received first (time, level,

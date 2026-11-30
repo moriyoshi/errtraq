@@ -38,7 +38,8 @@ export const keys = {
   ) => ["issues", org, project, filter, statsPeriod ?? ""] as const,
   issue: (id: string) => ["issue", id] as const,
   event: (issueId: string, which: string) => ["event", issueId, which] as const,
-  events: (issueId: string) => ["events", issueId] as const,
+  events: (issueId: string, range = "", q = "") =>
+    ["events", issueId, range, q] as const,
   projectEvents: (org: string, project: string, range: string) =>
     ["project-events", org, project, range] as const,
   tags: (issueId: string) => ["tags", issueId] as const,
@@ -201,13 +202,27 @@ export function useEvent(issueId: Accessor<string>, which: Accessor<string>) {
   }));
 }
 
-export function useEvents(issueId: Accessor<string>) {
+/** The filters of an issue's events list: a `statsPeriod` and `key:value` terms. */
+export interface IssueEventsFilter {
+  range?: string | undefined;
+  q?: string | undefined;
+}
+
+export function useEvents(
+  issueId: Accessor<string>,
+  filter: Accessor<IssueEventsFilter> = () => ({}),
+) {
   return useInfiniteQuery(() => ({
-    queryKey: keys.events(issueId()),
+    queryKey: keys.events(issueId(), filter().range, filter().q),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.page(`/api/0/issues/${enc(issueId())}/events/`, eventsSchema, {
-        query: { limit: PAGE_SIZE, cursor: pageParam },
+        query: {
+          limit: PAGE_SIZE,
+          cursor: pageParam,
+          statsPeriod: filter().range,
+          query: filter().q,
+        },
         signal,
       }),
     getNextPageParam: (last) => last.next,

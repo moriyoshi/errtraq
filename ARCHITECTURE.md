@@ -277,6 +277,12 @@ interface ArchiveStore {
     while `hasMore` is true) until it holds `limit` rows or is exhausted. The cursor is scoped to
     every filter and rejected on another query, and `cursor` together with `after` is rejected.
     `hasMore` is exact: more than `limit` merged rows, or a source that still has rows.
+  - `listByIssueFiltered(query, terms)` keeps the rows matching every `{ key, value }` term
+    (`level`, `environment`, `release`, else `tags[key]`; exact, case-sensitive). It walks
+    `listByIssue`, asking each time for `limit - matches` rows, so its `nextCursor` is an exact
+    resume point, and stops at `limit` matches, exhaustion, or a bounded budget (1000 rows, 20
+    requests). A filtered page can be short or empty with a cursor, like `ProjectRepo.listByOrg`;
+    it is a bounded walk of the issue's own index, never a table scan.
   - The cursor is a federation cursor whenever an archive is configured, even if a given request
     reads the active store only, so it stays valid when the watermark moves between pages. With no
     archive configured the service passes straight through and the source cursor format is used

@@ -118,6 +118,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     if (!dsn || !token || !origin)
       throw new Error(`unexpected startup output: ${output}`);
     await seed(dsn);
+    // The bulk-events test sends its own events with this.
+    process.env.ERRTRAQ_DSN = dsn;
     await until("seeded issues", async () => {
       const response = await fetch(
         `${origin}/api/0/projects/default/default/issues/`,

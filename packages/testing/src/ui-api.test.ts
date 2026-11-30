@@ -630,3 +630,164 @@ describe("CORS", () => {
     await expect(setup({ cors: { origins: [] } })).rejects.toThrow();
   });
 });
+
+describe("issue events filter", () => {
+  /** 12 events, 1 to 12 seconds in: even ones prod, every third a Firefox, every 4th r1. */
+  async function filtered() {
+    const c = await setup({ events: 0 });
+    for (let n = 1; n <= 12; n++) {
+      const receivedAt = toTimestamp(
+        new Date(Date.parse(c.clock.now()) + n * 1000),
+      );
+      await c.store.recordEvent(
+        {
+          projectId: c.projectId,
+          issueId: "issue-1" as IssueId,
+          eventId: `event-${n}` as EventId,
+          receivedAt,
+          timestamp: receivedAt,
+          fingerprint: "fp",
+          title: "error",
+          culprit: "test",
+          type: "Error",
+          metadata: {},
+          level: "error",
+        },
+        {
+          projectId: c.projectId,
+          issueId: "issue-1" as IssueId,
+          eventId: `event-${n}` as EventId,
+          receivedAt,
+          timestamp: receivedAt,
+          level: n === 12 ? "fatal" : "error",
+          environment: n % 2 === 0 ? "prod" : "staging",
+          ...(n % 4 === 0 ? { release: "r1" } : {}),
+          tags: {
+            browser: n % 3 === 0 ? "Firefox" : "Chrome",
+            ua: "a b",
+          },
+          payload: { message: `event ${n}` },
+        },
+      );
+    }
+    c.clock.advance(12_500);
+    return c;
+  }
+  const ids = async (c: Awaited<ReturnType<typeof filtered>>, q: string) => {
+    const response = await get(c, `/api/0/issues/issue-1/events/?${q}`);
+    expect(response.status, q).toBe(200);
+    return {
+      ids: ((await response.json()) as { eventID: string }[]).map(
+        (e) => e.eventID.split("-")[1],
+      ),
+      link: response.headers.get("link") ?? "",
+    };
+  };
+
+  it("narrows by statsPeriod and start/end with the project route's semantics", async () => {
+    const c = await filtered();
+    expect((await ids(c, "statsPeriod=3s")).ids).toEqual(["12", "11", "10"]);
+    expect((await ids(c, "statsPeriod=24h")).ids).toHaveLength(12);
+    expect((await ids(c, "statsPeriod=")).ids).toHaveLength(12);
+    const start = new Date(Date.parse(c.clock.now()) - 12_500 + 10_000);
+    expect((await ids(c, `start=${start.toISOString()}`)).ids).toEqual([
+      "12",
+      "11",
+      "10",
+    ]);
+    for (const q of [
+      "statsPeriod=nope",
+      "statsPeriod=0h",
+      "statsPeriod=24h&start=2024-01-01T00:00:00Z",
+      "start=nope",
+    ]) {
+      const response = await get(c, `/api/0/issues/issue-1/events/?${q}`);
+      expect(response.status, q).toBe(400);
+      expect(await response.json()).toHaveProperty("detail");
+    }
+  });
+
+  it("ANDs query terms over fields and tags, with quoted values", async () => {
+    const c = await filtered();
+    const q = (text: string) => `query=${encodeURIComponent(text)}`;
+    expect((await ids(c, q("environment:prod browser:Firefox"))).ids).toEqual([
+      "12",
+      "6",
+    ]);
+    expect((await ids(c, q("level:fatal"))).ids).toEqual(["12"]);
+    expect((await ids(c, q("release:r1 environment:prod"))).ids).toEqual([
+      "12",
+      "8",
+      "4",
+    ]);
+    expect((await ids(c, q('ua:"a b"'))).ids).toHaveLength(12);
+    expect((await ids(c, q('ua:"a c"'))).ids).toHaveLength(0);
+    expect((await ids(c, q("browser:firefox"))).ids).toEqual([]);
+    expect(
+      (await ids(c, `${q("environment:prod")}&statsPeriod=6s`)).ids,
+    ).toEqual(["12", "10", "8"]);
+    // No query is the unfiltered list.
+    expect((await ids(c, "query=")).ids).toHaveLength(12);
+  });
+
+  it("rejects free text, negation, wildcards, lists, empties and more than ten terms", async () => {
+    const c = await filtered();
+    const many = Array.from({ length: 11 }, (_, i) => `k${i}:v`).join(" ");
+    for (const text of [
+      "boom",
+      "environment:prod boom",
+      "!environment:prod",
+      "environment:!prod",
+      "browser:Fire*",
+      "*:x",
+      "browser:[Firefox,Chrome]",
+      ":prod",
+      "environment:",
+      'environment:"',
+      'environment:"prod"x',
+      many,
+    ]) {
+      const response = await get(
+        c,
+        `/api/0/issues/issue-1/events/?query=${encodeURIComponent(text)}`,
+      );
+      expect(response.status, text).toBe(400);
+      expect(await response.json()).toHaveProperty("detail");
+    }
+    const ten = Array.from({ length: 10 }, (_, i) => `k${i}:v`).join(" ");
+    expect(
+      (
+        await get(
+          c,
+          `/api/0/issues/issue-1/events/?query=${encodeURIComponent(ten)}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await get(c, "/api/0/issues/issue-1/events/?bogus=1")).status).toBe(
+      400,
+    );
+  });
+
+  it("says results=true on a short page whose cursor continues", async () => {
+    const c = await filtered();
+    // The store keeps handing back empty pages that continue, as when stale keys are examined.
+    const spy = vi
+      .spyOn(c.store.events, "listByIssue")
+      .mockImplementation(async () => ({
+        items: [],
+        hasMore: true,
+        nextCursor: "more" as never,
+      }));
+    const response = await get(
+      c,
+      `/api/0/issues/issue-1/events/?limit=5&query=${encodeURIComponent("browser:Firefox")}`,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([]);
+    // The walk is bounded: 20 underlying requests, not an unbounded loop.
+    expect(spy).toHaveBeenCalledTimes(20);
+    expect(response.headers.get("link")).toMatch(
+      /rel="next"; results="true"; cursor="[^"]+"/,
+    );
+  });
+});

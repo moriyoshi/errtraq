@@ -37,3 +37,29 @@ export async function seed(dsn) {
   if (!(await Sentry.flush(15000))) throw new Error("Sentry flush timed out");
   await Sentry.close(2000);
 }
+
+function bulkFailure(index) {
+  throw new SyntaxError(`bulk failure ${index}`);
+}
+
+/**
+ * Send `count` occurrences of one more error, alternating the environment between `bulk-a` and
+ * `bulk-b`, to give the events list something long to virtualize and filter. Only the e2e test
+ * that needs them calls this, so every other test sees the original seed.
+ */
+export async function seedBulk(dsn, count) {
+  Sentry.init({ dsn, release: "ui-e2e@1.0.0", sendDefaultPii: false });
+  // The SDK's transport buffer is small: flush in batches.
+  for (let from = 0; from < count; from += 40) {
+    for (let i = from; i < Math.min(count, from + 40); i++)
+      Sentry.withScope((scope) => {
+        scope.addEventProcessor((event) => {
+          event.environment = i % 2 === 0 ? "bulk-a" : "bulk-b";
+          return event;
+        });
+        capture(() => bulkFailure(i));
+      });
+    if (!(await Sentry.flush(15000))) throw new Error("Sentry flush timed out");
+  }
+  await Sentry.close(2000);
+}

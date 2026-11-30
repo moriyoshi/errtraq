@@ -48,6 +48,91 @@ export function validateEventsSearch(
   return range && range !== "all" ? { range } : {};
 }
 
+/** One active filter on an issue's events: `key:value`, matched exactly by the server. */
+export interface EventTerm {
+  key: string;
+  value: string;
+}
+
+/** The server's cap on terms in one query. */
+export const MAX_EVENT_TERMS = 10;
+
+/**
+ * Writes terms in the `query=` grammar of the issue events route: a value with whitespace is
+ * double-quoted. Keys never hold whitespace, quotes, `!` or `*`, so a term always round-trips.
+ */
+export function formatEventTerms(terms: readonly EventTerm[]): string {
+  return terms
+    .map(
+      ({ key, value }) => `${key}:${/\s/.test(value) ? `"${value}"` : value}`,
+    )
+    .join(" ");
+}
+
+/**
+ * Reads what `formatEventTerms` writes. Anything the server would reject (free text, negation,
+ * wildcards, lists, empties, quotes inside a quoted value, more than ten terms) gives `undefined`,
+ * so a hand-edited URL falls back to no filter instead of a 400.
+ */
+export function parseEventTerms(text: string): EventTerm[] | undefined {
+  const terms: EventTerm[] = [];
+  const re = /\s*([^\s:"!*[]+):(?:"([^"*]*)"|([^\s"!*[][^\s"*]*))(?=\s|$)/y;
+  let at = 0;
+  while (at < text.length) {
+    if (/^\s*$/.test(text.slice(at))) break;
+    re.lastIndex = at;
+    const m = re.exec(text);
+    if (!m) return undefined;
+    const value = m[2] ?? m[3] ?? "";
+    if (!value) return undefined;
+    terms.push({ key: m[1] ?? "", value });
+    if (terms.length > MAX_EVENT_TERMS) return undefined;
+    at = re.lastIndex;
+  }
+  return terms;
+}
+
+export interface IssueEventsSearch {
+  event?: string;
+  range?: Exclude<EventRange, "all">;
+  q?: string;
+}
+
+/**
+ * URL state of the issue page: the selected event and the filters of its events list. `range` and
+ * `q` never clash with `event`; defaults and malformed values are dropped, and `q` is rewritten
+ * in its canonical form.
+ */
+export function validateIssueEventsSearch(
+  search: Record<string, unknown>,
+): IssueEventsSearch {
+  const event =
+    typeof search.event === "string" && search.event ? search.event : undefined;
+  const terms =
+    typeof search.q === "string" ? parseEventTerms(search.q) : undefined;
+  const q = terms?.length ? formatEventTerms(terms) : undefined;
+  return {
+    ...(event ? { event } : {}),
+    ...validateEventsSearch(search),
+    ...(q ? { q } : {}),
+  };
+}
+
+/** `search` with `term` added; a term on the same key is replaced (two values would match nothing). */
+export function withEventTerm(
+  search: IssueEventsSearch,
+  term: EventTerm,
+): IssueEventsSearch {
+  const current = (search.q ? parseEventTerms(search.q) : undefined) ?? [];
+  const next = [...current.filter((t) => t.key !== term.key), term];
+  const q = formatEventTerms(next);
+  // A term the server would reject (a wildcard, say) leaves the filters as they were.
+  return validateIssueEventsSearch({
+    ...search,
+    q: parseEventTerms(q) ? q : search.q,
+  });
+}
+
 /**
  * Search params are plain strings. TanStack's default parser JSON-decodes values, which would
  * turn an all-digit event id into a lossy number; ours never does.

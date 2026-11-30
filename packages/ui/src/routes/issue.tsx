@@ -9,7 +9,17 @@ import {
   useParams,
   useSearch,
 } from "@tanstack/solid-router";
-import { createSignal, For, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from "solid-js";
 import {
   createSentinel,
   flatten,
@@ -27,10 +37,20 @@ import {
 import type { Issue, IssueStatus } from "../api/schemas";
 import { IssueHistogram } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
+import { EventFilterBar } from "../components/EventFilterBar";
 import { EventView } from "../components/EventView";
 import { TagsPanel } from "../components/TagsPanel";
+import {
+  type EventTerm,
+  formatEventTerms,
+  type IssueEventsSearch,
+  parseEventTerms,
+  validateIssueEventsSearch,
+  withEventTerm,
+} from "../lib/search";
 import { percentLabel } from "../lib/series";
 import { useShortcuts } from "../lib/use-shortcuts";
+import { nearEnd, virtualWindow } from "../lib/virtual";
 import { authedRoute } from "./root";
 
 const ACTIONS: Record<string, { label: string; to: IssueStatus }[]> = {
@@ -140,6 +160,24 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
     () => props.issue.id,
     () => permissions.capabilities().tagFacets,
   );
+  const rawSearch = useSearch({ strict: false }) as () => Record<
+    string,
+    unknown
+  >;
+  const navigate = useNavigate();
+  const search = () => validateIssueEventsSearch(rawSearch());
+  // Clicking a tag value filters the events list by it, leaving the page where it is.
+  const go = (next: IssueEventsSearch) =>
+    void navigate({
+      to: "/$org/$project/issues/$id",
+      params: {
+        org: props.org,
+        project: props.project,
+        id: props.issue.id,
+      },
+      search: next,
+      resetScroll: false,
+    });
   return (
     <div class="issue-overview">
       <Show when={props.issue.stats}>
@@ -152,6 +190,7 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
         <Show when={tags.data}>
           {(data) => (
             <TagsPanel
+              onFilter={(term) => go(withEventTerm(search(), term))}
               tags={data()}
               base={{
                 org: props.org,
@@ -238,6 +277,8 @@ function EventNav(props: {
   oldest: string | undefined;
   latest: string | undefined;
   current: string;
+  /** The URL search for showing another event, keeping the list's filters. */
+  searchFor: (event: string) => IssueEventsSearch;
 }) {
   const link = (
     label: string,
@@ -255,7 +296,7 @@ function EventNav(props: {
       <Link
         to="/$org/$project/issues/$id"
         params={props.base}
-        search={{ event: event ?? undefined }}
+        search={props.searchFor(event ?? "")}
         resetScroll={false}
         class="btn"
         rel={rel}
@@ -278,6 +319,8 @@ function IssueEvent() {
   const params = useParams({ from: "/authed/$org/$project/issues/$id/" });
   const search = useSearch({ from: "/authed/$org/$project/issues/$id/" });
   const which = () => search().event ?? "latest";
+  const searchFor = (event: string) =>
+    validateIssueEventsSearch({ ...search(), event });
   const event = useEvent(() => params().id, which);
   const oldest = useEvent(
     () => params().id,
@@ -299,7 +342,7 @@ function IssueEvent() {
     void navigate({
       to: "/$org/$project/issues/$id",
       params: params(),
-      search: { event: target },
+      search: searchFor(target),
       resetScroll: false,
     });
     return true;
@@ -322,6 +365,7 @@ function IssueEvent() {
               oldest={oldest.data?.eventID}
               latest={latest.data?.eventID}
               current={data().eventID}
+              searchFor={searchFor}
             />
             <EventView event={data()} />
           </>
@@ -334,55 +378,164 @@ function IssueEvent() {
 export const issueEventRoute = createRoute({
   getParentRoute: () => issueRoute,
   path: "/",
-  validateSearch: (search: Record<string, unknown>): { event?: string } =>
-    typeof search.event === "string" && search.event
-      ? { event: search.event }
-      : {},
+  validateSearch: validateIssueEventsSearch,
   component: IssueEvent,
 });
 
+/** Height of one row of the events list, in px; the windowing relies on it being fixed. */
+const EVENT_ROW_HEIGHT = 36;
+/** Automatic page fetches in a row, before the list asks the user to "Keep searching". */
+const AUTO_FETCH_CHAIN = 10;
+
 /**
- * The issue's events, the upper pane of the issue page: a list that scrolls on its own. Choosing a
- * row shows that event in the pane below without moving the page.
+ * The issue's events, the upper pane of the issue page: a filterable, virtualized list that
+ * scrolls on its own. Choosing a row shows that event in the pane below without moving the page.
+ * Only the rows near the viewport are in the DOM; spacer rows stand in for the rest.
  */
 function IssueEvents() {
   const params = useParams({ from: "/authed/$org/$project/issues/$id" });
-  const search = useSearch({ strict: false }) as () => { event?: string };
-  const events = useEvents(() => params().id);
+  const rawSearch = useSearch({ strict: false }) as () => Record<
+    string,
+    unknown
+  >;
+  const search = createMemo(() => validateIssueEventsSearch(rawSearch()));
+  const terms = createMemo(
+    () => (search().q ? parseEventTerms(search().q ?? "") : undefined) ?? [],
+  );
+  const permissions = usePermissions();
+  const tags = useTags(
+    () => params().id,
+    () => permissions.capabilities().tagFacets,
+  );
+  const events = useEvents(
+    () => params().id,
+    () => ({ range: search().range, q: search().q }),
+  );
   const rows = () => flatten(events.data);
-  const sentinel = createSentinel(events);
   const navigate = useNavigate();
-  // No `event` in the URL means the latest, the first row (the list is newest first).
-  const selected = () => search().event ?? rows()[0]?.eventID;
-  const choose = (eventID: string) =>
+  const go = (next: IssueEventsSearch) =>
     void navigate({
       to: "/$org/$project/issues/$id",
       params: params(),
-      search: { event: eventID },
+      search: validateIssueEventsSearch({ ...next }),
       resetScroll: false,
     });
+  // Filters change the list, never the selection: `event` stays in the URL.
+  const setTerms = (next: EventTerm[]) => {
+    const { q: _q, ...rest } = search();
+    go({ ...rest, ...(next.length ? { q: formatEventTerms(next) } : {}) });
+  };
+  const filtered = () => terms().length > 0 || search().range !== undefined;
+  // No `event` in the URL means the latest, the first row of an unfiltered list.
+  const selected = () =>
+    search().event ?? (filtered() ? undefined : rows()[0]?.eventID);
+  const choose = (eventID: string) => go({ ...search(), event: eventID });
+
+  let scroller!: HTMLDivElement;
+  let head!: HTMLTableSectionElement;
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewport, setViewport] = createSignal(256);
+  const [headHeight, setHeadHeight] = createSignal(EVENT_ROW_HEIGHT);
+  const measure = () => {
+    setViewport(scroller.clientHeight);
+    setHeadHeight(head.offsetHeight);
+  };
+  onMount(() => {
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    onCleanup(() => observer.disconnect());
+  });
+  const win = createMemo(() =>
+    virtualWindow({
+      count: rows().length,
+      rowHeight: EVENT_ROW_HEIGHT,
+      scrollTop: scrollTop(),
+      viewport: viewport(),
+      headerHeight: headHeight(),
+    }),
+  );
+  const shown = createMemo(() => rows().slice(win().start, win().end));
+
+  // Fetch the next page when the window nears the end of the loaded rows. A filter can make a
+  // page short or empty with a cursor that continues, so this keeps going on its own until the
+  // viewport fills or the cursor ends; a user scroll (or "Keep searching") restarts the count.
+  const [chain, setChain] = createSignal(0);
+  createEffect(() => {
+    void events.data;
+    if (!events.hasNextPage || events.isFetching || events.isError) return;
+    if (!nearEnd(win(), rows().length)) return;
+    if (untrack(chain) >= AUTO_FETCH_CHAIN) return;
+    setChain((n) => n + 1);
+    void events.fetchNextPage();
+  });
+  const exhausted = () =>
+    events.hasNextPage &&
+    !events.isFetching &&
+    !events.isError &&
+    chain() >= AUTO_FETCH_CHAIN &&
+    nearEnd(win(), rows().length);
+  // A different filter is a different list: back to the top, with a fresh chain.
+  const filterKey = createMemo(
+    () => `${search().range ?? ""}|${search().q ?? ""}`,
+  );
+  createEffect(
+    on(
+      filterKey,
+      () => {
+        setChain(0);
+        setScrollTop(0);
+        if (scroller) scroller.scrollTop = 0;
+      },
+      { defer: true },
+    ),
+  );
+  const empty = () =>
+    events.isSuccess &&
+    rows().length === 0 &&
+    !events.hasNextPage &&
+    !events.isFetching;
   return (
     <>
+      <EventFilterBar
+        range={search().range}
+        terms={terms()}
+        tags={tags.data}
+        onRange={(range) => go({ ...search(), range } as IssueEventsSearch)}
+        onAdd={(term) => go(withEventTerm(search(), term))}
+        onRemove={(term) =>
+          setTerms(
+            terms().filter((t) => t.key !== term.key || t.value !== term.value),
+          )
+        }
+        onClear={() => setTerms([])}
+      />
       <Show when={events.isError}>
         <ErrorNotice error={events.error} retry={() => events.refetch()} />
       </Show>
       <Show when={events.isPending}>
         <Loading />
       </Show>
-      <Show
-        when={
-          events.isSuccess &&
-          rows().length === 0 &&
-          !events.hasNextPage &&
-          !events.isFetching
-        }
-      >
-        <p class="muted empty">No events.</p>
+      <Show when={empty()}>
+        <p class="muted empty">
+          {filtered() ? "No matching events." : "No events."}
+        </p>
       </Show>
-      <div class="events-scroller">
-        <table class="table events-table">
-          <thead>
-            <tr>
+      <div
+        class="events-scroller"
+        ref={scroller}
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop);
+          setChain(0);
+        }}
+      >
+        <table
+          class="table events-table issue-events-table"
+          aria-rowcount={events.hasNextPage ? -1 : rows().length + 1}
+        >
+          <thead ref={head}>
+            <tr aria-rowindex={1}>
               <th>Event</th>
               <th>Message</th>
               <th>Environment</th>
@@ -391,9 +544,15 @@ function IssueEvents() {
             </tr>
           </thead>
           <tbody>
-            <For each={rows()}>
-              {(event) => (
+            <Show when={win().before > 0}>
+              <tr class="spacer" style={{ height: `${win().before}px` }}>
+                <td colSpan={5} aria-hidden="true" />
+              </tr>
+            </Show>
+            <For each={shown()}>
+              {(event, index) => (
                 <tr
+                  aria-rowindex={win().start + index() + 2}
                   classList={{ selected: event.eventID === selected() }}
                   aria-current={
                     event.eventID === selected() ? "true" : undefined
@@ -412,13 +571,18 @@ function IssueEvents() {
                         project: params().project,
                         id: params().id,
                       }}
-                      search={{ event: event.eventID }}
+                      search={validateIssueEventsSearch({
+                        ...search(),
+                        event: event.eventID,
+                      })}
                       resetScroll={false}
                     >
                       {event.eventID.slice(0, 12)}
                     </Link>
                   </td>
-                  <td class="wrap">{event.title ?? event.message ?? ""}</td>
+                  <td title={event.title ?? event.message ?? ""}>
+                    {event.title ?? event.message ?? ""}
+                  </td>
                   <td>{event.environment ?? ""}</td>
                   <td>{event.release ?? ""}</td>
                   <td>
@@ -427,21 +591,31 @@ function IssueEvents() {
                 </tr>
               )}
             </For>
+            <Show when={win().after > 0}>
+              <tr class="spacer" style={{ height: `${win().after}px` }}>
+                <td colSpan={5} aria-hidden="true" />
+              </tr>
+            </Show>
           </tbody>
         </table>
       </div>
-      <div ref={sentinel} class="sentinel" aria-hidden="true" />
-      <Show when={events.isFetchingNextPage}>
-        <Loading label="Loading more…" />
+      <Show when={events.isFetching && !events.isPending}>
+        <Loading label={filtered() ? "Searching…" : "Loading more…"} />
       </Show>
-      <Show when={events.hasNextPage && !events.isFetching}>
-        <button
-          type="button"
-          class="link"
-          onClick={() => events.fetchNextPage()}
-        >
-          Load more
-        </button>
+      <Show when={exhausted()}>
+        <p class="muted small">
+          No match in the events searched so far.{" "}
+          <button
+            type="button"
+            class="link"
+            onClick={() => {
+              setChain(0);
+              void events.fetchNextPage();
+            }}
+          >
+            Keep searching
+          </button>
+        </p>
       </Show>
     </>
   );

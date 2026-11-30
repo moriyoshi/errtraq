@@ -1078,3 +1078,81 @@ dialog.help form {
 .events-table tbody tr.selected {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
+
+button.link.tag-value {
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Filters above the issue's events list. */
+.event-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.event-filter-add {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  font-size: 0.82rem;
+}
+
+/*
+ * The virtualized list: every row is one line of a fixed height (EVENT_ROW_HEIGHT in issue.tsx),
+ * so the spacer rows can stand in for the rows that are not rendered.
+ */
+.issue-events-table {
+  table-layout: fixed;
+  min-width: 42rem;
+}
+
+.issue-events-table th:nth-child(1) {
+  width: 10rem;
+}
+
+.issue-events-table th:nth-child(3),
+.issue-events-table th:nth-child(4) {
+  width: 8rem;
+}
+
+.issue-events-table th:nth-child(5) {
+  width: 8rem;
+}
+
+.issue-events-table thead th,
+.issue-events-table tbody tr:not(.spacer) td {
+  box-sizing: border-box;
+  height: 36px;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.issue-events-table tbody tr.spacer td {
+  padding: 0;
+  border: 0;
+}

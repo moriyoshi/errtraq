@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { seedBulk } from "./seed.mjs";
 
 const base = () => process.env.ERRTRAQ_UI_URL ?? "";
 const token = () => process.env.ERRTRAQ_TOKEN ?? "";
@@ -211,6 +212,81 @@ test("the issue page lists its events in a scrolling list above the selected eve
   await page.goto(`${issueUrl}/events`);
   await expect(page).toHaveURL(`${issueUrl}#events`);
   await expect(details.locator(".exception")).toBeVisible();
+});
+
+test("filters the issue's events by environment, with removable chips and a period kept in the URL", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await login(page);
+  await page.getByRole("link", { name: /checkout failed/ }).click();
+  const events = page.getByRole("region", { name: "Events" });
+  const rows = events.locator(".issue-events-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  // The selected event stays in the URL while the filters change.
+  await rows.nth(1).locator("td").nth(1).click();
+  await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
+  const chosen = new URL(page.url()).searchParams.get("event") ?? "";
+  const key = events.getByLabel("Filter key");
+  const value = events.getByLabel("Filter value");
+  const add = events.getByRole("button", { name: "Add filter" });
+  await key.selectOption("environment");
+  await value.fill("e2e");
+  await add.click();
+  const chip = events
+    .getByRole("listitem")
+    .filter({ hasText: "environment:e2e" });
+  await expect(chip).toBeVisible();
+  await expect(page).toHaveURL(/[?&]q=environment%3Ae2e/);
+  expect(new URL(page.url()).searchParams.get("event")).toBe(chosen);
+  await expect(rows).toHaveCount(3);
+  // A value no event has narrows the list to nothing, and says so once the search ends.
+  await value.fill("production");
+  await key.selectOption("environment");
+  await add.click();
+  await expect(events.getByText("No matching events.")).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await expect(chip).toHaveCount(0);
+  // Adding the same key again replaces its chip; a chip can be removed on its own.
+  await key.selectOption("environment");
+  await value.fill("e2e");
+  await add.click();
+  await expect(rows).toHaveCount(3);
+  await events
+    .getByRole("button", { name: "Remove filter environment:e2e" })
+    .click();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(rows).toHaveCount(3);
+  await key.selectOption("release");
+  await value.fill("nope");
+  await add.click();
+  await expect(rows).toHaveCount(0);
+  await events.getByRole("button", { name: "Clear" }).click();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(rows).toHaveCount(3);
+  // A value the server would refuse is caught before the request.
+  await key.selectOption("release");
+  await value.fill("a*");
+  await add.click();
+  await expect(events.getByRole("alert")).toContainText("cannot be used");
+  // The period is kept in the URL, next to the selected event, and survives a reload.
+  await events.getByLabel("Period").selectOption("24h");
+  await expect(page).toHaveURL(/[?&]range=24h/);
+  expect(new URL(page.url()).searchParams.get("event")).toBe(chosen);
+  await expect(rows).toHaveCount(3);
+  await page.reload();
+  await expect(events.getByLabel("Period")).toHaveValue("24h");
+  await expect(rows).toHaveCount(3);
+  // Clicking a tag value in the tags panel adds it as a filter.
+  await page
+    .getByTestId("tags-panel")
+    .getByRole("button", { name: "e2e", exact: true })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/[?&]q=/);
+  await expect(
+    events.getByRole("list", { name: "Active filters" }),
+  ).toBeVisible();
 });
 
 test("lists the project's events newest first and links into the issue", async ({
@@ -478,4 +554,89 @@ test("proxy mode: no login page, the proxy assertion signs the user in and write
     headers: { "x-e2e-assertion": "a.b.c" },
   });
   expect(forged.status).toBe(401);
+});
+
+test("virtualizes a long events list: few rows in the DOM, more pages as it scrolls", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const dsn = process.env.ERRTRAQ_DSN ?? "";
+  const bulkCount = async () => {
+    const response = await fetch(
+      `${process.env.ERRTRAQ_API_TARGET}/api/0/projects/default/default/issues/`,
+      { headers: { authorization: `Bearer ${token()}` } },
+    );
+    const rows = (await response.json()) as { title: string; count: string }[];
+    return Number(
+      rows.find((r) => r.title.includes("bulk failure"))?.count ?? 0,
+    );
+  };
+  // Added last on purpose: it changes the issue and event counts the earlier tests assert. A
+  // repeated run adds to the same issue, so the totals are relative to what was there.
+  const total = (await bulkCount()) + 150;
+  await seedBulk(dsn, 150);
+  // Ingest is queued: wait until the consumer has recorded every event.
+  await expect.poll(bulkCount, { timeout: 60_000 }).toBe(total);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await login(page);
+  await page.getByRole("link", { name: /bulk failure/ }).click();
+  const events = page.getByRole("region", { name: "Events" });
+  const table = events.locator(".issue-events-table");
+  const rows = table.locator("tbody tr:not(.spacer)");
+  const scroller = events.locator(".events-scroller");
+  await expect(rows.first()).toBeVisible();
+  const rendered = () => rows.count();
+  expect(await rendered()).toBeLessThan(30);
+  // Rows keep one fixed height, so the spacers can stand in for the rest.
+  const heights = await rows.evaluateAll((trs) =>
+    trs.map((tr) => tr.getBoundingClientRect().height),
+  );
+  expect(new Set(heights.map((h) => Math.round(h)))).toEqual(new Set([36]));
+  // Scrolling to the end loads every page, and the DOM still holds a window of rows.
+  await expect
+    .poll(
+      async () => {
+        await scroller.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        return table.getAttribute("aria-rowcount");
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(String(total + 1));
+  const toBottom = () =>
+    scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+  await toBottom();
+  expect(await rendered()).toBeLessThan(30);
+  expect(await scroller.evaluate((el) => el.scrollHeight)).toBeGreaterThan(
+    total * 36,
+  );
+  const last = rows.last();
+  await expect(last).toHaveAttribute("aria-rowindex", String(total + 1));
+  // A row that is rendered selects, and the page stays where it was.
+  // Playwright scrolls a target into view before clicking, so bring the row in first.
+  await last.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await last.locator("td").nth(1).click();
+  await expect(last).toHaveAttribute("aria-current", "true");
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  // Filtering by an environment half of them have narrows the list to those.
+  await events.getByLabel("Filter key").selectOption("environment");
+  await events.getByLabel("Filter value").fill("bulk-a");
+  await events.getByRole("button", { name: "Add filter" }).click();
+  await expect(page).toHaveURL(/q=environment%3Abulk-a/);
+  await expect
+    .poll(
+      async () => {
+        await scroller.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        return table.getAttribute("aria-rowcount");
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(String(total / 2 + 1));
+  await expect(rows.last().locator("td").nth(2)).toHaveText("bulk-a");
 });
