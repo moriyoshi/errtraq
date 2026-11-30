@@ -21,12 +21,22 @@ helm upgrade --install errtraq infra/helm/errtraq --namespace errtraq --create-n
 | HorizontalPodAutoscaler, PodDisruptionBudget | workload | follow `autoscaling.enabled` and `pdb.enabled` |
 | CronJob | `cronJobs.<name>` | `concurrencyPolicy: Forbid`, runs `<bundle> --job <name>` |
 | Job (hook) | `bootstrap` | `pre-install`, `pre-upgrade`, deleted on success; the only pod with the bootstrap role's secrets |
-| NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required |
-| Ingress or HTTPRoute | release | `exposure.kind`; the chart installs no controller, class or Gateway |
+| NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required; with `networkPolicy.egress.enabled`, DNS for all, `egress.to` for every workload except the issuer, and `networkPolicy.issuerEgress.to` for the issuer alone |
+| Ingress or HTTPRoute | release | `exposure.kind`; the chart installs no controller, class or Gateway; the issuer workload (role `issuer`) is routed on its own host `exposure.hosts.issuer` |
 | Secret | release | only with `secrets.mode: inline` outside production |
 
 Secrets are `secretKeyRef` entries into the workloads that hold them (`workloads.<id>.secrets`), read from the Secret
 named by `secrets.refs.<NAME>` or `<stackName>-secrets`. No secret value is in a values file.
+
+## The token issuer workload
+
+A stack with the `issuer` role generates a workload whose `roles` is `[issuer]`. It is a Deployment with a Service, HPA and
+PodDisruptionBudget like the other HTTP workloads, on a host of its own (`exposure.hosts.issuer`, never the ingest or API
+host). It receives `ERRTRAQ_ISSUER_CONFIG` and its signer (a Secret key) and no backing-service setting; no other pod
+receives them. `issuer.serviceAccount.annotations` puts a cloud identity (IRSA, GKE Workload Identity) on its ServiceAccount
+only, and `issuer.serviceAccount.automountToken` is the single opt-in to a mounted token (off, and never for another
+workload). `networkPolicy.issuerEgress.to` lists the addresses it may reach (KMS, STS) when egress control is on. See the
+Kubernetes token issuer page of the docs.
 
 ## Values
 

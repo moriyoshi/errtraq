@@ -493,6 +493,13 @@ export interface DeliveredIssuerConfig {
   audience: string;
   apiMaxLifetimeSec: number;
   tokenIssuer: Record<string, unknown>;
+  /**
+   * The `kid`s of the API's `errtraq` issuer entry, when its `jwks` is written out in the stack
+   * (a literal key set, as on Kubernetes and Workers). The issuer refuses to start when its signer
+   * is not among them. Omitted when the key set is a module output (KMS modules), which is
+   * computed from the signing key itself and cannot drift.
+   */
+  apiKeyIds?: string[];
 }
 
 /**
@@ -510,13 +517,44 @@ export function deliveredIssuerConfig(config: {
       'The issuer role needs tokenIssuer settings and an issuers entry with preset "errtraq"',
     );
   const cap = errtraq.maxLifetimeSec;
+  const apiKeyIds = literalKeyIds(errtraq.jwks);
   return {
     issuer: errtraq.issuer,
     audience: errtraq.audience || ERRTRAQ_DEFAULT_AUDIENCE,
     apiMaxLifetimeSec:
       typeof cap === "number" ? cap : ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
     tokenIssuer: config.tokenIssuer,
+    ...(apiKeyIds ? { apiKeyIds } : {}),
   };
+}
+
+/** The `kid`s of a literal key set; undefined when it is a reference or not a plain `{ keys }` object. */
+function literalKeyIds(jwks: unknown): string[] | undefined {
+  if (!isRecord(jwks) || !Array.isArray(jwks.keys) || jwks.keys.length === 0)
+    return undefined;
+  const ids: string[] = [];
+  for (const key of jwks.keys) {
+    if (!isRecord(key) || typeof key.kid !== "string" || !key.kid)
+      return undefined;
+    ids.push(key.kid);
+  }
+  return ids;
+}
+
+/**
+ * Start-up check of the issuer: the API verifies tokens against the key set in its `errtraq` issuer
+ * entry only, so a signer whose `kid` is not listed there would have every issued token refused.
+ * Fails at initialization rather than at the first client. A no-op when the key set was not known
+ * at stack time (`apiKeyIds` absent).
+ */
+export function assertSignerListed(
+  signer: { kid: string },
+  apiKeyIds: readonly string[] | undefined,
+): void {
+  if (apiKeyIds !== undefined && !apiKeyIds.includes(signer.kid))
+    throw new Error(
+      `The signer's key id ${signer.kid} is not listed in the jwks of the API's errtraq issuer entry (it lists ${apiKeyIds.join(", ")}): the API would refuse every token this issuer signs`,
+    );
 }
 
 /** JSON size of the delivered value with each reference counted as a 256-byte placeholder. */
@@ -533,6 +571,7 @@ export function parseDeliveredIssuerConfig(text: string | undefined): {
   issuer: string;
   audience: string;
   settings: TokenIssuerSettings;
+  apiKeyIds?: string[];
 } {
   if (text === undefined || text === "")
     throw new Error(`${ISSUER_CONFIG_ENV} is not set`);
@@ -545,7 +584,7 @@ export function parseDeliveredIssuerConfig(text: string | undefined): {
   if (!isRecord(raw)) throw new Error(`${ISSUER_CONFIG_ENV} must be an object`);
   exactKeys(
     raw,
-    ["issuer", "audience", "apiMaxLifetimeSec", "tokenIssuer"],
+    ["issuer", "audience", "apiMaxLifetimeSec", "tokenIssuer", "apiKeyIds"],
     ISSUER_CONFIG_ENV,
   );
   if (
@@ -561,5 +600,22 @@ export function parseDeliveredIssuerConfig(text: string | undefined): {
         ? raw.apiMaxLifetimeSec
         : ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
   });
-  return { issuer: raw.issuer, audience: raw.audience, settings };
+  let apiKeyIds: string[] | undefined;
+  if (raw.apiKeyIds !== undefined) {
+    if (
+      !Array.isArray(raw.apiKeyIds) ||
+      raw.apiKeyIds.length === 0 ||
+      !raw.apiKeyIds.every((item) => typeof item === "string" && item)
+    )
+      throw new Error(
+        `${ISSUER_CONFIG_ENV}.apiKeyIds must be a non-empty list of key ids`,
+      );
+    apiKeyIds = raw.apiKeyIds as string[];
+  }
+  return {
+    issuer: raw.issuer,
+    audience: raw.audience,
+    settings,
+    ...(apiKeyIds ? { apiKeyIds } : {}),
+  };
 }

@@ -98,7 +98,7 @@ It builds the `stacks/kubernetes-lane.ts` image from the checkout, installs the 
 Postgres, Valkey and NATS subcharts, plus a pinned versitygw S3 gateway, all in the run namespace)
 with `helm upgrade --install --wait`, and asserts rollout, the bootstrap Job, the real Sentry SDK
 through `kubectl port-forward` with a JWT minted from the run's key (`scripts/sdk-assertions.mjs`),
-a consumer pod killed mid-run (40 of 40 events counted once), one Job from each CronJob, and a
+the token issuer (a `private_key_jwt` client gets a token through a port-forward and the API accepts it, enforces its scope, and the issuer pod holds the signing key and no backing-service setting), a consumer pod killed mid-run (40 of 40 events counted once), one Job from each CronJob, and a
 `helm upgrade` through the pre-upgrade hook. Isolation holds on every cluster: one namespace named
 `errtraq-k8sd-<random>` deleted in `finally` (also on failure), nothing cluster-scoped, only the
 image tags the run built are removed, and the namespace list is compared before and after. The

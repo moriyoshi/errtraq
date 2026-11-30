@@ -95,6 +95,36 @@ describe("the Cloud Run issuer handler", () => {
       expect(response.status, path).toBe(404);
     }
   });
+  it("fails at construction when the API's literal key set does not list the signer", async () => {
+    const { signer } = await setup();
+    const config = (apiKeyIds: string[]) =>
+      JSON.stringify({
+        issuer: "errtraq:test",
+        audience: "errtraq",
+        apiMaxLifetimeSec: 86_400,
+        apiKeyIds,
+        tokenIssuer: {
+          publicUrl: ORIGIN,
+          clients: [
+            {
+              id: "release-bot",
+              org: "acme",
+              scopes: ["event:write"],
+              auth: {
+                method: "private_key_jwt",
+                jwks: { keys: [signer.publicJwk] },
+              },
+            },
+          ],
+        },
+      });
+    expect(() =>
+      createIssuerHandler({ signer, config: config(["another"]) }),
+    ).toThrow(/not listed in the jwks/);
+    expect(() =>
+      createIssuerHandler({ signer, config: config([signer.kid]) }),
+    ).not.toThrow();
+  });
   it("fails at construction without settings", async () => {
     const { signer } = await setup();
     expect(() => createIssuerHandler({ signer, config: undefined })).toThrow(

@@ -10,8 +10,9 @@ client. It is for machines only: no login page, no cookies, no refresh tokens.
 
 Nobody has to distribute a long-lived token. The API never calls the issuer; it verifies the token it gets against the
 public key of the `errtraq` issuer, exactly as for [errtraq-signed JWTs](/docs/auth/errtraq-keys). The issuer runs on
-every platform except Kubernetes: in the standalone process (below), and as the `issuer` role of its own function on
-[AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and [Cloudflare Workers](/docs/cloudflare/token-issuer).
+every platform: in the standalone process (below), as the `issuer` role of its own function on
+[AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and [Cloudflare Workers](/docs/cloudflare/token-issuer),
+and as a Deployment of its own on [Kubernetes](/docs/kubernetes/token-issuer).
 
 If your workload already has an OIDC identity (GitHub Actions, GitLab CI, Kubernetes, a GCP service account), trust
 that token directly in `issuers` with `grants` (see [CI providers](/docs/auth/ci)); the issuer is for everything that
@@ -111,13 +112,16 @@ standalone, and every rule above applies. What changes is where the signer comes
 - The signer is a stack selection, `signer`, next to `store` and `queue`: `awsKmsSigner()` on AWS Lambda,
   `gcpKmsSigner({ projectId, location })` on Cloud Run, `secretSigner({ secret })` on Cloudflare Workers. The KMS ones
   create the key; the `errtraq` issuer entry takes the key's public set from the module with `jwks: signerPublicJwks()`,
-  so the API trusts exactly the key the issuer signs with.
+  so the API trusts exactly the key the issuer signs with. On Kubernetes there is no Terraform for the key: the signer is
+  `secretSigner` (a Secret key), or `existingAwsKmsSigner()` or `existingGcpKmsSigner()` over a key you created, and the
+  `jwks` is the key's public set, written out in the stack. The issuer checks at start-up that its key is listed there.
 - `signer.kid` is not written anywhere by hand: it is the thumbprint of the public key, computed from the key itself.
 - `publicUrl` is the issuer's own origin (a custom domain in front of its URL, or the URL once known) as a literal or
   a stack variable; it must not be the API's or the UI's.
 
-See [AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and
-[Cloudflare Workers](/docs/cloudflare/token-issuer) for a complete stack on each. An AWS workload needs no stored key
+See [AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer),
+[Cloudflare Workers](/docs/cloudflare/token-issuer) and [Kubernetes](/docs/kubernetes/token-issuer) for a complete
+stack on each. An AWS workload needs no stored key
 at all: see [From AWS, without a key](#from-aws-without-a-key).
 
 ## The endpoint

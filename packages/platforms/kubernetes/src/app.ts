@@ -19,6 +19,7 @@ import {
   type Logger,
   NOTIFICATIONS_TOPIC,
   NotifierService,
+  type PublicKeyTokenSigner,
   projectReader,
   type Queue,
   type RateRejectionConfig,
@@ -36,6 +37,7 @@ import {
   type UiHandler,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
+import { createIssuerHandler } from "./issuer-handler.js";
 import { hostedCronJobs } from "./stack.js";
 
 export interface RoleRuntimeOptions {
@@ -54,6 +56,8 @@ export interface RoleRuntimeOptions {
   createSubjectIndex?: SubjectIndexFactory;
   alerts?: AlertsStackConfig;
   secretSource?: Pick<SecretSource, "read">;
+  /** The `issuer` role's signer and delivered settings; no other adapter is built for that role. */
+  issuer?: { signer: PublicKeyTokenSigner; config: string | undefined };
   /** The worker timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
   ingestUrl?: string;
@@ -97,6 +101,23 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
     throw new Error("The archive role is not supported on Kubernetes yet");
   const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
   const log = options.logger;
+  if (roles.includes("issuer")) {
+    // The issuer holds the signer and nothing else, and never shares a workload (validation).
+    if (roles.length > 1)
+      throw new Error("The issuer role runs in a workload of its own");
+    if (!options.issuer) throw new Error("The issuer needs its signer");
+    return {
+      fetch: createIssuerHandler({ ...options.issuer, logger: log }),
+      jobs: new Set<string>(),
+      async runJob() {
+        throw new Error("The issuer workload runs no jobs");
+      },
+      // The signer was built (and, for KMS, its public key read) before this runtime existed.
+      async ready() {
+        return true;
+      },
+    };
+  }
   const app = new Hono({ strict: false });
   if (options.http.includes("ingest")) {
     if (!adapters.store || !adapters.blob || !adapters.queue || !adapters.kv)

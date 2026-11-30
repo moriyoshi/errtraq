@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { env, variable } from "./stack-model.js";
 import {
+  assertSignerListed,
   deliveredIssuerConfig,
   deliveredIssuerConfigBytes,
   ISSUER_CONFIG_ENV,
@@ -301,6 +302,34 @@ describe("the issuer settings a function platform delivers", () => {
       lifetimeSec: TOKEN_ISSUER_DEFAULT_LIFETIME_SEC,
     });
     expect(parsed.settings.clients.map((c) => c.id)).toEqual(["release-bot"]);
+  });
+  it("carries the key ids of a literal jwks, and not of a reference", () => {
+    const withKeys = (jwks: unknown) =>
+      deliveredIssuerConfig({
+        issuers: [{ ...errtraqIssuer, jwks }],
+        tokenIssuer: base(),
+      });
+    const literal = withKeys({ keys: [jwk, { ...jwk, kid: "k2" }] });
+    expect(literal.apiKeyIds).toEqual(["k1", "k2"]);
+    expect(
+      parseDeliveredIssuerConfig(JSON.stringify(literal)).apiKeyIds,
+    ).toEqual(["k1", "k2"]);
+    expect(withKeys(variable("JWKS")).apiKeyIds).toBeUndefined();
+    expect(withKeys({ keys: [{ ...jwk, kid: undefined }] }).apiKeyIds).toBe(
+      undefined,
+    );
+    expect(() =>
+      parseDeliveredIssuerConfig(
+        JSON.stringify({ ...delivered(), apiKeyIds: [] }),
+      ),
+    ).toThrow(/apiKeyIds/);
+  });
+  it("refuses to start with a signer the API does not trust", () => {
+    expect(() => assertSignerListed({ kid: "k1" }, ["k1", "k2"])).not.toThrow();
+    expect(() => assertSignerListed({ kid: "k1" }, undefined)).not.toThrow();
+    expect(() => assertSignerListed({ kid: "k3" }, ["k1", "k2"])).toThrow(
+      /not listed in the jwks/,
+    );
   });
   it("fails closed on a missing, malformed or over-reaching value", () => {
     expect(() => parseDeliveredIssuerConfig(undefined)).toThrow(

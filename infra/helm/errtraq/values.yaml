@@ -76,11 +76,28 @@ networkPolicy:
   egress:
     # Off by default so the first install works; turn it on once `to` lists the backing services.
     enabled: false
-    # Raw NetworkPolicyEgressRule `to` peers (DNS is always allowed when enabled).
+    # Raw NetworkPolicyPeer entries (one egress rule, every port) for every workload except the
+    # issuer; DNS is always allowed when enabled.
+    to: []
+  # Extra egress for the issuer workload only, when egress.enabled. It never gets egress.to. A
+  # NetworkPolicy matches addresses, not names: allow the KMS or STS endpoint your cluster resolves
+  # (for example an ipBlock of a VPC endpoint or a proxy), or leave egress.enabled off for it.
+  issuerEgress:
     to: []
 
 serviceAccount:
   annotations: {}
+
+# The token issuer workload (the `issuer` role), when the stack has one. Applies to it only.
+issuer:
+  serviceAccount:
+    # Cloud identity for a KMS signer, on the issuer's ServiceAccount only, for example
+    # eks.amazonaws.com/role-arn (IRSA) or iam.gke.io/gcp-service-account (GKE Workload Identity).
+    annotations: {}
+    # Opt-in: mount the ServiceAccount token into the issuer pod. Off by default (no workload has a
+    # token). EKS Pod Identity, IRSA and GKE Workload Identity inject what they need themselves, so
+    # most clusters leave this off; turn it on only for an identity setup that reads the default token.
+    automountToken: false
 
 securityContext:
   runAsUser: 1000

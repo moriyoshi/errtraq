@@ -235,7 +235,8 @@
           "additionalProperties": false,
           "properties": {
             "ingest": { "type": "string" },
-            "api": { "type": "string" }
+            "api": { "type": "string" },
+            "issuer": { "type": "string" }
           }
         },
         "parentRefs": { "type": "array", "items": { "type": "object" } },
@@ -259,12 +260,36 @@
             "enabled": { "type": "boolean" },
             "to": { "type": "array", "items": { "type": "object" } }
           }
+        },
+        "issuerEgress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": { "type": "array", "items": { "type": "object" } }
+          }
         }
       }
     },
     "serviceAccount": {
       "type": "object",
       "properties": { "annotations": { "type": "object" } }
+    },
+    "issuer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotations": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "automountToken": { "type": "boolean" }
+          }
+        }
+      }
     },
     "securityContext": {
       "type": "object",

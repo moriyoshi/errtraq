@@ -1,6 +1,9 @@
 import { resolveStack } from "@moriyoshi/errtraq-core";
+import { existingAwsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
+import { existingGcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
 import { describe, expect, it } from "vitest";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
+import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
 import { generateKubernetes, kubernetesValues } from "./values.js";
 import { toYaml } from "./yaml.js";
@@ -27,6 +30,37 @@ describe("values generator", () => {
     await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
       `${fixtures}/generated-shared.values.yaml`,
     );
+  });
+  it("matches the golden values of the stack with the token issuer", async () => {
+    const { files } = generateKubernetes(resolveStack(issuerStack), {
+      imageDigest: digest,
+    });
+    await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
+      `${fixtures}/generated-issuer.values.yaml`,
+    );
+    await expect(files["README.md"]).toMatchFileSnapshot(
+      "__snapshots__/issuer.README.md",
+    );
+  });
+  it("tells the operator what a KMS signer needs: the identity, the key id Secret key and the egress", () => {
+    const readme = (signer: unknown) =>
+      generateKubernetes(
+        resolveStack({
+          ...Object.fromEntries(Object.entries(issuerStack as object)),
+          signer,
+        } as never),
+        { imageDigest: digest },
+      ).files["README.md"] as string;
+    const aws = readme(existingAwsKmsSigner());
+    expect(aws).toContain("kms:Sign");
+    expect(aws).toContain("eks.amazonaws.com/role-arn");
+    expect(aws).toContain("`ERRTRAQ_SIGNER_KEY_ID`");
+    expect(aws).toContain("networkPolicy.issuerEgress.to");
+    expect(aws).not.toContain("weakest custody");
+    const gcp = readme(existingGcpKmsSigner());
+    expect(gcp).toContain("roles/cloudkms.signerVerifier");
+    expect(gcp).toContain("iam.gke.io/gcp-service-account");
+    expect(gcp).toContain("`ERRTRAQ_SIGNER_KEY_VERSION`");
   });
   it("leaves the digest empty until it is known and checks its shape", () => {
     const stack = resolveStack(kubernetesStack);

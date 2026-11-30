@@ -5,10 +5,15 @@
 {{- $hosts := $e.hosts }}
 {{- $ingestWorkload := "" }}
 {{- $apiWorkload := "" }}
+{{- $issuerWorkload := "" }}
 {{- range $name, $w := .Values.workloads }}
 {{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
 {{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
+{{- if has "issuer" $w.http }}{{ $issuerWorkload = $name }}{{ end }}
 {{- end }}
+{{- /* The token issuer is the audience of client assertions, so it has an origin of its own. */}}
+{{- if and $issuerWorkload (not $hosts.issuer) }}{{ fail "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" }}{{ end }}
+{{- if and $issuerWorkload (or (eq (toString $hosts.issuer) (toString $hosts.api)) (eq (toString $hosts.issuer) (toString $hosts.ingest))) }}{{ fail "exposure.hosts.issuer must differ from the ingest and API hosts" }}{{ end }}
 {{- $shared := and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
 {{- if $shared }}
 ---
@@ -77,5 +82,29 @@ spec:
           port: {{ (index $root.Values.workloads $workload).port }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if $issuerWorkload }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-issuer
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+spec:
+  parentRefs:
+    {{- toYaml (required "exposure.parentRefs is required for the Gateway API" $e.parentRefs) | nindent 4 }}
+  hostnames:
+    - {{ $hosts.issuer }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
+          port: {{ (index $root.Values.workloads $issuerWorkload).port }}
 {{- end }}
 {{- end }}

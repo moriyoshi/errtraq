@@ -19,6 +19,7 @@ import {
   mintErrtraqJwt,
   parseEnvelope,
 } from "@moriyoshi/errtraq-core";
+import { fetchErrtraqToken } from "@moriyoshi/errtraq-token-client";
 import * as Sentry from "@sentry/node";
 import {
   assertFixtureIssues,
@@ -246,11 +247,15 @@ try {
     );
   }
   const keys = await generateErrtraqKeyPair();
+  // The issuer step's client: its public half is in the stack (the issuer's client registry), its
+  // private half never leaves this process.
+  const clientKeys = await generateErrtraqKeyPair();
   const buildDir = join(scratch, "build");
   const releaseDir = join(scratch, "release");
   const env = {
     ...process.env,
     ERRTRAQ_K8S_LANE_JWKS: JSON.stringify(keys.publicJwks),
+    ERRTRAQ_K8S_LANE_CLIENT_JWKS: JSON.stringify(clientKeys.publicJwks),
   };
   const cli = join(root, "packages/cli/dist/bin.js");
   must(
@@ -348,6 +353,8 @@ try {
       ERRTRAQ_NATS_CREDENTIALS: nats,
       ERRTRAQ_S3_ACCESS_KEY_ID: s3Key,
       ERRTRAQ_S3_SECRET_ACCESS_KEY: s3Secret,
+      // The issuer's signing key: the same key the lane mints API tokens with, listed in the API's jwks.
+      ERRTRAQ_ISSUER_SIGNING_KEY: JSON.stringify(keys.privateJwk),
     }),
   ]);
   const s3Labels = { "app.kubernetes.io/name": "s3" };
@@ -449,9 +456,7 @@ try {
 
   // 3. Rollout and bootstrap.
   const deployments = json(["get", "deployments"]).items;
-  for (const role of ["ingest", "api", "consumer", "cron", "bootstrap"].filter(
-    (r) => r !== "bootstrap" && r !== "cron",
-  ))
+  for (const role of ["ingest", "api", "consumer", "issuer"])
     assert.ok(
       deployments.some((d) => d.metadata.name === `${RELEASE}-${role}`),
       `deployment ${role}`,
@@ -479,6 +484,50 @@ try {
   log(`bootstrap Job ${bootstrapJobs[0].metadata.name} succeeded`);
   const statefulSets = json(["get", "statefulsets"]).items;
   assert.equal(statefulSets.length, 3, "postgresql, valkey and nats");
+
+  // The issuer is a Deployment of its own with its own Service, holds its signing key and settings
+  // and nothing of the backing services, and no other pod holds the key or the settings.
+  const podsOf = (component) =>
+    json(["get", "pods", "-l", `app.kubernetes.io/component=${component}`])
+      .items;
+  const envOfPod = (pod) =>
+    pod.spec.containers.flatMap((c) => c.env ?? []).map((e) => e.name);
+  const [issuerPod] = podsOf("issuer");
+  assert.ok(issuerPod, "an issuer pod");
+  const issuerEnv = envOfPod(issuerPod);
+  assert.ok(issuerEnv.includes("ERRTRAQ_ISSUER_CONFIG"), "issuer settings");
+  assert.ok(
+    issuerPod.spec.containers
+      .flatMap((c) => c.env ?? [])
+      .some(
+        (e) =>
+          e.name === "ERRTRAQ_ISSUER_SIGNING_KEY" &&
+          e.valueFrom?.secretKeyRef?.key === "ERRTRAQ_ISSUER_SIGNING_KEY",
+      ),
+    "the signing key comes from a Secret key",
+  );
+  assert.deepEqual(
+    issuerEnv.filter((name) =>
+      /POSTGRES|REDIS|NATS|BLOB|S3|DATABASE|QUEUE|KV/.test(name),
+    ),
+    [],
+    "the issuer pod has no store, queue, blob or KV setting",
+  );
+  assert.equal(issuerPod.spec.automountServiceAccountToken, false);
+  for (const component of ["ingest", "api", "consumer"])
+    for (const pod of podsOf(component)) {
+      const names = envOfPod(pod);
+      assert.ok(
+        !names.includes("ERRTRAQ_ISSUER_SIGNING_KEY") &&
+          !names.includes("ERRTRAQ_ISSUER_CONFIG") &&
+          !names.includes("ERRTRAQ_SIGNER_JWK"),
+        `${component} holds nothing of the issuer`,
+      );
+    }
+  json(["get", "service", `${RELEASE}-issuer`]);
+  log(
+    "issuer: its own Deployment and Service; signing key and settings in that pod only",
+  );
 
   // 4. The real SDK through port-forwards.
   const ingestPort = await forward(`${RELEASE}-ingest`, 8080);
@@ -598,6 +647,85 @@ try {
   await new Promise((r) => sdkProxy.close(r));
   sdkProxy = undefined;
   log("real SDK: grouping, counts, paging, auth, replay and regression passed");
+
+  // 4b. The token issuer: a client with private_key_jwt gets a token through a port-forward, and
+  //     the API accepts it (its errtraq issuer entry lists the issuer's key).
+  const issuerPort = await forward(`${RELEASE}-issuer`, 8080);
+  const ISSUER_ORIGIN = "https://issuer.errtraq-lane.invalid";
+  // The client signs the assertion for the issuer's public origin (its audience); the request goes
+  // to the port-forward.
+  const viaForward = (input, init) =>
+    fetch(
+      String(input).replace(ISSUER_ORIGIN, `http://127.0.0.1:${issuerPort}`),
+      init,
+    );
+  const jwksDocument = await (
+    await viaForward(`${ISSUER_ORIGIN}/.well-known/jwks.json`)
+  ).json();
+  assert.deepEqual(
+    jwksDocument.keys.map((k) => k.kid),
+    keys.publicJwks.keys.map((k) => k.kid),
+    "the issuer publishes the key the API trusts",
+  );
+  const issued = await fetchErrtraqToken({
+    tokenUrl: `${ISSUER_ORIGIN}/token`,
+    clientId: "lane-client",
+    privateJwk: clientKeys.privateJwk,
+    scope: ["event:read"],
+    fetch: viaForward,
+  });
+  assert.deepEqual(issued.scope, ["event:read"]);
+  const withIssued = await fetch(`${apiOrigin}${base}/issues/`, {
+    headers: { authorization: `Bearer ${issued.accessToken}` },
+  });
+  assert.equal(
+    withIssued.status,
+    200,
+    `the API accepts an issued token: ${await withIssued.clone().text()}`,
+  );
+  assert.deepEqual(
+    (await withIssued.json()).map((x) => x.id).sort(),
+    (await api(`${base}/issues/`)).map((x) => x.id).sort(),
+    "the issued token reads the same issues as the run's own token",
+  );
+  // The ceiling is the client's: a scope outside it is refused, and so is a key that is not registered.
+  await assert.rejects(
+    fetchErrtraqToken({
+      tokenUrl: `${ISSUER_ORIGIN}/token`,
+      clientId: "lane-client",
+      privateJwk: clientKeys.privateJwk,
+      scope: ["event:write"],
+      fetch: viaForward,
+    }),
+    (error) => error.status === 400 && error.code === "invalid_scope",
+  );
+  await assert.rejects(
+    fetchErrtraqToken({
+      tokenUrl: `${ISSUER_ORIGIN}/token`,
+      clientId: "lane-client",
+      privateJwk: keys.privateJwk,
+      fetch: viaForward,
+    }),
+    (error) => error.status === 401,
+  );
+  // The issued token carries read only: a write (a bulk issue update) is refused by the API.
+  assert.equal(
+    (
+      await fetch(`${apiOrigin}${base}/issues/`, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${issued.accessToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ status: "resolved" }),
+      })
+    ).status,
+    403,
+    "a read token cannot update issues",
+  );
+  log(
+    "issuer: a private_key_jwt client got a token through port-forward; the API accepted it and enforced its scope",
+  );
 
   // 5. The restart test: kill the consumer mid-run; no event is lost or double counted.
   const burstUrl = `http://127.0.0.1:${ingestPort}/api/${projectPath.slice(1)}/envelope/?sentry_key=${dsn.username}`;
@@ -755,7 +883,13 @@ try {
     `namespace ${namespace}: ${deleted.status === 0 ? "deleted" : deleted.stderr.trim()}`,
   );
   for (const tag of builtTags) {
-    const removed = run("docker", ["rmi", tag]);
+    // The kubelet removes the exited containers of the deleted pods a moment after the namespace
+    // is gone, and Docker refuses to remove an image they still reference: retry briefly.
+    let removed = run("docker", ["rmi", tag]);
+    for (let attempt = 0; attempt < 12 && removed.status !== 0; attempt += 1) {
+      await delay(5000);
+      removed = run("docker", ["rmi", tag]);
+    }
     log(
       `image ${tag}: ${removed.status === 0 ? "removed" : removed.stderr.trim()}`,
     );

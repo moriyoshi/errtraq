@@ -1,0 +1,12 @@
+# What the operator adds for an issuer whose signer is a cloud KMS key reached with the pod's
+# workload identity (not stack-derived). The role ARN is a placeholder.
+issuer:
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/example-issuer"
+    automountToken: true
+networkPolicy:
+  issuerEgress:
+    to:
+      - ipBlock:
+          cidr: 10.30.0.0/24

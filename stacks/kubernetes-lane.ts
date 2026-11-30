@@ -3,6 +3,7 @@ import { defineStack, variable } from "@moriyoshi/errtraq-core";
 import { redisKv } from "@moriyoshi/errtraq-kv-redis/stack";
 import { kubernetes } from "@moriyoshi/errtraq-platform-kubernetes/stack";
 import { natsQueue } from "@moriyoshi/errtraq-queue-nats/stack";
+import { secretSigner } from "@moriyoshi/errtraq-signer-secret/stack";
 import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
 
 /**
@@ -28,6 +29,23 @@ const FALLBACK_JWKS = {
 const jwks = process.env.ERRTRAQ_K8S_LANE_JWKS
   ? JSON.parse(process.env.ERRTRAQ_K8S_LANE_JWKS)
   : FALLBACK_JWKS;
+// The public half of the client key the lane's issuer step signs its assertion with (a throwaway
+// key outside the lane, for the same reason as above).
+const clientJwks = process.env.ERRTRAQ_K8S_LANE_CLIENT_JWKS
+  ? JSON.parse(process.env.ERRTRAQ_K8S_LANE_CLIENT_JWKS)
+  : {
+      keys: [
+        {
+          kty: "EC",
+          crv: "P-256",
+          alg: "ES256",
+          use: "sig",
+          kid: "lane-client-1",
+          x: "BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w",
+          y: "HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8",
+        },
+      ],
+    };
 
 export default defineStack({
   name: "errtraq-k8s-lane",
@@ -38,12 +56,13 @@ export default defineStack({
     ERRTRAQ_NATS_CREDENTIALS: { type: "string", sensitive: false },
     ERRTRAQ_S3_ACCESS_KEY_ID: { type: "string", sensitive: false },
     ERRTRAQ_S3_SECRET_ACCESS_KEY: { type: "string", sensitive: false },
+    ERRTRAQ_ISSUER_SIGNING_KEY: { type: "string", sensitive: false },
   },
   platform: kubernetes({
     // The lane overrides repository and tag at install time; no registry holds this image.
     image: "errtraq.invalid/lane/errtraq",
-    roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
-    split: ["ingest", "api", "consumer", "cron", "bootstrap"],
+    roles: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"],
+    split: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"],
     publicIngestUrl: "https://ingest.errtraq-lane.invalid",
     rateLimit: null,
     // One pod per role and no HorizontalPodAutoscaler: a local cluster has no metrics-server (the
@@ -52,6 +71,7 @@ export default defineStack({
       ingest: { replicas: 1, autoscaling: { enabled: false } },
       api: { replicas: 1, autoscaling: { enabled: false } },
       consumer: { replicas: 1, autoscaling: { enabled: false } },
+      issuer: { replicas: 1, autoscaling: { enabled: false } },
     },
     issuers: [
       {
@@ -61,7 +81,23 @@ export default defineStack({
         jwks,
       },
     ],
+    // The issuer's own origin: the audience of the client assertion. The lane reaches the pod by
+    // port-forward and rewrites the request's URL, so the name never resolves.
+    tokenIssuer: {
+      publicUrl: "https://issuer.errtraq-lane.invalid",
+      clients: [
+        {
+          id: "lane-client",
+          org: "default",
+          scopes: ["event:read"],
+          auth: { method: "private_key_jwt", jwks: clientJwks },
+        },
+      ],
+    },
   }),
+  // The same key the lane mints API tokens with (its public half is the API's `jwks` above): the
+  // private JWK is a key of the lane's Secret, held by the issuer pod only.
+  signer: secretSigner({ secret: variable("ERRTRAQ_ISSUER_SIGNING_KEY") }),
   store: postgres(variable("ERRTRAQ_DATABASE_URL")),
   queue: natsQueue({
     servers: ["nats://errtraq-nats:4222"],

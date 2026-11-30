@@ -64,6 +64,54 @@ export function kubernetesValues(
 }
 
 const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+
+/** The README section of a stack with the `issuer` role: custody, identity, exposure and egress. */
+function issuerSection(
+  stack: ResolvedStack,
+  values: Record<string, YamlValue>,
+  secrets: RequiredSecret[],
+): string[] {
+  const workloads = values.workloads as Record<string, { roles: string[] }>;
+  const name = Object.keys(workloads).find((id) =>
+    workloads[id]?.roles.includes("issuer"),
+  );
+  if (name === undefined) return [];
+  const release = stack.name;
+  const host = (values.exposure as { hosts?: { issuer?: string } } | undefined)
+    ?.hosts?.issuer;
+  const signer = stack.signer?.manifest.id;
+  const own = secrets.filter((item) => item.workloads.join() === name);
+  const config = stack.platform.config as {
+    tokenIssuer?: { clients?: { auth?: { method?: string } }[] };
+  };
+  const awsIam = config.tokenIssuer?.clients?.some(
+    (client) => client.auth?.method === "aws-iam",
+  );
+  const custody =
+    signer === "signer-aws-kms"
+      ? [
+          `- The signer is an existing AWS KMS key (\`ECC_NIST_P256\`, signing). Grant \`kms:Sign\` and \`kms:GetPublicKey\` on that one key to the identity of the ServiceAccount \`${release}-${name}\` and to nothing else: an IAM role for service accounts (set \`issuer.serviceAccount.annotations."eks.amazonaws.com/role-arn"\`) or an EKS Pod Identity association. The pod needs no static key. Put the key's ARN in the Secret key \`ERRTRAQ_SIGNER_KEY_ID\` (listed above): it is no secret, but there only the issuer pod holds it.`,
+          "- The API's `jwks` (the stack's `issuers` entry) is the key's public set: `errtraq keys public --signer aws-kms:<key ARN>`. The issuer exits at start-up when its key is not listed.",
+        ]
+      : signer === "signer-gcp-kms"
+        ? [
+            `- The signer is an existing Cloud KMS key version (\`EC_SIGN_P256_SHA256\`). Grant \`roles/cloudkms.signerVerifier\` on that one key to the identity of the ServiceAccount \`${release}-${name}\` through GKE Workload Identity (set \`issuer.serviceAccount.annotations."iam.gke.io/gcp-service-account"\`) and to nothing else. Put the key version's resource name in the Secret key \`ERRTRAQ_SIGNER_KEY_VERSION\` (listed above): it is no secret, but there only the issuer pod holds it.`,
+            "- The API's `jwks` (the stack's `issuers` entry) is the key's public set: `errtraq keys public --signer gcp-kms:<key version name>`. The issuer exits at start-up when its key is not listed.",
+          ]
+        : [
+            `- The signer is the ES256 private JWK in the Secret key${own.length === 1 ? ` \`${own[0]?.name}\`` : "s above"} (\`errtraq keys generate\`), delivered to the \`${name}\` pod only. This is the weakest custody: the issuing process can read the key. Prefer a cloud KMS key where the cluster has a workload identity.`,
+            "- The API's `jwks` (the stack's `issuers` entry) is that key's public set: `errtraq keys public --key <private.jwk>`. The issuer exits at start-up when its key is not listed.",
+          ];
+  return [
+    "## Token issuer",
+    "",
+    `- The \`${name}\` workload is the token issuer: its own Deployment, Service${host ? ` and host (\`${host}\`, never shared with the ingest or API host: it is the audience of client assertions)` : ""}. It receives \`ERRTRAQ_ISSUER_CONFIG\` and its signer, and no store, queue, blob or KV setting or Secret.`,
+    ...custody,
+    "- No pod mounts a ServiceAccount token. `issuer.serviceAccount.automountToken` opts the issuer in, for an identity setup that reads the default token; EKS and GKE inject what they need themselves.",
+    `- With \`networkPolicy.egress.enabled\` the issuer gets DNS only, never \`networkPolicy.egress.to\`.${signer === "signer-aws-kms" || signer === "signer-gcp-kms" || awsIam ? ` It also needs ${[signer === "signer-aws-kms" ? "the KMS endpoint" : signer === "signer-gcp-kms" ? "the Cloud KMS endpoint and the metadata server" : "", awsIam ? "the STS endpoints named in `tokenIssuer.awsIam.stsRegions`" : ""].filter(Boolean).join(" and ")}: list the addresses in \`networkPolicy.issuerEgress.to\`. A NetworkPolicy cannot name a host, only addresses, so keep egress off for the issuer or allow the endpoints of your VPC.` : ""}`,
+    "",
+  ];
+}
 function readme(
   stack: ResolvedStack,
   values: Record<string, YamlValue>,
@@ -131,6 +179,7 @@ function readme(
           .join("\n")
       : "None.",
     "",
+    ...issuerSection(stack, values, secrets),
     "## What the platform does and does not enforce",
     "",
     "- Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.",

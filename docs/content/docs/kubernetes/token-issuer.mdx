@@ -1,0 +1,118 @@
+---
+title: Token issuer on Kubernetes
+description: Run the machine-client token issuer as its own Deployment on its own host, with its signing key held by that pod alone.
+---
+
+The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Deployment of its own with its own Service and its
+own host, that signs short-lived errtraq JWTs for the clients you register. The API never calls it; it trusts the key the
+issuer signs with, through the `errtraq` entry of `issuers`.
+
+## Add it to a stack
+
+```ts
+import { defineStack, variable } from "@moriyoshi/errtraq-core";
+import { kubernetes } from "@moriyoshi/errtraq-platform-kubernetes/stack";
+import { secretSigner } from "@moriyoshi/errtraq-signer-secret/stack";
+
+export default defineStack({
+  // name, store, queue, blob, kv as in any Kubernetes stack
+  platform: kubernetes({
+    image: "registry.example.com/errtraq/errtraq",
+    roles: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"],
+    split: ["ingest", "api", "consumer", "cron", "issuer", "bootstrap"], // the issuer is never shared
+    exposure: {
+      kind: "ingress",
+      ingestHost: "ingest.example.com",
+      apiHost: "errtraq.example.com",
+      issuerHost: "tokens.example.com", // its own host: the audience of client assertions
+      tlsSecretName: "errtraq-tls",
+    },
+    issuers: [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:my-stack",
+        jwks: { keys: [/* the signer's public key, see below */] },
+      },
+    ],
+    tokenIssuer: {
+      publicUrl: "https://tokens.example.com", // on exposure.issuerHost
+      clients: [/* see Machine clients */],
+    },
+  }),
+  signer: secretSigner({ secret: variable("ERRTRAQ_ISSUER_SIGNING_KEY") }),
+  variables: { ERRTRAQ_ISSUER_SIGNING_KEY: { type: "string", sensitive: false } },
+});
+```
+
+`stacks/kubernetes-issuer.ts` is a complete example. A values file holds literals, so `tokenIssuer` and the `errtraq`
+entry's `jwks` are written out (the keys are public); the `variable(...)` names a key of the Secret you create.
+
+The role needs `tokenIssuer`, the signer and its own `split` entry (validation rejects any of them missing), and
+`exposure.issuerHost` must differ from the ingest and API hosts and match the host of `tokenIssuer.publicUrl`. The chart
+renders the Deployment, a Service, a ServiceAccount, an HPA and PodDisruptionBudget like the other HTTP roles (the
+`settings.issuer` block takes the same replicas, autoscaling and resources), and one more Ingress rule or HTTPRoute on the
+issuer host. One TLS Secret covers every host of the release.
+
+## The signing key
+
+| Signer | Custody | What you do |
+| --- | --- | --- |
+| `secretSigner` | The ES256 private JWK is a key of the Secret, read through `secretKeyRef` into the issuer pod only. The issuing process can read it: the weakest custody, and a leak lasts until you rotate. | `errtraq keys generate`; put the private JWK in the Secret key; give the public set to the `errtraq` entry with `errtraq keys public --key`. |
+| `existingAwsKmsSigner()` | A KMS key (`ECC_NIST_P256`) nobody can export. The pod signs with its own AWS identity. | Create the key and grant `kms:Sign` and `kms:GetPublicKey` on it to the issuer's ServiceAccount (IRSA or an EKS Pod Identity association). Put the key ARN in the Secret key `ERRTRAQ_SIGNER_KEY_ID`. `errtraq keys public --signer aws-kms:<arn>` gives the public set. |
+| `existingGcpKmsSigner()` | A Cloud KMS key (`EC_SIGN_P256_SHA256`). The pod signs through GKE Workload Identity. | Grant `roles/cloudkms.signerVerifier` on that one key to the issuer's identity. Put the key version name in the Secret key `ERRTRAQ_SIGNER_KEY_VERSION`. `errtraq keys public --signer gcp-kms:<version>` gives the public set. |
+
+The KMS key id is not secret, but it is delivered like one so that only the issuer pod holds it. On Kubernetes the stack
+cannot create the key (there is no Terraform for it here), so both KMS forms take an existing key.
+
+The `errtraq` entry's `jwks` must list the signer's key, or the API would refuse every token. The issuer checks this when
+it starts: it compares its signer's `kid` with the `jwks` of the stack and exits with an error if it is missing, so the pod
+restarts and never becomes ready. (On the cloud platforms the check runs when the `jwks` is written out in the stack, not
+when it comes from a Terraform module output, which is computed from the key itself.) To rotate, add the new public key
+to `jwks` and redeploy the API, switch the signer, and remove the old key after the longest token lifetime.
+
+### Cloud identity annotations
+
+IRSA and GKE Workload Identity bind a cloud identity to the Kubernetes ServiceAccount through an annotation. The chart
+creates one ServiceAccount per role (`<release>-issuer` for this one); put the annotation on the issuer's alone:
+
+```yaml
+issuer:
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<role>        # IRSA
+      # iam.gke.io/gcp-service-account: <name>@<project>.iam.gserviceaccount.com   # GKE
+```
+
+`serviceAccount.annotations` applies to every account; do not put a cloud identity there.
+
+No workload mounts a ServiceAccount token, and the issuer does not either by default. EKS (IRSA and Pod Identity) and
+GKE Workload Identity inject what the pod needs (a projected token volume or the metadata server), so most clusters
+need nothing more. If your identity setup reads the default token, opt in for the issuer only with
+`issuer.serviceAccount.automountToken: true`. The chart checks (and its tests assert) that no other workload ever gets a
+token.
+
+The AWS KMS signer takes static keys, a Pod Identity agent (`AWS_CONTAINER_CREDENTIALS_FULL_URI` and the projected
+token) or an IRSA token (`AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`), in that order, and refreshes temporary
+credentials five minutes before they expire.
+
+## What the issuer pod can reach
+
+- **Environment and Secrets.** `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes, the client registry: public keys and ids,
+  no secret), and the signer's Secret key (the JWK, or the KMS key id). It receives no store, queue, blob or KV setting
+  and no database Secret, and no other pod receives the signing key or the settings. The chart's tests check both ways.
+- **Ingress.** The chart's NetworkPolicy lets only `networkPolicy.ingressFrom` reach the issuer's port, like the other
+  HTTP roles.
+- **Egress.** With `networkPolicy.egress.enabled` the issuer gets DNS and nothing else: the backing-service peers in
+  `networkPolicy.egress.to` are for every other workload and never reach the issuer. A KMS signer needs the KMS endpoint
+  (and, for GKE, the metadata server), and an `aws-iam` client needs the STS endpoints of
+  `tokenIssuer.awsIam.stsRegions`; allow them in `networkPolicy.issuerEgress.to` as raw peers. A NetworkPolicy matches
+  addresses, never host names, so name the VPC endpoint or proxy your cluster resolves them to, or keep egress control
+  off for the issuer and enforce it at an egress gateway or a CNI that understands FQDNs. With egress control off (the
+  chart's default) every pod, the issuer included, can reach any address.
+
+## Operating it
+
+- Clients get a URL to the issuer host; the endpoint, the wire format and the client libraries are the same as
+  everywhere else ([Machine clients](/docs/auth/machine-clients)).
+- The issuer has no rate limit and no replay cache yet; put the ingress controller's limits in front of it.
+- Pods read the signing Secret at start, so rotating it needs `kubectl rollout restart` of the issuer.

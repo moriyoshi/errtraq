@@ -242,6 +242,9 @@
       "@moriyoshi/errtraq-signer-aws-kms/runtime": [
         "packages/adapters/signer-aws-kms/src/runtime.ts"
       ],
+      "@moriyoshi/errtraq-signer-aws-kms/runtime-node": [
+        "packages/adapters/signer-aws-kms/src/runtime-node.ts"
+      ],
       "@moriyoshi/errtraq-signer-gcp-kms/runtime": [
         "packages/adapters/signer-gcp-kms/src/runtime.ts"
       ],

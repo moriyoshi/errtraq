@@ -8,8 +8,8 @@
   {
     "name": "mounted-service-account-token",
     "file": "templates/deployment.yaml",
-    "find": "automountServiceAccountToken: false",
-    "replace": "automountServiceAccountToken: true"
+    "find": "{{ if and (has \"issuer\" $w.roles) $root.Values.issuer.serviceAccount.automountToken }}true{{ else }}false{{ end }}",
+    "replace": "true"
   },
   {
     "name": "root-user-allowed",
@@ -70,5 +70,75 @@
     "file": "templates/_helpers.tpl",
     "find": "{{- range $name := .workload.secrets }}",
     "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_REDIS_URL\")) }}"
+  },
+  {
+    "name": "token-mounted-on-every-workload-when-issuer-opts-in",
+    "file": "templates/deployment.yaml",
+    "find": "{{ if and (has \"issuer\" $w.roles) $root.Values.issuer.serviceAccount.automountToken }}",
+    "replace": "{{ if and true $root.Values.issuer.serviceAccount.automountToken }}",
+    "fixture": "issuer-cloud"
+  },
+  {
+    "name": "issuer-token-mounted-without-opt-in",
+    "file": "templates/deployment.yaml",
+    "find": "{{ if and (has \"issuer\" $w.roles) $root.Values.issuer.serviceAccount.automountToken }}",
+    "replace": "{{ if has \"issuer\" $w.roles }}",
+    "fixture": "issuer"
+  },
+  {
+    "name": "service-account-token-mounted-without-opt-in",
+    "file": "templates/serviceaccount.yaml",
+    "find": "automountServiceAccountToken: {{ if and (has \"issuer\" $w.roles) $root.Values.issuer.serviceAccount.automountToken }}true{{ else }}false{{ end }}",
+    "replace": "automountServiceAccountToken: true",
+    "fixture": "issuer"
+  },
+  {
+    "name": "issuer-annotations-on-every-service-account",
+    "file": "templates/serviceaccount.yaml",
+    "find": "  {{- if has \"issuer\" $w.roles }}\n  {{- $annotations =",
+    "replace": "  {{- if true }}\n  {{- $annotations =",
+    "fixture": "issuer-cloud"
+  },
+  {
+    "name": "signing-key-for-every-workload",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- range $name := .workload.secrets }}",
+    "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_ISSUER_SIGNING_KEY\")) }}",
+    "fixture": "issuer"
+  },
+  {
+    "name": "issuer-on-the-api-host",
+    "file": "templates/ingress.yaml",
+    "find": "    - host: {{ $hosts.issuer }}",
+    "replace": "    - host: {{ $hosts.api }}",
+    "fixture": "issuer"
+  },
+  {
+    "name": "issuer-route-dropped",
+    "file": "templates/ingress.yaml",
+    "find": "{{- if $issuerWorkload }}\n    - host:",
+    "replace": "{{- if false }}\n    - host:",
+    "fixture": "issuer"
+  },
+  {
+    "name": "backing-service-egress-reaches-the-issuer",
+    "file": "templates/networkpolicy.yaml",
+    "find": "        operator: NotIn",
+    "replace": "        operator: In",
+    "fixture": "issuer-cloud"
+  },
+  {
+    "name": "issuer-egress-policy-dropped",
+    "file": "templates/networkpolicy.yaml",
+    "find": "{{- if and $issuers $root.Values.networkPolicy.issuerEgress.to }}",
+    "replace": "{{- if false }}",
+    "fixture": "issuer-cloud"
+  },
+  {
+    "name": "issuer-deployment-dropped",
+    "file": "templates/deployment.yaml",
+    "find": "{{- if not (and (eq (len $w.roles) 1) (has \"cron\" $w.roles)) }}",
+    "replace": "{{- if not (or (has \"issuer\" $w.roles) (and (eq (len $w.roles) 1) (has \"cron\" $w.roles))) }}",
+    "fixture": "issuer"
   }
 ]

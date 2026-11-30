@@ -6,11 +6,13 @@ description: Overview of the Kubernetes platform and its Helm chart.
 The Kubernetes platform runs errtraq as one workload per role on any conformant cluster (k3s, kind, EKS, GKE, AKS or
 on-premises), installed with Helm. Every role is a Deployment (ingest, API, consumers, notifier), cron jobs are
 CronJobs, and the first organization, project and DSN come from a Helm hook Job. The shipped examples are
-`stacks/kubernetes.ts` (role-split, Ingress) and `stacks/kubernetes-shared.ts` (one shared Deployment, Gateway API).
+`stacks/kubernetes.ts` (role-split, Ingress), `stacks/kubernetes-shared.ts` (one shared Deployment, Gateway API) and
+`stacks/kubernetes-issuer.ts` (the role-split release plus the [token issuer](/docs/kubernetes/token-issuer)).
 
 <Callout type="warn">
-The chart and the platform are verified offline: configuration, rendering and golden manifests. They have not been run
-on a cluster yet. Test your own configuration in a scratch namespace first.
+The chart and the platform are verified offline (configuration, rendering, golden manifests) and by an opt-in lane on a
+local single-node cluster (k3s) that runs the real Sentry SDK end to end. They have not been run on a managed cluster
+(EKS, GKE, AKS). Test your own configuration in a scratch namespace first.
 </Callout>
 
 ## What you bring, and what the chart does

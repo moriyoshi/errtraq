@@ -6,19 +6,24 @@ import {
   cronJobRole,
   type DeploymentFunction,
   type DeploymentView,
+  deliveredIssuerConfig,
+  deliveredIssuerConfigBytes,
   FUNCTION_ROLES,
   type FunctionRole,
   hasAuthSettings,
   type InfraDescriptor,
   type InfraValue,
+  ISSUER_CONFIG_ENV,
   isConfigBindingRef,
   isEnvRef,
   isInfraRef,
   isVariableRef,
+  MAX_ISSUER_CONFIG_BYTES,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
   type StackConfig,
+  tokenIssuerProblem,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -29,6 +34,7 @@ export const INGEST_RATE_LIMIT_ENV = "ERRTRAQ_INGEST_RATE_LIMIT";
 export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+export { ISSUER_CONFIG_ENV };
 export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
 export const UI_DIR_ENV = "ERRTRAQ_UI_DIR";
 export const PORT_ENV = "ERRTRAQ_PORT";
@@ -150,6 +156,11 @@ const exposure = z
     host: hostname.optional(),
     ingestHost: hostname.optional(),
     apiHost: hostname.optional(),
+    /**
+     * The token issuer's own host. Never shared with the ingest or API host: the issuer's origin is
+     * the audience of client assertions, so it gets an origin (and a route) of its own.
+     */
+    issuerHost: hostname.optional(),
     className: z.string().min(1).max(253).optional(),
     /** Name of a pre-created (or cert-manager managed) TLS Secret. */
     tlsSecretName: dnsLabel.optional(),
@@ -165,6 +176,12 @@ const exposure = z
       .min(1)
       .optional(),
   })
+  .refine(
+    (value) =>
+      value.issuerHost === undefined ||
+      ![value.host, value.ingestHost, value.apiHost].includes(value.issuerHost),
+    "issuerHost must differ from the ingest and API hosts: the issuer has an origin of its own",
+  )
   .refine(
     (value) =>
       (value.host !== undefined) !==
@@ -205,7 +222,9 @@ export const configSchema = z
     split: z
       .array(role)
       .default(["ingest", "api", "consumer", "cron", "bootstrap"]),
-    http: z.array(z.enum(["ingest", "api"])).default(["ingest", "api"]),
+    http: z
+      .array(z.enum(["ingest", "api", "issuer"]))
+      .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     /** Registry path of the image `errtraq build` produced; the digest comes from `infra generate --image-digest`. */
     image: z.string().regex(IMAGE_REPOSITORY),
@@ -222,6 +241,14 @@ export const configSchema = z
     issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
     /** Identity asserted by a proxy in front of the API: signed assertions only. */
     proxyAuth: z.custom<AuthSettingsInput["proxy"]>(isObject).optional(),
+    /**
+     * The token issuer (TI-c, `TOKEN_ISSUER_DESIGN.md`): the `issuer` role's policy, literal values
+     * only (a values file holds none of the references). `publicUrl` is the issuer's own origin and
+     * the audience of client assertions. Required with the `issuer` role and invalid without it; it
+     * needs an `issuers` entry with preset `errtraq` whose literal `jwks` lists the signer's public
+     * key. Delivered as ERRTRAQ_ISSUER_CONFIG (JSON) to the issuer workload only.
+     */
+    tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
     devIssuer: z
       .unknown()
       .optional()
@@ -248,6 +275,49 @@ export const configSchema = z
     for (const name of config.http)
       if (!config.roles.includes(name))
         issue(`http names the ${name} role, which is not in roles`);
+    const issuerRole = config.roles.includes("issuer");
+    if (issuerRole !== (config.tokenIssuer !== undefined))
+      issue(
+        "tokenIssuer is required with the issuer role and invalid without it",
+      );
+    if (issuerRole) {
+      if (!config.split.includes("issuer"))
+        issue(
+          "The issuer role must be in split: it is the only workload that receives the signing key or the cloud identity",
+        );
+      if (config.tokenIssuer !== undefined) {
+        const { value } = withoutReferences(config.tokenIssuer);
+        if (JSON.stringify(value) !== JSON.stringify(config.tokenIssuer))
+          issue(
+            "Variable and environment references are not supported in tokenIssuer on Kubernetes: a values file holds literals",
+          );
+        const problem = tokenIssuerProblem(config);
+        if (problem) issue(problem);
+        else if (
+          deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >
+          MAX_ISSUER_CONFIG_BYTES
+        )
+          issue(
+            `tokenIssuer serializes to more than ${MAX_ISSUER_CONFIG_BYTES} bytes; use fewer clients or smaller key sets`,
+          );
+        else if (
+          config.exposure &&
+          config.exposure.issuerHost !== undefined &&
+          typeof config.tokenIssuer.publicUrl === "string" &&
+          URL.canParse(config.tokenIssuer.publicUrl) &&
+          new URL(config.tokenIssuer.publicUrl).hostname !==
+            config.exposure.issuerHost
+        )
+          issue(
+            "tokenIssuer.publicUrl must be on exposure.issuerHost: clients sign the assertion for that origin",
+          );
+      }
+      if (config.exposure && config.exposure.issuerHost === undefined)
+        issue(
+          "The issuer role needs exposure.issuerHost when exposure is set: it is served on its own host",
+        );
+    } else if (config.exposure?.issuerHost !== undefined)
+      issue("exposure.issuerHost is only valid with the issuer role");
     if (
       config.roles.includes("bootstrap") &&
       !config.split.includes("bootstrap")
@@ -307,7 +377,15 @@ export const configSchema = z
       issue(
         'ui, issuers and proxyAuth need the api role in a workload of its own: it would share one with ingest, whose SDK clients are public; add "api" to split',
       );
-  });
+  })
+  .transform((config) => ({
+    ...config,
+    // The issuer role always has its own origin.
+    http:
+      config.roles.includes("issuer") && !config.http.includes("issuer")
+        ? [...config.http, "issuer" as const]
+        : config.http,
+  }));
 export type Config = z.input<typeof configSchema>;
 export type Resolved = z.output<typeof configSchema>;
 
@@ -350,6 +428,9 @@ export const manifest: PlatformManifest = {
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   supportsArchive: false,
   supportsAlerts: true,
+  // The issuer is its own Deployment, Service and host; its signer is a Secret (signer-secret) or
+  // an existing cloud KMS key reached with the pod's workload identity.
+  supportsIssuer: true,
   notifierRoleSettings: {},
   reservedBindings: [
     LOG_LEVEL_ENV,
@@ -357,6 +438,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
     AUTH_CONFIG_ENV,
+    ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
     UI_DIR_ENV,
     PORT_ENV,
@@ -381,7 +463,12 @@ export const WORKLOAD_DEFAULTS = {
   workerGraceSec: 60,
   jobGraceSec: 30,
 } as const;
-const AUTOSCALED_ROLES: readonly FunctionRole[] = ["ingest", "api", "consumer"];
+const AUTOSCALED_ROLES: readonly FunctionRole[] = [
+  "ingest",
+  "api",
+  "consumer",
+  "issuer",
+];
 
 const envName = /^[A-Z][A-Z0-9_]{0,62}$/;
 function literalEnv(name: string, value: InfraValue): string {
@@ -544,6 +631,8 @@ function workloadInputs(
       env[API_CORS_ORIGINS_ENV] = JSON.stringify(config.apiCorsOrigins);
     if (config.ui) env[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
   }
+  if (fn.roles.includes("issuer"))
+    env[ISSUER_CONFIG_ENV] = JSON.stringify(deliveredIssuerConfig(config));
   if (fn.roles.includes("bootstrap")) {
     env[BOOTSTRAP_ORG_ENV] = config.bootstrap.orgSlug;
     env[BOOTSTRAP_PROJECT_ENV] = config.bootstrap.projectSlug;
@@ -782,6 +871,7 @@ function exposureInputs(config: Resolved): InfraValue {
     hosts: {
       ...(config.http.includes("ingest") ? { ingest: ingestHost } : {}),
       ...(config.http.includes("api") ? { api: apiHost } : {}),
+      ...(e.issuerHost ? { issuer: e.issuerHost } : {}),
     },
   };
 }

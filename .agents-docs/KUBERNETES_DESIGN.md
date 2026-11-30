@@ -438,7 +438,7 @@ Names `K8s-a` to `K8s-e`. Each is independently useful and offline-testable unle
   restart test), documented in `ARCHITECTURE.md` "Opt-in and emulated lanes". Can be done together with K8s-c if the owner has
   `kind`.
 - **K8s-e, hardening and breadth**: per-role database users (`roleUsers`), KEDA scaler values, `queue-redis` if wanted,
-  the issuer role (token issuer) as a workload, an archive role workload (after the owner's archive decision), a
+  the issuer role (token issuer) as a workload (done as K8s-e1, 2026-11-30), an archive role workload (after the owner's archive decision), a
   `helm test` hook, signed chart and image recipes, a Terraform `helm-release` wrapper module if requested.
 
 ## 10. Open questions for the owner, with recommended answers

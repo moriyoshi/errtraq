@@ -17,6 +17,11 @@
       "development": "./src/runtime.ts",
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js"
+    },
+    "./runtime-node": {
+      "development": "./src/runtime-node.ts",
+      "types": "./dist/runtime-node.d.ts",
+      "import": "./dist/runtime-node.js"
     }
   },
   "publishConfig": {
@@ -33,6 +38,10 @@
       "./runtime": {
         "types": "./dist/runtime.d.ts",
         "import": "./dist/runtime.js"
+      },
+      "./runtime-node": {
+        "types": "./dist/runtime-node.d.ts",
+        "import": "./dist/runtime-node.js"
       }
     }
   },

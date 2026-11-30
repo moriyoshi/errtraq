@@ -3,6 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as netServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  createJwkTokenSigner,
+  generateErrtraqKeyPair,
+} from "@moriyoshi/errtraq-core";
 import type { DeployedPlan, Logger } from "@moriyoshi/errtraq-core/runtime";
 import {
   MemoryActiveStore,
@@ -462,5 +466,126 @@ describe("serving", () => {
     await exited;
     expect(codes).toEqual([0]);
     await rm(directory, { recursive: true, force: true });
+  });
+});
+
+describe("the issuer workload", () => {
+  /** A plan with one `signer` selection and no store, queue, blob or KV: what the issuer holds. */
+  async function issuerFixture(apiKeyIds?: string[]) {
+    const key = await generateErrtraqKeyPair();
+    const client = await generateErrtraqKeyPair();
+    const signer = {
+      ...(await createJwkTokenSigner(key.privateJwk)),
+      publicJwk: key.publicJwks.keys[0],
+    };
+    const plan: DeployedPlan = {
+      recordMode: "direct",
+      variables: undefined,
+      selections: [
+        {
+          path: "signer",
+          id: "fake-signer",
+          kind: "signer",
+          runtimeModule: "fake-signer",
+          config: {},
+          dependsOn: {},
+          bindings: [],
+        },
+      ],
+      topics: {},
+      queueConsumers: [],
+    };
+    const config = JSON.stringify({
+      issuer: "errtraq:test",
+      audience: "errtraq",
+      apiMaxLifetimeSec: 86_400,
+      tokenIssuer: {
+        publicUrl: "https://tokens.example.com",
+        clients: [
+          {
+            id: "bot",
+            org: "acme",
+            scopes: ["event:write"],
+            auth: { method: "private_key_jwt", jwks: client.publicJwks },
+          },
+        ],
+      },
+      ...(apiKeyIds ? { apiKeyIds } : {}),
+    });
+    return {
+      kid: signer.kid,
+      plan,
+      config,
+      modules: { "fake-signer": { create: () => signer } },
+    };
+  }
+  const start = async (
+    f: Awaited<ReturnType<typeof issuerFixture>>,
+    environment: Record<string, string>,
+  ) => {
+    const port = await freePort();
+    const healthPort = await freePort();
+    const codes: number[] = [];
+    const logger = silent();
+    const exited = new Promise<void>((resolve) => {
+      void runRole({
+        stackName: "x",
+        plan: f.plan,
+        modules: f.modules,
+        kinds: { signer: "signer" },
+        roles: ["issuer"],
+        http: ["issuer"],
+        argv: [],
+        environment: {
+          ERRTRAQ_HOST: "127.0.0.1",
+          ERRTRAQ_PORT: String(port),
+          ERRTRAQ_HEALTH_PORT: String(healthPort),
+          ...environment,
+        },
+        logger,
+        exit: (code) => {
+          codes.push(code);
+          resolve();
+        },
+      });
+    });
+    return { port, healthPort, codes, logger, exited };
+  };
+  const get = async (target: number, path: string) => {
+    for (let attempt = 0; attempt < 50; attempt += 1)
+      try {
+        return await fetch(`http://127.0.0.1:${target}${path}`);
+      } catch {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    throw new Error("server did not start");
+  };
+  it("serves the issuer on the public port from the signer alone, ready without any backend", async () => {
+    const f = await issuerFixture();
+    const server = await start(f, { ERRTRAQ_ISSUER_CONFIG: f.config });
+    expect((await get(server.healthPort, "/ready")).status).toBe(200);
+    const jwks = await get(server.port, "/.well-known/jwks.json");
+    expect(jwks.status).toBe(200);
+    const body = (await jwks.json()) as { keys: { kid: string }[] };
+    expect(body.keys.map((key) => key.kid)).toEqual([f.kid]);
+    // No API or ingest route on the issuer's origin.
+    expect((await get(server.port, "/api/0/projects/")).status).toBe(404);
+    expect((await get(server.port, "/api/1/envelope/")).status).toBe(404);
+    process.emit("SIGTERM");
+    await server.exited;
+    expect(server.codes).toEqual([0]);
+  });
+  it("exits when the delivered settings are missing or the API does not trust the signer", async () => {
+    const f = await issuerFixture();
+    const missing = await start(f, {});
+    await missing.exited;
+    expect(missing.codes).toEqual([1]);
+    const untrusted = await issuerFixture(["some-other-key"]);
+    const refused = await start(untrusted, {
+      ERRTRAQ_ISSUER_CONFIG: untrusted.config,
+    });
+    await refused.exited;
+    expect(refused.codes).toEqual([1]);
+    expect(refused.logger.lines.join("\n")).toContain("Initialization failed");
   });
 });

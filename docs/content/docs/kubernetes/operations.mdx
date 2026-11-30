@@ -39,7 +39,8 @@ content, and no reloader is bundled.
 
 - A workload gets the environment entries and Secret keys its roles need, and has the whole resource behind each. The
   platform writes no per-resource policy, so there is no least privilege inside one resource.
-- Every workload has its own ServiceAccount with no token mounted and no RBAC. A compromised pod has no Kubernetes API
+- Every workload has its own ServiceAccount with no token mounted and no RBAC. The one opt-in exception is the
+  [token issuer](/docs/kubernetes/token-issuer), when a cloud KMS signer's identity setup needs it. A compromised pod has no Kubernetes API
   access.
 - All roles share the database user in the connection Secret. Per-role database users are not built yet.
 - Pods run as non-root with a read-only root filesystem (writable `/tmp` only), no privilege escalation, all capabilities
@@ -52,5 +53,5 @@ content, and no reloader is bundled.
 
 ## Not built yet
 
-The archive role, the token issuer as a workload, KEDA scaling values, per-role database users and the local-cluster
+The archive role, KEDA scaling values, per-role database users and the local-cluster
 (kind) test lane are not part of this release.

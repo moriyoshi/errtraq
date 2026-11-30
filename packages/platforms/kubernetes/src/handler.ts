@@ -21,6 +21,10 @@ export {
   kubernetesIngestUrl,
   kubernetesRateLimit,
 } from "./env.js";
+export {
+  createIssuerHandler,
+  type IssuerHandlerOptions,
+} from "./issuer-handler.js";
 export { createEnvSecretSource, SecretReadError } from "./secrets.js";
 export { createServer, type RunningServer } from "./server.js";
 export { createDirectoryUiHandler, directoryUiReader } from "./ui-files.js";

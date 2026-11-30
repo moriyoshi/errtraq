@@ -10,6 +10,7 @@ import {
   type FunctionRole,
   type KV,
   type Logger,
+  type PublicKeyTokenSigner,
   type Queue,
   type SubjectIndexFactory,
 } from "@moriyoshi/errtraq-core/runtime";
@@ -29,6 +30,7 @@ import {
   HEARTBEAT_FILE,
   HOST_ENV,
   INGEST_RATE_LIMIT_ENV,
+  ISSUER_CONFIG_ENV,
   JOB_FLAG,
   LOG_LEVEL_ENV,
   READY_ROUTE,
@@ -84,6 +86,7 @@ interface Built {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    signer?: PublicKeyTokenSigner;
   };
   runtime(): Promise<RoleRuntime>;
   close(): Promise<void>;
@@ -116,6 +119,19 @@ async function build(
     adapters,
     close: () => built.close(),
     async runtime() {
+      if (options.roles.includes("issuer")) {
+        if (!adapters.signer) throw new Error("The issuer needs its signer");
+        return createRoleRuntime({
+          roles: options.roles,
+          http: options.http,
+          adapters: {},
+          issuer: {
+            signer: adapters.signer,
+            config: environment[ISSUER_CONFIG_ENV],
+          },
+          logger,
+        });
+      }
       const api =
         options.http.includes("api") || options.roles.includes("notifier");
       return createRoleRuntime({

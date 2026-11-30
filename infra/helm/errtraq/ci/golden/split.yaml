@@ -26,8 +26,26 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - ipBlock:
-        cidr: 10.20.0.0/16
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-egress
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.20.0.0/16
 ---
 # Source: errtraq/templates/networkpolicy.yaml
 apiVersion: networking.k8s.io/v1

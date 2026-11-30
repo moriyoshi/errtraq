@@ -1,5 +1,6 @@
 import {
   type AdapterSelection,
+  env,
   type InfraDescriptor,
   out,
   stackValue,
@@ -81,5 +82,73 @@ export function awsKmsSigner(
     infra,
     config,
     runtimeModule: "@moriyoshi/errtraq-signer-aws-kms/runtime",
+  };
+}
+
+/** Settings of a key that already exists: nothing is provisioned, so no module input is configurable. */
+export const existingConfigSchema = z.strictObject({
+  region: stackConfigSchema.shape.region,
+  endpoint: stackConfigSchema.shape.endpoint,
+  requestTimeoutMs: stackConfigSchema.shape.requestTimeoutMs,
+  overallTimeoutMs: stackConfigSchema.shape.overallTimeoutMs,
+});
+export type ExistingConfig = z.input<typeof existingConfigSchema>;
+
+/**
+ * No Terraform module: the key (`ECC_NIST_P256`, `SIGN_VERIFY`) exists already and the operator
+ * grants `kms:Sign` and `kms:GetPublicKey` on it to the issuer's identity (an IRSA role, an EKS Pod
+ * Identity association) outside this stack. The stack cannot derive that grant, and the API's
+ * `jwks` is the operator's to supply (`errtraq keys public --signer aws-kms:<key ARN>`).
+ */
+export const existingInfra: InfraDescriptor<ExistingConfig> = {
+  module: {
+    provider: "local",
+    component: "signer-aws-kms-existing",
+    outputs: {},
+  },
+  inputs: () => ({}),
+  resources: { primary: "external" },
+  capabilities: { sign: { primary: null } },
+  bindings: [],
+};
+
+/**
+ * The signer selection of a stack whose platform has no Terraform for the key (Kubernetes): an
+ * existing KMS key, signed with the pod's own credentials (static keys, EKS Pod Identity or IRSA,
+ * through `./runtime-node`). The key's ARN is not in the stack (it is an account id): it is the
+ * key `ERRTRAQ_SIGNER_KEY_ID` of the Secret the operator creates, delivered to the issuer pod only.
+ * It is declared as a secret binding because that is how a platform whose grants are not IAM policy
+ * documents expresses "only this role holds it"; the value itself is not sensitive. The platform
+ * does not promise cloud credentials, so a pod without them fails at start-up.
+ */
+export function existingAwsKmsSigner(
+  config: ExistingConfig = {},
+): AdapterSelection<ExistingConfig> {
+  return {
+    manifest: {
+      ...manifest,
+      configSchema: existingConfigSchema,
+      requires: [],
+      adapterAuthorization: "secret-binding",
+      capabilities: {
+        authorizationScope:
+          "One KMS key id, delivered to the issuer only; the grant on the key is the operator's (IRSA, Pod Identity).",
+      },
+    },
+    infra: {
+      ...existingInfra,
+      bindings: [
+        {
+          name: SIGNER_KEY_BINDING,
+          kind: "secret",
+          purpose: "primary",
+          value: env(SIGNER_KEY_BINDING),
+          secretDelivery: "value",
+        },
+      ],
+    },
+    config: existingConfigSchema.parse(config),
+    runtimeModule: "@moriyoshi/errtraq-signer-aws-kms/runtime-node",
+    existing: {},
   };
 }

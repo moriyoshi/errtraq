@@ -1,4 +1,5 @@
 import {
+  assertSignerListed,
   type Logger,
   type PublicKeyTokenSigner,
   parseDeliveredIssuerConfig,
@@ -25,6 +26,8 @@ export function createIssuerHandler(
   options: IssuerHandlerOptions,
 ): (request: Request) => Promise<Response> {
   const delivered = parseDeliveredIssuerConfig(options.config);
+  // A literal key set in the API's errtraq entry must list this signer (module outputs cannot drift).
+  assertSignerListed(options.signer, delivered.apiKeyIds);
   const app = createIssuerApp({
     settings: delivered.settings,
     signer: options.signer,

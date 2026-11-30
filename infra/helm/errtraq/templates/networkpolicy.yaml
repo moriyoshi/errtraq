@@ -31,10 +31,66 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    {{- with .Values.networkPolicy.egress.to }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
   {{- end }}
+{{- if .Values.networkPolicy.egress.enabled }}
+{{- /* Policies add up, so the backing services in egress.to must not reach the issuer: it is selected out here and gets egress of its own (DNS from the default-deny policy above, plus networkPolicy.issuerEgress.to). */}}
+{{- $issuers := list }}
+{{- range $name, $w := .Values.workloads }}
+{{- if has "issuer" $w.roles }}{{ $issuers = append $issuers $name }}{{ end }}
+{{- end }}
+{{- with .Values.networkPolicy.egress.to }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-egress
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $root.Chart.Name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+    {{- if $issuers }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values:
+          {{- toYaml $issuers | nindent 10 }}
+    {{- end }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml . | nindent 8 }}
+{{- end }}
+{{- if and $issuers $root.Values.networkPolicy.issuerEgress.to }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-issuer-egress
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $root.Chart.Name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- toYaml $issuers | nindent 10 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml $root.Values.networkPolicy.issuerEgress.to | nindent 8 }}
+{{- end }}
+{{- end }}
 {{- range $name, $w := .Values.workloads }}
 {{- if $w.port }}
 ---

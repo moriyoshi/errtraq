@@ -37,7 +37,8 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "errtraq.workloadName" (dict "root" $root "name" $name) }}
-      automountServiceAccountToken: false
+      {{- /* No token by default. Only the issuer workload may opt in (issuer.serviceAccount.automountToken), for a cloud KMS signer whose credential chain needs a projected token. */}}
+      automountServiceAccountToken: {{ if and (has "issuer" $w.roles) $root.Values.issuer.serviceAccount.automountToken }}true{{ else }}false{{ end }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
       securityContext:

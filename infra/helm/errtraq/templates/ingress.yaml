@@ -6,10 +6,15 @@
 {{- /* Which workload serves each public surface. */}}
 {{- $ingestWorkload := "" }}
 {{- $apiWorkload := "" }}
+{{- $issuerWorkload := "" }}
 {{- range $name, $w := .Values.workloads }}
 {{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
 {{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
+{{- if has "issuer" $w.http }}{{ $issuerWorkload = $name }}{{ end }}
 {{- end }}
+{{- /* The token issuer is the audience of client assertions, so it has an origin of its own: a host that is neither the ingest nor the API host. */}}
+{{- if and $issuerWorkload (not $hosts.issuer) }}{{ fail "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" }}{{ end }}
+{{- if and $issuerWorkload (or (eq (toString $hosts.issuer) (toString $hosts.api)) (eq (toString $hosts.issuer) (toString $hosts.ingest))) }}{{ fail "exposure.hosts.issuer must differ from the ingest and API hosts" }}{{ end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -30,7 +35,7 @@ spec:
   {{- if $e.tlsSecretName }}
   tls:
     - hosts:
-        {{- range $host := (list $hosts.ingest $hosts.api | compact | uniq) }}
+        {{- range $host := (list $hosts.ingest $hosts.api $hosts.issuer | compact | uniq) }}
         - {{ $host }}
         {{- end }}
       secretName: {{ $e.tlsSecretName }}
@@ -92,4 +97,16 @@ spec:
                   name: http
     {{- end }}
     {{- end }}
+{{- if $issuerWorkload }}
+    - host: {{ $hosts.issuer }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
+                port:
+                  name: http
+{{- end }}
 {{- end }}

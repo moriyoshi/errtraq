@@ -54,6 +54,19 @@ const fixtures = [
     production: true,
   },
   { name: "quickstart", files: ["quickstart"], production: false },
+  // The token issuer as its own Deployment, Service and host; nothing cloud specific.
+  {
+    name: "issuer",
+    files: ["generated-issuer", "overlay-production"],
+    production: true,
+  },
+  // The issuer with cloud identity: annotations on its ServiceAccount only, an opted-in token
+  // mount and egress of its own (KMS or STS), on top of the egress of the other workloads.
+  {
+    name: "issuer-cloud",
+    files: ["generated-issuer", "overlay-production", "overlay-issuer-cloud"],
+    production: true,
+  },
   // The bootstrap Job as an ordinary release resource (bootstrap.hook=false), for the subcharts.
   {
     name: "bootstrap-job",
@@ -118,6 +131,11 @@ export function assertRendered(text, valuesFiles, { production }) {
     ),
   ].reduce(merge, {});
   const byKind = (kind) => objects.filter((item) => item.kind === kind);
+  const issuerNames = Object.entries(values.workloads ?? {})
+    .filter(([, w]) => (w.roles ?? []).includes("issuer"))
+    .map(([name]) => name);
+  const isIssuerWorkload = (name) => issuerNames.includes(name);
+  const tokenOptIn = values.issuer?.serviceAccount?.automountToken === true;
   const podOf = (item) =>
     item.kind === "CronJob"
       ? item.spec.jobTemplate.spec.template
@@ -136,8 +154,14 @@ export function assertRendered(text, valuesFiles, { production }) {
     const label = `${item.kind}/${item.metadata.name}`;
     const template = podOf(item);
     const spec = template.spec;
-    if (spec.automountServiceAccountToken !== false)
-      fail(`${label}: automountServiceAccountToken must be false`);
+    // No pod has a token, except the issuer's when the operator opted in (a KMS signer's credential chain).
+    const podComponent =
+      template.metadata.labels["app.kubernetes.io/component"];
+    const issuerPod = isIssuerWorkload(podComponent);
+    if (spec.automountServiceAccountToken !== (issuerPod && tokenOptIn))
+      fail(
+        `${label}: automountServiceAccountToken must be ${issuerPod && tokenOptIn} (token opt-in is ${tokenOptIn}, issuer pod ${issuerPod})`,
+      );
     if (spec.securityContext?.runAsNonRoot !== true)
       fail(`${label}: runAsNonRoot must be true`);
     if (spec.securityContext?.seccompProfile?.type !== "RuntimeDefault")
@@ -200,11 +224,27 @@ export function assertRendered(text, valuesFiles, { production }) {
         );
     }
   }
-  for (const account of byKind("ServiceAccount"))
-    if (account.automountServiceAccountToken !== false)
+  const sharedAnnotations = values.serviceAccount?.annotations ?? {};
+  const issuerAnnotations = values.issuer?.serviceAccount?.annotations ?? {};
+  for (const account of byKind("ServiceAccount")) {
+    const issuerAccount = issuerNames.some(
+      (name) => account.metadata.name === `${RELEASE}-${name}`,
+    );
+    if (account.automountServiceAccountToken !== (issuerAccount && tokenOptIn))
       fail(
-        `ServiceAccount/${account.metadata.name}: token must not be mounted`,
+        `ServiceAccount/${account.metadata.name}: the token may be mounted only on the issuer's account, and only on opt-in`,
       );
+    // Cloud identity annotations belong to the issuer's account alone.
+    const annotations = account.metadata.annotations ?? {};
+    for (const [key, value] of Object.entries(issuerAnnotations))
+      if (
+        (annotations[key] === value) !==
+        (issuerAccount || key in sharedAnnotations)
+      )
+        fail(
+          `ServiceAccount/${account.metadata.name}: issuer annotation ${key} ${issuerAccount ? "is missing" : "must not be here"}`,
+        );
+  }
   for (const kind of [
     "Role",
     "RoleBinding",
@@ -254,8 +294,11 @@ export function assertRendered(text, valuesFiles, { production }) {
     if (deployment && !w.port && !container?.livenessProbe?.exec)
       fail(`${name}: worker has no heartbeat liveness probe`);
     if (
+      container &&
       w.port &&
-      JSON.stringify(container?.readinessProbe).includes(String(w.port)) &&
+      JSON.stringify(container.readinessProbe ?? null).includes(
+        String(w.port),
+      ) &&
       !container.readinessProbe.httpGet.port
     )
       fail(`${name}: readiness must probe the health port`);
@@ -348,6 +391,156 @@ export function assertRendered(text, valuesFiles, { production }) {
     for (const rule of ingress.spec.rules)
       for (const path of rule.http.paths)
         if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
+  failures.push(...assertIssuer({ objects, values, issuerNames, byKind }));
+  return failures;
+}
+/**
+ * The token issuer, only when the stack has the role: its own Deployment and Service, its own host,
+ * its signing Secret and settings in that pod alone, nothing of the backing services, egress of its
+ * own. Without the role nothing issuer shaped may be rendered.
+ */
+function assertIssuer({ objects, values, issuerNames, byKind }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const config = "ERRTRAQ_ISSUER_CONFIG";
+  const envOf = (deployment) =>
+    deployment.spec.template.spec.containers.flatMap((c) => c.env ?? []);
+  if (!issuerNames.length) {
+    // The chart must not conjure an issuer, and no pod may carry its settings.
+    for (const item of objects)
+      if (/issuer/.test(item.metadata?.name ?? ""))
+        fail(
+          `${item.kind}/${item.metadata.name}: an issuer object without the issuer role`,
+        );
+    for (const item of byKind("Deployment"))
+      if (envOf(item).some((entry) => entry.name === config))
+        fail(
+          `${item.metadata.name}: carries ${config} without the issuer role`,
+        );
+    return failures;
+  }
+  const issuerServices = issuerNames.map((name) => `${RELEASE}-${name}`);
+  const deployments = byKind("Deployment");
+  for (const name of issuerNames) {
+    const w = values.workloads[name];
+    const deployment = deployments.find(
+      (item) => item.metadata.name === `${RELEASE}-${name}`,
+    );
+    if (!deployment) {
+      fail(`${name}: the issuer has no Deployment`);
+      continue;
+    }
+    if (
+      !byKind("Service").some((s) => s.metadata.name === `${RELEASE}-${name}`)
+    )
+      fail(`${name}: the issuer has no Service`);
+    if (w.roles.length !== 1)
+      fail(`${name}: the issuer shares a workload with ${w.roles.join(",")}`);
+    const env = envOf(deployment);
+    if (!env.some((entry) => entry.name === config && entry.value))
+      fail(`${name}: the issuer pod has no ${config}`);
+    // Only the signer's own keys: nothing of the store, queue, blob or KV.
+    const backing =
+      /POSTGRES|MYSQL|REDIS|NATS|QUEUE|BLOB|S3|DATABASE|KV|_DSN|BOOTSTRAP/i;
+    for (const entry of env)
+      if (backing.test(entry.name))
+        fail(`${name}: the issuer pod receives ${entry.name}`);
+    for (const entry of env.filter((e) => e.valueFrom?.secretKeyRef))
+      for (const other of deployments)
+        if (
+          other !== deployment &&
+          envOf(other).some((e) => e.name === entry.name)
+        )
+          fail(
+            `${other.metadata.name}: receives ${entry.name}, which is the issuer's alone`,
+          );
+  }
+  for (const other of deployments)
+    if (
+      !issuerServices.includes(other.metadata.name) &&
+      envOf(other).some((entry) => entry.name === config)
+    )
+      fail(
+        `${other.metadata.name}: receives ${config}, which is the issuer's alone`,
+      );
+  // Exposure: the issuer's host routes only to the issuer, and nothing else routes to it elsewhere.
+  const issuerHost = values.exposure?.hosts?.issuer;
+  if (values.exposure?.kind) {
+    if (!issuerHost) fail("exposure has no issuer host");
+    if (
+      issuerHost &&
+      [values.exposure.hosts.api, values.exposure.hosts.ingest].includes(
+        issuerHost,
+      )
+    )
+      fail("the issuer host is shared with another role");
+    const routes = [
+      ...byKind("Ingress").flatMap((ingress) =>
+        ingress.spec.rules.flatMap((rule) =>
+          rule.http.paths.map((path) => ({
+            host: rule.host,
+            service: path.backend.service.name,
+          })),
+        ),
+      ),
+      ...byKind("HTTPRoute").flatMap((route) =>
+        route.spec.rules.flatMap((rule) =>
+          rule.backendRefs.flatMap((ref) =>
+            route.spec.hostnames.map((host) => ({ host, service: ref.name })),
+          ),
+        ),
+      ),
+    ];
+    for (const route of routes) {
+      const toIssuer = issuerServices.includes(route.service);
+      if (toIssuer && route.host !== issuerHost)
+        fail(`the issuer service is routed on ${route.host}, not its own host`);
+      if (!toIssuer && route.host === issuerHost)
+        fail(`${route.service} is routed on the issuer's host`);
+    }
+    if (issuerHost && !routes.some((route) => route.host === issuerHost))
+      fail("the issuer's host is not routed");
+  }
+  // Egress: the backing services of networkPolicy.egress.to never reach the issuer.
+  if (values.networkPolicy?.enabled && values.networkPolicy.egress?.enabled) {
+    const egress = byKind("NetworkPolicy").filter(
+      (item) => item.spec.policyTypes?.includes("Egress") && item.spec.egress,
+    );
+    const selects = (policy, name) => {
+      const expressions = policy.spec.podSelector.matchExpressions ?? [];
+      const byComponent = expressions.find(
+        (e) => e.key === "app.kubernetes.io/component",
+      );
+      if (!byComponent) return true;
+      return byComponent.operator === "In"
+        ? byComponent.values.includes(name)
+        : !byComponent.values.includes(name);
+    };
+    for (const name of issuerNames)
+      for (const policy of egress) {
+        const rules = policy.spec.egress ?? [];
+        const dnsOnly = rules.every((rule) =>
+          (rule.to ?? []).every(
+            (peer) => peer.podSelector?.matchLabels?.["k8s-app"] === "kube-dns",
+          ),
+        );
+        const issuerOwn = policy.metadata.name.endsWith("-issuer-egress");
+        if (selects(policy, name) && !dnsOnly && !issuerOwn)
+          fail(
+            `${policy.metadata.name}: the backing services' egress reaches the issuer pod`,
+          );
+      }
+    const own = egress.find((item) =>
+      item.metadata.name.endsWith("-issuer-egress"),
+    );
+    const wanted = (values.networkPolicy.issuerEgress?.to ?? []).length > 0;
+    if (wanted !== (own !== undefined))
+      fail(
+        "the issuer's own egress policy must exist exactly when issuerEgress.to is set",
+      );
+    if (own && !issuerNames.every((name) => selects(own, name)))
+      fail("the issuer's egress policy does not select the issuer");
+  }
   return failures;
 }
 function merge(a, b) {

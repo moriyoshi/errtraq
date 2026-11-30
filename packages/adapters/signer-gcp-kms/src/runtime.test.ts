@@ -1,11 +1,46 @@
 import { createFakeGcpKms } from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create } from "./runtime.js";
-import { gcpKmsSigner, infra, manifest, SIGNER_KEY_BINDING } from "./stack.js";
+import {
+  existingGcpKmsSigner,
+  gcpKmsSigner,
+  infra,
+  manifest,
+  SIGNER_KEY_BINDING,
+} from "./stack.js";
 
 const VERSION =
   "projects/example/locations/europe-west1/keyRings/errtraq/cryptoKeys/issuer/cryptoKeyVersions/1";
 afterEach(() => vi.unstubAllGlobals());
+
+describe("signer-gcp-kms existing key selection", () => {
+  it("provisions nothing, asks the platform for no credential feature and delivers the key version to the issuer as a value secret", () => {
+    const selection = existingGcpKmsSigner();
+    expect(selection.existing).toEqual({});
+    expect(selection.manifest).toMatchObject({
+      kind: "signer",
+      requires: [],
+      adapterAuthorization: "secret-binding",
+    });
+    expect(selection.infra.module).toMatchObject({
+      provider: "local",
+      component: "signer-gcp-kms-existing",
+    });
+    expect(selection.infra.capabilities).toEqual({ sign: { primary: null } });
+    expect(selection.infra.bindings[0]).toMatchObject({
+      name: SIGNER_KEY_BINDING,
+      kind: "secret",
+      secretDelivery: "value",
+    });
+    expect(selection.runtimeModule).toBe(
+      "@moriyoshi/errtraq-signer-gcp-kms/runtime",
+    );
+    expect(
+      selection.manifest.configSchema.safeParse({ projectId: "example" })
+        .success,
+    ).toBe(false);
+  });
+});
 
 describe("signer-gcp-kms stack selection", () => {
   it("is a signer selection that needs ambient credentials and the google provider module", () => {
