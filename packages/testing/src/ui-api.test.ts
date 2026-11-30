@@ -730,6 +730,48 @@ describe("issue events filter", () => {
     expect((await ids(c, "query=")).ids).toHaveLength(12);
   });
 
+  it("counts filtered events per bucket for the trend chart", async () => {
+    const c = await filtered();
+    const counts = async (query: string, period?: string) => {
+      const params = new URLSearchParams({ query });
+      if (period) params.set("statsPeriod", period);
+      const response = await get(
+        c,
+        `/api/0/issues/issue-1/event-counts/?${params}`,
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        step: number;
+        points: [number, number][];
+        examined: number;
+        complete: boolean;
+      };
+    };
+    const daily = await counts("environment:prod");
+    expect(daily.step).toBe(86_400);
+    expect(daily.points).toHaveLength(30);
+    expect(daily.complete).toBe(true);
+    expect(daily.examined).toBe(12);
+    expect(daily.points.reduce((sum, [, n]) => sum + n, 0)).toBe(6);
+    // Points are the window's bucket starts, ascending and evenly spaced.
+    for (let i = 1; i < daily.points.length; i++)
+      expect(
+        (daily.points[i]?.[0] ?? 0) - (daily.points[i - 1]?.[0] ?? 0),
+      ).toBe(86_400);
+    const hourly = await counts("browser:Firefox release:*", "24h");
+    expect(hourly.step).toBe(3600);
+    expect(hourly.points).toHaveLength(24);
+    expect(hourly.points.reduce((sum, [, n]) => sum + n, 0)).toBe(1);
+    expect((await counts("", "7d")).points).toHaveLength(7);
+    for (const bad of [
+      "/api/0/issues/issue-1/event-counts/?statsPeriod=1y",
+      "/api/0/issues/issue-1/event-counts/?query=boom",
+      "/api/0/issues/issue-1/event-counts/?bogus=1",
+    ])
+      expect((await get(c, bad)).status, bad).toBe(400);
+    expect((await get(c, "/api/0/issues/nope/event-counts/")).status).toBe(404);
+  });
+
   it("rejects free text, negation, wildcards, lists, empties and more than ten terms", async () => {
     const c = await filtered();
     const many = Array.from({ length: 11 }, (_, i) => `k${i}:v`).join(" ");

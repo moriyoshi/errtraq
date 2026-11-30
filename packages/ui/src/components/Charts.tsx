@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import type { EventCounts } from "../api/schemas";
 import { bars, type Point, peak, sparklinePoints, total } from "../lib/series";
 
 const dayFormat = new Intl.DateTimeFormat("en", {
@@ -123,42 +124,72 @@ export function BarChart(props: {
 
 /**
  * The issue's trend for the events list's period: hourly for 1h and 24h, daily (the last 7, 14 or
- * 30 days) otherwise. The counters reach back 30 days, so "all" shows those. They count every
- * event of the issue, so with tag filters on the caption says so.
+ * 30 days) otherwise; "all" shows the 30 days the counters keep. Without filters it reads the
+ * issue's exact per-hour statistics. With filters it shows `filtered`, counted by the server within
+ * a budget; when that count is partial the caption says how much it covers.
  */
 export function IssueTrend(props: {
   stats: Record<string, Array<[number, number]>>;
   range: string | undefined;
-  filtered: boolean;
+  /** Present while filters apply: their counts (or undefined while loading). */
+  filtered?: { counts?: EventCounts; loading: boolean };
 }) {
-  const view = () => {
+  const days = () => {
     const range = props.range ?? "all";
-    if (range === "1h" || range === "24h")
+    return range === "7d" ? 7 : range === "14d" ? 14 : 30;
+  };
+  const hourly = () => props.range === "1h" || props.range === "24h";
+  const name = () => (hourly() ? "Last 24 hours" : `Last ${days()} days`);
+  const view = () => {
+    if (props.filtered) {
+      const counts = props.filtered.counts;
+      return counts ? { points: counts.points, step: counts.step } : undefined;
+    }
+    if (hourly())
       return props.stats["24h"]
-        ? { points: props.stats["24h"], step: 3600, name: "Last 24 hours" }
+        ? { points: props.stats["24h"], step: 3600 }
         : undefined;
     const daily = props.stats["30d"];
-    if (!daily) return undefined;
-    const days = range === "7d" ? 7 : range === "14d" ? 14 : 30;
-    return {
-      points: daily.slice(-days),
-      step: 86_400,
-      name: `Last ${days} days`,
-    };
+    return daily ? { points: daily.slice(-days()), step: 86_400 } : undefined;
   };
   return (
-    <Show when={view()}>
-      {(v) => (
-        <div class="issue-trend">
-          <BarChart points={v().points} step={v().step} label={v().name} />
-          <Show when={props.filtered}>
-            <p class="small muted">
-              The chart counts all of the issue's events; the filters apply to
-              the list.
-            </p>
+    <div class="issue-trend">
+      {/* Keyed: the chart gets the value, not an accessor, so a filter change that briefly
+          empties the counts cannot make it read a stale `<Show>` value. */}
+      <Show
+        when={view()}
+        keyed
+        fallback={
+          <Show when={props.filtered?.loading}>
+            <p class="small muted">Counting matching events…</p>
           </Show>
-        </div>
-      )}
-    </Show>
+        }
+      >
+        {(v) => (
+          <BarChart
+            points={v.points}
+            step={v.step}
+            label={props.filtered ? `${name()}, matching the filters` : name()}
+          />
+        )}
+      </Show>
+      <Show when={props.filtered?.counts} keyed>
+        {(counts) => (
+          <p class="small muted trend-note">
+            <Show
+              when={counts.complete}
+              fallback={
+                <>
+                  Matching events among the latest {counts.examined} only; older
+                  events in this period were not counted.
+                </>
+              }
+            >
+              Matching events only.
+            </Show>
+          </p>
+        )}
+      </Show>
+    </div>
   );
 }

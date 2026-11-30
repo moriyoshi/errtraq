@@ -96,6 +96,10 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
     /Last 30 days: 3 events/,
   );
   const period = events.getByLabel("Period");
+  // The filters sit above the chart, and drive it as well as the list.
+  expect((await period.boundingBox())?.y ?? 1e9).toBeLessThan(
+    (await chart.boundingBox())?.y ?? -1,
+  );
   await period.selectOption("24h");
   await expect(chart.locator("rect.bar")).toHaveCount(24);
   await expect(chart.getByRole("img")).toHaveAttribute(
@@ -106,6 +110,22 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   await expect(chart.locator("rect.bar")).toHaveCount(7);
   await period.selectOption("all");
   await expect(chart.locator("rect.bar")).toHaveCount(30);
+  // A filter that no event matches empties the chart; it counts matching events only.
+  await events.getByLabel("Filter key").selectOption("environment");
+  await events.getByLabel("Filter value").fill("nowhere");
+  await events.getByRole("button", { name: "Add filter" }).click();
+  await expect(chart.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    /Last 30 days, matching the filters: 0 events/,
+  );
+  await expect(events.locator(".trend-note")).toHaveText(
+    "Matching events only.",
+  );
+  await events.getByRole("button", { name: "Clear" }).click();
+  await expect(chart.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    /Last 30 days: 3 events/,
+  );
   const tags = page.getByTestId("tags-panel");
   await expect(page.getByRole("region", { name: "Facets" })).toBeVisible();
   await expect(tags.getByRole("heading", { name: "Facets" })).toBeVisible();
@@ -202,12 +222,16 @@ test("the issue page lists its events in a scrolling list above the selected eve
   const top = async (l: typeof details) => (await l.boundingBox())?.y ?? -1;
   expect(await top(events)).toBeLessThan(await top(details));
   const scroller = events.locator(".events-scroller");
-  expect(
-    await scroller.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return [style.overflowY, style.maxHeight !== "none"];
-    }),
-  ).toEqual(["auto", true]);
+  expect(await scroller.evaluate((el) => getComputedStyle(el).overflowY)).toBe(
+    "auto",
+  );
+  // The Events panel is as tall as the Facets panel beside it; the list takes the spare height.
+  const height = async (l: typeof details) =>
+    Math.round((await l.boundingBox())?.height ?? -1);
+  expect(await height(events)).toBe(
+    await height(page.getByRole("region", { name: "Facets" })),
+  );
+  expect(await height(scroller)).toBeGreaterThan(200);
   // The boxed table insets its first column rather than touching the border.
   expect(
     await scroller

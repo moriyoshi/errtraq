@@ -299,7 +299,7 @@ select {
 }
 
 .issue-trend {
-  margin-bottom: 0.75rem;
+  margin: 0.25rem 0 0.75rem;
 }
 
 .toolbar .tabs {
@@ -1173,4 +1173,30 @@ button.link.tag-value.active {
 .issue-events-table tbody tr.spacer td {
   padding: 0;
   border: 0;
+}
+
+/* The Events panel is as tall as the Facets panel beside it; the list takes the spare height. */
+.issue-overview:has(> .issue-events) {
+  align-items: stretch;
+}
+
+.issue-events {
+  display: flex;
+  flex-direction: column;
+}
+
+.issue-events > .panel-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* A zero basis keeps the rows out of the panel's own height, so the facets set it; never shorter
+   than a few rows. */
+.issue-events .events-scroller {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 16rem;
+  max-height: none;
 }

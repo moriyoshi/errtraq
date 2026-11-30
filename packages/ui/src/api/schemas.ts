@@ -70,6 +70,15 @@ export const statsSchema = z.record(
 );
 export type IssueStats = z.infer<typeof statsSchema>;
 
+/** `GET /issues/:id/event-counts/`: a filtered trend, counted within a budget. */
+export const eventCountsSchema = z.object({
+  step: z.number(),
+  points: z.array(z.tuple([z.number(), z.number()])),
+  examined: z.number(),
+  complete: z.boolean(),
+});
+export type EventCounts = z.infer<typeof eventCountsSchema>;
+
 export const issueSchema = z.object({
   id: z.string(),
   title: z.string(),

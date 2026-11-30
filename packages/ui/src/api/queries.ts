@@ -11,6 +11,7 @@ import { pendingWrite } from "./pending-write";
 import {
   type Capabilities,
   capabilitiesSchema,
+  eventCountsSchema,
   eventSchema,
   eventsSchema,
   type IssueStatus,
@@ -226,6 +227,44 @@ export function useEvents(
         signal,
       }),
     getNextPageParam: (last) => last.next,
+  }));
+}
+
+/** The trend chart's window for a list period: a day hourly, else the last 7, 14 or 30 days. */
+export function trendPeriod(
+  range: string | undefined,
+): "24h" | "7d" | "14d" | "30d" {
+  if (range === "1h" || range === "24h") return "24h";
+  if (range === "7d" || range === "14d") return range;
+  return "30d";
+}
+
+/** The issue's filtered event counts for the trend chart; only fetched while filters apply. */
+export function useEventCounts(
+  issueId: Accessor<string>,
+  filter: Accessor<IssueEventsFilter>,
+  enabled: Accessor<boolean>,
+) {
+  return useQuery(() => ({
+    queryKey: [
+      "event-counts",
+      issueId(),
+      trendPeriod(filter().range),
+      filter().q ?? "",
+    ] as const,
+    enabled: enabled(),
+    queryFn: ({ signal }) =>
+      api.get(
+        `/api/0/issues/${enc(issueId())}/event-counts/`,
+        eventCountsSchema,
+        {
+          query: {
+            statsPeriod: trendPeriod(filter().range),
+            query: filter().q,
+          },
+          signal,
+        },
+      ),
   }));
 }
 

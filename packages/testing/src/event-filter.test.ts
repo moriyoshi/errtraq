@@ -256,3 +256,67 @@ describe.each([
     );
   });
 });
+
+describe.each([
+  ["a single tier", 0],
+  ["the active store and the archive", 40],
+])("EventQueryService.countByIssueFiltered over %s", (_name, cold) => {
+  const filter: EventFilterTerm[] = [{ key: "environment", value: "prod" }];
+  const from = new Date(BASE).toISOString() as Timestamp;
+  // Rows are one second apart from BASE: 60-second buckets hold 60 rows each.
+  const expectedCounts = (all: StoredEvent[], f: EventFilterTerm[]) => {
+    const out = new Map<number, number>();
+    for (const e of all.filter((x) => matchesEventFilter(x, f))) {
+      const b = Math.floor(Date.parse(e.receivedAt) / 1000 / 60) * 60;
+      out.set(b, (out.get(b) ?? 0) + 1);
+    }
+    return out;
+  };
+
+  it("counts every matching event per bucket when the walk completes", async () => {
+    const { service, all } = await world(150, cold);
+    const result = await service.countByIssueFiltered(
+      { projectId, issueId, from },
+      filter,
+      { step: 60 },
+    );
+    expect(result.complete).toBe(true);
+    expect(result.examined).toBe(150);
+    expect(result.counts).toEqual(expectedCounts(all, filter));
+  });
+
+  it("honours `from` and presence terms", async () => {
+    const { service, all } = await world(150, cold);
+    const later = new Date(BASE + 100_000).toISOString() as Timestamp;
+    const f: EventFilterTerm[] = [{ key: "browser", value: "*" }];
+    const result = await service.countByIssueFiltered(
+      { projectId, issueId, from: later },
+      f,
+      { step: 60 },
+    );
+    expect(result.complete).toBe(true);
+    const total = [...result.counts.values()].reduce((a, b) => a + b, 0);
+    expect(total).toBe(
+      all.filter((e) => Date.parse(e.receivedAt) >= Date.parse(later)).length,
+    );
+  });
+
+  it("says when the budget ran out, counting only the newest rows", async () => {
+    const { service, all } = await world(150, cold);
+    const result = await service.countByIssueFiltered(
+      { projectId, issueId, from },
+      filter,
+      { step: 60, examineRows: 50 },
+    );
+    expect(result.complete).toBe(false);
+    expect(result.examined).toBe(50);
+    expect(result.counts).toEqual(expectedCounts(all.slice(0, 50), filter));
+    const byRequests = await service.countByIssueFiltered(
+      { projectId, issueId, from },
+      filter,
+      { step: 60, examineRequests: 1 },
+    );
+    expect(byRequests.complete).toBe(false);
+    expect(byRequests.examined).toBe(100);
+  });
+});

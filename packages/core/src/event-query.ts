@@ -74,6 +74,9 @@ export interface EventFilterTerm {
 /** Rows one filtered listing may examine, and the underlying requests it may issue. */
 export const FILTER_EXAMINE_ROWS = 1000;
 export const FILTER_EXAMINE_REQUESTS = 20;
+/** Rows one filtered count may examine, and the underlying requests it may issue. */
+export const COUNT_EXAMINE_ROWS = 5000;
+export const COUNT_EXAMINE_REQUESTS = 50;
 
 /** The whole-value wildcard of a filter term: the field or tag is present at all. */
 export const ANY_VALUE = "*";
@@ -243,6 +246,52 @@ export class EventQueryService {
         requests >= maxRequests
       )
         return { items: matches, hasMore: true, nextCursor: page.nextCursor };
+    }
+  }
+
+  /**
+   * Counts the issue's events that match every filter term, per `step`-second bucket of
+   * `receivedAt` (unix seconds, bucket start), from `query.from` on. The per-hour statistics have no
+   * per-tag breakdown, so a filtered trend is counted here by walking the issue's own index, newest
+   * first, within a budget (`COUNT_EXAMINE_ROWS` rows, `COUNT_EXAMINE_REQUESTS` requests).
+   * `complete` is false when the budget ran out first: the counts then cover only the newest
+   * `examined` events of the window, and the caller must say so.
+   */
+  async countByIssueFiltered(
+    query: EventQuery,
+    filter: readonly EventFilterTerm[],
+    options: { step: number; examineRows?: number; examineRequests?: number },
+  ): Promise<{
+    counts: Map<number, number>;
+    examined: number;
+    complete: boolean;
+  }> {
+    const maxRows = options.examineRows ?? COUNT_EXAMINE_ROWS;
+    const maxRequests = options.examineRequests ?? COUNT_EXAMINE_REQUESTS;
+    const counts = new Map<number, number>();
+    const { cursor: first, after: _after, ...rest } = query;
+    let cursor = first;
+    let examined = 0;
+    for (let requests = 0; ; ) {
+      const page = await this.listByIssue({
+        ...rest,
+        order: "desc",
+        ...(cursor !== undefined ? { cursor } : {}),
+        limit: Math.min(100, maxRows - examined),
+      });
+      requests++;
+      examined += page.items.length;
+      for (const row of page.items) {
+        if (!matchesEventFilter(row, filter)) continue;
+        const seconds = Math.floor(Date.parse(row.receivedAt) / 1000);
+        const bucket = Math.floor(seconds / options.step) * options.step;
+        counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+      }
+      if (!page.hasMore || !page.nextCursor)
+        return { counts, examined, complete: true };
+      if (examined >= maxRows || requests >= maxRequests)
+        return { counts, examined, complete: false };
+      cursor = page.nextCursor;
     }
   }
 

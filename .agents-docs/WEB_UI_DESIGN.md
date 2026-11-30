@@ -226,7 +226,12 @@ implemented in UI-d:
 - One "Events" panel (owner request 2026-11-30) holds the trend chart, the filters and the list,
   with Facets beside it and the selected event below. The chart follows the list's period (hourly
   for 1h / 24h, the last 7, 14 or 30 days otherwise; "all" shows the 30 days the counters keep);
-  the separate 24h / 30d toggle is gone.
+  the separate 24h / 30d toggle is gone. The filter bar sits above the chart and drives both. With
+  filters the chart reads `GET /issues/:id/event-counts/` (errtraq extension), which counts the
+  matching events per bucket by a bounded walk of the issue's events (5000 rows / 50 requests); the
+  per-hour statistics have no per-tag breakdown. `complete: false` is shown as "only the latest N
+  events counted". The Events panel stretches to the Facets panel's height and the list takes the
+  spare height (never below 16rem).
 - The issue page has no Details / Events tabs (owner request 2026-11-30). The issue's events are a
   paged list that scrolls on its own (bounded height, sticky header) above the selected event.
   Choosing a row, or the event id link, shows that event below without moving the page; the

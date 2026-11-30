@@ -27,6 +27,7 @@ import {
   keys,
   updateIssueStatus,
   useEvent,
+  useEventCounts,
   useEvents,
   useIssue,
   usePermissions,
@@ -426,6 +427,12 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     () => params().id,
     () => ({ range: search().range, q: search().q }),
   );
+  // With filters on, the trend is counted by the server (the statistics have no tag breakdown).
+  const counts = useEventCounts(
+    () => params().id,
+    () => ({ range: search().range, q: search().q }),
+    () => terms().length > 0,
+  );
   const rows = () => flatten(events.data);
   const navigate = useNavigate();
   const go = (next: IssueEventsSearch) =>
@@ -513,15 +520,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     !events.isFetching;
   return (
     <>
-      <Show when={props.stats}>
-        {(stats) => (
-          <IssueTrend
-            stats={stats()}
-            range={search().range}
-            filtered={terms().length > 0}
-          />
-        )}
-      </Show>
+      {/* The filters drive both the trend and the list below them. */}
       <EventFilterBar
         range={search().range}
         terms={terms()}
@@ -535,6 +534,22 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
         }
         onClear={() => setTerms([])}
       />
+      <Show when={props.stats}>
+        {(stats) => (
+          <IssueTrend
+            stats={stats()}
+            range={search().range}
+            {...(terms().length > 0
+              ? {
+                  filtered: {
+                    counts: counts.data,
+                    loading: counts.isPending,
+                  },
+                }
+              : {})}
+          />
+        )}
+      </Show>
       <Show when={events.isError}>
         <ErrorNotice error={events.error} retry={() => events.refetch()} />
       </Show>

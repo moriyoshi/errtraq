@@ -84,6 +84,14 @@ function corsOrigin(value: string): string {
     throw new Error(`Invalid CORS origin: ${value}`);
   return origin;
 }
+/** Windows of the issue event-counts route: hourly for a day, daily otherwise. */
+const EVENT_COUNT_PERIODS: Record<string, { step: number; points: number }> = {
+  "24h": { step: 3600, points: 24 },
+  "7d": { step: 86_400, points: 7 },
+  "14d": { step: 86_400, points: 14 },
+  "30d": { step: 86_400, points: 30 },
+};
+
 /** Parallel overflow-blob reads per project events page. */
 const EVENTS_PAYLOAD_CONCURRENCY = 4;
 const EVENTS_PERIOD_UNIT_MS: Record<string, number> = {
@@ -982,6 +990,43 @@ export function createApiApp(options: {
     return c.json(
       await Promise.all(page.items.map((event) => renderEvent(event, issue))),
     );
+  });
+  // errtraq extension for the UI's trend chart: the issue's event counts per hour (`24h`) or day
+  // (`7d`, `14d`, `30d`, the default) for `query=` filters, which the per-hour statistics cannot
+  // answer (they have no per-tag breakdown). Counted by a bounded walk of the issue's events:
+  // `complete: false` means only the newest `examined` events of the window were counted.
+  app.get("/api/0/issues/:id/event-counts", async (c) => {
+    allowed(c, ["statsPeriod", "query"]);
+    const issue = await scopedIssue(c.req.param("id"), c.get("token"));
+    if (!issue) return c.json({ detail: "Not found" }, 404);
+    const period = c.req.query("statsPeriod") || "30d";
+    const shape = EVENT_COUNT_PERIODS[period];
+    if (!shape)
+      throw new UnsupportedQueryError(
+        `Invalid statsPeriod: ${period} (use 24h, 7d, 14d or 30d)`,
+      );
+    const filter = parseEventsQuery(c.req.query("query") ?? "");
+    const current =
+      Math.floor(Date.parse(clock.now()) / 1000 / shape.step) * shape.step;
+    const start = current - (shape.points - 1) * shape.step;
+    const result = await events.countByIssueFiltered(
+      {
+        projectId: issue.projectId,
+        issueId: issue.id,
+        from: new Date(start * 1000).toISOString() as Timestamp,
+      },
+      filter,
+      { step: shape.step },
+    );
+    return c.json({
+      step: shape.step,
+      points: Array.from({ length: shape.points }, (_, i) => {
+        const time = start + i * shape.step;
+        return [time, result.counts.get(time) ?? 0];
+      }),
+      examined: result.examined,
+      complete: result.complete,
+    });
   });
   app.get("/api/0/issues/:id/events/latest", async (c) => {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
