@@ -119,33 +119,35 @@ function IssueHeader(props: { issue: Issue; org: string; project: string }) {
         </Link>
         <span>Issue</span>
       </nav>
-      <h1 class="issue-title-full">{props.issue.title}</h1>
-      <p class="muted">{props.issue.culprit ?? ""}</p>
-      <div class="issue-facts">
-        <Level level={props.issue.level} />
-        <span class="status" data-status={props.issue.status}>
-          {props.issue.status}
-        </span>
-        <span>{props.issue.count} events</span>
-        <span class="muted">
-          first <Time value={props.issue.firstSeen} />, last{" "}
-          <Time value={props.issue.lastSeen} />
-        </span>
-        <Show when={permissions.canWrite()}>
-          <span class="actions">
-            <For each={ACTIONS[props.issue.status] ?? []}>
-              {(action) => (
-                <button
-                  type="button"
-                  disabled={mutation.isPending}
-                  onClick={() => mutation.mutate(action.to)}
-                >
-                  {action.label}
-                </button>
-              )}
-            </For>
+      {/* Title and culprit on the left; status and actions beside them when there is room. */}
+      <div class="issue-head-main">
+        <div class="issue-head-title">
+          <div class="issue-title-row">
+            <Level level={props.issue.level} />
+            <h1 class="issue-title-full">{props.issue.title}</h1>
+          </div>
+          <p class="muted">{props.issue.culprit ?? ""}</p>
+        </div>
+        <div class="issue-facts">
+          <span class="status" data-status={props.issue.status}>
+            {props.issue.status}
           </span>
-        </Show>
+          <Show when={permissions.canWrite()}>
+            <span class="actions">
+              <For each={ACTIONS[props.issue.status] ?? []}>
+                {(action) => (
+                  <button
+                    type="button"
+                    disabled={mutation.isPending}
+                    onClick={() => mutation.mutate(action.to)}
+                  >
+                    {action.label}
+                  </button>
+                )}
+              </For>
+            </span>
+          </Show>
+        </div>
       </div>
       <Show when={failure()}>
         <p class="notice error" role="alert">
@@ -259,6 +261,12 @@ function IssueLayout() {
               >
                 <header class="panel-head">
                   <h3 id="issue-events-heading">Events</h3>
+                  {/* The issue's totals beside the pane title. */}
+                  <span class="muted small issue-events-summary">
+                    {data().count} events · first{" "}
+                    <Time value={data().firstSeen} />, last{" "}
+                    <Time value={data().lastSeen} />
+                  </span>
                 </header>
                 <div class="panel-body">
                   <IssueEvents stats={data().stats} />

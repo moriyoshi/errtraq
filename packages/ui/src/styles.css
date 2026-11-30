@@ -1206,14 +1206,18 @@ html:has(dialog.event-modal[open]) {
   overflow: hidden;
 }
 
+/* A sheet that rises from the bottom: its top sits below the page header, its bottom edge runs
+   past the viewport (no bottom border or corners), and the content pads for the hidden part. */
 dialog.event-modal {
   width: min(1200px, 92vw);
   max-width: none;
-  height: 90vh;
+  height: 100dvh;
   max-height: none;
+  margin: 6dvh auto 0;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
   background: var(--bg);
   color: inherit;
   overflow: hidden;
@@ -1230,7 +1234,7 @@ dialog.event-modal[open] {
 @keyframes event-modal-in {
   from {
     opacity: 0;
-    transform: translateY(1.5rem);
+    transform: translateY(12dvh);
   }
 }
 
@@ -1267,7 +1271,7 @@ dialog.event-modal[open] {
 }
 
 .event-modal-content {
-  padding: 1rem;
+  padding: 1rem 1rem calc(6dvh + 1rem);
 }
 
 /* Material Symbols paths drawn in the text colour (`components/Icons.tsx`). */
@@ -1284,4 +1288,50 @@ dialog.event-modal[open] {
   justify-content: center;
   padding: 0.3rem 0.45rem;
   line-height: 1;
+}
+
+/* Issue header: the level beside the title; status and actions to the right when wide enough. */
+.issue-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+
+.issue-head-title {
+  flex: 1 1 32rem;
+  min-width: 0;
+}
+
+.issue-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.issue-title-row .issue-title-full {
+  margin: 0.5rem 0 0.25rem;
+}
+
+.issue-head-main > .issue-facts {
+  flex: 0 0 auto;
+  margin-top: 0.6rem;
+}
+
+@media (max-width: 800px) {
+  .issue-head-main > .issue-facts {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+}
+
+.issue-events-summary {
+  margin-left: auto;
+  text-align: right;
+}
+
+.panel-head:has(> .issue-events-summary) {
+  justify-content: flex-start;
+  gap: 1rem;
 }

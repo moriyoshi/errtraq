@@ -165,6 +165,53 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   await expect(page.locator(".tag-values-table tbody tr")).toContainText("e2e");
 });
 
+test("issue header layout and a modal that rises from below the viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page);
+  await page.getByRole("link", { name: /checkout failed/ }).click();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toBeVisible();
+  const box = async (l: ReturnType<typeof page.locator>) =>
+    (await l.boundingBox()) ?? { x: -1, y: -1, width: 0, height: 0 };
+  // The level label sits left of the title, on its row.
+  const level = page.locator(".issue-title-row .level");
+  expect((await box(level)).x).toBeLessThan((await box(title)).x);
+  expect(Math.abs((await box(level)).y - (await box(title)).y)).toBeLessThan(
+    20,
+  );
+  // On a wide viewport the status and actions sit beside the title, to its right.
+  const facts = page.locator(".issue-head-main > .issue-facts");
+  expect((await box(facts)).x).toBeGreaterThan(
+    (await box(title)).x + (await box(title)).width,
+  );
+  expect((await box(facts)).y).toBeLessThan(
+    (await box(title)).y + (await box(title)).height,
+  );
+  // The issue's totals sit in the Events pane title, not in the header.
+  const events = page.getByRole("region", { name: "Events" });
+  await expect(events.locator(".panel-head")).toContainText(/3 events · first/);
+  await expect(page.locator(".issue-head")).not.toContainText(/\d+ events/);
+  // Narrow: the status and actions drop below the title.
+  await page.setViewportSize({ width: 700, height: 800 });
+  expect((await box(facts)).y).toBeGreaterThan((await box(title)).y);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The modal's bottom edge runs past the viewport; its top stays in view.
+  await events
+    .locator(".events-table tbody tr")
+    .first()
+    .locator("td")
+    .nth(1)
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(300); // the rise animation
+  const d = await box(dialog);
+  expect(d.y).toBeGreaterThan(0);
+  expect(d.y + d.height).toBeGreaterThan(800);
+});
+
 test("shows the stack trace and navigates between events", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();
