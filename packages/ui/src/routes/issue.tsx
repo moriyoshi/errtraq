@@ -47,6 +47,7 @@ import {
   parseEventTerms,
   validateIssueEventsSearch,
   withEventTerm,
+  withoutEventTerm,
 } from "../lib/search";
 import { percentLabel } from "../lib/series";
 import { useShortcuts } from "../lib/use-shortcuts";
@@ -166,6 +167,10 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
   >;
   const navigate = useNavigate();
   const search = () => validateIssueEventsSearch(rawSearch());
+  const activeTerms = () => {
+    const q = search().q;
+    return (q ? parseEventTerms(q) : undefined) ?? [];
+  };
   // Clicking a tag value filters the events list by it, leaving the page where it is.
   const go = (next: IssueEventsSearch) =>
     void navigate({
@@ -190,7 +195,16 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
         <Show when={tags.data}>
           {(data) => (
             <TagsPanel
-              onFilter={(term) => go(withEventTerm(search(), term))}
+              active={activeTerms()}
+              onFilter={(term) =>
+                go(
+                  activeTerms().some(
+                    (t) => t.key === term.key && t.value === term.value,
+                  )
+                    ? withoutEventTerm(search(), term)
+                    : withEventTerm(search(), term),
+                )
+              }
               tags={data()}
               base={{
                 org: props.org,

@@ -133,6 +133,21 @@ export function withEventTerm(
   });
 }
 
+/** The search with one filter term removed (the facets panel toggles a value off this way). */
+export function withoutEventTerm(
+  search: IssueEventsSearch,
+  term: EventTerm,
+): IssueEventsSearch {
+  const current = (search.q ? parseEventTerms(search.q) : undefined) ?? [];
+  const next = current.filter(
+    (t) => t.key !== term.key || t.value !== term.value,
+  );
+  return validateIssueEventsSearch({
+    ...search,
+    q: next.length ? formatEventTerms(next) : undefined,
+  });
+}
+
 /**
  * Search params are plain strings. TanStack's default parser JSON-decodes values, which would
  * turn an all-digit event id into a lossy number; ours never does.

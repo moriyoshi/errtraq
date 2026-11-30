@@ -8,6 +8,7 @@ import {
   validateIssueEventsSearch,
   validateIssueSearch,
   withEventTerm,
+  withoutEventTerm,
 } from "./search";
 
 describe("validateIssueSearch", () => {
@@ -95,6 +96,25 @@ describe("issue events filter search", () => {
       {},
     );
     expect(validateIssueEventsSearch({ event: 5, q: 7 })).toEqual({});
+  });
+});
+
+describe("withoutEventTerm", () => {
+  it("removes exactly that term, dropping q when none is left", () => {
+    const both = { event: "e1", q: 'environment:prod release:"r 1"' };
+    expect(withoutEventTerm(both, { key: "release", value: "r 1" })).toEqual({
+      event: "e1",
+      q: "environment:prod",
+    });
+    expect(withoutEventTerm(both, { key: "release", value: "other" }).q).toBe(
+      'environment:prod release:"r 1"',
+    );
+    expect(
+      withoutEventTerm(
+        { event: "e1", q: "environment:prod" },
+        { key: "environment", value: "prod" },
+      ),
+    ).toEqual({ event: "e1" });
   });
 });
 

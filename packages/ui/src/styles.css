@@ -1084,6 +1084,17 @@ button.link.tag-value {
   cursor: pointer;
 }
 
+/* A facet value that is an active filter on the events list. */
+button.link.tag-value.active {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 3px;
+}
+
+.panel-head .facet-status {
+  margin-left: auto;
+}
+
 /* Filters above the issue's events list. */
 .event-filters {
   display: flex;

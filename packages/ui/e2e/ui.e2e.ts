@@ -279,16 +279,42 @@ test("filters the issue's events by environment, with removable chips and a peri
   await page.reload();
   await expect(events.getByLabel("Period")).toHaveValue("24h");
   await expect(rows).toHaveCount(3);
-  // Clicking a value in the Facets panel adds it as a filter.
-  await page
-    .getByTestId("tags-panel")
+  // Clicking a value in the Facets panel adds it as a filter, and the panel shows it.
+  const facets = page.getByTestId("tags-panel");
+  const facet = facets
     .getByRole("button", { name: "e2e", exact: true })
-    .first()
-    .click();
+    .first();
+  await expect(facet).toHaveAttribute("aria-pressed", "false");
+  await facet.click();
   await expect(page).toHaveURL(/[?&]q=/);
   await expect(
     events.getByRole("list", { name: "Active filters" }),
   ).toBeVisible();
+  await expect(facet).toHaveAttribute("aria-pressed", "true");
+  const status = facets.getByRole("button", {
+    name: /1 filter on the events list/,
+  });
+  await expect(status).toBeVisible();
+  // The status line brings the (often off-screen) events list into view.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await status.click();
+  await expect(
+    events.getByRole("list", { name: "Active filters" }),
+  ).toBeInViewport();
+  // Clicking the pressed value again drops the filter.
+  await facet.click();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(facet).toHaveAttribute("aria-pressed", "false");
+  await expect(status).toHaveCount(0);
+  // A chip removed below un-presses the facet too.
+  await facet.click();
+  await expect(facet).toHaveAttribute("aria-pressed", "true");
+  await events
+    .getByRole("list", { name: "Active filters" })
+    .getByRole("button")
+    .first()
+    .click();
+  await expect(facet).toHaveAttribute("aria-pressed", "false");
 });
 
 test("lists the project's events newest first and links into the issue", async ({

@@ -7,9 +7,18 @@ import { percent, percentLabel } from "../lib/series";
 export function TagsPanel(props: {
   tags: readonly Tag[];
   base: { org: string; project: string; id: string };
-  /** Clicking a value filters the issue's events by it. */
+  /** Clicking a value filters the issue's events by it, or drops that filter when active. */
   onFilter?: (term: { key: string; value: string }) => void;
+  /** The filters on the events list, shown as pressed values here. */
+  active?: readonly { key: string; value: string }[];
 }) {
+  const isActive = (key: string, value: string) =>
+    (props.active ?? []).some((t) => t.key === key && t.value === value);
+  // The events list sits below the event details, often out of view: say a filter took effect.
+  const showEvents = () =>
+    document
+      .getElementById("events")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <section
       class="panel tags-panel"
@@ -18,6 +27,18 @@ export function TagsPanel(props: {
     >
       <header class="panel-head">
         <h3>Facets</h3>
+        <Show when={props.active?.length}>
+          {(count) => (
+            <button
+              type="button"
+              class="link small facet-status"
+              onClick={showEvents}
+            >
+              {count()} {count() === 1 ? "filter" : "filters"} on the events
+              list ↓
+            </button>
+          )}
+        </Show>
       </header>
       <div class="panel-body">
         <Show
@@ -61,7 +82,15 @@ export function TagsPanel(props: {
                               <button
                                 type="button"
                                 class="link tag-value ellipsis"
-                                title={`Filter events by ${tag.key}:${value.value}`}
+                                classList={{
+                                  active: isActive(tag.key, value.value),
+                                }}
+                                aria-pressed={isActive(tag.key, value.value)}
+                                title={
+                                  isActive(tag.key, value.value)
+                                    ? `Stop filtering events by ${tag.key}:${value.value}`
+                                    : `Filter events by ${tag.key}:${value.value}`
+                                }
                                 onClick={() =>
                                   onFilter()({
                                     key: tag.key,
