@@ -1314,14 +1314,20 @@ dialog.event-modal[open] {
   margin: 0.5rem 0 0.25rem;
 }
 
+/* Right column: the status on the title's row, the actions under it on the culprit's row. */
 .issue-head-main > .issue-facts {
   flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.6rem;
   margin-top: 0.6rem;
 }
 
 @media (max-width: 800px) {
   .issue-head-main > .issue-facts {
     flex-basis: 100%;
+    flex-direction: row;
+    justify-content: space-between;
     margin-top: 0;
   }
 }

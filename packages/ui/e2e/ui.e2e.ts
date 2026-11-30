@@ -181,14 +181,24 @@ test("issue header layout and a modal that rises from below the viewport", async
   expect(Math.abs((await box(level)).y - (await box(title)).y)).toBeLessThan(
     20,
   );
-  // On a wide viewport the status and actions sit beside the title, to its right.
+  // On a wide viewport the status sits right of the title, on its row, and the actions under
+  // it, right of the culprit, on the culprit's row; both right-aligned.
   const facts = page.locator(".issue-head-main > .issue-facts");
-  expect((await box(facts)).x).toBeGreaterThan(
-    (await box(title)).x + (await box(title)).width,
-  );
-  expect((await box(facts)).y).toBeLessThan(
-    (await box(title)).y + (await box(title)).height,
-  );
+  const status = facts.locator(".status");
+  const actions = facts.locator(".actions");
+  const culprit = page.locator(".issue-head-title > p");
+  const right = (b: { x: number; width: number }) => b.x + b.width;
+  const middle = (b: { y: number; height: number }) => b.y + b.height / 2;
+  expect((await box(status)).x).toBeGreaterThan(right(await box(title)));
+  expect(
+    Math.abs(middle(await box(status)) - middle(await box(title))),
+  ).toBeLessThan(20);
+  expect(
+    Math.abs(middle(await box(actions)) - middle(await box(culprit))),
+  ).toBeLessThan(20);
+  expect(
+    Math.abs(right(await box(status)) - right(await box(actions))),
+  ).toBeLessThan(2);
   // The issue's totals sit in the Events pane title, not in the header.
   const events = page.getByRole("region", { name: "Events" });
   await expect(events.locator(".panel-head")).toContainText(/3 events · first/);
