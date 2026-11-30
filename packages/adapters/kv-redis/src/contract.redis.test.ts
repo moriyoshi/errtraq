@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { InvalidCounterError } from "@moriyoshi/errtraq-core";
 import {
+  KVAccessDeniedError,
   KVInvalidKeyError,
   KVUnavailableError,
 } from "@moriyoshi/errtraq-core/kv";
 import { kvContract } from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it } from "vitest";
+import { RedisKV } from "./kv.js";
 import { REDIS_SECRET_BINDING } from "./stack.js";
-import { create } from "./tcp.js";
+import { create, type TcpEndpoint, TcpTransport } from "./tcp.js";
 
 // Opt-in: `pnpm test:redis` starts a Valkey container and sets ERRTRAQ_TEST_REDIS to its URL.
 const url = process.env.ERRTRAQ_TEST_REDIS;
@@ -131,3 +133,108 @@ describe.skipIf(!url)("kv-redis over TCP (Valkey)", () => {
     await expect(kv.get("k")).rejects.toBeInstanceOf(KVUnavailableError);
   });
 });
+
+// The credentials-provider path: `pnpm test:redis` also starts Valkey servers whose only usable user
+// is an ACL user (`default` is switched off), so every connection must AUTH through the provider.
+// `ERRTRAQ_TEST_REDIS_ACL` is `host:port:user:password` of a standalone server and
+// `ERRTRAQ_TEST_REDIS_CLUSTER` the same for a single-node cluster-mode server.
+function acl(value: string | undefined) {
+  if (!value) return undefined;
+  const [host, port, user, password] = value.split(":") as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  return { host, port: Number(port), user, password };
+}
+function viaProvider(
+  server: NonNullable<ReturnType<typeof acl>>,
+  options: {
+    cluster: boolean;
+    password?: string;
+    maxAgeMs?: number;
+    now?: () => number;
+  },
+) {
+  const asked = { count: 0 };
+  const endpoint = async (): Promise<TcpEndpoint> => ({
+    host: server.host,
+    port: server.port,
+    // The test servers have no certificate; TLS and host names are covered by unit tests.
+    tls: false,
+    credentials: {
+      type: "async-credentials-provider",
+      credentials: async () => {
+        asked.count++;
+        return {
+          username: server.user,
+          password: options.password ?? server.password,
+        };
+      },
+    },
+  });
+  const transport = new TcpTransport({
+    endpoint,
+    cluster: options.cluster,
+    ...(options.maxAgeMs === undefined ? {} : { maxAgeMs: options.maxAgeMs }),
+    ...(options.now ? { now: options.now } : {}),
+  });
+  opened.push(transport);
+  return {
+    asked,
+    transport,
+    kv: new RedisKV({ transport, keyPrefix: `t:${randomUUID()}:` }),
+  };
+}
+for (const [label, server, cluster] of [
+  [
+    "ACL user via a credentials provider",
+    acl(process.env.ERRTRAQ_TEST_REDIS_ACL),
+    false,
+  ],
+  [
+    "cluster client, ACL user via a credentials provider",
+    acl(process.env.ERRTRAQ_TEST_REDIS_CLUSTER),
+    true,
+  ],
+] as const) {
+  describe.skipIf(!server)(`kv-redis over TCP: ${label}`, () => {
+    const target = server as NonNullable<typeof server>;
+    afterEach(async () => {
+      for (const kv of opened.splice(0)) await kv.close();
+    });
+    kvContract(async () => viaProvider(target, { cluster }).kv, {
+      skip: { ttl: true },
+    });
+    it("runs the counter script and TTLs through the provider", async () => {
+      const { kv } = viaProvider(target, { cluster });
+      expect(await kv.increment("c", 2, { ttlSec: 0.3 })).toBe(2);
+      expect(await kv.increment("c", 3, { ttlSec: 60 })).toBe(5);
+      await sleep(450);
+      expect(await kv.get("c")).toBeNull();
+    });
+    it("is refused with a wrong token as access denied, and asks again next time", async () => {
+      const { kv, asked } = viaProvider(target, {
+        cluster,
+        password: "wrong",
+      });
+      await expect(kv.get("k")).rejects.toBeInstanceOf(KVAccessDeniedError);
+      await expect(kv.get("k")).rejects.toBeInstanceOf(KVAccessDeniedError);
+      expect(asked.count).toBeGreaterThanOrEqual(2);
+    });
+    it("recycles the connection and asks the provider again", async () => {
+      let clock = 0;
+      const { kv, asked } = viaProvider(target, {
+        cluster,
+        maxAgeMs: 1000,
+        now: () => clock,
+      });
+      await kv.put("a", "1");
+      const before = asked.count;
+      clock = 1000;
+      expect(await kv.get("a")).toBe("1");
+      expect(asked.count).toBeGreaterThan(before);
+    });
+  });
+}

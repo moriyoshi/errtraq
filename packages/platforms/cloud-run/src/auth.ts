@@ -163,6 +163,10 @@ export function gcpHostBindings(
       case "store-firestore":
       case "kv-firestore":
         return { accessToken: auth.accessToken };
+      // The `tcp` transport with `auth: { kind: "gcp-iam" }` (Memorystore) reads it; the rest
+      // transport and a URL secret ignore it. TODO(KV-4): the memorystore selection that uses it.
+      case "kv-redis":
+        return { accessToken: auth.accessToken };
       case "queue-pubsub":
         return { accessToken: auth.accessToken, verifyPush };
       case "postgres": {

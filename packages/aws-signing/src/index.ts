@@ -62,6 +62,73 @@ export async function signRdsAuthToken(input: {
   return `${host}:${port}${result.pathname}${result.search}`;
 }
 
+/**
+ * Produce a 15-minute ElastiCache IAM password (the AUTH password; the user name is `user`). The
+ * token is a SigV4 presigned `GET https://<cacheName>/?Action=connect&User=<user>` with the scheme
+ * stripped. A serverless cache adds `ResourceType=ServerlessCache`. The signing scope is
+ * `elasticache` (verify against a real cache; KV_MANAGED_PLAN.md section 13, item 1). `cacheName`
+ * is the replication group id or serverless cache name, which is what the token names, not the
+ * endpoint (verify).
+ */
+export function signElastiCacheAuthToken(input: ConnectTokenInput) {
+  return signConnectToken("elasticache", input);
+}
+
+/**
+ * Produce a 15-minute MemoryDB IAM password: the same presigned request with the scope `memorydb`
+ * and `cacheName` the cluster name; it never carries `ResourceType` (verify, plan section 13,
+ * item 7).
+ */
+export function signMemoryDbAuthToken(
+  input: Omit<ConnectTokenInput, "serverless">,
+) {
+  return signConnectToken("memorydb", input);
+}
+
+export interface ConnectTokenInput {
+  cacheName: string;
+  user: string;
+  region: string;
+  credentials: AwsCredentials;
+  /** ElastiCache only: adds `ResourceType=ServerlessCache`. */
+  serverless?: boolean;
+  datetime?: string;
+}
+async function signConnectToken(
+  service: "elasticache" | "memorydb",
+  input: ConnectTokenInput,
+): Promise<string> {
+  const { cacheName, user, region, credentials } = input;
+  if (
+    !/^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(
+      cacheName,
+    ) ||
+    cacheName.includes("..") ||
+    !user ||
+    !region ||
+    !credentials.accessKeyId ||
+    !credentials.secretAccessKey
+  )
+    throw new Error(`Invalid ${service} IAM signing parameters`);
+  const url = new URL(`https://${cacheName}/`);
+  url.searchParams.set("Action", "connect");
+  url.searchParams.set("User", user);
+  if (service === "elasticache" && input.serverless)
+    url.searchParams.set("ResourceType", "ServerlessCache");
+  url.searchParams.set("X-Amz-Expires", "900");
+  const signed = await signAwsRequest({
+    ...credentials,
+    method: "GET",
+    url: url.toString(),
+    service,
+    region,
+    datetime: input.datetime,
+    signQuery: true,
+  });
+  const result = new URL(signed.url);
+  return `${cacheName}${result.pathname}${result.search}`;
+}
+
 export class AwsRequestError extends Error {
   override name = "AwsRequestError";
   constructor(

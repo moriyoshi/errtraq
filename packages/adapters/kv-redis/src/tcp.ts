@@ -1,5 +1,20 @@
+import { readFile } from "node:fs/promises";
 import type { CreateContext } from "@moriyoshi/errtraq-core";
-import { createClient, ErrorReply } from "redis";
+import {
+  createClient,
+  createCluster,
+  ErrorReply,
+  ReconnectStrategyError,
+  type RedisClientOptions,
+  type RedisClusterOptions,
+} from "redis";
+import {
+  awsIamCredentials,
+  type CredentialsProviderLike,
+  cachedToken,
+  gcpIamCredentials,
+  keyOf,
+} from "./iam.js";
 import {
   RedisKV,
   RedisReplyError,
@@ -7,7 +22,11 @@ import {
   RedisTransportError,
 } from "./kv.js";
 import { secretReader } from "./runtime.js";
-import { configSchema, type RedisKvConfig } from "./stack.js";
+import {
+  configSchema,
+  REDIS_SECRET_BINDING,
+  type RedisKvConfig,
+} from "./stack.js";
 
 export interface TcpClientLike {
   connect(): Promise<unknown>;
@@ -16,38 +35,194 @@ export interface TcpClientLike {
   close(): Promise<unknown>;
   destroy(): unknown;
 }
-export interface TcpTransportOptions {
-  /** The `redis://` or `rediss://` URL, resolved on first use. */
-  url: () => Promise<string>;
-  /** Replaces node-redis in tests. */
-  connect?: (url: string) => TcpClientLike;
+/** A managed server reached by name, authenticated by a credentials provider (never a password). */
+export interface TcpEndpoint {
+  host: string;
+  port: number;
+  /** Verify the certificate and the host name (`rediss`). */
+  tls: boolean;
+  /** The name checked against the certificate when it is not `host`. */
+  servername?: string;
+  /** PEM of the server's CA when it is not in Node's store. */
+  ca?: string;
+  /** Asked on every (re)connect (async) or pushed on a live connection (streaming). */
+  credentials?: CredentialsProviderLike;
 }
+export type TcpTarget = { cluster: boolean } & (
+  | { url: string; endpoint?: undefined }
+  | { endpoint: TcpEndpoint; url?: undefined }
+);
+export interface TcpTransportOptions {
+  /** The `redis://` or `rediss://` URL (a secret), resolved on first use. */
+  url?: () => Promise<string>;
+  /** A managed endpoint with a credentials provider, resolved on every new connection. */
+  endpoint?: () => Promise<TcpEndpoint>;
+  /** Use the cluster client, which follows `MOVED`. Every command has exactly one key. */
+  cluster?: boolean;
+  /**
+   * Close and rebuild the connection once it is this old, ahead of the server's connection cap (12 h
+   * on ElastiCache and MemoryDB, verify). Absent means never.
+   */
+  maxAgeMs?: number;
+  now?: () => number;
+  /** Replaces node-redis in tests. */
+  connect?: (target: TcpTarget) => TcpClientLike;
+}
+/**
+ * A refused `AUTH` (an expired or wrong token) reaches `connect()` wrapped in a reconnect or
+ * root-node error that hides the server's reply; recover the reply so it maps to access denied.
+ */
+function authFailure(error: unknown): RedisReplyError | undefined {
+  const inner =
+    error instanceof ReconnectStrategyError ? error.socketError : error;
+  if (
+    inner instanceof Error &&
+    (inner instanceof ErrorReply ||
+      /^(WRONGPASS|NOPERM|NOAUTH)\b/.test(inner.message))
+  )
+    return new RedisReplyError(inner.message);
+  return undefined;
+}
+const CONNECT_TIMEOUT_MS = 5000;
+// Fail the command instead of retrying forever; the next command reconnects.
+const reconnectStrategy = (retries: number) =>
+  retries >= 2 ? new Error("Redis reconnect gave up") : 100;
+
+interface ClusterLike {
+  connect(): Promise<unknown>;
+  sendCommand(
+    firstKey: string,
+    isReadonly: boolean,
+    args: string[],
+  ): Promise<unknown>;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  close(): Promise<unknown>;
+  destroy(): unknown;
+}
+/** The node-redis client for a target: standalone, or a cluster client adapted to `sendCommand(args)`. */
+export function nodeRedisClient(target: TcpTarget): TcpClientLike {
+  const socketBase = { connectTimeout: CONNECT_TIMEOUT_MS, reconnectStrategy };
+  if (!target.cluster) {
+    if (target.url !== undefined)
+      return createClient({
+        url: target.url,
+        socket: socketBase,
+      }) as unknown as TcpClientLike;
+    const { endpoint } = target;
+    return createClient({
+      socket: { ...socketBase, ...endpointSocket(endpoint, true) },
+      ...(endpoint.credentials
+        ? { credentialsProvider: endpoint.credentials }
+        : {}),
+    } as RedisClientOptions) as unknown as TcpClientLike;
+  }
+  // A cluster client builds each discovered node from `defaults`, not from the root node.
+  let cluster: ClusterLike;
+  if (target.url !== undefined) {
+    const parsed = new URL(target.url);
+    const tls = parsed.protocol === "rediss:";
+    cluster = createCluster({
+      rootNodes: [
+        {
+          socket: {
+            ...socketBase,
+            host: parsed.hostname,
+            port: Number(parsed.port || 6379),
+            tls,
+          },
+        },
+      ],
+      defaults: {
+        socket: { ...socketBase, tls },
+        ...(parsed.username
+          ? { username: decodeURIComponent(parsed.username) }
+          : {}),
+        ...(parsed.password
+          ? { password: decodeURIComponent(parsed.password) }
+          : {}),
+      },
+    } as RedisClusterOptions) as unknown as ClusterLike;
+  } else {
+    const { endpoint } = target;
+    cluster = createCluster({
+      rootNodes: [
+        { socket: { ...socketBase, ...endpointSocket(endpoint, true) } },
+      ],
+      defaults: {
+        socket: { ...socketBase, ...endpointSocket(endpoint, false) },
+        ...(endpoint.credentials
+          ? { credentialsProvider: endpoint.credentials }
+          : {}),
+      },
+    } as RedisClusterOptions) as unknown as ClusterLike;
+  }
+  return {
+    connect: () => cluster.connect(),
+    sendCommand: (args) => cluster.sendCommand(keyOf(args), false, args),
+    on: (event, listener) => cluster.on(event, listener),
+    close: () => cluster.close(),
+    destroy: () => cluster.destroy(),
+  };
+}
+function endpointSocket(endpoint: TcpEndpoint, root: boolean) {
+  return {
+    ...(root ? { host: endpoint.host, port: endpoint.port } : {}),
+    tls: endpoint.tls,
+    ...(endpoint.tls && root && endpoint.servername
+      ? { servername: endpoint.servername }
+      : {}),
+    ...(endpoint.tls && endpoint.ca ? { ca: endpoint.ca } : {}),
+  };
+}
+
 /** One node-redis connection, opened on the first command and rebuilt after a failed connect. */
 export class TcpTransport implements RedisTransport {
   private client: Promise<TcpClientLike> | undefined;
-  constructor(private readonly options: TcpTransportOptions) {}
+  private openedAt: number | undefined;
+  constructor(private readonly options: TcpTransportOptions) {
+    if (!options.url === !options.endpoint)
+      throw new Error("A TCP transport takes exactly one of url and endpoint");
+  }
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+  /** Retire a connection older than the limit; its queued commands finish before it closes. */
+  private recycleIfOld(): void {
+    const { maxAgeMs } = this.options;
+    if (
+      !maxAgeMs ||
+      !this.client ||
+      this.openedAt === undefined ||
+      this.now() - this.openedAt < maxAgeMs
+    )
+      return;
+    const old = this.client;
+    this.client = undefined;
+    this.openedAt = undefined;
+    void old
+      .then((client) => client.close().catch(() => client.destroy()))
+      .catch(() => {});
+  }
   private open(): Promise<TcpClientLike> {
+    this.recycleIfOld();
     this.client ??= (async () => {
-      const url = await this.options.url();
-      const client = this.options.connect
-        ? this.options.connect(url)
-        : (createClient({
-            url,
-            // Fail the command instead of retrying forever; the next command reconnects.
-            socket: {
-              connectTimeout: 5000,
-              reconnectStrategy: (retries: number) =>
-                retries >= 2 ? new Error("Redis reconnect gave up") : 100,
-            },
-          }) as unknown as TcpClientLike);
+      const cluster = this.options.cluster ?? false;
+      const target: TcpTarget = this.options.endpoint
+        ? { cluster, endpoint: await this.options.endpoint() }
+        : { cluster, url: await (this.options.url as () => Promise<string>)() };
+      const client = (this.options.connect ?? nodeRedisClient)(target);
       // node-redis reconnects by itself; an unhandled `error` event would crash the process.
-      client.on("error", () => {});
+      let lastError: Error | undefined;
+      client.on("error", (error) => {
+        lastError = error;
+      });
       try {
         await client.connect();
       } catch (error) {
         client.destroy();
-        throw error;
+        throw authFailure(error) ?? authFailure(lastError) ?? error;
       }
+      this.openedAt = this.now();
       return client;
     })().catch((error) => {
       this.client = undefined;
@@ -80,27 +255,135 @@ export class TcpTransport implements RedisTransport {
   private async discard(pending: Promise<TcpClientLike>): Promise<void> {
     if (this.client !== pending) return;
     this.client = undefined;
+    this.openedAt = undefined;
     (await pending.catch(() => undefined))?.destroy();
   }
   /** Close the connection; tests and a Node process that wants to exit call this. */
   async close(): Promise<void> {
     const pending = this.client;
     this.client = undefined;
+    this.openedAt = undefined;
     if (pending) await (await pending.catch(() => undefined))?.close();
   }
 }
 
+/** Signs the IAM token (the AUTH password) for ElastiCache or MemoryDB. */
+export type AwsTokenSigner = (input: {
+  service: "elasticache" | "memorydb";
+  cacheName: string;
+  user: string;
+  region: string;
+  serverless?: boolean;
+}) => Promise<string>;
+export interface TcpCreateOptions {
+  /**
+   * The AWS token signer: `signElastiCacheAuthToken` or `signMemoryDbAuthToken` from
+   * `@moriyoshi/errtraq-aws-signing` with the credentials of the function. Also read from the host
+   * binding `awsIamToken`. TODO(KV-2): add the aws-signing dependency to this package and wire the
+   * default here when the ElastiCache selection lands.
+   */
+  signToken?: AwsTokenSigner;
+  /** The GCP access-token getter; also read from the `accessToken` host binding (Cloud Run). */
+  accessToken?: () => Promise<string>;
+  connect?: (target: TcpTarget) => TcpClientLike;
+  now?: () => number;
+  readFile?: (path: string) => Promise<string>;
+}
+/** Connections of an IAM-authenticated server are recycled before the 12 h cap (verify). */
+export const DEFAULT_IAM_MAX_AGE_MS = 11 * 60 * 60 * 1000;
+
+function credentialsFor(
+  auth: NonNullable<RedisKvParsedTcp["auth"]>,
+  bindings: Record<string, unknown>,
+  options: TcpCreateOptions,
+): CredentialsProviderLike {
+  if (auth.kind === "gcp-iam") {
+    const accessToken =
+      options.accessToken ??
+      (typeof bindings.accessToken === "function"
+        ? (bindings.accessToken as () => Promise<string>)
+        : undefined);
+    if (!accessToken)
+      throw new Error("gcp-iam auth requires the accessToken host binding");
+    return gcpIamCredentials({
+      ...(auth.user ? { user: auth.user } : {}),
+      accessToken,
+    });
+  }
+  const signer =
+    options.signToken ??
+    (typeof bindings.awsIamToken === "function"
+      ? (bindings.awsIamToken as AwsTokenSigner)
+      : undefined);
+  if (!signer)
+    throw new Error("aws-iam auth requires a token signer (awsIamToken)");
+  const { service, cacheName, user, region, serverless } = auth;
+  return awsIamCredentials({
+    user,
+    token: cachedToken(
+      () =>
+        signer({
+          service,
+          cacheName,
+          user,
+          region,
+          ...(serverless === undefined ? {} : { serverless }),
+        }),
+      options.now ? { now: options.now } : {},
+    ),
+  });
+}
+type RedisKvParsedTcp = Extract<
+  ReturnType<typeof configSchema.parse>,
+  { transport: "tcp" }
+>;
+
 /** Build the TCP-transport KV (Node only). */
 export function create(
   context: CreateContext<RedisKvConfig, Record<string, unknown>>,
+  options: TcpCreateOptions = {},
 ): RedisKV & { close(): Promise<void> } {
   const config = configSchema.parse(context.config);
   if (config.transport !== "tcp")
     throw new Error(
       "The rest transport is created by @moriyoshi/errtraq-kv-redis/runtime",
     );
+  const { auth } = config;
+  let source: Pick<TcpTransportOptions, "url" | "endpoint">;
+  if (auth) {
+    // The token is the password: a connection URL secret next to it could only be a stale password.
+    if (context.bindings[REDIS_SECRET_BINDING] !== undefined)
+      throw new Error(
+        `Redis auth ${auth.kind} excludes a connection URL secret (${REDIS_SECRET_BINDING})`,
+      );
+    const credentials = credentialsFor(auth, context.bindings, options);
+    const tls = config.tls ?? true;
+    const tlsOptions = typeof tls === "object" ? tls : {};
+    const readCa =
+      options.readFile ?? ((path: string) => readFile(path, "utf8"));
+    source = {
+      endpoint: async () => ({
+        host: config.host as string,
+        port: config.port ?? 6379,
+        tls: tls !== false,
+        ...(tlsOptions.servername ? { servername: tlsOptions.servername } : {}),
+        ...(tlsOptions.caPath ? { ca: await readCa(tlsOptions.caPath) } : {}),
+        credentials,
+      }),
+    };
+  } else {
+    source = {
+      url: secretReader(config, context.bindings, context.secretSource),
+    };
+  }
+  const maxAgeMs =
+    config.connectionMaxAgeMs ?? (auth ? DEFAULT_IAM_MAX_AGE_MS : undefined);
   const transport = new TcpTransport({
-    url: secretReader(config, context.bindings, context.secretSource),
+    ...source,
+    cluster: config.cluster ?? auth !== undefined,
+    ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.connect ? { connect: options.connect } : {}),
   });
   const kv = new RedisKV({
     transport,

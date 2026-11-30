@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import aws from "../../../../stacks/aws-dynamodb.js";
 import cloudflare from "../../../../stacks/cloudflare.js";
 import { generate } from "../../../infra-gen/src/index.js";
-import { REDIS_SECRET_BINDING, redisKv } from "./stack.js";
+import { configSchema, REDIS_SECRET_BINDING, redisKv } from "./stack.js";
 
 const endpoint = "https://kv.example.test";
 const issues = (stack: StackConfig) =>
@@ -102,5 +102,61 @@ describe("kv-redis in a stack", () => {
     expect(text).not.toContain("kv-redis");
     expect(text).not.toContain("modules/local");
     expect(text).toContain("redis/token");
+  });
+});
+
+describe("kv-redis tcp config: IAM auth", () => {
+  const aws = {
+    kind: "aws-iam",
+    service: "elasticache",
+    cacheName: "c",
+    user: "u",
+    region: "eu-west-1",
+  } as const;
+  const parse = (value: Record<string, unknown>) =>
+    configSchema.safeParse({ transport: "tcp", ...value });
+  it("keeps the secret-URL form unchanged", () => {
+    expect(parse({}).success).toBe(true);
+    expect(parse({ cluster: true, connectionMaxAgeMs: 60000 }).success).toBe(
+      true,
+    );
+  });
+  it("accepts IAM auth with a host, TLS options and the cluster flag", () => {
+    expect(
+      parse({
+        auth: aws,
+        host: "c.example.test",
+        port: 6380,
+        tls: { servername: "c.example.test", caPath: "/ca.pem" },
+        cluster: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      parse({ auth: { kind: "gcp-iam", user: "x" }, host: "10.0.0.2" }).success,
+    ).toBe(true);
+  });
+  it("rejects contradictory combinations", () => {
+    for (const bad of [
+      { auth: aws }, // no host
+      { host: "h" }, // a host beside the URL form
+      { port: 6379 },
+      { tls: true },
+      { auth: aws, host: "h", tls: false }, // IAM needs TLS
+      { auth: { ...aws, service: "memorydb", serverless: true }, host: "h" },
+      { auth: { kind: "aws-iam" }, host: "h" },
+      { auth: { kind: "password" }, host: "h" },
+      { auth: { ...aws, password: "x" }, host: "h" },
+    ])
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+  it("rejects auth on the rest transport", () => {
+    expect(
+      configSchema.safeParse({
+        transport: "rest",
+        endpoint,
+        auth: aws,
+        host: "h",
+      }).success,
+    ).toBe(false);
   });
 });

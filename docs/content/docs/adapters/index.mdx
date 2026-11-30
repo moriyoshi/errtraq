@@ -31,7 +31,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | KV | DynamoDB | `kv-dynamodb` | `dynamoKv` |
 | KV | Firestore | `kv-firestore` | `firestoreKv` |
 | KV | Cloudflare D1 (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
-| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack` |
+| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret or short-lived IAM tokens for ElastiCache, MemoryDB and Memorystore (transport only, selections planned); Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
 | Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |

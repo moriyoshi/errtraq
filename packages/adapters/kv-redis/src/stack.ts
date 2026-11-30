@@ -27,10 +27,75 @@ export const restConfigSchema = z.strictObject({
   requestTimeoutMs: z.number().int().min(1).max(60000).optional(),
   ...common,
 });
-export const tcpConfigSchema = z.strictObject({
-  transport: z.literal("tcp"),
-  ...common,
-});
+/**
+ * How a managed server is authenticated: a short-lived token is the password (ElastiCache and
+ * MemoryDB IAM, Memorystore IAM). No password is ever configured. TODO(KV-2): the `elasticacheKv`,
+ * `memorydbKv` and `memorystoreKv` selections and their Terraform modules that fill this in.
+ */
+export const authSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("aws-iam"),
+    service: z.enum(["elasticache", "memorydb"]),
+    /** Replication group, serverless cache or cluster name the token is signed for. */
+    cacheName: z.string().min(1).max(253),
+    /** The IAM-authenticated user; its id equals its name (verify). */
+    user: z.string().min(1).max(128),
+    region: z.string().min(1).max(64),
+    /** ElastiCache only: adds `ResourceType=ServerlessCache` to the token. */
+    serverless: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("gcp-iam"),
+    /** The AUTH user name; `default` when absent (verify). */
+    user: z.string().min(1).max(128).optional(),
+  }),
+]);
+export type RedisAuth = z.infer<typeof authSchema>;
+export const tlsSchema = z.union([
+  z.boolean(),
+  z.strictObject({
+    /** The name checked against the certificate; defaults to `host`. Never connect by bare IP. */
+    servername: z.string().min(1).optional(),
+    /** A PEM file holding the server's CA (a per-instance CA, as Memorystore uses). */
+    caPath: z.string().min(1).optional(),
+  }),
+]);
+export const tcpConfigSchema = z
+  .strictObject({
+    transport: z.literal("tcp"),
+    /** Endpoint of the managed server; only with `auth` (the URL form carries its own). */
+    host: z.string().min(1).max(253).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+    /** TLS with certificate and hostname verification (`rediss`); on by default with `auth`. */
+    tls: tlsSchema.optional(),
+    /** Use the cluster client (follows `MOVED`); on by default with `auth`. */
+    cluster: z.boolean().optional(),
+    auth: authSchema.optional(),
+    /** Recycle the connection after this long, ahead of the server's 12 h cap; 11 h with `auth`. */
+    connectionMaxAgeMs: z.number().int().min(1000).optional(),
+    ...common,
+  })
+  .superRefine((value, context) => {
+    const issue = (path: string, message: string) =>
+      context.addIssue({ code: "custom", path: [path], message });
+    if (value.auth === undefined) {
+      for (const key of ["host", "port", "tls"] as const)
+        if (value[key] !== undefined)
+          issue(
+            key,
+            `${key} is only valid with auth; the connection URL carries its own`,
+          );
+      return;
+    }
+    if (value.host === undefined) issue("host", "auth requires host");
+    if (value.tls === false) issue("tls", "IAM authentication requires TLS");
+    if (
+      value.auth.kind === "aws-iam" &&
+      value.auth.service === "memorydb" &&
+      value.auth.serverless !== undefined
+    )
+      issue("auth", "serverless applies to ElastiCache only");
+  });
 export const configSchema = z.discriminatedUnion("transport", [
   restConfigSchema,
   tcpConfigSchema,

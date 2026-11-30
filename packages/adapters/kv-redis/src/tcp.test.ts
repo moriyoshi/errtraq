@@ -1,7 +1,18 @@
-import { KVUnavailableError } from "@moriyoshi/errtraq-core/kv";
+import {
+  KVAccessDeniedError,
+  KVUnavailableError,
+} from "@moriyoshi/errtraq-core/kv";
+import { ErrorReply, ReconnectStrategyError } from "redis";
 import { describe, expect, it } from "vitest";
 import { RedisKV } from "./kv.js";
-import { type TcpClientLike, TcpTransport } from "./tcp.js";
+import { REDIS_SECRET_BINDING } from "./stack.js";
+import {
+  create,
+  type TcpClientLike,
+  type TcpEndpoint,
+  type TcpTarget,
+  TcpTransport,
+} from "./tcp.js";
 
 function client(script: (args: string[]) => unknown): TcpClientLike & {
   sent: string[][];
@@ -32,8 +43,8 @@ describe("TCP transport", () => {
     const urls: string[] = [];
     const transport = new TcpTransport({
       url: async () => "redis://secret@host",
-      connect: (url) => {
-        urls.push(url);
+      connect: (target) => {
+        urls.push(target.url as string);
         return fake;
       },
     });
@@ -64,5 +75,268 @@ describe("TCP transport", () => {
     await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await kv.get("a")).toBe("ok");
+  });
+});
+
+describe("TCP transport with a credentials provider", () => {
+  const endpoint = (credentials: () => Promise<string>) => async () => ({
+    host: "cache.example.test",
+    port: 6379,
+    tls: true,
+    credentials: {
+      type: "async-credentials-provider" as const,
+      credentials: async () => ({
+        username: "app",
+        password: await credentials(),
+      }),
+    },
+  });
+  /** A fake connect that, like node-redis, asks the provider on every new connection. */
+  function connecting(clients: ReturnType<typeof client>[]) {
+    const passwords: string[] = [];
+    return {
+      passwords,
+      connect: (target: TcpTarget) => {
+        const fake = clients.shift() as ReturnType<typeof client>;
+        const original = fake.connect;
+        fake.connect = async () => {
+          const provider = target.endpoint?.credentials;
+          if (provider?.type !== "async-credentials-provider")
+            throw new Error("expected an async provider");
+          passwords.push((await provider.credentials()).password);
+          await original.call(fake);
+        };
+        return fake;
+      },
+    };
+  }
+  it("asks the provider on each reconnect after a broken connection", async () => {
+    let n = 0;
+    const clients = [
+      client(() => {
+        throw new Error("reset");
+      }),
+      client(() => "ok"),
+    ];
+    const { connect, passwords } = connecting(clients);
+    const transport = new TcpTransport({
+      endpoint: endpoint(async () => `token${++n}`),
+      connect,
+    });
+    const kv = new RedisKV({ transport });
+    await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await kv.get("a")).toBe("ok");
+    expect(passwords).toEqual(["token1", "token2"]);
+  });
+  it("recycles a connection older than the limit and signs a fresh token", async () => {
+    let clock = 0;
+    let n = 0;
+    const first = client(() => "one");
+    const second = client(() => "two");
+    const { connect, passwords } = connecting([first, second]);
+    const transport = new TcpTransport({
+      endpoint: endpoint(async () => `token${++n}`),
+      connect,
+      maxAgeMs: 11 * 3600_000,
+      now: () => clock,
+    });
+    const kv = new RedisKV({ transport });
+    expect(await kv.get("a")).toBe("one");
+    clock = 11 * 3600_000 - 1;
+    expect(await kv.get("a")).toBe("one");
+    expect(first.closed).toBe(0);
+    clock = 11 * 3600_000;
+    expect(await kv.get("a")).toBe("two");
+    expect(first.closed).toBe(1);
+    expect(passwords).toEqual(["token1", "token2"]);
+    // The age restarts with the new connection.
+    clock += 11 * 3600_000 - 1;
+    expect(await kv.get("a")).toBe("two");
+    expect(second.closed).toBe(0);
+  });
+  it("never recycles without a limit", async () => {
+    let clock = 0;
+    const only = client(() => "v");
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      connect: () => only,
+      now: () => clock,
+    });
+    const kv = new RedisKV({ transport });
+    await kv.get("a");
+    clock = 1e12;
+    await kv.get("a");
+    expect(only.closed).toBe(0);
+  });
+  it("hands the cluster flag to the client factory and needs exactly one source", async () => {
+    const targets: TcpTarget[] = [];
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      cluster: true,
+      connect: (target) => {
+        targets.push(target);
+        return client(() => "v");
+      },
+    });
+    await new RedisKV({ transport }).get("a");
+    expect(targets[0]?.cluster).toBe(true);
+    expect(
+      () =>
+        new TcpTransport({
+          url: async () => "u",
+          endpoint: endpoint(async () => ""),
+        }),
+    ).toThrow();
+    expect(() => new TcpTransport({})).toThrow();
+  });
+});
+
+describe("TCP create with IAM auth", () => {
+  const config = {
+    transport: "tcp" as const,
+    host: "cache.example.test",
+    auth: {
+      kind: "aws-iam" as const,
+      service: "elasticache" as const,
+      cacheName: "c",
+      user: "u",
+      region: "eu-west-1",
+      serverless: true,
+    },
+  };
+  const make = (
+    over: Record<string, unknown> = {},
+    bindings: Record<string, unknown> = {},
+    options: Parameters<typeof create>[1] = {},
+  ) =>
+    create(
+      {
+        config: { ...config, ...over } as never,
+        bindings,
+        dependencies: {},
+      },
+      options,
+    );
+  it("uses a cluster client over TLS with an 11 hour recycle and refreshes the token", async () => {
+    const seen: TcpTarget[] = [];
+    let signs = 0;
+    const kv = make(
+      {},
+      {},
+      {
+        signToken: async (input) => {
+          expect(input).toEqual({
+            service: "elasticache",
+            cacheName: "c",
+            user: "u",
+            region: "eu-west-1",
+            serverless: true,
+          });
+          return `tok${++signs}`;
+        },
+        connect: (target) => {
+          seen.push(target);
+          return client(() => "v");
+        },
+      },
+    );
+    await kv.get("a");
+    const target = seen[0] as TcpTarget & { endpoint: TcpEndpoint };
+    expect(target.cluster).toBe(true);
+    expect(target.endpoint).toMatchObject({
+      host: "cache.example.test",
+      port: 6379,
+      tls: true,
+    });
+    const provider = target.endpoint.credentials as {
+      credentials(): Promise<{ username: string; password: string }>;
+    };
+    expect(await provider.credentials()).toEqual({
+      username: "u",
+      password: "tok1",
+    });
+    await kv.close();
+  });
+  it("rejects a connection URL secret next to IAM auth", () => {
+    expect(() =>
+      make(
+        {},
+        { [REDIS_SECRET_BINDING]: "rediss://u:pw@h" },
+        {
+          signToken: async () => "t",
+        },
+      ),
+    ).toThrow(/excludes a connection URL secret/);
+  });
+  it("needs a signer for AWS and an access-token getter for GCP", () => {
+    expect(() => make()).toThrow(/token signer/);
+    expect(() => make({ auth: { kind: "gcp-iam" } }, {}, {})).toThrow(
+      /accessToken/,
+    );
+    expect(() =>
+      make({ auth: { kind: "gcp-iam" } }, { accessToken: async () => "x" }),
+    ).not.toThrow();
+  });
+  it("reads the CA file lazily and passes the server name", async () => {
+    const seen: TcpTarget[] = [];
+    const kv = make(
+      { tls: { caPath: "/ca.pem", servername: "real.name" } },
+      {},
+      {
+        signToken: async () => "t",
+        readFile: async (path) => `PEM:${path}`,
+        connect: (target) => {
+          seen.push(target);
+          return client(() => "v");
+        },
+      },
+    );
+    await kv.get("a");
+    expect(seen[0]?.endpoint).toMatchObject({
+      ca: "PEM:/ca.pem",
+      servername: "real.name",
+    });
+  });
+});
+
+describe("TCP transport auth failures", () => {
+  it("maps a refused AUTH hidden in a reconnect error to access denied", async () => {
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      connect: () => {
+        const fake = client(() => "v");
+        fake.connect = async () => {
+          throw new ReconnectStrategyError(
+            new Error("Redis reconnect gave up"),
+            new ErrorReply("WRONGPASS invalid username-password pair"),
+          );
+        };
+        return fake;
+      },
+    });
+    await expect(new RedisKV({ transport }).get("a")).rejects.toBeInstanceOf(
+      KVAccessDeniedError,
+    );
+  });
+  it("recovers the reply from the last error event when connect only says unavailable", async () => {
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      connect: () => {
+        const fake = client(() => "v");
+        let listener: ((error: Error) => void) | undefined;
+        fake.on = (_event, callback) => {
+          listener = callback;
+        };
+        fake.connect = async () => {
+          listener?.(new Error("NOPERM no permissions"));
+          throw new Error("All the root nodes are unavailable");
+        };
+        return fake;
+      },
+    });
+    await expect(new RedisKV({ transport }).get("a")).rejects.toBeInstanceOf(
+      KVAccessDeniedError,
+    );
   });
 });

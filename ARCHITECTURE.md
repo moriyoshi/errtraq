@@ -324,6 +324,15 @@ session-scoped `GET_LOCK` on one connection, and pins `CLIENT_FOUND_ROWS` so `UP
 (node-redis, `node` only, a separate `./tcp` entry). `increment` is one `EVAL` (validate, `INCRBY`,
 `PEXPIRE ... NX`), so a counter and its TTL are atomic and a non-counter or unsafe sum is refused without a
 write. The server is external: no Terraform module, one secret binding (identifier or value delivery).
+The TCP transport can also authenticate with a short-lived IAM token instead of a password (`auth`:
+`aws-iam` for ElastiCache and MemoryDB, `gcp-iam` for Memorystore; with `host`, `port`, `tls` and
+`cluster`, and exclusive with a URL secret). The token is the password, supplied by a node-redis
+credentials provider asked on every (re)connect (AWS, re-signed within its 15 minutes) or pushed on the live
+connection (GCP); the connection is recycled before the servers' 12 h cap (default 11 h). `cluster` uses the
+node-redis cluster client, which needs the key of each command: every command `kv.ts` sends has exactly one key
+(`GET`, `SET`, `DEL`, and `EVAL ... 1 key`), pinned by a unit test so a later multi-key command cannot cause
+`CROSSSLOT`. The ElastiCache, MemoryDB and Memorystore selections and their modules are planned (see
+`.agents-docs/KV_MANAGED_PLAN.md`); only the transport and the config schema exist.
 
 On Cloudflare the KV port is the D1-backed `kv-d1` adapter (runtime `workers`), not Workers KV, whose
 eventual consistency and one-write-per-key-per-second limit cannot give an atomic `increment`. It

@@ -4,6 +4,8 @@ import {
   type AwsRequestOptions,
   awsRequest,
   signAwsRequest,
+  signElastiCacheAuthToken,
+  signMemoryDbAuthToken,
   signRdsAuthToken,
 } from "./index.js";
 
@@ -415,5 +417,70 @@ describe("shared AWS request", () => {
     expect(calls).toBe(2);
     expect(response.status).toBe(404);
     expect(response.headers.get("x-amz-error-code")).toBe("NoSuchKey");
+  });
+});
+
+describe("ElastiCache and MemoryDB auth tokens", () => {
+  const common = {
+    cacheName: "my-cache",
+    user: "app",
+    region: "eu-west-1",
+    datetime: "20240102T030405Z",
+    credentials: { ...credentials, sessionToken: "TOKEN" },
+  };
+  const parse = (token: string) => {
+    expect(token.startsWith("my-cache/?")).toBe(true);
+    return new URL(`https://${token}`);
+  };
+  it("presigns a serverless ElastiCache request for 15 minutes without a scheme", async () => {
+    const token = await signElastiCacheAuthToken({
+      ...common,
+      serverless: true,
+    });
+    const query = Object.fromEntries(parse(token).searchParams);
+    expect(query).toMatchObject({
+      Action: "connect",
+      User: "app",
+      ResourceType: "ServerlessCache",
+      "X-Amz-Expires": "900",
+      "X-Amz-Date": "20240102T030405Z",
+      "X-Amz-Credential":
+        "AKIDEXAMPLE/20240102/eu-west-1/elasticache/aws4_request",
+      "X-Amz-Security-Token": "TOKEN",
+      "X-Amz-SignedHeaders": "host",
+    });
+    expect(query["X-Amz-Signature"]).toMatch(/^[0-9a-f]{64}$/);
+    expect(token).not.toContain("http");
+    expect(token).toBe(
+      await signElastiCacheAuthToken({ ...common, serverless: true }),
+    );
+  });
+  it("omits ResourceType for a non-serverless ElastiCache group", async () => {
+    const query = parse(await signElastiCacheAuthToken(common)).searchParams;
+    expect(query.has("ResourceType")).toBe(false);
+  });
+  it("signs MemoryDB under its own service name and never adds ResourceType", async () => {
+    const mem = await signMemoryDbAuthToken(common);
+    const query = parse(mem).searchParams;
+    expect(query.get("X-Amz-Credential")).toBe(
+      "AKIDEXAMPLE/20240102/eu-west-1/memorydb/aws4_request",
+    );
+    expect(query.has("ResourceType")).toBe(false);
+    expect(mem).not.toBe(await signElastiCacheAuthToken(common));
+  });
+  it("rejects invalid names and empty credentials", async () => {
+    for (const cacheName of ["a/b", "", "a..b", "h:1"])
+      await expect(
+        signElastiCacheAuthToken({ ...common, cacheName }),
+      ).rejects.toThrow("Invalid elasticache");
+    await expect(
+      signMemoryDbAuthToken({
+        ...common,
+        credentials: { accessKeyId: "", secretAccessKey: "" },
+      }),
+    ).rejects.toThrow("Invalid memorydb");
+    await expect(
+      signMemoryDbAuthToken({ ...common, user: "" }),
+    ).rejects.toThrow("Invalid memorydb");
   });
 });
