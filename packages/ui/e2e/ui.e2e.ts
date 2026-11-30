@@ -220,6 +220,9 @@ test("issue header layout and a modal that rises from below the viewport", async
   const d = await box(dialog);
   expect(d.y).toBeGreaterThan(0);
   expect(d.y + d.height).toBeGreaterThan(800);
+  // Only the visible part scrolls: the scroll area (and its scrollbar) ends at the viewport edge.
+  const body = await box(dialog.locator(".event-modal-body"));
+  expect(Math.abs(body.y + body.height - 800)).toBeLessThanOrEqual(1);
 });
 
 test("shows the stack trace and navigates between events", async ({ page }) => {
@@ -879,6 +882,8 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   await scroller.evaluate((el) => {
     el.scrollTop = 0;
   });
+  // The window re-renders on the scroll event: wait for the top rows before reading them.
+  await expect(rows.first()).toHaveAttribute("aria-rowindex", "2");
   const ids = await rows.evaluateAll((trs) =>
     trs.slice(0, 3).map((tr) => tr.querySelector("td a")?.textContent ?? ""),
   );

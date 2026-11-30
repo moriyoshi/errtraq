@@ -1244,8 +1244,10 @@ dialog.event-modal[open] {
   }
 }
 
+/* Only the visible part of the sheet scrolls (its top is 6dvh down), so the scrollbar ends at
+   the viewport's bottom edge while the sheet itself runs on below it. */
 .event-modal-body {
-  height: 100%;
+  height: calc(100% - 6dvh);
   overflow-y: auto;
 }
 
@@ -1271,7 +1273,7 @@ dialog.event-modal[open] {
 }
 
 .event-modal-content {
-  padding: 1rem 1rem calc(6dvh + 1rem);
+  padding: 1rem;
 }
 
 /* Material Symbols paths drawn in the text colour (`components/Icons.tsx`). */
