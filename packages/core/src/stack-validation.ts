@@ -4,6 +4,14 @@ function ownValue<T>(
 ): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
+/** Whether a binding proves a role's use of a resource on a presence-authorized platform. */
+function provesPresence(platform: PlatformManifest, binding: Binding): boolean {
+  return (
+    binding.kind === "platform" ||
+    binding.kind === "secret" ||
+    (platform.presenceBindingKinds?.includes(binding.kind as "env") ?? false)
+  );
+}
 function literalQueueName(
   value: unknown,
   pattern: string | undefined,
@@ -576,8 +584,7 @@ function deploymentFor(
                     (item) =>
                       item.functionId === fn.id &&
                       item.selection === grant.selection &&
-                      (item.binding.kind === "platform" ||
-                        item.binding.kind === "secret") &&
+                      provesPresence(stack.platform.manifest, item.binding) &&
                       item.binding.purpose === grant.purpose &&
                       (!item.binding.capabilities ||
                         item.binding.capabilities.includes(grant.capability)),
@@ -2049,6 +2056,14 @@ function inspect(input: unknown): {
       "platform.manifest.bindingAuthorization",
       "Binding presence requires binding authorization",
     );
+  if (
+    platform.presenceBindingKinds &&
+    platform.bindingAuthorization !== "presence"
+  )
+    fail(
+      "platform.manifest.presenceBindingKinds",
+      "Presence binding kinds require binding presence",
+    );
   for (const [path, sel] of all) {
     for (const feature of sel.manifest.requires) {
       if (
@@ -2331,7 +2346,7 @@ function inspect(input: unknown): {
     if (platform.bindingAuthorization === "presence") {
       const matching = sel.infra.bindings.filter(
         (binding) =>
-          (binding.kind === "platform" || binding.kind === "secret") &&
+          provesPresence(platform, binding) &&
           binding.purpose === row.purpose &&
           (!binding.capabilities ||
             binding.capabilities.includes(row.capability)),
@@ -2341,6 +2356,12 @@ function inspect(input: unknown): {
         !(
           row.selection === "queue" &&
           row.capability === QUEUE_CAPABILITIES.consumer
+        ) &&
+        // The grant is the operator's cloud IAM on the pod's workload identity (Kubernetes, K-D6):
+        // there is no binding to be present.
+        !(
+          platform.workloadIdentity === true &&
+          sel.manifest.adapterAuthorization === "workload-identity"
         )
       )
         fail(loc, `Role ${row.role} requires a binding for ${row.capability}`);
@@ -2540,7 +2561,13 @@ function inspect(input: unknown): {
         platform.authorization === "bindings" &&
         contract &&
         featureEnabled(stack, contract.feature, contract.milestone) &&
-        binding?.kind !== "platform"
+        binding?.kind !== "platform" &&
+        !(
+          binding &&
+          (platform.presenceBindingKinds as string[] | undefined)?.includes(
+            binding.kind,
+          )
+        )
       )
         fail(
           `queue.infra.topics.${topic}.producerBinding`,

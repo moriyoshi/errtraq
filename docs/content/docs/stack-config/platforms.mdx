@@ -92,7 +92,7 @@ Secrets are never Terraform inputs: you set them on each Worker after the apply.
 Helm chart; the stack generates the chart values. Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`,
 `bootstrap` and `issuer`; the defaults are `ingest`, `api`, `consumer`, `cron` and `bootstrap`, each in a workload of its own.
 `cron` runs as one CronJob per job and `bootstrap` as a Helm hook Job. Backing services are all existing ones: use
-`natsQueue` with authentication (the queue), Redis or Valkey (the KV), an S3-compatible blob store and PostgreSQL, MySQL
+`natsQueue` (the queue; a credential is optional), Redis or Valkey (the KV), an S3-compatible blob store and PostgreSQL, MySQL
 or libSQL.
 
 | Option | Default | Description |

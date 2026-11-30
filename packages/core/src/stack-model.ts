@@ -154,6 +154,13 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   authorization: "iam" | "bindings" | "none";
   /** Binding grants carry the whole resource, not individual capabilities. */
   bindingAuthorization?: "presence";
+  /**
+   * With presence authorization, binding kinds besides `platform` and `secret` that prove a role
+   * may use a resource, and that a queue's producer binding may be (Kubernetes: the `env` stream
+   * binding of a queue without a credential). Absent means only `platform` and `secret` count,
+   * and a queue producer binding must be `platform`, as on Cloudflare.
+   */
+  presenceBindingKinds?: ("env" | "secret")[];
   /** Platform validates literal physical queue names against this anchored pattern. */
   literalQueueNamePattern?: string;
   /** Secret values can be supplied without embedding them in generated infrastructure. */

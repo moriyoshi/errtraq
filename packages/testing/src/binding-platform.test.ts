@@ -123,6 +123,68 @@ function example(
   };
 }
 
+describe("presence with env bindings (presenceBindingKinds)", () => {
+  /** A queue whose only binding is an env entry, as queue-nats without a credential. */
+  const envQueue = (kind: "env" | "secret" = "env") => {
+    const stack = example();
+    stack.queue.infra = {
+      ...stack.queue.infra,
+      bindings: [{ name: "QUEUE", kind, purpose: "shared", value: "stream" }],
+    } as never;
+    return stack;
+  };
+  const admit = (stack: StackConfig, kinds: ("env" | "secret")[]) => {
+    stack.platform.manifest = {
+      ...stack.platform.manifest,
+      bindingKinds: ["platform", "secret", "env"],
+      presenceBindingKinds: kinds,
+    };
+    return stack;
+  };
+  const issues = (stack: StackConfig) =>
+    validateStack(stack).map((item) => `${item.path}: ${item.message}`);
+  it("keeps rejecting an env producer binding when the platform does not declare the kind (Cloudflare)", () => {
+    const stack = envQueue();
+    stack.platform.manifest = {
+      ...stack.platform.manifest,
+      bindingKinds: ["platform", "secret", "env"],
+    };
+    const found = issues(stack).join("\n");
+    expect(found).toContain(
+      "Binding authorization requires a platform binding",
+    );
+    expect(found).toContain("requires a binding for produce");
+  });
+  it("keeps rejecting a secret producer binding unless the platform declares it", () => {
+    const stack = envQueue("secret");
+    expect(issues(stack).join("\n")).toContain(
+      "Binding authorization requires a platform binding",
+    );
+  });
+  it("accepts an env producer binding when the platform declares env", () => {
+    expect(issues(admit(envQueue(), ["env"]))).toEqual([]);
+  });
+  it("does not let an undeclared kind through", () => {
+    const stack = admit(envQueue("secret"), ["env"]);
+    // A secret binding already proves presence for roles, but a producer binding must be platform
+    // or a declared kind.
+    expect(issues(stack).join("\n")).toContain(
+      "Binding authorization requires a platform binding",
+    );
+  });
+  it("rejects presenceBindingKinds without presence authorization", () => {
+    const stack = admit(example(), ["env"]);
+    stack.platform.manifest = {
+      ...stack.platform.manifest,
+      authorization: "iam",
+      bindingAuthorization: undefined,
+    };
+    expect(issues(stack).join("\n")).toContain(
+      "Presence binding kinds require binding presence",
+    );
+  });
+});
+
 describe("binding presence platform", () => {
   it("reports whole-resource grants and accepts valid literal queues and owned trigger extras", () => {
     const stack = example();

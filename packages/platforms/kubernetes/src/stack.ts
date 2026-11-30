@@ -565,14 +565,14 @@ export const manifest: PlatformManifest = {
   // `shared-process-state` (every role scales to several replicas): every backing service is external.
   provides: ["long-lived-process"],
   // A pod receives exactly the env entries and Secret references its role needs; there is no
-  // per-resource policy document to write (every adapter's policy output is null here), and the
-  // whole resource is reachable by that pod.
-  // TODO(K8s-e): the design wants `bindings` with presence semantics, which validation cannot
-  // express for a queue without a platform binding (see the K8s-c journal entry); revisit when
-  // core accepts a secret or env producer binding under presence.
-  authorization: "iam",
+  // per-resource policy document to write, and the whole resource is reachable by that pod (K-D8:
+  // presence semantics, as on Cloudflare). A queue without a credential (queue-nats `auth: none`)
+  // proves a role's use of it by its `env` stream binding, which `presenceBindingKinds` admits.
+  authorization: "bindings",
+  bindingAuthorization: "presence",
+  presenceBindingKinds: ["env"],
   // NATS physical queue names (`shared`, `ingest`, `archive_project`, ...) are literals: there is
-  // no infrastructure module whose output could name them.
+  // no infrastructure module whose output could name them, so they are not output references.
   literalQueueNamePattern: "^[A-Za-z][A-Za-z0-9_]{0,62}$",
   valueSecrets: "external",
   bindingKinds: ["env", "secret"],

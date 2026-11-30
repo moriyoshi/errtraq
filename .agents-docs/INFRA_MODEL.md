@@ -47,7 +47,10 @@ platform `provides` use `writable-filesystem`, `long-lived-process`, and
 function. AWS Lambda declares a 40-character stack-name limit, checked before generation.
 `none` authorization likewise requires one long-lived physical function. IAM requires
 policy outputs for every required capability and purpose; binding authorization requires a
-platform producer binding for active queue routes. Environment bindings must be scalar strings.
+platform producer binding for active queue routes, unless the platform lists the producer binding's kind in
+`presenceBindingKinds` (presence only; Kubernetes lists `env`, so a queue without a credential validates there; absent
+means `platform` only, as on Workers). With presence, a workload-identity selection on a `workloadIdentity` platform needs
+no binding. Environment bindings must be scalar strings.
 The module provider named `local` does not require provider metadata; other modules do. Child
 bindings go to every function using the parent port, subject to their optional capability filter.
 Child capability policies are granted to functions with the matching parent capability. Each

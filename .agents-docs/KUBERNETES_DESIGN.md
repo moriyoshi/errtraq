@@ -28,7 +28,8 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
   2026-11-30 for ingest, consumer, record, notifier, api, cron and archive (`roleUsers`, design and matrix in `PER_ROLE_DB_USERS.md`).
 - K-D8 (2026-11-30). Authorization: "Restore bindings". The platform returns to `bindings` with presence semantics, with
   the core change that lets a queue-nats producer binding validate under presence, so queue-nats without credentials
-  works on Kubernetes again (replacing the `iam`-with-null-policies deviation of K8s-c).
+  works on Kubernetes again (replacing the `iam`-with-null-policies deviation of K8s-c). Implemented 2026-11-30 as
+  `PlatformManifest.presenceBindingKinds: ["env"]`; the deviation note is gone.
 
 ## 0. Recommendation in brief
 
@@ -254,8 +255,8 @@ engine. Owner decision K-D6: workload identity only. What was built:
 - **No static credential, by construction.** (1) `archiveProblem` (a platform hook in core, run during stack validation) refuses
   a catalog bearer token or OAuth2 client secret, `engine.s3` secret identifiers, an S3 endpoint outside AWS, GCS, extensions not
   baked, and a selection that did not opt in with `icebergArchive(config, { workloadIdentity: true })` (the new
-  `adapterAuthorization: "workload-identity"`, which also lets the `iam` authorization accept a null policy where the platform
-  says `workloadIdentity`). (2) A binding can be withheld from a role (`Binding.withheldFrom`): `existingS3Blob({ withholdKeysFrom:
+  `adapterAuthorization: "workload-identity"`, which lets validation accept a selection with no policy and no binding where the platform
+  says `workloadIdentity`, under `presence` as it did under `iam`). (2) A binding can be withheld from a role (`Binding.withheldFrom`): `existingS3Blob({ withholdKeysFrom:
   ["archive"] })` keeps its key pair out of the archive pod, whose blob store then signs with the host's credentials
   (`bindings.awsCredentials`). (3) The values generator throws if an archive workload would receive a name that looks like a key,
   the chart refuses the same, `helm-check` asserts it on the render. (4) The runtime refuses static `AWS_*` keys in the pod.
@@ -322,7 +323,10 @@ Contract suite and tests (CLAUDE.md: new port behaviour extends the contract sui
 
 **Authorization style**: `authorization: "bindings"`, `bindingAuthorization: "presence"` (precedent: `cloudflare/src/stack.ts`).
 Kubernetes has no per-resource IAM that the platform can write for external services, so the grant model is "a role receives
-exactly the bindings (env entries and Secret references) its requirement rows need". The deployment view reports each capability
+exactly the bindings (env entries and Secret references) its requirement rows need". The platform declares
+`presenceBindingKinds: ["env"]` (K-D8): an `env` binding proves a role's use of a resource, and a queue's producer binding may
+be one, so queue-nats without a credential (its `ERRTRAQ_QUEUE_<KEY>_NATS_STREAM` env binding) validates; a credential adds a
+`secret` binding as before. A workload-identity selection (archive) needs no binding. The deployment view reports each capability
 delivered by a binding as whole-resource access; the validator already rejects a stack whose requirement rows or bindings demand
 scope enforcement the platform cannot supply. This is stated in the generated README so no one reads least privilege into it
 where it does not exist.
@@ -442,7 +446,7 @@ configuration, channel webhook URLs and secrets.
 | Ingress path confusion exposing internal endpoints | Consumers and CronJobs have no Service; `/_errtraq/*` operator endpoints (Cloud Run's cron endpoint) do not exist in the pull and job modes; the ingress template routes only the named public paths and never `/` to ingest; `/health` and `/ready` are excluded from external routes |
 | Spoofed identity headers (`proxyAuth` plain mode) | Schema couples it with NetworkPolicy and a shared secret; signed assertion presets preferred |
 | Forged JWT from a hostile in-cluster workload | `issuers` verify signature, audience and grants per issuer; an unknown `iss` is a 401; Kubernetes issuer entries require `audience` and a namespaced grant claim; no wildcard grant |
-| Poisoned queue message (anyone who can reach NATS or Redis can enqueue) | Queue credentials in per-role Secrets, NetworkPolicy to the queue, TLS and auth required by the adapter config (no unauthenticated mode accepted outside `global.environment: development`); handlers treat messages as claim checks and re-read the blob; the envelope is revalidated, so a forged message cannot inject data it cannot also write to the blob store |
+| Poisoned queue message (anyone who can reach NATS or Redis can enqueue) | Queue credentials in per-role Secrets, NetworkPolicy to the queue, a credential when the server is reachable beyond the namespace (K-D8: `auth: "none"` is accepted, so the NetworkPolicy is then the only barrier); handlers treat messages as claim checks and re-read the blob; the envelope is revalidated, so a forged message cannot inject data it cannot also write to the blob store |
 | SSRF from the notifier, symbolication fetches | The existing URL policy (private ranges refused) applies; on a cluster the cluster-internal and metadata ranges are the sensitive ones, so the NetworkPolicy egress for the notifier role allows only DNS and the channel hosts the operator lists; the app's allow-loopback test switch is never set by the chart |
 | Resource exhaustion by a hostile SDK | Ingest rate limiting (KV) unchanged; requests, memory limits, HPA max, PDB; `ResourceQuota` and `LimitRange` are the operator's |
 | Stale pods after secret rotation | `checksum` annotations for ConfigMap; for Secrets the README states "rollout restart" (the chart cannot see external Secret content); a reloader is not bundled |

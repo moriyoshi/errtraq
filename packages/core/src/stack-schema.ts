@@ -87,6 +87,7 @@ export const platformSchema = manifestSchema.extend({
   provides: z.array(z.enum(ENVIRONMENT_FEATURES)),
   authorization: z.enum(["iam", "bindings", "none"]),
   bindingAuthorization: z.literal("presence").optional(),
+  presenceBindingKinds: z.array(z.enum(["env", "secret"])).optional(),
   literalQueueNamePattern: z
     .string()
     .refine((pattern) => {

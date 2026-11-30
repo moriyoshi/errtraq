@@ -211,11 +211,44 @@ describe("queue rules on a cluster", () => {
       issues(swap(sharedStack, { recordMode: "grouped" })).join("\n"),
     ).toContain("Grouped recording requires per-key serial delivery");
   });
-  it("needs a credential on the queue: the server account is what limits a role", () => {
-    const stack = swap(sharedStack, {
-      queue: natsQueue({ servers: ["nats://n:4222"] }),
+  it("accepts a queue without a credential: the env stream binding proves each role's use (K-D8)", () => {
+    const stack = swap(kubernetesStack, {
+      queue: natsQueue({ servers: ["nats://n:4222"], mode: "per-topic" }),
     });
-    expect(issues(stack).join("\n")).toContain("with an IAM policy");
+    expect(issues(stack)).toEqual([]);
+    const { values } = kubernetesValues(resolveStack(stack as never));
+    const workloads = values.workloads as Record<
+      string,
+      { secrets: string[]; env: Record<string, string> }
+    >;
+    const ingest = workloads.ingest;
+    expect(Object.keys(ingest?.env ?? {})).toContain(
+      "ERRTRAQ_QUEUE_INGEST_NATS_STREAM",
+    );
+    for (const [name, workload] of Object.entries(workloads))
+      expect(
+        Object.keys(workload.env).filter((key) => key.endsWith("_CREDENTIALS")),
+        name,
+      ).toEqual([]);
+  });
+  it("still delivers a credential to the roles that use the queue", () => {
+    const stack = swap(kubernetesStack, {
+      queue: natsQueue({
+        servers: ["nats://n:4222"],
+        mode: "per-topic",
+        auth: "token",
+        secret: variable("ERRTRAQ_NATS_CREDENTIALS"),
+      }),
+    });
+    expect(issues(stack)).toEqual([]);
+    const { values } = kubernetesValues(resolveStack(stack as never));
+    const workloads = values.workloads as Record<string, { secrets: string[] }>;
+    expect(workloads.ingest?.secrets).toContain("ERRTRAQ_NATS_CREDENTIALS");
+  });
+  it("declares presence authorization admitting env bindings", () => {
+    expect(manifest.authorization).toBe("bindings");
+    expect(manifest.bindingAuthorization).toBe("presence");
+    expect(manifest.presenceBindingKinds).toEqual(["env"]);
   });
 });
 
