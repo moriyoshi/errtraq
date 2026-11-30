@@ -316,3 +316,45 @@ describe("tokenSource", () => {
     ).toThrow(RangeError);
   });
 });
+
+describe("fetchErrtraqToken with a client secret", () => {
+  const SECRET = "k3JdQ9sT0xv7Yc2LmN8pRz4WbHf6AeUg1iOq5XtVyDs";
+  it("sends HTTP Basic with form-encoded id and secret by default, and no assertion", async () => {
+    const issuer = fakeIssuer(() => tokenResponse("tok"));
+    const issued = await fetchErrtraqToken({
+      tokenUrl: URL_,
+      clientId: "my bot",
+      clientSecret: `${SECRET}+/ &`,
+      fetch: issuer.fetch,
+    });
+    expect(issued.accessToken).toBe("tok");
+    const headers = issuer.requests[0]?.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe(
+      `Basic ${btoa(`my+bot:${encodeURIComponent(SECRET)}%2B%2F+%26`)}`,
+    );
+    expect(Object.fromEntries(issuer.forms[0] ?? [])).toEqual({
+      grant_type: "client_credentials",
+    });
+  });
+  it("can send the secret in the body, and never puts it in an error", async () => {
+    const issuer = fakeIssuer(() =>
+      Response.json({ error: "invalid_client" }, { status: 401 }),
+    );
+    const error = await fetchErrtraqToken({
+      tokenUrl: URL_,
+      clientId: "bot",
+      clientSecret: SECRET,
+      secretIn: "body",
+      fetch: issuer.fetch,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TokenRequestError);
+    expect(String(error)).not.toContain(SECRET);
+    expect(issuer.forms[0]?.get("client_secret")).toBe(SECRET);
+    expect(issuer.forms[0]?.get("client_id")).toBe("bot");
+  });
+  it("refuses an empty secret", async () => {
+    await expect(
+      fetchErrtraqToken({ tokenUrl: URL_, clientId: "bot", clientSecret: "" }),
+    ).rejects.toThrow(TypeError);
+  });
+});

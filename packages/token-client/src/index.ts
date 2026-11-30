@@ -42,7 +42,19 @@ export type TokenKey =
   | { privateJwk: PrivateJwk; signer?: never }
   | { signer: AssertionSigner; privateJwk?: never };
 
-export type FetchTokenOptions = TokenKey & {
+/**
+ * A client secret, for a client the issuer registered with `client_secret` (the weakest method:
+ * a bearer secret on every request; prefer a key). Read it from a secret store or the environment,
+ * never from source. Sent as HTTP Basic by default (`secretIn: "basic"`), or in the body.
+ */
+export interface ClientSecretKey {
+  clientSecret: string;
+  secretIn?: "basic" | "body";
+  privateJwk?: never;
+  signer?: never;
+}
+
+export type FetchTokenOptions = (TokenKey | ClientSecretKey) & {
   /** The issuer's token endpoint, for example `https://tokens.example.com/token`: the assertion's audience. */
   tokenUrl: string;
   clientId: string;
@@ -127,7 +139,33 @@ export async function fetchErrtraqToken(
   options: FetchTokenOptions,
 ): Promise<IssuedToken> {
   checkTokenUrl(options.tokenUrl);
-  const assertion = await createClientAssertion(options);
+  if ("clientSecret" in options && options.clientSecret !== undefined) {
+    const { clientSecret, clientId } = options;
+    if (!clientSecret) throw new TypeError("clientSecret must not be empty");
+    if (options.secretIn === "body")
+      return requestToken(options, {
+        client_id: clientId,
+        client_secret: clientSecret,
+      });
+    // RFC 6749 2.3.1: id and secret are form-urlencoded before the Basic encoding.
+    const form = (value: string) =>
+      encodeURIComponent(value).replace(/%20/g, "+");
+    const bytes = encoder.encode(`${form(clientId)}:${form(clientSecret)}`);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return requestToken(
+      options,
+      {},
+      { authorization: `Basic ${btoa(binary)}` },
+    );
+  }
+  const assertion = await createClientAssertion(
+    options as TokenKey & {
+      tokenUrl: string;
+      clientId: string;
+      now?: () => number;
+    },
+  );
   return requestToken(options, {
     client_assertion_type: ASSERTION_TYPE,
     client_assertion: assertion,

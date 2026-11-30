@@ -50,6 +50,7 @@ export async function requestToken(
     now?: () => number;
   },
   authFields: Record<string, string>,
+  extraHeaders: Record<string, string> = {},
 ): Promise<IssuedToken> {
   const now = options.now ?? Date.now;
   const body = new URLSearchParams({
@@ -66,6 +67,7 @@ export async function requestToken(
     headers: {
       "content-type": "application/x-www-form-urlencoded",
       accept: "application/json",
+      ...extraHeaders,
     },
     body,
     redirect: "error",

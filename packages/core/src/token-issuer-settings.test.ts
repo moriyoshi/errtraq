@@ -111,7 +111,7 @@ describe("parseTokenIssuerSettings", () => {
     bad(client({ org: "a b" }), /one organization slug/);
     bad(client({ org: ["a", "b"] }), /one organization slug/);
     bad(client({ extra: 1 }), /unknown setting extra/);
-    bad(client({ auth: { method: "client_secret" } }), /private_key_jwt/);
+    bad(client({ auth: { method: "password" } }), /private_key_jwt/);
     bad(
       client({
         auth: { method: "private_key_jwt", jwks: { keys: [] } },
@@ -488,5 +488,81 @@ describe("the aws-iam client method", () => {
         settings([client("a", {}), client("b", { sessionName: "s1" })]),
       ).clients,
     ).toHaveLength(2);
+  });
+});
+
+describe("client_secret auth setting", () => {
+  const withAuth = (auth: unknown) => base({ clients: [client({ auth })] });
+  it("accepts a well-formed hash and nothing else in the auth object", () => {
+    const hash = `sha256:${"ab".repeat(32)}`;
+    const parsed = parseTokenIssuerSettings(
+      withAuth({ method: "client_secret", secretHash: hash }),
+    );
+    expect(parsed.clients[0]?.auth).toEqual({
+      method: "client_secret",
+      secretHash: hash,
+    });
+  });
+  it("refuses a plain secret without echoing it", () => {
+    const secret = "k3JdQ9sT0xv7Yc2LmN8pRz4WbHf6AeUg1iOq5XtVyDs";
+    let message = "";
+    try {
+      parseTokenIssuerSettings(
+        withAuth({ method: "client_secret", secretHash: secret }),
+      );
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain("secretHash");
+    expect(message).not.toContain(secret);
+  });
+  it.each([
+    ["missing", { method: "client_secret" }],
+    [
+      "uppercase hex",
+      { method: "client_secret", secretHash: `sha256:${"AB".repeat(32)}` },
+    ],
+    [
+      "short hex",
+      { method: "client_secret", secretHash: `sha256:${"ab".repeat(31)}` },
+    ],
+    ["bare hex", { method: "client_secret", secretHash: "ab".repeat(32) }],
+    [
+      "wrong scheme",
+      { method: "client_secret", secretHash: `sha1:${"ab".repeat(32)}` },
+    ],
+    [
+      "an array",
+      { method: "client_secret", secretHash: [`sha256:${"ab".repeat(32)}`] },
+    ],
+    [
+      "a plain secret field",
+      {
+        method: "client_secret",
+        secretHash: `sha256:${"ab".repeat(32)}`,
+        secret: "x",
+      },
+    ],
+    [
+      "another method's key",
+      {
+        method: "client_secret",
+        secretHash: `sha256:${"ab".repeat(32)}`,
+        jwks: { keys: [jwk] },
+      },
+    ],
+  ])("refuses %s", (_name, auth) => {
+    expect(() => parseTokenIssuerSettings(withAuth(auth))).toThrow();
+  });
+  it("refuses a secretHash on another method", () => {
+    expect(() =>
+      parseTokenIssuerSettings(
+        withAuth({
+          method: "private_key_jwt",
+          jwks: { keys: [jwk] },
+          secretHash: `sha256:${"ab".repeat(32)}`,
+        }),
+      ),
+    ).toThrow();
   });
 });

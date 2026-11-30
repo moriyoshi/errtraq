@@ -52,7 +52,7 @@ least privilege, one issuer per stack and the issuer's own origin.
   registration at the cost of store access for the issuer, a new repository on every store and an admin API.
   Decided the same day: `client_secret` is added as an explicit per-client opt-in (owner: "Add as opt-in"; hash-only
   storage, documented as the weakest method); the client registry stays in the stack config (owner: "Stay with stack
-  config").
+  config"). The `client_secret` part is done (TI-f1, 2026-11-30): see section 4.2.1.
 
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
@@ -158,6 +158,31 @@ Request: `POST /token`, `grant_type=client_credentials`, `client_id`, `client_se
 - Revocation: as (a).
 - Platforms: all; offline testable. Weakest security; recommended only as an explicit opt-in per client for
   environments with no other option (section 4.6).
+
+#### 4.2.1 As built (TI-f1)
+
+- Config: `auth: { method: "client_secret", secretHash: "sha256:<64 lowercase hex>" }`, one string (not the
+  `sha256: [..]` list sketched above): exactly one method per client, and rotation is replacing the hash and
+  redeploying the issuer (a second client entry gives an overlap when one is needed). A plain secret, uppercase or short
+  hex, a list and extra keys fail validation; the message never echoes the value.
+- Hash choice: unsalted SHA-256 of the secret as UTF-8. The secret is 32 bytes from `crypto.getRandomValues` (43
+  base64url characters), so the search space is 2^256 and neither a salt nor a work factor adds anything; a slow
+  password hash (bcrypt, scrypt, argon2) is unavailable on Workers and would be a per-request CPU cost. It is
+  wrong for human-chosen secrets, which the minimum length keeps out: the issuer refuses a presented secret under 32 or
+  over 256 characters as `invalid_client`, and the CLI only ever issues 43. `hashClientSecret`,
+  `generateClientSecret` and `CLIENT_SECRET_HASH_PATTERN` live in `packages/core/src/client-secret.ts` so the CLI and
+  the issuer cannot disagree.
+- Wire: `client_secret_basic` (RFC 6749 2.3.1, id and secret form-urlencoded before Base64) and `client_secret_post`.
+  Credentials for two methods, or both secret locations, are `invalid_request` (the app counts the authenticators whose
+  `applies` is true). A `client_id` in the body that differs from the Basic id is `invalid_client`. Failed Basic attempts
+  also carry `WWW-Authenticate: Basic realm="token"` (RFC 6749 5.2). Metadata lists `client_secret_basic` and
+  `client_secret_post`.
+- Verification: the presented secret is hashed and compared with `timingSafeEqual` (the identity proxy's helper, which
+  hashes both sides again) against the client's hash, or a stand-in hash for an unknown client or an out-of-range
+  length, so unknown client, wrong secret and short secret cost the same and answer the same generic `invalid_client`.
+  The audit line records the client and `method: "client_secret"`, never the secret or the header.
+- Tooling: `errtraq token secret generate` (prints the secret once and the config line), `errtraq token fetch --method
+  client-secret --secret-env NAME` (never a flag), and `clientSecret` / `secretIn` on `@moriyoshi/errtraq-token-client`.
 
 ### 4.3 (c) Cloud and CI workload identity (no stored secret)
 
@@ -604,7 +629,7 @@ before the owner approves this document.
 - TI-e, workload identity recipes (D9): documentation, not issuer code: how to trust GCP service-account ID tokens,
   Kubernetes service-account tokens (public discovery or inline keys), and GitHub or GitLab CI tokens directly in
   `issuers` with `grants`, each with a tested example config.
-- TI-f (optional, each separately approved): `client_secret` method; KV replay cache and rate limiting with the
+- TI-f (optional, each separately approved): `client_secret` method (done, TI-f1, section 4.2.1); KV replay cache and rate limiting with the
   dedicated-resource decision; mTLS; store-backed registry; `jwksUri` on the `errtraq` preset.
 
 Each slice ends with the standard gate (`pnpm typecheck`, `pnpm lint`, `pnpm test`), a JOURNAL entry, and an

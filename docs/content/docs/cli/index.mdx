@@ -10,6 +10,8 @@ errtraq keys public --key <private.jwk>
 errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
 errtraq token fetch --token-url <url> --client-id <id> (--key <private.jwk> | --signer <spec>) [--scope <scope>]...
 errtraq token fetch --method aws-iam --token-url <url> [--region <region>] [--scope <scope>]...
+errtraq token fetch --method client-secret --token-url <url> --client-id <id> --secret-env <NAME> [--scope <scope>]...
+errtraq token secret generate
 errtraq token purge-legacy --stack <file> --org <slug> [--execute]
 ```
 
@@ -28,7 +30,8 @@ home directory scrubbed from paths.
 | `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
 | `keys public` | Print the public JWKS of a private key file (for rotation). |
 | `token mint` | Print an errtraq-signed JWT for the stack's `errtraq` issuer. |
-| `token fetch` | Fetch a fresh API token from a [token issuer](/docs/auth/machine-clients) with `private_key_jwt`, or with `--method aws-iam` as the AWS IAM identity of the current credentials, and print only the token. |
+| `token fetch` | Fetch a fresh API token from a [token issuer](/docs/auth/machine-clients) with `private_key_jwt`, with `--method aws-iam` as the AWS IAM identity of the current credentials, or with `--method client-secret` (the weakest method), and print only the token. |
+| `token secret generate` | Print a new random client secret (once) and the `secretHash` for `tokenIssuer.clients[].auth` (`client_secret` method). Nothing is written to disk. |
 | `token purge-legacy` | List, or with `--execute` delete, the inert API-token records that DynamoDB and Firestore stores kept from before the JWT-only API. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
 
@@ -56,7 +59,8 @@ home directory scrubbed from paths.
 | `--key <file>` | `token mint`, `token fetch`, `keys public` | The private JWK file; it must not be readable by others. |
 | `--token-url <url>` | `token fetch` | The issuer's token endpoint (HTTPS, or HTTP on localhost); the assertion's audience. |
 | `--client-id <id>` | `token fetch` | The registered client id (not with `--method aws-iam`). |
-| `--method <private_key_jwt or aws-iam>` | `token fetch` | How to authenticate; default `private_key_jwt`. `aws-iam` signs an `sts:GetCallerIdentity` request with the AWS SDK credential chain (environment, container, instance, SSO, profile) and needs no key. |
+| `--method <private_key_jwt, aws-iam or client-secret>` | `token fetch` | How to authenticate; default `private_key_jwt`. `client-secret` sends the secret named by `--secret-env` as HTTP Basic (the weakest method; prefer a key). `aws-iam` signs an `sts:GetCallerIdentity` request with the AWS SDK credential chain (environment, container, instance, SSO, profile) and needs no key. |
+| `--secret-env <NAME>` | `token fetch --method client-secret` | The environment variable that holds the client secret; there is deliberately no flag for the secret itself. |
 | `--region <region>` | `token fetch --method aws-iam` | The STS region to sign for; one the issuer lists in `awsIam.stsRegions`. Default `AWS_REGION`, then the profile's region. |
 | `--execute` | `token purge-legacy` | Delete the listed records. Without it the command only lists (counts and token ids, never hashes). |
 | `--scope <scope>` | `token fetch` | Scopes to request (a subset of the client's); repeatable; default the client's whole ceiling. |

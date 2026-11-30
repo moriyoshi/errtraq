@@ -15,6 +15,7 @@ import {
   type IssuerSettings,
   withoutReferences,
 } from "./auth-settings.js";
+import { CLIENT_SECRET_HASH_PATTERN } from "./client-secret.js";
 
 /** Lifetime of an issued token unless a client or the issuer says otherwise (decision D8: 12 hours, for SPAs). */
 export const TOKEN_ISSUER_DEFAULT_LIFETIME_SEC = 12 * 3600;
@@ -58,7 +59,19 @@ export interface AwsIamAuthSetting {
   /** Exact role session name; absent means any session of the role. */
   sessionName?: string;
 }
-export type ClientAuthSetting = PrivateKeyJwtAuthSetting | AwsIamAuthSetting;
+/**
+ * The weakest method (design D13, section 4.2): a long-lived bearer secret sent on every request.
+ * Only its SHA-256 is configured, never the secret; `errtraq token secret generate` makes both.
+ */
+export interface ClientSecretAuthSetting {
+  method: "client_secret";
+  /** `sha256:` and 64 lowercase hex digits. */
+  secretHash: string;
+}
+export type ClientAuthSetting =
+  | PrivateKeyJwtAuthSetting
+  | AwsIamAuthSetting
+  | ClientSecretAuthSetting;
 
 /** Where the issuer may send a client's signed request: the regional STS endpoints, as an explicit list. */
 export interface AwsIamSettings {
@@ -220,8 +233,22 @@ function awsIamSettings(value: unknown, at: string): AwsIamSettings {
 function authSetting(value: unknown, at: string): ClientAuthSetting {
   if (!isRecord(value)) return fail(`${at} must be an object`);
   if (value.method === "aws-iam") return awsIamAuthSetting(value, at);
+  if (value.method === "client_secret") {
+    exactKeys(value, ["method", "secretHash"], at);
+    // The value is never echoed: a mistaken plain secret must not land in an error message or a log.
+    if (
+      typeof value.secretHash !== "string" ||
+      !CLIENT_SECRET_HASH_PATTERN.test(value.secretHash)
+    )
+      fail(
+        `${at}.secretHash must be "sha256:" and 64 lowercase hex digits (the hash of the secret, never the secret; run errtraq token secret generate)`,
+      );
+    return { method: "client_secret", secretHash: value.secretHash };
+  }
   if (value.method !== "private_key_jwt")
-    fail(`${at}.method must be "private_key_jwt" or "aws-iam"`);
+    fail(
+      `${at}.method must be "private_key_jwt", "aws-iam" or "client_secret"`,
+    );
   exactKeys(value, ["method", "jwks"], at);
   const jwks = value.jwks;
   if (

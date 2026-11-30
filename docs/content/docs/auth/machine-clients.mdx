@@ -83,7 +83,7 @@ Rules, all checked when the stack is validated (and again at start):
 - Every client has exactly one `org` and an explicit, non-empty `scopes` list. `erasure:*` and `alerts:*` are granted
   only when named, because erasure is destructive and alert rules decide what leaves the server.
 - Client ids are unique, use letters, digits, `.`, `_` and `-`, and never start with `errtraq:`.
-- Register public keys only; a JWK that carries a private part (`d`) is refused. With several keys (rotation) each
+- Register public keys only (for `private_key_jwt`); a JWK that carries a private part (`d`) is refused. With several keys (rotation) each
   needs a distinct `kid`.
 - An `aws-iam` client names a 12-digit `account` and exactly one of `role` (a role name) or `user`, optionally one exact
   `sessionName`; wildcards and ARNs are refused, one client per identity, and `tokenIssuer.awsIam.stsRegions` (an
@@ -101,6 +101,48 @@ The signing key is as sensitive as the API's trust in it: whoever holds it mints
 the `errtraq` issuer accepts. A key file or secret is the weakest custody. On AWS Lambda and Cloud Run the key lives in
 a KMS key that only the issuer can ask to sign and nobody can export; Cloudflare Workers have no KMS, so the key is a
 Worker secret.
+
+## Client secret, when nothing else works
+
+`client_secret` is the weakest method and is off unless a client names it. The client holds a long-lived bearer secret
+that travels on every request, so any request log, proxy or memory dump that sees it is a full compromise for as long
+as the secret lives (an assertion, by contrast, is good for 60 seconds). Prefer `private_key_jwt`, or the platform's own
+token, and use this only for software that can do nothing but send a client id and a secret. Serve the issuer over TLS
+only.
+
+Generate the secret and its hash. The secret is shown once and never stored; only the hash goes into the stack config:
+
+```sh
+pnpm exec errtraq token secret generate
+# Secret (give it to the client, shown once, never commit it): <43 characters>
+# Config (tokenIssuer.clients[].auth): { method: "client_secret", secretHash: "sha256:<64 hex>" }
+```
+
+```ts
+{ id: "legacy-script", org: "my-org", scopes: ["event:read"],
+  auth: { method: "client_secret", secretHash: "sha256:..." } },
+```
+
+- The secret is 32 random bytes (43 base64url characters). The issuer refuses any secret shorter than 32 characters
+  (or longer than 256) as `invalid_client`, so a hand-made short secret never works; always use the command above.
+- Hashing: the hash is plain SHA-256 of the secret, with no salt and no stretching. That is adequate for 32 random
+  bytes, which cannot be guessed offline, and it keeps verification to WebCrypto, so it is the same on every platform.
+  Leaking the stack config does not leak the secret. Do not put a password or any human-chosen string through this: it
+  would be quickly guessable from the hash.
+- `secretHash` must be `sha256:` and 64 lowercase hex digits; a plain secret, an uppercase or short hash, a list, or
+  extra keys fail validation, and the message never repeats the value. One method per client.
+- Send `client_secret_basic` (an `Authorization: Basic` header whose id and secret are form-urlencoded, RFC 6749
+  2.3.1) or `client_secret_post` (`client_id` and `client_secret` in the body). A request that carries credentials for
+  two methods, or both secret locations, is `invalid_request`. Every other failure (unknown client, wrong secret, a
+  secret for a client registered with another method, a malformed Basic header, a short secret) gives the same
+  `invalid_client`. The audit log names the client and the method `client_secret`, never the secret.
+- From a shell: `NAME=... errtraq token fetch --method client-secret --token-url <url> --client-id <id> --secret-env NAME`
+  reads the secret from the environment variable (never a flag, so it stays out of shell history). From code, pass
+  `clientSecret` to the helper (below). `curl` works too:
+  `curl -u "$ID:$SECRET" -d grant_type=client_credentials https://tokens.example.com/token`.
+- Rotation: run `token secret generate` again, replace the client's `secretHash`, redeploy the issuer, and give the new
+  secret to the application. The old secret stops working when the new config is live (there is no overlap, so
+  switch both at once, or add a second client entry for the new secret first and remove the old one afterwards).
 
 ## On the cloud platforms
 
@@ -486,7 +528,8 @@ const response = await fetch("https://errtraq.example.com/api/0/organizations/",
 
 Instead of `privateJwk`, pass `signer: { kid, alg: "ES256", sign(input) }` returning the raw 64-byte signature, to keep
 the client key in a KMS. The helper refuses a plain `http://` token URL except on localhost, never follows redirects,
-and never puts the assertion into an error message.
+and never puts the assertion into an error message. For a `client_secret` client pass `clientSecret` (from a secret store
+or the environment, never source) instead of a key; it is sent as HTTP Basic, or in the body with `secretIn: "body"`.
 
 ## From a script, for `sentry-cli`
 

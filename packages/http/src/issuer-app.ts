@@ -116,7 +116,11 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
   const clients = new Map(
     settings.clients.map((client) => [client.id, client]),
   );
-  const methods = authenticators.map((a) => a.method);
+  const methods = authenticators.flatMap((a) =>
+    a.method === "client_secret"
+      ? ["client_secret_basic", "client_secret_post"]
+      : [a.method],
+  );
 
   const app = new Hono({ strict: false });
   // Every answer, errors included, must stay out of caches.
@@ -134,7 +138,16 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
       description?: string,
     ) => {
       logger?.warn("Token request refused", { error, reason });
-      return oauthError(status, error, description);
+      // RFC 6749 5.2: a failed Authorization header attempt is a 401 that names the scheme.
+      const basic = /^basic(?:\s|$)/i.test(c.req.header("authorization") ?? "");
+      return oauthError(
+        status,
+        error,
+        description,
+        status === 401 && basic
+          ? { "www-authenticate": 'Basic realm="token"' }
+          : {},
+      );
     };
     const type = (c.req.header("content-type") ?? "")
       .split(";")[0]
@@ -179,7 +192,16 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
       tokenEndpoint,
       now: now(),
     };
-    const authenticator = authenticators.find((a) => a.applies(request));
+    const applying = authenticators.filter((a) => a.applies(request));
+    // RFC 6749 2.3: one authentication method per request.
+    if (applying.length > 1)
+      return refused(
+        400,
+        "invalid_request",
+        "several client authentication methods",
+        "Use exactly one client authentication method",
+      );
+    const authenticator = applying[0];
     if (!authenticator)
       return refused(
         401,

@@ -1,8 +1,11 @@
-import type {
-  TokenIssuerClientSetting,
-  TokenIssuerSettings,
+import {
+  clientSecretLengthOk,
+  hashClientSecret,
+  type TokenIssuerClientSetting,
+  type TokenIssuerSettings,
 } from "@moriyoshi/errtraq-core/runtime";
 import { AWS_IAM_ASSERTION_TYPE, awsIamAuthenticator } from "./aws-iam-auth.js";
+import { timingSafeEqual } from "./identity-proxy.js";
 import {
   AuthError,
   JwksKeySource,
@@ -146,14 +149,16 @@ export function privateKeyJwtAuthenticator(options: {
 }
 
 /**
- * The authenticators the settings call for: `private_key_jwt` always, `aws-iam` when a client uses
- * it. `fetch` reaches STS for `aws-iam` and is replaced in tests.
+ * The authenticators the settings call for: `private_key_jwt` always, `aws-iam` and `client_secret`
+ * when a client uses them. `fetch` reaches STS for `aws-iam` and is replaced in tests.
  */
 export function authenticatorsFor(
   settings: Pick<TokenIssuerSettings, "clients" | "awsIam">,
   options: { fetch?: typeof fetch } = {},
 ): ClientAuthenticator[] {
   const list = [privateKeyJwtAuthenticator({ clients: settings.clients })];
+  if (settings.clients.some((client) => client.auth.method === "client_secret"))
+    list.push(clientSecretAuthenticator({ clients: settings.clients }));
   if (settings.clients.some((client) => client.auth.method === "aws-iam"))
     list.push(
       awsIamAuthenticator({
@@ -163,4 +168,89 @@ export function authenticatorsFor(
       }),
     );
   return list;
+}
+
+/** Form-urlencoding decode of one Basic credential part (RFC 6749 appendix B); undefined if malformed. */
+function formDecode(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value.replaceAll("+", " "));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Stands in for the hash of an unknown client, so an unknown id costs the same as a wrong secret. */
+const UNKNOWN_CLIENT_HASH = `sha256:${"0".repeat(64)}`;
+const BASIC_PREFIX = /^basic(?:\s+|$)/i;
+
+/**
+ * `client_secret` (RFC 6749 2.3.1, the weakest method: a bearer secret on every request). Takes
+ * `client_secret_basic` (HTTP Basic, id and secret form-urlencoded) or `client_secret_post` (the
+ * body), never both. Only a SHA-256 of the secret is configured; the presented secret is hashed
+ * and compared in constant time, for a known client or a stand-in alike. Every failure is the
+ * same generic `invalid_client`; the secret appears in no reason and no log.
+ */
+export function clientSecretAuthenticator(options: {
+  clients: readonly TokenIssuerClientSetting[];
+}): ClientAuthenticator {
+  const hashes = new Map<string, string>(
+    options.clients.flatMap((client) =>
+      client.auth.method === "client_secret"
+        ? [[client.id, client.auth.secretHash] as const]
+        : [],
+    ),
+  );
+  return {
+    method: "client_secret",
+    applies: ({ params, headers }) =>
+      params.has("client_secret") ||
+      BASIC_PREFIX.test(headers.get("authorization") ?? ""),
+    async authenticate({ params, headers }) {
+      const header = headers.get("authorization") ?? "";
+      const basic = BASIC_PREFIX.test(header);
+      if (basic && params.has("client_secret"))
+        return refuse("invalid_request", "two client secret locations");
+      let id: string | undefined;
+      let secret: string | undefined;
+      if (basic) {
+        let decoded: string;
+        try {
+          const encoded = header.replace(BASIC_PREFIX, "").trim();
+          decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+            Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)),
+          );
+        } catch {
+          return refuse("invalid_client", "malformed basic credentials");
+        }
+        const colon = decoded.indexOf(":");
+        if (colon < 0)
+          return refuse("invalid_client", "malformed basic credentials");
+        id = formDecode(decoded.slice(0, colon));
+        secret = formDecode(decoded.slice(colon + 1));
+        const hinted = params.get("client_id");
+        if (hinted !== null && hinted !== id)
+          return refuse("invalid_client", "client_id mismatch");
+      } else {
+        id = params.get("client_id") ?? undefined;
+        secret = params.get("client_secret") ?? undefined;
+      }
+      if (!id || secret === undefined)
+        return refuse("invalid_client", "missing client credentials");
+      const known = hashes.get(id);
+      // An implausible length never matches a configured hash (the CLI issues 43 characters).
+      const lengthOk = clientSecretLengthOk(secret);
+      const presented = lengthOk
+        ? await hashClientSecret(secret)
+        : UNKNOWN_CLIENT_HASH;
+      const matches = await timingSafeEqual(
+        presented,
+        known ?? UNKNOWN_CLIENT_HASH,
+      );
+      if (known === undefined)
+        return refuse("invalid_client", "unknown client");
+      if (!matches || !lengthOk)
+        return refuse("invalid_client", "wrong secret");
+      return { ok: true, clientId: id, evidence: { method: "client_secret" } };
+    },
+  };
 }

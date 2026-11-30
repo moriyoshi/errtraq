@@ -8,6 +8,7 @@ import {
   ERRTRAQ_DEFAULT_AUDIENCE,
   ERRTRAQ_ISSUER_PREFIX,
   ERRTRAQ_MAX_LIFETIME_SEC,
+  generateClientSecret,
   generateErrtraqKeyPair,
   type IssuerSettings,
   mintErrtraqJwt,
@@ -281,6 +282,54 @@ export async function fetchTokenWithAwsIam(
     region,
     credentials:
       options.credentials ?? awsCredentialsFromEnv(options.environment),
+    ...(options.scopes?.length ? { scope: options.scopes } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  });
+  return {
+    token: issued.accessToken,
+    expiresAt: new Date(issued.expiresAt).toISOString(),
+    scope: issued.scope,
+  };
+}
+
+/**
+ * `errtraq token secret generate`: a new client secret and the `secretHash` for the stack config
+ * (`auth: { method: "client_secret", secretHash }`). The secret is 32 random bytes (43 characters,
+ * above the issuer's 32 character minimum), shown here once and never stored. It is the weakest
+ * method: prefer `private_key_jwt`.
+ */
+export async function generateSecret(): Promise<{
+  secret: string;
+  secretHash: string;
+}> {
+  return generateClientSecret();
+}
+
+export interface FetchClientSecretTokenOptions {
+  tokenUrl: string;
+  clientId: string;
+  /** Name of the environment variable that holds the secret (never a flag, so no shell history). */
+  secretEnv: string;
+  environment: Readonly<Record<string, string | undefined>>;
+  scopes?: string[];
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+/** `errtraq token fetch --method client-secret`: the secret comes from an environment variable. */
+export async function fetchTokenWithClientSecret(
+  options: FetchClientSecretTokenOptions,
+): Promise<{ token: string; expiresAt: string; scope: string[] }> {
+  const secret = options.environment[options.secretEnv];
+  if (!secret)
+    throw new Error(
+      `token fetch --method client-secret: the environment variable ${options.secretEnv} is not set or is empty`,
+    );
+  const issued = await fetchErrtraqToken({
+    tokenUrl: options.tokenUrl,
+    clientId: options.clientId,
+    clientSecret: secret,
     ...(options.scopes?.length ? { scope: options.scopes } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.now ? { now: options.now } : {}),

@@ -44,7 +44,9 @@ import { openSigner, SIGNER_USAGE } from "./signer.js";
 import {
   fetchToken,
   fetchTokenWithAwsIam,
+  fetchTokenWithClientSecret,
   generateKeys,
+  generateSecret,
   mintToken,
   publicKeysOf,
   publicKeysOfSigner,
@@ -82,7 +84,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -190,13 +192,47 @@ async function fetchTokenCommand(args: string[]): Promise<void> {
       "--scope",
       "--method",
       "--region",
+      "--secret-env",
     ],
     ["--scope"],
   );
   const method = flags["--method"]?.[0] ?? "private_key_jwt";
-  if (method !== "private_key_jwt" && method !== "aws-iam")
-    throw new Error("token fetch --method must be private_key_jwt or aws-iam");
+  if (
+    method !== "private_key_jwt" &&
+    method !== "aws-iam" &&
+    method !== "client-secret"
+  )
+    throw new Error(
+      "token fetch --method must be private_key_jwt, aws-iam or client-secret",
+    );
   const tokenUrl = flags["--token-url"]?.[0];
+  if (method === "client-secret") {
+    const clientId = flags["--client-id"]?.[0];
+    const secretEnv = flags["--secret-env"]?.[0];
+    if (!tokenUrl || !clientId || !secretEnv)
+      throw new Error(
+        "token fetch --method client-secret requires --token-url, --client-id and --secret-env <NAME>",
+      );
+    if (flags["--key"] || flags["--signer"] || flags["--region"])
+      throw new Error(
+        "token fetch --method client-secret takes no --key, --signer or --region",
+      );
+    const scopes = flags["--scope"]?.flatMap((v) =>
+      v.split(/[\s,]+/).filter(Boolean),
+    );
+    const fetched = await fetchTokenWithClientSecret({
+      tokenUrl,
+      clientId,
+      secretEnv,
+      environment: process.env,
+      ...(scopes ? { scopes } : {}),
+    });
+    console.log(fetched.token);
+    console.error(`Expires ${fetched.expiresAt}`);
+    return;
+  }
+  if (flags["--secret-env"])
+    throw new Error("--secret-env is only for --method client-secret");
   if (method === "aws-iam") {
     if (!tokenUrl) throw new Error("token fetch requires --token-url");
     if (flags["--client-id"] || flags["--key"] || flags["--signer"])
@@ -252,6 +288,20 @@ async function tokenCommand(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
   if (sub === "purge-legacy") return purgeLegacyCommand(rest);
   if (sub === "fetch") return fetchTokenCommand(rest);
+  if (sub === "secret" && rest[0] === "generate" && rest.length === 1) {
+    const { secret, secretHash } = await generateSecret();
+    // The one time the secret is shown; only the hash goes to the stack config.
+    console.log(
+      `Secret (give it to the client, shown once, never commit it): ${secret}`,
+    );
+    console.log(
+      `Config (tokenIssuer.clients[].auth): { method: "client_secret", secretHash: "${secretHash}" }`,
+    );
+    console.error(
+      "client_secret is the weakest method: prefer private_key_jwt. Serve the issuer over TLS only.",
+    );
+    return;
+  }
   if (sub !== "mint") throw new Error(USAGE);
   const flags = parseFlags(
     rest,
