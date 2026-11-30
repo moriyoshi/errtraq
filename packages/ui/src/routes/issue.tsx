@@ -35,7 +35,7 @@ import {
   useTagValues,
 } from "../api/queries";
 import type { Issue, IssueStatus } from "../api/schemas";
-import { IssueHistogram } from "../components/Charts";
+import { IssueTrend } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
 import { EventFilterBar } from "../components/EventFilterBar";
 import { EventView } from "../components/EventView";
@@ -154,8 +154,8 @@ function IssueHeader(props: { issue: Issue; org: string; project: string }) {
   );
 }
 
-/** The histogram and tag facets, each shown only when the store serves them. */
-function IssueOverview(props: { issue: Issue; org: string; project: string }) {
+/** The Facets panel, shown only when the store serves tag facets. */
+function IssueFacets(props: { issue: Issue; org: string; project: string }) {
   const permissions = usePermissions();
   const tags = useTags(
     () => props.issue.id,
@@ -184,38 +184,33 @@ function IssueOverview(props: { issue: Issue; org: string; project: string }) {
       resetScroll: false,
     });
   return (
-    <div class="issue-overview">
-      <Show when={props.issue.stats}>
-        {(stats) => <IssueHistogram stats={stats()} />}
+    <Show when={permissions.capabilities().tagFacets}>
+      <Show when={tags.isError}>
+        <ErrorNotice error={tags.error} retry={() => tags.refetch()} />
       </Show>
-      <Show when={permissions.capabilities().tagFacets}>
-        <Show when={tags.isError}>
-          <ErrorNotice error={tags.error} retry={() => tags.refetch()} />
-        </Show>
-        <Show when={tags.data}>
-          {(data) => (
-            <TagsPanel
-              active={activeTerms()}
-              onFilter={(term) =>
-                go(
-                  activeTerms().some(
-                    (t) => t.key === term.key && t.value === term.value,
-                  )
-                    ? withoutEventTerm(search(), term)
-                    : withEventTerm(search(), term),
+      <Show when={tags.data}>
+        {(data) => (
+          <TagsPanel
+            active={activeTerms()}
+            onFilter={(term) =>
+              go(
+                activeTerms().some(
+                  (t) => t.key === term.key && t.value === term.value,
                 )
-              }
-              tags={data()}
-              base={{
-                org: props.org,
-                project: props.project,
-                id: props.issue.id,
-              }}
-            />
-          )}
-        </Show>
+                  ? withoutEventTerm(search(), term)
+                  : withEventTerm(search(), term),
+              )
+            }
+            tags={data()}
+            base={{
+              org: props.org,
+              project: props.project,
+              id: props.issue.id,
+            }}
+          />
+        )}
       </Show>
-    </div>
+    </Show>
   );
 }
 
@@ -252,21 +247,27 @@ function IssueLayout() {
               org={params().org}
               project={params().project}
             />
-            <IssueOverview
-              issue={data()}
-              org={params().org}
-              project={params().project}
-            />
-            {/* One page, two panes: the issue's events in a scrolling list, then the selected
-                event (or a tag's values) below it. */}
-            <section
-              id="events"
-              class="issue-pane"
-              aria-labelledby="issue-events-heading"
-            >
-              <h2 id="issue-events-heading">Events</h2>
-              <IssueEvents />
-            </section>
+            {/* One Events panel (the trend, the filters and a scrolling list) beside the facets,
+                then the selected event (or a tag's values) below. */}
+            <div class="issue-overview">
+              <section
+                id="events"
+                class="panel issue-events"
+                aria-labelledby="issue-events-heading"
+              >
+                <header class="panel-head">
+                  <h3 id="issue-events-heading">Events</h3>
+                </header>
+                <div class="panel-body">
+                  <IssueEvents stats={data().stats} />
+                </div>
+              </section>
+              <IssueFacets
+                issue={data()}
+                org={params().org}
+                project={params().project}
+              />
+            </div>
             <section id="event" class="issue-pane" aria-label="Event details">
               <Outlet />
             </section>
@@ -406,7 +407,7 @@ const AUTO_FETCH_CHAIN = 10;
  * scrolls on its own. Choosing a row shows that event in the pane below without moving the page.
  * Only the rows near the viewport are in the DOM; spacer rows stand in for the rest.
  */
-function IssueEvents() {
+function IssueEvents(props: { stats?: Issue["stats"] }) {
   const params = useParams({ from: "/authed/$org/$project/issues/$id" });
   const rawSearch = useSearch({ strict: false }) as () => Record<
     string,
@@ -512,6 +513,15 @@ function IssueEvents() {
     !events.isFetching;
   return (
     <>
+      <Show when={props.stats}>
+        {(stats) => (
+          <IssueTrend
+            stats={stats()}
+            range={search().range}
+            filtered={terms().length > 0}
+          />
+        )}
+      </Show>
       <EventFilterBar
         range={search().range}
         terms={terms()}

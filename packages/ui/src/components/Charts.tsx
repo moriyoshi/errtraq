@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { bars, type Point, peak, sparklinePoints, total } from "../lib/series";
 
 const dayFormat = new Intl.DateTimeFormat("en", {
@@ -121,49 +121,43 @@ export function BarChart(props: {
   );
 }
 
-const PERIODS = [
-  { id: "24h", label: "24h", name: "Last 24 hours", step: 3600 },
-  { id: "30d", label: "30d", name: "Last 30 days", step: 86_400 },
-] as const;
-
-/** The issue histogram with a 24h / 30d toggle. */
-export function IssueHistogram(props: {
+/**
+ * The issue's trend for the events list's period: hourly for 1h and 24h, daily (the last 7, 14 or
+ * 30 days) otherwise. The counters reach back 30 days, so "all" shows those. They count every
+ * event of the issue, so with tag filters on the caption says so.
+ */
+export function IssueTrend(props: {
   stats: Record<string, Array<[number, number]>>;
+  range: string | undefined;
+  filtered: boolean;
 }) {
-  const available = () => PERIODS.filter((p) => props.stats[p.id]);
-  const [chosen, setChosen] = createSignal<string>("24h");
-  const current = () =>
-    available().find((p) => p.id === chosen()) ?? available()[0];
+  const view = () => {
+    const range = props.range ?? "all";
+    if (range === "1h" || range === "24h")
+      return props.stats["24h"]
+        ? { points: props.stats["24h"], step: 3600, name: "Last 24 hours" }
+        : undefined;
+    const daily = props.stats["30d"];
+    if (!daily) return undefined;
+    const days = range === "7d" ? 7 : range === "14d" ? 14 : 30;
+    return {
+      points: daily.slice(-days),
+      step: 86_400,
+      name: `Last ${days} days`,
+    };
+  };
   return (
-    <Show when={current()}>
-      {(period) => (
-        <section class="panel histogram" aria-label="Trends">
-          <header class="panel-head">
-            <h3>Trends</h3>
-            <fieldset class="toggle">
-              <legend class="sr-only">Period</legend>
-              <For each={available()}>
-                {(p) => (
-                  <button
-                    type="button"
-                    aria-pressed={period().id === p.id}
-                    classList={{ active: period().id === p.id }}
-                    onClick={() => setChosen(p.id)}
-                  >
-                    {p.label}
-                  </button>
-                )}
-              </For>
-            </fieldset>
-          </header>
-          <div class="panel-body">
-            <BarChart
-              points={props.stats[period().id] ?? []}
-              step={period().step}
-              label={period().name}
-            />
-          </div>
-        </section>
+    <Show when={view()}>
+      {(v) => (
+        <div class="issue-trend">
+          <BarChart points={v().points} step={v().step} label={v().name} />
+          <Show when={props.filtered}>
+            <p class="small muted">
+              The chart counts all of the issue's events; the filters apply to
+              the list.
+            </p>
+          </Show>
+        </div>
       )}
     </Show>
   );

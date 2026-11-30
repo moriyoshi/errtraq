@@ -223,6 +223,10 @@ implemented in UI-d:
   - raw JSON view and download
 
 **Issue events (above the event, no tabs)**
+- One "Events" panel (owner request 2026-11-30) holds the trend chart, the filters and the list,
+  with Facets beside it and the selected event below. The chart follows the list's period (hourly
+  for 1h / 24h, the last 7, 14 or 30 days otherwise; "all" shows the 30 days the counters keep);
+  the separate 24h / 30d toggle is gone.
 - The issue page has no Details / Events tabs (owner request 2026-11-30). The issue's events are a
   paged list that scrolls on its own (bounded height, sticky header) above the selected event.
   Choosing a row, or the event id link, shows that event below without moving the page; the
@@ -233,7 +237,7 @@ implemented in UI-d:
   `key:value` filters shown as removable chips with a "Clear". Keys are the event fields
   `environment`, `release` and `level` plus the issue's tag keys (`useTags`); values are suggested
   from the tag's top values and any value can be typed. Adding a key that is already filtered
-  replaces its chip. In the Facets panel (formerly the tags panel; the histogram panel is "Trends"), clicking a value adds it as a filter and clicking a tag name adds `key:*` (present with any value); active ones are pressed and toggle off, and the panel header links to the list. `*` is accepted only as a bare, unquoted whole value. URL state:
+  replaces its chip. In the Facets panel (formerly the tags panel), clicking a value adds it as a filter and clicking a tag name adds `key:*` (present with any value); active ones are pressed and toggle off, and the panel header links to the list. `*` is accepted only as a bare, unquoted whole value. URL state:
   `?range=` and `?q=` beside `?event=` (validated in `validateIssueEventsSearch`; an invalid `q`
   is dropped, not sent). Changing a filter keeps `event`; a selected event the filter hides still
   shows in the details. Every link between events (row, Older / Newer, `[` / `]`) keeps the

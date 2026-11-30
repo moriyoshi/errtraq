@@ -291,16 +291,15 @@ select {
   margin-bottom: 1rem;
 }
 
-/* The issue page's stacked panes: the event, then the issue's events. */
-.issue-pane + .issue-pane {
-  margin-top: 2rem;
+/* The selected event, below the Events panel and the facets. */
+.issue-overview + .issue-pane {
+  margin-top: 1.5rem;
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
 
-.issue-pane > h2 {
-  font-size: 1.15rem;
-  margin: 0 0 0.75rem;
+.issue-trend {
+  margin-bottom: 0.75rem;
 }
 
 .toolbar .tabs {

@@ -78,34 +78,34 @@ test("draws a sparkline per issue row from the 24h statistics", async ({
   ).toHaveText("1 / 24 hours");
 });
 
-test("shows the histogram and the Facets panel on the issue page", async ({
+test("shows the trend chart in the Events panel and the Facets panel beside it", async ({
   page,
 }) => {
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();
-  const chart = page.getByTestId("bar-chart");
+  // One Events panel: the trend chart, the filters and the list, driven by one period.
+  const events = page.getByRole("region", { name: "Events" });
+  const chart = events.getByTestId("bar-chart");
   await expect(chart).toBeVisible();
-  // The histogram is "Trends", so it is not confused with the events list below.
-  await expect(
-    page
-      .getByRole("region", { name: "Trends" })
-      .getByRole("heading", { name: "Trends" }),
-  ).toBeVisible();
-  await expect(chart.getByRole("img")).toHaveAttribute(
-    "aria-label",
-    /Last 24 hours: 3 events/,
-  );
-  await expect(chart.locator("rect.bar")).toHaveCount(24);
-  await page.getByRole("button", { name: "30d" }).click();
-  await expect(page.getByRole("button", { name: "30d" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(events.locator(".events-table")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Trends" })).toHaveCount(0);
+  // "All time" shows the 30 days the counters keep.
   await expect(chart.locator("rect.bar")).toHaveCount(30);
   await expect(chart.getByRole("img")).toHaveAttribute(
     "aria-label",
     /Last 30 days: 3 events/,
   );
+  const period = events.getByLabel("Period");
+  await period.selectOption("24h");
+  await expect(chart.locator("rect.bar")).toHaveCount(24);
+  await expect(chart.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    /Last 24 hours: 3 events/,
+  );
+  await period.selectOption("7d");
+  await expect(chart.locator("rect.bar")).toHaveCount(7);
+  await period.selectOption("all");
+  await expect(chart.locator("rect.bar")).toHaveCount(30);
   const tags = page.getByTestId("tags-panel");
   await expect(page.getByRole("region", { name: "Facets" })).toBeVisible();
   await expect(tags.getByRole("heading", { name: "Facets" })).toBeVisible();
@@ -219,8 +219,9 @@ test("the issue page lists its events in a scrolling list above the selected eve
   const rows = events.locator(".events-table tbody tr");
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toHaveAttribute("aria-current", "true");
-  // Playwright scrolls a target into view before clicking, so bring the rows in first.
-  await rows.nth(1).scrollIntoViewIfNeeded();
+  // Playwright scrolls a target into view before clicking, so bring the row in first, centred
+  // so the page is scrolled (a jump back to the top would show).
+  await rows.nth(1).evaluate((el) => el.scrollIntoView({ block: "center" }));
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
   const chosen = (await rows.nth(1).locator("a").textContent()) ?? "";
