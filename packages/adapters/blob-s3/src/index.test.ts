@@ -181,6 +181,48 @@ describe("S3 request signing", () => {
       vi.unstubAllGlobals();
     }
   });
+  it("signs with the host's credentials when the platform withheld the key pair", async () => {
+    const selection = existingS3Blob({
+      bucket: "errtraq",
+      region: "us-east-1",
+      endpoint: "https://s3.us-east-1.amazonaws.com",
+      accessKeyId: variable("ID"),
+      secretAccessKey: variable("KEY"),
+      withholdKeysFrom: ["archive"],
+    });
+    const requests: Headers[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+      requests.push(new Headers(init.headers));
+      return new Response(null, { status: 204 });
+    });
+    try {
+      let calls = 0;
+      const s3 = create({
+        config: selection.config as never,
+        // No key bindings: the role never received them. The host supplies the identity chain.
+        bindings: {
+          ERRTRAQ_BLOB_BUCKET: "errtraq",
+          awsCredentials: async () => {
+            calls++;
+            return {
+              accessKeyId: "ASIAHOST",
+              secretAccessKey: "host-secret",
+              sessionToken: "host-session",
+            };
+          },
+        },
+        dependencies: {},
+      });
+      await s3.delete("envelopes/a");
+      expect(calls).toBe(1);
+      expect(requests[0]?.get("authorization")).toContain(
+        "Credential=ASIAHOST/",
+      );
+      expect(requests[0]?.get("x-amz-security-token")).toBe("host-session");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("uses secret values as delivered and requires the bindings", async () => {
     const selection = existingS3Blob({
       bucket: env("BUCKET"),

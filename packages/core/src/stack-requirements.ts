@@ -413,7 +413,18 @@ export const TOPIC_ROUTES: Readonly<
 export function topicRoute(
   topic: RoutedTopic,
   compute: "function" | "long-lived",
+  /** Whether the archive role is a workload of its own: function platforms always, others on request. */
+  dedicatedArchive: boolean = compute === "function",
 ): { producers: readonly FunctionRole[]; consumer: FunctionRole } {
   const route = TOPIC_ROUTES[topic];
-  return compute === "function" && route.deployed ? route.deployed : route;
+  return dedicatedArchive && route.deployed ? route.deployed : route;
+}
+/** Whether the platform runs the `archive` role apart from the others (and so hosts the archive jobs there). */
+export function dedicatesArchiveRole(manifest: {
+  compute: "function" | "long-lived";
+  dedicatedArchiveRole?: boolean;
+}): boolean {
+  return (
+    manifest.compute === "function" || manifest.dedicatedArchiveRole === true
+  );
 }

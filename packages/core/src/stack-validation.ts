@@ -57,6 +57,7 @@ import {
   TOPICS,
 } from "./stack-model.js";
 import {
+  dedicatesArchiveRole,
   PORT_REQUIREMENTS,
   QUEUE_CAPABILITIES,
   type RequirementFeature,
@@ -227,7 +228,11 @@ function accessRequirements(
     for (const topic of TOPICS) {
       const route = {
         ...TOPIC_ROUTES[topic],
-        ...topicRoute(topic, stack.platform.manifest.compute),
+        ...topicRoute(
+          topic,
+          stack.platform.manifest.compute,
+          dedicatesArchiveRole(stack.platform.manifest),
+        ),
       };
       if (!featureEnabled(stack, route.feature, route.milestone)) continue;
       const physical = mapping.routes[topic]?.physical;
@@ -258,6 +263,8 @@ function dedicatedBindingApplies(
   binding: Binding,
   roles: readonly FunctionRole[],
 ): boolean {
+  if (binding.withheldFrom?.some((withheld) => roles.includes(withheld)))
+    return false;
   const role = binding.dedicatedTo;
   if (role === undefined) return true;
   return (
@@ -666,7 +673,11 @@ function deploymentFor(
     for (const topic of TOPICS) {
       const contract = {
         ...TOPIC_ROUTES[topic],
-        ...topicRoute(topic, stack.platform.manifest.compute),
+        ...topicRoute(
+          topic,
+          stack.platform.manifest.compute,
+          dedicatesArchiveRole(stack.platform.manifest),
+        ),
       };
       if (!featureEnabled(stack, contract.feature, contract.milestone))
         continue;
@@ -725,7 +736,7 @@ function deploymentFor(
   // otherwise on `cron`, where it runs the full sweep (statistics buckets, events past each
   // project's retention, and the subject-index maintenance when there is one).
   const archiveSplit =
-    !!stack.archive && stack.platform.manifest.compute === "function";
+    !!stack.archive && dedicatesArchiveRole(stack.platform.manifest);
   for (const job of CRON_JOBS) {
     if (
       job.name === "erasure-worker" &&
@@ -992,18 +1003,22 @@ function inspect(input: unknown): {
   // D6: on a function platform an archive implies the always-split `archive` role.
   if (
     stack.archive &&
-    stack.platform.manifest.compute === "function" &&
+    dedicatesArchiveRole(stack.platform.manifest) &&
     stack.platform.config &&
     typeof stack.platform.config === "object"
   ) {
     const config = stack.platform.config as {
       roles?: string[];
+      split?: string[];
       settings?: Record<string, Record<string, unknown>>;
     };
     if (Array.isArray(config.roles) && !config.roles.includes("archive"))
       stack.platform.config = {
         ...config,
         roles: [...config.roles, "archive"],
+        ...(Array.isArray(config.split) && !config.split.includes("archive")
+          ? { split: [...config.split, "archive"] }
+          : {}),
         settings: {
           ...config.settings,
           archive: {
@@ -1275,9 +1290,19 @@ function inspect(input: unknown): {
     stack.platform.manifest.compute === "function"
   )
     fail("archiveRetentionDays", "archiveRetentionDays requires an archive");
+  if (stack.archive && platform.archiveProblem) {
+    const problem = platform.archiveProblem({
+      id: stack.archive.manifest.id,
+      config: stack.archive.config,
+      ...(stack.archive.manifest.adapterAuthorization
+        ? { authorization: stack.archive.manifest.adapterAuthorization }
+        : {}),
+    });
+    if (problem) fail("archive", problem);
+  }
   if (
     stack.archive &&
-    stack.platform.manifest.compute === "function" &&
+    dedicatesArchiveRole(platform) &&
     functions.roles.includes("api") &&
     !functions.split.includes("api")
   )
@@ -2268,6 +2293,11 @@ function inspect(input: unknown): {
         ownValue(sel.infra.capabilities, row.capability),
         row.purpose,
       ) === null &&
+      // The grant is the operator's cloud IAM on the pod's workload identity (Kubernetes, K-D6).
+      !(
+        platform.workloadIdentity === true &&
+        sel.manifest.adapterAuthorization === "workload-identity"
+      ) &&
       !(
         // A capability delivered only as a secret read (the database administrator secret)
         // has no policy output; it must name itself on that secret binding.
@@ -2433,7 +2463,11 @@ function inspect(input: unknown): {
       const base = ownValue(TOPIC_ROUTES, topic);
       const contract = base && {
         ...base,
-        ...topicRoute(topic as RoutedTopic, platform.compute),
+        ...topicRoute(
+          topic as RoutedTopic,
+          platform.compute,
+          dedicatesArchiveRole(platform),
+        ),
       };
       if (
         contract &&
@@ -2506,7 +2540,8 @@ function inspect(input: unknown): {
           "Binding authorization requires a platform binding",
         );
     }
-    if (stack.platform.manifest.compute === "function") {
+    const dedicated = dedicatesArchiveRole(platform);
+    if (stack.platform.manifest.compute === "function" || dedicated) {
       // A physical queue has one event-source mapping, so every topic on it must be consumed by
       // the same function (the archive role consumes `archive.project`, D6).
       const owners = groups;
@@ -2518,7 +2553,12 @@ function inspect(input: unknown): {
         if (!base || !featureEnabled(stack, base.feature, base.milestone))
           continue;
         const set = consumers.get(route.physical) ?? new Set();
-        set.add(owner(topicRoute(topic as RoutedTopic, "function").consumer));
+        set.add(
+          owner(
+            topicRoute(topic as RoutedTopic, platform.compute, dedicated)
+              .consumer,
+          ),
+        );
         consumers.set(route.physical, set);
       }
       for (const [queue, set] of consumers)
@@ -2701,8 +2741,11 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
       if (!first) throw new Error("Queue trigger has no topics");
       return {
         ...trigger,
-        role: topicRoute(first, resolveStack(input).platform.manifest.compute)
-          .consumer,
+        role: topicRoute(
+          first,
+          resolveStack(input).platform.manifest.compute,
+          dedicatesArchiveRole(resolveStack(input).platform.manifest),
+        ).consumer,
       };
     }
     const job = CRON_JOBS.find((item) => item.name === trigger.name);
@@ -2712,7 +2755,7 @@ export function deriveTriggers(input: StackConfig): DerivedTrigger[] {
       ...trigger,
       role: cronJobRole(
         job,
-        !!stack.archive && stack.platform.manifest.compute === "function",
+        !!stack.archive && dedicatesArchiveRole(stack.platform.manifest),
       ),
     };
   });

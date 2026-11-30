@@ -58,7 +58,9 @@ const manifestSchema = z.strictObject({
   ),
   runtimes: z.array(z.string().min(1)).min(1),
   requires: z.array(z.enum(ENVIRONMENT_FEATURES)),
-  adapterAuthorization: z.literal("secret-binding").optional(),
+  adapterAuthorization: z
+    .enum(["secret-binding", "workload-identity"])
+    .optional(),
   childKinds: z
     .record(
       name,
@@ -132,6 +134,17 @@ export const platformSchema = manifestSchema.extend({
   deliversConfigBindings: z.boolean().optional(),
   deliversIngestRateLimit: z.boolean().optional(),
   supportsArchive: z.boolean().optional(),
+  dedicatedArchiveRole: z.boolean().optional(),
+  archiveProblem: z
+    .custom<
+      (archive: {
+        id: string;
+        config: unknown;
+        authorization?: "secret-binding" | "workload-identity";
+      }) => string | undefined
+    >((v) => typeof v === "function")
+    .optional(),
+  workloadIdentity: z.boolean().optional(),
   supportsAlerts: z.boolean().optional(),
   supportsIssuer: z.boolean().optional(),
   archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
@@ -159,6 +172,7 @@ const descriptorSchema = z.strictObject({
       secretDelivery: z.enum(["identifier", "value"]).optional(),
       dedicatedTo: role.optional(),
       withheldWhenDedicated: z.boolean().optional(),
+      withheldFrom: z.array(role).min(1).optional(),
     }),
   ),
   capabilities: z.record(

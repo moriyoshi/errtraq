@@ -138,7 +138,7 @@ export interface AdapterManifest<C = unknown> {
   runtimes: string[];
   requires: EnvironmentFeature[];
   /** External authorization is supplied by a scoped secret binding. */
-  adapterAuthorization?: "secret-binding";
+  adapterAuthorization?: "secret-binding" | "workload-identity";
   /** Expected port kind for each named nested selection. */
   childKinds?: Record<string, PortKind>;
 }
@@ -192,6 +192,28 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   deliversIngestRateLimit?: boolean;
   /** False when the platform cannot host the archive tier yet; absent means it can. */
   supportsArchive?: boolean;
+  /**
+   * A long-lived platform that runs the `archive` role as a workload of its own (function platforms
+   * always do): the planner, `retention` and `erasure-worker` jobs and the `archive.project` queue
+   * belong to that role, as on Lambda, and the role is added for a stack with an archive.
+   */
+  dedicatedArchiveRole?: boolean;
+  /**
+   * The platform's own rules for the stack's archive selection, for what only it knows (for
+   * example that its pods have no static credentials). Returns a message, or undefined when the
+   * selection is acceptable.
+   */
+  archiveProblem?: (archive: {
+    id: string;
+    config: unknown;
+    authorization?: AdapterManifest["adapterAuthorization"];
+  }) => string | undefined;
+  /**
+   * The platform's workloads reach cloud resources through the cluster's workload identity, and
+   * the grant on the resource is the operator's: a selection that declares `adapterAuthorization:
+   * "workload-identity"` needs no IAM policy output here (Kubernetes, K-D6).
+   */
+  workloadIdentity?: boolean;
   /**
    * True when the platform can run the `notifier` role (consume `notifications`, call out to the
    * channels). Absent means it cannot yet: a stack with an `alerts` section is rejected on such
@@ -449,6 +471,12 @@ export interface Binding {
    * function's one role, so a pod that has its own credential does not also hold the shared one.
    */
   withheldWhenDedicated?: boolean;
+  /**
+   * Roles that must not receive this binding because the platform gives them that access another
+   * way (a workload identity instead of a static credential). A function that hosts one of these
+   * roles never receives it; the host supplies the replacement at construction.
+   */
+  withheldFrom?: FunctionRole[];
 }
 export interface DerivedGrant {
   functionId: string;

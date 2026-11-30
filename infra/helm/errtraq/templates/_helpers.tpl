@@ -39,6 +39,70 @@ helm.sh/chart: {{ include "errtraq.chart" .root }}
 {{- end -}}
 {{- end -}}
 
+{{/* The archive image of the workloads that run the DuckDB engine (`imageVariant: archive`), by the same rules. */}}
+{{- define "errtraq.archiveImage" -}}
+{{- $image := .Values.archiveImage -}}
+{{- $repository := required "archiveImage.repository is required for a workload that runs the archive engine" $image.repository -}}
+{{- if $image.digest -}}
+{{- printf "%s@%s" $repository $image.digest -}}
+{{- else if and $image.tag (ne .Values.global.environment "production") -}}
+{{- printf "%s:%s" $repository $image.tag -}}
+{{- else -}}
+{{- fail "archiveImage.digest is required (a tag is accepted only when global.environment is not production); pass --archive-image-digest to errtraq infra generate or set archiveImage.digest" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The cloud identity of a workload the stack marks `workloadIdentity: true` (K-D6: the archive role and
+the API of a stack with an archive reach cloud storage through it, never through a static key). Renders
+JSON ("{}" for any other workload) for `fromJson`. Fails the render without an identity, with an
+unusable one, or when the workload holds anything that looks like a static credential.
+*/}}
+{{- define "errtraq.workloadIdentity" -}}
+{{- $root := .root -}}
+{{- $name := .name -}}
+{{- $w := .workload -}}
+{{- if $w.workloadIdentity -}}
+{{- $id := default (dict) (index (default (dict) $root.Values.workloadIdentity) $name) -}}
+{{- $mode := required (printf "workloadIdentity.%s.mode is required: the %s workload reaches cloud storage through a workload identity only (K-D6); set irsa, pod-identity or web-identity" $name $name) $id.mode -}}
+{{- $region := required (printf "workloadIdentity.%s.region is required (the AWS region of the catalog and the bucket)" $name) $id.region -}}
+{{- if and (ne $mode "pod-identity") (not $id.roleArn) -}}
+{{- fail (printf "workloadIdentity.%s.roleArn is required for mode %s" $name $mode) -}}
+{{- end -}}
+{{- range $key := concat (keys $w.env) $w.secrets -}}
+{{- if and (has "archive" $w.roles) (regexMatch "(^|_)(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|HMAC)(_|$)|^AWS_" $key) -}}
+{{- fail (printf "the %s workload would receive %s, a static credential: workloads with a cloud identity use the identity only (K-D6)" $name $key) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "mode" $mode "region" $region "roleArn" (default "" $id.roleArn) "audience" (default "sts.amazonaws.com" $id.audience) "tokenExpirationSeconds" (default 3600 $id.tokenExpirationSeconds) "gcpServiceAccount" (default "" $id.gcpServiceAccount) "annotations" (default (dict) (get (default (dict) $id.serviceAccount) "annotations"))) -}}
+{{- else -}}
+{}
+{{- end -}}
+{{- end -}}
+
+{{/* The ServiceAccount annotations an identity adds (IRSA role, GKE service account, extras). */}}
+{{- define "errtraq.identityAnnotations" -}}
+{{- $a := dict -}}
+{{- if eq .mode "irsa" -}}{{- $_ := set $a "eks.amazonaws.com/role-arn" .roleArn -}}{{- end -}}
+{{- if .gcpServiceAccount -}}{{- $_ := set $a "iam.gke.io/gcp-service-account" .gcpServiceAccount -}}{{- end -}}
+{{- $a = merge $a (default (dict) .annotations) -}}
+{{- toYaml $a -}}
+{{- end -}}
+
+{{/* Environment an identity adds to its container (the credential chain of the pod). */}}
+{{- define "errtraq.identityEnv" -}}
+- name: AWS_REGION
+  value: {{ .region | quote }}
+{{- if eq .mode "web-identity" }}
+- name: AWS_ROLE_ARN
+  value: {{ .roleArn | quote }}
+- name: AWS_WEB_IDENTITY_TOKEN_FILE
+  value: /var/run/secrets/errtraq/aws/token
+- name: AWS_STS_REGIONAL_ENDPOINTS
+  value: regional
+{{- end }}
+{{- end -}}
+
 {{/* The Secret (name and key) that holds one secret env var. */}}
 {{- define "errtraq.secretRef" -}}
 {{- $secrets := .root.Values.secrets -}}
@@ -107,11 +171,15 @@ affinity:
 {{- end }}
 {{- end -}}
 
-{{/* One container; `command` is a list, `workload` the values block, `probes` selects the probe set. */}}
+{{/* One container; `command` is a list, `workload` the values block, `probes` selects the probe set, `identity` the decoded workload identity (or empty). */}}
 {{- define "errtraq.container" -}}
 {{- $w := .workload -}}
 - name: {{ .name }}
+  {{- if eq (default "" $w.imageVariant) "archive" }}
+  image: {{ include "errtraq.archiveImage" .root | quote }}
+  {{- else }}
   image: {{ include "errtraq.image" .root | quote }}
+  {{- end }}
   imagePullPolicy: {{ .root.Values.image.pullPolicy }}
   command:
     {{- toYaml .command | nindent 4 }}
@@ -125,6 +193,9 @@ affinity:
       value: {{ add $w.port 1 | quote }}
     {{- end }}
     {{- include "errtraq.env" (dict "root" .root "workload" $w) | trim | nindent 4 }}
+    {{- if .identity.mode }}
+    {{- include "errtraq.identityEnv" .identity | nindent 4 }}
+    {{- end }}
   {{- if $w.port }}
   ports:
     - name: http
@@ -179,12 +250,29 @@ affinity:
   volumeMounts:
     - name: tmp
       mountPath: /tmp
+    {{- if eq (default "" .identity.mode) "web-identity" }}
+    - name: errtraq-aws-token
+      mountPath: /var/run/secrets/errtraq/aws
+      readOnly: true
+    {{- end }}
 {{- end -}}
 
-{{- define "errtraq.tmpVolume" -}}
+{{/* `/tmp` of a pod: the chart default, or the workload's own (the archive engine keeps its home and spill files there). `identity` adds the audience-bound token of the web identity mode. */}}
+{{- define "errtraq.volumes" -}}
 - name: tmp
   emptyDir:
-    sizeLimit: {{ .Values.tmpSizeLimit }}
+    sizeLimit: {{ default .root.Values.tmpSizeLimit .workload.tmpSizeLimit }}
+{{- if eq (default "" .identity.mode) "web-identity" }}
+{{- /* A projected token with its own audience, never the default API token. Mode 0644: the pod runs as a non-root user and no fsGroup is set. */}}
+- name: errtraq-aws-token
+  projected:
+    defaultMode: 420
+    sources:
+      - serviceAccountToken:
+          audience: {{ .identity.audience | quote }}
+          expirationSeconds: {{ .identity.tokenExpirationSeconds }}
+          path: token
+{{- end }}
 {{- end -}}
 
 {{- define "errtraq.imagePullSecrets" -}}

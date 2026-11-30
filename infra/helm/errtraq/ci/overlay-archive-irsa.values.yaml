@@ -1,0 +1,18 @@
+# What the operator adds for a stack with an archive on EKS with IAM roles for service accounts
+# (not stack-derived). The role ARNs are placeholders; the archive role is read and write, the API's
+# is read only.
+workloadIdentity:
+  archive:
+    mode: irsa
+    roleArn: "arn:aws:iam::000000000000:role/example-errtraq-archive"
+    region: us-east-1
+  api:
+    mode: irsa
+    roleArn: "arn:aws:iam::000000000000:role/example-errtraq-api-read"
+    region: us-east-1
+networkPolicy:
+  archiveEgress:
+    to:
+      # An S3 Tables and S3 VPC endpoint, and the STS endpoint (addresses, never names).
+      - ipBlock:
+          cidr: 10.30.1.0/24

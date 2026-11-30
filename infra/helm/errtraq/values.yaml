@@ -21,9 +21,38 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
+# The image of the workloads that run the DuckDB archive engine (the archive role, and the API of a stack
+# with an archive; `workloads.<id>.imageVariant: archive`), generated. Same rules as `image`.
+archiveImage: {}
+
 # One entry per role workload, generated. Keys: roles, http, command, port, replicas, autoscaling,
-# pdb, resources, terminationGracePeriodSeconds, architecture, env, secrets.
+# pdb, resources, terminationGracePeriodSeconds, architecture, env, secrets, and for the archive image
+# and its cloud identity: imageVariant, workloadIdentity, tmpSizeLimit.
 workloads: {}
+
+# The cloud identity of the workloads the stack marks `workloadIdentity: true` (the archive role, and the
+# API of a stack with an archive), keyed by workload id. Required for each of them: K-D6 allows no static
+# credential for the archive, so the render fails without an identity. Never a secret value.
+#
+#   workloadIdentity:
+#     archive:
+#       mode: irsa                      # irsa | pod-identity | web-identity
+#       roleArn: arn:aws:iam::<account>:role/<role>   # irsa and web-identity
+#       region: us-east-1               # the AWS region of the catalog and the bucket
+#     api:
+#       mode: irsa
+#       roleArn: arn:aws:iam::<account>:role/<read-only role>
+#       region: us-east-1
+#
+# irsa: the role annotation goes on the ServiceAccount; the EKS pod identity webhook injects the token.
+# pod-identity: nothing is rendered but the region; create the EKS Pod Identity association for the
+#   ServiceAccount `<release>-<workload>` (the agent and its webhook inject the credentials endpoint).
+# web-identity: for any cluster whose service account issuer is registered as an IAM OIDC identity
+#   provider (GKE, k3s, self-managed): the chart projects a token with `audience` (default
+#   sts.amazonaws.com) and sets AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE.
+# gcpServiceAccount adds iam.gke.io/gcp-service-account (GKE Workload Identity); serviceAccount.annotations
+# adds any other annotation.
+workloadIdentity: {}
 
 # One entry per scheduled job, generated: workload, schedule, command.
 cronJobs: {}
@@ -83,6 +112,13 @@ networkPolicy:
   # NetworkPolicy matches addresses, not names: allow the KMS or STS endpoint your cluster resolves
   # (for example an ipBlock of a VPC endpoint or a proxy), or leave egress.enabled off for it.
   issuerEgress:
+    to: []
+  # Extra egress for the workloads with a cloud identity (archive, and the API of a stack with an
+  # archive), when egress.enabled, on top of egress.to (the stores): the object store, the catalog,
+  # the STS endpoint (web-identity and irsa), the EKS Pod Identity agent (169.254.170.23/32) or the
+  # GKE metadata server. A NetworkPolicy matches addresses, not names: list the addresses of your
+  # VPC endpoints or proxy, or leave egress control off for them.
+  archiveEgress:
     to: []
 
 serviceAccount:

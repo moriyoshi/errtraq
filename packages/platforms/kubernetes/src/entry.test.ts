@@ -368,7 +368,7 @@ describe("role runtime", () => {
         adapters: f.instances,
         logger: silent(),
       }),
-    ).toThrow("archive role is not supported");
+    ).toThrow("Archive adapters are missing");
     expect(() =>
       createRoleRuntime({
         roles: ["notifier"],

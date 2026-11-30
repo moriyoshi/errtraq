@@ -697,7 +697,12 @@ export function create({
       "erasure/",
     ],
     credentials: config.secretDelivery
-      ? secretCredentials(config.secretDelivery, bindings, secretSource)
+      ? // A role the platform withholds the key pair from gets its credentials from the host
+        // (the workload identity chain); anything else still needs the key pair.
+        bindings[BLOB_ACCESS_KEY_ID_BINDING] === undefined &&
+        typeof bindings.awsCredentials === "function"
+        ? (bindings.awsCredentials as CredentialsProvider)
+        : secretCredentials(config.secretDelivery, bindings, secretSource)
       : () => {
           const sessionToken = value("AWS_SESSION_TOKEN");
           return {

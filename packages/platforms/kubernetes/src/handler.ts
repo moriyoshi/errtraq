@@ -22,6 +22,10 @@ export {
   kubernetesRateLimit,
 } from "./env.js";
 export {
+  archiveRegion,
+  createArchiveCredentials,
+} from "./identity.js";
+export {
   createIssuerHandler,
   type IssuerHandlerOptions,
 } from "./issuer-handler.js";

@@ -283,10 +283,27 @@ export function rowDeleteModeFor(
  */
 export function icebergArchive(
   config: Config,
-  options: { existing?: Record<string, InfraValue> } = {},
+  options: {
+    existing?: Record<string, InfraValue>;
+    /**
+     * The workloads reach the catalog and the object store through the platform's workload identity
+     * (Kubernetes, K-D6): the grant is the operator's cloud IAM, so no policy output is needed.
+     */
+    workloadIdentity?: boolean;
+  } = {},
 ): AdapterSelection<Config> {
   return {
-    manifest,
+    manifest: options.workloadIdentity
+      ? {
+          ...manifest,
+          adapterAuthorization: "workload-identity",
+          capabilities: {
+            ...manifest.capabilities,
+            authorizationScope:
+              "The pod's cloud identity; the grant on the table bucket or the catalog is the operator's (IRSA, Pod Identity).",
+          },
+        }
+      : manifest,
     infra: options.existing ? infra : localInfra,
     config,
     runtimeModule: "@moriyoshi/errtraq-archive-iceberg",

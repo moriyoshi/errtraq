@@ -121,16 +121,19 @@ describe("the credential chain of a pod", () => {
       },
       "eu-west-1",
     );
+    // The expiry travels with the credentials, so the archive engine renews its S3 secret ahead of it.
     expect(await provider()).toEqual({
       accessKeyId: "AKIDIRSA",
       secretAccessKey: "irsa-secret",
       sessionToken: "irsa-session",
+      expiration: new Date(2_000_000_000 * 1000),
     });
     expect(request?.url).toBe("https://sts.eu-west-1.amazonaws.com/");
     expect(Object.fromEntries(request?.body ?? [])).toMatchObject({
       Action: "AssumeRoleWithWebIdentity",
       RoleArn: "arn:aws:iam::000000000000:role/example-issuer",
       WebIdentityToken: "web-identity-token",
+      RoleSessionName: "errtraq",
     });
   });
 

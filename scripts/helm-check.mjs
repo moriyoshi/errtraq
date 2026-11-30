@@ -67,6 +67,24 @@ const fixtures = [
     files: ["generated-issuer", "overlay-production", "overlay-issuer-cloud"],
     production: true,
   },
+  // The archive role (K-D6): its own Deployment and CronJobs on the archive image, a cloud identity
+  // (IRSA here) on its ServiceAccount and the API's, no static credential anywhere for it.
+  {
+    name: "archive",
+    files: ["generated-archive", "overlay-production", "overlay-archive-irsa"],
+    production: true,
+  },
+  // The generic web identity form: an audience-bound projected token on the archive workload only
+  // (and the API on an EKS Pod Identity association, which renders no token).
+  {
+    name: "archive-web-identity",
+    files: [
+      "generated-archive",
+      "overlay-production",
+      "overlay-archive-web-identity",
+    ],
+    production: true,
+  },
   // The bootstrap Job as an ordinary release resource (bootstrap.hook=false), for the subcharts.
   {
     name: "bootstrap-job",
@@ -99,6 +117,25 @@ const negatives = [
     name: "no-ingress-source",
     files: ["generated-split"],
     expect: "networkPolicy.ingressFrom is required",
+  },
+  {
+    name: "archive-without-identity",
+    files: [
+      "generated-archive",
+      "overlay-production",
+      "negative/archive-api-identity-only",
+    ],
+    expect: "workloadIdentity.archive.mode is required",
+  },
+  {
+    name: "archive-static-key",
+    files: [
+      "generated-archive",
+      "overlay-production",
+      "overlay-archive-irsa",
+      "negative/archive-static-key",
+    ],
+    expect: "a static credential",
   },
   {
     name: "empty-config-reference",
@@ -393,6 +430,205 @@ export function assertRendered(text, valuesFiles, { production }) {
       for (const path of rule.http.paths)
         if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
   failures.push(...assertIssuer({ objects, values, issuerNames, byKind }));
+  failures.push(...assertArchive({ objects, values, byKind, pods, podOf }));
+  return failures;
+}
+const STATIC_CREDENTIAL =
+  /(^|_)(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|HMAC)(_|$)|^AWS_(ACCESS|SECRET|SESSION)/;
+/**
+ * The archive role and the cloud identity (K-D6). A stack without an archive renders nothing of it:
+ * no archive image, no identity annotation, no projected token. With one: the archive Deployment and
+ * every CronJob that runs the archive jobs use the archive image, carry no static credential under
+ * any name (environment, Secret key or Secret name), run in a ServiceAccount of their own with the
+ * identity's annotation, and (generic mode only) mount an audience-bound token that no other pod has.
+ */
+export function assertArchive({ objects, values, byKind, pods, podOf }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const workloads = values.workloads ?? {};
+  const identified = Object.entries(workloads).filter(
+    ([, w]) => w.workloadIdentity,
+  );
+  const archiveNames = Object.entries(workloads)
+    .filter(([, w]) => (w.roles ?? []).includes("archive"))
+    .map(([name]) => name);
+  const identity = (name) => values.workloadIdentity?.[name];
+  const tokenVolume = (spec) =>
+    (spec.volumes ?? []).filter((volume) =>
+      (volume.projected?.sources ?? []).some((src) => src.serviceAccountToken),
+    );
+  const componentOf = (item) =>
+    podOf(item).metadata.labels["app.kubernetes.io/component"];
+  if (!identified.length) {
+    if (values.archiveImage?.repository)
+      fail("an archive image is set but no workload runs from it");
+    for (const item of objects) {
+      const text = JSON.stringify(item);
+      if (/errtraq-aws-token|-archive-egress/.test(text))
+        fail(
+          `${item.kind}/${item.metadata?.name}: cloud identity rendered for a stack without one`,
+        );
+    }
+    return failures;
+  }
+  const archiveImage = (values.archiveImage?.digest ?? "").length
+    ? `${values.archiveImage.repository}@${values.archiveImage.digest}`
+    : undefined;
+  const baseImage = `${values.image?.repository}@${values.image?.digest}`;
+  for (const item of pods) {
+    const label = `${item.kind}/${item.metadata.name}`;
+    const component = componentOf(item);
+    const spec = podOf(item).spec;
+    const w = workloads[component];
+    const id = identity(component);
+    const container = spec.containers[0];
+    const wantArchiveImage = !!w?.workloadIdentity;
+    if (w && archiveImage) {
+      const want = wantArchiveImage ? archiveImage : baseImage;
+      if (container.image !== want)
+        fail(
+          `${label}: image ${container.image} must be ${want} (only the archive and API workloads run the DuckDB image)`,
+        );
+    }
+    // The audience-bound token: only on a workload in web-identity mode, and on all its pods.
+    const tokens = tokenVolume(spec);
+    const wantsToken = !!w?.workloadIdentity && id?.mode === "web-identity";
+    const issuerToken = spec.automountServiceAccountToken === true;
+    if (!!tokens.length !== wantsToken)
+      fail(
+        `${label}: the projected token volume ${wantsToken ? "is missing" : "must not be here"}`,
+      );
+    if (wantsToken) {
+      const source = tokens[0].projected.sources.find(
+        (src) => src.serviceAccountToken,
+      ).serviceAccountToken;
+      if (source.audience !== (id.audience ?? "sts.amazonaws.com"))
+        fail(`${label}: the token audience is ${source.audience}`);
+      const mount = container.volumeMounts.find(
+        (m) => m.name === tokens[0].name,
+      );
+      if (
+        !mount?.readOnly ||
+        mount.mountPath !== "/var/run/secrets/errtraq/aws"
+      )
+        fail(`${label}: the token must be mounted read-only at the AWS path`);
+      const env = Object.fromEntries(
+        container.env.map((e) => [e.name, e.value]),
+      );
+      if (
+        env.AWS_WEB_IDENTITY_TOKEN_FILE !==
+          "/var/run/secrets/errtraq/aws/token" ||
+        env.AWS_ROLE_ARN !== id.roleArn
+      )
+        fail(`${label}: AWS_ROLE_ARN or AWS_WEB_IDENTITY_TOKEN_FILE is wrong`);
+    }
+    if (issuerToken && w?.workloadIdentity)
+      fail(`${label}: the default ServiceAccount token must not be mounted`);
+    if (w?.workloadIdentity) {
+      const region = container.env.find((e) => e.name === "AWS_REGION")?.value;
+      if (region !== id?.region)
+        fail(
+          `${label}: AWS_REGION ${region} differs from the identity's region`,
+        );
+    }
+    // No static credential for the archive role, under any name; none for an identity workload's
+    // cloud access either (the API keeps its blob key pair, which is not an archive credential).
+    if ((w?.roles ?? []).includes("archive")) {
+      for (const entry of container.env) {
+        if (STATIC_CREDENTIAL.test(entry.name))
+          fail(
+            `${label}: ${entry.name} is a static credential in the archive pod`,
+          );
+        const ref = entry.valueFrom?.secretKeyRef;
+        if (
+          ref &&
+          (STATIC_CREDENTIAL.test(ref.key) || STATIC_CREDENTIAL.test(ref.name))
+        )
+          fail(
+            `${label}: ${entry.name} reads the Secret key ${ref.key}, a static credential`,
+          );
+        if (
+          typeof entry.value === "string" &&
+          STATIC_CREDENTIAL.test(entry.value)
+        )
+          fail(
+            `${label}: ${entry.name} names a static credential (${entry.value})`,
+          );
+      }
+      if (spec.volumes?.some((v) => v.secret))
+        fail(`${label}: the archive pod mounts a Secret volume`);
+    }
+  }
+  // The identity annotations sit on the ServiceAccounts of identity workloads only.
+  for (const account of byKind("ServiceAccount")) {
+    const name = Object.keys(workloads).find(
+      (id) => account.metadata.name === `${RELEASE}-${id}`,
+    );
+    const id = name ? identity(name) : undefined;
+    const annotations = account.metadata.annotations ?? {};
+    const identityAccount = !!(name && workloads[name].workloadIdentity);
+    if (
+      identityAccount &&
+      id?.mode === "irsa" &&
+      annotations["eks.amazonaws.com/role-arn"] !== id.roleArn
+    )
+      fail(
+        `ServiceAccount/${account.metadata.name}: the IRSA role annotation is missing`,
+      );
+    if (
+      identityAccount &&
+      id?.gcpServiceAccount &&
+      annotations["iam.gke.io/gcp-service-account"] !== id.gcpServiceAccount
+    )
+      fail(
+        `ServiceAccount/${account.metadata.name}: the GKE service account annotation is missing`,
+      );
+    if (!identityAccount || id?.mode !== "irsa")
+      if (annotations["eks.amazonaws.com/role-arn"])
+        fail(
+          `ServiceAccount/${account.metadata.name}: an IRSA role must not be here`,
+        );
+    if (!identityAccount && annotations["iam.gke.io/gcp-service-account"])
+      fail(
+        `ServiceAccount/${account.metadata.name}: a GKE service account must not be here`,
+      );
+  }
+  // The archive jobs run in the archive workload, never in cron (its image has no engine).
+  for (const [job, spec] of Object.entries(values.cronJobs ?? {})) {
+    const roles = workloads[spec.workload]?.roles ?? [];
+    const archiveJob = [
+      "archive-planner",
+      "retention",
+      "erasure-worker",
+    ].includes(job);
+    if (archiveNames.length && archiveJob !== roles.includes("archive"))
+      fail(
+        `CronJob ${job} runs in ${spec.workload}, which ${archiveJob ? "is not" : "is"} the archive workload`,
+      );
+  }
+  // Egress of the identity workloads: one policy, selecting exactly them.
+  const egress = values.networkPolicy?.archiveEgress?.to ?? [];
+  const policy = byKind("NetworkPolicy").find(
+    (item) => item.metadata.name === `${RELEASE}-archive-egress`,
+  );
+  if (
+    !!policy !==
+    (values.networkPolicy?.egress?.enabled === true && egress.length > 0)
+  )
+    fail(
+      "the archive egress NetworkPolicy differs from networkPolicy.archiveEgress",
+    );
+  if (policy) {
+    const selected =
+      policy.spec.podSelector.matchExpressions?.[0]?.values ?? [];
+    if (
+      JSON.stringify([...selected].sort()) !==
+      JSON.stringify(identified.map(([n]) => n).sort())
+    )
+      fail(
+        "the archive egress policy must select exactly the workloads with a cloud identity",
+      );
+  }
   return failures;
 }
 /**

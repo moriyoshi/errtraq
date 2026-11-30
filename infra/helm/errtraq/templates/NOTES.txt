@@ -6,6 +6,11 @@ CreateContainerConfigError. Required keys:
 {{- range .Values.secrets.required }}
   {{ .name }}  ({{ .purpose }}; {{ join ", " .workloads }})
 {{- end }}
+{{- range $name, $w := .Values.workloads }}
+{{- if $w.workloadIdentity }}
+Workload {{ $name }} reaches cloud storage through its workload identity ({{ (index $.Values.workloadIdentity $name).mode }}); no static key exists for it.
+{{- end }}
+{{- end }}
 {{ if .Values.networkPolicy.enabled }}
 NetworkPolicy is enabled: it needs a CNI that enforces it, and only the sources in
 networkPolicy.ingressFrom may reach the HTTP workloads.

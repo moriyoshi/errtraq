@@ -84,7 +84,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -378,7 +378,12 @@ export async function main(args: string[]): Promise<void> {
         "--build-dir",
         ...(command === "build" || infra ? ["--root"] : []),
         ...(infra
-          ? ["--module-source", "--module-base", "--image-digest"]
+          ? [
+              "--module-source",
+              "--module-base",
+              "--image-digest",
+              "--archive-image-digest",
+            ]
           : []),
         ...(command === "bootstrap"
           ? [
@@ -600,6 +605,9 @@ export async function main(args: string[]): Promise<void> {
             moduleBase: options["--module-base"],
             ...(options["--image-digest"] !== undefined
               ? { imageDigest: options["--image-digest"] }
+              : {}),
+            ...(options["--archive-image-digest"] !== undefined
+              ? { archiveImageDigest: options["--archive-image-digest"] }
               : {}),
           },
         ),

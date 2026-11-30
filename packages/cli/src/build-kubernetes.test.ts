@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import stack from "../../../stacks/kubernetes.js";
+import archiveStack from "../../../stacks/kubernetes-archive.js";
 import { buildStack } from "./build.js";
 
 const repo = process.cwd();
@@ -52,5 +53,51 @@ describe("Kubernetes build", () => {
     expect(api).toContain("ERRTRAQ_UI_DIR");
     expect(api).not.toContain("errtraq-platform-cloud-run");
     expect(api).not.toContain("@aws-sdk/client-sqs");
+  }, 120000);
+
+  it("builds the archive and the API into an image of their own with DuckDB and baked extensions (K-D6)", async () => {
+    const output = resolve(temp, "out-archive");
+    const manifest = await buildStack(
+      archiveStack,
+      repo,
+      output,
+      resolve(temp, "src/stacks/kubernetes-archive.ts"),
+    );
+    expect(manifest.dockerfile).toBe("Dockerfile");
+    expect(manifest.archiveDockerfile).toBe("Dockerfile.archive");
+    const base = await readFile(resolve(output, "Dockerfile"), "utf8");
+    const archive = await readFile(
+      resolve(output, "Dockerfile.archive"),
+      "utf8",
+    );
+    for (const id of ["ingest", "consumer", "cron", "bootstrap"])
+      expect(base).toContain(`${id}/index.mjs`);
+    for (const id of ["archive", "api"]) {
+      expect(base).not.toContain(`${id}/index.mjs`);
+      expect(archive).toContain(
+        `COPY --chown=node:node ${id}/index.mjs /app/${id}/index.mjs`,
+      );
+    }
+    // The small image carries neither the engine nor the extensions; the archive one both.
+    expect(base).not.toMatch(/duckdb/i);
+    expect(archive).toContain("@duckdb/node-api@");
+    expect(archive).toContain("duckdb-extensions.mjs install");
+    expect(archive).toContain("duckdb-extensions.mjs load");
+    expect(archive).toContain("/opt/errtraq/duckdb-extensions");
+    expect(archive).toContain("USER node");
+    expect(
+      await readFile(resolve(output, "duckdb-extensions.mjs"), "utf8"),
+    ).toContain("autoinstall_known_extensions");
+    // The native binding is external to every bundle; only the two engine workloads import the engine.
+    for (const id of ["archive", "api"]) {
+      const text = await readFile(resolve(output, `${id}/index.mjs`), "utf8");
+      expect(text).toContain("DuckDBInstance");
+      expect(text).toContain("@duckdb/node-api");
+    }
+    for (const id of ["ingest", "consumer", "cron", "bootstrap"]) {
+      const text = await readFile(resolve(output, `${id}/index.mjs`), "utf8");
+      expect(text).not.toContain("DuckDBInstance");
+      expect(text).not.toContain("@duckdb/node-api");
+    }
   }, 120000);
 });

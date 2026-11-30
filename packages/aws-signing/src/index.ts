@@ -508,3 +508,10 @@ export async function awsRequest(
   }
   throw new AwsRequestError(service, "RetryLimit", undefined, true, ambiguous);
 }
+
+export {
+  CREDENTIAL_REFRESH_MARGIN_SEC,
+  type CredentialSources,
+  credentialProvider,
+  type ProvidedCredentials,
+} from "./credentials.js";

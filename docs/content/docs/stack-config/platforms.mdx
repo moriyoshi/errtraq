@@ -98,6 +98,7 @@ or libSQL.
 | Option | Default | Description |
 | --- | --- | --- |
 | `image` | required | Registry path of the image, without tag or digest. The digest is added at generation (`--image-digest`) or with `imageDigest`. |
+| `archiveImage` | required with an archive | Registry path of the archive image (`Dockerfile.archive`: the base image plus DuckDB and its extensions), used by the `archive` and `api` workloads. Its digest is added with `--archive-image-digest` or `archiveImageDigest`. |
 | `roles`, `split`, `http` | see above; the same; ingest, api | Roles to deploy, roles that get a workload of their own, and roles served over HTTP. `bootstrap` must be in `split`, and so must `notifier` when the stack has alerts. Roles left out of `split` share one `shared` Deployment. |
 | `settings.<role>` | `{}` | `replicas`, `resources`, `autoscaling` (`enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`), `pdb`, `terminationGracePeriodSeconds`, `memoryMb`, `timeoutSec` and `architecture`. Ingest, API and consumers autoscale between 2 and 10 replicas by default. |
 | `exposure` | none | `{ kind: "ingress" \| "gateway-api", host \| ingestHost + apiHost, issuerHost, className, tlsSecretName, parentRefs }`. Without it nothing is routed. `issuerHost` is required with the `issuer` role and must differ from the other hosts. |

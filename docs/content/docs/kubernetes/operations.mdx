@@ -59,5 +59,6 @@ content, and no reloader is bundled.
 
 ## Not built yet
 
-The archive role, KEDA scaling values and the local-cluster (kind) test lane are not part of this release. Per-role
-database users exist for PostgreSQL password-secret mode only (not RDS IAM or Cloud SQL).
+KEDA scaling values are not part of this release. The [archive role](/docs/kubernetes/archive) runs with workload identity
+only and has not been run against a real EKS or GKE cluster. Per-role database users exist for PostgreSQL password-secret mode
+only (not RDS IAM or Cloud SQL).

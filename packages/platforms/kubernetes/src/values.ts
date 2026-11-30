@@ -16,6 +16,8 @@ import { toYaml, type YamlValue } from "./yaml.js";
 export interface KubernetesGenerateOptions {
   /** `sha256:...` of the pushed image; overrides the stack's `imageDigest`. */
   imageDigest?: string;
+  /** `sha256:...` of the archive image; overrides the stack's `archiveImageDigest`. */
+  archiveImageDigest?: string;
   /** The chart version the README tells the operator to install. */
   chartVersion?: string;
 }
@@ -40,6 +42,13 @@ export function kubernetesValues(
     !IMAGE_DIGEST.test(options.imageDigest)
   )
     throw new Error("The image digest must look like sha256:<64 hex digits>");
+  if (
+    options.archiveImageDigest !== undefined &&
+    !IMAGE_DIGEST.test(options.archiveImageDigest)
+  )
+    throw new Error(
+      "The archive image digest must look like sha256:<64 hex digits>",
+    );
   const config = configSchema.parse(stack.platform.config);
   const tree = valuesInputs(config, deriveDeployment(stack), {
     name: stack.name,
@@ -53,6 +62,16 @@ export function kubernetesValues(
     repository: image.repository,
     digest: options.imageDigest ?? image.digest,
   };
+  if (tree.archiveImage) {
+    const archiveImage = tree.archiveImage as {
+      repository: string;
+      digest: string;
+    };
+    tree.archiveImage = {
+      repository: archiveImage.repository,
+      digest: options.archiveImageDigest ?? archiveImage.digest,
+    };
+  }
   const secrets = (
     (tree.secrets as { required: InfraValue[] })
       .required as unknown as RequiredSecret[]
@@ -109,6 +128,56 @@ function issuerSection(
     ...custody,
     "- No pod mounts a ServiceAccount token. `issuer.serviceAccount.automountToken` opts the issuer in, for an identity setup that reads the default token; EKS and GKE inject what they need themselves.",
     `- With \`networkPolicy.egress.enabled\` the issuer gets DNS only, never \`networkPolicy.egress.to\`.${signer === "signer-aws-kms" || signer === "signer-gcp-kms" || awsIam ? ` It also needs ${[signer === "signer-aws-kms" ? "the KMS endpoint" : signer === "signer-gcp-kms" ? "the Cloud KMS endpoint and the metadata server" : "", awsIam ? "the STS endpoints named in `tokenIssuer.awsIam.stsRegions`" : ""].filter(Boolean).join(" and ")}: list the addresses in \`networkPolicy.issuerEgress.to\`. A NetworkPolicy cannot name a host, only addresses, so keep egress off for the issuer or allow the endpoints of your VPC.` : ""}`,
+    "",
+  ];
+}
+/** The README section of a stack with the archive tier: image, identity, egress and what is not supported (K-D6). */
+function archiveSection(
+  stack: ResolvedStack,
+  values: Record<string, YamlValue>,
+): string[] {
+  const workloads = values.workloads as Record<
+    string,
+    { roles: string[]; workloadIdentity?: boolean }
+  >;
+  const archive = Object.keys(workloads).find((id) =>
+    workloads[id]?.roles.includes("archive"),
+  );
+  if (archive === undefined) return [];
+  const release = stack.name;
+  const api = Object.keys(workloads).find(
+    (id) => workloads[id]?.workloadIdentity && id !== archive,
+  );
+  const image = values.archiveImage as { digest: string };
+  const jobs = hostedCronJobs(stack).filter((job) => job.role === "archive");
+  return [
+    "## Archive (workload identity only, K-D6)",
+    "",
+    `- The \`${archive}\` workload runs the archive worker (it pulls the \`archive.project\` queue) and the CronJobs ${jobs.map((job) => `\`${job.name}\``).join(", ")}${api ? `; the \`${api}\` workload reads the archive for federated queries` : ""}. Both run from the archive image (\`archiveImage\`: the base image plus DuckDB and its baked extensions): build it with \`docker build -f Dockerfile.archive\` from the build directory, push it, and pass its digest as \`--archive-image-digest\`.${image.digest ? "" : " This output has **no archive image digest**: the chart refuses to render until `archiveImage.digest` is set."}`,
+    `- **No static credential reaches the archive pod.** It has no access key, no HMAC key and no catalog client secret: the Secret keys above that it holds are its database user and the queue credential only. Its object store and catalog access is the cluster's workload identity, which you give it in the values (the stack file holds no account id):`,
+    "",
+    "```yaml",
+    "workloadIdentity:",
+    `  ${archive}:`,
+    "    mode: irsa                 # irsa | pod-identity | web-identity",
+    "    roleArn: arn:aws:iam::<account>:role/<archive role>",
+    "    region: <aws region of the catalog and the bucket>",
+    ...(api
+      ? [
+          `  ${api}:                      # read only role`,
+          "    mode: irsa",
+          "    roleArn: arn:aws:iam::<account>:role/<read role>",
+          "    region: <aws region>",
+        ]
+      : []),
+    "```",
+    "",
+    `  - \`irsa\` (EKS): the role goes on the ServiceAccount \`${release}-${archive}\` as \`eks.amazonaws.com/role-arn\`; the cluster's pod identity webhook injects the token. \`pod-identity\` (EKS): create the Pod Identity association for that ServiceAccount; the agent address \`169.254.170.23\` must be reachable. \`web-identity\` (any cluster whose service account issuer is an IAM OIDC identity provider, GKE and k3s included): the chart projects an audience-bound token (\`sts.amazonaws.com\`) into the pod only, and the engine exchanges it with STS.`,
+    "  - The role needs, on the table bucket or the Lakekeeper warehouse bucket, what the archive role does: read, write and delete. The API's role is read only.",
+    '- Supported: Amazon S3 Tables (SigV4 with the identity) and an Iceberg REST catalog without client authentication (Lakekeeper) over an AWS S3 bucket, both reached with the pod\'s AWS credentials. Refused at validation, naming K-D6: a catalog bearer token or OAuth2 client secret, `engine.s3` secrets, an S3 endpoint outside AWS, and GCS (the engine speaks the S3 API, which GCS accepts only with HMAC keys). The blob bucket is read through the same identity by the archive role, so it must be on AWS S3 too, and the blob selection must withhold its key pair from the archive role (`withholdKeysFrom: ["archive"]`).',
+    "- With `networkPolicy.egress.enabled`, list the addresses of the object store, the catalog and the STS endpoint (or the Pod Identity agent and your VPC endpoints) in `networkPolicy.archiveEgress.to`: it applies to the workloads that have an identity only, on top of `networkPolicy.egress.to`. A NetworkPolicy matches addresses, never host names.",
+    "- The default ServiceAccount token is not mounted in any archive pod; the only token is the audience-bound one of `web-identity`.",
+    "- Use `mode: per-topic` on the NATS queue: the archive workload pulls its own queue and the consumer never sees its messages.",
     "",
   ];
 }
@@ -199,6 +268,7 @@ function readme(
       : "None.",
     "",
     ...issuerSection(stack, values, secrets),
+    ...archiveSection(stack, values),
     "## What the platform does and does not enforce",
     "",
     "- Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.",

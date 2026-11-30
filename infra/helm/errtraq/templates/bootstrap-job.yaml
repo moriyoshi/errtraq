@@ -43,7 +43,7 @@ spec:
       {{- . | nindent 6 }}
       {{- end }}
       containers:
-        {{- include "errtraq.container" (dict "root" . "name" "bootstrap" "workload" $w "command" $w.command "probes" "none") | nindent 8 }}
+        {{- include "errtraq.container" (dict "root" . "name" "bootstrap" "workload" $w "identity" (dict) "command" $w.command "probes" "none") | nindent 8 }}
       volumes:
-        {{- include "errtraq.tmpVolume" . | nindent 8 }}
+        {{- include "errtraq.volumes" (dict "root" . "workload" $w "identity" (dict)) | nindent 8 }}
 {{- end }}

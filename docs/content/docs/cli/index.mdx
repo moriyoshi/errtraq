@@ -47,6 +47,7 @@ home directory scrubbed from paths.
 | `--module-base <prefix>` | `infra generate` | Git source prefix for `remote`. |
 | `--allow-missing-artifacts` | `infra generate` | Generate without a build. |
 | `--image-digest sha256:<digest>` | `infra generate` | Kubernetes stacks: the digest of the pushed image, written into the generated Helm values (overrides the stack's `imageDigest`). |
+| `--archive-image-digest sha256:<digest>` | `infra generate` | Kubernetes stacks with an archive: the digest of the archive image (`Dockerfile.archive`), written into the generated Helm values. See [Archive on Kubernetes](/docs/kubernetes/archive). |
 | `--remote` | `bootstrap` | Invoke the in-network bootstrap function instead of connecting directly. |
 | `--secret-name <name>` | `bootstrap` | Secrets Manager name for the DSN. Not accepted with `--remote`. |
 | `--ingest-url <url>` | `bootstrap` | Deployed ingest URL, without a DSN key. |

@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { resolveStack } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
-import { kubernetesDockerfile, kubernetesEntrySource } from "./build.js";
+import {
+  kubernetesArchiveDockerfile,
+  kubernetesDockerfile,
+  kubernetesEntrySource,
+} from "./build.js";
 import { MARKER_FILE, writeKubernetesRelease } from "./generate.js";
 
 describe("entry source and image", () => {
@@ -39,6 +43,51 @@ describe("entry source and image", () => {
     expect(text).toContain("USER node");
     expect(text).not.toMatch(/^(VOLUME|HEALTHCHECK|ENTRYPOINT)/m);
     expect(text).not.toMatch(/FROM .*:latest/);
+  });
+});
+
+describe("the archive image (K-D6)", () => {
+  it("imports the DuckDB engine in the entry of an engine workload only", () => {
+    const options = {
+      stackName: "s",
+      plan: "{selections:[]}",
+      specs: [],
+      kinds: {},
+      roles: ["archive"],
+      http: [],
+      timeoutMs: 1,
+      bootstrapPolicy: {},
+      indexed: false,
+    };
+    expect(
+      kubernetesEntrySource({ ...options, archiveEngine: true }),
+    ).toContain(
+      'import * as duckdbEngine from "@moriyoshi/errtraq-archive-iceberg/duckdb"',
+    );
+    expect(
+      kubernetesEntrySource({ ...options, archiveEngine: true }),
+    ).toContain("archiveEngine:duckdbEngine.create");
+    expect(kubernetesEntrySource(options)).not.toContain("duckdb");
+  });
+  it("bakes the extensions at build time and never installs them at run time", () => {
+    const text = kubernetesArchiveDockerfile({
+      functionIds: ["archive", "api"],
+      ui: "ui/site",
+      duckdbNodeApiVersion: "9.9.9",
+      extensionDirectory: "/opt/errtraq/duckdb-extensions",
+      extensionScript: "duckdb-extensions.mjs",
+    });
+    expect(text).toContain("@duckdb/node-api@9.9.9");
+    expect(text).toMatch(
+      /RUN mkdir -p \/opt\/errtraq\/duckdb-extensions && node duckdb-extensions.mjs install && node duckdb-extensions.mjs load/,
+    );
+    expect(text).toContain(
+      "COPY --chown=node:node archive/index.mjs /app/archive/index.mjs",
+    );
+    expect(text).toContain("USER node");
+    expect(text).not.toMatch(/^(VOLUME|HEALTHCHECK|ENTRYPOINT)/m);
+    // The install steps run before USER node: the image's extension directory is root-owned and read only to the pod.
+    expect(text.indexOf("install")).toBeLessThan(text.indexOf("USER node"));
   });
 });
 

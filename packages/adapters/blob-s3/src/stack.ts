@@ -165,13 +165,25 @@ export interface ExistingS3Options
   accessKeyId: VariableRef | EnvRef;
   secretAccessKey: VariableRef | EnvRef;
   sessionToken?: VariableRef | EnvRef;
+  /**
+   * Roles that never receive the key pair: the platform gives them the bucket through its workload
+   * identity instead (the Kubernetes archive role, K-D6), and its host supplies an `awsCredentials`
+   * binding when it builds the store. Every other role keeps the key pair.
+   */
+  withholdKeysFrom?: "archive"[];
 }
 /** An S3-compatible bucket that already exists; nothing is provisioned. */
 export function existingS3Blob(
   options: ExistingS3Options,
 ): AdapterSelection<Config> {
-  const { bucket, accessKeyId, secretAccessKey, sessionToken, ...rest } =
-    options;
+  const {
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    sessionToken,
+    withholdKeysFrom,
+    ...rest
+  } = options;
   const secrets = [accessKeyId, secretAccessKey, sessionToken].filter(
     (item): item is VariableRef | EnvRef => item !== undefined,
   );
@@ -191,6 +203,9 @@ export function existingS3Blob(
     purpose: "primary",
     value,
     ...(delivery === "value" ? { secretDelivery: "value" as const } : {}),
+    ...(withholdKeysFrom?.length
+      ? { withheldFrom: [...withholdKeysFrom] }
+      : {}),
   });
   const config = configSchema.parse({ ...rest, secretDelivery: delivery });
   return {

@@ -1,0 +1,155 @@
+---
+title: Archive on Kubernetes
+description: Run the archive tier on a cluster with workload identity only, and what is supported, refused and unproven.
+---
+
+The archive tier moves events older than a project's retention from the active store to an Iceberg table and serves
+federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On Kubernetes it has one rule, the owner's
+decision K-D6: **the archive workload reaches its object store and its catalog only through the cluster's workload
+identity, never through a static access key in a Secret.** There is no setting that relaxes it.
+
+## What runs
+
+A stack with an archive gets, besides the other workloads:
+
+| Object | What it does |
+| --- | --- |
+| `archive` Deployment | the archive worker: it pulls the `archive.project` queue, moves one project's old events per message, and creates the Iceberg table once at start |
+| CronJobs `archive-planner`, `retention`, `erasure-worker` | enqueue the per-project work, expire data and snapshots, and run the erasure ledger (the last only with a `subjectIndex`); they run in the `archive` workload, as on AWS Lambda |
+| `api` Deployment | unchanged, except that it reads the archive for federated queries, so it runs from the archive image and has a (read only) identity too |
+
+`cron` keeps `staged-recovery` and `bundle-cleanup`. The archive worker is its own workload and never shares a pod with another
+role; use `mode: "per-topic"` on the NATS queue so it pulls only its own queue.
+
+The DuckDB engine and its extensions (`httpfs`, `avro`, `iceberg`) live in a second image, `Dockerfile.archive`, which
+`errtraq build` writes next to the base `Dockerfile`: the base image plus the pinned DuckDB binding and the extensions baked at
+build time (nothing is installed at run time, so the pod needs no egress for it and `engine.extensionMode` must be
+`"preinstalled"`). Only the `archive` and `api` bundles are in it; ingest, consumer, cron, notifier and bootstrap keep the small
+image. Push both and pass both digests:
+
+```sh
+errtraq build --stack stacks/kubernetes-archive.ts
+docker build -t registry.example.com/errtraq/errtraq build/                          # Dockerfile
+docker build -f build/Dockerfile.archive -t registry.example.com/errtraq/errtraq-archive build/
+errtraq infra generate --stack stacks/kubernetes-archive.ts \
+  --image-digest sha256:<base digest> --archive-image-digest sha256:<archive digest>
+```
+
+## The stack
+
+```ts
+platform: kubernetes({
+  image: "registry.example.com/errtraq/errtraq",
+  archiveImage: "registry.example.com/errtraq/errtraq-archive",
+  roles: ["ingest", "api", "consumer", "cron", "archive", "bootstrap"],
+  split: ["ingest", "api", "consumer", "cron", "archive", "bootstrap"],
+  // ...
+}),
+blob: existingS3Blob({
+  bucket: "errtraq-events",
+  endpoint: "https://s3.us-east-1.amazonaws.com",
+  region: "us-east-1",
+  accessKeyId: variable("ERRTRAQ_S3_ACCESS_KEY_ID"),
+  secretAccessKey: variable("ERRTRAQ_S3_SECRET_ACCESS_KEY"),
+  withholdKeysFrom: ["archive"],               // the archive pod never receives the key pair
+}),
+archive: icebergArchive(
+  {
+    catalog: {
+      uri: "https://s3tables.us-east-1.amazonaws.com/iceberg",
+      warehouse: "arn:aws:s3tables:us-east-1:<account>:bucket/<table bucket>",
+      auth: { type: "sigv4", region: "us-east-1" },
+    },
+    engine: {
+      catalogType: "s3_tables",
+      extensionMode: "preinstalled",
+      extensionDirectory: IMAGE_EXTENSION_DIRECTORY,
+      memoryLimit: IMAGE_MEMORY_LIMIT,
+      threads: 2,
+    },
+  },
+  { workloadIdentity: true },                  // the grant is your cloud IAM, not an errtraq policy
+),
+```
+
+`stacks/kubernetes-archive.ts` in the repository is this stack in full. The `archive` role is added to `roles` and `split` for you
+when the stack has an archive, but `archiveImage` is required. Give the archive workload a database user of its own with
+`roleUsers: { archive: ... }` (see the per-role users in [operations](/docs/kubernetes/operations)).
+
+## Give the pods an identity
+
+The stack file names no account. The chart values do, per workload (`archive`, and `api` for the federated reads):
+
+```yaml
+workloadIdentity:
+  archive:
+    mode: irsa                 # irsa | pod-identity | web-identity
+    roleArn: arn:aws:iam::<account>:role/<archive role>
+    region: us-east-1
+  api:
+    mode: irsa
+    roleArn: arn:aws:iam::<account>:role/<read only role>
+    region: us-east-1
+```
+
+The render fails without an entry for each of them, and fails if the archive pod holds anything named like an access key, secret
+key, session token or HMAC key.
+
+| Mode | Cluster | What you do | What the chart renders |
+| --- | --- | --- | --- |
+| `irsa` | EKS | create the IAM role with a trust policy for the cluster's OIDC provider and the ServiceAccount `<release>-archive`; put its ARN in `roleArn` | the `eks.amazonaws.com/role-arn` annotation; EKS injects the token and `AWS_ROLE_ARN` |
+| `pod-identity` | EKS with the Pod Identity agent | create the association for the ServiceAccount `<release>-archive`; allow `169.254.170.23` in `networkPolicy.archiveEgress.to` | only `AWS_REGION`; the agent's webhook injects the credentials endpoint |
+| `web-identity` | any cluster whose service account issuer is registered as an IAM OIDC identity provider (GKE, k3s, self-managed) | register the issuer, create a role that trusts it for the ServiceAccount, put its ARN in `roleArn` | an audience-bound projected token (default audience `sts.amazonaws.com`) mounted read only at `/var/run/secrets/errtraq/aws`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE` |
+
+`gcpServiceAccount` adds `iam.gke.io/gcp-service-account` to the ServiceAccount (GKE Workload Identity). Nothing in the archive
+path uses Google credentials today (see below), so on GKE the way to reach AWS is `web-identity`.
+
+The default ServiceAccount token is not mounted in any pod. The only token an archive pod can have is the audience-bound one of
+`web-identity`, which is useful to AWS STS and to nothing else. The IAM role of the archive workload needs read, write and
+delete on the table bucket (or warehouse bucket) and on the event bucket; the API's needs read.
+
+In the pod the engine follows the chain: the container credential agent (Pod Identity), then `AssumeRoleWithWebIdentity`
+(IRSA or the projected token), cached until five minutes before expiry; DuckDB's S3 secret is renewed ahead of it. Static
+`AWS_*` keys in the environment are refused, not used.
+
+## Egress
+
+With `networkPolicy.egress.enabled`, `networkPolicy.egress.to` still lists the backing services, and
+`networkPolicy.archiveEgress.to` adds, for the workloads that have an identity only (`archive`, `api`), the object store, the
+catalog, the STS endpoint and the Pod Identity agent or metadata server. A NetworkPolicy matches addresses, not names: list the
+addresses of your VPC endpoints (S3, S3 Tables, STS) or of an egress proxy, or leave egress control off for these pods.
+
+## What works
+
+| Catalog | Object store | Credentials | Status |
+| --- | --- | --- | --- |
+| Amazon S3 Tables (SigV4) | the table bucket, and the event bucket on AWS S3 | the pod's AWS identity (`irsa`, `pod-identity`, `web-identity`) | supported |
+| Iceberg REST catalog without client authentication (for example Lakekeeper in the cluster, reachable only through the NetworkPolicy) | an AWS S3 bucket | the pod's AWS identity, used by the engine for the data files | supported |
+
+## What is refused, and why
+
+The stack fails validation, naming K-D6, for each of these:
+
+- **A catalog bearer token or OAuth2 client secret** (`catalog.auth.type` `bearer` or `oauth2`): the secret would live in a Secret
+  of the namespace. The DuckDB engine does not attach authenticated Lakekeeper catalogs in any case.
+- **`engine.s3` secret identifiers** (`accessKeyIdSecret`, `secretAccessKeySecret`, `sessionTokenSecret`): static keys.
+- **An S3 endpoint outside AWS** (MinIO, Ceph, R2, a private gateway) for the engine: the object store has no AWS identity to
+  federate to, so only keys would work.
+- **GCS**: the DuckDB engine talks to object stores through the S3 API, and GCS accepts that only with HMAC keys, which are static
+  credentials. GKE Workload Identity yields Google credentials, which the engine cannot use. Use S3 Tables or an AWS bucket, reached
+  with `web-identity` from GKE.
+- **Extensions installed at run time** or from another directory: the image bakes them, and the pod cannot write them.
+- **A blob selection that hands the archive pod its key pair**: add `withholdKeysFrom: ["archive"]`; the archive role then reads the
+  event bucket with the same identity, so that bucket must be on AWS S3 as well.
+- **Vended credentials**: Lakekeeper can issue short-lived storage credentials from its own workload identity, but the engine
+  attaches with `ACCESS_DELEGATION_MODE 'none'` and uses its own S3 secret, because the orphan sweep (list, read, delete) needs
+  credentials of its own anyway. Giving Lakekeeper's own storage access an identity is Lakekeeper's setup, not errtraq's.
+
+## What is not proven
+
+The offline checks cover the validation, the values, the chart render (security contexts, no static credential, the token only where
+it belongs), the credential chain against fake STS and agent endpoints, and the worker composition. The local-cluster lane checks
+that the API server accepts the archive release (server-side dry-run) but does not start the archive workloads: a local cluster has no
+workload identity and a static key must not stand in for one. Not run against real EKS, GKE, S3 Tables or Lakekeeper-over-S3: the
+real STS exchange and Pod Identity agent, the IAM trust and policy setup, the engine's behaviour under a renewed S3 secret, and the
+network egress addresses are for the operator to verify on a staging cluster.

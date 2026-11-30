@@ -90,6 +90,36 @@ spec:
     - to:
         {{- toYaml $root.Values.networkPolicy.issuerEgress.to | nindent 8 }}
 {{- end }}
+{{- /* The workloads with a cloud identity (K-D6) also reach the object store, the catalog and the identity endpoints; policies add up, so this is on top of egress.to. */}}
+{{- $identified := list }}
+{{- range $name, $w := $root.Values.workloads }}
+{{- if $w.workloadIdentity }}{{ $identified = append $identified $name }}{{ end }}
+{{- end }}
+{{- if and $identified $root.Values.networkPolicy.archiveEgress.to }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-archive-egress
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $root.Chart.Name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- toYaml $identified | nindent 10 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml $root.Values.networkPolicy.archiveEgress.to | nindent 8 }}
+{{- end }}
 {{- end }}
 {{- range $name, $w := .Values.workloads }}
 {{- if $w.port }}

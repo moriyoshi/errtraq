@@ -1,6 +1,7 @@
 import { utimes, writeFile } from "node:fs/promises";
 import {
   type ActiveStore,
+  type ArchiveStore,
   type BlobStore,
   constructDeployedPlan,
   createLevelLogger,
@@ -22,6 +23,7 @@ import {
   kubernetesRateLimit,
   listenPort,
 } from "./env.js";
+import { createArchiveCredentials } from "./identity.js";
 import { createEnvSecretSource } from "./secrets.js";
 import { createServer } from "./server.js";
 import {
@@ -45,6 +47,16 @@ export interface RoleEntryOptions {
   kinds: Readonly<Record<string, string>>;
   roles: readonly FunctionRole[];
   http: readonly FunctionRole[];
+  /**
+   * `create` of `@moriyoshi/errtraq-archive-iceberg/duckdb`, imported statically by the entry of
+   * a workload that runs from the archive image (the `archive` role and the API of a stack with
+   * an archive); absent everywhere else, which keeps the DuckDB binding out of the other bundles.
+   */
+  archiveEngine?: unknown;
+  /** Replaced by tests: the credential sources of the archive workload (fake STS and agent). */
+  archiveCredentialSources?: Parameters<
+    typeof createArchiveCredentials
+  >[0]["sources"];
   /** The worker timeout; sizes the erasure worker's budget. */
   timeoutMs?: number;
   createSubjectIndex?: SubjectIndexFactory;
@@ -87,6 +99,7 @@ interface Built {
     queue?: Queue;
     kv?: KV;
     signer?: PublicKeyTokenSigner;
+    archive?: ArchiveStore;
   };
   runtime(): Promise<RoleRuntime>;
   close(): Promise<void>;
@@ -102,12 +115,38 @@ async function build(
       throw new Error(`Unknown module ${name}`);
     return options.modules[name];
   };
+  // K-D6: the archive workloads (and the API's federated reads) get the DuckDB engine and the
+  // pod's workload identity from the host; the blob store of the archive role reads the bucket
+  // with the same identity because the platform withholds the key pair from it.
+  const archiveHost =
+    options.archiveEngine !== undefined &&
+    options.plan.selections.some((item) => item.id === "archive-iceberg");
+  const credentials = archiveHost
+    ? createArchiveCredentials({
+        plan: options.plan,
+        environment,
+        ...(options.archiveCredentialSources
+          ? { sources: options.archiveCredentialSources }
+          : {}),
+      })
+    : undefined;
   const built = await constructDeployedPlan(
     options.plan,
     environment,
     loader,
     logger,
     secretSource,
+    (selection) =>
+      credentials && selection.id === "archive-iceberg"
+        ? {
+            createEngine: options.archiveEngine,
+            awsCredentials: credentials,
+          }
+        : credentials &&
+            selection.kind === "blob" &&
+            options.roles.includes("archive")
+          ? { awsCredentials: credentials }
+          : {},
   );
   const adapters = Object.fromEntries(
     Object.entries(options.kinds).map(([kind, path]) => [
@@ -141,6 +180,10 @@ async function build(
         rateRejection: options.plan.rateRejection,
         rateLimit: kubernetesRateLimit(environment[INGEST_RATE_LIMIT_ENV]),
         adapters,
+        stackArchive: options.plan.archive === true,
+        ...(options.plan.archiveRetentionDays === undefined
+          ? {}
+          : { archiveRetentionDays: options.plan.archiveRetentionDays }),
         subjectIndex: options.plan.subjectIndex,
         alerts: options.plan.alerts,
         secretSource,
@@ -264,6 +307,15 @@ async function serve(
   try {
     built = await build(options, environment, logger);
     runtime = await built.runtime();
+    // The Iceberg table is created once, idempotently, by the one workload that writes it; the
+    // API and the jobs only read or append to a table that exists.
+    const archive = built.adapters.archive as
+      | { ensureTable?: () => Promise<{ created: boolean }> }
+      | undefined;
+    if (options.roles.includes("archive") && archive?.ensureTable) {
+      const { created } = await archive.ensureTable();
+      logger.info(created ? "Archive table created" : "Archive table exists");
+    }
     if (runtime.fetch) {
       const fetchHandler = runtime.fetch;
       pub = createServer((request) => fetchHandler(request), {

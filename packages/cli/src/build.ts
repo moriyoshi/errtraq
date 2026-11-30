@@ -47,6 +47,7 @@ import {
 } from "@moriyoshi/errtraq-platform-cloudflare/stack";
 import {
   KUBERNETES_ESBUILD_TARGET,
+  kubernetesArchiveDockerfile,
   kubernetesDockerfile,
   kubernetesEntrySource,
 } from "@moriyoshi/errtraq-platform-kubernetes/build";
@@ -102,6 +103,16 @@ for (const extension of extensions)
   await connection.run(\`\${load ? "LOAD" : "INSTALL"} \${extension}\`);
 console.log(process.argv[2], extensions.join(", "));
 `;
+}
+/** Whether a Kubernetes workload runs the DuckDB archive engine: the archive role, and the API reading the archive. */
+function runsArchiveEngine(
+  stack: StackConfig,
+  fn: { roles: readonly string[] },
+): boolean {
+  return (
+    stack.archive?.manifest.id === "archive-iceberg" &&
+    (fn.roles.includes("archive") || fn.roles.includes("api"))
+  );
 }
 /** Lambda base image tag (the Node major) of a runtime identifier. */
 function lambdaImageTag(runtime: string): string {
@@ -182,6 +193,8 @@ export interface BuildManifest {
   platform: string;
   artifacts: Record<string, BuildArtifact>;
   dockerfile?: "Dockerfile";
+  /** Kubernetes with an archive: the image of the archive and API workloads (DuckDB and its extensions). */
+  archiveDockerfile?: "Dockerfile.archive";
   /** The built web UI copied into `ui/` (see ui-build.ts); Terraform or the container reads it. */
   ui?: { directory: typeof UI_BUILD_DIRECTORY; assets: number };
 }
@@ -340,6 +353,10 @@ export async function buildStack(
     });
 
   const imageFunctions: string[] = [];
+  // Kubernetes (K-D6): the workloads that run the DuckDB engine (the archive role, and the API of
+  // a stack with an archive) are built into an image of their own; every other role keeps the
+  // small one.
+  const archiveImageFunctions: string[] = [];
   for (const fn of view.functions) {
     let entry: string;
     let image = false;
@@ -453,6 +470,7 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.cl
         timeoutMs: (fn.settings.timeoutSec ?? 30) * 1000,
         bootstrapPolicy: bootstrapRetentionPolicy(stack),
         indexed,
+        archiveEngine: runsArchiveEngine(stack, fn),
       });
     } else if (stack.platform.manifest.id === "cloudflare") {
       const plan = deployedPlan(stack, fn.id);
@@ -596,7 +614,10 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       );
     } else if (stack.platform.manifest.id === "kubernetes") {
       // The bundle is copied into the container image; there is no ZIP.
-      imageFunctions.push(fn.id);
+      (runsArchiveEngine(stack, fn)
+        ? archiveImageFunctions
+        : imageFunctions
+      ).push(fn.id);
       await rm(join(directory, "bundle.zip"), { force: true });
       manifest.artifacts[fn.id] = {
         path: relative(repo, join(directory, "index.mjs")).split(sep).join("/"),
@@ -719,17 +740,38 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
     }
   }
   if (stack.platform.manifest.id === "kubernetes") {
+    const ui = `${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY}`;
+    const apiIn = (ids: readonly string[]) =>
+      view.functions.some(
+        (fn) => ids.includes(fn.id) && fn.http.includes("api"),
+      );
     await rm(join(output, "Dockerfile"), { force: true });
     await writeFile(
       join(output, "Dockerfile"),
       kubernetesDockerfile({
         functionIds: imageFunctions,
-        ...(manifest.ui !== undefined
-          ? { ui: `${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY}` }
-          : {}),
+        ...(manifest.ui !== undefined && apiIn(imageFunctions) ? { ui } : {}),
       }),
     );
     manifest.dockerfile = "Dockerfile";
+    await rm(join(output, "Dockerfile.archive"), { force: true });
+    await rm(join(output, EXTENSION_SCRIPT), { force: true });
+    if (archiveImageFunctions.length) {
+      await writeFile(
+        join(output, "Dockerfile.archive"),
+        kubernetesArchiveDockerfile({
+          functionIds: archiveImageFunctions,
+          ...(manifest.ui !== undefined && apiIn(archiveImageFunctions)
+            ? { ui }
+            : {}),
+          duckdbNodeApiVersion: DUCKDB_NODE_API_VERSION,
+          extensionDirectory: IMAGE_EXTENSION_DIRECTORY,
+          extensionScript: EXTENSION_SCRIPT,
+        }),
+      );
+      await writeFile(join(output, EXTENSION_SCRIPT), extensionScript());
+      manifest.archiveDockerfile = "Dockerfile.archive";
+    }
   }
   if (stack.platform.manifest.id === "cloud-run") {
     await rm(join(output, "Dockerfile"), { force: true });

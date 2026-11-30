@@ -2,6 +2,7 @@
 {{- $root := . }}
 {{- range $job, $spec := .Values.cronJobs }}
 {{- $w := index $root.Values.workloads $spec.workload }}
+{{- $identity := include "errtraq.workloadIdentity" (dict "root" $root "name" $spec.workload "workload" $w) | fromJson }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -42,7 +43,7 @@ spec:
           {{- . | nindent 10 }}
           {{- end }}
           containers:
-            {{- include "errtraq.container" (dict "root" $root "name" "job" "workload" (omit $w "port") "command" $spec.command "probes" "none") | nindent 12 }}
+            {{- include "errtraq.container" (dict "root" $root "name" "job" "workload" (omit $w "port") "identity" $identity "command" $spec.command "probes" "none") | nindent 12 }}
           volumes:
-            {{- include "errtraq.tmpVolume" $root | nindent 12 }}
+            {{- include "errtraq.volumes" (dict "root" $root "workload" $w "identity" $identity) | nindent 12 }}
 {{- end }}

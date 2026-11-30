@@ -1,0 +1,1569 @@
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-default-deny
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-egress
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.20.0.0/16
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-archive-egress
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - api
+          - archive
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.30.1.0/24
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Source: errtraq/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: ingest
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+# Source: errtraq/templates/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: api
+---
+# Source: errtraq/templates/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: errtraq-ci-consumer
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: consumer
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: consumer
+---
+# Source: errtraq/templates/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: ingest
+
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/example-errtraq-api-read
+automountServiceAccountToken: false
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-archive
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: archive
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/example-errtraq-archive
+automountServiceAccountToken: false
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-consumer
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: consumer
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+automountServiceAccountToken: false
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-cron
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: cron
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+automountServiceAccountToken: false
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+automountServiceAccountToken: false
+---
+# Source: errtraq/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+# Source: errtraq/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+
+---
+# Source: errtraq/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: api
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      serviceAccountName: errtraq-ci-api
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: errtraq
+              app.kubernetes.io/instance: errtraq-ci
+              app.kubernetes.io/component: api
+      containers:
+        - name: api
+          image: "registry.example.com/errtraq/errtraq-archive@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/api/index.mjs
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_PORT
+              value: "8080"
+            - name: ERRTRAQ_HEALTH_PORT
+              value: "8081"
+            - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+              value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+            - name: ERRTRAQ_BLOB_BUCKET
+              value: "errtraq-events"
+            - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+              value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "info"
+            - name: ERRTRAQ_POSTGRES_SECRET_API
+              value: "ERRTRAQ_DATABASE_URL_API"
+            - name: ERRTRAQ_PUBLIC_API_URL
+              value: "https://errtraq.example.com"
+            - name: ERRTRAQ_PUBLIC_INGEST_URL
+              value: "https://ingest.example.com"
+            - name: ERRTRAQ_DATABASE_URL_API
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_API
+            - name: ERRTRAQ_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_ACCESS_KEY_ID
+            - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+            - name: AWS_REGION
+              value: "us-east-1"
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Source: errtraq/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errtraq-ci-archive
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: archive
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: archive
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: archive
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      serviceAccountName: errtraq-ci-archive
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 330
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: errtraq
+              app.kubernetes.io/instance: errtraq-ci
+              app.kubernetes.io/component: archive
+      containers:
+        - name: archive
+          image: "registry.example.com/errtraq/errtraq-archive@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/archive/index.mjs
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_BLOB_BUCKET
+              value: "errtraq-events"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "info"
+            - name: ERRTRAQ_POSTGRES_SECRET_ARCHIVE
+              value: "ERRTRAQ_DATABASE_URL_ARCHIVE"
+            - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_CREDENTIALS
+              value: "ERRTRAQ_NATS_CREDENTIALS"
+            - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_STREAM
+              value: "errtraq_archive_project"
+            - name: ERRTRAQ_DATABASE_URL_ARCHIVE
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_ARCHIVE
+            - name: ERRTRAQ_NATS_CREDENTIALS
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_NATS_CREDENTIALS
+            - name: AWS_REGION
+              value: "us-east-1"
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/errtraq-alive"]
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/errtraq-alive) )) -lt 120"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 1024Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Source: errtraq/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errtraq-ci-consumer
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: consumer
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: consumer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: consumer
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      serviceAccountName: errtraq-ci-consumer
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: errtraq
+              app.kubernetes.io/instance: errtraq-ci
+              app.kubernetes.io/component: consumer
+      containers:
+        - name: consumer
+          image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/consumer/index.mjs
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+              value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+            - name: ERRTRAQ_BLOB_BUCKET
+              value: "errtraq-events"
+            - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+              value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "info"
+            - name: ERRTRAQ_POSTGRES_SECRET_CONSUMER
+              value: "ERRTRAQ_DATABASE_URL_CONSUMER"
+            - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
+              value: "ERRTRAQ_NATS_CREDENTIALS"
+            - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
+              value: "errtraq_ingest"
+            - name: ERRTRAQ_DATABASE_URL_CONSUMER
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_CONSUMER
+            - name: ERRTRAQ_NATS_CREDENTIALS
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_NATS_CREDENTIALS
+            - name: ERRTRAQ_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_ACCESS_KEY_ID
+            - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/errtraq-alive"]
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/errtraq-alive) )) -lt 120"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Source: errtraq/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: ingest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: ingest
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      serviceAccountName: errtraq-ci-ingest
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: errtraq
+              app.kubernetes.io/instance: errtraq-ci
+              app.kubernetes.io/component: ingest
+      containers:
+        - name: ingest
+          image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/ingest/index.mjs
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_PORT
+              value: "8080"
+            - name: ERRTRAQ_HEALTH_PORT
+              value: "8081"
+            - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+              value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+            - name: ERRTRAQ_BLOB_BUCKET
+              value: "errtraq-events"
+            - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+              value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+            - name: ERRTRAQ_INGEST_RATE_LIMIT
+              value: "60"
+            - name: ERRTRAQ_KV_REDIS_SECRET
+              value: "ERRTRAQ_REDIS_URL"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "info"
+            - name: ERRTRAQ_POSTGRES_SECRET_INGEST
+              value: "ERRTRAQ_DATABASE_URL_INGEST"
+            - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
+              value: "ERRTRAQ_NATS_CREDENTIALS"
+            - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
+              value: "errtraq_ingest"
+            - name: ERRTRAQ_DATABASE_URL_INGEST
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_INGEST
+            - name: ERRTRAQ_NATS_CREDENTIALS
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_NATS_CREDENTIALS
+            - name: ERRTRAQ_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_REDIS_URL
+            - name: ERRTRAQ_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_ACCESS_KEY_ID
+            - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+
+---
+# Source: errtraq/templates/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: api
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: errtraq-ci-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+# Source: errtraq/templates/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: errtraq-ci-consumer
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: consumer
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: errtraq-ci-consumer
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+# Source: errtraq/templates/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: errtraq-ci-ingest
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: errtraq-ci-cron-archive-planner
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: archive
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: archive-planner
+spec:
+  schedule: "0 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: archive
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: archive-planner
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-archive
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 330
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq-archive@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/archive/index.mjs
+                - --job
+                - archive-planner
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_ARCHIVE
+                  value: "ERRTRAQ_DATABASE_URL_ARCHIVE"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_STREAM
+                  value: "errtraq_archive_project"
+                - name: ERRTRAQ_DATABASE_URL_ARCHIVE
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_DATABASE_URL_ARCHIVE
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: AWS_REGION
+                  value: "us-east-1"
+              resources:
+                limits:
+                  memory: 1024Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: errtraq-ci-cron-bundle-cleanup
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: cron
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: bundle-cleanup
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: cron
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: bundle-cleanup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-cron
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/cron/index.mjs
+                - --job
+                - bundle-cleanup
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+                  value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+                  value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
+                  value: "errtraq_ingest"
+                - name: ERRTRAQ_DATABASE_URL_CRON
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_DATABASE_URL_CRON
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: ERRTRAQ_S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_S3_ACCESS_KEY_ID
+                - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: errtraq-ci-cron-retention
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: archive
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: retention
+spec:
+  schedule: "15 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: archive
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: retention
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-archive
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 330
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq-archive@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/archive/index.mjs
+                - --job
+                - retention
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_ARCHIVE
+                  value: "ERRTRAQ_DATABASE_URL_ARCHIVE"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_STREAM
+                  value: "errtraq_archive_project"
+                - name: ERRTRAQ_DATABASE_URL_ARCHIVE
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_DATABASE_URL_ARCHIVE
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: AWS_REGION
+                  value: "us-east-1"
+              resources:
+                limits:
+                  memory: 1024Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: errtraq-ci-cron-staged-recovery
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: cron
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: staged-recovery
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: cron
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: staged-recovery
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-cron
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/cron/index.mjs
+                - --job
+                - staged-recovery
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+                  value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+                  value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
+                  value: "errtraq_ingest"
+                - name: ERRTRAQ_DATABASE_URL_CRON
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_DATABASE_URL_CRON
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: ERRTRAQ_S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_S3_ACCESS_KEY_ID
+                - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+
+---
+# Source: errtraq/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: errtraq-ci
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/managed-by: Helm
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - ingest.example.com
+        - errtraq.example.com
+      secretName: errtraq-tls
+  rules:
+    - host: ingest.example.com
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: errtraq-ci-ingest
+                port:
+                  name: http
+    - host: errtraq.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: errtraq-ci-api
+                port:
+                  name: http
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-bootstrap
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: bootstrap
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation
+automountServiceAccountToken: false
+
+---
+# Source: errtraq/templates/bootstrap-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: errtraq-ci-bootstrap
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: bootstrap
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: bootstrap
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      restartPolicy: Never
+      serviceAccountName: errtraq-ci-bootstrap
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/bootstrap/index.mjs
+            - --bootstrap
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_BOOTSTRAP_ORG_SLUG
+              value: "default"
+            - name: ERRTRAQ_BOOTSTRAP_PROJECT_SLUG
+              value: "default"
+            - name: ERRTRAQ_BOOTSTRAP_SECRET_NAME
+              value: "errtraq-bootstrap"
+            - name: ERRTRAQ_KV_REDIS_SECRET
+              value: "ERRTRAQ_REDIS_URL"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "info"
+            - name: ERRTRAQ_POSTGRES_SECRET
+              value: "ERRTRAQ_DATABASE_URL"
+            - name: ERRTRAQ_POSTGRES_SECRET_API
+              value: "ERRTRAQ_DATABASE_URL_API"
+            - name: ERRTRAQ_POSTGRES_SECRET_ARCHIVE
+              value: "ERRTRAQ_DATABASE_URL_ARCHIVE"
+            - name: ERRTRAQ_POSTGRES_SECRET_CONSUMER
+              value: "ERRTRAQ_DATABASE_URL_CONSUMER"
+            - name: ERRTRAQ_POSTGRES_SECRET_CRON
+              value: "ERRTRAQ_DATABASE_URL_CRON"
+            - name: ERRTRAQ_POSTGRES_SECRET_INGEST
+              value: "ERRTRAQ_DATABASE_URL_INGEST"
+            - name: ERRTRAQ_PUBLIC_INGEST_URL
+              value: "https://ingest.example.com"
+            - name: ERRTRAQ_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL
+            - name: ERRTRAQ_DATABASE_URL_API
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_API
+            - name: ERRTRAQ_DATABASE_URL_ARCHIVE
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_ARCHIVE
+            - name: ERRTRAQ_DATABASE_URL_CONSUMER
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_CONSUMER
+            - name: ERRTRAQ_DATABASE_URL_CRON
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_CRON
+            - name: ERRTRAQ_DATABASE_URL_INGEST
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_DATABASE_URL_INGEST
+            - name: ERRTRAQ_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-k8s-archive-secrets
+                  key: ERRTRAQ_REDIS_URL
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+

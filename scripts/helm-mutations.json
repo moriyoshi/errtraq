@@ -146,5 +146,54 @@
     "file": "templates/_helpers.tpl",
     "find": "{{- range $name := .workload.secrets }}",
     "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_DATABASE_URL\")) }}"
+  },
+  {
+    "name": "archive-irsa-annotation-dropped",
+    "fixture": "archive",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- $_ := set $a \"eks.amazonaws.com/role-arn\" .roleArn -}}",
+    "replace": ""
+  },
+  {
+    "name": "archive-image-for-every-workload",
+    "fixture": "archive",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- if eq (default \"\" $w.imageVariant) \"archive\" }}",
+    "replace": "{{- if true }}"
+  },
+  {
+    "name": "archive-token-audience-default-token",
+    "fixture": "archive-web-identity",
+    "file": "templates/_helpers.tpl",
+    "find": "(default \"sts.amazonaws.com\" $id.audience)",
+    "replace": "(default \"kubernetes.default.svc\" $id.audience)"
+  },
+  {
+    "name": "archive-token-on-every-pod",
+    "fixture": "archive-web-identity",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- if eq (default \"\" .identity.mode) \"web-identity\" }}\n{{- /* A projected token",
+    "replace": "{{- if true }}\n{{- /* A projected token"
+  },
+  {
+    "name": "archive-egress-selects-every-identity-workload-but-one",
+    "fixture": "archive",
+    "file": "templates/networkpolicy.yaml",
+    "find": "{{- toYaml $identified | nindent 10 }}",
+    "replace": "{{- toYaml (list \"archive\") | nindent 10 }}"
+  },
+  {
+    "name": "archive-token-mount-writable",
+    "fixture": "archive-web-identity",
+    "file": "templates/_helpers.tpl",
+    "find": "      mountPath: /var/run/secrets/errtraq/aws\n      readOnly: true",
+    "replace": "      mountPath: /var/run/secrets/errtraq/aws"
+  },
+  {
+    "name": "archive-static-object-store-key-delivered",
+    "fixture": "archive",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- range $name := .workload.secrets }}",
+    "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_S3_ACCESS_KEY_ID\")) }}"
   }
 ]

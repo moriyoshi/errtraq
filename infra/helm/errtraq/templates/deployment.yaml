@@ -1,5 +1,6 @@
 {{- $root := . }}
 {{- range $name, $w := .Values.workloads }}
+{{- $identity := include "errtraq.workloadIdentity" (dict "root" $root "name" $name "workload" $w) | fromJson }}
 {{- /* A workload whose only role is cron runs as the CronJobs (they borrow its image command, env and secrets); no pod stays up, so no Deployment. */}}
 {{- if not (and (eq (len $w.roles) 1) (has "cron" $w.roles)) }}
 ---
@@ -59,8 +60,8 @@ spec:
               {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 14 }}
       {{- end }}
       containers:
-        {{- include "errtraq.container" (dict "root" $root "name" $name "workload" $w "command" $w.command "probes" (ternary "http" "heartbeat" (not (empty $w.port)))) | nindent 8 }}
+        {{- include "errtraq.container" (dict "root" $root "name" $name "workload" $w "identity" $identity "command" $w.command "probes" (ternary "http" "heartbeat" (not (empty $w.port)))) | nindent 8 }}
       volumes:
-        {{- include "errtraq.tmpVolume" $root | nindent 8 }}
+        {{- include "errtraq.volumes" (dict "root" $root "workload" $w "identity" $identity) | nindent 8 }}
 {{- end }}
 {{- end }}

@@ -161,6 +161,8 @@ export interface InfraOptions {
   moduleVersion?: string;
   /** Kubernetes only: `sha256:...` of the pushed image; overrides the stack's `imageDigest`. */
   imageDigest?: string;
+  /** Kubernetes with an archive: `sha256:...` of the archive image (Dockerfile.archive). */
+  archiveImageDigest?: string;
 }
 async function resolveModules(
   stack: ResolvedStack,
@@ -222,6 +224,9 @@ export async function generateInfra(
       generate: {
         ...(infraOptions.imageDigest !== undefined
           ? { imageDigest: infraOptions.imageDigest }
+          : {}),
+        ...(infraOptions.archiveImageDigest !== undefined
+          ? { archiveImageDigest: infraOptions.archiveImageDigest }
           : {}),
       },
     });

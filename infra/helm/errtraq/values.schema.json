@@ -91,7 +91,10 @@
         "secrets": {
           "type": "array",
           "items": { "$ref": "#/definitions/envName" }
-        }
+        },
+        "imageVariant": { "enum": ["archive"] },
+        "workloadIdentity": { "type": "boolean" },
+        "tmpSizeLimit": { "$ref": "#/definitions/quantity" }
       }
     }
   },
@@ -121,10 +124,58 @@
         "pullSecrets": { "type": "array", "items": { "type": "object" } }
       }
     },
+    "archiveImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*$"
+        },
+        "digest": { "type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$" },
+        "tag": { "type": "string", "not": { "enum": ["latest"] } }
+      }
+    },
     "workloads": {
       "type": "object",
       "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,15}$" },
       "additionalProperties": { "$ref": "#/definitions/workload" }
+    },
+    "workloadIdentity": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,15}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": { "enum": ["irsa", "pod-identity", "web-identity"] },
+          "roleArn": {
+            "type": "string",
+            "pattern": "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)?$"
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^([a-z]{2}(-[a-z]+)+-[0-9])?$"
+          },
+          "audience": { "type": "string", "minLength": 1 },
+          "tokenExpirationSeconds": {
+            "type": "integer",
+            "minimum": 600,
+            "maximum": 86400
+          },
+          "gcpServiceAccount": { "type": "string" },
+          "serviceAccount": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
     },
     "cronJobs": {
       "type": "object",
@@ -267,6 +318,13 @@
           "properties": {
             "to": { "type": "array", "items": { "type": "object" } }
           }
+        },
+        "archiveEgress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": { "type": "array", "items": { "type": "object" } }
+          }
         }
       }
     },
@@ -338,6 +396,12 @@
           },
           "image": {
             "required": ["repository", "digest"],
+            "properties": {
+              "digest": { "pattern": "^sha256:[a-f0-9]{64}$" },
+              "tag": { "maxLength": 0 }
+            }
+          },
+          "archiveImage": {
             "properties": {
               "digest": { "pattern": "^sha256:[a-f0-9]{64}$" },
               "tag": { "maxLength": 0 }

@@ -38,6 +38,21 @@ only, and `issuer.serviceAccount.automountToken` is the single opt-in to a mount
 workload). `networkPolicy.issuerEgress.to` lists the addresses it may reach (KMS, STS) when egress control is on. See the
 Kubernetes token issuer page of the docs.
 
+## The archive workloads and their cloud identity (K-D6)
+
+A stack with an archive generates an `archive` workload (the `archive.project` worker as a Deployment, and the planner,
+`retention` and `erasure-worker` as CronJobs) and marks it, and the API, `imageVariant: archive` and `workloadIdentity: true`.
+Those two workloads run from `archiveImage` (the base image plus DuckDB and its baked extensions; the other roles keep the small
+`image`), the archive one with a larger `/tmp` for DuckDB. They reach the object store and the Iceberg catalog through the cluster's
+workload identity and never through a static key: `workloadIdentity.<workload>` (`mode: irsa | pod-identity | web-identity`, `roleArn`,
+`region`, optionally `gcpServiceAccount`) is required for each, and the chart refuses to render without it or when the archive pod
+holds anything named like an access key, secret key, session token or HMAC key. `irsa` puts `eks.amazonaws.com/role-arn` on the
+workload's ServiceAccount; `web-identity` projects an audience-bound token (default `sts.amazonaws.com`) at
+`/var/run/secrets/errtraq/aws/token` for AWS STS, on any cluster whose service account issuer is an IAM OIDC identity provider;
+`pod-identity` renders only `AWS_REGION` (create the association for the ServiceAccount). No pod mounts the default ServiceAccount
+token. `networkPolicy.archiveEgress.to` is the extra egress of those workloads (object store, catalog, STS, the Pod Identity agent).
+`node scripts/helm-check.mjs` asserts all of it (fixtures `archive` and `archive-web-identity`).
+
 ## Values
 
 `values.yaml` documents the defaults; `values.schema.json` is checked by `helm lint` and by `helm install`. With

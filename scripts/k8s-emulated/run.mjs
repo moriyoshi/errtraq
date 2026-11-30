@@ -969,6 +969,169 @@ try {
       `${d.metadata.name} ready after upgrade`,
     );
   log("helm upgrade with the pre-upgrade hook succeeded");
+
+  // 8. The archive role (K-D6). A local cluster has no workload identity (no IAM, no OIDC
+  //    federation, no S3 Tables), and no static key may stand in for one, so the archive workloads
+  //    are not started here. What a local cluster can prove is that its API server accepts the
+  //    archive release and what it would run: a server-side dry-run of the rendered chart in this
+  //    namespace (nothing is created), checked on the objects as the server returns them.
+  const archiveRelease = join(scratch, "archive-release");
+  const digestA = `sha256:${"a".repeat(64)}`;
+  const digestB = `sha256:${"b".repeat(64)}`;
+  must(
+    run(
+      process.execPath,
+      [
+        cli,
+        "infra",
+        "generate",
+        "--stack",
+        "stacks/kubernetes-archive.ts",
+        "--out",
+        archiveRelease,
+        "--image-digest",
+        digestA,
+        "--archive-image-digest",
+        digestB,
+      ],
+      { cwd: root, env },
+    ),
+    "errtraq infra generate (archive)",
+  );
+  const archiveOverlay = join(scratch, "archive.values.yaml");
+  writeFileSync(
+    archiveOverlay,
+    JSON.stringify({
+      workloadIdentity: {
+        archive: {
+          mode: "web-identity",
+          roleArn: "arn:aws:iam::000000000000:role/example-errtraq-archive",
+          region: "us-east-1",
+          gcpServiceAccount:
+            "errtraq-archive@example-project.iam.gserviceaccount.com",
+        },
+        api: { mode: "pod-identity", region: "us-east-1" },
+      },
+      networkPolicy: {
+        enabled: true,
+        ingressFrom: [
+          { namespaceSelector: { matchLabels: { team: "ingress" } } },
+        ],
+        egress: { enabled: true, to: [{ ipBlock: { cidr: "10.20.0.0/16" } }] },
+        archiveEgress: { to: [{ ipBlock: { cidr: "10.30.1.0/24" } }] },
+      },
+    }),
+  );
+  const manifests = must(
+    run("helm", [
+      "template",
+      "errtraq-arch",
+      join(root, "infra/helm/errtraq"),
+      "--namespace",
+      namespace,
+      "-f",
+      join(archiveRelease, "values.generated.yaml"),
+      "-f",
+      archiveOverlay,
+    ]),
+    "helm template (archive)",
+  );
+  const dryRun = JSON.parse(
+    must(
+      inNs(["apply", "--dry-run=server", "-o", "json", "-f", "-"], {
+        input: manifests,
+      }),
+      "kubectl apply --dry-run=server (archive release)",
+    ),
+  );
+  const objects = dryRun.kind === "List" ? dryRun.items : [dryRun];
+  const named = (kind, name) =>
+    objects.find((o) => o.kind === kind && o.metadata.name === name);
+  const staticKey =
+    /(^|_)(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|HMAC)(_|$)|^AWS_(ACCESS|SECRET|SESSION)/;
+  const archiveDeployment = named("Deployment", "errtraq-arch-archive");
+  assert.ok(archiveDeployment, "the archive Deployment is accepted");
+  const archivePods = [
+    archiveDeployment.spec.template,
+    ...objects
+      .filter(
+        (o) =>
+          o.kind === "CronJob" &&
+          o.spec.jobTemplate.spec.template.metadata.labels[
+            "app.kubernetes.io/component"
+          ] === "archive",
+      )
+      .map((o) => o.spec.jobTemplate.spec.template),
+  ];
+  assert.deepEqual(
+    objects
+      .filter((o) => o.kind === "CronJob")
+      .map((o) => o.metadata.name)
+      .sort(),
+    [
+      "errtraq-arch-cron-archive-planner",
+      "errtraq-arch-cron-bundle-cleanup",
+      "errtraq-arch-cron-retention",
+      "errtraq-arch-cron-staged-recovery",
+    ],
+    "the archive jobs and the cron jobs are accepted",
+  );
+  for (const pod of archivePods) {
+    const container = pod.spec.containers[0];
+    assert.match(
+      container.image,
+      /errtraq-archive@sha256:b{64}$/,
+      "the archive pods run the archive image",
+    );
+    assert.equal(pod.spec.serviceAccountName, "errtraq-arch-archive");
+    assert.equal(pod.spec.automountServiceAccountToken, false);
+    const token = pod.spec.volumes.find((v) => v.name === "errtraq-aws-token");
+    assert.equal(
+      token?.projected.sources[0].serviceAccountToken.audience,
+      "sts.amazonaws.com",
+      "the audience-bound token is projected",
+    );
+    const env = Object.fromEntries(
+      container.env.map((e) => [e.name, e.value ?? e.valueFrom]),
+    );
+    assert.equal(
+      env.AWS_WEB_IDENTITY_TOKEN_FILE,
+      "/var/run/secrets/errtraq/aws/token",
+    );
+    for (const entry of container.env) {
+      assert.ok(!staticKey.test(entry.name), `${entry.name} in an archive pod`);
+      const key = entry.valueFrom?.secretKeyRef?.key ?? "";
+      assert.ok(!staticKey.test(key), `Secret key ${key} in an archive pod`);
+    }
+  }
+  const archiveAccount = named("ServiceAccount", "errtraq-arch-archive");
+  assert.equal(
+    archiveAccount.metadata.annotations["iam.gke.io/gcp-service-account"],
+    "errtraq-archive@example-project.iam.gserviceaccount.com",
+  );
+  // The API reads the archive through an EKS Pod Identity association: no token volume at all.
+  const apiPod = named("Deployment", "errtraq-arch-api").spec.template;
+  assert.ok(
+    !(apiPod.spec.volumes ?? []).some((v) => v.projected),
+    "no token projected into the API pod",
+  );
+  assert.match(apiPod.spec.containers[0].image, /errtraq-archive@/);
+  // Only the archive and the API are on the archive image, and only those two have an identity.
+  for (const o of objects.filter((o) => o.kind === "Deployment")) {
+    const image = o.spec.template.spec.containers[0].image;
+    assert.equal(
+      /errtraq-archive@/.test(image),
+      ["errtraq-arch-archive", "errtraq-arch-api"].includes(o.metadata.name),
+      `${o.metadata.name} image ${image}`,
+    );
+  }
+  assert.ok(
+    named("NetworkPolicy", "errtraq-arch-archive-egress"),
+    "the archive egress policy is accepted",
+  );
+  log(
+    "archive release: accepted by the API server (server-side dry-run), archive image, identity annotation and audience-bound token present, no static key; the workloads themselves need a real workload identity and are not started here",
+  );
   console.log(
     `PASS: k8s-emulated (${context}, ${strategy}) in ${((Date.now() - started) / 1000).toFixed(0)}s`,
   );

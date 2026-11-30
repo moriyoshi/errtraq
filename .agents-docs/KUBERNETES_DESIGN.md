@@ -20,7 +20,7 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
 - K-D5 (2026-11-30). KEDA scaling values: postponed (owner: "postpone it").
 - K-D6 (2026-11-30). Archive role on Kubernetes: "support only workload identity scenarios". The archive workload reaches
   its object store and catalog only through the cluster's workload identity (EKS IRSA or Pod Identity, GKE Workload
-  Identity), never through static access keys in a Secret.
+  Identity), never through static access keys in a Secret. **Implemented 2026-11-30 (K8s-e2)**: see section 3.4.
 - K-D7 (2026-11-30). Per-role database users: open. The owner asked what necessitates them; the answer given is that it
   is defence in depth (today every role shares one database user, so a compromised internet-facing pod could read or
   delete everything), not a functional need. Decided the same day, verbatim: "Land ingestion role and others first."
@@ -66,7 +66,7 @@ binds standalone). So a physical function maps one to one to a Kubernetes worklo
 | `consumer`, `record`, `notifier` | Deployment, no Service | long-lived pull workers (`PullSource.run`); HPA on CPU, or on queue depth through KEDA when the operator has it (optional values, not a dependency) |
 | `cron` | **CronJob per job** in `CRON_JOBS` (`stack-model.ts`) | each runs one job and exits; `concurrencyPolicy: Forbid` gives mutual exclusion without leader election |
 | `bootstrap` | Helm hook Job (`post-install`, `pre-upgrade`) | runs `bootstrapDeployed` (migrations, first org, project, DSN key); see 1.3 |
-| `archive` (later) | Deployment (planner/worker) | out of scope at first, section 3.4 |
+| `archive` | Deployment (the `archive.project` worker) plus CronJobs (`archive-planner`, `retention`, `erasure-worker`) | its own workload, never shared; runs from the archive image with a workload identity, section 3.4 |
 
 Default split: `ingest`, `api`, `consumer` separate, `cron` as CronJobs, `bootstrap` as a hook. `split: []` collapses all
 long-lived roles into one Deployment named `shared` (the same physical-function rule as on Lambda); that is the small-install
@@ -233,12 +233,42 @@ objects accumulate, not data loss.
 
 `blob-fs` on a PVC is valid only in single-pod mode (K8s-a): a ReadWriteOnce volume cannot be shared by the split Deployments.
 
-### 3.4 Archive
+### 3.4 Archive (K-D6, implemented as K8s-e2)
 
-`archive-iceberg` needs an Iceberg REST catalog (Lakekeeper, Polaris, a cloud catalog) and an object store; the DuckDB engine
-image layer exists for standalone and AWS (`build.ts`, `M4_PLAN.md`). It runs as the `archive` role (Deployment, plus its
-cron jobs as CronJobs) and could be wired to an in-cluster Lakekeeper or an external one. **Out of scope until K8s-d**, and
-only after queue and platform work: the archive role has its own always-split requirements and an image variant.
+`archive-iceberg` needs an Iceberg REST catalog (Lakekeeper, Polaris, a cloud catalog) and an object store; it runs the DuckDB
+engine. Owner decision K-D6: workload identity only. What was built:
+
+- **Workloads.** The `archive` role is its own workload (the platform manifest sets `dedicatedArchiveRole`, so core routes the
+  `archive.project` topic to it and adds the role to `roles` and `split`, as on function platforms; `topicRoute` and the cron
+  job roles take the flag). The Deployment is the pull worker (heartbeat probe, `memoryMb` 1024, `timeoutSec` 300 sizing the lease
+  and the termination grace). `archive-planner`, `retention` and `erasure-worker` are CronJobs that run in the archive workload,
+  the split Lambda uses; `cron` keeps `staged-recovery` and `bundle-cleanup`. The archive entry creates the Iceberg table once at
+  start (`ensureTable`). The API of a stack with an archive reads it for federated queries.
+- **Image.** Two images: the base image, and `Dockerfile.archive` (base plus the pinned `@duckdb/node-api` and the extensions baked
+  with the Lambda recipe, `extensionMode: "preinstalled"`), holding only the `archive` and `api` bundles. One image was rejected:
+  the engine is a native binding the internet-facing ingest pod would carry for nothing. The chart picks the image per workload
+  (`imageVariant: archive`, `archiveImage`).
+- **No static credential, by construction.** (1) `archiveProblem` (a platform hook in core, run during stack validation) refuses
+  a catalog bearer token or OAuth2 client secret, `engine.s3` secret identifiers, an S3 endpoint outside AWS, GCS, extensions not
+  baked, and a selection that did not opt in with `icebergArchive(config, { workloadIdentity: true })` (the new
+  `adapterAuthorization: "workload-identity"`, which also lets the `iam` authorization accept a null policy where the platform
+  says `workloadIdentity`). (2) A binding can be withheld from a role (`Binding.withheldFrom`): `existingS3Blob({ withholdKeysFrom:
+  ["archive"] })` keeps its key pair out of the archive pod, whose blob store then signs with the host's credentials
+  (`bindings.awsCredentials`). (3) The values generator throws if an archive workload would receive a name that looks like a key,
+  the chart refuses the same, `helm-check` asserts it on the render. (4) The runtime refuses static `AWS_*` keys in the pod.
+- **Credentials.** The chain of `signer-aws-kms` (Pod Identity agent, `AssumeRoleWithWebIdentity`) moved to
+  `@moriyoshi/errtraq-aws-signing` (`credentialProvider`) and both use it; it now carries the expiry so the engine renews its S3
+  secret. The entry gives `archive-iceberg` (SigV4 catalog and S3 secret) and, for the archive role, `blob-s3` that provider.
+- **Identity in the chart.** `workloadIdentity.<workload>` (required for the archive and API workloads): `irsa` (annotation),
+  `pod-identity` (association is out of band), `web-identity` (an audience-bound projected token, mounted in those pods only).
+  The default ServiceAccount token is mounted nowhere: the owner brief asked for it on archive pods, but nothing there reads it
+  (IRSA and Pod Identity inject their own volumes), so only the audience-bound token exists. `networkPolicy.archiveEgress.to` is the
+  extra egress of those two workloads.
+- **Supported:** S3 Tables over SigV4, and an unauthenticated REST catalog (Lakekeeper) over an AWS S3 bucket, both with the pod's
+  AWS identity (from GKE through `web-identity`). **Refused:** everything that needs a static key, GCS (the engine speaks the S3 API;
+  GCS takes it only with HMAC keys), vended credentials (the engine attaches with `ACCESS_DELEGATION_MODE 'none'`).
+- **Not proven** (no cloud account): the real STS exchange, EKS Pod Identity, an IAM role and trust setup, S3 Tables, Lakekeeper
+  over S3, the NetworkPolicy addresses. The lane does a server-side dry-run of the archive release and does not start the pods.
 
 ### 3.5 Queue: the gap
 
@@ -441,7 +471,7 @@ Names `K8s-a` to `K8s-e`. Each is independently useful and offline-testable unle
   restart test), documented in `ARCHITECTURE.md` "Opt-in and emulated lanes". Can be done together with K8s-c if the owner has
   `kind`.
 - **K8s-e, hardening and breadth**: per-role database users (`roleUsers`; every store-touching role done in Postgres `secret` mode; RDS iam and Cloud SQL narrowing open), KEDA scaler values, `queue-redis` if wanted,
-  the issuer role (token issuer) as a workload (done as K8s-e1, 2026-11-30), an archive role workload (after the owner's archive decision), a
+  the issuer role (token issuer) as a workload (done as K8s-e1, 2026-11-30), the archive role workload (done as K8s-e2, 2026-11-30, K-D6), a
   `helm test` hook, signed chart and image recipes, a Terraform `helm-release` wrapper module if requested.
 
 ## 10. Open questions for the owner, with recommended answers
@@ -481,9 +511,8 @@ requiring `strategy: Recreate`. Do not introduce a downtime-by-default strategy.
 Q9. **Gateway API in the first chart cut, or Ingress only?** Recommended: both templates in K8s-a (they are small and
 independent), Ingress documented as the default.
 
-Q10. **Archive on Kubernetes, and when?** Recommended: not before K8s-e, after the owner's archive decisions elsewhere
-(`M7_PLAN.md` D9 for GCP shows how that order works); the DuckDB image variant and a catalog (Lakekeeper) deployment recipe
-are a separate design.
+Q10. **Archive on Kubernetes, and when?** Decided (K-D6): workload identity only; done as K8s-e2 (section 3.4). A catalog
+(Lakekeeper) deployment recipe is still not shipped: bring your own catalog.
 
 Q11. **Namespace and cluster scope.** Recommended: the chart is namespace-scoped, creates no cluster-scoped objects (no
 ClusterRole, CRD or namespace), needs no CRDs of its own (HPA, PDB and NetworkPolicy are core; Gateway API objects only when

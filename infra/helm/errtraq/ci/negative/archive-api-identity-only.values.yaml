@@ -1,0 +1,5 @@
+# The API has an identity, the archive workload has none: K-D6 refuses to render the archive pod.
+workloadIdentity:
+  api:
+    mode: pod-identity
+    region: us-east-1

@@ -3,6 +3,7 @@ import { existingAwsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
 import { existingGcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
 import { describe, expect, it } from "vitest";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
+import archiveStack from "../../../../stacks/kubernetes-archive.ts";
 import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
 import { generateKubernetes, kubernetesValues } from "./values.js";
@@ -40,6 +41,18 @@ describe("values generator", () => {
     );
     await expect(files["README.md"]).toMatchFileSnapshot(
       "__snapshots__/issuer.README.md",
+    );
+  });
+  it("matches the golden values of the stack with the archive role (K-D6)", async () => {
+    const { files } = generateKubernetes(resolveStack(archiveStack), {
+      imageDigest: digest,
+      archiveImageDigest: `sha256:${"b".repeat(64)}`,
+    });
+    await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
+      `${fixtures}/generated-archive.values.yaml`,
+    );
+    await expect(files["README.md"]).toMatchFileSnapshot(
+      "__snapshots__/archive.README.md",
     );
   });
   it("tells the operator what a KMS signer needs: the identity, the key id Secret key and the egress", () => {

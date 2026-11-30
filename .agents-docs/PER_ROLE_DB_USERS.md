@@ -135,9 +135,9 @@ The provisional tables of the first slice were derived from the repository names
   could express that and would add a policy per table; not done.
 - **cron is the union.** With an archive on a function platform the erasure host, the retention sweep and the index maintenance move
   to the `archive` role, so there `cron` keeps `S D` on `events`, `S U` on `issues` and the ledger grants it does not use; the role
-  user cannot know the stack's shape (`ROLE_PRIVILEGES` is static). Kubernetes has no archive role yet, so there it is exact. A later
+  user cannot know the stack's shape (`ROLE_PRIVILEGES` is static). On Kubernetes the archive role is its own workload (K-D6), so there too, with an archive, cron's erasure and retention grants go unused. A later
   slice could derive the matrix from the stack features (`stack-requirements.ts` already does for IAM).
-- `archive_states` `S` for api is unused on a stack without an archive (every Kubernetes stack today).
+- `archive_states` `S` for api is unused on a stack without an archive.
 - `keys` is `S` for api although the API lists only keys of one project; the public part is not secret (it is in every DSN), and the
   project key table holds nothing else.
 

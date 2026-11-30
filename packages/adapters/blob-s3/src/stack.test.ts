@@ -79,6 +79,23 @@ describe("existingS3Blob", () => {
       secretDelivery: "identifier",
     });
   });
+  it("withholds the key pair from the roles the platform gives a workload identity (K-D6)", () => {
+    const selection = existingS3Blob({
+      ...options,
+      withholdKeysFrom: ["archive"],
+    });
+    expect(
+      selection.infra.bindings.map((b) => [b.name, b.withheldFrom ?? null]),
+    ).toEqual([
+      ["ERRTRAQ_BLOB_BUCKET", null],
+      [BLOB_ACCESS_KEY_ID_BINDING, ["archive"]],
+      ["ERRTRAQ_BLOB_SECRET_ACCESS_KEY", ["archive"]],
+    ]);
+    // Without the option every role holds the pair.
+    expect(
+      existingS3Blob(options).infra.bindings.some((b) => b.withheldFrom),
+    ).toBe(false);
+  });
   it("rejects mixed or non-secret credential references and a bad bucket", () => {
     expect(() =>
       existingS3Blob({ ...options, secretAccessKey: env("KEY") }),

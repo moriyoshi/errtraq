@@ -2,6 +2,9 @@ import {
   type ActiveStore,
   AlertEmitter,
   type AlertsStackConfig,
+  ARCHIVE_PROJECT_TOPIC,
+  type ArchiveStore,
+  ArchiveWorker,
   type AuthSettings,
   type BatchHandler,
   type BlobStore,
@@ -12,6 +15,7 @@ import {
   createErasureHost,
   createLeaseHolder,
   createSubjectRuntime,
+  DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   errorFields,
   type FunctionRole,
   IngestService,
@@ -51,7 +55,13 @@ export interface RoleRuntimeOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /** Selected archive: the `archive` role writes it, the `api` role reads it for federated queries. */
+    archive?: ArchiveStore;
   };
+  /** The stack selects an archive: its jobs belong to the `archive` role, never to `cron`. */
+  stackArchive?: boolean;
+  /** Stack-wide bound on the life of an archived event, in days (housekeeping only). */
+  archiveRetentionDays?: number;
   subjectIndex?: SubjectIndexStackConfig;
   createSubjectIndex?: SubjectIndexFactory;
   alerts?: AlertsStackConfig;
@@ -87,7 +97,9 @@ const READY_TIMEOUT_MS = 2000;
 
 /** Whether the roles consume a queue: only those have a pull loop. */
 const consumes = (roles: readonly FunctionRole[]) =>
-  roles.some((role) => ["consumer", "record", "notifier"].includes(role));
+  roles.some((role) =>
+    ["consumer", "record", "notifier", "archive"].includes(role),
+  );
 
 /**
  * Compose the services of one function (a workload) from its roles. The public application serves
@@ -96,9 +108,8 @@ const consumes = (roles: readonly FunctionRole[]) =>
  */
 export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
   const { roles, adapters } = options;
-  if (roles.includes("archive"))
-    // TODO(K8s-e): the archive role as a Deployment (design section 3.4).
-    throw new Error("The archive role is not supported on Kubernetes yet");
+  if (roles.includes("archive") && roles.length > 1)
+    throw new Error("The archive role runs in a workload of its own");
   const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
   const log = options.logger;
   if (roles.includes("issuer")) {
@@ -140,7 +151,7 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
     );
   }
   const needsSubjects = roles.some((role) =>
-    ["api", "consumer", "record"].includes(role),
+    ["api", "consumer", "record", "archive"].includes(role),
   );
   const subjects = (() => {
     const config = options.subjectIndex;
@@ -200,6 +211,7 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
         rateRejection: options.rateRejection,
         clock,
         logger: log,
+        ...(adapters.archive ? { archive: adapters.archive } : {}),
         ...(subjects ? { erasure: subjects.service } : {}),
         ...(alertEmitter ? { alerts: alertEmitter } : {}),
         ...(options.alerts
@@ -288,10 +300,35 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
       : undefined;
   if (roles.includes("notifier") && !notifier)
     throw new Error("Notifier adapters are missing");
+  // The archive role hosts the per-project worker, which also feeds the planner's and the
+  // housekeeping job's lease discipline (the same split as Lambda, D6).
+  const archival =
+    roles.includes("archive") &&
+    adapters.archive &&
+    adapters.store &&
+    adapters.blob &&
+    adapters.queue
+      ? new ArchiveWorker({
+          store: adapters.store,
+          blobs: adapters.blob,
+          archive: adapters.archive,
+          queue: adapters.queue.producer,
+          logger: log,
+          clock,
+          ...(options.invocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.invocationTimeoutMs }),
+        })
+      : undefined;
+  if (roles.includes("archive") && !archival)
+    throw new Error("Archive adapters are missing");
+  const stackArchive = options.stackArchive ?? roles.includes("archive");
+  // `erasure-worker` runs on the archive role (with the archive and the worker's lease discipline)
+  // or, without an archive in the stack, on the cron role with a lease-only holder.
   const erasureHost =
     subjects &&
     options.subjectIndex &&
-    roles.includes("cron") &&
+    (archival || (roles.includes("cron") && !stackArchive)) &&
     adapters.store &&
     adapters.blob &&
     adapters.kv &&
@@ -303,16 +340,21 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           blobs: adapters.blob,
           kv: adapters.kv,
           queue: adapters.queue,
-          leases: createLeaseHolder({
-            store: adapters.store,
-            blobs: adapters.blob,
-            queue: adapters.queue.producer,
-            logger: log,
-            clock,
-            ...(options.invocationTimeoutMs === undefined
-              ? {}
-              : { invocationTimeoutMs: options.invocationTimeoutMs }),
-          }),
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          leases:
+            archival ??
+            createLeaseHolder({
+              store: adapters.store,
+              blobs: adapters.blob,
+              queue: adapters.queue.producer,
+              logger: log,
+              clock,
+              ...(options.invocationTimeoutMs === undefined
+                ? {}
+                : { invocationTimeoutMs: options.invocationTimeoutMs }),
+            }),
           logger: log,
           clock,
           ...(options.invocationTimeoutMs === undefined
@@ -324,7 +366,12 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
   // per topic (`per-topic` mode) the queue adapter pulls only the queues this function owns.
   const dispatch: BatchHandler = async (batch) => {
     const results: Awaited<ReturnType<BatchHandler>> = [];
-    for (const topic of ["ingest", "record", NOTIFICATIONS_TOPIC]) {
+    for (const topic of [
+      "ingest",
+      "record",
+      ARCHIVE_PROJECT_TOPIC,
+      NOTIFICATIONS_TOPIC,
+    ]) {
       const selected = batch.filter((delivery) => delivery.topic === topic);
       if (!selected.length) continue;
       const handler =
@@ -332,7 +379,9 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           ? consumer?.handle
           : topic === "record"
             ? record?.handle
-            : notifier?.handle;
+            : topic === ARCHIVE_PROJECT_TOPIC
+              ? archival?.handle
+              : notifier?.handle;
       if (!handler)
         results.push(
           ...selected.map((delivery) => ({
@@ -342,22 +391,27 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
         );
       else results.push(...(await handler(selected)));
     }
-    const handled = new Set<string>(["ingest", "record", NOTIFICATIONS_TOPIC]);
+    const handled = new Set<string>([
+      "ingest",
+      "record",
+      ARCHIVE_PROJECT_TOPIC,
+      NOTIFICATIONS_TOPIC,
+    ]);
     for (const delivery of batch)
       if (!handled.has(delivery.topic))
         results.push({ deliveryId: delivery.id, action: "retry" });
     return results;
   };
   const jobs = new Set<string>(
-    roles.includes("cron")
-      ? hostedCronJobs(
-          options.subjectIndex ? { subjectIndex: options.subjectIndex } : {},
-        )
-          .filter(
-            (job) => job.name !== "erasure-worker" || erasureHost !== undefined,
-          )
-          .map((job) => job.name)
-      : [],
+    hostedCronJobs({
+      ...(options.subjectIndex ? { subjectIndex: options.subjectIndex } : {}),
+      ...(stackArchive ? { archive: true } : {}),
+    })
+      .filter((job) => roles.includes(job.role))
+      .filter(
+        (job) => job.name !== "erasure-worker" || erasureHost !== undefined,
+      )
+      .map((job) => job.name),
   );
   const cron =
     options.cronHandler ??
@@ -373,13 +427,34 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
             blobs: adapters.blob,
           }
         : undefined,
-      undefined,
+      // The archive role runs the planner on the queue it consumes from (a continuation is a
+      // message to itself).
+      archival && adapters.store && adapters.queue
+        ? {
+            projects: adapters.store.projects,
+            queue: adapters.queue.producer,
+          }
+        : undefined,
       adapters.blob && adapters.store
         ? {
             store: adapters.store,
             blobs: adapters.blob,
-            archived: false,
+            archived: !!archival,
             ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
+            // The lease and the engine live here, so housekeeping runs on this role.
+            housekeeping:
+              archival && adapters.archive
+                ? {
+                    store: adapters.store,
+                    blobs: adapters.blob,
+                    archive: adapters.archive,
+                    worker: archival,
+                    ...(options.archiveRetentionDays === undefined
+                      ? {}
+                      : { archiveRetentionDays: options.archiveRetentionDays }),
+                    snapshotExpiryDays: DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+                  }
+                : undefined,
           }
         : undefined,
       erasureHost?.worker,

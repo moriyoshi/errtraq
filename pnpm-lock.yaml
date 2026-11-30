@@ -869,6 +869,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.9
         version: 2.1.9(hono@4.13.19)
+      '@moriyoshi/errtraq-aws-signing':
+        specifier: workspace:*
+        version: link:../../aws-signing
       '@moriyoshi/errtraq-http':
         specifier: workspace:*
         version: link:../../http

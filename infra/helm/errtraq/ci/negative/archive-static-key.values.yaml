@@ -1,0 +1,7 @@
+# An operator edit that hands the archive workload an object-store key: the render must refuse (K-D6).
+workloads:
+  archive:
+    secrets:
+      - ERRTRAQ_DATABASE_URL_ARCHIVE
+      - ERRTRAQ_NATS_CREDENTIALS
+      - ERRTRAQ_S3_ACCESS_KEY_ID

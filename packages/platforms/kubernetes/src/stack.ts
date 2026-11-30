@@ -230,6 +230,13 @@ export const configSchema = z
     image: z.string().regex(IMAGE_REPOSITORY),
     /** Optional: pin the digest in the stack instead of at generation time. */
     imageDigest: z.string().regex(IMAGE_DIGEST).optional(),
+    /**
+     * The image of the workloads that run the DuckDB archive engine (the `archive` role, and the
+     * API when the stack has an archive): the base image plus the native binding and the baked
+     * extensions, so the other roles keep the small image. Required with the `archive` role.
+     */
+    archiveImage: z.string().regex(IMAGE_REPOSITORY).optional(),
+    archiveImageDigest: z.string().regex(IMAGE_DIGEST).optional(),
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
     rateLimit: z.number().int().positive().safe().nullable().default(60),
     publicIngestUrl: ingestPublicUrl.optional(),
@@ -318,6 +325,21 @@ export const configSchema = z
         );
     } else if (config.exposure?.issuerHost !== undefined)
       issue("exposure.issuerHost is only valid with the issuer role");
+    if (config.roles.includes("archive")) {
+      if (!config.split.includes("archive"))
+        issue(
+          "The archive role must be in split: it is the only workload that writes the archive and the only one with the archive engine image",
+        );
+      if (config.archiveImage === undefined)
+        issue(
+          "The archive role needs archiveImage: the registry path of the archive image (errtraq build writes Dockerfile.archive)",
+        );
+      if (config.roles.includes("api") && !config.split.includes("api"))
+        issue(
+          "With an archive the api role must be in split: it runs from the archive image and holds a cloud identity",
+        );
+    } else if (config.archiveImage !== undefined)
+      issue("archiveImage is only valid with an archive in the stack");
     if (
       config.roles.includes("bootstrap") &&
       !config.split.includes("bootstrap")
@@ -390,6 +412,71 @@ export type Config = z.input<typeof configSchema>;
 export type Resolved = z.output<typeof configSchema>;
 
 /** Kubernetes objects named after the stack: `<release>-<role>` must stay a DNS label. */
+/** Where the archive image bakes the DuckDB extensions; keep in step with `IMAGE_EXTENSION_DIRECTORY` of archive-iceberg (a test checks). */
+export const ARCHIVE_EXTENSION_DIRECTORY = "/opt/errtraq/duckdb-extensions";
+/** Where the chart mounts the audience-bound ServiceAccount token of the generic web identity mode. */
+export const WEB_IDENTITY_TOKEN_DIRECTORY = "/var/run/secrets/errtraq/aws";
+export const WEB_IDENTITY_TOKEN_FILE = `${WEB_IDENTITY_TOKEN_DIRECTORY}/token`;
+const AWS_HOST = /(?:^|\.)amazonaws\.com(?:\.cn)?$/;
+const STATIC_KEY_ENV =
+  /(^|_)(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|HMAC)(_|$)/;
+const recordOf = (value: unknown): Record<string, unknown> =>
+  isObject(value) ? value : {};
+
+/**
+ * K-D6: on Kubernetes the archive workload reaches the object store and the catalog through the
+ * cluster's workload identity only. This refuses every archive selection that would need a static
+ * credential in a Secret, and the engine settings the archive image cannot honor, with the reason.
+ * It reads the selection's config structurally (a platform imports no adapter).
+ */
+export function kubernetesArchiveProblem(archive: {
+  id: string;
+  config: unknown;
+  authorization?: string;
+}): string | undefined {
+  const k = "Kubernetes archive (K-D6, workload identity only)";
+  if (archive.id !== "archive-iceberg")
+    return `${k}: ${archive.id} cannot run on Kubernetes; use icebergArchive (the DuckDB engine over an Iceberg REST catalog)`;
+  if (archive.authorization !== "workload-identity")
+    return `${k}: select the archive with icebergArchive(config, { workloadIdentity: true }); the pods' cloud identity is the only authorization`;
+  const config = recordOf(archive.config);
+  const catalog = recordOf(config.catalog);
+  const engine = recordOf(config.engine);
+  const s3 = recordOf(engine.s3);
+  const auth = recordOf(catalog.auth);
+  const authType = auth.type ?? "none";
+  if (authType === "bearer" || authType === "oauth2")
+    return `${k}: catalog.auth ${String(authType)} needs a token or client secret kept in a Secret; use sigv4 (S3 Tables) or an unauthenticated in-cluster catalog reachable only through the NetworkPolicy`;
+  if (authType !== "none" && authType !== "sigv4")
+    return `${k}: unsupported catalog.auth ${String(authType)}`;
+  for (const key of [
+    "accessKeyIdSecret",
+    "secretAccessKeySecret",
+    "sessionTokenSecret",
+  ])
+    if (s3[key] !== undefined)
+      return `${k}: engine.s3.${key} names a static object-store credential; remove it, the pod's identity supplies the credentials`;
+  if (typeof s3.endpoint === "string") {
+    const host = s3.endpoint.replace(/:\d+$/, "");
+    if (!AWS_HOST.test(host))
+      return `${k}: engine.s3.endpoint ${host} is not an AWS endpoint; S3-compatible services and the GCS interoperability API (HMAC keys) need static keys, which are not supported`;
+  }
+  const uris = [catalog.uri, catalog.warehouse].filter(
+    (item): item is string => typeof item === "string",
+  );
+  if (
+    uris.some((item) => /^gs:\/\//.test(item) || /googleapis\.com/.test(item))
+  )
+    return `${k}: GCS is not supported: the DuckDB engine reaches object stores through the S3 API, and GCS accepts that only with HMAC keys`;
+  if (engine.catalogType === "s3_tables" && authType !== "sigv4")
+    return `${k}: the s3_tables catalog type needs sigv4 auth`;
+  if (engine.extensionMode !== "preinstalled")
+    return `${k}: set engine.extensionMode "preinstalled": the pod has no write access to install extensions and the image bakes them`;
+  if (engine.extensionDirectory !== ARCHIVE_EXTENSION_DIRECTORY)
+    return `${k}: set engine.extensionDirectory ${ARCHIVE_EXTENSION_DIRECTORY}, where the archive image bakes the extensions`;
+  return undefined;
+}
+
 export const manifest: PlatformManifest = {
   id: "kubernetes",
   kind: "platform",
@@ -426,7 +513,15 @@ export const manifest: PlatformManifest = {
   deliversIngestRateLimit: true,
   // Redeliveries let the consumer acknowledge a missing claim a few times before dead-lettering.
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
-  supportsArchive: false,
+  // K-D6: the archive role is a workload of its own and reaches its object store and catalog only
+  // through a workload identity (`archiveProblem` refuses every static-credential form).
+  supportsArchive: true,
+  dedicatedArchiveRole: true,
+  workloadIdentity: true,
+  archiveProblem: kubernetesArchiveProblem,
+  // The archive role runs the DuckDB engine: memory for a batch, and the time one worker run may
+  // take (it sizes the lease and the termination grace period).
+  archiveRoleSettings: { memoryMb: 1024, timeoutSec: 300 },
   supportsAlerts: true,
   // The issuer is its own Deployment, Service and host; its signer is a Secret (signer-secret) or
   // an existing cloud KMS key reached with the pod's workload identity.
@@ -515,17 +610,24 @@ function secretIdentifier(
   }
   return name !== undefined && envName.test(name) ? name : undefined;
 }
-/** The jobs the cron role runs on a cluster; `archive-planner` needs an archive, `erasure-worker` a subject index. */
+/**
+ * The scheduled jobs of a cluster and the role that runs each. `archive-planner` needs an archive,
+ * `erasure-worker` a subject index. With an archive the planner, `retention` and `erasure-worker`
+ * run on the `archive` role (its engine, lease and grants live only there, as on Lambda); without
+ * one `cron` runs `retention`, the event and statistics sweep (as on standalone).
+ */
 export function hostedCronJobs(
-  stack: Pick<StackConfig, "subjectIndex" | "archive">,
-): { name: string; schedule: string }[] {
+  stack: Pick<StackConfig, "subjectIndex"> & { archive?: unknown },
+): { name: string; schedule: string; role: "cron" | "archive" }[] {
   return CRON_JOBS.filter((job) => {
-    if (cronJobRole(job, false) !== "cron") return false;
     if (job.name === "archive-planner") return !!stack.archive;
-    // Without an archive the retention job is the event and statistics sweep (as on standalone).
     if (job.name === "erasure-worker") return !!stack.subjectIndex;
     return true;
-  }).map((job) => ({ name: job.name, schedule: job.schedule }));
+  }).map((job) => ({
+    name: job.name,
+    schedule: job.schedule,
+    role: cronJobRole(job, !!stack.archive) as "cron" | "archive",
+  }));
 }
 
 export interface WorkloadInputs {
@@ -549,6 +651,16 @@ export interface WorkloadInputs {
   architecture?: "amd64" | "arm64";
   env: Record<string, string>;
   secrets: string[];
+  /** `archive`: the workload runs from the archive image (DuckDB and its extensions). */
+  imageVariant?: "archive";
+  /**
+   * The workload reaches cloud storage through a workload identity (K-D6): the chart then needs
+   * `workloadIdentity.<workload>` and renders the account annotations and, in the generic mode,
+   * the audience-bound token. Set for the `archive` role and for the API of a stack with an archive.
+   */
+  workloadIdentity?: true;
+  /** Scratch space of `/tmp` where the default is too small (the DuckDB engine spills and keeps its home there). */
+  tmpSizeLimit?: string;
 }
 
 /** Roles that read the erasure peppers and the suppression secret (core's `SUBJECT_SECRET_ROLES`). */
@@ -599,15 +711,18 @@ function stackSecretReads(
   return reads;
 }
 
+/** Scratch of the archive workloads' `/tmp`: DuckDB's home directory and spill files live there. */
+export const ARCHIVE_TMP_SIZE_LIMIT = "1Gi";
+
 function workloadInputs(
   fn: DeploymentFunction<RoleSettings>,
   config: Resolved,
-  stack: Pick<StackConfig, "variables" | "subjectIndex" | "alerts">,
+  stack: Pick<StackConfig, "variables" | "subjectIndex" | "alerts" | "archive">,
 ): { workload: WorkloadInputs; secretNotes: Record<string, string> } {
   const s = fn.settings;
   const http = fn.http.filter((name) => fn.roles.includes(name));
   const worker = fn.roles.some((item) =>
-    ["consumer", "record", "notifier"].includes(item),
+    ["consumer", "record", "notifier", "archive"].includes(item),
   );
   const env: Record<string, string> = {};
   for (const item of fn.envBindings)
@@ -681,6 +796,15 @@ function workloadInputs(
     secretNotes[identifier] ??= read.note;
   }
   const secrets = Object.keys(secretNotes).sort();
+  const archiveRole = fn.roles.includes("archive");
+  if (archiveRole)
+    // K-D6: no static object-store credential reaches the archive pod, under any name.
+    for (const name of [...secrets, ...Object.keys(env)])
+      if (STATIC_KEY_ENV.test(name) || /^AWS_/.test(name))
+        throw new Error(
+          `The archive workload ${fn.id} would receive ${name}, a static credential: Kubernetes archive workloads use a workload identity only (K-D6). Give the blob selection withholdKeysFrom: ["archive"] (existingS3Blob) and remove other keys`,
+        );
+  const identity = archiveRole || (fn.roles.includes("api") && !!stack.archive);
   const scaled = fn.roles.some((item) => AUTOSCALED_ROLES.includes(item));
   const a = s.autoscaling ?? {};
   const enabled = a.enabled ?? scaled;
@@ -733,6 +857,13 @@ function workloadInputs(
         : {}),
       env,
       secrets,
+      ...(identity
+        ? {
+            imageVariant: "archive" as const,
+            workloadIdentity: true as const,
+          }
+        : {}),
+      ...(archiveRole ? { tmpSizeLimit: ARCHIVE_TMP_SIZE_LIMIT } : {}),
     } as WorkloadInputs,
   };
 }
@@ -793,7 +924,6 @@ export function valuesInputs(
     }
   };
   let bootstrap: InfraValue = { enabled: false };
-  const cronHost = deployment.functions.find((fn) => fn.roles.includes("cron"));
   for (const fn of deployment.functions) {
     if (fn.roles.includes("notifier") && fn.roles.length > 1)
       throw new Error(
@@ -821,24 +951,36 @@ export function valuesInputs(
     }
     workloads[fn.id] = workload as unknown as InfraValue;
   }
+  // Each job runs in the workload that hosts its role: `cron`, or the `archive` workload for the
+  // planner, `retention` and `erasure-worker` of a stack with an archive.
   const cronJobs: Record<string, InfraValue> = {};
-  if (cronHost && workloads[cronHost.id])
-    for (const job of hostedCronJobs(stack))
-      cronJobs[job.name] = {
-        workload: cronHost.id,
-        schedule: job.schedule,
-        command: [
-          ...(workloads[cronHost.id] as unknown as WorkloadInputs).command,
-          JOB_FLAG,
-          job.name,
-        ],
-      };
+  for (const job of hostedCronJobs(stack)) {
+    const host = deployment.functions.find((fn) => fn.roles.includes(job.role));
+    if (!host || !workloads[host.id]) continue;
+    cronJobs[job.name] = {
+      workload: host.id,
+      schedule: job.schedule,
+      command: [
+        ...(workloads[host.id] as unknown as WorkloadInputs).command,
+        JOB_FLAG,
+        job.name,
+      ],
+    };
+  }
   return {
     ...(stack.name === undefined ? {} : { stackName: stack.name }),
     image: {
       repository: config.image,
       digest: config.imageDigest ?? "",
     },
+    ...(config.archiveImage
+      ? {
+          archiveImage: {
+            repository: config.archiveImage,
+            digest: config.archiveImageDigest ?? "",
+          },
+        }
+      : {}),
     workloads,
     cronJobs,
     bootstrap,
