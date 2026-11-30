@@ -65,6 +65,18 @@ describe("issue events filter search", () => {
     expect(parseEventTerms("")).toEqual([]);
   });
 
+  it("accepts a bare * as the whole value, and nothing else with *", () => {
+    expect(parseEventTerms("browser.name:* environment:prod")).toEqual([
+      { key: "browser.name", value: "*" },
+      { key: "environment", value: "prod" },
+    ]);
+    expect(formatEventTerms([{ key: "release", value: "*" }])).toBe(
+      "release:*",
+    );
+    for (const text of ['a:"*"', "a:**", "a:*b", "*:b"])
+      expect(parseEventTerms(text), text).toBeUndefined();
+  });
+
   it("rejects what the server would reject", () => {
     for (const text of [
       "boom",

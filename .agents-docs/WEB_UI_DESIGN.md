@@ -233,7 +233,7 @@ implemented in UI-d:
   `key:value` filters shown as removable chips with a "Clear". Keys are the event fields
   `environment`, `release` and `level` plus the issue's tag keys (`useTags`); values are suggested
   from the tag's top values and any value can be typed. Adding a key that is already filtered
-  replaces its chip. Clicking a value in the tags panel adds it as a filter. URL state:
+  replaces its chip. In the Facets panel (formerly the tags panel; the histogram panel is "Trends"), clicking a value adds it as a filter and clicking a tag name adds `key:*` (present with any value); active ones are pressed and toggle off, and the panel header links to the list. `*` is accepted only as a bare, unquoted whole value. URL state:
   `?range=` and `?q=` beside `?event=` (validated in `validateIssueEventsSearch`; an invalid `q`
   is dropped, not sent). Changing a filter keeps `event`; a selected event the filter hides still
   shows in the details. Every link between events (row, Older / Newer, `[` / `]`) keeps the

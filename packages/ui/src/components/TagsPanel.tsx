@@ -49,16 +49,51 @@ export function TagsPanel(props: {
             {(tag) => (
               <div class="tag-group">
                 <h4>
-                  <Link
-                    to="/$org/$project/issues/$id/tags/$key"
-                    params={{ ...props.base, key: tag.key }}
+                  <Show
+                    when={props.onFilter}
+                    fallback={
+                      <Link
+                        to="/$org/$project/issues/$id/tags/$key"
+                        params={{ ...props.base, key: tag.key }}
+                      >
+                        {tag.name}
+                      </Link>
+                    }
                   >
-                    {tag.name}
-                  </Link>{" "}
+                    {(onFilter) => (
+                      // The name filters the events to those that have the tag (`key:*`).
+                      <button
+                        type="button"
+                        class="link tag-name"
+                        classList={{ active: isActive(tag.key, "*") }}
+                        aria-pressed={isActive(tag.key, "*")}
+                        title={
+                          isActive(tag.key, "*")
+                            ? `Stop filtering events by ${tag.key}:*`
+                            : `Filter events that have ${tag.key} (${tag.key}:*)`
+                        }
+                        onClick={() => onFilter()({ key: tag.key, value: "*" })}
+                      >
+                        {tag.name}
+                      </button>
+                    )}
+                  </Show>{" "}
                   <span class="muted small">
                     {tag.totalValues} events
                     <Show when={tag.uniqueValues !== undefined}>
-                      , {tag.uniqueValues} values
+                      ,{" "}
+                      <Show
+                        when={props.onFilter}
+                        fallback={<>{tag.uniqueValues} values</>}
+                      >
+                        <Link
+                          to="/$org/$project/issues/$id/tags/$key"
+                          params={{ ...props.base, key: tag.key }}
+                          title={`All values of ${tag.key}`}
+                        >
+                          {tag.uniqueValues} values
+                        </Link>
+                      </Show>
                     </Show>
                   </span>
                 </h4>

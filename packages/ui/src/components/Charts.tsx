@@ -137,9 +137,9 @@ export function IssueHistogram(props: {
   return (
     <Show when={current()}>
       {(period) => (
-        <section class="panel histogram" aria-label="Event histogram">
+        <section class="panel histogram" aria-label="Trends">
           <header class="panel-head">
-            <h3>Events</h3>
+            <h3>Trends</h3>
             <fieldset class="toggle">
               <legend class="sr-only">Period</legend>
               <For each={available()}>

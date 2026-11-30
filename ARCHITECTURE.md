@@ -278,7 +278,7 @@ interface ArchiveStore {
     every filter and rejected on another query, and `cursor` together with `after` is rejected.
     `hasMore` is exact: more than `limit` merged rows, or a source that still has rows.
   - `listByIssueFiltered(query, terms)` keeps the rows matching every `{ key, value }` term
-    (`level`, `environment`, `release`, else `tags[key]`; exact, case-sensitive). It walks
+    (`level`, `environment`, `release`, else `tags[key]`; exact, case-sensitive; a bare `*` value means present with any non-empty value). It walks
     `listByIssue`, asking each time for `limit - matches` rows, so its `nextCursor` is an exact
     resume point, and stops at `limit` matches, exhaustion, or a bounded budget (1000 rows, 20
     requests). A filtered page can be short or empty with a cursor, like `ProjectRepo.listByOrg`;

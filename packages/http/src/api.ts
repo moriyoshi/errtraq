@@ -125,7 +125,8 @@ function parseEventsQuery(text: string): EventFilterTerm[] {
     const key = text.slice(i, colon);
     i = colon + 1;
     let value: string;
-    if (text[i] === '"') {
+    const quoted = text[i] === '"';
+    if (quoted) {
       const close = text.indexOf('"', i + 1);
       if (close < 0)
         throw new UnsupportedQueryError(
@@ -152,7 +153,8 @@ function parseEventsQuery(text: string): EventFilterTerm[] {
       );
     if (key.startsWith("!") || value.startsWith("!"))
       throw new UnsupportedQueryError(`Unsupported query: negation in ${term}`);
-    if (key.includes("*") || value.includes("*"))
+    // Only a bare `*` as the whole value (the key is present) is supported, not partial wildcards.
+    if (key.includes("*") || (value.includes("*") && (quoted || value !== "*")))
       throw new UnsupportedQueryError(`Unsupported query: wildcard in ${term}`);
     if (value.startsWith("[") || key.includes('"'))
       throw new UnsupportedQueryError(

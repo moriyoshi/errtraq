@@ -62,7 +62,10 @@ async function drain(
   }
 }
 
-/** One filter term: `level`, `environment` and `release` match those fields, any other key a tag. */
+/**
+ * One filter term: `level`, `environment` and `release` match those fields, any other key a tag.
+ * The value `*` (`ANY_VALUE`) means the field or tag is present with any non-empty value.
+ */
 export interface EventFilterTerm {
   key: string;
   value: string;
@@ -72,12 +75,28 @@ export interface EventFilterTerm {
 export const FILTER_EXAMINE_ROWS = 1000;
 export const FILTER_EXAMINE_REQUESTS = 20;
 
-/** Exact, case-sensitive match of every term (AND). */
+/** The whole-value wildcard of a filter term: the field or tag is present at all. */
+export const ANY_VALUE = "*";
+
+/** Exact, case-sensitive match of every term (AND); `*` matches any non-empty value. */
 export function matchesEventFilter(
   event: StoredEvent,
   filter: readonly EventFilterTerm[],
 ): boolean {
   return filter.every(({ key, value }) => {
+    if (value === ANY_VALUE) {
+      const present =
+        key === "level"
+          ? event.level
+          : key === "environment"
+            ? event.environment
+            : key === "release"
+              ? event.release
+              : Object.hasOwn(event.tags, key)
+                ? event.tags[key]
+                : undefined;
+      return present !== undefined && present !== "";
+    }
     if (key === "level") return event.level === value;
     if (key === "environment") return event.environment === value;
     if (key === "release") return event.release === value;

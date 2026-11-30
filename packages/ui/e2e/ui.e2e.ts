@@ -85,6 +85,12 @@ test("shows the histogram and the Facets panel on the issue page", async ({
   await page.getByRole("link", { name: /checkout failed/ }).click();
   const chart = page.getByTestId("bar-chart");
   await expect(chart).toBeVisible();
+  // The histogram is "Trends", so it is not confused with the events list below.
+  await expect(
+    page
+      .getByRole("region", { name: "Trends" })
+      .getByRole("heading", { name: "Trends" }),
+  ).toBeVisible();
   await expect(chart.getByRole("img")).toHaveAttribute(
     "aria-label",
     /Last 24 hours: 3 events/,
@@ -112,7 +118,28 @@ test("shows the histogram and the Facets panel on the issue page", async ({
   await expect(tags).toContainText("Firefox");
   // Never personal data: the seed sets no user tags and none may appear.
   await expect(tags).not.toContainText(/user/i);
-  await tags.getByRole("link", { name: "Environment" }).click();
+  // The tag name filters by presence (`environment:*`); its value count opens the values page.
+  const environment = tags.getByRole("button", { name: "Environment" });
+  await expect(environment).toHaveAttribute("aria-pressed", "false");
+  await environment.click();
+  await expect(page).toHaveURL(/[?&]q=environment(%3A|:)\*/);
+  await expect(environment).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page
+      .getByRole("region", { name: "Events" })
+      .getByRole("list", { name: "Active filters" }),
+  ).toContainText("environment:*");
+  await expect(
+    page.locator(".events-table tbody tr[aria-rowindex]"),
+  ).toHaveCount(3);
+  await environment.click();
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(environment).toHaveAttribute("aria-pressed", "false");
+  await tags
+    .locator(".tag-group")
+    .filter({ hasText: "Environment" })
+    .getByRole("link", { name: /values$/ })
+    .click();
   await expect(page).toHaveURL(/\/tags\/environment$/);
   await expect(page.locator(".tag-values-table tbody tr")).toHaveCount(1);
   await expect(page.locator(".tag-values-table tbody tr")).toContainText("e2e");

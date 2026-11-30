@@ -739,6 +739,8 @@ describe("issue events filter", () => {
       "!environment:prod",
       "environment:!prod",
       "browser:Fire*",
+      "browser:**",
+      'browser:"*"',
       "*:x",
       "browser:[Firefox,Chrome]",
       ":prod",
@@ -754,6 +756,19 @@ describe("issue events filter", () => {
       expect(response.status, text).toBe(400);
       expect(await response.json()).toHaveProperty("detail");
     }
+    // A bare `*` is the one wildcard: the key is present with any value.
+    const count = async (text: string) => {
+      const response = await get(
+        c,
+        `/api/0/issues/issue-1/events/?limit=100&query=${encodeURIComponent(text)}`,
+      );
+      expect(response.status, text).toBe(200);
+      return ((await response.json()) as unknown[]).length;
+    };
+    expect(await count("browser:*")).toBe(12);
+    expect(await count("release:*")).toBe(3);
+    expect(await count("release:* environment:prod")).toBe(3);
+    expect(await count("missing:*")).toBe(0);
     const ten = Array.from({ length: 10 }, (_, i) => `k${i}:v`).join(" ");
     expect(
       (

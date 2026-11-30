@@ -69,21 +69,26 @@ export function formatEventTerms(terms: readonly EventTerm[]): string {
     .join(" ");
 }
 
+/** A term value meaning "the key is present with any value" (`browser.name:*`). */
+export const ANY_VALUE = "*";
+
 /**
  * Reads what `formatEventTerms` writes. Anything the server would reject (free text, negation,
- * wildcards, lists, empties, quotes inside a quoted value, more than ten terms) gives `undefined`,
- * so a hand-edited URL falls back to no filter instead of a 400.
+ * partial wildcards, lists, empties, quotes inside a quoted value, more than ten terms) gives
+ * `undefined`, so a hand-edited URL falls back to no filter instead of a 400. A bare unquoted `*`
+ * as the whole value is the one wildcard both sides accept.
  */
 export function parseEventTerms(text: string): EventTerm[] | undefined {
   const terms: EventTerm[] = [];
-  const re = /\s*([^\s:"!*[]+):(?:"([^"*]*)"|([^\s"!*[][^\s"*]*))(?=\s|$)/y;
+  const re =
+    /\s*([^\s:"!*[]+):(?:"([^"*]*)"|(\*)|([^\s"!*[][^\s"*]*))(?=\s|$)/y;
   let at = 0;
   while (at < text.length) {
     if (/^\s*$/.test(text.slice(at))) break;
     re.lastIndex = at;
     const m = re.exec(text);
     if (!m) return undefined;
-    const value = m[2] ?? m[3] ?? "";
+    const value = m[2] ?? m[3] ?? m[4] ?? "";
     if (!value) return undefined;
     terms.push({ key: m[1] ?? "", value });
     if (terms.length > MAX_EVENT_TERMS) return undefined;

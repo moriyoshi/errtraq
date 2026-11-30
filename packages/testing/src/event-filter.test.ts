@@ -140,6 +140,27 @@ describe("matchesEventFilter", () => {
       false,
     );
   });
+
+  it("treats a bare * as presence with any non-empty value", () => {
+    const e = row(2); // error, prod, r2, Chrome
+    const has = (key: string, event = e) =>
+      matchesEventFilter(event, [{ key, value: "*" }]);
+    expect(has("level")).toBe(true);
+    expect(has("environment")).toBe(true);
+    expect(has("release")).toBe(true);
+    expect(has("browser")).toBe(true);
+    expect(has("os")).toBe(false);
+    expect(has("toString")).toBe(false);
+    const bare = { ...e, release: undefined, tags: { browser: "" } };
+    expect(has("release", bare)).toBe(false);
+    expect(has("browser", bare)).toBe(false);
+    expect(
+      matchesEventFilter(e, [
+        { key: "browser", value: "*" },
+        { key: "environment", value: "staging" },
+      ]),
+    ).toBe(false);
+  });
 });
 
 describe.each([
