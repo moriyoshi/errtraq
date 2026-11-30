@@ -24,8 +24,9 @@ on each request, so fetch it right before the upload and keep the upload shorter
 ```
 
 The preset fixes the issuer to `https://token.actions.githubusercontent.com` (for GitHub Enterprise Server set `issuer`),
-reads keys by discovery and accepts RS256. Grant on `repository` plus `ref` or `environment` where you can: any workflow in
-a granted repository can obtain a token for your audience.
+reads keys by discovery and accepts RS256. Any workflow in a granted repository can obtain a token for your audience. To restrict to a branch or environment, grant on
+`sub` (`repo:acme/web:ref:refs/heads/main`, `repo:acme/web:environment:production`): grants are alternatives, so a
+`repository` grant next to a `ref` grant admits both. See [machine clients](/docs/auth/machine-clients#github-actions-and-gitlab-ci).
 
 ```yaml
 permissions:

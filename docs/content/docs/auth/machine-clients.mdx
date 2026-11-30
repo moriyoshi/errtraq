@@ -17,6 +17,19 @@ If your workload already has an OIDC identity (GitHub Actions, GitLab CI, Kubern
 that token directly in `issuers` with `grants` (see [CI providers](/docs/auth/ci)); the issuer is for everything that
 has no such identity.
 
+## Which identity to use when
+
+| Your workload | Use | Why |
+| --- | --- | --- |
+| GitHub Actions, GitLab CI | [the provider's own token](#github-actions-and-gitlab-ci), trusted directly | Nothing to issue or store; the grant names the repository or project. |
+| GCP service account, Kubernetes pod, Azure managed identity | [that platform's token](#workload-identity-trusted-directly), trusted directly | The platform already issues a short-lived OIDC token; one `issuers` entry per source, no extra service. |
+| AWS role (Lambda, ECS, EC2, CI with an AWS role) | [AWS's native token](#awss-own-token-trusted-by-the-api-directly) where the feature is enabled, otherwise the [AWS IAM bridge](#from-aws-without-a-key) | The bridge needs no per-account setup in the API and keeps the client beside the others in the issuer. |
+| Anything else: a laptop, an on-premises server, a host with no OIDC identity | the issuer with `private_key_jwt` (this page) | You hold one private key per client; the issuer turns it into a short-lived token and the API trusts one issuer only. |
+
+Rule of thumb: if the platform can hand the workload an OIDC token whose audience you choose, trust it directly. The
+issuer is for the rest, and for tokens that must outlast the platform's (12 hours by default, so a single-page app
+backend can hold one for a working session).
+
 ## Configure it
 
 1. Generate the issuer's signing key (this is the key the API trusts), and one key per client:
@@ -236,6 +249,211 @@ Why the bridge exists anyway: the native token needs the feature enabled in each
 grant) per account in the API's own config, and the API reaching AWS; the `aws-iam` method keeps AWS clients beside
 the others in the issuer's registry, works where the feature is not enabled or available, and changes nothing in the
 API's trust. Use either; they do not conflict.
+
+## Workload identity, trusted directly
+
+Platforms that give a workload an OIDC token can be trusted without the issuer: add an entry to `issuers` with
+`grants`, and the workload presents the platform's token as `Authorization: Bearer <token>`. Every recipe below has an
+offline test (`packages/testing/src/workload-identity-recipes.test.ts`) that parses the exact entry shown and runs
+synthetic tokens through the real API: accepted for the right claims, rejected (401 for a bad token, 403 for a valid
+token that matches no grant) for a wrong audience, a wrong claim value, an expired token or another issuer.
+
+What the API verifies for every one of them: the signature (RS256 here; the key comes from OpenID discovery on the
+issuer, from `jwksUri`, or inline `jwks`), `iss` equal to the configured issuer, the configured `audience` among the
+token's `aud`, `exp` not past, `nbf` and `iat` not in the future, and a lifetime (`exp - iat`) of at most 24 hours
+unless `maxLifetimeSec` says otherwise. Then `grants` decide the organization and scopes.
+
+Four rules hold for all of them:
+
+- **The audience must be specific to errtraq** (your API's origin, for example). Never use a shared audience such as
+  `sts.amazonaws.com`, `https://kubernetes.default.svc` or `authenticated`: any other service that accepts it could
+  replay the token here.
+- **Never grant on a claim the workload can choose** (a pod label, a session name, a branch name without the repository,
+  a user-set display name). Grant on the claim the platform sets from its own records.
+- **Grants match top-level claims only, by exact string or array membership, and several grants are alternatives (OR),
+  not a conjunction.** Two grants, one on `repository` and one on `ref`, admit every branch of the repository and every
+  repository's `main`. To require two facts together, grant on one claim that contains both (the `sub` of CI tokens
+  does). A claim nested in an object (the Kubernetes `kubernetes.io` claim) cannot be matched at all.
+- A provider token is a bearer credential for its whole lifetime (1 hour for GCP and Kubernetes by default, 24 hours for
+  Azure managed identity, minutes for CI). Fetch it right before use; there is no per-token revocation here either.
+
+### GCP service accounts
+
+A workload running as a service account asks for an ID token with the audience of your choice: from the metadata
+server (`curl -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=https://errtraq.example.com"`),
+with `gcloud auth print-identity-token --audiences=https://errtraq.example.com` (impersonating the service account), or
+with a client library's ID-token credentials.
+
+```ts
+issuers: [
+  {
+    issuer: "https://accounts.google.com",
+    audience: "https://errtraq.example.com",
+    algorithms: ["RS256"],
+    grants: [
+      { claim: "email", value: "errtraq-client@example-project.iam.gserviceaccount.com", org: "my-org", scopes: ["event:read"] },
+    ],
+  },
+]
+```
+
+Claims verified: `iss` is `https://accounts.google.com`, `aud` is your audience (the caller chooses it, so it is the
+control), `exp`/`iat`. Keys are found by discovery on `https://accounts.google.com`. The grant is on `email`, the service
+account's address; an `email` grant is honoured only when the token also carries `email_verified: true` (the API checks
+it, and a token without it matches no grant). Granting on `sub` (the service account's numeric unique id) is the same
+strength and survives deleting and recreating an account with the same name; it does not need `email_verified`. `azp`
+is the service account's id as well. Google's issuer is shared by every Google identity, user tokens included: the grant
+on one exact service account is what keeps others out, so never grant on a domain or on the audience alone.
+
+### Kubernetes service accounts
+
+A pod gets a token for a service account through a projected volume, with the audience you set:
+
+```yaml
+volumes:
+  - name: errtraq-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: https://errtraq.example.com
+            expirationSeconds: 3600   # minimum 600; the kubelet refreshes the file
+            path: token
+```
+
+The issuer is the cluster's service account issuer (`--service-account-issuer`: on EKS
+`https://oidc.eks.<region>.amazonaws.com/id/<id>`, on GKE `https://container.googleapis.com/v1/projects/<project>/locations/<location>/clusters/<cluster>`).
+Grants must use `sub`, which is `system:serviceaccount:<namespace>:<name>`; the namespace, service account and pod are
+also in the nested `kubernetes.io` claim, which a grant cannot match.
+
+With public discovery (EKS, GKE; the issuer serves `/.well-known/openid-configuration` and its keys to anyone):
+
+```ts
+issuers: [
+  {
+    issuer: "https://oidc.eks.eu-west-1.amazonaws.com/id/ABCDEF0123456789ABCDEF0123456789",
+    audience: "https://errtraq.example.com",
+    algorithms: ["RS256"],
+    grants: [
+      { claim: "sub", value: "system:serviceaccount:apps:reporter", org: "my-org", scopes: ["event:read", "event:write"] },
+    ],
+  },
+]
+```
+
+For a cluster whose issuer URL is not reachable from the API (a private cluster, the default
+`https://kubernetes.default.svc.cluster.local`), give the keys inline. Take them with
+`kubectl get --raw /openid/v1/jwks` (and the issuer from `kubectl get --raw /.well-known/openid-configuration`):
+
+```ts
+issuers: [
+  {
+    issuer: "https://kubernetes.default.svc.cluster.local",
+    audience: "https://errtraq.example.com",
+    algorithms: ["RS256"],
+    jwks: { keys: [ /* paste the keys array */ ] },
+    grants: [
+      { claim: "sub", value: "system:serviceaccount:apps:reporter", org: "my-org", scopes: ["event:read", "event:write"] },
+    ],
+  },
+]
+```
+
+Inline keys are never refetched: when the cluster rotates its signing key, update the list (keep the old key until
+tokens signed by it have expired) and redeploy. The issuer string must equal the cluster's `iss` character for character.
+Do not use this form for two clusters that share an issuer string: tokens from either would be accepted, so give each
+cluster its own `--service-account-issuer`.
+
+The errtraq Kubernetes platform: an in-cluster client of the stack (a job, a sidecar, another application) reads the
+projected token and sends it as the Bearer token to the errtraq API service. Put the entry above (inline `jwks`, since
+the in-cluster issuer is not public) into the stack's `auth.issuers` and project a token whose audience is the errtraq
+API's own URL. The cluster hosting errtraq and the cluster hosting the client are usually the same, so the API can also
+read the keys by discovery if you point the issuer at a reachable URL; inline is the simpler and offline option.
+
+Security: the namespace and service account name are the identity, and anyone who can create pods in that namespace
+with that service account can obtain tokens for it; restrict who may use the service account (RBAC on `pods/create`,
+admission policy), and dedicate a service account to errtraq access. A pod can ask for any audience for its own
+service account, so the audience protects errtraq from tokens meant for other services, not from the workload itself.
+
+### Azure managed identity
+
+An Azure resource with a managed identity requests a token for a resource: `az account get-access-token --resource api://errtraq-example`,
+or the instance metadata (`http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=api://errtraq-example`)
+or the App Service identity endpoint. The resource must be an application ID URI or client id of an app registration
+that you create for errtraq (in Microsoft Entra ID, Expose an API); it is the token's `aud`.
+
+```ts
+issuers: [
+  {
+    issuer: "https://sts.windows.net/00000000-1111-2222-3333-444444444444/", // your tenant id, with the trailing slash
+    jwksUri: "https://login.microsoftonline.com/00000000-1111-2222-3333-444444444444/discovery/v2.0/keys",
+    audience: "api://errtraq-example",
+    algorithms: ["RS256"],
+    grants: [
+      { claim: "oid", value: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", org: "my-org", scopes: ["event:read"] }, // the identity's principal id
+    ],
+  },
+]
+```
+
+Claims verified: `iss`, `aud`, `exp`, `iat`, and the signature (RS256; keys from `jwksUri`). Managed identity tokens are
+v1 tokens by default (`iss` is `https://sts.windows.net/<tenant>/`, `ver` is `1.0`, the client application is in
+`appid`) and live for about 24 hours, which the default lifetime limit just admits. The grant is on `oid`, the managed
+identity's service principal object id (shown in the portal as Object (principal) ID); `appid` (the identity's client
+id) works the same way. The `tid` claim is part of the issuer already, so a tenant needs its own entry; do not grant on
+`tid` alone. If the app registration is set to v2 tokens (`requestedAccessTokenVersion: 2`), use
+`issuer: "https://login.microsoftonline.com/<tenant>/v2.0"`, the app's client id as `audience`, and discovery works
+without `jwksUri`; the client application is then in `azp`.
+
+Two things differ from the other sources. The issuer string ends with a slash and must match exactly (the test
+rejects a token without it), and the key URL is given explicitly because the v1 issuer's discovery endpoint was not
+confirmed. Managed identity tokens are also cached by Azure and reused until close to expiry, so a token can
+outlive a change to the identity's permissions; there is no way to shorten it from errtraq.
+
+### GitHub Actions and GitLab CI
+
+Both have presets (see [CI providers](/docs/auth/ci)); for a machine client the points that matter are:
+
+```ts
+issuers: [
+  {
+    preset: "github-actions", // issuer https://token.actions.githubusercontent.com, RS256, keys by discovery
+    audience: "https://errtraq.example.com", // required: no default
+    grants: [
+      // `sub` carries the repository AND the branch or environment together
+      { claim: "sub", value: "repo:acme/web:ref:refs/heads/main", org: "my-org", scopes: ["event:write"] },
+      { claim: "sub", value: "repo:acme/web:environment:production", org: "my-org", scopes: ["event:write"] },
+    ],
+  },
+  {
+    preset: "gitlab",
+    issuer: "https://gitlab.com", // or your instance
+    audience: "https://errtraq.example.com",
+    grants: [
+      { claim: "sub", value: "project_path:acme/web:ref_type:branch:ref:main", org: "my-org", scopes: ["event:write"] },
+    ],
+  },
+]
+```
+
+Claims verified: issuer (fixed for GitHub, configured for GitLab), `aud`, `exp`/`iat`, RS256 signature. Grant on
+`sub` to restrict to a branch or environment: a grant on `repository` alone admits every workflow, every branch and
+every pull request of the repository (a pull request from a fork does not get a token with `id-token: write`, but any
+branch in the repository does). Grants cannot combine `repository` with `ref` (see the OR rule above), and the
+`ref_protected` claim of GitLab is the string `"true"`. Branch names in `sub` are chosen by whoever can push a branch,
+so protect the branch (or use an environment with required reviewers) that you grant on. GitHub can customize the
+subject format per repository or organization: the value you grant on must be the one your tokens actually carry, so
+decode a real token first. The tests use the documented default formats.
+
+### What was not verified against a real provider
+
+There is no cloud account behind these tests. The tokens are synthetic, built from the providers' published claim
+names and signed with a local key, so the tests prove errtraq's side (the exact configuration parses, and the verifier
+and grants behave as written), not the providers'. Not checked against the real thing: the exact claims of a real
+GCP ID token for your account (`email_verified` and `email` are as Google documents for service account tokens), that
+GKE's and EKS's discovery documents and key sets are served as the recipe expects, that Azure's v1 issuer discovery
+endpoint exists (hence the explicit key URL), that a real managed identity token is signed with RS256 and expires
+within 24 hours, and GitHub's and GitLab's current `sub` formats. Decode one real token per source (without
+verifying it) before relying on a recipe, and send a test token through a staging stack.
 
 ## From code
 
