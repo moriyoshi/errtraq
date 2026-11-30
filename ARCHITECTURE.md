@@ -321,8 +321,7 @@ TTL, and a stored value that is not a safe-integer decimal or would overflow ski
 raises `InvalidCounterError`. `get`, `put` and `delete` honour logical expiry; each write removes at
 most 16 expired rows through a partial index on the expiry, and `sweepExpired(limit)` removes up to
 `limit` more (the Workers `bundle-cleanup` cron tick, every 15 minutes, calls it with 500, so expired rows
-go even when nothing writes; `retention` is scheduled only with an archive or a subject index, so it
-cannot carry the sweep). `create` never migrates: `kv.migrate()`
+go even when nothing writes; the hourly `retention` job does not carry the KV sweep). `create` never migrates: `kv.migrate()`
 creates the versioned schema and is for the Workers platform's bootstrap role to call (M6g).
 
 There is no scheduler port. On serverless platforms cron is declared in infrastructure and the
@@ -885,7 +884,7 @@ purpose (`subject-index/` and `erasure/` prefixes) with prefix-scoped policies (
 `s3:prefix` conditions, GCS an IAM condition on the object name), held by the consumer (write), and by the
 worker's host (read, write, delete, list). The `erasure-worker` job runs on the `archive` role when an archive
 exists, otherwise on the `cron` role with a lease-only holder (`createLeaseHolder`); the compaction and
-expiry of the index ride on `retention`, so a function platform without an archive does not run them.
+expiry of the index ride on `retention`, which runs on the same role (`archive` with an archive, `cron` without).
 Secret references are checked at stack validation against what the platform's `SecretSource` reads (the
 manifest's `secretReference` pattern): a Secrets Manager secret ARN on Lambda, a Secret Manager resource
 name (`projects/<p>/secrets/<id>`, optionally `/versions/<n|latest>`) on Cloud Run, a Worker secret name on
@@ -1321,11 +1320,15 @@ on function platforms (the single-process platform keeps hosting everything in o
   its timeout and continues through a message to itself).
 - The `archive-planner` and `retention` cron jobs run on `archive` (the `retention` job's
   housekeeping needs the lease and the engine); `retention` is the stack's housekeeping entrypoint and
-  runs the tasks the stack has: statistics and event retention (single process, no archive), archive
-  housekeeping (with an archive) and subject-index maintenance (with a `subjectIndex`). Without an
-  archive it is not scheduled on a function platform, except with a `subjectIndex` section: then it
-  is scheduled on `cron` and runs only the index maintenance (`subjectIndexOnly`), never event or
-  statistics sweeps. `erasure-worker` is scheduled on a function platform only when the stack has a
+  runs the tasks the stack has: statistics and event retention (no archive), archive housekeeping
+  (with an archive) and subject-index maintenance (with a `subjectIndex`). Without an archive it is
+  scheduled on `cron` on every function platform and runs the full sweep there, the same code
+  as the single process: statistics bucket expiry (`stats.expiry === "explicit"`), events past each
+  project's `retentionDays` bounded per tick (`maxEventsPerProject`, 500 by default; the next tick
+  continues) with their overflow payloads (event first, blob second), and the index maintenance when
+  there is a subject index. The sweep needs only ports every store already has (`scanOlderThan`,
+  `deleteBatch`, `stats.deleteBefore`), so no capability check is involved; a store with native TTL
+  (`ttl`) simply has no stats work. `erasure-worker` is scheduled on a function platform only when the stack has a
   `subjectIndex` section: on `archive` with an archive, on `cron` without one (M4k3). The job keeps
   the name `retention` so that cron triggers, scheduler resources and the standalone `cronJobs`
   names do not change.
@@ -1336,7 +1339,9 @@ on function platforms (the single-process platform keeps hosting everything in o
   and the `subject-index` blob purpose (`read`, `write`, `delete`, `list`); `api` gets KV `read`, `write`;
   `consumer` and `record` get KV `read`; `consumer` gets the `subject-index` blob `write` (and, in the
   direct mode, store `delete` to purge a suppressed delivery's committed event); without an archive the
-  `cron` role holds the worker's rows instead (store `delete`, KV `delete`, the `subject-index` purpose). The staging blob purpose and the archive KV rows are gone (staging was
+  `cron` role holds the worker's rows instead (KV `delete`, the `subject-index` purpose) and, for the
+  `retention` sweep, store `delete` (feature `retention-cron`: every function stack without an archive;
+  it already holds store `read`, and the overflow blob `delete` and `read`). The staging blob purpose and the archive KV rows are gone (staging was
   dropped, D5; the worker uses no KV).
 - `archiveRetentionDays` is a stack-level option reaching the housekeeping job through the deployed
   plan.

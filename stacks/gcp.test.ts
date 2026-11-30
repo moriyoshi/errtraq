@@ -58,12 +58,12 @@ describe.each(["gcp-firestore", "gcp-cloudsql"] as const)("%s", (name) => {
         ?.envBindings.map((item) => item.binding.name);
     expect(names("consumer")).toContain("ERRTRAQ_QUEUE_SOURCE_SHARED");
     expect(names("record")).toContain("ERRTRAQ_QUEUE_SOURCE_RECORD");
-    // Scheduler jobs are exactly the ones the Cloud Run handler hosts without an archive.
+    // Scheduler jobs are exactly the ones the Cloud Run handler hosts without an archive (the retention sweep included).
     expect(
       view.triggers
         .flatMap((trigger) => (trigger.kind === "cron" ? [trigger.name] : []))
         .sort(),
-    ).toEqual(["bundle-cleanup", "staged-recovery"]);
+    ).toEqual(["bundle-cleanup", "retention", "staged-recovery"]);
   });
 });
 describe("gcp-cloudsql bootstrap", () => {

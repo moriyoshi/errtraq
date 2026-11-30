@@ -1020,7 +1020,7 @@ it("requires the subject index factory on the roles that build the index and not
   ).not.toThrow();
 });
 
-it("runs only the subject index maintenance from retention without an archive, and the full housekeeping with one", async () => {
+it("runs the full sweep and the index maintenance from retention without an archive, and the housekeeping with one", async () => {
   const logger = () => ({
     debug: vi.fn(),
     info: vi.fn(),
@@ -1053,11 +1053,18 @@ it("runs only the subject index maintenance from retention without an archive, a
     adapters,
     logger: cronLog,
   });
+  const statsSweep = vi.spyOn(
+    s.store.stats as object as { deleteBefore: () => unknown },
+    "deleteBefore",
+  );
   await cron({ job: "retention" });
   expect(logged(cronLog, maintenance)).toBe(true);
   expect(logged(cronLog, housekeeping)).toBe(false);
-  // No event sweep either: the archive-less cron function leaves it out when a subject index runs.
-  expect(await s.activeOldIds()).toHaveLength(5);
+  // The archive-less cron function sweeps too: expired events and their overflow blobs go, and
+  // the statistics buckets expire.
+  expect(await s.activeOldIds()).toEqual([]);
+  expect(await s.blobs.head("payloads/1/old2")).toBeNull();
+  expect(statsSweep).toHaveBeenCalled();
   const archiveLog = logger();
   const archive = createHandler({
     ...common,
@@ -1068,4 +1075,31 @@ it("runs only the subject index maintenance from retention without an archive, a
   await archive({ job: "retention" });
   expect(logged(archiveLog, maintenance)).toBe(true);
   expect(logged(archiveLog, housekeeping)).toBe(true);
+});
+
+it("does not run retention on the cron function of an archive stack", async () => {
+  const s = await scenario(async () => new MemoryActiveStore());
+  const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const cron = createHandler({
+    http: [],
+    roles: ["cron"],
+    stackArchive: true,
+    adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+    logger: log,
+  });
+  await cron({ job: "retention" });
+  expect(log.error).toHaveBeenCalledWith("Unknown or missing cron job");
+  expect(await s.activeOldIds()).toHaveLength(5);
+});
+
+it("runs the event sweep from retention on a cron function without a subject index", async () => {
+  const s = await scenario(async () => new MemoryActiveStore());
+  const cron = createHandler({
+    http: [],
+    roles: ["cron"],
+    adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+  });
+  await cron({ job: "retention" });
+  expect(await s.activeOldIds()).toEqual([]);
+  expect(await s.blobs.head("payloads/1/old2")).toBeNull();
 });

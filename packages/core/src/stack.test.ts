@@ -983,7 +983,7 @@ describe("infrastructure model", () => {
     });
     expect(
       view.triggers.filter((trigger) => trigger.kind === "cron"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(
       view.triggers
         .filter((trigger) => trigger.kind === "cron")
@@ -1319,7 +1319,7 @@ describe("infrastructure model", () => {
     expect(resolved.blob.config).toEqual({ n: 5 });
     expect(resolveStack(resolved)).toBe(resolved);
     expect(constructionOrder(resolved)).toContain("blob");
-    expect(deriveTriggers(resolved)).toHaveLength(3);
+    expect(deriveTriggers(resolved)).toHaveLength(4);
     expect(validateStack(resolved)).toEqual([]);
     expect(Object.isFrozen(resolved)).toBe(true);
     expect(Object.isFrozen(resolved.blob.config)).toBe(true);
@@ -1837,6 +1837,9 @@ describe("infrastructure model", () => {
     w.archiveRetentionDays = 365;
     expect(validateStack(w)).toEqual([]);
     expect(deployedPlan(w, "archive").archiveRetentionDays).toBe(365);
+    // Every function of an archive stack knows it, the cron function included: its jobs follow.
+    expect(deployedPlan(w, "cron").archive).toBe(true);
+    expect(deployedPlan(stack(), "cron").archive).toBeUndefined();
   });
   describe("erasure rows (M4k3)", () => {
     const grantsOf = (v: StackConfig, functionId: string) =>
@@ -1904,7 +1907,7 @@ describe("infrastructure model", () => {
         ),
       ).toBe(false);
     });
-    it("schedules the housekeeping job on cron only for a subject index without an archive", () => {
+    it("schedules the housekeeping job on cron without an archive, whatever else the stack has", () => {
       const retention = (v: Parameters<typeof deriveDeployment>[0]) =>
         deriveDeployment(v).triggers.filter(
           (trigger) => trigger.kind === "cron" && trigger.name === "retention",
@@ -1917,14 +1920,30 @@ describe("infrastructure model", () => {
           schedule: "15 * * * *",
         },
       ]);
-      // Unchanged: nothing without the section, the archive role with an archive.
-      expect(retention(stack())).toEqual([]);
+      // Without the section it is scheduled all the same (the full sweep); with an archive the
+      // archive role owns it.
+      expect(retention(stack())).toEqual([
+        {
+          kind: "cron",
+          functionId: "cron",
+          name: "retention",
+          schedule: "15 * * * *",
+        },
+      ]);
       expect(retention(withArchive(stack()))).toEqual([
         expect.objectContaining({ functionId: "archive" }),
       ]);
       expect(retention(withSubjectIndex(withArchive(stack())))).toEqual([
         expect.objectContaining({ functionId: "archive" }),
       ]);
+    });
+    it("grants the cron role store delete for the retention sweep only without an archive", () => {
+      expect(grantsOf(stack(), "cron")).toContain("store.delete.primary");
+      expect(grantsOf(withArchive(stack()), "cron")).not.toContain(
+        "store.delete.primary",
+      );
+      // The overflow payloads the sweep deletes ride on the blob delete the cron role holds already.
+      expect(grantsOf(stack(), "cron")).toContain("blob.delete.primary");
     });
     it("moves the erasure worker to the archive role when an archive is selected", () => {
       const v = withSubjectIndex(withArchive(stack()));
@@ -2246,6 +2265,13 @@ describe("infrastructure model", () => {
         name: "bundle-cleanup",
         schedule: "*/15 * * * *",
       },
+      {
+        kind: "cron",
+        functionId: "cron",
+        role: "cron",
+        name: "retention",
+        schedule: "15 * * * *",
+      },
     ]);
     withArchive(v);
     const queues = deriveTriggers(v).filter((t) => t.kind === "queue");
@@ -2263,7 +2289,7 @@ describe("infrastructure model", () => {
     const v = stack();
     expect(
       deriveTriggers(v).filter((trigger) => trigger.kind === "cron"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     withArchive(v);
     expect(
       deriveTriggers(v).filter((trigger) => trigger.kind === "cron"),

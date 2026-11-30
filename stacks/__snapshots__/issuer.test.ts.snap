@@ -42,6 +42,12 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "retention": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "15 * * * *"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -129,6 +135,7 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "roles": [
@@ -350,7 +357,8 @@ exports[`the issuer role on cloudflare > renders the issuer settings and the sig
       "cron_schedules": {
         "cron": [
           "*/15 * * * *",
-          "*/5 * * * *"
+          "*/5 * * * *",
+          "15 * * * *"
         ]
       },
       "functions": {
@@ -651,6 +659,13 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -758,6 +773,7 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,

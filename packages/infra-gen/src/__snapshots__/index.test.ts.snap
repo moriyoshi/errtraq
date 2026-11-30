@@ -421,6 +421,12 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "retention": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "15 * * * *"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -509,6 +515,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"ingest\\"]}"
           ],
           "roles": [
@@ -720,6 +727,12 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "retention": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "15 * * * *"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -808,6 +821,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "roles": [

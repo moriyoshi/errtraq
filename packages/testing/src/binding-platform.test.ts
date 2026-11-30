@@ -40,7 +40,7 @@ function example(
   ): AdapterSelection => {
     const capabilities =
       kind === "store"
-        ? ["key-read", "read", "write", "metadata-delete"]
+        ? ["key-read", "read", "write", "delete", "metadata-delete"]
         : kind === "blob"
           ? ["read", "write", "delete", "list"]
           : kind === "kv"

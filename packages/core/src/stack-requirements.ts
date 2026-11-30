@@ -19,7 +19,9 @@ export interface PortRequirement {
  * Conditions a row can name. `erasure` is a stack with a `subjectIndex` section; `erasure-direct`
  * adds the direct record mode (the consumer deletes a suppressed delivery's committed event);
  * `erasure-cron` adds a function platform without an archive, where the `cron` role hosts the
- * erasure worker (with an archive it runs on the `archive` role).
+ * erasure worker (with an archive it runs on the `archive` role); `retention-cron` is any function
+ * platform without an archive, where the `cron` role runs the `retention` sweep (events and
+ * statistics buckets) itself.
  */
 export type RequirementFeature =
   | "archive"
@@ -34,6 +36,7 @@ export type RequirementFeature =
   | "erasure"
   | "erasure-direct"
   | "erasure-cron"
+  | "retention-cron"
   | "alerts"
   | "alerts-direct"
   | "alerts-grouped";
@@ -349,15 +352,17 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
       })),
     ];
   }),
-  // Without an archive the cron role purges active events and rewrites issue pointers itself
-  // (it already holds store read, write and metadata-delete); the archive role holds store
-  // delete as part of its archive rows.
+  // Without an archive the cron role deletes events itself: the `retention` sweep (expired events
+  // and statistics buckets; its overflow-payload deletes ride on the blob `delete` row above) and,
+  // with a subject index, the erasure worker's purge (it also rewrites issue pointers; it already
+  // holds store read, write and metadata-delete). The archive role holds store delete as part of
+  // its archive rows. `retention-cron` covers every stack `erasure-cron` does.
   {
     kind: "store",
     role: "cron",
     capability: "delete",
     purpose: "primary",
-    feature: "erasure-cron",
+    feature: "retention-cron",
   },
   ...ALERT_ROWS,
   ...ISSUER_ROWS,

@@ -104,7 +104,11 @@ describe("the Cloudflare example stack", () => {
       view.triggers.flatMap((item) =>
         item.kind === "cron" ? [`${item.functionId}:${item.name}`] : [],
       ),
-    ).toEqual(["cron:staged-recovery", "cron:bundle-cleanup"]);
+    ).toEqual([
+      "cron:staged-recovery",
+      "cron:bundle-cleanup",
+      "cron:retention",
+    ]);
   });
   it("rejects grouped recording: Cloudflare Queues give no ordering", () => {
     expect(issues(() => ({ recordMode: "grouped" })).join("\n")).toMatch(

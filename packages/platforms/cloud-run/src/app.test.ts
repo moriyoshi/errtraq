@@ -12,6 +12,7 @@ import {
   MemoryBlobStore,
   MemoryKV,
   MemoryQueue,
+  scenario,
 } from "@moriyoshi/errtraq-testing";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -351,8 +352,9 @@ describe("erasure by subject (M4k3)", () => {
       secretSource,
     });
     expect((await without(cron("erasure-worker"))).status).toBe(404);
-    // The housekeeping job (`retention`) is hosted for the index maintenance alone.
-    expect((await without(cron("retention"))).status).toBe(404);
+    // The housekeeping job (`retention`) is hosted on every cron role: the full sweep without an
+    // archive, with or without a subject index.
+    expect((await without(cron("retention"))).status).toBe(204);
     const hosted = createHandler({
       roles: ["cron"],
       http: [],
@@ -375,6 +377,50 @@ describe("erasure by subject (M4k3)", () => {
       adapters: { store, blob, kv, queue: new MemoryQueue() },
     });
     expect((await plain(cron("erasure-worker"))).status).toBe(404);
-    expect((await plain(cron("retention"))).status).toBe(404);
+    expect((await plain(cron("retention"))).status).toBe(204);
+  });
+  it("does not host retention on the cron service of an archive stack", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    const response = await createHandler({
+      roles: ["cron"],
+      stackArchive: true,
+      http: [],
+      verifyCron: async () => true,
+      clock: s.clock,
+      adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+    })(
+      new Request("https://service.test/_errtraq/cron/retention", {
+        method: "POST",
+        headers: { authorization: "Bearer good" },
+      }),
+    );
+    expect(response.status).toBe(404);
+    expect(await s.activeOldIds()).toHaveLength(5);
+  });
+  it("sweeps expired events, their overflow blobs and statistics from retention without an archive", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    const statsSweep = vi.spyOn(
+      s.store.stats as object as { deleteBefore: () => unknown },
+      "deleteBefore",
+    );
+    const handler = createHandler({
+      roles: ["cron"],
+      http: [],
+      verifyCron: async () => true,
+      clock: s.clock,
+      adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+    });
+    const response = await handler(
+      new Request("https://service.test/_errtraq/cron/retention", {
+        method: "POST",
+        headers: { authorization: "Bearer good" },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(await s.activeOldIds()).toEqual([]);
+    expect(await s.blobs.head("payloads/1/old2")).toBeNull();
+    for (const e of s.fixture.recent)
+      expect(await s.store.events.get(e.projectId, e.eventId)).not.toBeNull();
+    expect(statsSweep).toHaveBeenCalled();
   });
 });

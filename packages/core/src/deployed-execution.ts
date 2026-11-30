@@ -97,6 +97,8 @@ export interface DeployedPlan {
   subjectIndex?: StackConfig["subjectIndex"];
   /** The stack's channels (M7d): the evaluating roles and the notifier read them from here. */
   alerts?: StackConfig["alerts"];
+  /** The stack selects an archive: housekeeping jobs belong to the `archive` role only. */
+  archive?: boolean;
   archiveRetentionDays?: number;
   variables: StackConfig["variables"];
   selections: {

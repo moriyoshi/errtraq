@@ -55,6 +55,13 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -207,6 +214,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,
@@ -458,6 +466,13 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -566,6 +581,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,
@@ -1026,6 +1042,13 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -1167,6 +1190,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,
@@ -1572,6 +1596,13 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -1680,6 +1711,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"ingest\\"]}"
           ],
           "public": false,
@@ -2157,6 +2189,13 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "retention": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/retention",
+          "retry_count": 3,
+          "schedule": "15 * * * *",
+          "time_zone": "UTC"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "path": "/_errtraq/cron/staged-recovery",
@@ -2266,6 +2305,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,

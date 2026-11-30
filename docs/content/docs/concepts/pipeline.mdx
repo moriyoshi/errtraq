@@ -9,7 +9,10 @@ description: How an event travels from an SDK to an issue.
 2. **Consumer.** Reads the envelope back, drops item types that are not events, normalizes the event, computes the
    grouping fingerprint and records it. A redelivered event is detected by its ID and dropped.
 3. **API.** Serves issues and events to clients under `/api/0/`.
-4. **Cron.** Housekeeping, such as retention of raw envelopes.
+4. **Cron.** Housekeeping: recovery of staged envelopes, release-bundle cleanup and the hourly `retention` job. On a
+   function platform (Lambda, Cloud Run, Workers) without an archive, `retention` runs on the cron function and deletes
+   events older than each project's `retentionDays` (a bounded batch per tick, with their overflow payloads) and
+   expired statistics buckets. With an archive it runs on the archive function instead.
 
 Staging the payload in the blob store and enqueueing only a reference (a claim-check) keeps queue messages small and
 lets queues with strict size limits work.

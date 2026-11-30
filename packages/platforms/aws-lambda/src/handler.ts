@@ -109,6 +109,13 @@ export interface HandlerOptions {
   secretSource?: Pick<SecretSource, "read">;
   /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
   archiveRetentionDays?: number;
+  /**
+   * Whether the stack selects an archive (the deployed plan's `archive`). On a function platform an
+   * archive stack hosts `archive-planner`, `retention` and `erasure-worker` on the `archive` role
+   * only, so a cron-only function refuses them (it would otherwise sweep unarchived events).
+   * Defaults to whether this function has the `archive` role.
+   */
+  stackArchive?: boolean;
   /** The archive function's timeout: the worker stops starting batches at 60% of it. */
   archiveInvocationTimeoutMs?: number;
   clock?: Clock;
@@ -330,10 +337,11 @@ export function createHandler(
       : undefined;
   if (roles.includes("archive") && !archival)
     throw new Error("Archive adapters are missing");
+  const stackArchive = options.stackArchive ?? roles.includes("archive");
   const hostsCron = roles.includes("cron") || roles.includes("archive");
   const hostedJobs = new Set<string>(
     CRON_JOBS.filter((job) =>
-      roles.includes(cronJobRole(job, roles.includes("archive"))),
+      roles.includes(cronJobRole(job, stackArchive)),
     ).map((job) => job.name),
   );
   const grouped = options.recordMode === "grouped";
@@ -424,7 +432,7 @@ export function createHandler(
     adapters.blob &&
     adapters.kv &&
     adapters.queue &&
-    (archival || (roles.includes("cron") && !roles.includes("archive")))
+    (archival || (roles.includes("cron") && !stackArchive))
       ? createErasureHost({
           config: options.subjectIndex,
           subjects,
@@ -545,7 +553,6 @@ export function createHandler(
                 store: adapters.store,
                 blobs: adapters.blob,
                 archived: !!archival,
-                subjectIndexOnly: !archival,
                 ...(erasureHost
                   ? { subjectIndex: erasureHost.maintenance }
                   : {}),

@@ -113,6 +113,7 @@ export function deployedPlan(
     ...(stack.rateRejection ? { rateRejection: stack.rateRejection } : {}),
     ...(stack.subjectIndex ? { subjectIndex: stack.subjectIndex } : {}),
     ...(stack.alerts ? { alerts: stack.alerts } : {}),
+    ...(stack.archive ? { archive: true } : {}),
     ...(stack.archiveRetentionDays === undefined
       ? {}
       : { archiveRetentionDays: stack.archiveRetentionDays }),

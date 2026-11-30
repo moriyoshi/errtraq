@@ -146,38 +146,41 @@ function featureEnabled(
               !!stack.subjectIndex &&
               !stack.archive &&
               stack.platform.manifest.compute === "function"
-            : feature === "rate-api"
-              ? !!stack.rateRejection?.issueRateLimit ||
-                !!stack.rateRejection?.newIssueCap
-              : feature === "rate-consumer"
+            : feature === "retention-cron"
+              ? // The cron role sweeps retention itself when no archive owns it.
+                !stack.archive && stack.platform.manifest.compute === "function"
+              : feature === "rate-api"
                 ? !!stack.rateRejection?.issueRateLimit ||
-                  ((stack.recordMode ?? "direct") === "direct" &&
-                    !!stack.rateRejection?.newIssueCap)
-                : feature === "rate-record"
-                  ? stack.recordMode === "grouped" &&
-                    !!stack.rateRejection?.newIssueCap
-                  : feature === "rate-project"
+                  !!stack.rateRejection?.newIssueCap
+                : feature === "rate-consumer"
+                  ? !!stack.rateRejection?.issueRateLimit ||
+                    ((stack.recordMode ?? "direct") === "direct" &&
+                      !!stack.rateRejection?.newIssueCap)
+                  : feature === "rate-record"
                     ? stack.recordMode === "grouped" &&
-                      !!stack.rateRejection?.issueRateLimit
-                    : feature === "archive"
-                      ? !!stack.archive
-                      : feature === "direct"
-                        ? (stack.recordMode ?? "direct") === "direct"
-                        : feature === "grouped"
-                          ? stack.recordMode === "grouped"
-                          : feature === "alerts"
-                            ? !!stack.alerts
-                            : feature === "alerts-direct"
-                              ? !!stack.alerts &&
-                                (stack.recordMode ?? "direct") === "direct"
-                              : feature === "alerts-grouped"
+                      !!stack.rateRejection?.newIssueCap
+                    : feature === "rate-project"
+                      ? stack.recordMode === "grouped" &&
+                        !!stack.rateRejection?.issueRateLimit
+                      : feature === "archive"
+                        ? !!stack.archive
+                        : feature === "direct"
+                          ? (stack.recordMode ?? "direct") === "direct"
+                          : feature === "grouped"
+                            ? stack.recordMode === "grouped"
+                            : feature === "alerts"
+                              ? !!stack.alerts
+                              : feature === "alerts-direct"
                                 ? !!stack.alerts &&
-                                  stack.recordMode === "grouped"
-                                : // `features.notifications` alone is rejected by validation:
-                                  // the topic has a consumer only when alerts define one.
-                                  feature === "notifications" &&
-                                  (!!stack.alerts ||
-                                    stack.features?.notifications === true))
+                                  (stack.recordMode ?? "direct") === "direct"
+                                : feature === "alerts-grouped"
+                                  ? !!stack.alerts &&
+                                    stack.recordMode === "grouped"
+                                  : // `features.notifications` alone is rejected by validation:
+                                    // the topic has a consumer only when alerts define one.
+                                    feature === "notifications" &&
+                                    (!!stack.alerts ||
+                                      stack.features?.notifications === true))
   );
 }
 /**
@@ -680,11 +683,12 @@ function deploymentFor(
   }
   // D6: on a function platform with an archive the archive jobs run on the archive role (its
   // engine, lease and grants live only there). Without an archive they are not scheduled, as
-  // before. The exception is `erasure-worker` (M4k3): with a `subjectIndex` section it runs on the
+  // before. Two exceptions. `erasure-worker` (M4k3): with a `subjectIndex` section it runs on the
   // `archive` role when there is an archive, and on the `cron` role (lease-only, no engine) when
-  // there is none. Without the section it is not scheduled on a function platform. `retention`
-  // (the housekeeping job) follows the same rule and, there, runs only the subject-index
-  // maintenance; it never turns on event or statistics sweeps on a stack without an archive.
+  // there is none; without the section it is not scheduled on a function platform. `retention`
+  // (the housekeeping job) is scheduled on every function platform: on `archive` with an archive,
+  // otherwise on `cron`, where it runs the full sweep (statistics buckets, events past each
+  // project's retention, and the subject-index maintenance when there is one).
   const archiveSplit =
     !!stack.archive && stack.platform.manifest.compute === "function";
   for (const job of CRON_JOBS) {
@@ -701,9 +705,8 @@ function deploymentFor(
         (stack.archive ||
           // A stack with a subject index runs the erasure worker without an archive.
           (job.name === "erasure-worker" && stack.subjectIndex) ||
-          // Housekeeping without an archive is the subject-index maintenance alone (M4k3).
+          // Without an archive the cron role sweeps retention itself.
           (job.name === "retention" &&
-            stack.subjectIndex &&
             stack.platform.manifest.compute === "function")))
     ) {
       const jobRole = cronJobRole(job, archiveSplit);

@@ -102,6 +102,13 @@ export interface HandlerOptions {
   /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
   archiveRetentionDays?: number;
   /**
+   * Whether the stack selects an archive (the deployed plan's `archive`). On a function platform an
+   * archive stack hosts `archive-planner`, `retention` and `erasure-worker` on the `archive` role
+   * only, so a cron-only function refuses them (it would otherwise sweep unarchived events).
+   * Defaults to whether this function has the `archive` role.
+   */
+  stackArchive?: boolean;
+  /**
    * The archive role's invocation budget: its worker stops starting batches at 60% of it and
    * its lease lasts twice as long. Defaults to `invocationTimeoutMs`, then `DEFAULT_CRON_BUDGET_MS`.
    */
@@ -164,6 +171,7 @@ const KV_SWEEP_LIMIT = 500;
  */
 export function createHandler(options: HandlerOptions): WorkerHandler {
   const { roles, adapters } = options;
+  const stackArchive = options.stackArchive ?? roles.includes("archive");
   if (roles.includes("record"))
     // Grouped recording is never available on Cloudflare Queues (no ordering).
     throw new Error("The record role is not supported on Cloudflare");
@@ -357,7 +365,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     adapters.blob &&
     adapters.kv &&
     adapters.queue &&
-    (archival || (roles.includes("cron") && !roles.includes("archive")))
+    (archival || (roles.includes("cron") && !stackArchive))
       ? createErasureHost({
           config: options.subjectIndex,
           subjects,
@@ -440,10 +448,10 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
       return job.name !== "erasure-worker" || !!erasureHost;
     return (
       roles.includes("cron") &&
-      cronJobRole(job, roles.includes("archive")) === "cron" &&
+      cronJobRole(job, stackArchive) === "cron" &&
       (FUNCTION_CRON_JOBS.has(job.name) ||
-        ((job.name === "erasure-worker" || job.name === "retention") &&
-          !!erasureHost))
+        job.name === "retention" ||
+        (job.name === "erasure-worker" && !!erasureHost))
     );
   });
   const cron =
@@ -524,7 +532,6 @@ function defaultCron(
           store: adapters.store,
           blobs: adapters.blob,
           archived: !!archival,
-          subjectIndexOnly: !archival,
           ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
           // The lease and the store live here, so housekeeping runs on this role (D6): hard
           // retention, snapshot expiry and the orphan sweep of the native archive.

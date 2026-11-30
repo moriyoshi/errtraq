@@ -175,6 +175,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           ...(definition.plan.alerts
             ? { alerts: definition.plan.alerts, secretSource }
             : {}),
+          ...(definition.plan.archive ? { stackArchive: true } : {}),
           ...(definition.plan.archiveRetentionDays === undefined
             ? {}
             : { archiveRetentionDays: definition.plan.archiveRetentionDays }),

@@ -566,7 +566,7 @@ describe("retention with a subject index", () => {
   });
   const logged = (log: ReturnType<typeof logger>, message: string) =>
     log.info.mock.calls.some((call) => call[0] === message);
-  it("runs only the index maintenance without an archive, and the full housekeeping with one", async () => {
+  it("runs the full sweep and the index maintenance without an archive, and the housekeeping with one", async () => {
     const maintenance = "Subject index maintenance finished";
     const housekeeping = "Archive housekeeping finished";
     const s = await scenario(async () => new MemoryActiveStore());
@@ -589,6 +589,10 @@ describe("retention with a subject index", () => {
       scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
     };
     const cronLog = logger();
+    const statsSweep = vi.spyOn(
+      s.store.stats as object as { deleteBefore: () => unknown },
+      "deleteBefore",
+    );
     await createHandler({
       ...common,
       roles: ["cron"],
@@ -597,8 +601,10 @@ describe("retention with a subject index", () => {
     }).scheduled(firing);
     expect(logged(cronLog, maintenance)).toBe(true);
     expect(logged(cronLog, housekeeping)).toBe(false);
-    // No event sweep either: the five expired events are all still there.
-    expect(await s.activeOldIds()).toHaveLength(5);
+    // The cron Worker sweeps too: the five expired events and their blobs go, statistics expire.
+    expect(await s.activeOldIds()).toEqual([]);
+    expect(await s.blobs.head("payloads/1/old2")).toBeNull();
+    expect(statsSweep).toHaveBeenCalled();
     const archiveLog = logger();
     await createHandler({
       ...common,
@@ -608,6 +614,20 @@ describe("retention with a subject index", () => {
     }).scheduled(firing);
     expect(logged(archiveLog, maintenance)).toBe(true);
     expect(logged(archiveLog, housekeeping)).toBe(true);
+  });
+
+  it("hosts and runs the event sweep on a cron Worker without a subject index", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    await createHandler({
+      http: [],
+      roles: ["cron"],
+      adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+      clock: s.clock,
+    }).scheduled({
+      cron: "15 * * * *",
+      scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
+    });
+    expect(await s.activeOldIds()).toEqual([]);
   });
 });
 
@@ -701,7 +721,40 @@ describe("the archive role (M6k5)", () => {
     expect(cronHandler).not.toHaveBeenCalled();
   });
 
-  it("keeps the function-platform jobs on the cron Worker of an archive stack", async () => {
+  it("keeps the function-platform jobs on the cron Worker of an archive stack, and not retention", async () => {
+    const cronHandler = vi.fn(async (_job: string, _firedAt: string) => {});
+    const handler = createHandler({
+      roles: ["cron"],
+      stackArchive: true,
+      http: [],
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        queue: new MemoryQueue(),
+      },
+      cronHandler,
+    });
+    await handler.scheduled({ cron: "*/5 * * * *" });
+    await handler.scheduled({ cron: "15 * * * *" });
+    expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
+      "staged-recovery",
+    ]);
+  });
+  it("deletes no events from a retention tick on the cron Worker of an archive stack", async () => {
+    const s = await scenario(async () => new MemoryActiveStore());
+    await createHandler({
+      roles: ["cron"],
+      stackArchive: true,
+      http: [],
+      adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
+      clock: s.clock,
+    }).scheduled({
+      cron: "15 * * * *",
+      scheduledTime: Date.parse("2024-03-01T00:00:00.000Z"),
+    });
+    expect(await s.activeOldIds()).toHaveLength(5);
+  });
+  it("hosts the retention sweep on the cron Worker of a stack without an archive", async () => {
     const cronHandler = vi.fn(async (_job: string, _firedAt: string) => {});
     const handler = createHandler({
       roles: ["cron"],
@@ -717,6 +770,7 @@ describe("the archive role (M6k5)", () => {
     await handler.scheduled({ cron: "15 * * * *" });
     expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
       "staged-recovery",
+      "retention",
     ]);
   });
 

@@ -103,6 +103,13 @@ export interface HandlerOptions {
   clock?: Clock;
   logger?: Logger;
   cronHandler?: CronHandler;
+  /**
+   * Whether the stack selects an archive (the deployed plan's `archive`). On a function platform an
+   * archive stack hosts `archive-planner`, `retention` and `erasure-worker` on the `archive` role
+   * only, so a cron-only function refuses them (it would otherwise sweep unarchived events).
+   * Defaults to false (Cloud Run hosts no archive role yet).
+   */
+  stackArchive?: boolean;
 }
 const logger: Logger = {
   debug: () => {},
@@ -404,10 +411,10 @@ export function createHandler(
     roles.includes("cron")
       ? CRON_JOBS.filter(
           (job) =>
-            cronJobRole(job, false) === "cron" &&
+            cronJobRole(job, options.stackArchive ?? false) === "cron" &&
             (FUNCTION_CRON_JOBS.has(job.name) ||
-              ((job.name === "erasure-worker" || job.name === "retention") &&
-                !!erasureHost)),
+              job.name === "retention" ||
+              (job.name === "erasure-worker" && !!erasureHost)),
         ).map((job) => job.name)
       : [],
   );
@@ -497,8 +504,6 @@ function defaultCron(
           store: adapters.store,
           blobs: adapters.blob,
           archived: false,
-          // The only housekeeping task here is the subject-index maintenance (M4k3).
-          subjectIndexOnly: true,
           ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
         }
       : undefined,

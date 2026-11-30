@@ -32,6 +32,12 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "retention": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "15 * * * *"
+        },
         "staged-recovery": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -120,6 +126,7 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "roles": [

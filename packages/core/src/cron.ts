@@ -48,15 +48,13 @@ export function createCronHandler(
    * The `retention` job, the stack's housekeeping entrypoint: it runs the tasks the stack has.
    * Statistics and event retention (events are left to the archival worker with `archived`, which
    * deletes them after commit), archive housekeeping with an archive, and subject-index
-   * maintenance with a `subjectIndex`. With `subjectIndexOnly` (a function platform with a
-   * subject index and no archive, where the job exists only for the index) it runs nothing else.
+   * maintenance with a `subjectIndex`. Without an archive every platform (the function
+   * platforms' `cron` role included) runs the full sweep.
    */
   retention?: {
     store: Pick<ActiveStore, "projects" | "events" | "stats">;
     blobs: BlobStore;
     archived?: boolean;
-    /** Run subject-index maintenance only: no statistics or event retention sweeps. */
-    subjectIndexOnly?: boolean;
     /** With `archived`: archive-side housekeeping (hard retention, orphan sweeps, lag alarm). */
     housekeeping?: Omit<ArchiveHousekeepingOptions, "logger">;
     /** Upper bound on events deleted per project per tick. */
@@ -101,12 +99,6 @@ export function createCronHandler(
       return;
     }
     if (name === "retention" && retention) {
-      if (retention.subjectIndexOnly) {
-        if (retention.subjectIndex) await retention.subjectIndex(firedAt);
-        else
-          logger.info("Housekeeping has no task on this stack", { job: name });
-        return;
-      }
       // Hourly statistics buckets are not events: they expire on the same cron in both modes.
       if (retention.store.stats?.expiry === "explicit") {
         let statsCursor: Parameters<ProjectRepo["list"]>[0];

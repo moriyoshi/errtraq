@@ -372,6 +372,8 @@ export const fixtures = {
           read: { primary: policy },
           "key-read": { primary: policy },
           write: { primary: policy },
+          // The cron role deletes expired events (the `retention` sweep) without an archive.
+          delete: { primary: policy },
           "metadata-delete": { primary: policy },
         },
       },
