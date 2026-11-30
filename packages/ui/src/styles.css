@@ -1200,3 +1200,72 @@ button.link.tag-value.active {
   min-height: 16rem;
   max-height: none;
 }
+
+/* The selected event, in a large modal over the issue page. */
+html:has(dialog.event-modal[open]) {
+  overflow: hidden;
+}
+
+dialog.event-modal {
+  width: min(1200px, 92vw);
+  max-width: none;
+  height: 90vh;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: inherit;
+  overflow: hidden;
+}
+
+dialog.event-modal::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+dialog.event-modal[open] {
+  animation: event-modal-in 0.18s ease-out;
+}
+
+@keyframes event-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.event-modal[open] {
+    animation: none;
+  }
+}
+
+.event-modal-body {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.event-modal-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.event-modal-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.event-modal-head .event-nav {
+  margin: 0 auto 0 0;
+}
+
+.event-modal-content {
+  padding: 1rem;
+}

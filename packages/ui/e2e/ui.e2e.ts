@@ -171,62 +171,68 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "checkout failed",
   );
-  await expect(page.locator(".exc-type").first()).toHaveText("TypeError");
-  await expect(page.locator(".frame.in-app").first()).toContainText(
+  // The details show in a modal, once an event is chosen: the latest is the first row.
+  const rows = page.locator(".events-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  await rows.first().locator("td").nth(1).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".exc-type").first()).toHaveText("TypeError");
+  await expect(dialog.locator(".frame.in-app").first()).toContainText(
     "checkoutFailure",
   );
-  await expect(page.locator(".code li.current").first()).toContainText(
+  await expect(dialog.locator(".code li.current").first()).toContainText(
     "checkout failed",
   );
   await expect(
-    page.getByRole("heading", { name: /Breadcrumbs/ }),
+    dialog.getByRole("heading", { name: /Breadcrumbs/ }),
   ).toBeVisible();
-  const latestId = await page.locator(".meta .mono").first().textContent();
+  const latestId = await dialog.locator(".meta .mono").first().textContent();
   // Latest event: no newer one.
-  await expect(page.locator(".event-nav .btn.disabled")).toContainText([
+  await expect(dialog.locator(".event-nav .btn.disabled")).toContainText([
     "Newer",
     "Latest",
   ]);
-  await page.getByRole("link", { name: "Older" }).click();
+  await dialog.getByRole("link", { name: "Older" }).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}/);
-  await expect(page.locator(".meta .mono").first()).not.toHaveText(
+  await expect(dialog.locator(".meta .mono").first()).not.toHaveText(
     latestId ?? "",
   );
-  await page.getByRole("link", { name: "Oldest" }).click();
-  await expect(page.getByRole("link", { name: "Older" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Latest" }).click();
-  await expect(page.locator(".meta .mono").first()).toHaveText(latestId ?? "");
-  // The issue's events are the list above the event, on the same page.
-  const rows = page.locator(".events-table tbody tr");
-  await expect(rows).toHaveCount(3);
+  await dialog.getByRole("link", { name: "Oldest" }).click();
+  await expect(dialog.getByRole("link", { name: "Older" })).toHaveCount(0);
+  await dialog.getByRole("link", { name: "Latest" }).click();
+  await expect(dialog.locator(".meta .mono").first()).toHaveText(
+    latestId ?? "",
+  );
   await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  // The issue's events are the list on the same page; its event id link opens a modal too.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   await rows.last().locator("a").click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
   await expect(rows.last()).toHaveAttribute("aria-current", "true");
-  await expect(page.locator(".exception")).toBeVisible();
+  await expect(dialog.locator(".exception")).toBeVisible();
 });
 
-test("the issue page lists its events in a scrolling list above the selected event", async ({
+test("the issue page lists its events in a scrolling list, and a chosen event opens in a modal", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();
   const events = page.getByRole("region", { name: "Events" });
-  const details = page.getByRole("region", { name: "Event details" });
-  await expect(details.locator(".exception")).toBeVisible();
+  await expect(events.locator(".events-table")).toBeVisible();
+  // No event is chosen yet, so there are no details.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByRole("tablist", { name: "Issue sections" }),
   ).toHaveCount(0);
-  // The list comes first and scrolls on its own, within a bounded height.
-  const top = async (l: typeof details) => (await l.boundingBox())?.y ?? -1;
-  expect(await top(events)).toBeLessThan(await top(details));
+  // The list scrolls on its own, within a bounded height.
   const scroller = events.locator(".events-scroller");
   expect(await scroller.evaluate((el) => getComputedStyle(el).overflowY)).toBe(
     "auto",
   );
   // The Events panel is as tall as the Facets panel beside it; the list takes the spare height.
-  const height = async (l: typeof details) =>
+  const height = async (l: typeof events) =>
     Math.round((await l.boundingBox())?.height ?? -1);
   expect(await height(events)).toBe(
     await height(page.getByRole("region", { name: "Facets" })),
@@ -239,10 +245,10 @@ test("the issue page lists its events in a scrolling list above the selected eve
       .first()
       .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingLeft)),
   ).toBeGreaterThan(0);
-  // Choosing a row anywhere shows that event below and leaves the page where it was.
+  // Choosing a row anywhere opens that event and leaves the page where it was.
   const rows = events.locator(".events-table tbody tr");
   await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  await expect(events.locator("[aria-current]")).toHaveCount(0);
   // Playwright scrolls a target into view before clicking, so bring the row in first, centred
   // so the page is scrolled (a jump back to the top would show).
   await rows.nth(1).evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -250,22 +256,103 @@ test("the issue page lists its events in a scrolling list above the selected eve
   expect(scrolled).toBeGreaterThan(0);
   const chosen = (await rows.nth(1).locator("a").textContent()) ?? "";
   await rows.nth(1).locator("td").nth(1).click();
+  const details = page.getByRole("dialog");
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
   await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
   await expect(details.locator(".meta .mono").first()).toContainText(chosen);
   expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
   // Older / Newer keep the page in place too.
-  const older = details.getByRole("link", { name: "Older" });
-  await older.scrollIntoViewIfNeeded();
-  const beforeOlder = await page.evaluate(() => window.scrollY);
-  await older.click();
+  await details.getByRole("link", { name: "Older" }).click();
   await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
-  expect(await page.evaluate(() => window.scrollY)).toBe(beforeOlder);
-  // The former Events tab URL lands on the events pane of the same page.
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  // The former Events tab URL lands on the events pane of the same page, without a modal.
   const issueUrl = page.url().split(/[?#]/)[0];
   await page.goto(`${issueUrl}/events`);
   await expect(page).toHaveURL(`${issueUrl}#events`);
-  await expect(details.locator(".exception")).toBeVisible();
+  await expect(events.locator(".events-table")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("an event opens in a large modal that pages, closes and follows the URL", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await login(page);
+  await page.getByRole("link", { name: /checkout failed/ }).click();
+  const events = page.getByRole("region", { name: "Events" });
+  const rows = events.locator(".events-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  const dialog = page.getByRole("dialog");
+  // Nothing pops up until an event is chosen.
+  await expect(dialog).toHaveCount(0);
+  const issueUrl = page.url().split(/[?#]/)[0];
+
+  // A row click opens that event, and the URL says so.
+  await rows.nth(1).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await rows.nth(1).locator("td").nth(1).click();
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
+  const middle = new URL(page.url()).searchParams.get("event") ?? "";
+  await expect(dialog.locator(".meta .mono").first()).toHaveText(middle);
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  const box = (await dialog.boundingBox()) ?? { width: 0, height: 0 };
+  expect(box.width).toBeGreaterThan(1100);
+  expect(box.height).toBeGreaterThan(500);
+  // The page behind does not scroll while it is open.
+  expect(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).overflow,
+    ),
+  ).toBe("hidden");
+
+  // Older and Newer page inside the open dialog, and the highlighted row follows.
+  await dialog.getByRole("link", { name: "Older" }).click();
+  await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+  await expect(dialog).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("event")).not.toBe(middle);
+  await dialog.getByRole("link", { name: "Newer" }).click();
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(dialog.locator(".meta .mono").first()).toHaveText(middle);
+
+  // Esc closes it: the URL loses the event, the page stays, and the row has the focus.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has("event")).toBe(false);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(rows.nth(1)).toBeFocused();
+
+  // The close button and a click on the backdrop close it too.
+  await rows.nth(1).locator("td").nth(1).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]event=/);
+  await rows.nth(1).locator("td").nth(1).click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dialog).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]event=/);
+
+  // Closing keeps the filters in the URL.
+  await page.goto(`${issueUrl}?event=${middle}&range=24h`);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("range")).toBe("24h");
+  expect(new URL(page.url()).searchParams.has("event")).toBe(false);
+
+  // A deep link opens it on load, and Back closes it.
+  await page.goto(`${issueUrl}?event=${middle}`);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".meta .mono").first()).toHaveText(middle);
+  await page.goto(issueUrl);
+  await expect(dialog).toHaveCount(0);
+  await rows.first().locator("td").nth(1).click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(issueUrl);
 });
 
 test("filters the issue's events by environment, with removable chips and a period kept in the URL", async ({
@@ -277,10 +364,13 @@ test("filters the issue's events by environment, with removable chips and a peri
   const events = page.getByRole("region", { name: "Events" });
   const rows = events.locator(".issue-events-table tbody tr");
   await expect(rows).toHaveCount(3);
-  // The selected event stays in the URL while the filters change.
   await rows.nth(1).locator("td").nth(1).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
-  const chosen = new URL(page.url()).searchParams.get("event") ?? "";
+  // The modal blocks the page behind it; closing it drops the event, and the filters stay.
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]event=/);
   const key = events.getByLabel("Filter key");
   const value = events.getByLabel("Filter value");
   const add = events.getByRole("button", { name: "Add filter" });
@@ -292,7 +382,6 @@ test("filters the issue's events by environment, with removable chips and a peri
     .filter({ hasText: "environment:e2e" });
   await expect(chip).toBeVisible();
   await expect(page).toHaveURL(/[?&]q=environment%3Ae2e/);
-  expect(new URL(page.url()).searchParams.get("event")).toBe(chosen);
   await expect(rows).toHaveCount(3);
   // A value no event has narrows the list to nothing, and says so once the search ends.
   await value.fill("production");
@@ -323,10 +412,9 @@ test("filters the issue's events by environment, with removable chips and a peri
   await value.fill("a*");
   await add.click();
   await expect(events.getByRole("alert")).toContainText("cannot be used");
-  // The period is kept in the URL, next to the selected event, and survives a reload.
+  // The period is kept in the URL and survives a reload.
   await events.getByLabel("Period").selectOption("24h");
   await expect(page).toHaveURL(/[?&]range=24h/);
-  expect(new URL(page.url()).searchParams.get("event")).toBe(chosen);
   await expect(rows).toHaveCount(3);
   await page.reload();
   await expect(events.getByLabel("Period")).toHaveValue("24h");
@@ -701,6 +789,11 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   const scrolled = await page.evaluate(() => window.scrollY);
   await last.locator("td").nth(1).click();
   await expect(last).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  // The modal blocks the page behind it; closing it leaves the page where it was.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
   // Filtering by an environment half of them have narrows the list to those.
   await events.getByLabel("Filter key").selectOption("environment");

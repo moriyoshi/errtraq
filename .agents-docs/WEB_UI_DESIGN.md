@@ -224,7 +224,7 @@ implemented in UI-d:
 
 **Issue events (above the event, no tabs)**
 - One "Events" panel (owner request 2026-11-30) holds the trend chart, the filters and the list,
-  with Facets beside it and the selected event below. The chart follows the list's period (hourly
+  with Facets beside it; the selected event opens in a modal. The chart follows the list's period (hourly
   for 1h / 24h, the last 7, 14 or 30 days otherwise; "all" shows the 30 days the counters keep);
   the separate 24h / 30d toggle is gone. The filter bar sits above the chart and drives both. With
   filters the chart reads `GET /issues/:id/event-counts/` (errtraq extension), which counts the
@@ -233,20 +233,29 @@ implemented in UI-d:
   events counted". The Events panel stretches to the Facets panel's height and the list takes the
   spare height (never below 16rem).
 - The issue page has no Details / Events tabs (owner request 2026-11-30). The issue's events are a
-  paged list that scrolls on its own (bounded height, sticky header) above the selected event.
-  Choosing a row, or the event id link, shows that event below without moving the page; the
-  selected row is highlighted (`aria-current`).
-- Prev / next / oldest / latest navigation and `[` / `]` keep the page position too. A deep link
-  per event (`?event=`). The former `/issues/$id/events` URL redirects to the page's `#events`.
+  paged list that scrolls on its own (bounded height, sticky header).
+- **Event modal** (owner request 2026-11-30): event details show only in a large native `<dialog
+  class="event-modal">` (`showModal()`: focus containment, inert page, Esc), about `min(1200px,
+  92vw)` by `90vh` with its own scrolling body and a short CSS slide-up and fade-in (off under
+  `prefers-reduced-motion`). With no `?event=` the page shows no details (no default to the latest
+  event). `?event=` is the single source of truth: choosing a row (or its event id link) sets it
+  and opens the modal, a deep link or reload opens it directly, and Back closes it. The sticky
+  header row holds the event id, Oldest / Older / Newer / Latest and a "Close" button. Paging and
+  `[` / `]` only change `?event=` (keeping `range` and `q`); the dialog stays open without
+  animating again and the list's row of the shown event is `aria-current`. Esc (`cancel`), Close
+  and a backdrop click navigate to the issue without `event` (`resetScroll: false`, filters kept)
+  and focus returns to that event's row, or the list when it is not rendered. The page's own
+  scrolling is locked while it is open (`html:has(dialog.event-modal[open])`). The tag values page
+  (`/tags/$key`) stays an in-page section below the overview.
+- The former `/issues/$id/events` URL redirects to the page's `#events`.
 - **Filters** (above the list): a period select (`EVENT_RANGES`, as the project Events tab) and
   `key:value` filters shown as removable chips with a "Clear". Keys are the event fields
   `environment`, `release` and `level` plus the issue's tag keys (`useTags`); values are suggested
   from the tag's top values and any value can be typed. Adding a key that is already filtered
   replaces its chip. In the Facets panel (formerly the tags panel), clicking a value adds it as a filter and clicking a tag name adds `key:*` (present with any value); active ones are pressed and toggle off, and the panel header links to the list. `*` is accepted only as a bare, unquoted whole value. URL state:
   `?range=` and `?q=` beside `?event=` (validated in `validateIssueEventsSearch`; an invalid `q`
-  is dropped, not sent). Changing a filter keeps `event`; a selected event the filter hides still
-  shows in the details. Every link between events (row, Older / Newer, `[` / `]`) keeps the
-  filters.
+  is dropped, not sent). Opening an event keeps the filters in the URL, and so does paging between events (row,
+  Older / Newer, `[` / `]`) and closing the modal.
 - **API**: `GET /api/0/issues/{id}/events/` takes `statsPeriod` or `start` / `end` (same parsing,
   limits and errors as the project route, one shared helper) and `query=`: up to 10 space-separated
   `key:value` terms, ANDed, a value optionally in double quotes. Free text, `!` negation, `*`

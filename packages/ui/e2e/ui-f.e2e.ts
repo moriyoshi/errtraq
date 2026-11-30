@@ -147,12 +147,25 @@ test("keyboard: Enter opens the issue, [ and ] move between events, r resolves i
   await expect(page.locator(".issue-title-full")).toContainText(
     "checkout failed",
   );
-  // The latest event has an older neighbour; [ goes there, ] comes back.
-  await expect(page.getByRole("link", { name: "Older" })).toBeVisible();
+  // Choosing the latest event opens the modal; it has an older neighbour. [ goes there, ] comes
+  // back, with the dialog staying open.
+  await page
+    .locator(".events-table tbody tr")
+    .first()
+    .locator("td")
+    .nth(1)
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("link", { name: "Older" })).toBeVisible();
+  const latest = new URL(page.url()).searchParams.get("event");
   await page.keyboard.press("[");
-  await expect(page).toHaveURL(/event=/);
+  await expect(page).not.toHaveURL(new RegExp(`event=${latest}`));
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("]");
-  await expect(page.getByRole("link", { name: "Older" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`event=${latest}`));
+  await expect(dialog.getByRole("link", { name: "Older" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   await page.keyboard.press("r");
   await expect(page.locator(".issue-facts .status")).toHaveText("resolved");
   // The status shows the optimistic value at once; keys wait for the request (button enabled).
@@ -285,9 +298,18 @@ test("downloads the raw event JSON under the build's CSP", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();
   await expect(page.locator(".issue-title-full")).toBeVisible();
+  await page
+    .locator(".events-table tbody tr")
+    .first()
+    .locator("td")
+    .nth(1)
+    .click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download JSON" }).click(),
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Download JSON" })
+      .click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^event-[A-Za-z0-9._-]+\.json$/);
   const path = await download.path();

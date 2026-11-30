@@ -216,14 +216,14 @@ function IssueFacets(props: { issue: Issue; org: string; project: string }) {
 }
 
 /**
- * Scrolls to the URL's `#event` or `#events` pane once the page has rendered. On a fresh load (or
- * the old `/events` URL) the router looks for the target before the issue arrives and finds none.
+ * Scrolls to the URL's `#events` pane once the page has rendered. On a fresh load (or the old
+ * `/events` URL) the router looks for the target before the issue arrives and finds none.
  */
 function ScrollToPane() {
   const location = useLocation();
   onMount(() => {
     const id = location().hash;
-    if (id === "event" || id === "events")
+    if (id === "events")
       document.getElementById(id)?.scrollIntoView({ block: "start" });
   });
   return null;
@@ -269,9 +269,8 @@ function IssueLayout() {
                 project={params().project}
               />
             </div>
-            <section id="event" class="issue-pane" aria-label="Event details">
-              <Outlet />
-            </section>
+            {/* The event modal (index route) or a tag's values, below the overview. */}
+            <Outlet />
             <ScrollToPane />
           </>
         )}
@@ -331,24 +330,110 @@ function EventNav(props: {
   );
 }
 
+/**
+ * The selected event in a large modal. `?event=` is the single source of truth: it opens the
+ * dialog (a deep link or a reload too) and the Back button closes it. Paging only changes
+ * `?event=`, so the dialog stays open and does not animate again.
+ */
 function IssueEvent() {
   const params = useParams({ from: "/authed/$org/$project/issues/$id/" });
   const search = useSearch({ from: "/authed/$org/$project/issues/$id/" });
-  const which = () => search().event ?? "latest";
+  const navigate = useNavigate();
+  const open = () => search().event !== undefined;
+  // The last event shown: the content keeps reading it while the dialog closes.
+  const shown = createMemo<string | undefined>(
+    (prev) => search().event ?? prev,
+  );
   const searchFor = (event: string) =>
     validateIssueEventsSearch({ ...search(), event });
-  const event = useEvent(() => params().id, which);
+  const close = () => {
+    const { event: _event, ...rest } = search();
+    void navigate({
+      to: "/$org/$project/issues/$id",
+      params: params(),
+      search: validateIssueEventsSearch(rest),
+      resetScroll: false,
+    });
+  };
+  let dialog!: HTMLDialogElement;
+  createEffect(() => {
+    if (open()) {
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    if (!dialog.open) return;
+    const id = untrack(shown);
+    dialog.close();
+    // Back to the row of the event just shown, or to the list when it is not rendered.
+    const row = [
+      ...document.querySelectorAll<HTMLElement>(".events-table tr[data-event]"),
+    ].find((r) => r.dataset.event === id);
+    (
+      row ??
+      document.querySelector<HTMLElement>(".issue-events .events-scroller")
+    )?.focus({
+      preventScroll: true,
+    });
+  });
+  onCleanup(() => {
+    if (dialog?.open) dialog.close();
+  });
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the backdrop click is a mouse shortcut; Esc and the Close button are the keyboard ways.
+    <dialog
+      ref={dialog}
+      class="event-modal"
+      aria-label="Event details"
+      onCancel={(e) => {
+        // Esc: let the URL close it, so the dialog and the address never disagree.
+        e.preventDefault();
+        close();
+      }}
+      onClose={() => {
+        // The browser may close it without a `cancel` (a second Esc): the URL follows.
+        if (open()) close();
+      }}
+      onClick={(e) => {
+        // The body fills the dialog, so a click on the dialog itself is a click on the backdrop.
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <Show when={shown() !== undefined}>
+        <EventModalContent
+          eventId={shown() as string}
+          base={params()}
+          searchFor={searchFor}
+          onClose={close}
+          active={open()}
+        />
+      </Show>
+    </dialog>
+  );
+}
+
+function EventModalContent(props: {
+  eventId: string;
+  base: { org: string; project: string; id: string };
+  searchFor: (event: string) => IssueEventsSearch;
+  onClose: () => void;
+  active: boolean;
+}) {
+  const event = useEvent(
+    () => props.base.id,
+    () => props.eventId,
+  );
   const oldest = useEvent(
-    () => params().id,
+    () => props.base.id,
     () => "oldest",
   );
   const latest = useEvent(
-    () => params().id,
+    () => props.base.id,
     () => "latest",
   );
   const navigate = useNavigate();
   // [ and ] go to the older and newer event, as the Older / Newer buttons do.
   useShortcuts((shortcut) => {
+    if (!props.active) return false;
     if (shortcut !== "previousEvent" && shortcut !== "nextEvent") return false;
     const target =
       shortcut === "previousEvent"
@@ -357,37 +442,60 @@ function IssueEvent() {
     if (!target || target === event.data?.eventID) return false;
     void navigate({
       to: "/$org/$project/issues/$id",
-      params: params(),
-      search: searchFor(target),
+      params: props.base,
+      search: props.searchFor(target),
       resetScroll: false,
     });
     return true;
   });
+  let body!: HTMLDivElement;
+  // Another event starts at the top of the modal.
+  createEffect(
+    on(
+      () => props.eventId,
+      () => {
+        body.scrollTop = 0;
+      },
+      { defer: true },
+    ),
+  );
   return (
-    <>
-      <Show when={event.isError}>
-        <ErrorNotice error={event.error} retry={() => event.refetch()} />
-      </Show>
-      <Show when={event.isPending}>
-        <Loading />
-      </Show>
-      <Show when={event.data}>
-        {(data) => (
-          <>
+    <div class="event-modal-body" ref={body}>
+      <header class="event-modal-head">
+        <h2 class="mono event-modal-title">{props.eventId.slice(0, 12)}</h2>
+        <Show when={event.data} keyed>
+          {(data) => (
             <EventNav
-              base={params()}
-              previous={data().previousEventID}
-              next={data().nextEventID}
+              base={props.base}
+              previous={data.previousEventID}
+              next={data.nextEventID}
               oldest={oldest.data?.eventID}
               latest={latest.data?.eventID}
-              current={data().eventID}
-              searchFor={searchFor}
+              current={data.eventID}
+              searchFor={props.searchFor}
             />
-            <EventView event={data()} />
-          </>
-        )}
-      </Show>
-    </>
+          )}
+        </Show>
+        <button
+          type="button"
+          class="btn event-modal-close"
+          onClick={props.onClose}
+        >
+          Close
+        </button>
+      </header>
+      <div class="event-modal-content">
+        <Show when={event.isError}>
+          <ErrorNotice error={event.error} retry={() => event.refetch()} />
+        </Show>
+        <Show when={event.isPending}>
+          <Loading />
+        </Show>
+        <Show when={event.data} keyed>
+          {(data) => <EventView event={data} />}
+        </Show>
+      </div>
+    </div>
   );
 }
 
@@ -405,7 +513,7 @@ const AUTO_FETCH_CHAIN = 10;
 
 /**
  * The issue's events, the upper pane of the issue page: a filterable, virtualized list that
- * scrolls on its own. Choosing a row shows that event in the pane below without moving the page.
+ * scrolls on its own. Choosing a row opens that event in a modal without moving the page.
  * Only the rows near the viewport are in the DOM; spacer rows stand in for the rest.
  */
 function IssueEvents(props: { stats?: Issue["stats"] }) {
@@ -448,9 +556,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     go({ ...rest, ...(next.length ? { q: formatEventTerms(next) } : {}) });
   };
   const filtered = () => terms().length > 0 || search().range !== undefined;
-  // No `event` in the URL means the latest, the first row of an unfiltered list.
-  const selected = () =>
-    search().event ?? (filtered() ? undefined : rows()[0]?.eventID);
+  const selected = () => search().event;
   const choose = (eventID: string) => go({ ...search(), event: eventID });
 
   let scroller!: HTMLDivElement;
@@ -563,6 +669,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
       </Show>
       <div
         class="events-scroller"
+        tabIndex={-1}
         ref={scroller}
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop);
@@ -592,6 +699,8 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
               {(event, index) => (
                 <tr
                   aria-rowindex={win().start + index() + 2}
+                  data-event={event.eventID}
+                  tabIndex={-1}
                   classList={{ selected: event.eventID === selected() }}
                   aria-current={
                     event.eventID === selected() ? "true" : undefined
@@ -689,7 +798,7 @@ function TagValues() {
   const rows = () => flatten(values.data);
   const sentinel = createSentinel(values);
   return (
-    <>
+    <section class="issue-pane" aria-label="Tag values">
       <p>
         <Link
           to="/$org/$project/issues/$id"
@@ -756,7 +865,7 @@ function TagValues() {
           Load more
         </button>
       </Show>
-    </>
+    </section>
   );
 }
 

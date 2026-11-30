@@ -200,6 +200,8 @@ export function useEvent(issueId: Accessor<string>, which: Accessor<string>) {
         eventSchema.loose(),
         { signal },
       ),
+    // Paging keeps the shown event until the next one arrives, so the modal does not flicker.
+    placeholderData: (previous) => previous,
   }));
 }
 
