@@ -3988,5 +3988,283 @@
     "provider": "google",
     "root": "gcp-postgres-roles",
     "operation": "pg-secret-bootstrap-drops-role"
+  },
+  {
+    "id": "memorystore-auth-disabled",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "authorization_mode          = \"IAM_AUTH\"",
+    "replace": "authorization_mode          = \"AUTH_DISABLED\""
+  },
+  {
+    "id": "memorystore-transit-encryption-off",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "transit_encryption_mode     = \"SERVER_AUTHENTICATION\"",
+    "replace": "transit_encryption_mode     = \"TRANSIT_ENCRYPTION_DISABLED\""
+  },
+  {
+    "id": "memorystore-standalone-mode",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "mode        = \"CLUSTER\"",
+    "replace": "mode        = \"CLUSTER_DISABLED\""
+  },
+  {
+    "id": "memorystore-broad-role",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "role      = \"roles/memorystore.dbConnectionUser\"",
+    "replace": "role      = \"roles/memorystore.admin\""
+  },
+  {
+    "id": "memorystore-condition-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "expression  = \"resource.name == 'projects/${local.project}/locations/${var.region}/instances/${local.instance_id}' && resource.type == 'memorystore.googleapis.com/Instance'\"",
+    "replace": "expression  = \"true\""
+  },
+  {
+    "id": "memorystore-condition-wrong-instance",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "instances/${local.instance_id}' &&",
+    "replace": "instances/other' &&"
+  },
+  {
+    "id": "memorystore-condition-wrong-type",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "resource.type == 'memorystore.googleapis.com/Instance'",
+    "replace": "resource.type == 'sqladmin.googleapis.com/Instance'"
+  },
+  {
+    "id": "memorystore-condition-wildcard-instance",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "instances/${local.instance_id}' &&",
+    "replace": "instances/*' &&"
+  },
+  {
+    "id": "memorystore-grant-wrong-project",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "resource  = \"projects/${local.project}\"",
+    "replace": "resource  = \"projects/other-project\""
+  },
+  {
+    "id": "memorystore-second-endpoint",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "  depends_on = [google_network_connectivity_service_connection_policy.memorystore]",
+    "replace": "  desired_psc_auto_connections {\n    network    = local.network\n    project_id = local.project\n  }\n  depends_on = [google_network_connectivity_service_connection_policy.memorystore]"
+  },
+  {
+    "id": "memorystore-endpoint-other-network",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "    network    = local.network\n    project_id = local.project\n  }\n  depends_on",
+    "replace": "    network    = \"projects/other/global/networks/other\"\n    project_id = local.project\n  }\n  depends_on"
+  },
+  {
+    "id": "memorystore-policy-service-class",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "service_class = \"gcp-memorystore\"",
+    "replace": "service_class = \"gcp-other\""
+  },
+  {
+    "id": "memorystore-policy-wrong-subnetwork",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "subnetworks = [local.subnetwork]",
+    "replace": "subnetworks = [\"projects/other/regions/other/subnetworks/other\"]"
+  },
+  {
+    "id": "memorystore-policy-always-created",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "count         = var.create_connection_policy ? 1 : 0",
+    "replace": "count         = 1"
+  },
+  {
+    "id": "memorystore-discovery-wrong-endpoint",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "auto.connection_type == \"CONNECTION_TYPE_DISCOVERY\"",
+    "replace": "auto.connection_type == \"CONNECTION_TYPE_PRIMARY\""
+  },
+  {
+    "id": "memorystore-ca-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "join(\"\\n\", flatten([for authority in google_memorystore_instance.this.managed_server_ca[0].ca_certs : authority.certificates]))",
+    "replace": "\"\""
+  },
+  {
+    "id": "memorystore-ca-first-only",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "join(\"\\n\", flatten([for authority in google_memorystore_instance.this.managed_server_ca[0].ca_certs : authority.certificates]))",
+    "replace": "google_memorystore_instance.this.managed_server_ca[0].ca_certs[0].certificates[0]"
+  },
+  {
+    "id": "memorystore-write-policy-differs",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "write  = { primary = local.document }",
+    "replace": "write  = { primary = jsonencode([]) }"
+  },
+  {
+    "id": "memorystore-port-number",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "value       = tostring(local.discovery[0].port)",
+    "replace": "value       = local.discovery[0].port"
+  },
+  {
+    "id": "memorystore-name-validation-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.name))",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-network-validation-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "can(regex(\"^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/global/networks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$\", var.network))",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-subnetwork-validation-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "can(regex(\"^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/regions/[a-z0-9-]+/subnetworks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$\", var.subnetwork))",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-node-type-validation-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "contains([\"SHARED_CORE_NANO\", \"STANDARD_SMALL\", \"HIGHMEM_MEDIUM\", \"HIGHMEM_XLARGE\"], var.node_type)",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-shard-validation-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "var.shard_count >= 1 && var.shard_count <= 250 && floor(var.shard_count) == var.shard_count",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-iam-broad-role",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "main.tf",
+    "find": "role      = \"roles/memorystore.dbConnectionUser\"",
+    "replace": "role      = \"roles/memorystore.admin\""
+  },
+  {
+    "id": "memorystore-iam-condition-dropped",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "main.tf",
+    "find": "expression  = \"resource.name == 'projects/${var.project}/locations/${var.region}/instances/${var.instance_id}' && resource.type == 'memorystore.googleapis.com/Instance'\"",
+    "replace": "expression  = \"true\""
+  },
+  {
+    "id": "memorystore-iam-condition-wrong-instance",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "main.tf",
+    "find": "instances/${var.instance_id}' &&",
+    "replace": "instances/other' &&"
+  },
+  {
+    "id": "memorystore-iam-condition-wrong-region",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "main.tf",
+    "find": "locations/${var.region}/instances",
+    "replace": "locations/other/instances"
+  },
+  {
+    "id": "memorystore-iam-grant-wrong-project",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "main.tf",
+    "find": "resource  = \"projects/${var.project}\"",
+    "replace": "resource  = \"projects/other-project\""
+  },
+  {
+    "id": "memorystore-iam-instance-validation-dropped",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{2,61}[a-z0-9]$\", var.instance_id))",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-iam-project-validation-dropped",
+    "provider": "google",
+    "module": "memorystore-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9.:-]{4,60}[a-z0-9]$\", var.project))",
+    "replace": "true"
+  },
+  {
+    "id": "gcp-memorystore-record-gets-kv-policy",
+    "provider": "google",
+    "root": "gcp-memorystore",
+    "operation": "gcp-record-gets-ingest-policy"
+  },
+  {
+    "id": "gcp-memorystore-drop-kv-policy",
+    "provider": "google",
+    "root": "gcp-memorystore",
+    "operation": "gcp-drop-kv-policy"
+  },
+  {
+    "id": "gcp-memorystore-drop-ca-binding",
+    "provider": "google",
+    "root": "gcp-memorystore",
+    "operation": "gcp-drop-ca-binding"
+  },
+  {
+    "id": "gcp-memorystore-existing-record-gets-kv-policy",
+    "provider": "google",
+    "root": "gcp-memorystore-existing",
+    "operation": "gcp-record-gets-ingest-policy"
+  },
+  {
+    "id": "gcp-memorystore-existing-drop-kv-policy",
+    "provider": "google",
+    "root": "gcp-memorystore-existing",
+    "operation": "gcp-drop-kv-policy"
   }
 ]

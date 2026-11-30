@@ -21,6 +21,8 @@ export const REDIS_HOST_BINDING = "ERRTRAQ_KV_REDIS_HOST";
 export const REDIS_PORT_BINDING = "ERRTRAQ_KV_REDIS_PORT";
 export const REDIS_CACHE_NAME_BINDING = "ERRTRAQ_KV_REDIS_CACHE_NAME";
 export const REDIS_USER_BINDING = "ERRTRAQ_KV_REDIS_USER";
+/** PEM of the server CA (`memorystoreKv`): public data, read when `tls.caFrom` is `"bindings"`. */
+export const REDIS_CA_BINDING = "ERRTRAQ_KV_REDIS_CA";
 const common = {
   /** Prepended to every key, so one server can hold several stacks. */
   keyPrefix: z.string().max(256).optional(),
@@ -39,7 +41,8 @@ export const restConfigSchema = z.strictObject({
 /**
  * How a managed server is authenticated: a short-lived token is the password (ElastiCache and
  * MemoryDB IAM, Memorystore IAM). No password is ever configured. `elasticacheKv` fills this in
- * (`./elasticache-stack.ts`). TODO(KV-5): `memorydbKv`; TODO(KV-4): `memorystoreKv`.
+ * (`./elasticache-stack.ts`) and `memorystoreKv` fills in `gcp-iam` (`./memorystore-stack.ts`).
+ * TODO(KV-5): `memorydbKv`.
  */
 export const authSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -73,6 +76,13 @@ export const tlsSchema = z.union([
     servername: z.string().min(1).optional(),
     /** A PEM file holding the server's CA (a per-instance CA, as Memorystore uses). */
     caPath: z.string().min(1).optional(),
+    /** The server's CA as PEM text (public data, so it may sit in config): an existing instance. */
+    caPem: z.string().min(1).max(65536).optional(),
+    /**
+     * The CA PEM comes from the env binding `ERRTRAQ_KV_REDIS_CA`, which the stack-created module
+     * fills (its `ca_pem` output cannot sit in runtime config). Only with `endpointFrom`.
+     */
+    caFrom: z.literal("bindings").optional(),
   }),
 ]);
 export const tcpConfigSchema = z
@@ -131,6 +141,17 @@ export const tcpConfigSchema = z
         issue("auth", "aws-iam auth requires cacheName and user");
     }
     if (value.tls === false) issue("tls", "IAM authentication requires TLS");
+    if (typeof value.tls === "object") {
+      const sources = [
+        value.tls.caPath,
+        value.tls.caPem,
+        value.tls.caFrom,
+      ].filter((item) => item !== undefined);
+      if (sources.length > 1)
+        issue("tls", "caPath, caPem and caFrom are mutually exclusive");
+      if (value.tls.caFrom !== undefined && !fromBindings)
+        issue("tls", "caFrom needs endpointFrom: bindings");
+    }
     if (
       value.auth.kind === "aws-iam" &&
       value.auth.service === "memorydb" &&

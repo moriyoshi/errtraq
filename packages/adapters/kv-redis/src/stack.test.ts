@@ -170,6 +170,29 @@ describe("kv-redis tcp config: IAM auth", () => {
     ])
       expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
   });
+  it("takes the CA from a file, PEM text or the bindings, exactly one of them", () => {
+    const base = { auth: { kind: "gcp-iam" }, host: "10.0.0.2" };
+    const pem = "-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----";
+    expect(parse({ ...base, tls: { caPem: pem } }).success).toBe(true);
+    expect(
+      parse({
+        auth: { kind: "gcp-iam" },
+        endpointFrom: "bindings",
+        tls: { caFrom: "bindings" },
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { ...base, tls: { caPem: pem, caPath: "/ca.pem" } },
+      { ...base, tls: { caFrom: "bindings" } }, // nothing to read it from
+      {
+        auth: { kind: "gcp-iam" },
+        endpointFrom: "bindings",
+        tls: { caFrom: "bindings", caPem: pem },
+      },
+      { ...base, tls: { caFrom: "file" } },
+    ])
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
   it("rejects auth on the rest transport", () => {
     expect(
       configSchema.safeParse({

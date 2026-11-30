@@ -341,8 +341,20 @@ cache and user ARNs for read, write and delete; the endpoint, cache name and use
 bindings, read at runtime through `endpointFrom: "bindings"`), or over an existing endpoint
 (`infra/modules/aws/elasticache-iam-access`, the policy only). Both are `node` runtime and Lambda needs the same VPC
 (`vpcSubnetIds`, `vpcSecurityGroupIds`); errtraq does not check that and creates no NAT gateway, so functions in the
-VPC lose internet egress unless the operator routes it. A stack-created VPC with per-function attachment, MemoryDB and
-Memorystore are planned (see `.agents-docs/KV_MANAGED_PLAN.md`).
+VPC lose internet egress unless the operator routes it. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
+slice 4) is the GCP counterpart, `gcp-iam` auth on Cloud Run only (it requires `ambient-credentials`, so Lambda,
+Workers and standalone are rejected). Created by the stack on the operator's network (module
+`infra/modules/google/memorystore`: a Private Service Connect service connection policy, omitted when the operator has
+one, and a cluster-mode Memorystore for Valkey instance with `IAM_AUTH`, `SERVER_AUTHENTICATION` and one
+automatically created private endpoint), it delivers the discovery endpoint and the instance's server CA (a public PEM,
+a module output) to the functions as the env bindings `ERRTRAQ_KV_REDIS_HOST`, `_PORT` and `_CA`, read through
+`endpointFrom: "bindings"` and `tls: { caFrom: "bindings" }`; every service holding the KV is bound to one
+instance-conditioned `roles/memorystore.dbConnectionUser`, and IAM is the only gate (no per-role ACL). Over an existing
+instance (`memorystore-iam-access`, the grant only) the CA is `caPem` or `caPath` in the config. Cloud Run reaches the
+private endpoint through Direct VPC egress on the operator's network (`cloudRun({ vpc: { network, subnetwork } })`,
+which applies to every service); with the default `private-ranges-only` egress public traffic leaves directly, and
+errtraq creates no Cloud NAT (needed only with `all-traffic`). A stack-created network, per-service attachment and
+MemoryDB are planned (see `.agents-docs/KV_MANAGED_PLAN.md`).
 
 `kv-nats` speaks a NATS JetStream KV-shaped bucket (stream `KV_<bucket>`, subjects `$KV.<bucket>.>`, one message per
 subject), runtime `node`, an existing server of NATS 2.11 or later (per-message TTL), no Terraform module. Keys are

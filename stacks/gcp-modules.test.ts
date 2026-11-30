@@ -12,12 +12,20 @@ const env = {
   ERRTRAQ_GCP_REGION: "europe-west1",
   ERRTRAQ_GCP_SQL_INSTANCE: "example-sql",
   ERRTRAQ_GCP_OPERATOR_MEMBER: "user:operator@example.com",
+  ERRTRAQ_GCP_NETWORK: "errtraq-vpc",
+  ERRTRAQ_GCP_SUBNETWORK: "errtraq-run",
+  ERRTRAQ_GCP_MEMORYSTORE_INSTANCE: "existing-kv",
+  ERRTRAQ_GCP_MEMORYSTORE_HOST: "10.0.0.5",
+  ERRTRAQ_GCP_MEMORYSTORE_CA_PEM:
+    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
 };
 const stacks = {
   "gcp-firestore": () => import("./gcp-firestore.js"),
   "gcp-cloudsql": () => import("./gcp-cloudsql.js"),
   "gcp-firestore-bootstrap": () => import("./gcp-firestore-bootstrap.js"),
   "gcp-firestore-per-topic": () => import("./gcp-firestore-per-topic.js"),
+  "gcp-memorystore": () => import("./gcp-memorystore.js"),
+  "gcp-memorystore-existing": () => import("./gcp-memorystore-existing.js"),
 };
 afterEach(() => vi.unstubAllEnvs());
 

@@ -6,6 +6,7 @@ import { ErrorReply, ReconnectStrategyError } from "redis";
 import { describe, expect, it } from "vitest";
 import { RedisKV } from "./kv.js";
 import {
+  REDIS_CA_BINDING,
   REDIS_CACHE_NAME_BINDING,
   REDIS_HOST_BINDING,
   REDIS_PORT_BINDING,
@@ -303,6 +304,96 @@ describe("TCP create with IAM auth", () => {
       ca: "PEM:/ca.pem",
       servername: "real.name",
     });
+  });
+});
+
+describe("TCP transport: Memorystore with a gcp-iam token and a delivered CA", () => {
+  const PEM = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----";
+  const bindings = {
+    [REDIS_HOST_BINDING]: "10.0.0.5",
+    [REDIS_PORT_BINDING]: "6379",
+    [REDIS_CA_BINDING]: PEM,
+    accessToken: async () => "oauth-token",
+  };
+  async function connect(
+    config: Record<string, unknown>,
+    over: Record<string, unknown> = bindings,
+    options: Parameters<typeof create>[1] = {},
+  ) {
+    const seen: TcpTarget[] = [];
+    const kv = create(
+      {
+        config: {
+          transport: "tcp",
+          auth: { kind: "gcp-iam" },
+          ...config,
+        } as never,
+        bindings: over,
+        dependencies: {},
+      },
+      {
+        ...options,
+        connect: (target) => {
+          seen.push(target);
+          return client(() => "v");
+        },
+      },
+    );
+    await kv.get("a");
+    await kv.close();
+    return seen[0] as TcpTarget & { endpoint: TcpEndpoint };
+  }
+  it("reads the endpoint and the CA of a stack-created instance from the bindings", async () => {
+    const target = await connect({
+      endpointFrom: "bindings",
+      tls: { caFrom: "bindings", servername: "ms.example.test" },
+    });
+    expect(target.cluster).toBe(true);
+    expect(target.endpoint).toMatchObject({
+      host: "10.0.0.5",
+      port: 6379,
+      tls: true,
+      ca: PEM,
+      servername: "ms.example.test",
+    });
+    const provider = target.endpoint.credentials;
+    expect(provider).toHaveProperty("type", "streaming-credentials-provider");
+    if (provider?.type !== "streaming-credentials-provider")
+      throw new Error("expected a streaming provider");
+    const [credentials, subscription] = await provider.subscribe({
+      onNext() {},
+      onError() {},
+    });
+    subscription.dispose();
+    expect(credentials).toEqual({
+      username: "default",
+      password: "oauth-token",
+    });
+  });
+  it("takes the CA of an existing instance as PEM text, or from a file", async () => {
+    const inline = await connect({ host: "10.0.0.5", tls: { caPem: PEM } });
+    expect(inline.endpoint).toMatchObject({ host: "10.0.0.5", ca: PEM });
+    const file = await connect(
+      { host: "10.0.0.5", tls: { caPath: "/ca.pem" } },
+      bindings,
+      { readFile: async (path) => `PEM:${path}` },
+    );
+    expect(file.endpoint.ca).toBe("PEM:/ca.pem");
+  });
+  it("names a missing CA binding", () => {
+    const { [REDIS_CA_BINDING]: _ca, ...without } = bindings;
+    expect(() =>
+      create({
+        config: {
+          transport: "tcp",
+          auth: { kind: "gcp-iam" },
+          endpointFrom: "bindings",
+          tls: { caFrom: "bindings" },
+        } as never,
+        bindings: without,
+        dependencies: {},
+      }),
+    ).toThrow(new RegExp(`Missing Redis binding ${REDIS_CA_BINDING}`));
   });
 });
 

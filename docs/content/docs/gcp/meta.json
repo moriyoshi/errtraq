@@ -6,6 +6,7 @@
     "apply",
     "bootstrap",
     "cloud-sql",
+    "memorystore-kv",
     "token-issuer"
   ]
 }

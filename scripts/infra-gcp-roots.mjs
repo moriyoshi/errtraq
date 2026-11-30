@@ -16,6 +16,12 @@ process.env.ERRTRAQ_GCP_PROJECT = "example-project";
 process.env.ERRTRAQ_GCP_REGION = "europe-west1";
 process.env.ERRTRAQ_GCP_SQL_INSTANCE = "example-sql";
 process.env.ERRTRAQ_GCP_OPERATOR_MEMBER = "user:operator@example.com";
+process.env.ERRTRAQ_GCP_NETWORK = "errtraq-vpc";
+process.env.ERRTRAQ_GCP_SUBNETWORK = "errtraq-run";
+process.env.ERRTRAQ_GCP_MEMORYSTORE_INSTANCE = "existing-kv";
+process.env.ERRTRAQ_GCP_MEMORYSTORE_HOST = "10.0.0.5";
+process.env.ERRTRAQ_GCP_MEMORYSTORE_CA_PEM =
+  "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
 const load = async (file) =>
   (await import(pathToFileURL(resolve("stacks", file)).href)).default;
 const firestore = await load("gcp-firestore.ts");
@@ -47,6 +53,10 @@ export const gcpFixtures = {
   "gcp-fs-alerts": await load("gcp-firestore-alerts.ts"),
   // TI-c: the token issuer service, its Cloud KMS key and the key-scoped signing binding.
   "gcp-fs-issuer": await load("gcp-firestore-issuer.ts"),
+  // KV slice 4: Memorystore for Valkey with IAM on the operator's network, created by the stack
+  // and over an existing instance (only the connection grant).
+  "gcp-memorystore": await load("gcp-memorystore.ts"),
+  "gcp-memorystore-existing": await load("gcp-memorystore-existing.ts"),
 };
 export const IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/app@sha256:${"a".repeat(64)}`;
 
@@ -90,6 +100,14 @@ const test = `mock_provider "google" {
   mock_data "google_project" { defaults = { number = "123456789012" } }
   mock_resource "google_service_account" { defaults = { email = "mock-account@example-project.iam.gserviceaccount.com", name = "projects/example-project/serviceAccounts/mock-account@example-project.iam.gserviceaccount.com" } }
   mock_resource "google_cloud_run_v2_service" { defaults = { uri = "https://mock-abc123-ew.a.run.app" } }
+  # The instance's computed endpoint and server CA (the Memorystore module's outputs).
+  mock_resource "google_memorystore_instance" {
+    defaults = {
+      name              = "projects/example-project/locations/europe-west1/instances/mock-kv"
+      endpoints         = [{ connections = [{ psc_auto_connection = [{ connection_type = "CONNECTION_TYPE_DISCOVERY", forwarding_rule = "", ip_address = "10.0.0.5", network = "projects/example-project/global/networks/errtraq-vpc", port = 6379, project_id = "example-project", psc_connection_id = "1", service_attachment = "" }] }] }]
+      managed_server_ca = [{ ca_certs = [{ certificates = ["-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----"] }] }]
+    }
+  }
   # The signing key's binding names the key by its resource id and the version data source returns a real P-256 key.
   mock_resource "google_kms_crypto_key" { defaults = { id = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer" } }
   mock_data "google_kms_crypto_key_version" { defaults = { name = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer/cryptoKeyVersions/1", public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVt\\nrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==\\n-----END PUBLIC KEY-----\\n", algorithm = "EC_SIGN_P256_SHA256" }] } }
@@ -265,6 +283,25 @@ export function prepareGcpRoot(parent, name, version) {
           )
           .sort()
       : [];
+  const memorystoreKv =
+    stack.kv.infra.module.provider === "google" &&
+    stack.kv.infra.module.component.startsWith("memorystore");
+  // Every service that holds a KV grant is bound to roles/memorystore.dbConnectionUser, and no
+  // service without one is.
+  const kvAssertion = memorystoreKv
+    ? `  assert {
+    condition = jsonencode({${view.functions
+      .map((fn) => {
+        const holds = fn.policies.some((p) => p.selection === "kv");
+        return `
+      ${JSON.stringify(fn.id)} = ${holds ? '["roles/memorystore.dbConnectionUser|projects/example-project"]' : "[]"}`;
+      })
+      .join(",")}
+    }) == jsonencode({ for id, bindings in module.platform.test_bindings : id => [for binding in bindings : binding if startswith(binding, "roles/memorystore.")] })
+    error_message = "Exactly the services holding the KV may connect to the instance, as members with the one connection role."
+  }
+`
+    : "";
   const expectations = {
     expected_env: env,
     expected_log_level: render(stack.platform.config.logLevel, "platform"),
@@ -325,13 +362,21 @@ ${view.functions
   }
 `
       : "";
-  const withRoleAssertion = roleSecretAssertion
+  const withKvAssertion = kvAssertion
     ? test.replace(
+        "  assert {\n    condition = output.ingest_url",
+        `${kvAssertion}  assert {\n    condition = output.ingest_url`,
+      )
+    : test;
+  if (kvAssertion && withKvAssertion === test)
+    throw new Error("The KV assertion has no place in the root test");
+  const withRoleAssertion = roleSecretAssertion
+    ? withKvAssertion.replace(
         "  assert {\n    condition = output.ingest_url",
         `${roleSecretAssertion}  assert {\n    condition = output.ingest_url`,
       )
-    : test;
-  if (roleSecretAssertion && withRoleAssertion === test)
+    : withKvAssertion;
+  if (roleSecretAssertion && withRoleAssertion === withKvAssertion)
     throw new Error("The role secret assertion has no place in the root test");
   const fixtureTest =
     name === "gcp-cloudsql"

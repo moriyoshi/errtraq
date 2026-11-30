@@ -15,6 +15,7 @@ import {
   dynamoMetadataProtection,
   elasticacheContract,
   googleRoleContract,
+  memorystoreContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
 import { capturedShape, checkShape, shapeFixture } from "./infra-shapes.mjs";
@@ -211,6 +212,10 @@ try {
       throw new Error(
         `ElastiCache contract baseline failed: ${elasticacheContract(target)}`,
       );
+    if (component === "memorystore" && memorystoreContract(target).length)
+      throw new Error(
+        `Memorystore contract baseline failed: ${memorystoreContract(target)}`,
+      );
     if (
       provider === "cloudflare" &&
       cloudflareModuleProtects(component, target).length
@@ -257,6 +262,9 @@ try {
         ? "source"
         : "",
       mutation.module === "elasticache" && elasticacheContract(target).length
+        ? "source"
+        : "",
+      mutation.module === "memorystore" && memorystoreContract(target).length
         ? "source"
         : "",
       provider === "google" && googleRoleContract(target).length
@@ -552,6 +560,21 @@ try {
             p.includes("module.kv"),
           ),
         );
+        break;
+      case "gcp-drop-kv-policy": {
+        const policies = platform.functions.ingest.policies;
+        const before = policies.length;
+        platform.functions.ingest.policies = policies.filter(
+          (p) => !p.includes("module.kv"),
+        );
+        if (platform.functions.ingest.policies.length === before)
+          throw new Error("KV policy mutation target missing");
+        break;
+      }
+      case "gcp-drop-ca-binding":
+        if (!platform.functions.ingest.environment.ERRTRAQ_KV_REDIS_CA)
+          throw new Error("CA binding mutation target missing");
+        delete platform.functions.ingest.environment.ERRTRAQ_KV_REDIS_CA;
         break;
       case "gcp-drop-store-binding":
         delete platform.functions.api.environment.ERRTRAQ_STORE_DATABASE;

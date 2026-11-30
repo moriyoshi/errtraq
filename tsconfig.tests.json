@@ -232,6 +232,9 @@
       "@moriyoshi/errtraq-kv-redis/elasticache/stack": [
         "packages/adapters/kv-redis/src/elasticache-stack.ts"
       ],
+      "@moriyoshi/errtraq-kv-redis/memorystore/stack": [
+        "packages/adapters/kv-redis/src/memorystore-stack.ts"
+      ],
       "@moriyoshi/errtraq-kv-redis/runtime": [
         "packages/adapters/kv-redis/src/runtime.ts"
       ],

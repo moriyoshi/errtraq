@@ -1,0 +1,30 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Memorystore KV example stacks > matches the generated Terraform of the created instance 1`] = `
+{
+  "kv": {
+    "create_connection_policy": true,
+    "labels": {
+      "app": "errtraq",
+    },
+    "name": "gcp-memorystore",
+    "network": "errtraq-vpc",
+    "node_type": "SHARED_CORE_NANO",
+    "project": "example-project",
+    "region": "europe-west1",
+    "replica_count": 0,
+    "shard_count": 1,
+    "source": "../../modules/google/memorystore",
+    "subnetwork": "errtraq-run",
+  },
+  "kvEnvironment": {
+    "ERRTRAQ_KV_REDIS_CA": "\${module.kv.ca_pem}",
+    "ERRTRAQ_KV_REDIS_HOST": "\${module.kv.endpoint_address}",
+    "ERRTRAQ_KV_REDIS_PORT": "\${module.kv.port}",
+  },
+  "kvPolicies": [
+    "\${module.kv.policies["read"]["primary"]}",
+    "\${module.kv.policies["write"]["primary"]}",
+  ],
+}
+`;

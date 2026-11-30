@@ -13,6 +13,7 @@ import {
   dynamoMetadataProtection,
   elasticacheContract,
   googleRoleContract,
+  memorystoreContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
 
@@ -283,5 +284,72 @@ describe("ElastiCache contract", () => {
     ).toEqual([
       "the connect policy must allow only elasticache:Connect on exact ARNs",
     ]);
+  });
+});
+
+describe("Memorystore contract", () => {
+  const source = readFileSync(
+    "infra/modules/google/memorystore/main.tf",
+    "utf8",
+  );
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/memorystore-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  /** The violations of the module's main.tf after one textual change. */
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return memorystoreContract(directory);
+  }
+  it("holds for the module", () => {
+    expect(memorystoreContract("infra/modules/google/memorystore")).toEqual([]);
+  });
+  it("flags disabled IAM authentication or transit encryption", () => {
+    expect(
+      mutated(
+        'authorization_mode          = "IAM_AUTH"',
+        'authorization_mode = "AUTH_DISABLED"',
+      ),
+    ).toEqual(["the instance must use IAM authentication"]);
+    expect(
+      mutated(
+        'transit_encryption_mode     = "SERVER_AUTHENTICATION"',
+        'transit_encryption_mode = "TRANSIT_ENCRYPTION_DISABLED"',
+      ),
+    ).toEqual(["the instance must encrypt the transport"]);
+  });
+  it("flags a second endpoint, an endpoint outside the operator's network and a member binding", () => {
+    expect(
+      mutated(
+        "  depends_on = [google_network_connectivity_service_connection_policy.memorystore]",
+        "  desired_psc_auto_connections {\n    network = local.network\n  }\n  depends_on = []",
+      ),
+    ).toEqual(["only the auto-created private endpoint may exist"]);
+    expect(
+      mutated(
+        "    network    = local.network\n    project_id = local.project\n  }\n  depends_on",
+        '    network    = "x"\n    project_id = local.project\n  }\n  depends_on',
+      ),
+    ).toEqual(["the endpoint must be in the operator's network"]);
+    expect(
+      mutated(
+        'resource "google_memorystore_instance" "this" {',
+        'resource "google_project_iam_member" "all" {\n}\nresource "google_memorystore_instance" "this" {',
+      ),
+    ).toEqual(["the module must not bind members itself"]);
+  });
+  it("flags a broad role or an unconditioned grant", () => {
+    expect(
+      mutated(
+        'role      = "roles/memorystore.dbConnectionUser"',
+        'role      = "roles/memorystore.admin"',
+      ),
+    ).toEqual([
+      "the only role must be roles/memorystore.dbConnectionUser (roles/memorystore.admin)",
+    ]);
+    expect(
+      mutated("instances/$" + "{local.instance_id}' &&", "instances/* ' &&"),
+    ).toEqual(["the grant must be conditioned on exactly this instance"]);
   });
 });

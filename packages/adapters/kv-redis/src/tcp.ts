@@ -28,6 +28,7 @@ import {
 import { secretReader } from "./runtime.js";
 import {
   configSchema,
+  REDIS_CA_BINDING,
   REDIS_CACHE_NAME_BINDING,
   REDIS_HOST_BINDING,
   REDIS_PORT_BINDING,
@@ -441,13 +442,24 @@ export function create(
     const tlsOptions = typeof tls === "object" ? tls : {};
     const readCa =
       options.readFile ?? ((path: string) => readFile(path, "utf8"));
+    // The CA: a PEM file, PEM text in the config, or the PEM an env binding carries (module output).
+    const ca = tlsOptions.caPath
+      ? () => readCa(tlsOptions.caPath as string)
+      : tlsOptions.caPem
+        ? async () => tlsOptions.caPem as string
+        : tlsOptions.caFrom === "bindings"
+          ? (
+              (pem) => async () =>
+                pem
+            )(bindingString(context.bindings, REDIS_CA_BINDING))
+          : undefined;
     source = {
       endpoint: async () => ({
         host: endpoint.host,
         port: endpoint.port,
         tls: tls !== false,
         ...(tlsOptions.servername ? { servername: tlsOptions.servername } : {}),
-        ...(tlsOptions.caPath ? { ca: await readCa(tlsOptions.caPath) } : {}),
+        ...(ca ? { ca: await ca() } : {}),
         credentials,
       }),
     };

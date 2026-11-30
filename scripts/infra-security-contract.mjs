@@ -263,3 +263,51 @@ export function elasticacheContract(directory) {
     );
   return violations;
 }
+
+/**
+ * Source-level rules for the Memorystore KV instance (KV slice 4): IAM authentication and
+ * server-authenticated TLS are on, the instance has exactly one endpoint, a private one created in
+ * the operator's network (no user-created PSC connection, so no endpoint outside it), the grant is
+ * the one connection role on one instance by condition, and the module binds no member itself
+ * (`cloud-run-app` binds only the service accounts of the functions that hold the KV).
+ * Returns the violations in `main.tf` (empty when clean).
+ */
+export function memorystoreContract(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const violations = [];
+  const instance = text.match(
+    /resource "google_memorystore_instance" "this" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!instance) return ["instance not found"];
+  if (!/authorization_mode\s*=\s*"IAM_AUTH"/.test(instance))
+    violations.push("the instance must use IAM authentication");
+  if (!/transit_encryption_mode\s*=\s*"SERVER_AUTHENTICATION"/.test(instance))
+    violations.push("the instance must encrypt the transport");
+  if (/desired_psc_auto_connections|psc_auto_connections\s*\{/.test(text))
+    violations.push("only the auto-created private endpoint may exist");
+  if (
+    (instance.match(/desired_auto_created_endpoints\s*\{/g) ?? []).length !== 1
+  )
+    violations.push("exactly one auto-created endpoint is expected");
+  if (!/network\s*=\s*local\.network\b/.test(instance))
+    violations.push("the endpoint must be in the operator's network");
+  if (/\bgoogle_\w*_iam_\w+/.test(text))
+    violations.push("the module must not bind members itself");
+  const roles = [...text.matchAll(/"(roles\/[A-Za-z0-9_.]+)"/g)].map(
+    (match) => match[1],
+  );
+  if (roles.length !== 1 || roles[0] !== "roles/memorystore.dbConnectionUser")
+    violations.push(
+      `the only role must be roles/memorystore.dbConnectionUser (${roles})`,
+    );
+  const expression = text.match(/expression\s*=\s*"([^"]*)"/)?.[1] ?? "";
+  if (
+    !/resource\.name == '[^']*\$\{local\.instance_id\}'/.test(expression) ||
+    !/resource\.type == 'memorystore\.googleapis\.com\/Instance'/.test(
+      expression,
+    ) ||
+    /\*/.test(expression)
+  )
+    violations.push("the grant must be conditioned on exactly this instance");
+  return violations;
+}

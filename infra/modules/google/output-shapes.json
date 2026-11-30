@@ -91,6 +91,37 @@
     },
     "public_key": "string"
   },
+  "memorystore": {
+    "ca_pem": "string",
+    "endpoint_address": "string",
+    "instance_id": "string",
+    "instance_name": "string",
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    },
+    "port": "string"
+  },
+  "memorystore-iam-access": {
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    }
+  },
   "pubsub": {
     "policies": {
       "consume": {

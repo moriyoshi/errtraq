@@ -5,7 +5,7 @@ never `google-beta`). The provider floor is 8.0.0 (`>= 8.0.0, < 9.0`): the 8.0 u
 or changes none of the resources used here. `pnpm infra:validate` validates and tests every module and
 both example roots at 8.0.0 and at a recent 8.x release. Project and region are always explicit inputs;
 no module defaults either (GCP_PLAN D7, D8). The required APIs (Cloud Run, Pub/Sub, Cloud Scheduler,
-Firestore, Secret Manager, Cloud SQL Admin, IAM) are enabled by the operator.
+Firestore, Secret Manager, Cloud SQL Admin, IAM, and Memorystore and Network Connectivity for the Memorystore KV) are enabled by the operator.
 
 ## Binding documents
 
@@ -45,6 +45,7 @@ each grant after its role.
   for the unix socket), conditioned on the instance. The login grant carries `iam_database_user`, so
   `cloud-run-app` creates one `CLOUD_IAM_SERVICE_ACCOUNT` user per function service account (named without
   `.gserviceaccount.com`). SQL privileges for those users are the bootstrap role's job, not Terraform's.
+* `memorystore`: Memorystore for Valkey (KV slice 4) on the operator's network: a service connection policy (`gcp-memorystore`, omitted with `create_connection_policy = false`) and a cluster-mode instance with `IAM_AUTH`, `SERVER_AUTHENTICATION` and one automatically created private endpoint (no public one). Outputs the discovery `endpoint_address` and `port`, the server CA (`ca_pem`), the instance name and id, and `policies`: one instance-conditioned `roles/memorystore.dbConnectionUser` grant for read, write and delete. `memorystore-iam-access` is the policy-only twin for an existing instance. No network, subnetwork or Cloud NAT is created. See each module's README.
 * `cloud-run-app`: a service account and a `google_cloud_run_v2_service` per function (the Cloud SQL
   socket volume only where bindings name an instance), `custom_audiences` set to the OIDC audience,
   `invoker_iam_disabled` on HTTP ingest and API only (no `allUsers` binding: organization policies that
