@@ -52,11 +52,34 @@ domain in front of the function (CloudFront, an API Gateway custom domain) and u
 | --- | --- |
 | IAM | `kms:Sign` and `kms:GetPublicKey` on that one key, attached to the issuer function's role and to no other function. The function has no DynamoDB, S3, SQS or Secrets Manager access. |
 | Environment | `ERRTRAQ_SIGNER_KEY_ID` (the key ARN) and `ERRTRAQ_ISSUER_CONFIG` (`iss`, `aud`, lifetimes and the client registry: public keys and ids, no secret). Both reach this function only. |
-| Function URL | Authorization `NONE`: clients authenticate to the token endpoint with `private_key_jwt`, not with SigV4. Setting `settings.issuer.urlAuth` to `AWS_IAM` is refused (an AWS IAM method for workload identity is a later addition). |
-| Network | Outbound HTTPS to KMS only. A function placed in a VPC needs a route to KMS (a NAT gateway or a KMS interface endpoint). |
+| Function URL | Authorization `NONE`: clients authenticate to the token endpoint with `private_key_jwt` or an `aws-iam` assertion, not with SigV4 at the function URL. Setting `settings.issuer.urlAuth` to `AWS_IAM` is refused: AWS workloads authenticate with the `aws-iam` client method instead, which works with a public function URL, a custom domain in front, and clients outside AWS (see below). |
+| Network | Outbound HTTPS to KMS, and to `sts.<region>.amazonaws.com` when a client uses the `aws-iam` method (it needs no IAM permission: the issuer forwards the caller's own signed request). A function placed in a VPC needs a route to KMS and, for `aws-iam`, to STS (a NAT gateway or interface endpoints). |
 
 `ERRTRAQ_ISSUER_CONFIG` counts against Lambda's 4 KB environment limit with the rest of the function's variables;
 the stack is refused at validation if the registry is too large (about 3 KB), so use fewer clients or smaller key sets.
+
+## Letting AWS workloads in without a key
+
+A Lambda function, ECS task or EC2 instance can get a token with the role it already runs as. Add the role as a client
+and list the STS regions the issuer may call:
+
+```ts
+tokenIssuer: {
+  publicUrl: variable("ISSUER_URL"),
+  awsIam: { stsRegions: ["eu-west-1"] },
+  clients: [
+    { id: "batch", org: "my-org", scopes: ["event:read"],
+      auth: { method: "aws-iam", account: "111122223333", role: "batch" } },
+  ],
+}
+```
+
+The workload calls `awsIamTokenSource` from `@moriyoshi/errtraq-token-client/aws-iam` (or `errtraq token fetch --method
+aws-iam`). Its role needs no special permission: `sts:GetCallerIdentity` cannot be denied to a caller. The issuer forwards
+the signed request to STS and maps the role ARN; nothing about the request is trusted until STS has verified it. The
+issuer function needs egress to STS, which the function URL deployment has by default and a VPC function needs a NAT
+gateway or an STS interface endpoint for. See [Machine clients](/docs/auth/machine-clients#from-aws-without-a-key) for
+the details, the replay note and AWS's own native token as an alternative.
 
 ## Rotating the signing key
 

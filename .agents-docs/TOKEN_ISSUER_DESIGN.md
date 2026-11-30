@@ -178,7 +178,91 @@ policy. The application holds nothing it must manage. Several concrete verifiers
   adapters' fake endpoints); a real STS lane is opt-in. Variant worth checking before relying on it (unverified here):
   a Lambda function URL with `AWS_IAM` auth lets AWS verify SigV4 at the edge and hands the caller identity to the
   function, removing the outbound STS call, but it fixes the issuer's front door to a function URL and excludes a CDN
-  in front. Decide in TI-e.
+  in front. Decided in TI-d: rejected, see 4.3.1.
+#### 4.3.1 AWS: native token research and the bridge as built (TI-d, 2026-11-30)
+
+Research (STEP 0, read on 2026-11-30). AWS now has a native OIDC token for IAM principals, "IAM outbound identity
+federation": the STS API `GetWebIdentityToken` returns a signed JWT for the caller, with the audience the caller names.
+It is the replacement of the premise in D4 ("AWS IAM roles have no OIDC token for an arbitrary audience").
+
+- Announced 2025-11-19 ("AWS IAM enables identity federation to external services using JSON Web Tokens"), available
+  in all commercial, GovCloud (US) and China Regions per that post; added in the European Sovereign Cloud on
+  2026-08-18. The pages do not use the words "generally available"; they describe it as available with no preview
+  label, which is the only basis for treating it as GA here. Sources:
+  https://aws.amazon.com/about-aws/whats-new/2025/11/aws-iam-identity-federation-external-services-jwts ,
+  https://aws.amazon.com/blogs/aws/simplify-access-to-external-services-using-aws-iam-outbound-identity-federation ,
+  https://aws.amazon.com/about-aws/whats-new/2026/08/aws-iam-european-sovereign-cloud/ .
+- Per account, opt-in: `aws iam enable-outbound-web-identity-federation` (or the console, IAM Account settings) returns
+  the account-specific issuer URL, `https://<id>.tokens.sts.global.api.aws`; the caller needs `sts:GetWebIdentityToken`
+  (conditions `sts:IdentityTokenAudience`, `sts:DurationSeconds`). The API is not on the global STS endpoint: call a
+  regional one. Parameters: `Audience` (1 to 10 values; the token's `aud`), `SigningAlgorithm` (`RS256` or `ES384`,
+  required), `DurationSeconds` (60 to 3600, default 300), optional tags and `SubjectMode`/`Scope`.
+  https://docs.aws.amazon.com/STS/latest/APIReference/API_GetWebIdentityToken.html ,
+  https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound_getting_started.html .
+- Token: `iss` the account issuer, `aud`, `sub` (the caller's IAM ARN by default), `iat`, `exp`, `jti`, and the
+  namespaced claim `https://sts.amazonaws.com/` with `aws_account`, `source_region`, `principal_id`, `principal_tags`,
+  `org_id` and session context. Discovery and keys at `<issuer>/.well-known/openid-configuration` and
+  `/.well-known/jwks.json`, cached by `max-age` (1 hour for the keys).
+  https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound_token_claims.html .
+- Unclear in the pages read: (1) whether `sub` of an assumed-role session is the role ARN
+  (`arn:aws:iam::<acct>:role/<name>`, as the sample shows) or the session ARN; the claims page says only "ARN of the
+  IAM principal that requested the token" for `sub` and states explicitly that `principal_id` is the role ARN, not
+  the session ARN. (2) Whether a `GetWebIdentityToken` JWT carries a `typ` header or `at+jwt`; not stated. (3) A
+  precise statement of "generally available" (above). The recipe therefore tells operators to decode one real token
+  and confirm `sub` before writing the grant. Not tested against real AWS.
+- Verifier fit: errtraq's verifier accepts RS256, ES256, PS256; AWS's ES384 is not supported, so the recipe asks for
+  `RS256`. The grant matches a top-level claim, so `sub` (not the namespaced `principal_id`) is the grant claim.
+
+Decision: both. The API's `issuers` trusts these tokens directly like any workload identity (D9; the recipe is in
+`docs/content/docs/auth/machine-clients.mdx` and a test with an AWS-shaped token is in
+`packages/testing/src/aws-outbound-federation.test.ts`). The bridge is still built because the feature needs an
+account-level opt-in, an API that must reach the AWS issuer URL for discovery, and a per-account issuer entry in the
+API config (one `issuers` entry and grant per account, edited in the API), whereas the bridge keeps AWS clients in the
+issuer's registry with the other machine clients, works in accounts or partitions where the feature is not enabled, and
+needs no change to the API's trust. An operator on a supported account who prefers the native token loses nothing.
+
+The bridge as built:
+
+- Client: `@moriyoshi/errtraq-token-client/aws-iam` (`createAwsIamAssertion`, `fetchErrtraqTokenWithAwsIam`,
+  `awsIamTokenSource`, `awsCredentialsFromEnv`) signs a POST `Action=GetCallerIdentity&Version=2011-06-15` to
+  `https://sts.<region>.amazonaws.com/` with `packages/aws-signing` (SigV4, all headers signed), including the signed
+  header `x-errtraq-issuer: <token endpoint URL>`. The assertion is base64url JSON `{method, url, headers, body}`, sent
+  as `client_assertion` with `client_assertion_type=urn:errtraq:params:client-assertion-type:aws-sigv4-get-caller-identity`
+  to the normal `client_credentials` endpoint (not RFC 8693 token exchange as the table above first sketched: no
+  `client_id` or subject token is needed, and the type is errtraq's own). Credentials: the standard environment
+  variables or a function (the CLI resolves the whole SDK chain, so container, instance, SSO and profile credentials
+  work there); the helper itself does not call the container or instance metadata services. The secret key is never in
+  the assertion; the session token is only the signed `x-amz-security-token` header.
+- Issuer (`packages/http/src/aws-iam-auth.ts`): exact POST, exact body, exact URL string from the allowlist
+  `tokenIssuer.awsIam.stsRegions` (an explicit list, required with an `aws-iam` client; never a client-chosen URL),
+  the credential scope's region equal to the endpoint's and its service `sts`, `host`, `x-amz-date` and
+  `x-errtraq-issuer` in `SignedHeaders`, only the five known header names accepted (host, content-type, x-amz-date,
+  x-amz-security-token, x-errtraq-issuer), every header sent signed, the audience header equal to the token endpoint,
+  size bounds (6000 characters of assertion, 16 headers, 4096 per value, 16 KB of STS answer), `x-amz-date` at most 60
+  seconds old and 30 seconds ahead (STS itself tolerates about five minutes: its "Signature expired" errors state
+  "- 5 min", the AWS pages read do not state the figure, so the issuer's window is deliberately tighter). Then it
+  forwards unchanged (no redirects, 5 second timeout; the only outbound call and no AWS credentials of its own), reads
+  `Arn` and `Account` from the XML (an account that disagrees with the ARN is refused) and maps it. STS 4xx is
+  `invalid_client`; STS 5xx, a timeout or an unparseable answer is a 500 `server_error` (fail closed, never a token).
+- Mapping: `tokenIssuer.clients[].auth = { method: "aws-iam", account, role }`, matching
+  `arn:aws:sts::<account>:assumed-role/<role>/<session>` on account and role. `sessionName` pins one exact session
+  (no wildcard; a pinned client wins for its session, the role-wide client takes the rest, at most one client per
+  identity). `user` (name with path) instead of `role` maps `arn:aws:iam::<account>:user/<user>` and exists only when
+  written out; the root user, federated users and everything else map to nothing. Role names, not ARNs, are
+  configured, so a path in a role ARN cannot make two roles look alike.
+- Replay: inside the date window (60 seconds) a captured assertion can be replayed, but only against this issuer (the
+  audience header is signed, and a request signed for another audience is refused before STS is called). There is no
+  `jti` in a SigV4 request and no replay cache in the issuer, so a per-request nonce would need the KV cache:
+  recorded under TI-f together with the `jti` cache. Residual risk and TLS-only transport as for `private_key_jwt`.
+- Lambda function URL `AWS_IAM` variant (Q10): rejected. It would make AWS verify the caller at the edge and remove
+  the STS call, but (1) it fixes the issuer's front door to a Lambda function URL: no custom domain or CDN in front, no
+  non-AWS client, and the same issuer could not serve `private_key_jwt` clients since the edge would demand SigV4 from
+  all; (2) the caller's identity would arrive in the Lambda event, outside the Web-standard `Request` the shared
+  issuer app takes, so it needs a Lambda-only path through the handler; (3) it exists on one of five platforms,
+  while the bridge works on every platform with egress to STS; (4) access would be an IAM resource-policy matter
+  (`lambda:InvokeFunctionUrl`), a second registry beside `tokenIssuer.clients`. `settings.issuer.urlAuth: "AWS_IAM"`
+  stays refused, with the message naming the aws-iam client method.
+
 - Note on overlap: for GitHub Actions and GitLab the API already trusts the provider preset directly. The exchange
   adds value only where the owner wants (1) one policy and one audit point for all machine access, (2) an errtraq
   token that is narrower and shorter than the provider token, (3) the same flow for providers with no preset. It is
@@ -499,7 +583,7 @@ before the owner approves this document.
 - TI-c, platform roles. `issuer` on AWS Lambda, Cloud Run and Cloudflare: descriptor, requirement rows, bindings,
   generated Terraform snapshots, env budget checks. Emulated lanes follow the UI-i style; real clouds opt-in and
   recorded in TODO.
-- TI-d, AWS IAM bridge (D10): first check the current AWS documentation for a native OIDC token for IAM principals
+- TI-d (done 2026-11-30, see 4.3.1), AWS IAM bridge (D10): first check the current AWS documentation for a native OIDC token for IAM principals
   and record the finding; then the `aws-iam` method: the client helper signs (without sending) an
   `sts:GetCallerIdentity` request over packages/aws-signing with the issuer-audience header; the issuer checks the
   pinned regional STS endpoint, the method, the signed headers and the signature date window, forwards the request
@@ -548,7 +632,7 @@ Q8. Is there an existing mTLS fleet that justifies method (d)? Recommended: no; 
 
 Q9. Scope defaults: no implicit scopes; `erasure:*` and `alerts:*` only when a client names them? Recommended: yes.
 
-Q10. For the AWS method, forward a signed `sts:GetCallerIdentity` to STS (portable, needs egress) or rely on a function
+Q10. **Settled (D10, TI-d: STS method built, function-URL variant rejected, section 4.3.1).** For the AWS method, forward a signed `sts:GetCallerIdentity` to STS (portable, needs egress) or rely on a function
 URL with `AWS_IAM` auth (no egress, but fixes the front door)? Recommended: the STS method first; evaluate the URL
 variant in TI-e.
 

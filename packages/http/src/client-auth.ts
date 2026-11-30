@@ -2,6 +2,7 @@ import type {
   TokenIssuerClientSetting,
   TokenIssuerSettings,
 } from "@moriyoshi/errtraq-core/runtime";
+import { AWS_IAM_ASSERTION_TYPE, awsIamAuthenticator } from "./aws-iam-auth.js";
 import {
   AuthError,
   JwksKeySource,
@@ -35,7 +36,13 @@ export type ClientAuthResult =
       ok: true;
       clientId: string;
       /** What the proof was: shown in the audit log only. */
-      evidence: { method: string; jti?: string; kid?: string };
+      evidence: {
+        method: string;
+        jti?: string;
+        kid?: string;
+        /** The verified IAM ARN (`aws-iam`): shown in the audit log only. */
+        principal?: string;
+      };
     }
   | {
       ok: false;
@@ -47,7 +54,6 @@ export type ClientAuthResult =
 /**
  * One way a client proves who it is (design section 4). It yields a registered client id or a
  * refusal and knows nothing of scopes, lifetimes or signing: policy and minting stay in the app.
- * TODO(TI-d): the `aws-iam` method (a signed `sts:GetCallerIdentity` request) is another implementation.
  */
 export interface ClientAuthenticator {
   /** The `auth.method` of the clients this authenticator serves. */
@@ -72,17 +78,17 @@ export function privateKeyJwtAuthenticator(options: {
   clients: readonly TokenIssuerClientSetting[];
 }): ClientAuthenticator {
   const keys = new Map<string, KeySource>(
-    options.clients
-      .filter((client) => client.auth.method === "private_key_jwt")
-      .map((client) => [
-        client.id,
-        new JwksKeySource({ jwks: client.auth.jwks }),
-      ]),
+    options.clients.flatMap((client) =>
+      client.auth.method === "private_key_jwt"
+        ? [[client.id, new JwksKeySource({ jwks: client.auth.jwks })] as const]
+        : [],
+    ),
   );
   return {
     method: "private_key_jwt",
     applies: ({ params }) =>
-      params.has("client_assertion") || params.has("client_assertion_type"),
+      params.get("client_assertion_type") !== AWS_IAM_ASSERTION_TYPE &&
+      (params.has("client_assertion") || params.has("client_assertion_type")),
     async authenticate(request) {
       const { params } = request;
       if (params.get("client_assertion_type") !== JWT_BEARER_ASSERTION_TYPE)
@@ -139,9 +145,22 @@ export function privateKeyJwtAuthenticator(options: {
   };
 }
 
-/** The authenticators the settings call for (TODO(TI-d): the AWS IAM bridge joins here). */
+/**
+ * The authenticators the settings call for: `private_key_jwt` always, `aws-iam` when a client uses
+ * it. `fetch` reaches STS for `aws-iam` and is replaced in tests.
+ */
 export function authenticatorsFor(
-  settings: Pick<TokenIssuerSettings, "clients">,
+  settings: Pick<TokenIssuerSettings, "clients" | "awsIam">,
+  options: { fetch?: typeof fetch } = {},
 ): ClientAuthenticator[] {
-  return [privateKeyJwtAuthenticator({ clients: settings.clients })];
+  const list = [privateKeyJwtAuthenticator({ clients: settings.clients })];
+  if (settings.clients.some((client) => client.auth.method === "aws-iam"))
+    list.push(
+      awsIamAuthenticator({
+        clients: settings.clients,
+        awsIam: settings.awsIam,
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+      }),
+    );
+  return list;
 }

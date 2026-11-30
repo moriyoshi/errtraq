@@ -43,6 +43,7 @@ import {
 import { openSigner, SIGNER_USAGE } from "./signer.js";
 import {
   fetchToken,
+  fetchTokenWithAwsIam,
   generateKeys,
   mintToken,
   publicKeysOf,
@@ -81,7 +82,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -181,10 +182,47 @@ async function purgeLegacyCommand(args: string[]): Promise<void> {
 async function fetchTokenCommand(args: string[]): Promise<void> {
   const flags = parseFlags(
     args,
-    ["--token-url", "--client-id", "--key", "--signer", "--scope"],
+    [
+      "--token-url",
+      "--client-id",
+      "--key",
+      "--signer",
+      "--scope",
+      "--method",
+      "--region",
+    ],
     ["--scope"],
   );
+  const method = flags["--method"]?.[0] ?? "private_key_jwt";
+  if (method !== "private_key_jwt" && method !== "aws-iam")
+    throw new Error("token fetch --method must be private_key_jwt or aws-iam");
   const tokenUrl = flags["--token-url"]?.[0];
+  if (method === "aws-iam") {
+    if (!tokenUrl) throw new Error("token fetch requires --token-url");
+    if (flags["--client-id"] || flags["--key"] || flags["--signer"])
+      throw new Error(
+        "token fetch --method aws-iam takes no --client-id, --key or --signer: the issuer maps the IAM role to a client",
+      );
+    const scopes = flags["--scope"]?.flatMap((v) =>
+      v.split(/[\s,]+/).filter(Boolean),
+    );
+    const region = flags["--region"]?.[0];
+    // The SDK chain finds the workload's or operator's credentials (env, container, instance, SSO, ...).
+    const environment = await resolveOperatorAwsEnvironment(process.env, {
+      required: true,
+    });
+    const fetched = await fetchTokenWithAwsIam({
+      tokenUrl,
+      environment,
+      ...(region ? { region } : {}),
+      ...(scopes ? { scopes } : {}),
+    });
+    console.log(fetched.token);
+    console.error(`Expires ${fetched.expiresAt}`);
+    return;
+  }
+  if (flags["--region"])
+    throw new Error("--region is only for --method aws-iam");
   const clientId = flags["--client-id"]?.[0];
   const key = flags["--key"]?.[0];
   const spec = flags["--signer"]?.[0];

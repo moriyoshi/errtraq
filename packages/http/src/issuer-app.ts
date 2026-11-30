@@ -27,6 +27,8 @@ export interface IssuerAppOptions {
   audience: string;
   /** Defaults to what the settings' client entries call for. */
   authenticators?: readonly ClientAuthenticator[];
+  /** Reaches STS for the `aws-iam` method (the issuer's only outbound call); replaced in tests. */
+  fetch?: typeof fetch;
   logger?: Pick<Logger, "info" | "warn" | "error">;
   /** Seconds since the epoch. */
   now?: () => number;
@@ -108,7 +110,9 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
   const { settings, signer, logger } = options;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
   const tokenEndpoint = `${settings.publicUrl}/token`;
-  const authenticators = options.authenticators ?? authenticatorsFor(settings);
+  const authenticators =
+    options.authenticators ??
+    authenticatorsFor(settings, options.fetch ? { fetch: options.fetch } : {});
   const clients = new Map(
     settings.clients.map((client) => [client.id, client]),
   );
@@ -251,6 +255,9 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
       expiresAt: issuedAt + grant.lifetimeSec,
       tokenId: payloadClaim(token, "jti"),
       assertionId: result.evidence.jti,
+      ...(result.evidence.principal
+        ? { principal: result.evidence.principal }
+        : {}),
     });
     return c.json({
       access_token: token,

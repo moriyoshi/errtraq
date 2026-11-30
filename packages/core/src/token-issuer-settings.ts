@@ -42,8 +42,34 @@ export interface PrivateKeyJwtAuthSetting {
   method: "private_key_jwt";
   jwks: { keys: ClientPublicJwk[] };
 }
-// TODO(TI-d): the `aws-iam` method joins this union.
-export type ClientAuthSetting = PrivateKeyJwtAuthSetting;
+/**
+ * The AWS IAM bridge (design section 4.3, decision D10): the client proves an IAM identity with a
+ * signed `sts:GetCallerIdentity` request. The match is on the account and the role name (or, only
+ * when written out, an IAM user), never on a session-name wildcard; `sessionName` pins one exact name.
+ */
+export interface AwsIamAuthSetting {
+  method: "aws-iam";
+  /** The 12-digit account id of the caller. */
+  account: string;
+  /** Role name of `arn:aws:sts::<account>:assumed-role/<role>/<session>`. Exactly one of `role` and `user`. */
+  role?: string;
+  /** IAM user name (with its path, if any) of `arn:aws:iam::<account>:user/<user>`: only when configured. */
+  user?: string;
+  /** Exact role session name; absent means any session of the role. */
+  sessionName?: string;
+}
+export type ClientAuthSetting = PrivateKeyJwtAuthSetting | AwsIamAuthSetting;
+
+/** Where the issuer may send a client's signed request: the regional STS endpoints, as an explicit list. */
+export interface AwsIamSettings {
+  /** Regions whose `sts.<region>.amazonaws.com` endpoint the issuer forwards to (and no other URL). */
+  stsRegions: string[];
+}
+const AWS_REGION = /^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/;
+const AWS_ACCOUNT = /^\d{12}$/;
+const AWS_ROLE_NAME = /^[\w+=,.@-]{1,64}$/;
+const AWS_SESSION_NAME = /^[\w+=,.@-]{2,64}$/;
+const AWS_USER_NAME = /^(?:[\w+=,.@-]{1,128}\/)*[\w+=,.@-]{1,64}$/;
 
 export interface TokenIssuerClientSetting {
   /** `client_id`; unique, never starting with `errtraq:`. */
@@ -68,6 +94,8 @@ export interface TokenIssuerSettings {
   /** Hard cap on every issued token's lifetime. */
   maxLifetimeSec: number;
   clients: TokenIssuerClientSetting[];
+  /** Present when a client uses the `aws-iam` method. */
+  awsIam?: AwsIamSettings;
 }
 
 function fail(message: string): never {
@@ -133,10 +161,67 @@ function publicJwk(value: unknown, at: string): ClientPublicJwk {
   };
 }
 
+function awsIamAuthSetting(
+  value: Record<string, unknown>,
+  at: string,
+): AwsIamAuthSetting {
+  exactKeys(value, ["method", "account", "role", "user", "sessionName"], at);
+  if (typeof value.account !== "string" || !AWS_ACCOUNT.test(value.account))
+    fail(`${at}.account must be a 12-digit AWS account id`);
+  if ((value.role === undefined) === (value.user === undefined))
+    fail(`${at} needs exactly one of role and user`);
+  if (value.role !== undefined) {
+    if (typeof value.role !== "string" || !AWS_ROLE_NAME.test(value.role))
+      fail(
+        `${at}.role must be a role name (not an ARN, no path): letters, digits and +=,.@_-`,
+      );
+  }
+  if (value.user !== undefined) {
+    if (typeof value.user !== "string" || !AWS_USER_NAME.test(value.user))
+      fail(`${at}.user must be an IAM user name, with its path if it has one`);
+    if (value.sessionName !== undefined)
+      fail(`${at}.sessionName applies to roles only`);
+  }
+  if (
+    value.sessionName !== undefined &&
+    (typeof value.sessionName !== "string" ||
+      !AWS_SESSION_NAME.test(value.sessionName))
+  )
+    fail(
+      `${at}.sessionName must be one exact session name (no wildcards): 2 to 64 characters of letters, digits and +=,.@_-`,
+    );
+  return {
+    method: "aws-iam",
+    account: value.account as string,
+    ...(value.role === undefined ? {} : { role: value.role as string }),
+    ...(value.user === undefined ? {} : { user: value.user as string }),
+    ...(value.sessionName === undefined
+      ? {}
+      : { sessionName: value.sessionName as string }),
+  };
+}
+
+function awsIamSettings(value: unknown, at: string): AwsIamSettings {
+  if (!isRecord(value)) return fail(`${at} must be an object`);
+  exactKeys(value, ["stsRegions"], at);
+  const regions = value.stsRegions;
+  if (
+    !Array.isArray(regions) ||
+    regions.length === 0 ||
+    regions.length > 40 ||
+    !regions.every((r) => typeof r === "string" && AWS_REGION.test(r))
+  )
+    fail(
+      `${at}.stsRegions must list regions such as "eu-west-1": the only STS endpoints the issuer will call`,
+    );
+  return { stsRegions: [...new Set(regions as string[])] };
+}
+
 function authSetting(value: unknown, at: string): ClientAuthSetting {
   if (!isRecord(value)) return fail(`${at} must be an object`);
+  if (value.method === "aws-iam") return awsIamAuthSetting(value, at);
   if (value.method !== "private_key_jwt")
-    fail(`${at}.method must be "private_key_jwt"`);
+    fail(`${at}.method must be "private_key_jwt" or "aws-iam"`);
   exactKeys(value, ["method", "jwks"], at);
   const jwks = value.jwks;
   if (
@@ -230,7 +315,11 @@ export function parseTokenIssuerSettings(
 ): TokenIssuerSettings {
   const at = "tokenIssuer";
   if (!isRecord(raw)) return fail(`${at} must be an object`);
-  exactKeys(raw, ["publicUrl", "lifetimeSec", "maxLifetimeSec", "clients"], at);
+  exactKeys(
+    raw,
+    ["publicUrl", "lifetimeSec", "maxLifetimeSec", "clients", "awsIam"],
+    at,
+  );
   if (typeof raw.publicUrl !== "string" || !raw.publicUrl)
     fail(`${at}.publicUrl is required: the issuer's own origin`);
   checkHttpsUrl(raw.publicUrl, `${at}.publicUrl`, false);
@@ -264,11 +353,33 @@ export function parseTokenIssuerSettings(
     if (seen.has(id)) fail(`${at}.clients: id ${id} appears twice`);
     seen.add(id);
   }
+  // One IAM identity maps to one client. A role may have one role-wide client and, beside it,
+  // clients pinned to distinct exact session names (the pinned one wins for its session).
+  const sessions = new Map<string, (string | undefined)[]>();
+  for (const { id, auth } of clients) {
+    if (auth.method !== "aws-iam") continue;
+    const key = `${auth.account}/${auth.role ? `role:${auth.role}` : `user:${auth.user}`}`;
+    const names = sessions.get(key) ?? [];
+    if (names.includes(auth.sessionName))
+      fail(
+        `${at}.clients: ${id} repeats another client's AWS identity (same account, ${auth.role ? "role" : "user"} and session name)`,
+      );
+    sessions.set(key, [...names, auth.sessionName]);
+  }
+  if (raw.awsIam !== undefined && sessions.size === 0)
+    fail(`${at}.awsIam is only for stacks with an aws-iam client`);
+  if (sessions.size > 0 && raw.awsIam === undefined)
+    fail(
+      `${at}.awsIam.stsRegions is required with an aws-iam client: list the STS regions the issuer may call (explicit, never implied)`,
+    );
   return {
     publicUrl: publicUrl.origin,
     lifetimeSec,
     maxLifetimeSec,
     clients,
+    ...(raw.awsIam === undefined
+      ? {}
+      : { awsIam: awsIamSettings(raw.awsIam, `${at}.awsIam`) }),
   };
 }
 

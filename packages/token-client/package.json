@@ -1,13 +1,18 @@
 {
   "name": "@moriyoshi/errtraq-token-client",
   "version": "0.0.0",
-  "description": "Fetch fresh, short-lived errtraq API tokens from a token issuer (private_key_jwt); dependency-free, Web-standard only.",
+  "description": "Fetch fresh, short-lived errtraq API tokens from a token issuer (private_key_jwt, or an AWS IAM identity through the ./aws-iam entry); Web-standard only.",
   "type": "module",
   "exports": {
     ".": {
       "development": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./aws-iam": {
+      "development": "./src/aws-iam.ts",
+      "types": "./dist/aws-iam.d.ts",
+      "import": "./dist/aws-iam.js"
     }
   },
   "publishConfig": {
@@ -16,6 +21,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
+      },
+      "./aws-iam": {
+        "types": "./dist/aws-iam.d.ts",
+        "import": "./dist/aws-iam.js"
       }
     }
   },
@@ -33,5 +42,8 @@
     "type": "git",
     "url": "git+https://github.com/moriyoshi/errtraq.git",
     "directory": "packages/token-client"
+  },
+  "dependencies": {
+    "@moriyoshi/errtraq-aws-signing": "workspace:*"
   }
 }

@@ -21,6 +21,12 @@ import {
   type AssertionSigner,
   fetchErrtraqToken,
 } from "@moriyoshi/errtraq-token-client";
+import {
+  type AwsCredentialsSource,
+  awsCredentialsFromEnv,
+  awsRegionFromEnv,
+  fetchErrtraqTokenWithAwsIam,
+} from "@moriyoshi/errtraq-token-client/aws-iam";
 
 /** File names `errtraq keys generate` writes inside `--out`. */
 export const PRIVATE_KEY_FILE = "errtraq-private.jwk";
@@ -238,6 +244,47 @@ export async function fetchToken(
   } else {
     issued = await fetchErrtraqToken({ ...common, signer: options.signer });
   }
+  return {
+    token: issued.accessToken,
+    expiresAt: new Date(issued.expiresAt).toISOString(),
+    scope: issued.scope,
+  };
+}
+
+export interface FetchAwsIamTokenOptions {
+  tokenUrl: string;
+  scopes?: string[];
+  /** The STS region to sign for; defaults to `AWS_REGION` / `AWS_DEFAULT_REGION` of `environment`. */
+  region?: string;
+  /** Resolved credentials in the standard variables (see `resolveOperatorAwsEnvironment`). */
+  environment: Readonly<Record<string, string | undefined>>;
+  credentials?: AwsCredentialsSource;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+/**
+ * `errtraq token fetch --method aws-iam`: ask a token issuer for a fresh API token as the AWS IAM
+ * identity the credentials belong to (no key file, no client id: the issuer maps the role ARN to a
+ * client). Only the signed `sts:GetCallerIdentity` request leaves the machine, never the secret key.
+ */
+export async function fetchTokenWithAwsIam(
+  options: FetchAwsIamTokenOptions,
+): Promise<{ token: string; expiresAt: string; scope: string[] }> {
+  const region = options.region ?? awsRegionFromEnv(options.environment);
+  if (!region)
+    throw new Error(
+      "token fetch --method aws-iam needs a region: pass --region or set AWS_REGION",
+    );
+  const issued = await fetchErrtraqTokenWithAwsIam({
+    tokenUrl: options.tokenUrl,
+    region,
+    credentials:
+      options.credentials ?? awsCredentialsFromEnv(options.environment),
+    ...(options.scopes?.length ? { scope: options.scopes } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  });
   return {
     token: issued.accessToken,
     expiresAt: new Date(issued.expiresAt).toISOString(),

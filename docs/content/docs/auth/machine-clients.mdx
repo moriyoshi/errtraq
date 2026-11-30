@@ -71,6 +71,9 @@ Rules, all checked when the stack is validated (and again at start):
 - Client ids are unique, use letters, digits, `.`, `_` and `-`, and never start with `errtraq:`.
 - Register public keys only; a JWK that carries a private part (`d`) is refused. With several keys (rotation) each
   needs a distinct `kid`.
+- An `aws-iam` client names a 12-digit `account` and exactly one of `role` (a role name) or `user`, optionally one exact
+  `sessionName`; wildcards and ARNs are refused, one client per identity, and `tokenIssuer.awsIam.stsRegions` (an
+  explicit region list) is required with such a client and refused without one.
 - `publicUrl` is the issuer's own origin (HTTPS, or HTTP on localhost) and differs from the API's. It is the exact
   audience of every client assertion.
 - `lifetimeSec` defaults to 12 hours, and may be set per issuer and per client. `maxLifetimeSec` is a hard cap (default
@@ -101,8 +104,8 @@ standalone, and every rule above applies. What changes is where the signer comes
   a stack variable; it must not be the API's or the UI's.
 
 See [AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) and
-[Cloudflare Workers](/docs/cloudflare/token-issuer) for a complete stack on each. Workload identity from AWS IAM roles
-(no stored key at all) is a later addition; until then an AWS workload uses a `private_key_jwt` key too.
+[Cloudflare Workers](/docs/cloudflare/token-issuer) for a complete stack on each. An AWS workload needs no stored key
+at all: see [From AWS, without a key](#from-aws-without-a-key).
 
 ## The endpoint
 
@@ -111,8 +114,8 @@ See [AWS Lambda](/docs/aws/token-issuer), [Cloud Run](/docs/gcp/token-issuer) an
 | Parameter | |
 | --- | --- |
 | `grant_type` | `client_credentials` |
-| `client_assertion_type` | `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` |
-| `client_assertion` | the signed assertion (below) |
+| `client_assertion_type` | `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, or for AWS clients `urn:errtraq:params:client-assertion-type:aws-sigv4-get-caller-identity` (see [From AWS](#from-aws-without-a-key)) |
+| `client_assertion` | the signed assertion (below), or the signed `GetCallerIdentity` request as base64url JSON |
 | `scope` | optional, space separated; a subset of the client's scopes |
 
 The assertion is an ES256 JWT signed with the client's private key: `iss` and `sub` are the client id, `aud` is the
@@ -138,9 +141,105 @@ organization, scopes, lifetime, token id); the assertion and the token themselve
 `private_key_jwt` needs a signature, so `curl` alone cannot produce the request. Use the helper or the CLI below, or
 any OAuth library that supports `private_key_jwt`.
 
+## From AWS, without a key
+
+An AWS workload (a Lambda function, an ECS task, an EC2 instance, a CI job with an AWS role) already holds credentials
+for an IAM role. The `aws-iam` method turns them into an errtraq token without any key file or secret.
+
+Register the role as a client. The match is on the account and the role name, never on a wildcard, and you list the STS
+regions the issuer may call (an explicit list: the issuer never calls any other URL):
+
+```ts
+tokenIssuer: {
+  publicUrl: variable("ISSUER_URL"),
+  awsIam: { stsRegions: ["eu-west-1"] },
+  clients: [
+    { id: "batch", org: "my-org", scopes: ["event:read"],
+      auth: { method: "aws-iam", account: "111122223333", role: "batch" } },
+    // Optional: pin one exact session name (no wildcards). The pinned client wins for that session.
+    // auth: { method: "aws-iam", account: "111122223333", role: "batch", sessionName: "nightly" }
+    // An IAM user is mapped only when written out: auth: { method: "aws-iam", account, user: "ci" }
+  ],
+}
+```
+
+The application, with the role's own credentials:
+
+```ts
+import { awsIamTokenSource, awsCredentialsFromEnv } from "@moriyoshi/errtraq-token-client/aws-iam";
+
+const getToken = awsIamTokenSource({
+  tokenUrl: "https://tokens.example.com/token",
+  region: process.env.AWS_REGION ?? "eu-west-1", // one of the issuer's stsRegions
+  credentials: () => awsCredentialsFromEnv(process.env), // or any function that returns fresh credentials
+});
+```
+
+From a shell, `errtraq token fetch --method aws-iam --token-url https://tokens.example.com/token [--region eu-west-1]`
+resolves the credentials through the AWS SDK chain (environment, container and instance roles, SSO, profiles) and prints
+only the token. It takes no `--client-id`, `--key` or `--signer`: the issuer maps the role to the client.
+
+How it works. The helper signs an `sts:GetCallerIdentity` request with the workload's credentials and does not send it
+to STS. It sends the signed request (method, URL, headers, body) to the issuer as `client_assertion`, with
+`client_assertion_type=urn:errtraq:params:client-assertion-type:aws-sigv4-get-caller-identity`, on the same
+`client_credentials` endpoint. The issuer checks that it is shaped exactly as expected, then forwards it unchanged to
+the regional STS endpoint, which verifies the signature and answers with the caller's ARN; the issuer maps the
+account and role to the client and signs the token. The secret key never leaves the workload, and the issuer holds no
+AWS credentials; it needs outbound HTTPS to `sts.<region>.amazonaws.com`.
+
+- The signature covers a header `x-errtraq-issuer` holding the exact token endpoint URL. A request signed for another
+  service or another issuer is refused before STS is called.
+- The signed `x-amz-date` must be at most 60 seconds old (30 seconds ahead): AWS itself accepts about five minutes, the
+  issuer is stricter. Keep the workload's clock accurate.
+- Replay: inside that minute a captured assertion could be replayed, only against this issuer, and only for the
+  identity it proves. The issuer keeps no nonce cache (an opt-in replay cache is TI-f); transport is TLS only.
+- STS rejecting the request (an expired or revoked session, a bad signature) is `invalid_client`; STS being
+  unreachable is a `500 server_error`, never a token.
+- Session names are not secret and any code running as the role can choose them, so match on the role. Pin
+  `sessionName` only to tell two uses of the same role apart.
+
+### AWS's own token, trusted by the API directly
+
+AWS now issues OIDC tokens for IAM principals itself (IAM outbound identity federation, the STS `GetWebIdentityToken`
+API, announced 2025-11-19, in all commercial, GovCloud (US) and China Regions;
+[AWS documentation](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound_getting_started.html)).
+Where you can enable it, the API can trust those tokens directly, like any other workload identity, with no issuer in
+between. Enable it per account (`aws iam enable-outbound-web-identity-federation` prints the account's issuer URL,
+`https://<id>.tokens.sts.global.api.aws`), allow `sts:GetWebIdentityToken` for the role, and add an issuer to the API:
+
+```ts
+issuers: [
+  {
+    issuer: "https://abc123-def456-ghi789-jkl012.tokens.sts.global.api.aws", // your account's issuer URL
+    audience: "https://errtraq.example.com",
+    algorithms: ["RS256"], // AWS also offers ES384, which errtraq does not verify: ask for RS256
+    grants: [
+      // Match the role by `sub`. Decode one real token first and confirm what `sub` holds for your role.
+      { claim: "sub", value: "arn:aws:iam::111122223333:role/batch", org: "my-org", scopes: ["event:read"] },
+    ],
+  },
+]
+```
+
+```sh
+aws sts get-web-identity-token --region eu-west-1 --endpoint-url https://sts.eu-west-1.amazonaws.com \
+  --audience https://errtraq.example.com --signing-algorithm RS256 --duration-seconds 3600
+```
+
+The API function needs outbound access to the issuer URL for key discovery (or give `jwks` inline). The API is not
+available on the global STS endpoint. The token's lifetime is 60 to 3600 seconds, so fetch it right before use, as for
+the CI providers. Points the AWS pages leave unclear (whether `sub` is the role ARN or the session ARN for an
+assumed role, and the exact generally-available status) are why the recipe asks you to check a real token. A test
+with an AWS-shaped token (not real AWS) covers the configuration.
+
+Why the bridge exists anyway: the native token needs the feature enabled in each account, an `issuers` entry (and a
+grant) per account in the API's own config, and the API reaching AWS; the `aws-iam` method keeps AWS clients beside
+the others in the issuer's registry, works where the feature is not enabled or available, and changes nothing in the
+API's trust. Use either; they do not conflict.
+
 ## From code
 
-`@moriyoshi/errtraq-token-client` has no dependencies and uses only `fetch` and WebCrypto (Node 22, Workers, tests):
+`@moriyoshi/errtraq-token-client` has no dependencies and uses only `fetch` and WebCrypto (Node 22, Workers, tests); only its `/aws-iam` entry depends on the SigV4 signer `@moriyoshi/errtraq-aws-signing`:
 
 ```ts
 import { fetchErrtraqToken, tokenSource } from "@moriyoshi/errtraq-token-client";

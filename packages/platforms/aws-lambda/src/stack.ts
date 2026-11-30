@@ -408,12 +408,13 @@ export const configSchema = z
         code: "custom",
         message: `tokenIssuer serializes to more than ${MAX_ISSUER_CONFIG_BYTES} bytes; Lambda limits all environment variables together to 4 KB, so use fewer clients or smaller key sets`,
       });
-    // TODO(TI-d): the function-URL AWS_IAM variant belongs to the AWS IAM bridge.
+    // Decided in TI-d: the function-URL AWS_IAM variant is rejected (TOKEN_ISSUER_DESIGN.md 4.3);
+    // AWS workloads use the `aws-iam` client method, which keeps the front door public and portable.
     if (config.settings.issuer?.urlAuth === "AWS_IAM")
       ctx.addIssue({
         code: "custom",
         message:
-          "The issuer function URL must be public (urlAuth NONE): clients authenticate to the token endpoint with private_key_jwt, not SigV4",
+          "The issuer function URL must be public (urlAuth NONE): clients authenticate to the token endpoint with private_key_jwt or an aws-iam client assertion, not with SigV4 at the function URL",
       });
   })
   .refine(

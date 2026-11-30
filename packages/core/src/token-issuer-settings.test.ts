@@ -343,3 +343,121 @@ describe("the issuer settings a function platform delivers", () => {
     expect(withReference).toBeGreaterThan(0);
   });
 });
+
+describe("the aws-iam client method", () => {
+  const aws = (
+    auth: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    publicUrl: "https://tokens.example.com",
+    awsIam: { stsRegions: ["eu-west-1"] },
+    ...extra,
+    clients: [
+      {
+        id: "batch",
+        org: "acme",
+        scopes: ["event:read"],
+        auth: {
+          method: "aws-iam",
+          account: "111122223333",
+          role: "batch",
+          ...auth,
+        },
+      },
+    ],
+  });
+  it("accepts a role, an exact session name, or an explicit IAM user", () => {
+    expect(parseTokenIssuerSettings(aws({})).awsIam).toEqual({
+      stsRegions: ["eu-west-1"],
+    });
+    expect(
+      parseTokenIssuerSettings(aws({ sessionName: "job-1" })).clients[0]?.auth,
+    ).toMatchObject({ sessionName: "job-1" });
+    expect(
+      parseTokenIssuerSettings(aws({ role: undefined, user: "team/ci" }))
+        .clients[0]?.auth,
+    ).toMatchObject({ user: "team/ci" });
+  });
+  it("refuses wildcards, ARNs, both or neither of role and user, and bad accounts", () => {
+    for (const auth of [
+      { sessionName: "job-*" },
+      { role: "arn:aws:iam::111122223333:role/batch" },
+      { role: "path/batch" },
+      { role: "*" },
+      { user: "ci" },
+      { role: undefined },
+      { account: "1111" },
+      { account: "arn:aws:iam::111122223333:root" },
+      { unknown: true },
+    ])
+      expect(() => parseTokenIssuerSettings(aws(auth))).toThrow();
+    expect(() =>
+      parseTokenIssuerSettings(
+        aws({ role: undefined, user: "ci", sessionName: "xx" }),
+      ),
+    ).toThrow(/roles only/);
+  });
+  it("requires an explicit, well-formed list of STS regions, and only with an aws-iam client", () => {
+    for (const awsIam of [
+      undefined,
+      {},
+      { stsRegions: [] },
+      { stsRegions: ["*"] },
+      { stsRegions: ["sts.evil.example.com/"] },
+      { stsRegions: ["eu-west-1/x"] },
+      { stsRegions: ["eu-west-1"], extra: 1 },
+    ])
+      expect(() => parseTokenIssuerSettings(aws({}, { awsIam }))).toThrow();
+    expect(() =>
+      parseTokenIssuerSettings({
+        publicUrl: "https://tokens.example.com",
+        awsIam: { stsRegions: ["eu-west-1"] },
+        clients: [
+          {
+            id: "bot",
+            org: "acme",
+            scopes: ["event:read"],
+            auth: {
+              method: "private_key_jwt",
+              jwks: { keys: [{ kty: "EC", crv: "P-256", x: "a", y: "b" }] },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/only for stacks with an aws-iam client/);
+  });
+  it("keeps one client per IAM identity (a pinned session may sit beside the role-wide client)", () => {
+    const client = (id: string, auth: Record<string, unknown>) => ({
+      id,
+      org: "acme",
+      scopes: ["event:read"],
+      auth: {
+        method: "aws-iam",
+        account: "111122223333",
+        role: "batch",
+        ...auth,
+      },
+    });
+    const settings = (clients: unknown[]) => ({
+      publicUrl: "https://tokens.example.com",
+      awsIam: { stsRegions: ["eu-west-1"] },
+      clients,
+    });
+    expect(() =>
+      parseTokenIssuerSettings(settings([client("a", {}), client("b", {})])),
+    ).toThrow(/repeats/);
+    expect(() =>
+      parseTokenIssuerSettings(
+        settings([
+          client("a", { sessionName: "s1" }),
+          client("b", { sessionName: "s1" }),
+        ]),
+      ),
+    ).toThrow(/repeats/);
+    expect(
+      parseTokenIssuerSettings(
+        settings([client("a", {}), client("b", { sessionName: "s1" })]),
+      ).clients,
+    ).toHaveLength(2);
+  });
+});
