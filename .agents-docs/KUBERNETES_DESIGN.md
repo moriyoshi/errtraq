@@ -26,6 +26,9 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
   delete everything), not a functional need. Decided the same day, verbatim: "Land ingestion role and others first."
   So per-role database users are built, starting with the internet-facing ingest role and then the other roles. Landed
   2026-11-30 for ingest, consumer, record, notifier, api, cron and archive (`roleUsers`, design and matrix in `PER_ROLE_DB_USERS.md`).
+- K-D8 (2026-11-30). Authorization: "Restore bindings". The platform returns to `bindings` with presence semantics, with
+  the core change that lets a queue-nats producer binding validate under presence, so queue-nats without credentials
+  works on Kubernetes again (replacing the `iam`-with-null-policies deviation of K8s-c).
 
 ## 0. Recommendation in brief
 
