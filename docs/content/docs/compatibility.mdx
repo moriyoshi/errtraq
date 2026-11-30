@@ -17,9 +17,9 @@ errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 | Issue and event read and update API under `/api/0/` | Minimal subset, in progress |
 | Releases, chunk upload, artifact bundles (`sentry-cli sourcemaps upload`, debug IDs) | Available |
 | JavaScript sourcemap symbolication (debug-ID artifact bundles) | Available |
-| Archiving old events to Iceberg | Supported on the standalone, AWS Lambda and Cloudflare Workers platforms (not yet Cloud Run); queries read both tiers |
-| PII erasure | Available on the standalone, AWS Lambda, Cloud Run and Cloudflare Workers platforms for stacks with an archive and erasure configured; `erasure-requests` returns 501 on a stack without it |
-| Alert rules and notifications (webhook, Slack, Discord, Teams) | Available on the standalone, AWS Lambda, Cloud Run and Cloudflare Workers platforms; channels are defined in the stack, rules through the API and UI; delivery is at least once |
+| Archiving old events to Iceberg | Supported on the standalone, AWS Lambda, Cloudflare Workers and Kubernetes platforms (not yet Cloud Run); queries read both tiers |
+| PII erasure | Available on the standalone, AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes platforms for stacks with an archive and erasure configured; `erasure-requests` returns 501 on a stack without it |
+| Alert rules and notifications (webhook, Slack, Discord, Teams) | Available on every platform; channels are defined in the stack, rules through the API and UI; delivery is at least once |
 
 ## What "accepted and dropped" means
 

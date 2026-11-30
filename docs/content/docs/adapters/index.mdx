@@ -39,7 +39,8 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | Platform | Kubernetes (Helm chart, one workload per role) | `platform-kubernetes` | `kubernetes` from `platform-kubernetes/stack` |
 | Signer | AWS KMS key | `signer-aws-kms` | `awsKmsSigner` from `signer-aws-kms/stack` (AWS Lambda) |
 | Signer | Cloud KMS key | `signer-gcp-kms` | `gcpKmsSigner` from `signer-gcp-kms/stack` (Cloud Run) |
-| Signer | A private key held as a secret | `signer-secret` | `secretSigner` from `signer-secret/stack` (Cloudflare Workers) |
+| Signer | A private key held as a secret | `signer-secret` | `secretSigner` from `signer-secret/stack` (Cloudflare Workers, Kubernetes) |
+| Signer | An existing KMS key (Kubernetes) | `signer-aws-kms`, `signer-gcp-kms` | `existingAwsKmsSigner`, `existingGcpKmsSigner` |
 
 The signers belong to the [token issuer](/docs/auth/machine-clients): the stack's `signer` selection, used by the `issuer`
 role only.
@@ -58,7 +59,7 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB | DuckDB engine |
 | Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore | not yet |
 | Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
-| Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | not yet |
+| Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | DuckDB engine, workload identity only (see [archive on Kubernetes](/docs/kubernetes/archive)) |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
 Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract (including per-key serial delivery of the `record` queue) against a real server, and runs end to end through the standalone platform (two processes sharing one server, grouped recording; `pnpm test:nats`) and the Kubernetes platform (`pnpm test:k8s-emulated`). MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function

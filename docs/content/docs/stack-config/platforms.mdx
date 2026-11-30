@@ -1,6 +1,6 @@
 ---
 title: Platforms
-description: standalone, awsLambda, cloudRun and cloudflare options.
+description: standalone, awsLambda, cloudRun, cloudflare and kubernetes options.
 ---
 
 ## standalone
@@ -15,6 +15,7 @@ Runs everything in one Node.js process.
 | `roles`, `split`, `http` | Role grouping and which roles expose HTTP. For one process use all four roles, `split: []` and `http: ["ingest", "api"]`. |
 | `publicUrl` | Externally reachable origin, used for the printed DSN. |
 | `logLevel` | Minimum log level: `debug`, `info` (default), `warn` or `error`; accepts `env()` for local deployment. An injected logger is used as supplied. |
+| `tokenIssuer` | The [token issuer](/docs/auth/machine-clients) on its own listener: `host`, `port`, `signer` (`{ keyFile }` or `{ secretId }`, an ES256 private JWK), optional `tls` (`certFile`, `keyFile`, `clientCaFile`) for mTLS clients, plus the policy (`publicUrl`, lifetimes, `clients`). The stack-level `signer` selection is not used here. |
 
 ## awsLambda
 

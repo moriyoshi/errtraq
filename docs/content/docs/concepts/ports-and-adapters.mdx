@@ -9,10 +9,12 @@ per port.
 | Port | Role | Example adapters |
 | --- | --- | --- |
 | Active store | Issues, events, projects, tokens | SQLite, PostgreSQL, MySQL, DynamoDB, Firestore, D1, libSQL |
-| Queue | Hands ingested events to the consumer | In-memory, SQS, Pub/Sub, Cloudflare Queues |
+| Queue | Hands ingested events to the consumer | In-memory, SQS, Pub/Sub, NATS JetStream, Cloudflare Queues |
 | Blob store | Raw envelopes (claim-check) | Filesystem, S3, Cloud Storage, R2 |
 | KV | Counters and flags, such as rate limits | In-memory, DynamoDB, Firestore, D1, Redis |
-| Platform | Where the code runs | Standalone Node process, AWS Lambda, Cloud Run, Cloudflare Workers |
+| Archive | Old events as Iceberg tables | DuckDB engine over an Iceberg REST catalog, native engine on R2 Data Catalog |
+| Signer | The token issuer's signing key | AWS KMS, Cloud KMS, a key held as a secret |
+| Platform | Where the code runs | Standalone Node process, AWS Lambda, Cloud Run, Cloudflare Workers, Kubernetes |
 
 Every adapter package exports exactly three things:
 

@@ -24,13 +24,13 @@ export default defineStack({
 | Field | Required | Description |
 | --- | --- | --- |
 | `name` | yes | Lowercase letters, digits and single hyphens. Names the build directory (`dist/<name>`) and the generated Terraform (`infra/generated/<name>`). |
-| `platform` | yes | Where the code runs: [`standalone`, `awsLambda`, `cloudRun` or `cloudflare`](/docs/stack-config/platforms). |
+| `platform` | yes | Where the code runs: [`standalone`, `awsLambda`, `cloudRun`, `cloudflare` or `kubernetes`](/docs/stack-config/platforms). |
 | `store` | yes | Active store adapter: `sqlite`, `postgres`, `mysql`, `libsql`, `d1Store`, `dynamoStore` or `firestoreStore`. See [adapters](/docs/adapters). |
-| `queue` | yes | `memoryQueue`, `sqsQueue`, `pubsubQueue` or `cloudflareQueue`; the cloud queues take `{ mode: "shared" or "per-topic" }`. |
+| `queue` | yes | `memoryQueue`, `sqsQueue`, `pubsubQueue`, `natsQueue` or `cloudflareQueue`; the cloud queues take `{ mode: "shared" or "per-topic" }`. |
 | `blob` | yes | `fsBlob`, `s3Blob`, `gcsBlob` or `r2Blob`. |
 | `kv` | yes | `memoryKv`, `dynamoKv`, `firestoreKv`, `d1Kv` or `redisKv`. |
-| `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone and AWS Lambda; on Cloudflare Workers use `r2CatalogArchive` (the native engine). Cloud Run rejects an archive. |
-| `signer` | with the `issuer` role | The [token issuer](/docs/auth/machine-clients)'s signing key: `awsKmsSigner()` (AWS Lambda), `gcpKmsSigner({ projectId, location })` (Cloud Run) or `secretSigner({ secret })` (Cloudflare Workers). Present exactly when the platform deploys the `issuer` role; only that role receives its grant or secret. |
+| `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone, AWS Lambda and Kubernetes (see [archive on Kubernetes](/docs/kubernetes/archive)); on Cloudflare Workers use `r2CatalogArchive` (the native engine). Cloud Run rejects an archive. |
+| `signer` | with the `issuer` role | The [token issuer](/docs/auth/machine-clients)'s signing key: `awsKmsSigner()` (AWS Lambda), `gcpKmsSigner({ projectId, location })` (Cloud Run), `secretSigner({ secret })` (Cloudflare Workers and Kubernetes; the standalone platform takes its signing key in its own `tokenIssuer` setting) or, on Kubernetes, `existingAwsKmsSigner()` and `existingGcpKmsSigner()` for a key you created. Present exactly when the platform deploys the `issuer` role; only that role receives its grant or secret. |
 | `providers` | for cloud | Terraform providers: `source`, `version`, optional `region` and `tags`. |
 | `backend` | no | Terraform backend: `{ type, config }`. |
 | `variables` | no | Terraform input variables (see [variables](/docs/stack-config/variables-and-outputs)). |
@@ -38,7 +38,7 @@ export default defineStack({
 | `recordMode` | no | `direct` or `grouped`. See [record modes](/docs/concepts/record-modes). |
 | `rateRejection` | no | Per-issue and new-issue limits. See [rate rejection](/docs/concepts/rate-rejection). |
 | `protection` | no | `production` (default) or `disposable`. |
-| `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. The standalone platform runs the notifier in its one process; AWS Lambda, Cloud Run and Cloudflare Workers run it as a function of its own with a per-topic `notifications` queue (a shared queue is rejected). Only that function reads the channel secrets: Secrets Manager ARNs on Lambda, Secret Manager resource names on Cloud Run, Worker secret names (`secret_text` bindings you set after `terraform apply`, listed by the `secret_names` output) on Cloudflare. The notifier calls out to the channel hosts, so a function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). |
+| `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. The standalone platform runs the notifier in its one process; AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes run it as a function or workload of its own with a per-topic `notifications` queue (a shared queue is rejected). Only that function reads the channel secrets: Secrets Manager ARNs on Lambda, Secret Manager resource names on Cloud Run, Worker secret names (`secret_text` bindings you set after `terraform apply`, listed by the `secret_names` output) on Cloudflare. The notifier calls out to the channel hosts, so a function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). |
 | `features` | no | `{ notifications?: boolean }`. Reserved: rejected unless the stack has `alerts`, which turn the topic on. |
 
 The schema is strict: unknown fields are rejected. Run `errtraq validate --stack <file>` for precise error paths and a
@@ -50,5 +50,8 @@ summary of the resolved bindings.
 - **PostgreSQL** (`postgres(...)` from `@moriyoshi/errtraq-store-sql/postgres/stack`): password-secret mode, or RDS IAM
   mode with `mode: "iam"` and optional `adminSecret`. See [private database](/docs/aws/private-database).
 - **DynamoDB** (`dynamoStore()`): the default for the AWS example stacks.
+- **Firestore** (`firestoreStore()`): the default for the Google Cloud example stacks.
+- **MySQL** and **libSQL** (`mysql(...)`, `libsql(...)`): external databases you run, mainly for the standalone and Kubernetes platforms.
+- **D1** (`d1Store(...)`): the Cloudflare Workers store.
 
 {/* TODO(docs): per-adapter option tables for sqlite, postgres, dynamoStore, sqsQueue, s3Blob and dynamoKv. */}

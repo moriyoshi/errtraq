@@ -4,10 +4,10 @@ description: Commands and flags of the errtraq CLI.
 ---
 
 ```text
-errtraq <dev|validate|build|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]
+errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]
 errtraq keys generate --out <dir>
-errtraq keys public --key <private.jwk>
-errtraq token mint --key <private.jwk> --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
+errtraq keys public (--key <private.jwk> | --signer <spec>)
+errtraq token mint (--key <private.jwk> | --signer <spec>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]
 errtraq token fetch --token-url <url> --client-id <id> (--key <private.jwk> | --signer <spec>) [--scope <scope>]...
 errtraq token fetch --method aws-iam --token-url <url> [--region <region>] [--scope <scope>]...
 errtraq token fetch --method client-secret --token-url <url> --client-id <id> --secret-env <NAME> [--scope <scope>]...
@@ -15,7 +15,7 @@ errtraq token secret generate
 errtraq token purge-legacy --stack <file> --org <slug> [--execute]
 ```
 
-`--stack <file>` is required for every command except `keys` and `token fetch`. Each flag may be given once. Errors print with the project root and
+`<spec>` is `aws-kms:<key ARN>` or `gcp-kms:<key version name>`: the key stays in the KMS and the CLI signs through it. `--stack <file>` is required for every command except `keys` and `token fetch`. Each flag may be given once. Errors print with the project root and
 home directory scrubbed from paths.
 
 ## Commands
@@ -26,6 +26,7 @@ home directory scrubbed from paths.
 | `validate` | Check the stack and print its resolved bindings and grants. |
 | `build` | Bundle role-scoped artifacts to `dist/<stack name>`, or a container context for standalone stacks. |
 | `infra generate` | Write a Terraform root to `infra/generated/<stack name>`, or for a Kubernetes stack the Helm values (`values.generated.yaml`) and a README. |
+| `migrate` | Migrate the active store (and create the archive table) of a standalone stack, or of a Cloudflare stack through its bootstrap Worker with `--service-url`. |
 | `bootstrap` | Migrate and create the first organization, project and DSN on a deployed stack. |
 | `keys generate` | Write an ES256 key pair: the private JWK (mode 0600, never printed) and the public JWKS. |
 | `keys public` | Print the public JWKS of a private key file (for rotation). |
@@ -55,9 +56,11 @@ home directory scrubbed from paths.
 | `--project <slug>` | `bootstrap`, `project rate-limits` | Project slug. |
 | `--issue-events <n>` | `bootstrap`, `project rate-limits` | Per-issue event limit. `none` clears it (`project rate-limits` only). |
 | `--new-issues <n>` | `bootstrap`, `project rate-limits` | New-issue cap. `none` clears it (`project rate-limits` only). |
+| `--service-url <url>` | `bootstrap --remote`, `migrate` | The deployed `bootstrap_url` output: the in-network bootstrap service of a Cloud Run or Cloudflare stack. Cloudflare also needs `ERRTRAQ_BOOTSTRAP_TOKEN` in the environment. |
 | `--function-name <name>` | `bootstrap --remote` | Override the bootstrap function name. |
 | `--out <dir>` | `keys generate` | Directory for the key files (an existing key file is never overwritten). |
 | `--key <file>` | `token mint`, `token fetch`, `keys public` | The private JWK file; it must not be readable by others. |
+| `--signer <spec>` | `token mint`, `token fetch`, `keys public` | A KMS key instead of a key file (`aws-kms:<key ARN>` or `gcp-kms:<key version name>`); give exactly one of `--key` and `--signer`. |
 | `--token-url <url>` | `token fetch` | The issuer's token endpoint (HTTPS, or HTTP on localhost); the assertion's audience. |
 | `--client-id <id>` | `token fetch` | The registered client id (not with `--method aws-iam`). |
 | `--method <private_key_jwt, aws-iam or client-secret>` | `token fetch` | How to authenticate; default `private_key_jwt`. `client-secret` sends the secret named by `--secret-env` as HTTP Basic (the weakest method; prefer a key). `aws-iam` signs an `sts:GetCallerIdentity` request with the AWS SDK credential chain (environment, container, instance, SSO, profile) and needs no key. |

@@ -1,11 +1,36 @@
 # errtraq
 
-A Sentry-compatible issue tracker with pluggable storage, queues and compute. Node.js `^22.18.0 || >=23.6.0`
-is required. The local stack
-runs on Node and SQLite. On AWS, errtraq runs on Lambda with DynamoDB or RDS PostgreSQL, SQS, S3 and a
-DynamoDB key-value table: the stack file generates both the function bundles and the Terraform root, and
-the AWS runtime adapters have been verified in real deployments. Releases and sourcemap symbolication
-(`sentry-cli` debug-ID uploads, M5) are implemented; the Iceberg archive (M4) and Cloudflare (M6) are planned.
+A Sentry-compatible, serverless-first issue tracker with pluggable storage, queues and compute. Existing Sentry
+SDKs point at an errtraq DSN unchanged. Node.js `^22.18.0 || >=23.6.0` is required for the tooling and the local stack.
+
+The same stack file that wires the adapters at runtime also generates what provisions them: the function bundles
+and the Terraform root on the cloud platforms, the Helm values on Kubernetes. User documentation is the docs site in
+`docs/content/docs/` (build it with `pnpm docs:build`, or browse it with `pnpm docs:dev`); the design is in
+[ARCHITECTURE.md](./ARCHITECTURE.md).
+
+## Status
+
+errtraq is pre-release software. What exists, and how far it has been verified:
+
+| Platform | Backing services | Verification |
+| --- | --- | --- |
+| Standalone (Node.js, also as a container) | SQLite, PostgreSQL, MySQL, libSQL; in-memory queue or NATS JetStream; filesystem blobs; in-memory KV or Redis | Local runs, SDK end-to-end tests, opt-in lanes against real servers in containers |
+| AWS Lambda | DynamoDB or RDS PostgreSQL, SQS, S3, DynamoDB KV | Real deployments (runtime adapters); the emulated lane (`pnpm test:aws-emulated`) covers the rest |
+| Google Cloud (Cloud Run) | Firestore or Cloud SQL for PostgreSQL, Pub/Sub, Cloud Storage | Three real runs; the emulated lane (`pnpm test:gcp-emulated`) covers the rest. No archive tier yet |
+| Cloudflare Workers | D1, Cloudflare Queues, R2 | Emulators only (Miniflare); never applied to a real account |
+| Kubernetes (Helm chart) | PostgreSQL, MySQL or libSQL, NATS JetStream, Redis or Valkey, an S3-compatible bucket, all of which you run | Offline checks and an opt-in lane on a local cluster (`pnpm test:k8s-emulated`); never run on a managed cluster |
+
+Also implemented: releases and JavaScript sourcemap symbolication (`sentry-cli` debug-ID uploads); the web UI;
+sign-in with signed JWTs only (external OIDC, CI providers, your own key, signed proxy assertions); a
+[token issuer](./docs/content/docs/auth/machine-clients.mdx) for machine clients (`private_key_jwt`, the AWS IAM
+bridge, workload identity, an opt-in `client_secret` and mTLS; KMS or secret-held signing keys; the `issuer` role on
+every platform); alert rules with webhook, Slack, Discord and Teams
+notifications (at least once); an Iceberg archive tier with PII erasure (standalone, AWS Lambda, Cloudflare Workers
+natively on R2 Data Catalog, and Kubernetes with workload identity only); per-role database users on the cloud
+platforms and Kubernetes. Azure and Vercel are not built. A feature without a real-account run is offline-proven only;
+`.agents-docs/TODO.md` lists the owner-run verifications that remain.
+
+## Quick start
 
 ```sh
 pnpm install --frozen-lockfile
@@ -36,6 +61,17 @@ workspace (for Colima, the repository should be under the user's home directory)
 it builds an image and runs the SDK e2e on a randomly assigned loopback port.
 To bump the image minor, update the tag in `packages/cli/src/build.ts`, update the Dockerfile
 assertion in `packages/cli/src/build.test.ts`, then run `pnpm container:check` and the gate.
+
+Step-by-step deployment guides live in the docs site: `docs/content/docs/aws`, `gcp`, `cloudflare`, `kubernetes` and
+`supabase`. The shipped example stacks are under `stacks/` (for example `aws-dynamodb.ts`, `gcp-firestore.ts`,
+`cloudflare.ts`, `kubernetes.ts`). On Kubernetes `errtraq infra generate` writes Helm values for the chart in
+`infra/helm/errtraq` instead of a Terraform root:
+
+```sh
+pnpm exec errtraq build --stack stacks/kubernetes.ts
+pnpm exec errtraq infra generate --stack stacks/kubernetes.ts --image-digest sha256:<digest>
+pnpm helm:check
+```
 
 To build an AWS stack and generate its Terraform root (without applying it):
 
