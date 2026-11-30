@@ -26,7 +26,7 @@ with the real Sentry SDK, which make 37 issues: more than one page of 25. They c
 - a chained exception (`cause`), long and non-ASCII messages, and a payload over the 200 KB inline
   limit (stored as an overflow blob);
 - three releases and three environments;
-- six users, tags and browser and OS contexts, so the tags panel has facets;
+- six users, tags and browser and OS contexts, so the Facets panel has values to show;
 - breadcrumbs and request data on the issue page.
 
 With the token it also creates the releases (two with release dates, one in progress), resolves

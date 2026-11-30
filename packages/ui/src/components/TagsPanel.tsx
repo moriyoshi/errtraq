@@ -13,11 +13,11 @@ export function TagsPanel(props: {
   return (
     <section
       class="panel tags-panel"
-      aria-label="Tags"
+      aria-label="Facets"
       data-testid="tags-panel"
     >
       <header class="panel-head">
-        <h3>Tags</h3>
+        <h3>Facets</h3>
       </header>
       <div class="panel-body">
         <Show

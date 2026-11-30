@@ -78,7 +78,7 @@ test("draws a sparkline per issue row from the 24h statistics", async ({
   ).toHaveText("1 / 24 hours");
 });
 
-test("shows the histogram and the tags panel on the issue page", async ({
+test("shows the histogram and the Facets panel on the issue page", async ({
   page,
 }) => {
   await login(page);
@@ -101,6 +101,8 @@ test("shows the histogram and the tags panel on the issue page", async ({
     /Last 30 days: 3 events/,
   );
   const tags = page.getByTestId("tags-panel");
+  await expect(page.getByRole("region", { name: "Facets" })).toBeVisible();
+  await expect(tags.getByRole("heading", { name: "Facets" })).toBeVisible();
   await expect(tags).toBeVisible();
   await expect(tags).toContainText("Environment");
   await expect(tags).toContainText("e2e");
@@ -277,7 +279,7 @@ test("filters the issue's events by environment, with removable chips and a peri
   await page.reload();
   await expect(events.getByLabel("Period")).toHaveValue("24h");
   await expect(rows).toHaveCount(3);
-  // Clicking a tag value in the tags panel adds it as a filter.
+  // Clicking a value in the Facets panel adds it as a filter.
   await page
     .getByTestId("tags-panel")
     .getByRole("button", { name: "e2e", exact: true })
