@@ -426,3 +426,21 @@ NATS:
 - /Users/moriyoshi/Source/errtraq/packages/aws-signing/src/index.ts
 - /Users/moriyoshi/Source/errtraq/infra/modules/aws/lambda-app/main.tf
 - /Users/moriyoshi/Source/errtraq/packages/adapters/queue-nats/src/jetstream.ts
+## 15. Owner decisions (2026-12-01)
+
+- **NAT:** off by default (`nat = false`). Only KV-using roles join the VPC, and the notifier stays outside. The docs warn where it matters: the network module README, the platform docs pages and ARCHITECTURE.md. A VPC-attached function has no internet egress without NAT or endpoints, which affects alert webhooks, OIDC / JWKS fetches and any external API.
+- **Durability, which replaces open decision 5:**
+  - KV uses split into two groups with separate configuration. The **durable** group holds erasure, the subject index and counters; the classification of every KV key family is part of the slice. The other group (caches, throttles and similar) can live on any backend.
+  - Each KV backend declares whether it persists. Validation **warns** when a non-persistent backend (for example ElastiCache Serverless, or `kv-memory`) serves the durable group.
+  - This is a core model change: a KV purpose or second selection, the requirement rows, and the validation. It is its own slice, sequenced around the other session's hot core files.
+- **`kv-nats` on function compute:** allowed when the operator declares a reachable NATS server, which replaces open decision 7. It covers Lambda and Cloud Run with the VPC flag; Workers is still rejected.
+- **Per-role ElastiCache users:** a later slice, as recommended (slice 6).
+- **Remaining open decisions, taken as recommended:**
+  - the cluster client everywhere (1);
+  - `cluster` defaulting to on for the IAM providers (2);
+  - created-network wiring option A, `output()` in `infrastructureConfigReferences` (3);
+  - duplicated NATS connect code (8);
+  - CAS counters with a minimum NATS server of 2.11 (9);
+  - raw JetStream with no new dependency (10);
+  - the Memorystore CA as a Terraform output delivered to the function (11);
+  - real-account runs after the slices land, with the runbook in slice 9 (12).
