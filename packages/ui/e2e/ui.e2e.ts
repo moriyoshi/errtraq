@@ -223,6 +223,23 @@ test("issue header layout and a modal that rises from below the viewport", async
   // Only the visible part scrolls: the scroll area (and its scrollbar) ends at the viewport edge.
   const body = await box(dialog.locator(".event-modal-body"));
   expect(Math.abs(body.y + body.height - 800)).toBeLessThanOrEqual(1);
+  // Two lanes when the view is wide: the exception left, the rest (breadcrumbs...) right.
+  const main = dialog.locator(".event-lane-main");
+  const side = dialog.locator(".event-lane-side");
+  await expect(main.locator(".exception")).toBeVisible();
+  await expect(
+    side.getByRole("heading", { name: /Breadcrumbs/ }),
+  ).toBeVisible();
+  expect((await box(side)).x).toBeGreaterThan(
+    (await box(main)).x + (await box(main)).width,
+  );
+  expect(Math.abs((await box(side)).y - (await box(main)).y)).toBeLessThan(2);
+  // Narrow: one lane, the exception first.
+  await page.setViewportSize({ width: 800, height: 800 });
+  await expect
+    .poll(async () => (await box(side)).y > (await box(main)).y)
+    .toBe(true);
+  expect(Math.abs((await box(side)).x - (await box(main)).x)).toBeLessThan(2);
 });
 
 test("shows the stack trace and navigates between events", async ({ page }) => {

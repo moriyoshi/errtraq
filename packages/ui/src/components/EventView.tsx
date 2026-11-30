@@ -166,14 +166,16 @@ function Raw(props: { event: ErrtraqEvent }) {
 
 /** One stored event. Every payload field is optional and rendered as text only. */
 export function EventView(props: { event: ErrtraqEvent }) {
+  // The exception (or message) goes to the main lane; the other entries join the side lane.
   const sections = createMemo(() => {
+    const main: JSX.Element[] = [];
     const out: JSX.Element[] = [];
     for (const entry of props.event.entries) {
       if (entry.type === "exception") {
         const parsed = exceptionSchema.safeParse(entry.data);
         const values = parsed.success ? parsed.data : [];
         if (values.length)
-          out.push(
+          main.push(
             <Section title="Exception">
               <ExceptionChain values={values} />
             </Section>,
@@ -184,7 +186,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
           ? (parsed.data.formatted ?? parsed.data.message)
           : null;
         if (text)
-          out.push(
+          main.push(
             <Section title="Message">
               <p class="exc-value">{text}</p>
             </Section>,
@@ -222,7 +224,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
         }
       }
     }
-    return out;
+    return { main, side: out };
   });
   const user = () => {
     const u = props.event.user;
@@ -261,45 +263,59 @@ export function EventView(props: { event: ErrtraqEvent }) {
           </div>
         </Show>
       </dl>
-      {sections()}
-      <Show when={props.event.tags.length > 0}>
-        <Section title="Tags">
-          <ul class="tags">
-            <For each={props.event.tags}>
-              {(tag) => (
-                <li>
-                  <span class="tag-key">{tag.key}</span>
-                  <span class="tag-value">{tag.value}</span>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Section>
-      </Show>
-      <Show when={user().length > 0}>
-        <Section title="User">
-          <KeyValues rows={user()} />
-        </Section>
-      </Show>
-      <Show when={Object.keys(contexts()).length > 0}>
-        <Section title="Contexts">
-          <Contexts contexts={contexts()} />
-        </Section>
-      </Show>
-      <Show when={props.event.sdk}>
-        {(sdk) => (
-          <Show when={rowsOf(sdk()).length > 0}>
-            <Section title="SDK">
-              <KeyValues rows={rowsOf(sdk())} />
+      {/* Two lanes when the view is wide enough (a container query): the exception on the left,
+          the rest on the right. Without an exception or message the rest takes the full width. */}
+      <div
+        class="event-lanes"
+        classList={{ "has-main": sections().main.length > 0 }}
+      >
+        <Show when={sections().main.length > 0}>
+          <div class="event-lane event-lane-main">{sections().main}</div>
+        </Show>
+        <div class="event-lane event-lane-side">
+          {sections().side}
+          <Show when={props.event.tags.length > 0}>
+            <Section title="Tags">
+              <ul class="tags">
+                <For each={props.event.tags}>
+                  {(tag) => (
+                    <li>
+                      <span class="tag-key">{tag.key}</span>
+                      <span class="tag-value">{tag.value}</span>
+                    </li>
+                  )}
+                </For>
+              </ul>
             </Section>
           </Show>
-        )}
-      </Show>
-      <Show when={props.event.extra && rowsOf(props.event.extra).length > 0}>
-        <Section title="Additional data">
-          <KeyValues rows={rowsOf(props.event.extra)} />
-        </Section>
-      </Show>
+          <Show when={user().length > 0}>
+            <Section title="User">
+              <KeyValues rows={user()} />
+            </Section>
+          </Show>
+          <Show when={Object.keys(contexts()).length > 0}>
+            <Section title="Contexts">
+              <Contexts contexts={contexts()} />
+            </Section>
+          </Show>
+          <Show when={props.event.sdk}>
+            {(sdk) => (
+              <Show when={rowsOf(sdk()).length > 0}>
+                <Section title="SDK">
+                  <KeyValues rows={rowsOf(sdk())} />
+                </Section>
+              </Show>
+            )}
+          </Show>
+          <Show
+            when={props.event.extra && rowsOf(props.event.extra).length > 0}
+          >
+            <Section title="Additional data">
+              <KeyValues rows={rowsOf(props.event.extra)} />
+            </Section>
+          </Show>
+        </div>
+      </div>
       <Raw event={props.event} />
     </div>
   );

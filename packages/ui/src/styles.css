@@ -1343,3 +1343,22 @@ dialog.event-modal[open] {
   justify-content: flex-start;
   gap: 1rem;
 }
+
+/* Event details: the exception in a main lane, the rest beside it once the view is wide enough
+   (measured on the view itself, so it works in the modal and anywhere else it is shown). */
+.event {
+  container-type: inline-size;
+}
+
+.event-lane {
+  min-width: 0;
+}
+
+@container (min-width: 900px) {
+  .event-lanes.has-main {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 1rem;
+    align-items: start;
+  }
+}
