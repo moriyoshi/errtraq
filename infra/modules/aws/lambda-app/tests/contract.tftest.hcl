@@ -511,6 +511,52 @@ run "vpc_configuration" {
     error_message = "Each VPC function requires the exact configured subnets, security groups and ENI role permissions."
   }
 }
+run "vpc_only_for_functions_that_opt_in" {
+  command = apply
+  variables {
+    name                   = "vpc-test"
+    tags                   = {}
+    vpc_subnet_ids         = ["subnet-12345678", "subnet-abcdef12"]
+    vpc_security_group_ids = ["sg-12345678"]
+    functions = {
+      api = {
+        roles        = ["api"]
+        http         = ["api"]
+        artifact     = "tests/artifact.txt"
+        memory_mb    = 512
+        timeout_sec  = 30
+        architecture = "arm64"
+        environment  = {}
+        secrets      = {}
+        secret_reads = []
+        policies     = []
+      }
+      notifier = {
+        roles        = ["notifier"]
+        http         = []
+        artifact     = "tests/artifact.txt"
+        memory_mb    = 512
+        timeout_sec  = 30
+        architecture = "arm64"
+        vpc          = false
+        environment  = {}
+        secrets      = {}
+        secret_reads = []
+        policies     = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = length(aws_lambda_function.function["api"].vpc_config) == 1 && toset(aws_lambda_function.function["api"].vpc_config[0].subnet_ids) == toset(var.vpc_subnet_ids) && toset(aws_lambda_function.function["api"].vpc_config[0].security_group_ids) == toset(var.vpc_security_group_ids)
+    error_message = "A function that does not opt out joins the VPC."
+  }
+  assert {
+    condition     = length(aws_lambda_function.function["notifier"].vpc_config) == 0 && toset(keys(aws_iam_role_policy.vpc)) == toset(["api"])
+    error_message = "A function with vpc = false stays outside the VPC and receives no network-interface permissions."
+  }
+}
 run "incomplete_vpc" {
   command = plan
   variables {

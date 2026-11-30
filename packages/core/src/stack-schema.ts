@@ -129,6 +129,10 @@ export const platformSchema = manifestSchema.extend({
       z.enum(["string", "number", "bool", "string[]", "json"]),
     )
     .optional(),
+  infrastructureOutputReferences: z.array(z.string().min(1)).optional(),
+  featureConfig: z
+    .partialRecord(z.enum(ENVIRONMENT_FEATURES), z.array(z.string().min(1)))
+    .optional(),
   reservedBindings: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*\*?$/)),
   groupedRecordQueues: z.array(z.string().min(1)).optional(),
   minQueueDlqAttempts: z.number().int().positive().optional(),

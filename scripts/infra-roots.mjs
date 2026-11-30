@@ -28,6 +28,7 @@ import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
 import elasticache from "../stacks/aws-elasticache.ts";
+import elasticacheCreatedVpc from "../stacks/aws-elasticache-created-vpc.ts";
 import elasticacheExisting from "../stacks/aws-elasticache-existing.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
@@ -301,6 +302,8 @@ export const fixtures = {
   // existing cache (only the connect policy). The Postgres VPC fixtures cover the VPC attachment.
   elasticache,
   "elasticache-existing": elasticacheExisting,
+  // KV slice 3: the same cache in a VPC the stack creates; only the KV-holding functions attach.
+  "elasticache-created-vpc": elasticacheCreatedVpc,
   "postgres-vpc": variant(shared, {
     recordMode: "direct",
     store: postgres({
@@ -574,6 +577,12 @@ const test = `mock_provider "aws" {
   mock_data "aws_partition" { defaults = { partition = "aws" } }
   mock_data "aws_region" { defaults = { region = "us-east-1" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/test" } }
+  # The created network (private-network under the cache): ids shaped like the real ones, which
+  # lambda-app validates, and the zones its subnets spread over.
+  mock_data "aws_availability_zones" { defaults = { names = ["us-east-1a", "us-east-1b", "us-east-1c"] } }
+  mock_resource "aws_vpc" { defaults = { id = "vpc-12345678" } }
+  mock_resource "aws_subnet" { defaults = { id = "subnet-12345678" } }
+  mock_resource "aws_security_group" { defaults = { id = "sg-12345678" } }
   # The signing key: a v4-shaped id (the public key data source validates it) and a real P-256 public key.
   mock_resource "aws_kms_key" { defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-42cd-92ef-1234567890ab", key_id = "1234abcd-12ab-42cd-92ef-1234567890ab" } }
   mock_data "aws_kms_public_key" { defaults = { public_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVtrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==" } }
@@ -1208,6 +1217,28 @@ override_resource {
   }
 `
     : "";
+  // KV slice 3: only the functions that hold the KV join the VPC (and receive the network-interface
+  // policy); the rest stay outside. The network is the operator's variables or the cache module's outputs.
+  const holders = view.functions
+    .filter((fn) => fn.policies.some((item) => item.selection === "kv"))
+    .map((fn) => fn.id);
+  const kvVpcAssertions = elasticacheKv
+    ? `
+  assert {
+    condition = alltrue([${view.functions
+      .map((fn) => {
+        const vpc = `module.platform.test_vpc[${JSON.stringify(fn.id)}]`;
+        return holders.includes(fn.id)
+          ? `toset(${vpc}.subnet_ids) == toset(${stack.platform.config.vpcSubnetIds.selection === "kv" ? "module.kv.subnet_ids" : "var.SUBNETS"}) && toset(${vpc}.security_group_ids) == toset(${stack.platform.config.vpcSecurityGroupIds.selection === "kv" ? "module.kv.client_security_group_ids" : "var.SECURITY_GROUPS"})`
+          : `length(${vpc}.subnet_ids) == 0 && length(${vpc}.security_group_ids) == 0`;
+      })
+      .join(
+        ",\n      ",
+      )}]) && toset(keys(module.platform.test_vpc_policies)) == toset(${JSON.stringify(holders)})
+    error_message = "Only the functions that hold the KV may join the VPC and receive the network-interface policy."
+  }
+`
+    : "";
   const vpcAssertions =
     name === "postgres-vpc"
       ? `
@@ -1289,7 +1320,7 @@ override_resource {
         : "";
   const rootTest = test.replace(
     /\n}\s*$/,
-    `${vpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
+    `${vpcAssertions}${kvVpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
   );
   writeFileSync(
     resolve(target, "tests/root.tftest.hcl"),

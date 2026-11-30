@@ -10,11 +10,13 @@ import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
  * operator's VPC, authenticated by IAM (no password). The platform and the cache take the same
  * VPC through stack variables, as the Postgres IAM stacks do.
  *
- * Warning: functions attached to a VPC lose internet egress, and errtraq creates no NAT gateway
- * (a NAT gateway costs money by the hour). Without a NAT gateway or VPC endpoints the functions
- * cannot reach SQS, S3, DynamoDB or Secrets Manager, and the api role cannot fetch an OIDC
- * issuer's JWKS or send alert webhooks. Give the subnets a route (a NAT gateway, or gateway
- * endpoints for S3 and DynamoDB and interface endpoints for SQS and Secrets Manager).
+ * Only the functions that hold the KV join the VPC (the others keep their internet egress). Warning:
+ * a function in the VPC loses internet egress, and errtraq creates no NAT gateway here (a NAT
+ * gateway costs money by the hour). Without a NAT gateway or VPC endpoints those functions cannot
+ * reach SQS, S3, DynamoDB or Secrets Manager, and the api role cannot fetch an OIDC issuer's JWKS.
+ * Give the subnets a route (a NAT gateway, or gateway endpoints for S3 and DynamoDB and interface
+ * endpoints for SQS and Secrets Manager), or use `stacks/aws-elasticache-created-vpc.ts`, which
+ * creates the network with the endpoints.
  */
 export default defineStack({
   name: "aws-elasticache",
@@ -44,6 +46,9 @@ export default defineStack({
     },
   },
   platform: awsLambda({
+    // Only the KV-holding functions join the VPC, so the notifier keeps internet egress. Safe here
+    // because every other backend is an AWS API; keep the default `all` if a database is VPC-only.
+    vpcAttach: "required",
     vpcSubnetIds: variable("SUBNETS"),
     vpcSecurityGroupIds: variable("SECURITY_GROUPS"),
   }),

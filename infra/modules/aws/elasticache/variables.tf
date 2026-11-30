@@ -23,28 +23,58 @@ variable "region" {
     error_message = "region must be an AWS region identifier."
   }
 }
+variable "create_network" {
+  type        = bool
+  description = "Create the VPC with ../private-network (private subnets in two zones, gateway and interface endpoints, a security group for the functions, no NAT unless network_nat) instead of using vpc_id, subnet_ids and client_security_group_ids, which must then be left unset. The platform takes the network from the subnet_ids and client_security_group_ids outputs."
+  default     = false
+  validation {
+    condition     = var.create_network != null
+    error_message = "create_network must be true or false."
+  }
+}
+variable "network_cidr" {
+  type        = string
+  description = "IPv4 range of the created VPC (create_network only)."
+  default     = "10.42.0.0/16"
+  validation {
+    condition     = can(cidrhost(var.network_cidr, 0)) && tonumber(split("/", var.network_cidr)[1]) >= 16 && tonumber(split("/", var.network_cidr)[1]) <= 20
+    error_message = "network_cidr must be an IPv4 CIDR block between /16 and /20."
+  }
+}
+variable "network_nat" {
+  type        = bool
+  description = "Add one NAT gateway to the created VPC (create_network only). Off by default: it costs about 0.045 USD per hour plus per-GB charges, and without it the functions in the VPC have no internet egress (alert webhooks, OIDC JWKS fetches, any external API)."
+  default     = false
+  validation {
+    condition     = var.network_nat != null
+    error_message = "network_nat must be true or false."
+  }
+}
 variable "vpc_id" {
   type        = string
-  description = "The operator's VPC; the cache's security group is created in it."
+  description = "The operator's VPC; the cache's security group is created in it. Leave unset with create_network."
+  default     = null
   validation {
-    condition     = can(regex("^vpc-[a-f0-9]{8}([a-f0-9]{9})?$", var.vpc_id))
+    condition     = var.vpc_id == null || can(regex("^vpc-[a-f0-9]{8}([a-f0-9]{9})?$", var.vpc_id))
     error_message = "vpc_id must be a VPC id."
   }
 }
 variable "subnet_ids" {
   type        = list(string)
-  description = "Subnets the cache is placed in; two or more availability zones (verify)."
+  description = "Subnets the cache is placed in; two or more availability zones (verify). Leave empty with create_network."
+  default     = []
   validation {
-    condition     = length(var.subnet_ids) >= 1 && length(var.subnet_ids) <= 16 && alltrue([for id in var.subnet_ids : can(regex("^subnet-[a-f0-9]{8}([a-f0-9]{9})?$", id))])
-    error_message = "subnet_ids must list 1-16 subnet ids."
+    condition     = var.create_network ? length(var.subnet_ids) == 0 : (length(var.subnet_ids) >= 1 && length(var.subnet_ids) <= 16 && alltrue([for id in var.subnet_ids : can(regex("^subnet-[a-f0-9]{8}([a-f0-9]{9})?$", id))]))
+    error_message = "subnet_ids must list 1-16 subnet ids (and be empty with create_network)."
   }
 }
 variable "client_security_group_ids" {
   type        = list(string)
-  description = "Security groups of the functions that connect; each may reach the cache on port 6379 and nothing else."
+  description = "Security groups of the functions that connect; each may reach the cache on port 6379 and nothing else. Leave empty with create_network."
+  default     = []
   validation {
-    condition     = length(var.client_security_group_ids) >= 1 && length(var.client_security_group_ids) <= 5 && alltrue([for id in var.client_security_group_ids : can(regex("^sg-[a-f0-9]{8}([a-f0-9]{9})?$", id))])
-    error_message = "client_security_group_ids must list 1-5 security group ids; there is no open ingress."
+    condition     = var.create_network ? length(var.client_security_group_ids) == 0 : (length(var.client_security_group_ids) >= 1 && length(var.client_security_group_ids) <= 5 && alltrue([for id in var.client_security_group_ids : can(regex("^sg-[a-f0-9]{8}([a-f0-9]{9})?$", id))]))
+    error_message = "client_security_group_ids must list 1-5 security group ids (and be empty with create_network); there is no open ingress."
   }
 }
 variable "key_prefix" {

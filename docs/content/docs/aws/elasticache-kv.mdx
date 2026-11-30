@@ -10,9 +10,33 @@ password or secret exists. The example stacks are `stacks/aws-elasticache.ts` (e
 
 <Callout type="warn">
 Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
-the hour). Functions that hold the KV, and today every function of the stack, then need a NAT gateway or VPC endpoints
-to reach SQS, S3, DynamoDB and Secrets Manager. The `api` role also needs egress to an OIDC issuer's JWKS and the
-notifier to alert webhooks; use inline `jwks` where there is no NAT. Test the network in a real account first.
+the hour). With `vpcAttach: "required"` on the Lambda platform (as the example stacks set) only the functions that hold
+the KV join the VPC, so the notifier, which holds none, keeps its internet egress and needs no NAT for alert webhooks.
+Keep the default `vpcAttach: "all"` if another backend (a SQL database) is reachable only inside the VPC. Those functions need a NAT gateway or VPC endpoints to reach SQS, S3, DynamoDB and
+Secrets Manager, and the `api` role needs egress to an OIDC issuer's JWKS; use inline `jwks` where there is no NAT.
+Test the network in a real account first.
+</Callout>
+
+## Create the network too
+
+`vpc: { created: {} }` makes the stack create the VPC (the `private-network` module, under the cache module): two
+private subnets in two zones, free gateway endpoints for S3 and DynamoDB, interface endpoints for SQS and Secrets
+Manager (about 0.01 USD per hour per endpoint per zone), and a function security group with no ingress. The platform
+takes its network from the cache module's outputs. See `stacks/aws-elasticache-created-vpc.ts`.
+
+```ts
+platform: awsLambda({
+  vpcSubnetIds: output("kv", "subnet_ids"),
+  vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+}),
+kv: elasticacheKv({ region: "us-east-1", vpc: { created: {} } }),
+```
+
+<Callout type="warn">
+`nat` is **off by default**. `vpc: { created: { nat: true } }` adds one public subnet, an internet gateway and ONE NAT
+gateway in the first zone: about 0.045 USD per hour (roughly 33 USD a month) plus 0.045 USD per GB processed, and a
+single-zone dependency. Without it the functions in the VPC reach AWS only through the endpoints, so the `api` role
+cannot fetch an OIDC issuer's JWKS and no function can call an external host.
 </Callout>
 
 ## Create the cache
@@ -34,9 +58,9 @@ kv: elasticacheKv({
 }),
 ```
 
-- Give the platform and the cache the **same** subnets and security groups. errtraq cannot check that the platform has
-  a VPC (a stack that omits it deploys, and its functions cannot reach the cache); a stack-created VPC and attaching
-  only the functions that need the KV are planned (slice 3).
+- Give the platform and the cache the **same** subnets and security groups. Validation requires the platform's
+  `vpcSubnetIds` and `vpcSecurityGroupIds` (variables, literals or the cache module's outputs) and reports a clear error
+  when they are missing; it cannot check that they are the cache's own.
 - The module creates the serverless cache (Valkey), its security group (port 6379 from the listed function security
   groups only, never a CIDR), a user group, an IAM-authenticated user and the disabled `default` user that a user group
   requires.

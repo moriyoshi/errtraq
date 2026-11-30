@@ -45,10 +45,13 @@ variable "functions" {
     architecture         = string
     auth_type            = optional(string, "NONE")
     reserved_concurrency = optional(number)
-    environment          = map(string)
-    secrets              = map(string)
-    policies             = list(string)
-    secret_reads         = list(string)
+    # Joins the VPC when vpc_subnet_ids and vpc_security_group_ids are set; false keeps the function outside it
+    # (default internet egress, no NAT needed) while the others are attached.
+    vpc          = optional(bool, true)
+    environment  = map(string)
+    secrets      = map(string)
+    policies     = list(string)
+    secret_reads = list(string)
   }))
   validation {
     condition = alltrue([for id, fn in var.functions :

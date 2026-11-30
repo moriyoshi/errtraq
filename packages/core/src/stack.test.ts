@@ -3114,3 +3114,95 @@ describe("alerts stack section (M7a)", () => {
     ).toEqual(["alerts.channels.ops.urlRef"]);
   });
 });
+
+describe("infrastructure config fed by module outputs", () => {
+  // A platform with one infrastructure-only field, `subnets`, a `string[]` the module takes as input.
+  function networked(
+    subnets: unknown,
+    outputType: "string[]" | "string" = "string[]",
+  ) {
+    const v = stack();
+    v.platform.manifest.provides = ["vpc"];
+    v.platform.manifest.infrastructureConfigReferences = {
+      subnets: "string[]",
+      note: "string",
+    };
+    v.platform.manifest.infrastructureOutputReferences = ["subnets"];
+    v.platform.manifest.featureConfig = { vpc: ["subnets"] };
+    v.platform.config = { roles: [...roles], split: [...roles], subnets };
+    v.kv.manifest.requires = ["vpc"];
+    v.kv.infra.module.outputs = {
+      ...v.kv.infra.module.outputs,
+      subnets: outputType,
+    };
+    return v;
+  }
+  const messages = (v: StackConfig) =>
+    validateStack(v).map((issue) => `${issue.path}: ${issue.message}`);
+
+  it("accepts a module output of the declared type, next to variables and literals", () => {
+    expect(messages(networked(output("kv", "subnets")))).toEqual([]);
+    expect(messages(networked(["subnet-12345678"]))).toEqual([]);
+    const withVariable = networked(variable("SUBNETS"));
+    withVariable.variables = {
+      ...withVariable.variables,
+      SUBNETS: { type: "string[]", sensitive: false },
+    };
+    expect(messages(withVariable)).toEqual([]);
+  });
+  it("rejects an output of another type, an unknown output and an undeclared field", () => {
+    expect(messages(networked(output("kv", "subnets"), "string"))).toEqual([
+      "platform.config.subnets: Infrastructure config output must have type string[]",
+    ]);
+    expect(messages(networked(output("kv", "missing")))).toEqual([
+      "platform.config.subnets: Unknown output kv.missing",
+    ]);
+    const undeclared = networked(["subnet-12345678"]);
+    undeclared.platform.config = {
+      ...(undeclared.platform.config as object),
+      other: output("kv", "arn"),
+    };
+    expect(messages(undeclared)).toContain(
+      "platform.config.other: Only runtime environment and variable references are allowed in config",
+    );
+    // Declared for variables, but not opted in for outputs.
+    const variablesOnly = networked(output("kv", "subnets"));
+    variablesOnly.platform.manifest.infrastructureOutputReferences = [];
+    expect(messages(variablesOnly)).toContain(
+      "platform.config.subnets: Only runtime environment and variable references are allowed in config",
+    );
+  });
+  it("keeps rejecting an output reference in an adapter's runtime config", () => {
+    const v = networked(output("kv", "subnets"));
+    v.kv.config = { subnets: output("kv", "subnets") };
+    expect(messages(v)).toContain(
+      "kv.config.subnets: Only runtime environment and variable references are allowed in config",
+    );
+  });
+  it("requires the platform field of a feature an adapter requires", () => {
+    expect(messages(networked([]))).toEqual([
+      "platform.config.subnets: kv requires vpc, so subnets must be set on the platform",
+    ]);
+    const without = networked(["subnet-12345678"]);
+    without.platform.manifest.provides = [];
+    expect(messages(without)).toEqual([
+      "kv.manifest.requires: Platform does not provide vpc",
+    ]);
+    // An adapter that does not require the feature leaves the field optional.
+    const optional = networked([]);
+    optional.kv.manifest.requires = [];
+    expect(messages(optional)).toEqual([]);
+  });
+  it("tells a platform which features each function's selections require", () => {
+    const v = networked(output("kv", "subnets"));
+    const features = Object.fromEntries(
+      deriveDeployment(v).functions.map((fn) => [fn.id, fn.requiredFeatures]),
+    );
+    const holders = deriveAccess(v)
+      .grants.filter((grant) => grant.selection === "kv")
+      .map((grant) => grant.functionId);
+    expect(holders.length).toBeGreaterThan(0);
+    for (const [id, required] of Object.entries(features))
+      expect(required?.includes("vpc"), id).toBe(holders.includes(id));
+  });
+});

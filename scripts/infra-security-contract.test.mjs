@@ -14,6 +14,7 @@ import {
   elasticacheContract,
   googleRoleContract,
   memorystoreContract,
+  privateNetworkContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
 
@@ -351,5 +352,56 @@ describe("Memorystore contract", () => {
     expect(
       mutated("instances/$" + "{local.instance_id}' &&", "instances/* ' &&"),
     ).toEqual(["the grant must be conditioned on exactly this instance"]);
+  });
+});
+
+describe("private network contract", () => {
+  const source = readFileSync(
+    "infra/modules/aws/private-network/main.tf",
+    "utf8",
+  );
+  const variables = readFileSync(
+    "infra/modules/aws/private-network/variables.tf",
+    "utf8",
+  );
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/private-network-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  function mutated(find, replace, file = "main.tf") {
+    const text = file === "main.tf" ? source : variables;
+    expect(text.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source);
+    writeFileSync(resolve(directory, "variables.tf"), variables);
+    writeFileSync(resolve(directory, file), text.replace(find, replace));
+    return privateNetworkContract(directory);
+  }
+  it("holds for the module", () => {
+    expect(privateNetworkContract("infra/modules/aws/private-network")).toEqual(
+      [],
+    );
+  });
+  it("flags internet egress without nat, a NAT default and open ingress", () => {
+    expect(
+      mutated(
+        'resource "aws_vpc_security_group_egress_rule" "function_internet" {\n  count             = var.nat ? 1 : 0',
+        'resource "aws_vpc_security_group_egress_rule" "function_internet" {\n  count             = 1',
+      ),
+    ).toEqual([
+      "aws_vpc_security_group_egress_rule.function_internet reaches the internet without nat",
+    ]);
+    expect(
+      mutated(
+        "  default     = false\n  validation {\n    condition     = var.nat != null",
+        "  default     = true\n  validation {\n    condition     = var.nat != null",
+        "variables.tf",
+      ),
+    ).toEqual(["nat must default to false"]);
+    expect(
+      mutated(
+        "referenced_security_group_id = aws_security_group.function.id",
+        'cidr_ipv4 = "0.0.0.0/0"',
+      ).length,
+    ).toBeGreaterThan(0);
   });
 });

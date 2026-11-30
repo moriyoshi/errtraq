@@ -42,13 +42,33 @@ const keyPrefix = z
  * (two or more availability zones, verify) and accepts port 6379 from `securityGroupIds`, which are
  * the security groups the functions run in. A function in a VPC has no internet egress without a
  * NAT gateway or VPC endpoints (the stack does not create either); see docs.
- * TODO(KV-3): a stack-created VPC, and attaching only the functions that hold the KV.
  */
-const vpcSchema = z.strictObject({
+const operatorVpcSchema = z.strictObject({
   vpcId: z.union([variableRef, id("vpc")]),
   subnetIds: listOrVariable(id("subnet"), 16),
   securityGroupIds: listOrVariable(id("sg"), 5),
 });
+/**
+ * A VPC the stack creates (the `private-network` module, through the cache module): private subnets
+ * in two zones, gateway endpoints for S3 and DynamoDB, interface endpoints for SQS and Secrets
+ * Manager, and a security group for the functions. The platform takes its network from the cache
+ * module's outputs: `vpcSubnetIds: output("kv", "subnet_ids")` and `vpcSecurityGroupIds:
+ * output("kv", "client_security_group_ids")`. `nat` adds ONE NAT gateway (about 33 USD a month plus
+ * traffic) and is off by default: functions in the VPC then reach only AWS through the endpoints.
+ */
+const createdVpcSchema = z.strictObject({
+  created: z
+    .strictObject({
+      /** IPv4 range of the VPC, /16 to /20 (default 10.42.0.0/16). */
+      cidr: z
+        .string()
+        .regex(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/(?:1[6-9]|20)$/)
+        .optional(),
+      nat: z.boolean().optional(),
+    })
+    .default({}),
+});
+const vpcSchema = z.union([operatorVpcSchema, createdVpcSchema]);
 export type ElasticacheVpc = z.input<typeof vpcSchema>;
 const createdSchema = z.strictObject({
   /** Prefix of the cache, user and group names (default: the stack name). At most 29 characters. */
@@ -86,8 +106,10 @@ const manifest: AdapterManifest = {
   ...redisManifest,
   // TCP into a VPC: Cloudflare Workers cannot, so only Node platforms accept this selection.
   runtimes: ["node"],
-  // The function's credentials sign the token; no password and no secret binding exist.
-  requires: ["aws-credentials"],
+  // The function's credentials sign the token; no password and no secret binding exist. The cache
+  // has a private address only, so the functions that hold it run in the VPC (`vpc`): the platform
+  // must be given the network, and attaches only these functions to it.
+  requires: ["aws-credentials", "vpc"],
   capabilities: { authorizationScope: scope },
 };
 const policyCapabilities = {
@@ -97,9 +119,11 @@ const policyCapabilities = {
 };
 
 /**
- * ElastiCache Serverless (Valkey) created by the stack in the operator's VPC, authenticated by IAM.
- * Runtime `node` only (TCP); the Lambda platform must be given the same VPC. Every role that holds
- * the KV receives `elasticache:Connect` on the cache and its user, and the endpoint as env bindings.
+ * ElastiCache Serverless (Valkey) created by the stack, in the operator's VPC or in one the stack
+ * creates (`vpc: { created: {} }`), authenticated by IAM. Runtime `node` only (TCP); the Lambda
+ * platform must be given the same VPC, and attaches only the functions that hold the KV to it.
+ * Every role that holds the KV receives `elasticache:Connect` on the cache and its user, and the
+ * endpoint as env bindings.
  */
 export function elasticacheKv(
   options: ElasticacheKvOptions,
@@ -148,6 +172,9 @@ export function elasticacheKv(
         cache_arn: "string",
         user_name: "string",
         server_security_group_id: "string",
+        vpc_id: "string",
+        subnet_ids: "string[]",
+        client_security_group_ids: "string[]",
         policies: { map: { map: "json-document" } },
       },
     },
@@ -155,9 +182,19 @@ export function elasticacheKv(
       name: created.name ?? stackValue("name"),
       tags: stackValue("tags"),
       region: created.region,
-      vpc_id: created.vpc.vpcId,
-      subnet_ids: created.vpc.subnetIds,
-      client_security_group_ids: created.vpc.securityGroupIds,
+      ...("created" in created.vpc
+        ? {
+            create_network: true,
+            ...(created.vpc.created.cidr === undefined
+              ? {}
+              : { network_cidr: created.vpc.created.cidr }),
+            network_nat: created.vpc.created.nat ?? false,
+          }
+        : {
+            vpc_id: created.vpc.vpcId,
+            subnet_ids: created.vpc.subnetIds,
+            client_security_group_ids: created.vpc.securityGroupIds,
+          }),
       key_prefix: created.keyPrefix ?? "",
       kms_key_id: created.kmsKeyId ?? null,
       max_data_gb: created.maxDataGb ?? null,

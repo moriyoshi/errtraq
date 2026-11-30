@@ -1,6 +1,8 @@
 mock_provider "aws" {
   mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
   mock_data "aws_partition" { defaults = { partition = "aws" } }
+  mock_data "aws_availability_zones" { defaults = { names = ["us-east-1a", "us-east-1b", "us-east-1c"] } }
+  mock_data "aws_region" { defaults = { region = "us-east-1" } }
   mock_resource "aws_elasticache_serverless_cache" {
     defaults = {
       arn      = "arn:aws:elasticache:us-east-1:123456789012:serverlesscache:example-kv"
@@ -156,4 +158,74 @@ run "reject_small_ecpu_cap" {
     max_ecpu_per_second = 10
   }
   expect_failures = [var.max_ecpu_per_second]
+}
+run "created_network_is_shared_with_the_functions" {
+  command = apply
+  variables {
+    create_network            = true
+    vpc_id                    = null
+    subnet_ids                = []
+    client_security_group_ids = []
+  }
+  assert {
+    condition     = toset(aws_elasticache_serverless_cache.this.subnet_ids) == toset(module.network[0].subnet_ids) && length(module.network[0].subnet_ids) == 2 && aws_security_group.server.vpc_id == module.network[0].vpc_id
+    error_message = "The cache and its security group live in the created network."
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.clients) == 1 && aws_vpc_security_group_ingress_rule.clients["0"].referenced_security_group_id == module.network[0].function_security_group_id && aws_vpc_security_group_ingress_rule.clients["0"].from_port == 6379 && aws_vpc_security_group_ingress_rule.clients["0"].to_port == 6379 && aws_vpc_security_group_ingress_rule.clients["0"].cidr_ipv4 == null
+    error_message = "The cache accepts 6379 from the created function security group only."
+  }
+  assert {
+    condition     = output.vpc_id == module.network[0].vpc_id && toset(output.subnet_ids) == toset(module.network[0].subnet_ids) && jsonencode(output.client_security_group_ids) == jsonencode([module.network[0].function_security_group_id])
+    error_message = "The outputs hand the platform the created subnets and function security group."
+  }
+  assert {
+    condition     = module.network[0].internet_egress == "none"
+    error_message = "A created network has no NAT unless network_nat is set."
+  }
+}
+run "created_network_with_nat_only_on_request" {
+  command = apply
+  variables {
+    create_network            = true
+    network_nat               = true
+    network_cidr              = "10.99.0.0/16"
+    vpc_id                    = null
+    subnet_ids                = []
+    client_security_group_ids = []
+  }
+  assert {
+    condition     = module.network[0].internet_egress == "nat"
+    error_message = "network_nat must reach the private-network module."
+  }
+}
+run "operator_network_creates_no_network" {
+  command = apply
+  assert {
+    condition     = length(module.network) == 0 && output.vpc_id == "vpc-12345678" && jsonencode(output.subnet_ids) == jsonencode(["subnet-12345678", "subnet-87654321"]) && jsonencode(output.client_security_group_ids) == jsonencode(["sg-12345678"])
+    error_message = "With the operator's network nothing is created and the outputs echo the inputs."
+  }
+}
+run "reject_created_network_with_operator_network" {
+  command = plan
+  variables {
+    create_network = true
+  }
+  expect_failures = [var.subnet_ids, var.client_security_group_ids]
+}
+run "reject_missing_network" {
+  command = plan
+  variables {
+    vpc_id = null
+  }
+  expect_failures = [aws_security_group.server]
+}
+run "reject_created_network_with_operator_vpc" {
+  command = plan
+  variables {
+    create_network            = true
+    subnet_ids                = []
+    client_security_group_ids = []
+  }
+  expect_failures = [aws_security_group.server]
 }

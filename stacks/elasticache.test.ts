@@ -1,15 +1,19 @@
 import {
   deriveDeployment,
+  output,
   resolveStack,
   type StackConfig,
   validateStack,
   variable,
 } from "@moriyoshi/errtraq-core";
 import { elasticacheKv } from "@moriyoshi/errtraq-kv-redis/elasticache/stack";
+import { awsLambda } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
 import { describe, expect, it } from "vitest";
 import { generate } from "../packages/infra-gen/src/index.js";
 import created from "./aws-elasticache.js";
+import createdVpc from "./aws-elasticache-created-vpc.js";
 import existing from "./aws-elasticache-existing.js";
+import postgresVpc from "./aws-postgres-iam-roles.js";
 import cloudflare from "./cloudflare.js";
 
 const copy = (stack: object) =>
@@ -37,6 +41,7 @@ function root(stack: Parameters<typeof generate>[0]) {
   };
 }
 type FunctionJson = {
+  vpc?: boolean;
   environment: Record<string, string>;
   policies: string[];
   secrets: Record<string, unknown>;
@@ -52,7 +57,7 @@ describe("ElastiCache KV example stacks", () => {
     expect(messages(created)).toEqual([]);
     expect(messages(existing)).toEqual([]);
     expect(created.kv.manifest.runtimes).toEqual(["node"]);
-    expect(created.kv.manifest.requires).toEqual(["aws-credentials"]);
+    expect(created.kv.manifest.requires).toEqual(["aws-credentials", "vpc"]);
     expect(created.kv.manifest.adapterAuthorization).toBeUndefined();
     expect(created.kv.runtimeModule).toBe("@moriyoshi/errtraq-kv-redis/tcp");
   });
@@ -228,5 +233,176 @@ describe("ElastiCache KV example stacks", () => {
         () => elasticacheKv({ existing: bad }),
         JSON.stringify(bad),
       ).toThrow();
+  });
+  it("attaches only the functions that hold the KV to the VPC", () => {
+    for (const stack of [created, createdVpc, existing]) {
+      const { json, view } = root(stack);
+      const functions = json.module.platform?.functions as Record<
+        string,
+        FunctionJson
+      >;
+      const holders = view.functions
+        .filter((fn) => fn.policies.some((grant) => grant.selection === "kv"))
+        .map((fn) => fn.id);
+      expect(holders.length, stack.name).toBeGreaterThan(0);
+      for (const fn of view.functions)
+        expect(functions[fn.id]?.vpc, `${stack.name} ${fn.id}`).toBe(
+          holders.includes(fn.id) ? undefined : false,
+        );
+      // The function that holds the KV carries its endpoint bindings; the others carry none.
+      for (const [id, fn] of Object.entries(functions))
+        expect(
+          fn.environment.ERRTRAQ_KV_REDIS_HOST !== undefined,
+          `${stack.name} ${id}`,
+        ).toBe(holders.includes(id) && stack !== existing);
+    }
+  });
+  it("keeps the notifier outside the VPC, so alert webhooks need no NAT", () => {
+    const { json, view } = root(createdVpc);
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    const notifier = view.functions.find((fn) => fn.roles.includes("notifier"));
+    expect(notifier).toBeDefined();
+    expect(functions[notifier?.id ?? ""]?.vpc).toBe(false);
+    expect(notifier?.requiredFeatures).not.toContain("vpc");
+    const ingest = view.functions.find((fn) => fn.roles.includes("ingest"));
+    expect(ingest?.requiredFeatures).toContain("vpc");
+    expect(functions[ingest?.id ?? ""]?.vpc).toBeUndefined();
+  });
+  it("creates the VPC with the cache module and feeds the platform from its outputs", () => {
+    expect(messages(createdVpc)).toEqual([]);
+    const { json, text } = root(createdVpc);
+    expect(json.module.kv).toEqual({
+      source: "../../modules/aws/elasticache",
+      name: "aws-elasticache-created-vpc",
+      tags: { app: "errtraq" },
+      region: "us-east-1",
+      create_network: true,
+      // No NAT gateway unless asked for.
+      network_nat: false,
+      key_prefix: "",
+      kms_key_id: null,
+      max_data_gb: null,
+      max_ecpu_per_second: null,
+    });
+    expect(json.module.platform?.vpc_subnet_ids).toBe(
+      "$" + "{module.kv.subnet_ids}",
+    );
+    expect(json.module.platform?.vpc_security_group_ids).toBe(
+      "$" + "{module.kv.client_security_group_ids}",
+    );
+    // The created network is wired from outputs alone: no operator id appears anywhere.
+    expect(text).not.toMatch(
+      /subnet-[a-f0-9]{8}|sg-[a-f0-9]{8}|vpc-[a-f0-9]{8}/,
+    );
+    expect(text).not.toContain("nat_gateway");
+    expect(createdVpc.platform.config).toMatchObject({
+      vpcSubnetIds: { name: "subnet_ids", selection: "kv" },
+    });
+  });
+  it("passes a NAT gateway and the VPC range through only when asked", () => {
+    const stack = resolveStack({
+      ...copy(createdVpc),
+      kv: elasticacheKv({
+        region: "us-east-1",
+        vpc: { created: { nat: true, cidr: "10.99.0.0/16" } },
+      }),
+    } as StackConfig);
+    expect(messages(stack)).toEqual([]);
+    expect(root(stack).json.module.kv).toMatchObject({
+      create_network: true,
+      network_nat: true,
+      network_cidr: "10.99.0.0/16",
+    });
+    for (const bad of [
+      { created: { cidr: "10.0.0.0/8" } },
+      { created: { cidr: "not-a-cidr" } },
+      { created: { nat: "yes" } },
+      { created: { extra: true } },
+      { created: {}, vpcId: "vpc-12345678" },
+    ])
+      expect(
+        () => elasticacheKv({ region: "us-east-1", vpc: bad as never }),
+        JSON.stringify(bad),
+      ).toThrow();
+  });
+  it("requires the platform VPC settings when the cache is selected", () => {
+    for (const kv of [created.kv, createdVpc.kv, existing.kv]) {
+      const bare = messages({ ...copy(created), platform: awsLambda(), kv });
+      expect(bare, kv.manifest.id).toContain(
+        "platform.config.vpcSubnetIds: kv requires vpc, so vpcSubnetIds must be set on the platform",
+      );
+      expect(bare).toContain(
+        "platform.config.vpcSecurityGroupIds: kv requires vpc, so vpcSecurityGroupIds must be set on the platform",
+      );
+    }
+    // Other platforms provide no VPC and reject the cache with the same reason.
+    expect(
+      messages({ ...copy(cloudflare), kv: created.kv }).join("\n"),
+    ).toMatch(/does not provide vpc/);
+  });
+  it("accepts operator variables or the cache's outputs, and nothing of another type", () => {
+    expect(messages(created)).toEqual([]);
+    expect(messages(createdVpc)).toEqual([]);
+    const wrong = messages({
+      ...copy(createdVpc),
+      platform: awsLambda({
+        vpcSubnetIds: output("kv", "vpc_id") as never,
+        vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+      }),
+    });
+    expect(wrong).toContain(
+      "platform.config.vpcSubnetIds: Infrastructure config output must have type string[]",
+    );
+    expect(
+      messages({
+        ...copy(createdVpc),
+        platform: awsLambda({
+          vpcSubnetIds: output("kv", "missing") as never,
+          vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+        }),
+      }),
+    ).toContain("platform.config.vpcSubnetIds: Unknown output kv.missing");
+  });
+  it("attaches every function with the default vpcAttach (all), as the Postgres VPC stacks do", () => {
+    const all = resolveStack({
+      ...copy(createdVpc),
+      platform: awsLambda({
+        ...(createdVpc.platform.config as object),
+        vpcAttach: undefined,
+      }),
+    } as StackConfig);
+    expect(messages(all)).toEqual([]);
+    for (const fn of functionsOf(root(all).json))
+      expect(fn.vpc).toBeUndefined();
+    // A stack without an adapter that requires the VPC keeps attaching every function.
+    const postgres = root(postgresVpc);
+    expect(postgres.view.functions.length).toBeGreaterThan(0);
+    for (const fn of functionsOf(postgres.json)) expect(fn.vpc).toBeUndefined();
+    expect(postgresVpc.platform.config).toMatchObject({ vpcAttach: "all" });
+  });
+  it("matches the generated Terraform of the created VPC", () => {
+    const { json } = root(createdVpc);
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    expect({
+      kv: json.module.kv,
+      platform: {
+        vpc_subnet_ids: json.module.platform?.vpc_subnet_ids,
+        vpc_security_group_ids: json.module.platform?.vpc_security_group_ids,
+      },
+      outsideTheVpc: Object.entries(functions)
+        .filter(([, fn]) => fn.vpc === false)
+        .map(([id]) => id)
+        .sort(),
+      insideTheVpc: Object.entries(functions)
+        .filter(([, fn]) => fn.vpc !== false)
+        .map(([id]) => id)
+        .sort(),
+    }).toMatchSnapshot();
   });
 });

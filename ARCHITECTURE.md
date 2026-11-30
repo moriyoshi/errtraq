@@ -339,9 +339,16 @@ security group that admits port 6379 from the function security groups only, an 
 `-@all` plus listed commands ACL, the required disabled `default` user, and one `elasticache:Connect` policy on the
 cache and user ARNs for read, write and delete; the endpoint, cache name and user reach the functions as env
 bindings, read at runtime through `endpointFrom: "bindings"`), or over an existing endpoint
-(`infra/modules/aws/elasticache-iam-access`, the policy only). Both are `node` runtime and Lambda needs the same VPC
-(`vpcSubnetIds`, `vpcSecurityGroupIds`); errtraq does not check that and creates no NAT gateway, so functions in the
-VPC lose internet egress unless the operator routes it. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
+(`infra/modules/aws/elasticache-iam-access`, the policy only). Both are `node` runtime and declare `requires: ["vpc"]`:
+validation requires the Lambda platform's `vpcSubnetIds` and `vpcSecurityGroupIds` (variables, literals or, since KV
+slice 3, `output()` references to the cache module). Every function joins the VPC by default (`vpcAttach: "all"`);
+`vpcAttach: "required"` attaches only the functions that hold the KV (`DeploymentFunction.requiredFeatures`), so the
+notifier keeps internet egress. That is opt-in because the platform cannot tell whether another backend (a SQL
+database, a Redis or NATS URL) is reachable only inside the VPC, and a function left outside would lose it silently. `vpc: { created: {} }` makes
+the cache module call `infra/modules/aws/private-network` (two private subnets, S3 and DynamoDB gateway endpoints, SQS
+and Secrets Manager interface endpoints, an ingress-free function security group). No NAT gateway exists unless
+`nat: true`: functions in the VPC lose internet egress (OIDC JWKS, external hosts), while the notifier, which holds no
+KV, stays outside and keeps it. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
 slice 4) is the GCP counterpart, `gcp-iam` auth on Cloud Run only (it requires `ambient-credentials`, so Lambda,
 Workers and standalone are rejected). Created by the stack on the operator's network (module
 `infra/modules/google/memorystore`: a Private Service Connect service connection policy, omitted when the operator has
@@ -771,7 +778,8 @@ Cloudflare Workers (M7d), set it.
     channel secret ARNs for that function alone. The API and the record (or direct consumer) function hold the
     produce grant and KV `read`/`write`. The function URL CORS block of the API gains `DELETE`, `if-match` and
     `etag` (the rules API's version protocol). The notifier calls out to the channel hosts: a function attached to
-    a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create.
+    a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create. With an ElastiCache KV only the KV-holding
+    functions are attached, so the notifier is unaffected.
   - **Cloud Run:** a `notifier` service (not public, no HTTP role), a `notifications` Pub/Sub topic with a push
     subscription whose OIDC identity is the one the other consumers use, and `secretAccessor` bindings on the
     channel secrets for that service's account alone. A service on a VPC with `vpcEgress: "all-traffic"` needs

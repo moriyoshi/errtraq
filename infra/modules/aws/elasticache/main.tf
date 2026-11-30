@@ -13,6 +13,10 @@ locals {
   # against a real cache; the subcommand syntax of ElastiCache access strings is unconfirmed).
   access_string = "on ${local.key_pattern} -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards +client|setinfo"
   arn_prefix    = "arn:${data.aws_partition.current.partition}:elasticache:${var.region}:${data.aws_caller_identity.current.account_id}"
+  # The network the cache and the functions share: created here (create_network) or the operator's.
+  vpc_id                    = var.create_network ? module.network[0].vpc_id : var.vpc_id
+  subnet_ids                = var.create_network ? module.network[0].subnet_ids : var.subnet_ids
+  client_security_group_ids = var.create_network ? [module.network[0].function_security_group_id] : var.client_security_group_ids
   # Exactly two ARNs, no wildcard: the serverless cache and its IAM user (verify the forms).
   connect_policy = jsonencode({
     Version = "2012-10-17"
@@ -23,14 +27,29 @@ locals {
     }]
   })
 }
+module "network" {
+  count    = var.create_network ? 1 : 0
+  source   = "../private-network"
+  name     = var.name
+  tags     = var.tags
+  vpc_cidr = var.network_cidr
+  nat      = var.network_nat
+}
 resource "aws_security_group" "server" {
   name        = "${local.cache_name}-server"
   description = "errtraq KV cache: port 6379 from the function security groups only"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
   tags        = merge(var.tags, { Name = "${local.cache_name}-server" })
+  lifecycle {
+    precondition {
+      condition     = var.create_network ? (var.vpc_id == null && length(var.subnet_ids) == 0 && length(var.client_security_group_ids) == 0) : (var.vpc_id != null && length(var.subnet_ids) >= 1 && length(var.client_security_group_ids) >= 1)
+      error_message = "Set create_network, or set vpc_id, subnet_ids and client_security_group_ids; never a mix of both."
+    }
+  }
 }
+# Keyed by position: with a created network the group ids are unknown until apply, so they cannot be keys.
 resource "aws_vpc_security_group_ingress_rule" "clients" {
-  for_each                     = toset(var.client_security_group_ids)
+  for_each                     = { for index, id in local.client_security_group_ids : tostring(index) => id }
   security_group_id            = aws_security_group.server.id
   referenced_security_group_id = each.value
   ip_protocol                  = "tcp"
@@ -70,7 +89,7 @@ resource "aws_elasticache_serverless_cache" "this" {
   engine               = "valkey"
   major_engine_version = var.major_engine_version
   description          = "errtraq KV (${var.name})"
-  subnet_ids           = var.subnet_ids
+  subnet_ids           = local.subnet_ids
   security_group_ids   = [aws_security_group.server.id]
   user_group_id        = aws_elasticache_user_group.this.user_group_id
   kms_key_id           = var.kms_key_id

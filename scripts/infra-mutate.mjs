@@ -16,6 +16,7 @@ import {
   elasticacheContract,
   googleRoleContract,
   memorystoreContract,
+  privateNetworkContract,
   staticSiteContract,
 } from "./infra-security-contract.mjs";
 import { capturedShape, checkShape, shapeFixture } from "./infra-shapes.mjs";
@@ -212,6 +213,13 @@ try {
       throw new Error(
         `ElastiCache contract baseline failed: ${elasticacheContract(target)}`,
       );
+    if (
+      component === "private-network" &&
+      privateNetworkContract(target).length
+    )
+      throw new Error(
+        `Private network contract baseline failed: ${privateNetworkContract(target)}`,
+      );
     if (component === "memorystore" && memorystoreContract(target).length)
       throw new Error(
         `Memorystore contract baseline failed: ${memorystoreContract(target)}`,
@@ -262,6 +270,10 @@ try {
         ? "source"
         : "",
       mutation.module === "elasticache" && elasticacheContract(target).length
+        ? "source"
+        : "",
+      mutation.module === "private-network" &&
+      privateNetworkContract(target).length
         ? "source"
         : "",
       mutation.module === "memorystore" && memorystoreContract(target).length

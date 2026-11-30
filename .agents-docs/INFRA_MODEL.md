@@ -97,8 +97,15 @@ uses the internal `config-binding` reference tag so the generator can render the
 form rather than a structured Terraform value. Identical environment references share one
 binding; conflicting defaults or collisions with generated Terraform variable names are
 validation errors. The separate platform-only
-`infrastructureConfigReferences` map permits typed Terraform variables for explicitly named
-top-level infrastructure fields, without delivering those values to adapter runtime config. The runtime resolves supported references before `create`. A resolved stack is
+`infrastructureConfigReferences` map permits typed Terraform variables, or, for the fields the manifest also lists in
+`infrastructureOutputReferences` (Lambda: `vpcSubnetIds`, `vpcSecurityGroupIds`; KV slice 3), a module
+`output(selection, name)` whose declared output type equals the field's type (the field's schema must accept it; a
+mismatch or an unknown output is a validation error), for explicitly named top-level infrastructure fields, without delivering those
+values to adapter runtime config. Output references stay rejected in adapter runtime config, in variable-only fields and in
+undeclared platform fields. The platform manifest's `featureConfig` names the config fields that must be set when a selection `requires`
+a feature the platform `provides` (`vpc`: `vpcSubnetIds`, `vpcSecurityGroupIds`), and `DeploymentFunction.requiredFeatures`
+lists the features each function's selections require, so a platform places only those functions (Lambda `vpc: false`
+per function in `lambda-app`). The runtime resolves supported references before `create`. A resolved stack is
 branded and its copied data objects are deeply frozen, so core does not re-run transforming
 adapter schemas on the original resolved object. A structural copy retains the brand but is not
 cached; validation rejects it with a clear error rather than re-parsing transformed configuration. Shared Zod schema instances and executable functions remain unfrozen; Zod uses
@@ -593,7 +600,9 @@ or non-sensitive `string[]` variables. These fields are declared through the pla
 manifest's `infrastructureConfigReferences` map, which permits typed variables for those
 fields independently of runtime config references for adapters. They must both be empty or
 both nonempty; Terraform rechecks after references resolve. Every physical function receives
-the VPC configuration and an execution-role network-interface policy. EC2 network-interface actions require a wildcard
+the VPC configuration and an execution-role network-interface policy by default (`vpcAttach: "all"`). With
+`vpcAttach: "required"` only the functions holding an adapter that requires `vpc` (ElastiCache) do, and the rest get
+`vpc = false` in `lambda-app`; it is opt-in because the platform cannot tell whether another backend is VPC-only. EC2 network-interface actions require a wildcard
 resource and are also available to the function code; Lambda's documented source-function deny
 is an optional operator defense. No network infrastructure is created. Private subnets need NAT
 or appropriate S3, DynamoDB, SQS and Secrets Manager VPC endpoints, including correct DNS,

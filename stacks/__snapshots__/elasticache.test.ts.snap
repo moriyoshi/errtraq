@@ -1,5 +1,38 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`ElastiCache KV example stacks > matches the generated Terraform of the created VPC 1`] = `
+{
+  "insideTheVpc": [
+    "api",
+    "ingest",
+    "record",
+  ],
+  "kv": {
+    "create_network": true,
+    "key_prefix": "",
+    "kms_key_id": null,
+    "max_data_gb": null,
+    "max_ecpu_per_second": null,
+    "name": "aws-elasticache-created-vpc",
+    "network_nat": false,
+    "region": "us-east-1",
+    "source": "../../modules/aws/elasticache",
+    "tags": {
+      "app": "errtraq",
+    },
+  },
+  "outsideTheVpc": [
+    "consumer",
+    "cron",
+    "notifier",
+  ],
+  "platform": {
+    "vpc_security_group_ids": "\${module.kv.client_security_group_ids}",
+    "vpc_subnet_ids": "\${module.kv.subnet_ids}",
+  },
+}
+`;
+
 exports[`ElastiCache KV example stacks > matches the generated Terraform of the created cache 1`] = `
 {
   "kv": {

@@ -22,7 +22,7 @@ describe("elasticacheKv", () => {
       id: "kv-redis",
       kind: "kv",
       runtimes: ["node"],
-      requires: ["aws-credentials"],
+      requires: ["aws-credentials", "vpc"],
     });
     expect(selection.manifest.adapterAuthorization).toBeUndefined();
     expect(selection.manifest.capabilities.authorizationScope).toMatch(

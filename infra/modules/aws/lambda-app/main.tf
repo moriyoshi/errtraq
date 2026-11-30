@@ -13,6 +13,8 @@ locals {
   # The data sources below serve the bootstrap secret ARN and the ECR repository policy.
   needs_account = length(local.bootstrap_functions) > 0 || length(local.image_functions) > 0
   vpc_enabled   = length(var.vpc_subnet_ids) > 0 && length(var.vpc_security_group_ids) > 0
+  # Only the functions that opt in (the default) join the VPC; the network-interface policy goes with them.
+  vpc_functions = local.vpc_enabled ? { for id, fn in var.functions : id => fn if fn.vpc } : {}
   vpc_policy    = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] }] })
   bootstrap_secret_policies = { for id, fn in local.bootstrap_functions : id => jsonencode({ Version = "2012-10-17", Statement = [{
     Effect   = "Allow"
@@ -45,7 +47,7 @@ resource "aws_iam_role" "function" {
   tags               = var.tags
   lifecycle {
     precondition {
-      condition     = sum(concat([0], [for policy in each.value.policies : length(jsonencode(jsondecode(policy)))])) <= 10240 && sum(concat([0], [for policy in each.value.policies : length(jsonencode(jsondecode(policy)))])) + length(jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.function[each.key].arn}:*" }] })) + (length(each.value.secret_reads) == 0 ? 0 : length(jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = distinct(each.value.secret_reads) }] }))) + (local.vpc_enabled ? length(local.vpc_policy) : 0) + (contains(each.value.roles, "bootstrap") ? length(local.bootstrap_secret_policies[each.key]) : 0) <= 10240
+      condition     = sum(concat([0], [for policy in each.value.policies : length(jsonencode(jsondecode(policy)))])) <= 10240 && sum(concat([0], [for policy in each.value.policies : length(jsonencode(jsondecode(policy)))])) + length(jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.function[each.key].arn}:*" }] })) + (length(each.value.secret_reads) == 0 ? 0 : length(jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = distinct(each.value.secret_reads) }] }))) + (contains(keys(local.vpc_functions), each.key) ? length(local.vpc_policy) : 0) + (contains(each.value.roles, "bootstrap") ? length(local.bootstrap_secret_policies[each.key]) : 0) <= 10240
       error_message = "Aggregate inline policies exceed the 10240-character IAM role limit."
     }
   }
@@ -83,7 +85,7 @@ resource "aws_iam_role_policy" "bootstrap_secret" {
   policy   = local.bootstrap_secret_policies[each.key]
 }
 resource "aws_iam_role_policy" "vpc" {
-  for_each = local.vpc_enabled ? var.functions : {}
+  for_each = local.vpc_functions
   name     = "vpc-network-interfaces"
   role     = aws_iam_role.function[each.key].id
   policy   = local.vpc_policy
@@ -125,7 +127,7 @@ resource "aws_lambda_function" "function" {
   }
   environment { variables = merge(each.value.environment, each.value.secrets, contains(each.value.roles, "bootstrap") ? { ERRTRAQ_BOOTSTRAP_SECRET_NAME = var.bootstrap_secret_name } : {}, contains(each.value.http, "api") && var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {}, (contains(each.value.http, "api") || contains(each.value.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}, contains(each.value.http, "api") && var.auth_config != null ? { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) } : {}, contains(each.value.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}) }
   dynamic "vpc_config" {
-    for_each = local.vpc_enabled ? [1] : []
+    for_each = contains(keys(local.vpc_functions), each.key) ? [1] : []
     content {
       subnet_ids         = var.vpc_subnet_ids
       security_group_ids = var.vpc_security_group_ids

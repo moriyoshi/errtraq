@@ -22,7 +22,9 @@ send on connect (verify each; the `command|subcommand` syntax, and whether Elast
 
 ## Inputs
 
-`name` (at most 29 characters: the longest derived id is `<name>-kv-default`, and ElastiCache ids are at most 40,
+Network: either `create_network = true` (the module calls `../private-network`, with `network_cidr` and `network_nat`,
+default no NAT; leave `vpc_id`, `subnet_ids` and `client_security_group_ids` unset) or all three of those (a mix is
+rejected). `name` (at most 29 characters: the longest derived id is `<name>-kv-default`, and ElastiCache ids are at most 40,
 verify), `tags`, `region`, `vpc_id`, `subnet_ids`, `client_security_group_ids`, and optional `key_prefix`, `kms_key_id`,
 `max_data_gb`, `max_ecpu_per_second` (at least 1000, verify), `major_engine_version`. There is no `protection` input: the
 KV holds expiring data and the resource has no deletion-protection argument (verify).
@@ -30,7 +32,8 @@ KV holds expiring data and the resource has no deletion-protection argument (ver
 ## Outputs
 
 `endpoint_address` and `port` (a string) of the primary endpoint, `cache_name` (what the token is signed for), `cache_arn`,
-`user_name`, `server_security_group_id`, and `policies`: `read`, `write` and `delete`, each `primary`, one document that
+`user_name`, `server_security_group_id`, `vpc_id`, `subnet_ids` and `client_security_group_ids` (the network of the cache,
+created or the operator's: the platform's `vpcSubnetIds` and `vpcSecurityGroupIds` can take the last two), and `policies`: `read`, `write` and `delete`, each `primary`, one document that
 allows only `elasticache:Connect` on `arn:<partition>:elasticache:<region>:<account>:serverlesscache:<name>` and
 `arn:<partition>:elasticache:<region>:<account>:user:<user>` (verify both ARN forms). IAM cannot tell a read from a
 write: the ACL is the separation.
@@ -39,8 +42,9 @@ write: the ACL is the separation.
 
 - The functions must run in `subnet_ids` or subnets that route to them, with the `client_security_group_ids` attached.
   `awsLambda({ vpcSubnetIds, vpcSecurityGroupIds })` takes the same values.
-- A function in a VPC has no internet egress. errtraq creates no NAT gateway (it is billed hourly); give the subnets a NAT
-  gateway or the VPC endpoints for SQS, S3, DynamoDB and Secrets Manager.
+- A function in a VPC has no internet egress. With `create_network` the VPC has the endpoints for SQS, S3, DynamoDB and
+  Secrets Manager and no NAT gateway unless `network_nat` (billed hourly, see `../private-network/README.md`); with your
+  own network give the subnets a NAT gateway or those endpoints. Only the functions that hold the KV join the VPC.
 - Connect by the DNS name `endpoint_address` over TLS; the certificate names the host.
 
 ## Unconfirmed against a real account (verify)

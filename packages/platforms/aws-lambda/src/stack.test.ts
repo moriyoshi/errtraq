@@ -1,5 +1,6 @@
 import {
   deriveDeployment,
+  output,
   resolveStack,
   validateStack,
   variable,
@@ -127,6 +128,35 @@ it("preserves stack variable references for existing VPC IDs", () => {
   expect(resolved.platform.config).toBeDefined();
 });
 
+it("accepts module outputs for the VPC and declares them as infrastructure-only", () => {
+  const platform = awsLambda({
+    vpcSubnetIds: output("kv", "subnet_ids"),
+    vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+  });
+  expect(platform.config).toMatchObject({
+    vpcSubnetIds: output("kv", "subnet_ids"),
+    vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+  });
+  const inputs = platform.infra.inputs(platform.config, {
+    functions: [],
+    triggers: [],
+  } as never);
+  expect(inputs.vpc_subnet_ids).toEqual(output("kv", "subnet_ids"));
+  expect(platform.manifest.infrastructureConfigReferences).toMatchObject({
+    vpcSubnetIds: "string[]",
+    vpcSecurityGroupIds: "string[]",
+  });
+  // Other fields still take no output: only the declared infrastructure fields do.
+  expect(() => awsLambda({ logLevel: output("kv", "x") as never })).toThrow();
+  expect(() =>
+    awsLambda({ vpcSubnetIds: output("kv", "subnet_ids") as never }),
+  ).not.toThrow();
+  expect(awsLambda().config).toMatchObject({ vpcAttach: "all" });
+  expect(awsLambda({ vpcAttach: "required" }).config).toMatchObject({
+    vpcAttach: "required",
+  });
+  expect(() => awsLambda({ vpcAttach: "some" as never })).toThrow();
+});
 it("validates the per-key ingest limit including disable", () => {
   expect(awsLambda().config).toMatchObject({ rateLimit: 60 });
   expect(awsLambda({ rateLimit: null }).config).toMatchObject({

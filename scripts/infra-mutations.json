@@ -4266,5 +4266,173 @@
     "provider": "google",
     "root": "gcp-memorystore-existing",
     "operation": "gcp-drop-kv-policy"
+  },
+  {
+    "id": "private-network-nat-on-by-default",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "  default     = false\n  validation {\n    condition     = var.nat != null",
+    "replace": "  default     = true\n  validation {\n    condition     = var.nat != null"
+  },
+  {
+    "id": "private-network-nat-gateway-per-zone",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "resource \"aws_nat_gateway\" \"this\" {\n  count         = var.nat ? 1 : 0",
+    "replace": "resource \"aws_nat_gateway\" \"this\" {\n  count         = var.nat ? var.az_count : 0"
+  },
+  {
+    "id": "private-network-private-subnet-public-ip",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "availability_zone       = local.zones[count.index]\n  map_public_ip_on_launch = false",
+    "replace": "availability_zone       = local.zones[count.index]\n  map_public_ip_on_launch = true"
+  },
+  {
+    "id": "private-network-private-route-to-internet-gateway",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "nat_gateway_id         = aws_nat_gateway.this[0].id",
+    "replace": "gateway_id             = aws_internet_gateway.this[0].id"
+  },
+  {
+    "id": "private-network-egress-open-https",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "  cidr_ipv4         = var.vpc_cidr\n  ip_protocol       = \"tcp\"\n  from_port         = 443",
+    "replace": "  cidr_ipv4         = \"0.0.0.0/0\"\n  ip_protocol       = \"tcp\"\n  from_port         = 443"
+  },
+  {
+    "id": "private-network-internet-egress-without-nat",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "resource \"aws_vpc_security_group_egress_rule\" \"function_internet\" {\n  count             = var.nat ? 1 : 0",
+    "replace": "resource \"aws_vpc_security_group_egress_rule\" \"function_internet\" {\n  count             = 1"
+  },
+  {
+    "id": "private-network-endpoints-open-ingress",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "referenced_security_group_id = aws_security_group.function.id",
+    "replace": "cidr_ipv4                   = \"0.0.0.0/0\""
+  },
+  {
+    "id": "private-network-endpoint-private-dns-off",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "private_dns_enabled = true",
+    "replace": "private_dns_enabled = false"
+  },
+  {
+    "id": "private-network-endpoints-one-subnet",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "subnet_ids          = aws_subnet.private[*].id",
+    "replace": "subnet_ids          = [aws_subnet.private[0].id]"
+  },
+  {
+    "id": "private-network-gateway-endpoint-no-route",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "route_table_ids   = [aws_route_table.private.id]",
+    "replace": "route_table_ids   = []"
+  },
+  {
+    "id": "private-network-cache-port-any",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "from_port         = var.cache_port",
+    "replace": "from_port         = 0"
+  },
+  {
+    "id": "private-network-single-zone",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "availability_zone       = local.zones[count.index]\n  map_public_ip_on_launch = false",
+    "replace": "availability_zone       = local.zones[0]\n  map_public_ip_on_launch = false"
+  },
+  {
+    "id": "private-network-dns-hostnames-off",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "enable_dns_hostnames = true",
+    "replace": "enable_dns_hostnames = false"
+  },
+  {
+    "id": "private-network-az-validation-dropped",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "var.az_count >= 2 && ",
+    "replace": "true && "
+  },
+  {
+    "id": "private-network-cidr-validation-dropped",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "tonumber(split(\"/\", var.vpc_cidr)[1]) >= 16 && ",
+    "replace": "true && "
+  },
+  {
+    "id": "private-network-function-ingress-added",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "resource \"aws_vpc_security_group_egress_rule\" \"function_https_vpc\" {",
+    "replace": "resource \"aws_vpc_security_group_ingress_rule\" \"function_any\" {\n  security_group_id = aws_security_group.function.id\n  cidr_ipv4         = \"0.0.0.0/0\"\n  ip_protocol       = \"-1\"\n}\nresource \"aws_vpc_security_group_egress_rule\" \"function_https_vpc\" {"
+  },
+  {
+    "id": "elasticache-network-always-created",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "module \"network\" {\n  count    = var.create_network ? 1 : 0",
+    "replace": "module \"network\" {\n  count    = 1"
+  },
+  {
+    "id": "elasticache-network-nat-forced",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "nat      = var.network_nat",
+    "replace": "nat      = true"
+  },
+  {
+    "id": "elasticache-created-client-group-dropped",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "[module.network[0].function_security_group_id] : var.client_security_group_ids",
+    "replace": "var.client_security_group_ids : var.client_security_group_ids"
+  },
+  {
+    "id": "elasticache-created-subnets-ignored",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "subnet_ids                = var.create_network ? module.network[0].subnet_ids : var.subnet_ids",
+    "replace": "subnet_ids                = var.subnet_ids"
+  },
+  {
+    "id": "elasticache-network-mix-allowed",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "var.create_network ? (var.vpc_id == null && length(var.subnet_ids) == 0 && length(var.client_security_group_ids) == 0) : (var.vpc_id != null",
+    "replace": "true ? true : (var.vpc_id != null"
+  },
+  {
+    "id": "lambda-vpc-flag-ignored",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "id => fn if fn.vpc }",
+    "replace": "id => fn }"
+  },
+  {
+    "id": "lambda-vpc-policy-for-every-function",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "for_each = local.vpc_functions\n  name     = \"vpc-network-interfaces\"",
+    "replace": "for_each = local.vpc_enabled ? var.functions : {}\n  name     = \"vpc-network-interfaces\""
+  },
+  {
+    "id": "lambda-vpc-config-for-every-function",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "for_each = contains(keys(local.vpc_functions), each.key) ? [1] : []",
+    "replace": "for_each = local.vpc_enabled ? [1] : []"
   }
 ]

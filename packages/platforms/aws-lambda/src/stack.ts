@@ -5,6 +5,7 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  type DeploymentView,
   deliveredIssuerConfig,
   deliveredIssuerConfigBytes,
   hasAuthSettings,
@@ -16,6 +17,7 @@ import {
   isOutputRef,
   isVariableRef,
   MAX_ISSUER_CONFIG_BYTES,
+  type OutputRef,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
@@ -174,6 +176,8 @@ const settings = z.strictObject({
   /** `/tmp` size in MB (Lambda allows 512 to 10240). */
   ephemeralStorageMb: z.number().int().min(512).max(10240).optional(),
 });
+const networkReference = <T extends z.ZodType>(schema: T) =>
+  z.union([configReference(schema), z.custom<OutputRef>(isOutputRef)]);
 export const configSchema = z
   .strictObject({
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
@@ -188,12 +192,20 @@ export const configSchema = z
         z.custom<VariableRef>(isVariableRef),
       ])
       .default("info"),
-    vpcSubnetIds: configReference(
+    // Literal ids, a `string[]` variable, or a module output (a stack-created VPC, `output("kv",
+    // "subnet_ids")`); an output never reaches runtime config.
+    vpcSubnetIds: networkReference(
       z.array(z.string().regex(/^subnet-[a-f0-9]{8}(?:[a-f0-9]{9})?$/)).max(16),
     ).default([]),
-    vpcSecurityGroupIds: configReference(
+    vpcSecurityGroupIds: networkReference(
       z.array(z.string().regex(/^sg-[a-f0-9]{8}(?:[a-f0-9]{9})?$/)).max(5),
     ).default([]),
+    /**
+     * Which functions join the VPC. `auto` (default): only the functions that hold an adapter that
+     * needs the VPC (it declares `requires: ["vpc"]`, for example ElastiCache) when any does, so the
+     * rest keep their internet egress without a NAT; otherwise, and always for `all`, every function.
+     */
+    vpcAttach: z.enum(["all", "required"]).default("all"),
     runtime: z
       .enum(LAMBDA_RUNTIMES, {
         error: `runtime must be one of ${LAMBDA_RUNTIMES.join(", ")}`,
@@ -467,7 +479,9 @@ export const manifest: PlatformManifest = {
   runtime: "node",
   compute: "function",
   maxStackNameLength: 40,
-  provides: ["writable-filesystem", "aws-credentials"],
+  provides: ["writable-filesystem", "aws-credentials", "vpc"],
+  // An adapter that requires the VPC needs the stack to say which one.
+  featureConfig: { vpc: ["vpcSubnetIds", "vpcSecurityGroupIds"] },
   authorization: "iam",
   bindingKinds: ["env", "secret"],
   secretReference: {
@@ -503,6 +517,8 @@ export const manifest: PlatformManifest = {
     vpcSubnetIds: "string[]",
     vpcSecurityGroupIds: "string[]",
   },
+  // The network may come from a module output (a stack-created VPC); nothing else may.
+  infrastructureOutputReferences: ["vpcSubnetIds", "vpcSecurityGroupIds"],
   reservedBindings: [
     "ERRTRAQ_LOG_LEVEL",
     "ERRTRAQ_INGEST_RATE_LIMIT",
@@ -525,6 +541,24 @@ export const manifest: PlatformManifest = {
     "LAMBDA_RUNTIME_DIR",
   ],
 };
+/**
+ * Whether the function joins the configured VPC. By default (`all`) every function does, as the
+ * operator-VPC stacks (for example Postgres) need. `required` attaches only the functions holding an
+ * adapter that requires `vpc` (ElastiCache), so the others (the notifier) keep internet egress. It
+ * is opt-in because the platform cannot tell whether another backend (a SQL database, a Redis or
+ * NATS URL) is reachable only inside the VPC: a function left outside would then lose it silently.
+ */
+function attachesToVpc(
+  config: Config,
+  deployment: DeploymentView,
+  fn: DeploymentFunction,
+): boolean {
+  if (config.vpcAttach === "all") return true;
+  const needs = (item: DeploymentFunction) =>
+    item.requiredFeatures?.includes("vpc") === true;
+  // `required` with nothing requiring the VPC would strand every function outside it: attach all.
+  return !deployment.functions.some(needs) || needs(fn);
+}
 /** Only variable references can reach the module; an environment reference has no meaning there. */
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
@@ -775,6 +809,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
               fn.settings.ephemeralStorageMb ??
               (isImageFunction(fn) ? IMAGE_EPHEMERAL_STORAGE_MB : 512),
             auth_type: fn.settings.urlAuth ?? "NONE",
+            ...(attachesToVpc(config, deployment, fn) ? {} : { vpc: false }),
             ...(fn.settings.reservedConcurrency === undefined
               ? {}
               : { reserved_concurrency: fn.settings.reservedConcurrency }),

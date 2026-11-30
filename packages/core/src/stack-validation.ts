@@ -521,6 +521,7 @@ function deploymentFor(
   config: PlatformConfig,
 ): DeploymentView {
   const access = deriveAccessFor(stack, functions);
+  const selected = selections(stack);
   const bindings = access.bindings.map((item) => ({
     ...item,
     binding: {
@@ -574,6 +575,15 @@ function deploymentFor(
           ...item,
           identifier: qualifyValue(item.identifier, item.selection),
         })),
+      requiredFeatures: [
+        ...new Set(
+          [...access.grants, ...access.bindings]
+            .filter((item) => item.functionId === fn.id)
+            .flatMap(
+              (item) => selected.get(item.selection)?.manifest.requires ?? [],
+            ),
+        ),
+      ].sort(),
       ...(stack.platform.manifest.bindingAuthorization === "presence"
         ? {
             bindingGrants: access.grants
@@ -1414,9 +1424,47 @@ function inspect(input: unknown): {
         platform.supportsIssuer === true &&
         value.selection === "signer" &&
         /^platform\.config\.issuers\.\d+\.jwks$/.test(path);
+      // The declared type of a platform infrastructure-only field (`infrastructureConfigReferences`).
+      const declaredInfraType =
+        owner === "platform" && path.startsWith("platform.config.")
+          ? (ownValue(
+              platform.infrastructureConfigReferences,
+              path.slice("platform.config.".length),
+            ) ??
+            // `issuers.2.audience` is declared once as `issuers.audience`.
+            ownValue(
+              platform.infrastructureConfigReferences,
+              path.slice("platform.config.".length).replace(/\.\d+(?=\.)/g, ""),
+            ))
+          : undefined;
+      // A module output may fill such a field when its declared type is the field's type. It is
+      // rendered into the platform module's input only; a runtime never resolves it.
+      const infraOutput =
+        isOutputRef(value) &&
+        declaredInfraType !== undefined &&
+        platform.infrastructureOutputReferences?.includes(
+          path.slice("platform.config.".length),
+        ) === true &&
+        (() => {
+          const actual = outputTypeAt(
+            ownValue(
+              all.get(value.selection ?? owner)?.infra.module.outputs,
+              value.name,
+            ),
+            value.path,
+          );
+          // An unknown selection or output is reported by the output checks below.
+          if (actual === undefined || actual === declaredInfraType) return true;
+          fail(
+            path,
+            `Infrastructure config output must have type ${declaredInfraType}`,
+          );
+          return true;
+        })();
       if (
         configMode &&
         !signerJwks &&
+        !infraOutput &&
         !(
           isVariableRef(value) ||
           (isEnvRef(value) && value.phase === "runtime")
@@ -1431,20 +1479,7 @@ function inspect(input: unknown): {
         (isVariableRef(value) || (isEnvRef(value) && value.phase === "runtime"))
       ) {
         const kind = isVariableRef(value) ? "variable" : "env";
-        const infraType =
-          owner === "platform" && isVariableRef(value)
-            ? (ownValue(
-                platform.infrastructureConfigReferences,
-                path.slice("platform.config.".length),
-              ) ??
-              // `issuers.2.audience` is declared once as `issuers.audience`.
-              ownValue(
-                platform.infrastructureConfigReferences,
-                path
-                  .slice("platform.config.".length)
-                  .replace(/\.\d+(?=\.)/g, ""),
-              ))
-            : undefined;
+        const infraType = isVariableRef(value) ? declaredInfraType : undefined;
         if (infraType && path.startsWith("platform.config.")) {
           const actualType = ownValue(stack.variables, value.name)?.type;
           if (actualType && actualType !== infraType)
@@ -2077,6 +2112,20 @@ function inspect(input: unknown): {
           `${path}.manifest.requires`,
           `Platform does not provide ${feature}`,
         );
+      // The feature needs the platform's own settings (for `vpc`, the network's subnets and
+      // security groups); a literal list, a variable or a module output all count.
+      else
+        for (const field of platform.featureConfig?.[feature] ?? []) {
+          const value = ownValue(
+            stack.platform.config as Record<string, unknown>,
+            field,
+          );
+          if (value === undefined || (Array.isArray(value) && !value.length))
+            fail(
+              `platform.config.${field}`,
+              `${path} requires ${feature}, so ${field} must be set on the platform`,
+            );
+        }
     }
   }
   const names = new Map<string, string>();

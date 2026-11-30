@@ -30,3 +30,15 @@ output "policies" {
     delete = { primary = local.connect_policy }
   }
 }
+output "vpc_id" {
+  value       = local.vpc_id
+  description = "errtraq-type=string; errtraq-keys=; The VPC of the cache: the created one, or vpc_id"
+}
+output "subnet_ids" {
+  value       = local.subnet_ids
+  description = "errtraq-type=string[]; errtraq-keys=; The subnets of the cache, and the ones the functions that hold it run in"
+}
+output "client_security_group_ids" {
+  value       = local.client_security_group_ids
+  description = "errtraq-type=string[]; errtraq-keys=; The function security groups the cache accepts: the created one, or client_security_group_ids"
+}

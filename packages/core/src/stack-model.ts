@@ -128,6 +128,12 @@ export const ENVIRONMENT_FEATURES = [
    * Provider neutral; a platform that provides it says so in its manifest, and GCP platforms use it.
    */
   "ambient-credentials",
+  /**
+   * Placement in a private network the operator or the stack provides (a VPC): the adapter reaches
+   * its service over a private address, so the functions that hold it must run in that network. A
+   * platform that provides it names, in `featureConfig`, the config fields that carry the network.
+   */
+  "vpc",
 ] as const;
 export type EnvironmentFeature = (typeof ENVIRONMENT_FEATURES)[number];
 export interface AdapterManifest<C = unknown> {
@@ -176,8 +182,22 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   bindingKinds: Binding["kind"][];
   /** Config reference kinds the platform supplies to runtime; absent means none. */
   configReferenceKinds?: ("env" | "variable")[];
-  /** Top-level infrastructure-only config fields may reference variables of the declared type. */
+  /**
+   * Top-level infrastructure-only config fields may reference variables of the declared type.
+   */
   infrastructureConfigReferences?: Record<string, StackVariableType>;
+  /**
+   * The subset of `infrastructureConfigReferences` fields that may also take a module output
+   * (`output(selection, name)`) of the declared type, for example a stack-created network. The
+   * output never reaches runtime config; every other field keeps accepting variables only.
+   */
+  infrastructureOutputReferences?: string[];
+  /**
+   * Config fields that must be set (a nonempty list, or any reference) when a selection requires
+   * the feature, so the stack fails at validation rather than at deploy time. Only features in
+   * `provides` can be named.
+   */
+  featureConfig?: Partial<Record<EnvironmentFeature, string[]>>;
   /** Exact names or prefixes ending in '*'. */
   reservedBindings: string[];
   /**
@@ -546,6 +566,12 @@ export interface DeploymentFunction<S extends object = Record<string, unknown>>
   platformBindings: ScopedBinding[];
   policies: DerivedGrant[];
   secretReads: SecretReadRequirement[];
+  /**
+   * The environment features required by the selections this function holds a grant or binding
+   * of (their manifests' `requires`), sorted and distinct. A platform uses it to place only the
+   * functions that need a feature, for example `vpc`.
+   */
+  requiredFeatures?: EnvironmentFeature[];
   /** Grants delivered by a whole-resource binding, including widened access. */
   bindingGrants?: DerivedGrant[];
 }

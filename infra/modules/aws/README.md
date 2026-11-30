@@ -232,3 +232,8 @@ JWKS is given inline (`jwks`). In a VPC without a NAT gateway use inline `jwks`,
 key rotation then needs a redeploy; otherwise keep the NAT route to the provider. An AWS ALB
 assertion needs egress to `public-keys.auth.elb.<region>.amazonaws.com`, Google IAP to
 `www.gstatic.com`.
+
+`private-network` (KV slice 3) creates a VPC for the functions that hold the KV: private subnets in two zones, S3 and
+DynamoDB gateway endpoints, SQS and Secrets Manager interface endpoints and an ingress-free function security group. No
+NAT gateway unless `nat = true` (about 33 USD per month plus traffic); functions in the VPC otherwise have no internet
+egress. `lambda-app` takes a per-function `vpc` flag (default true) so only some functions join the VPC.

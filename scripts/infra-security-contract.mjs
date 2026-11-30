@@ -265,6 +265,67 @@ export function elasticacheContract(directory) {
 }
 
 /**
+ * Source-level rules for the stack-created VPC (KV slice 3): the function security group has no
+ * ingress; the only ingress rule is HTTPS to the interface endpoints from that group; the internet
+ * (`0.0.0.0/0`) appears only in the three resources that exist solely with `nat = true`; `nat`
+ * defaults to false; there is at most one NAT gateway; and no subnet assigns public addresses.
+ * Returns the violations in `main.tf` and `variables.tf` (empty when clean).
+ */
+export function privateNetworkContract(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const variables = readFileSync(resolve(directory, "variables.tf"), "utf8");
+  const violations = [];
+  if (/\bingress\s*\{/.test(text))
+    violations.push("no inline ingress block is allowed");
+  const ingress = [
+    ...text.matchAll(
+      /resource "aws_vpc_security_group_ingress_rule" "([^"]+)" \{([\s\S]*?)\n\}/g,
+    ),
+  ];
+  if (
+    ingress.length !== 1 ||
+    ingress[0]?.[1] !== "endpoints_https" ||
+    !/referenced_security_group_id\s*=\s*aws_security_group\.function\.id/.test(
+      ingress[0]?.[2] ?? "",
+    ) ||
+    !/from_port\s*=\s*443/.test(ingress[0]?.[2] ?? "") ||
+    !/to_port\s*=\s*443/.test(ingress[0]?.[2] ?? "")
+  )
+    violations.push(
+      "the only ingress is HTTPS to the endpoints from the function security group",
+    );
+  const open = [
+    ...text.matchAll(/resource "([^"]+)" "([^"]+)" \{([\s\S]*?)\n\}/g),
+  ]
+    .filter((match) => (match[3] ?? "").includes("0.0.0.0/0"))
+    .map((match) => ({
+      name: `${match[1]}.${match[2]}`,
+      body: match[3] ?? "",
+    }));
+  const allowed = new Set([
+    "aws_route.private_nat",
+    "aws_route.public_internet",
+    "aws_vpc_security_group_egress_rule.function_internet",
+  ]);
+  for (const item of open)
+    if (
+      !allowed.has(item.name) ||
+      !/count\s*=\s*var\.nat \? 1 : 0/.test(item.body)
+    )
+      violations.push(`${item.name} reaches the internet without nat`);
+  const nat = text.match(
+    /resource "aws_nat_gateway" "this" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!nat || !/count\s*=\s*var\.nat \? 1 : 0/.test(nat))
+    violations.push("exactly one NAT gateway, and only with nat = true");
+  if (!/variable "nat" \{[\s\S]*?default\s*=\s*false/.test(variables))
+    violations.push("nat must default to false");
+  if (/map_public_ip_on_launch\s*=\s*true/.test(text))
+    violations.push("no subnet may assign public addresses");
+  return violations;
+}
+
+/**
  * Source-level rules for the Memorystore KV instance (KV slice 4): IAM authentication and
  * server-authenticated TLS are on, the instance has exactly one endpoint, a private one created in
  * the operator's network (no user-created PSC connection, so no endpoint outside it), the grant is

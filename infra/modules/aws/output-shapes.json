@@ -29,6 +29,7 @@
   "elasticache": {
     "cache_arn": "string",
     "cache_name": "string",
+    "client_security_group_ids": ["string"],
     "endpoint_address": "string",
     "policies": {
       "delete": {
@@ -43,7 +44,9 @@
     },
     "port": "string",
     "server_security_group_id": "string",
-    "user_name": "string"
+    "subnet_ids": ["string", "string"],
+    "user_name": "string",
+    "vpc_id": "string"
   },
   "elasticache-iam-access": {
     "policies": {
@@ -90,6 +93,12 @@
     "ui_bucket_name": "string",
     "ui_distribution_id": "string",
     "ui_domain_name": "string"
+  },
+  "private-network": {
+    "function_security_group_id": "string",
+    "internet_egress": "string",
+    "subnet_ids": ["string", "string"],
+    "vpc_id": "string"
   },
   "rds-iam-access": {
     "policies": {
