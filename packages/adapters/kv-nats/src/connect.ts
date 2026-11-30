@@ -1,0 +1,79 @@
+import {
+  connect,
+  credsAuthenticator,
+  type NatsConnection,
+} from "@nats-io/transport-node";
+
+export interface ConnectOptions {
+  servers: string[];
+  auth: "none" | "token" | "userpass" | "creds";
+  /** Read when `auth` is not "none". */
+  secret?: () => Promise<string>;
+  /** PEM file of the CA that signed the servers' certificates (`tls://` servers). */
+  tlsCaPath?: string;
+  name?: string;
+}
+
+/** Servers older than this have no per-message TTL (`allow_msg_ttl`, the `Nats-TTL` header). */
+export const MIN_SERVER_VERSION = [2, 11, 0] as const;
+
+/**
+ * Per-key expiry is stored as a per-message TTL, which exists from NATS 2.11. An older server
+ * would accept the header and ignore it, so values would never expire: refuse it up front, not
+ * silently degrade.
+ */
+export function assertServerVersion(version: string | undefined): void {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "");
+  if (!match) throw new Error(`Unrecognized NATS server version: ${version}`);
+  const actual = [match[1], match[2], match[3]].map(Number);
+  for (const [index, minimum] of MIN_SERVER_VERSION.entries()) {
+    const part = actual[index] as number;
+    if (part > minimum) return;
+    if (part < minimum)
+      throw new Error(
+        `kv-nats needs NATS server ${MIN_SERVER_VERSION.join(".")} or later (per-message TTL); connected to ${version}`,
+      );
+  }
+}
+
+/**
+ * Connect to the operator's servers (duplicated from queue-nats: adapters never import each other).
+ * `tls://` servers use TLS with the system roots, or with `tlsCaPath` as the root. Reconnects are
+ * unbounded: a KV client rides out a server restart, and a request fails with a timeout meanwhile.
+ */
+export async function connectNats(
+  options: ConnectOptions,
+): Promise<NatsConnection> {
+  const secret = options.auth === "none" ? undefined : await options.secret?.();
+  if (options.auth !== "none" && !secret)
+    throw new Error(`NATS auth "${options.auth}" needs a credential`);
+  const credentials: Record<string, unknown> = {};
+  if (options.auth === "token") credentials.token = secret;
+  else if (options.auth === "userpass") {
+    const split = (secret ?? "").indexOf(":");
+    if (split < 1)
+      throw new Error("NATS userpass secret must be user:password");
+    credentials.user = (secret ?? "").slice(0, split);
+    credentials.pass = (secret ?? "").slice(split + 1);
+  } else if (options.auth === "creds")
+    credentials.authenticator = credsAuthenticator(
+      new TextEncoder().encode(secret),
+    );
+  const tls = options.servers.some((server) => server.startsWith("tls://"));
+  const nc = await connect({
+    servers: options.servers,
+    name: options.name ?? "errtraq-kv-nats",
+    maxReconnectAttempts: -1,
+    ...(tls
+      ? { tls: options.tlsCaPath ? { caFile: options.tlsCaPath } : {} }
+      : {}),
+    ...credentials,
+  });
+  try {
+    assertServerVersion(nc.info?.version);
+  } catch (error) {
+    await nc.close();
+    throw error;
+  }
+  return nc;
+}

@@ -53,7 +53,7 @@ packages/
   adapters/
     store-sql/     Kysely-based shared impl; dialects: sqlite, postgres (+ Cloud SQL IAM, Supabase pooler guard), mysql, d1, libsql
     store-dynamodb/  store-firestore/
-    kv-memory/ kv-dynamodb/ kv-firestore/ kv-d1/ kv-redis/
+    kv-memory/ kv-dynamodb/ kv-firestore/ kv-d1/ kv-redis/ kv-nats/
     queue-memory/ queue-sqs/ queue-cf/ queue-pubsub/ queue-nats/
     blob-fs/ blob-s3/ (S3, R2 over S3, winterbaume) blob-r2-binding/ blob-gcs/
     archive-iceberg/   REST catalog client + writer/query engines (DuckDB, native for Workers)
@@ -304,7 +304,7 @@ interface ArchiveStore {
 
 ### Small ports
 `KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
-`kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`), `Clock`, `IdGen`, `Logger`.
+`kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-nats`), `Clock`, `IdGen`, `Logger`.
 
 KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry, that a counter
 with a bad stored value is refused, that a live counter keeps its expiry and that a `put` without `ttlSec` clears it): `increment` applies `ttlSec` only when it creates the counter, so a
@@ -333,6 +333,15 @@ node-redis cluster client, which needs the key of each command: every command `k
 (`GET`, `SET`, `DEL`, and `EVAL ... 1 key`), pinned by a unit test so a later multi-key command cannot cause
 `CROSSSLOT`. The ElastiCache, MemoryDB and Memorystore selections and their modules are planned (see
 `.agents-docs/KV_MANAGED_PLAN.md`); only the transport and the config schema exist.
+
+`kv-nats` speaks a NATS JetStream KV-shaped bucket (stream `KV_<bucket>`, subjects `$KV.<bucket>.>`, one message per
+subject), runtime `node`, an existing server of NATS 2.11 or later (per-message TTL), no Terraform module. Keys are
+encoded to one subject token (`=XX` for every byte outside `[A-Za-z0-9_-]`). `put` publishes with `Nats-TTL` (whole
+seconds, minimum 1, a garbage-collection backstop) and the exact expiry in an `Errtraq-Expires-At` header that reads
+honour; `increment` is a compare-and-set loop on the key's stream sequence
+(`Nats-Expected-Last-Subject-Sequence`, 0 to create) with jittered backoff and a bounded attempt count and time. It
+needs a long-lived process unless the operator sets `reachableFromFunctions` (Lambda, Cloud Run; a credential is then
+required by the IAM-authorized platforms); Workers is rejected. `pnpm test:nats-kv` runs the contract against a server.
 
 On Cloudflare the KV port is the D1-backed `kv-d1` adapter (runtime `workers`), not Workers KV, whose
 eventual consistency and one-write-per-key-per-second limit cannot give an atomic `increment`. It

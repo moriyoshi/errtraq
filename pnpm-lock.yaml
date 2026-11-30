@@ -205,6 +205,9 @@ importers:
       '@moriyoshi/errtraq-kv-memory':
         specifier: workspace:*
         version: link:packages/adapters/kv-memory
+      '@moriyoshi/errtraq-kv-nats':
+        specifier: workspace:*
+        version: link:packages/adapters/kv-nats
       '@moriyoshi/errtraq-kv-redis':
         specifier: workspace:*
         version: link:packages/adapters/kv-redis
@@ -457,6 +460,25 @@ importers:
 
   packages/adapters/kv-memory:
     dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@moriyoshi/errtraq-core':
+        specifier: workspace:*
+        version: link:../../core
+      '@moriyoshi/errtraq-testing':
+        specifier: workspace:*
+        version: link:../../testing
+
+  packages/adapters/kv-nats:
+    dependencies:
+      '@nats-io/jetstream':
+        specifier: 3.5.0
+        version: 3.5.0
+      '@nats-io/transport-node':
+        specifier: 3.5.0
+        version: 3.5.0
       zod:
         specifier: 4.6.7
         version: 4.6.7

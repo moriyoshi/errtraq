@@ -41,6 +41,9 @@
       "path": "./packages/adapters/queue-nats"
     },
     {
+      "path": "./packages/adapters/kv-nats"
+    },
+    {
       "path": "./packages/adapters/blob-fs"
     },
     {

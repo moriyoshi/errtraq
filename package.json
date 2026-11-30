@@ -48,6 +48,7 @@
     "emulate:gcp-ui": "node scripts/gcp-emulated/ui/run.mjs",
     "emulate:cf-ui": "node scripts/cloudflare-emulated/ui/run.mjs",
     "test:nats": "node scripts/test-nats.mjs",
+    "test:nats-kv": "node scripts/test-nats-kv.mjs",
     "test:k8s-emulated": "node scripts/k8s-emulated/run.mjs"
   },
   "devDependencies": {
@@ -64,6 +65,7 @@
     "@moriyoshi/errtraq-kv-dynamodb": "workspace:*",
     "@moriyoshi/errtraq-kv-firestore": "workspace:*",
     "@moriyoshi/errtraq-kv-memory": "workspace:*",
+    "@moriyoshi/errtraq-kv-nats": "workspace:*",
     "@moriyoshi/errtraq-kv-redis": "workspace:*",
     "@moriyoshi/errtraq-platform-aws-lambda": "workspace:*",
     "@moriyoshi/errtraq-platform-cloud-run": "workspace:*",

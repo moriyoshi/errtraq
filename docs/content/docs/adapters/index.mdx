@@ -32,6 +32,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | KV | Firestore | `kv-firestore` | `firestoreKv` |
 | KV | Cloudflare D1 (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
 | KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret or short-lived IAM tokens for ElastiCache, MemoryDB and Memorystore (transport only, selections planned); Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack` |
+| KV | NATS JetStream KV bucket (an existing server, 2.11 or later; function platforms with a declared reachable server) | `kv-nats` | `natsKv` from `kv-nats/stack` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
 | Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |
@@ -62,7 +63,7 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | DuckDB engine, workload identity only (see [archive on Kubernetes](/docs/kubernetes/archive)) |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
-Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract (including per-key serial delivery of the `record` queue) against a real server, and runs end to end through the standalone platform (two processes sharing one server, grouped recording; `pnpm test:nats`) and the Kubernetes platform (`pnpm test:k8s-emulated`). MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
+Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract (including per-key serial delivery of the `record` queue) against a real server, and runs end to end through the standalone platform (two processes sharing one server, grouped recording; `pnpm test:nats`) and the Kubernetes platform (`pnpm test:k8s-emulated`); `kv-nats` passes the KV contract against a real server (`pnpm test:nats-kv`). MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
 platforms has not been verified yet. On Kubernetes they are the supported choice: every backing service is one you run, and the platform creates none.
 
 ## Planned

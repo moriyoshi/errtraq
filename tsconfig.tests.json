@@ -219,6 +219,10 @@
       "@moriyoshi/errtraq-kv-firestore/runtime": [
         "packages/adapters/kv-firestore/src/runtime.ts"
       ],
+      "@moriyoshi/errtraq-kv-nats": ["packages/adapters/kv-nats/src/index.ts"],
+      "@moriyoshi/errtraq-kv-nats/stack": [
+        "packages/adapters/kv-nats/src/stack.ts"
+      ],
       "@moriyoshi/errtraq-kv-redis": [
         "packages/adapters/kv-redis/src/index.ts"
       ],
