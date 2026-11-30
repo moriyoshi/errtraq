@@ -44,6 +44,9 @@ spec:
       terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "errtraq.podSecurityContext" $root | nindent 8 }}
+        {{- if include "errtraq.issuerTls" (dict "root" $root "workload" $w) }}
+        fsGroup: {{ $root.Values.securityContext.runAsUser }}
+        {{- end }}
       {{- with (include "errtraq.imagePullSecrets" $root) }}
       {{- . | nindent 6 }}
       {{- end }}

@@ -116,7 +116,7 @@
   {
     "name": "issuer-route-dropped",
     "file": "templates/ingress.yaml",
-    "find": "{{- if $issuerWorkload }}\n    - host:",
+    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n    - host:",
     "replace": "{{- if false }}\n    - host:",
     "fixture": "issuer"
   },
@@ -195,5 +195,47 @@
     "file": "templates/_helpers.tpl",
     "find": "{{- range $name := .workload.secrets }}",
     "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_S3_ACCESS_KEY_ID\")) }}"
+  },
+  {
+    "name": "mtls-issuer-in-the-ingress",
+    "file": "templates/ingress.yaml",
+    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n    - host:",
+    "replace": "{{- if $issuerWorkload }}\n    - host:",
+    "fixture": "issuer-mtls"
+  },
+  {
+    "name": "mtls-issuer-in-an-httproute",
+    "file": "templates/httproute.yaml",
+    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n---",
+    "replace": "{{- if $issuerWorkload }}\n---",
+    "fixture": "issuer-mtls-gateway"
+  },
+  {
+    "name": "issuer-tls-mounted-in-every-pod",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- if include \"errtraq.issuerTls\" (dict \"root\" .root \"workload\" $w) }}\n    {{- /* The issuer's server",
+    "replace": "{{- if true }}\n    {{- /* The issuer's server",
+    "fixture": "issuer-mtls"
+  },
+  {
+    "name": "issuer-tls-key-world-readable",
+    "file": "templates/_helpers.tpl",
+    "find": "secretName: {{ .root.Values.issuer.tls.secretName | quote }}\n    defaultMode: 288",
+    "replace": "secretName: {{ .root.Values.issuer.tls.secretName | quote }}\n    defaultMode: 420",
+    "fixture": "issuer-mtls"
+  },
+  {
+    "name": "issuer-tls-service-not-exposed",
+    "file": "templates/service.yaml",
+    "find": "type: {{ if eq $tls.expose \"load-balancer\" }}LoadBalancer",
+    "replace": "type: {{ if eq $tls.expose \"never\" }}LoadBalancer",
+    "fixture": "issuer-mtls"
+  },
+  {
+    "name": "issuer-tls-route-dropped",
+    "file": "templates/issuer-tls.yaml",
+    "find": "{{- if eq .Values.issuer.tls.expose \"tls-route\" }}",
+    "replace": "{{- if eq .Values.issuer.tls.expose \"never\" }}",
+    "fixture": "issuer-mtls-gateway"
   }
 ]

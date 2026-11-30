@@ -147,6 +147,7 @@
         "packages/platforms/kubernetes/src/generate.ts"
       ],
       "@moriyoshi/errtraq-aws-signing": ["packages/aws-signing/src/index.ts"],
+      "@moriyoshi/errtraq-issuer-tls": ["packages/issuer-tls/src/index.ts"],
       "@moriyoshi/errtraq-gcp-auth": ["packages/gcp-auth/src/index.ts"],
       "@moriyoshi/errtraq-token-client": ["packages/token-client/src/index.ts"],
       "@moriyoshi/errtraq-token-client/aws-iam": [

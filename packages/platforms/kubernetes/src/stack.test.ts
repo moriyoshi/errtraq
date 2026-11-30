@@ -19,7 +19,7 @@ import {
   manifest,
   valuesInputs,
 } from "./stack.js";
-import { kubernetesValues } from "./values.js";
+import { generateKubernetes, kubernetesValues } from "./values.js";
 
 const image = "registry.example.com/errtraq/errtraq";
 const parse = (config: Record<string, unknown>) =>
@@ -442,5 +442,166 @@ describe("the token issuer role", () => {
     ).not.toBe(
       (values.exposure as { hosts: Record<string, string> }).hosts.api,
     );
+  });
+  describe("mTLS clients (design section 4.4.1)", () => {
+    const pki = {
+      id: "ci",
+      org: "default",
+      scopes: ["event:read"],
+      auth: { method: "tls_client_auth", subjectDn: "CN=ci" },
+    };
+    const pinned = {
+      id: "pinned",
+      org: "default",
+      scopes: ["event:read"],
+      auth: {
+        method: "self_signed_tls_client_auth",
+        certificateSha256: ["a".repeat(64)],
+      },
+    };
+    const withIssuer = (
+      clients: unknown[],
+      tls?: unknown,
+      exposure?: Record<string, unknown>,
+    ) =>
+      issuerConfig({
+        tokenIssuer: {
+          ...issuerConfig().tokenIssuer,
+          clients,
+          ...(tls === undefined ? {} : { tls }),
+        },
+        ...(exposure ? { exposure } : {}),
+      });
+    const gateway = {
+      kind: "gateway-api",
+      host: "errtraq.example.com",
+      issuerHost: "tokens.example.com",
+      parentRefs: [{ name: "public" }],
+    };
+    const ingress = {
+      kind: "ingress",
+      host: "errtraq.example.com",
+      issuerHost: "tokens.example.com",
+    };
+    it("refuses an mTLS client unless the issuer terminates TLS in its pod", () => {
+      expect(messages(withIssuer([pki])).join()).toContain(
+        "tokenIssuer.tls is required with an mTLS client",
+      );
+      expect(messages(withIssuer([pinned])).join()).toContain(
+        "tokenIssuer.tls is required with an mTLS client",
+      );
+      expect(messages(withIssuer([pinned], {})).join()).toEqual("");
+    });
+    it("needs the client CA for tls_client_auth only", () => {
+      expect(messages(withIssuer([pki], {})).join()).toContain(
+        "tokenIssuer.tls.clientCa is required with a tls_client_auth client",
+      );
+      expect(messages(withIssuer([pki], { clientCa: true })).join()).toEqual(
+        "",
+      );
+      expect(
+        messages(withIssuer([pinned], { clientCa: true })).join(),
+      ).toContain("clientCa is only for tls_client_auth clients");
+    });
+    it("refuses what the schema does not know", () => {
+      expect(
+        messages(withIssuer([pinned], { certFile: "/x" })).join(),
+      ).toContain("tokenIssuer.tls");
+      expect(
+        messages(withIssuer([pinned], { expose: "ingress" })).join(),
+      ).toContain("tokenIssuer.tls");
+    });
+    it("refuses a terminating Ingress, and needs a way through when exposure is set", () => {
+      const tls = { clientCa: true };
+      expect(messages(withIssuer([pki], tls, ingress)).join()).toContain(
+        "An Ingress terminates TLS",
+      );
+      expect(
+        messages(
+          withIssuer([pki], { ...tls, expose: "tls-route" }, ingress),
+        ).join(),
+      ).toContain("An Ingress terminates TLS");
+      for (const expose of ["load-balancer", "node-port"])
+        expect(
+          messages(withIssuer([pki], { ...tls, expose }, ingress)).join(),
+        ).toEqual("");
+      expect(messages(withIssuer([pki], tls, gateway)).join()).toContain(
+        "tokenIssuer.tls.expose is required when exposure is set",
+      );
+      expect(
+        messages(
+          withIssuer([pki], { ...tls, expose: "tls-route" }, gateway),
+        ).join(),
+      ).toEqual("");
+    });
+    it("needs a Gateway for tls-route", () => {
+      expect(
+        messages(
+          withIssuer([pki], { clientCa: true, expose: "tls-route" }),
+        ).join(),
+      ).toContain("needs exposure.kind gateway-api");
+    });
+    it("delivers the TLS files and the chart switches to the issuer alone, and keeps tls out of the policy", () => {
+      const stack = (tls: unknown, exposure: Record<string, unknown>) =>
+        kubernetesValues(
+          resolveStack(
+            base((issuerStack as { signer?: unknown }).signer, {
+              tokenIssuer: {
+                ...issuerConfig().tokenIssuer,
+                clients: [pki, pinned],
+                tls,
+              },
+              exposure,
+            }),
+          ),
+        ).values;
+      const values = stack({ clientCa: true, expose: "tls-route" }, gateway);
+      expect(values.issuer).toEqual({
+        tls: {
+          enabled: true,
+          clientCa: { enabled: true },
+          expose: "tls-route",
+        },
+      });
+      const workloads = values.workloads as Record<
+        string,
+        { env: Record<string, string> }
+      >;
+      for (const [id, workload] of Object.entries(workloads))
+        if (id !== "issuer")
+          expect(Object.keys(workload.env), id).not.toContain(
+            "ERRTRAQ_ISSUER_TLS",
+          );
+      expect(
+        JSON.parse(workloads.issuer?.env.ERRTRAQ_ISSUER_TLS ?? ""),
+      ).toEqual({
+        certFile: "/var/run/errtraq/issuer-tls/tls.crt",
+        keyFile: "/var/run/errtraq/issuer-tls/tls.key",
+        clientCaFile: "/var/run/errtraq/issuer-client-ca/ca.crt",
+      });
+      const delivered = JSON.parse(
+        workloads.issuer?.env.ERRTRAQ_ISSUER_CONFIG ?? "",
+      );
+      expect(delivered.tokenIssuer).not.toHaveProperty("tls");
+      expect(delivered.tokenIssuer.clients).toHaveLength(2);
+      const readme = generateKubernetes(
+        resolveStack(
+          base((issuerStack as { signer?: unknown }).signer, {
+            tokenIssuer: {
+              ...issuerConfig().tokenIssuer,
+              clients: [pki],
+              tls: { clientCa: true, expose: "load-balancer" },
+            },
+            exposure: ingress,
+          }),
+        ),
+      ).files["README.md"];
+      expect(readme).toContain("the issuer terminates TLS itself");
+      expect(readme).toContain("`LoadBalancer` Service");
+      expect(readme).toContain("issuer.tls.clientCa.configMapName");
+      // No tls: nothing of it appears.
+      const plain = kubernetesValues(resolveStack(issuerStack)).values;
+      expect(plain).not.toHaveProperty("issuer");
+    });
   });
 });

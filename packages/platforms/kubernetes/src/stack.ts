@@ -35,6 +35,11 @@ export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
 export { ISSUER_CONFIG_ENV };
+/** The issuer's own TLS files (JSON `{ certFile, keyFile, clientCaFile? }`), set when `tokenIssuer.tls` is. */
+export const ISSUER_TLS_ENV = "ERRTRAQ_ISSUER_TLS";
+/** Where the chart mounts the issuer's server certificate and key (a kubernetes.io/tls Secret) and client CA. */
+export const ISSUER_TLS_DIRECTORY = "/var/run/errtraq/issuer-tls";
+export const ISSUER_CLIENT_CA_DIRECTORY = "/var/run/errtraq/issuer-client-ca";
 export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
 export const UI_DIR_ENV = "ERRTRAQ_UI_DIR";
 export const PORT_ENV = "ERRTRAQ_PORT";
@@ -207,6 +212,69 @@ const exposure = z
     "className is only valid with kind ingress",
   );
 
+/** `tokenIssuer.tls`: the issuer pod terminates TLS with a Secret-mounted certificate (design section 4.4.1). */
+const issuerTlsSchema = z.strictObject({
+  /** Mount a client CA (ConfigMap or Secret, named at install) and verify client certificates against it. */
+  clientCa: z.boolean().optional(),
+  /**
+   * How the issuer's TLS port reaches the clients without being terminated on the way: a Gateway API
+   * `TLSRoute` (a Passthrough listener), or a `LoadBalancer` or `NodePort` Service. Absent: the
+   * operator exposes the Service, which is only valid without `exposure`.
+   */
+  expose: z.enum(["tls-route", "load-balancer", "node-port"]).optional(),
+});
+export type IssuerTlsSettings = z.infer<typeof issuerTlsSchema>;
+
+/** `tokenIssuer` without the platform's own `tls` setting, which is not part of the core policy. */
+export function splitIssuerSettings(tokenIssuer: Record<string, unknown>): {
+  policy: Record<string, unknown>;
+  tls: unknown;
+} {
+  const { tls, ...policy } = tokenIssuer;
+  return { policy, tls };
+}
+
+/** The first problem of `tokenIssuer.tls` against the clients and the exposure, or undefined. */
+function issuerTlsProblem(
+  tls: unknown,
+  policy: Record<string, unknown>,
+  exposure: { kind: "ingress" | "gateway-api" } | undefined,
+): string | undefined {
+  const parsed = tls === undefined ? undefined : issuerTlsSchema.safeParse(tls);
+  if (parsed && !parsed.success)
+    return `tokenIssuer.tls: ${parsed.error.issues[0]?.message ?? "invalid"}`;
+  const settings = parsed?.data;
+  const methods = new Set(
+    (Array.isArray(policy.clients) ? policy.clients : []).map(
+      (client) => (client as { auth?: { method?: unknown } })?.auth?.method,
+    ),
+  );
+  const pki = methods.has("tls_client_auth");
+  if (
+    (pki || methods.has("self_signed_tls_client_auth")) &&
+    settings === undefined
+  )
+    return "tokenIssuer.tls is required with an mTLS client: the issuer terminates TLS in its own pod, because an ingress that forwards a certificate header is never trusted (design section 4.4.1)";
+  if (pki && !settings?.clientCa)
+    return "tokenIssuer.tls.clientCa is required with a tls_client_auth client: the CA the client certificates chain to";
+  if (settings?.clientCa && !pki)
+    return "tokenIssuer.tls.clientCa is only for tls_client_auth clients";
+  if (!settings) return undefined;
+  if (
+    exposure?.kind === "ingress" &&
+    settings.expose !== "load-balancer" &&
+    settings.expose !== "node-port"
+  )
+    return "An Ingress terminates TLS, so a client certificate would never reach the issuer pod: with exposure.kind ingress, tokenIssuer.tls.expose must be load-balancer or node-port (the issuer is then served by its own Service and left out of the Ingress)";
+  if (exposure && settings.expose === undefined)
+    return "tokenIssuer.tls.expose is required when exposure is set: tls-route (exposure.kind gateway-api), load-balancer or node-port";
+  if (settings.expose === "tls-route" && exposure?.kind !== "gateway-api")
+    return "tokenIssuer.tls.expose tls-route needs exposure.kind gateway-api (a TLSRoute on a Passthrough listener)";
+  if (!exposure && settings.expose === "tls-route")
+    return "tokenIssuer.tls.expose tls-route needs exposure.kind gateway-api";
+  return undefined;
+}
+
 export const configSchema = z
   .strictObject({
     roles: z
@@ -298,10 +366,15 @@ export const configSchema = z
           issue(
             "Variable and environment references are not supported in tokenIssuer on Kubernetes: a values file holds literals",
           );
-        const problem = tokenIssuerProblem(config);
+        const { policy, tls } = splitIssuerSettings(config.tokenIssuer);
+        const policyConfig = { ...config, tokenIssuer: policy };
+        // mTLS is accepted only because the issuer terminates TLS in its own pod (checked below).
+        const problem =
+          tokenIssuerProblem(policyConfig, { mtls: true }) ??
+          issuerTlsProblem(tls, policy, config.exposure);
         if (problem) issue(problem);
         else if (
-          deliveredIssuerConfigBytes(deliveredIssuerConfig(config)) >
+          deliveredIssuerConfigBytes(deliveredIssuerConfig(policyConfig)) >
           MAX_ISSUER_CONFIG_BYTES
         )
           issue(
@@ -534,6 +607,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_API_URL_ENV,
     AUTH_CONFIG_ENV,
     ISSUER_CONFIG_ENV,
+    ISSUER_TLS_ENV,
     API_CORS_ORIGINS_ENV,
     UI_DIR_ENV,
     PORT_ENV,
@@ -746,8 +820,22 @@ function workloadInputs(
       env[API_CORS_ORIGINS_ENV] = JSON.stringify(config.apiCorsOrigins);
     if (config.ui) env[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
   }
-  if (fn.roles.includes("issuer"))
-    env[ISSUER_CONFIG_ENV] = JSON.stringify(deliveredIssuerConfig(config));
+  if (fn.roles.includes("issuer")) {
+    const { policy, tls } = splitIssuerSettings(
+      config.tokenIssuer as Record<string, unknown>,
+    );
+    env[ISSUER_CONFIG_ENV] = JSON.stringify(
+      deliveredIssuerConfig({ ...config, tokenIssuer: policy }),
+    );
+    if (tls !== undefined)
+      env[ISSUER_TLS_ENV] = JSON.stringify({
+        certFile: `${ISSUER_TLS_DIRECTORY}/tls.crt`,
+        keyFile: `${ISSUER_TLS_DIRECTORY}/tls.key`,
+        ...((tls as IssuerTlsSettings).clientCa
+          ? { clientCaFile: `${ISSUER_CLIENT_CA_DIRECTORY}/ca.crt` }
+          : {}),
+      });
+  }
   if (fn.roles.includes("bootstrap")) {
     env[BOOTSTRAP_ORG_ENV] = config.bootstrap.orgSlug;
     env[BOOTSTRAP_PROJECT_ENV] = config.bootstrap.projectSlug;
@@ -995,6 +1083,26 @@ export function valuesInputs(
         })),
     },
     ...(config.exposure ? { exposure: exposureInputs(config) } : {}),
+    ...issuerValues(config),
+  };
+}
+
+/** The chart's `issuer.tls` switch: the generated part only; the Secret names are the operator's. */
+function issuerValues(config: Resolved): Record<string, InfraValue> {
+  const tls =
+    config.tokenIssuer === undefined
+      ? undefined
+      : splitIssuerSettings(config.tokenIssuer).tls;
+  if (tls === undefined) return {};
+  const settings = tls as IssuerTlsSettings;
+  return {
+    issuer: {
+      tls: {
+        enabled: true,
+        clientCa: { enabled: settings.clientCa === true },
+        ...(settings.expose ? { expose: settings.expose } : {}),
+      },
+    },
   };
 }
 

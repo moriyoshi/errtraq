@@ -11,6 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -21,6 +22,7 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { fetchErrtraqToken } from "@moriyoshi/errtraq-token-client";
 import * as Sentry from "@sentry/node";
+import { issueCertificate } from "../../packages/testing/dist/x509-fixture.js";
 import {
   assertFixtureIssues,
   assertRegression,
@@ -250,6 +252,30 @@ try {
   // The issuer step's client: its public half is in the stack (the issuer's client registry), its
   // private half never leaves this process.
   const clientKeys = await generateErrtraqKeyPair();
+  // The issuer terminates TLS itself (design section 4.4.1): a throwaway CA, the issuer's server
+  // certificate for its public host, and the certificates of the mTLS client and of a stranger
+  // from another CA. The private keys never leave this process except the server's, which goes
+  // into a Secret of the run's namespace that only the issuer pod mounts.
+  const ISSUER_HOST = "issuer.errtraq-lane.invalid";
+  const issuerCa = issueCertificate({
+    subject: ["CN=errtraq lane CA"],
+    ca: true,
+  });
+  const strangerCa = issueCertificate({
+    subject: ["CN=errtraq lane stranger CA"],
+    ca: true,
+  });
+  const issuerServerCert = issueCertificate({
+    subject: [`CN=${ISSUER_HOST}`],
+    issuer: issuerCa,
+    san: { dns: [ISSUER_HOST] },
+  });
+  const mtlsSubject = ["CN=lane-mtls", "O=errtraq-lane"];
+  const mtlsCert = issueCertificate({ subject: mtlsSubject, issuer: issuerCa });
+  const strangerCert = issueCertificate({
+    subject: mtlsSubject,
+    issuer: strangerCa,
+  });
   const buildDir = join(scratch, "build");
   const releaseDir = join(scratch, "release");
   const env = {
@@ -351,6 +377,19 @@ try {
     secretObject("lane-postgresql", { password: pg }),
     secretObject("lane-valkey", { password: vk }),
     secretObject("lane-nats", { token: nats }),
+    {
+      ...secretObject("lane-issuer-tls", {
+        "tls.crt": issuerServerCert.pem,
+        "tls.key": issuerServerCert.keyPem,
+      }),
+      type: "kubernetes.io/tls",
+    },
+    {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: "lane-issuer-client-ca" },
+      data: { "ca.crt": issuerCa.pem },
+    },
     secretObject(`${STACK_NAME}-secrets`, {
       ERRTRAQ_DATABASE_URL: `postgres://errtraq:${pg}@${RELEASE}-postgresql:5432/errtraq`,
       // Per-role database users: the bootstrap Job creates them with these passwords.
@@ -429,6 +468,13 @@ try {
       global: { environment: "development" },
       image: imageValues,
       networkPolicy: { enabled: false },
+      // The issuer's TLS material (the stack says the issuer terminates TLS; the names are the operator's).
+      issuer: {
+        tls: {
+          secretName: "lane-issuer-tls",
+          clientCa: { configMapName: "lane-issuer-client-ca" },
+        },
+      },
       topologySpread: { enabled: false },
       bootstrap: { hook: false },
       postgresql: {
@@ -523,6 +569,29 @@ try {
     "the issuer pod has no store, queue, blob or KV setting",
   );
   assert.equal(issuerPod.spec.automountServiceAccountToken, false);
+  // The TLS material is mounted into the issuer pod and no other; the probe port stays plain HTTP.
+  const volumesOf = (pod) => pod.spec.volumes.map((v) => v.name);
+  assert.ok(
+    volumesOf(issuerPod).includes("errtraq-issuer-tls") &&
+      volumesOf(issuerPod).includes("errtraq-issuer-client-ca"),
+    "the issuer pod mounts its server certificate and the client CA",
+  );
+  assert.ok(issuerEnv.includes("ERRTRAQ_ISSUER_TLS"), "issuer TLS settings");
+  for (const component of ["ingest", "api", "consumer"])
+    for (const pod of podsOf(component))
+      assert.ok(
+        !volumesOf(pod).some((name) => /issuer/.test(name)) &&
+          !envOfPod(pod).includes("ERRTRAQ_ISSUER_TLS"),
+        `${component} mounts nothing of the issuer's TLS`,
+      );
+  assert.deepEqual(
+    json(["get", "service", `${RELEASE}-issuer`]).spec.ports.map((p) => [
+      p.name,
+      p.port,
+    ]),
+    [["https", 443]],
+    "the issuer Service passes the TLS port through",
+  );
   for (const component of ["ingest", "api", "consumer"])
     for (const pod of podsOf(component)) {
       const names = envOfPod(pod);
@@ -752,15 +821,52 @@ try {
 
   // 4b. The token issuer: a client with private_key_jwt gets a token through a port-forward, and
   //     the API accepts it (its errtraq issuer entry lists the issuer's key).
-  const issuerPort = await forward(`${RELEASE}-issuer`, 8080);
-  const ISSUER_ORIGIN = "https://issuer.errtraq-lane.invalid";
+  //     The issuer terminates TLS in its pod: the requests are real TLS handshakes through the
+  //     port-forward (to the Service's TLS port), trusting the lane's CA only.
+  const issuerPort = await forward(`${RELEASE}-issuer`, 443);
+  const ISSUER_ORIGIN = `https://${ISSUER_HOST}`;
   // The client signs the assertion for the issuer's public origin (its audience); the request goes
-  // to the port-forward.
-  const viaForward = (input, init) =>
-    fetch(
-      String(input).replace(ISSUER_ORIGIN, `http://127.0.0.1:${issuerPort}`),
-      init,
-    );
+  // to the port-forward, with the issuer's host as the TLS server name. `client` presents a certificate.
+  const viaForwardAs =
+    (client) =>
+    (input, init = {}) =>
+      new Promise((done, fail) => {
+        const url = new URL(String(input));
+        const body = init.body === undefined ? undefined : String(init.body);
+        const req = httpsRequest(
+          {
+            host: "127.0.0.1",
+            port: issuerPort,
+            path: url.pathname + url.search,
+            method: init.method ?? "GET",
+            servername: ISSUER_HOST,
+            ca: issuerCa.pem,
+            ...(client ? { cert: client.pem, key: client.keyPem } : {}),
+            headers: Object.fromEntries(
+              new Headers(init.headers ?? {}).entries(),
+            ),
+          },
+          (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(chunk));
+            res.on("end", () =>
+              done(
+                new Response(Buffer.concat(chunks), {
+                  status: res.statusCode,
+                  headers: Object.fromEntries(
+                    Object.entries(res.headers).filter(
+                      ([, v]) => typeof v === "string",
+                    ),
+                  ),
+                }),
+              ),
+            );
+          },
+        );
+        req.once("error", fail);
+        req.end(body);
+      });
+  const viaForward = viaForwardAs();
   const jwksDocument = await (
     await viaForward(`${ISSUER_ORIGIN}/.well-known/jwks.json`)
   ).json();
@@ -810,6 +916,41 @@ try {
     }),
     (error) => error.status === 401,
   );
+  // mTLS (design section 4.4.1): the pod verifies the client certificate against the mounted CA.
+  const mtlsToken = (client, clientId = "lane-mtls") =>
+    viaForwardAs(client)(`${ISSUER_ORIGIN}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: clientId,
+        scope: "event:read",
+      }).toString(),
+    });
+  const mtlsIssued = await mtlsToken(mtlsCert);
+  assert.equal(mtlsIssued.status, 200, await mtlsIssued.clone().text());
+  const mtlsBody = await mtlsIssued.json();
+  assert.equal(mtlsBody.scope, "event:read");
+  assert.equal(
+    (
+      await fetch(`${apiOrigin}${base}/issues/`, {
+        headers: { authorization: `Bearer ${mtlsBody.access_token}` },
+      })
+    ).status,
+    200,
+    "the API accepts a token issued to an mTLS client",
+  );
+  assert.equal((await mtlsToken(undefined)).status, 401, "no certificate");
+  assert.equal(
+    (await mtlsToken(strangerCert)).status,
+    401,
+    "a certificate with the right name from another CA",
+  );
+  assert.equal(
+    (await mtlsToken(mtlsCert, "lane-client")).status,
+    401,
+    "a certificate is not the credential of a private_key_jwt client",
+  );
   // The issued token carries read only: a write (a bulk issue update) is refused by the API.
   assert.equal(
     (
@@ -826,7 +967,7 @@ try {
     "a read token cannot update issues",
   );
   log(
-    "issuer: a private_key_jwt client got a token through port-forward; the API accepted it and enforced its scope",
+    "issuer (TLS in the pod): a private_key_jwt client and an mTLS client got tokens through port-forward; the API accepted them and enforced the scope; no certificate, another CA and a mismatched client were refused",
   );
 
   // 5. The restart test: kill the consumer mid-run; no event is lost or double counted.

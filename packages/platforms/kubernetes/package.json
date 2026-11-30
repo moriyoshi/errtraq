@@ -76,6 +76,7 @@
     "@hono/node-server": "^2.1.9",
     "@moriyoshi/errtraq-aws-signing": "workspace:*",
     "@moriyoshi/errtraq-http": "workspace:*",
+    "@moriyoshi/errtraq-issuer-tls": "workspace:*",
     "hono": "^4.13.19",
     "zod": "4.6.7"
   },

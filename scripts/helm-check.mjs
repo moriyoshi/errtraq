@@ -67,6 +67,24 @@ const fixtures = [
     files: ["generated-issuer", "overlay-production", "overlay-issuer-cloud"],
     production: true,
   },
+  // An issuer that terminates TLS itself for mTLS clients (design section 4.4.1): the server
+  // certificate and the client CA mounted into the issuer pod only, a LoadBalancer Service, and no
+  // Ingress rule for it (an Ingress would terminate the TLS and drop the client certificate).
+  {
+    name: "issuer-mtls",
+    files: ["generated-issuer", "overlay-production", "overlay-issuer-mtls"],
+    production: true,
+  },
+  // The same behind the Gateway API: a TLSRoute (passthrough) and no HTTPRoute for the issuer.
+  {
+    name: "issuer-mtls-gateway",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-issuer-mtls-gateway",
+    ],
+    production: true,
+  },
   // The archive role (K-D6): its own Deployment and CronJobs on the archive image, a cloud identity
   // (IRSA here) on its ServiceAccount and the API's, no static credential anywhere for it.
   {
@@ -136,6 +154,46 @@ const negatives = [
       "negative/archive-static-key",
     ],
     expect: "a static credential",
+  },
+  {
+    name: "issuer-mtls-behind-ingress",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-issuer-mtls",
+      "negative/issuer-mtls-behind-ingress",
+    ],
+    expect: "an Ingress terminates TLS",
+  },
+  {
+    name: "issuer-tls-without-secret",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-issuer-mtls",
+      "negative/issuer-tls-no-secret",
+    ],
+    expect: "issuer.tls.secretName is required",
+  },
+  {
+    name: "issuer-tls-route-without-gateway",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-issuer-mtls",
+      "negative/issuer-tls-route-on-ingress",
+    ],
+    expect: "an Ingress terminates TLS",
+  },
+  {
+    name: "issuer-tls-two-client-cas",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-issuer-mtls",
+      "negative/issuer-tls-two-cas",
+    ],
+    expect: "secretName or configMapName, not both",
   },
   {
     name: "empty-config-reference",
@@ -784,9 +842,15 @@ function assertIssuer({ objects, values, issuerNames, byKind }) {
       if (!toIssuer && route.host === issuerHost)
         fail(`${route.service} is routed on the issuer's host`);
     }
-    if (issuerHost && !routes.some((route) => route.host === issuerHost))
+    // An issuer that terminates TLS is never behind an Ingress or an HTTPRoute (see assertIssuerTls).
+    if (
+      issuerHost &&
+      !values.issuer?.tls?.enabled &&
+      !routes.some((route) => route.host === issuerHost)
+    )
       fail("the issuer's host is not routed");
   }
+  failures.push(...assertIssuerTls({ objects, values, issuerNames, byKind }));
   // Egress: the backing services of networkPolicy.egress.to never reach the issuer.
   if (values.networkPolicy?.enabled && values.networkPolicy.egress?.enabled) {
     const egress = byKind("NetworkPolicy").filter(
@@ -827,6 +891,182 @@ function assertIssuer({ objects, values, issuerNames, byKind }) {
     if (own && !issuerNames.every((name) => selects(own, name)))
       fail("the issuer's egress policy does not select the issuer");
   }
+  return failures;
+}
+/**
+ * An issuer that terminates TLS itself (issuer.tls, for mTLS clients): the server certificate and
+ * key and the client CA are mounted into the issuer pod and no other, the Service passes the TLS
+ * port through (probes stay on the plain health port), and the exposure never terminates TLS: no
+ * Ingress or HTTPRoute rule for the issuer, a TLSRoute or the Service itself (LoadBalancer, NodePort).
+ * Without it nothing of this may render.
+ */
+export function assertIssuerTls({ objects, values, issuerNames, byKind }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const tls = values.issuer?.tls ?? {};
+  const on = tls.enabled === true && issuerNames.length > 0;
+  const volumeNames = ["errtraq-issuer-tls", "errtraq-issuer-client-ca"];
+  const pods = [
+    ...byKind("Deployment"),
+    ...byKind("CronJob"),
+    ...byKind("Job"),
+  ];
+  const specOf = (item) =>
+    (item.kind === "CronJob"
+      ? item.spec.jobTemplate.spec.template
+      : item.spec.template
+    ).spec;
+  const isIssuerPod = (item) =>
+    issuerNames.some((name) => item.metadata.name === `${RELEASE}-${name}`);
+  for (const item of pods) {
+    const spec = specOf(item);
+    const label = `${item.kind}/${item.metadata.name}`;
+    const mounts = spec.containers.flatMap((c) => c.volumeMounts ?? []);
+    const env = spec.containers.flatMap((c) => c.env ?? []);
+    const mine = on && isIssuerPod(item) && item.kind === "Deployment";
+    for (const name of volumeNames)
+      if (!mine && (spec.volumes ?? []).some((v) => v.name === name))
+        fail(`${label}: mounts ${name}, which is the issuer pod's alone`);
+    for (const name of volumeNames)
+      if (!mine && mounts.some((m) => m.name === name))
+        fail(`${label}: mounts ${name}, which is the issuer pod's alone`);
+    if (!mine && env.some((e) => e.name === "ERRTRAQ_ISSUER_TLS"))
+      fail(`${label}: carries ERRTRAQ_ISSUER_TLS, which is the issuer's alone`);
+    if (!mine && spec.securityContext?.fsGroup !== undefined)
+      fail(`${label}: fsGroup is set outside the issuer's TLS pod`);
+    // The Secret and ConfigMap of the TLS material are named nowhere else.
+    const named = [
+      tls.secretName,
+      tls.clientCa?.secretName,
+      tls.clientCa?.configMapName,
+    ].filter(Boolean);
+    if (!mine)
+      for (const volume of spec.volumes ?? [])
+        for (const ref of [volume.secret?.secretName, volume.configMap?.name])
+          if (ref && named.includes(ref))
+            fail(`${label}: mounts ${ref}, the issuer's TLS material`);
+  }
+  if (!on) {
+    for (const item of objects)
+      if (item.kind === "TLSRoute")
+        fail(`TLSRoute/${item.metadata.name} without issuer.tls`);
+    for (const item of byKind("Service"))
+      if (item.spec.ports.some((p) => p.name === "https"))
+        fail(`Service/${item.metadata.name}: an https port without issuer.tls`);
+    return failures;
+  }
+  const issuerServices = issuerNames.map((name) => `${RELEASE}-${name}`);
+  for (const name of issuerNames) {
+    const full = `${RELEASE}-${name}`;
+    const deployment = byKind("Deployment").find(
+      (d) => d.metadata.name === full,
+    );
+    const service = byKind("Service").find((s) => s.metadata.name === full);
+    if (!deployment || !service) continue;
+    const spec = deployment.spec.template.spec;
+    const container = spec.containers[0];
+    const volume = (n) => (spec.volumes ?? []).find((v) => v.name === n);
+    const mount = (n) =>
+      (container.volumeMounts ?? []).find((m) => m.name === n);
+    if (volume("errtraq-issuer-tls")?.secret?.secretName !== tls.secretName)
+      fail(`${name}: the server certificate Secret is not mounted`);
+    if (!mount("errtraq-issuer-tls")?.readOnly)
+      fail(`${name}: the server certificate must be mounted read-only`);
+    if (tls.clientCa?.enabled) {
+      const ca = volume("errtraq-issuer-client-ca");
+      if (
+        (ca?.secret?.secretName ?? ca?.configMap?.name) !==
+        (tls.clientCa.secretName || tls.clientCa.configMapName)
+      )
+        fail(`${name}: the client CA is not mounted`);
+      if (!mount("errtraq-issuer-client-ca")?.readOnly)
+        fail(`${name}: the client CA must be mounted read-only`);
+    } else if (volume("errtraq-issuer-client-ca"))
+      fail(`${name}: a client CA is mounted without issuer.tls.clientCa`);
+    for (const v of spec.volumes ?? [])
+      if (
+        volumeNames.includes(v.name) &&
+        (v.secret ?? v.configMap).defaultMode !== 288
+      )
+        fail(`${name}: ${v.name} must be mode 0440`);
+    if (spec.securityContext?.fsGroup !== values.securityContext?.runAsUser)
+      fail(`${name}: the issuer pod needs an fsGroup to read the key`);
+    const env = (container.env ?? []).find(
+      (e) => e.name === "ERRTRAQ_ISSUER_TLS",
+    );
+    if (!env?.value) fail(`${name}: ERRTRAQ_ISSUER_TLS is missing`);
+    else {
+      const files = JSON.parse(env.value);
+      for (const file of [
+        files.certFile,
+        files.keyFile,
+        files.clientCaFile,
+      ].filter(Boolean))
+        if (
+          !(container.volumeMounts ?? []).some((m) =>
+            file.startsWith(`${m.mountPath}/`),
+          )
+        )
+          fail(`${name}: ${file} is not under a mount`);
+      if (!!files.clientCaFile !== !!tls.clientCa?.enabled)
+        fail(`${name}: the client CA file and issuer.tls.clientCa disagree`);
+    }
+    // Probes stay on the plain health port, never on the TLS port.
+    for (const probe of ["startupProbe", "livenessProbe", "readinessProbe"]) {
+      const get = container[probe]?.httpGet;
+      if (get?.port !== "health" || get.scheme === "HTTPS")
+        fail(`${name}: ${probe} must probe the plain health port`);
+    }
+    if (
+      service.spec.ports.length !== 1 ||
+      service.spec.ports[0].name !== "https"
+    )
+      fail(`${name}: the Service must expose the TLS port only`);
+    if (service.spec.ports[0].port !== tls.servicePort)
+      fail(`${name}: the Service port is not issuer.tls.servicePort`);
+    const type =
+      { "load-balancer": "LoadBalancer", "node-port": "NodePort" }[
+        tls.expose
+      ] ?? "ClusterIP";
+    if (service.spec.type !== type)
+      fail(`${name}: the Service type must be ${type}`);
+  }
+  // No terminating route to the issuer; a TLSRoute exactly for expose tls-route.
+  const issuerHost = values.exposure?.hosts?.issuer;
+  for (const ingress of byKind("Ingress")) {
+    for (const rule of ingress.spec.rules)
+      if (rule.host === issuerHost)
+        fail("an Ingress rule routes the mTLS issuer (it would terminate TLS)");
+    for (const entry of ingress.spec.tls ?? [])
+      if ((entry.hosts ?? []).includes(issuerHost))
+        fail("the Ingress terminates TLS for the mTLS issuer's host");
+  }
+  for (const route of byKind("HTTPRoute"))
+    if (
+      (route.spec.hostnames ?? []).includes(issuerHost) ||
+      route.spec.rules.some((rule) =>
+        rule.backendRefs.some((ref) => issuerServices.includes(ref.name)),
+      )
+    )
+      fail(`HTTPRoute/${route.metadata.name} routes the mTLS issuer`);
+  const tlsRoutes = byKind("TLSRoute");
+  if (tls.expose === "tls-route") {
+    if (tlsRoutes.length !== 1)
+      fail("expose tls-route needs exactly one TLSRoute");
+    for (const route of tlsRoutes) {
+      if (JSON.stringify(route.spec.hostnames) !== JSON.stringify([issuerHost]))
+        fail("the TLSRoute must be on the issuer's host");
+      const refs = route.spec.rules.flatMap((rule) => rule.backendRefs);
+      if (
+        refs.length !== 1 ||
+        !issuerServices.includes(refs[0].name) ||
+        refs[0].port !== tls.servicePort
+      )
+        fail("the TLSRoute must route to the issuer Service only");
+      if (!(route.spec.parentRefs ?? []).length)
+        fail("the TLSRoute has no parent listener");
+    }
+  } else if (tlsRoutes.length) fail("a TLSRoute without expose tls-route");
   return failures;
 }
 function merge(a, b) {

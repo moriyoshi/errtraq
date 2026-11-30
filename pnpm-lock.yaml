@@ -789,6 +789,12 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/issuer-tls:
+    dependencies:
+      '@moriyoshi/errtraq-http':
+        specifier: workspace:*
+        version: link:../http
+
   packages/platforms/aws-lambda:
     dependencies:
       '@moriyoshi/errtraq-aws-signing':
@@ -875,6 +881,9 @@ importers:
       '@moriyoshi/errtraq-http':
         specifier: workspace:*
         version: link:../../http
+      '@moriyoshi/errtraq-issuer-tls':
+        specifier: workspace:*
+        version: link:../../issuer-tls
       hono:
         specifier: ^4.13.19
         version: 4.13.19
@@ -909,6 +918,9 @@ importers:
       '@moriyoshi/errtraq-http':
         specifier: workspace:*
         version: link:../../http
+      '@moriyoshi/errtraq-issuer-tls':
+        specifier: workspace:*
+        version: link:../../issuer-tls
       '@moriyoshi/errtraq-signer-secret':
         specifier: workspace:*
         version: link:../../adapters/signer-secret

@@ -128,7 +128,42 @@ function issuerSection(
     ...custody,
     "- No pod mounts a ServiceAccount token. `issuer.serviceAccount.automountToken` opts the issuer in, for an identity setup that reads the default token; EKS and GKE inject what they need themselves.",
     `- With \`networkPolicy.egress.enabled\` the issuer gets DNS only, never \`networkPolicy.egress.to\`.${signer === "signer-aws-kms" || signer === "signer-gcp-kms" || awsIam ? ` It also needs ${[signer === "signer-aws-kms" ? "the KMS endpoint" : signer === "signer-gcp-kms" ? "the Cloud KMS endpoint and the metadata server" : "", awsIam ? "the STS endpoints named in `tokenIssuer.awsIam.stsRegions`" : ""].filter(Boolean).join(" and ")}: list the addresses in \`networkPolicy.issuerEgress.to\`. A NetworkPolicy cannot name a host, only addresses, so keep egress off for the issuer or allow the endpoints of your VPC.` : ""}`,
+    ...issuerTlsLines(values, name),
     "",
+  ];
+}
+/** The README lines of an issuer that terminates TLS in its pod (mTLS clients, design section 4.4.1). */
+function issuerTlsLines(
+  values: Record<string, YamlValue>,
+  name: string,
+): string[] {
+  const tls = (
+    values.issuer as
+      | {
+          tls?: { clientCa?: { enabled?: boolean }; expose?: string };
+        }
+      | undefined
+  )?.tls;
+  if (!tls) return [];
+  const expose = tls.expose ?? "";
+  return [
+    "",
+    "### mTLS: the issuer terminates TLS itself",
+    "",
+    `- The \`${name}\` pod serves HTTPS and verifies client certificates itself; nothing in front of it may terminate TLS, and a certificate header forwarded by a proxy is never trusted. Create a \`kubernetes.io/tls\` Secret (\`tls.crt\`, \`tls.key\`) for the issuer's host and set \`issuer.tls.secretName\`. It is mounted into the issuer pod only. The probe port stays plain HTTP.`,
+    ...(tls.clientCa?.enabled
+      ? [
+          "- Put the CA the client certificates chain to in a ConfigMap (or a Secret) and name it in `issuer.tls.clientCa.configMapName` (or `.secretName`, with `.key`, default `ca.crt`). Only that CA is trusted, never the system roots.",
+        ]
+      : []),
+    expose === "tls-route"
+      ? "- Exposure: a Gateway API `TLSRoute` (`issuer.tls.parentRefs`, default `exposure.parentRefs`) on the issuer host. Its listener must be protocol `TLS` with mode `Passthrough`; an HTTPS listener would terminate TLS and drop the client certificate. `issuer.tls.tlsRouteApiVersion` follows the Gateway API version your cluster serves."
+      : expose === "load-balancer"
+        ? "- Exposure: a `LoadBalancer` Service on port 443 (`issuer.tls.service.annotations`, `issuer.tls.service.loadBalancerSourceRanges`); point the issuer host at it. It is left out of the Ingress, which would terminate TLS. List the load balancer's sources in `networkPolicy.ingressFrom`."
+        : expose === "node-port"
+          ? "- Exposure: a `NodePort` Service (`issuer.tls.service.nodePort`); point the issuer host at your nodes or a TCP load balancer. It is left out of the Ingress, which would terminate TLS."
+          : "- Exposure: none generated. Expose the issuer Service (port 443) yourself with something that passes TLS through (a TCP load balancer or a Gateway `TLSRoute`).",
+    "- Rotation: replace the Secret (and the CA); the issuer re-reads the files every minute and serves the new certificate to new connections. A Secret mounted as a volume is updated by the kubelet within about a minute. Roll the pods (`kubectl rollout restart`) to force it.",
   ];
 }
 /** The README section of a stack with the archive tier: image, identity, egress and what is not supported (K-D6). */

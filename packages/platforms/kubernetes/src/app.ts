@@ -41,7 +41,10 @@ import {
   type UiHandler,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
-import { createIssuerHandler } from "./issuer-handler.js";
+import {
+  createIssuerHandler,
+  type IssuerHandlerOptions,
+} from "./issuer-handler.js";
 import { hostedCronJobs } from "./stack.js";
 
 export interface RoleRuntimeOptions {
@@ -67,7 +70,12 @@ export interface RoleRuntimeOptions {
   alerts?: AlertsStackConfig;
   secretSource?: Pick<SecretSource, "read">;
   /** The `issuer` role's signer and delivered settings; no other adapter is built for that role. */
-  issuer?: { signer: PublicKeyTokenSigner; config: string | undefined };
+  issuer?: {
+    signer: PublicKeyTokenSigner;
+    config: string | undefined;
+    /** Set when the issuer terminates TLS itself (`ERRTRAQ_ISSUER_TLS`). */
+    peerCertificate?: IssuerHandlerOptions["peerCertificate"];
+  };
   /** The worker timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
   ingestUrl?: string;
@@ -82,7 +90,7 @@ export interface RoleRuntimeOptions {
 
 export interface RoleRuntime {
   /** The public HTTP application; absent for a role without HTTP. */
-  fetch?: (request: Request) => Promise<Response>;
+  fetch?: (request: Request, env?: unknown) => Promise<Response>;
   /** Pulls and handles deliveries until aborted; absent for a role that consumes no queue. */
   pull?: (signal: AbortSignal) => Promise<void>;
   /** Jobs the `--job` entry mode may run on this function. */

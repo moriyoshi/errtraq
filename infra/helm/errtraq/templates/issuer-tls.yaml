@@ -1,0 +1,30 @@
+{{- /* The token issuer that terminates TLS in its own pod (mTLS client certificates, design section 4.4.1): checks, and the TLSRoute that passes the TLS connection through. */}}
+{{- $root := . }}
+{{- $issuerWorkload := "" }}
+{{- range $name, $w := .Values.workloads }}
+{{- if has "issuer" $w.roles }}{{ $issuerWorkload = $name }}{{ end }}
+{{- end }}
+{{- if and $issuerWorkload .Values.issuer.tls.enabled }}
+{{- include "errtraq.issuerTlsChecks" . | trim }}
+{{- if eq .Values.issuer.tls.expose "tls-route" }}
+---
+apiVersion: {{ .Values.issuer.tls.tlsRouteApiVersion }}
+kind: TLSRoute
+metadata:
+  name: {{ include "errtraq.fullname" . }}-issuer
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  {{- /* The parent listener must be protocol TLS with mode Passthrough: the Gateway then forwards the TLS stream by SNI without terminating it. */}}
+  parentRefs:
+    {{- toYaml (default (required "exposure.parentRefs is required for the Gateway API" .Values.exposure.parentRefs) .Values.issuer.tls.parentRefs) | nindent 4 }}
+  hostnames:
+    - {{ required "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" .Values.exposure.hosts.issuer }}
+  rules:
+    - backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
+          port: {{ .Values.issuer.tls.servicePort }}
+{{- end }}
+{{- end }}

@@ -351,16 +351,17 @@ Per platform (the trust mechanism decides):
 |---|---|---|
 | standalone | accepted | the issuer terminates TLS itself: `tokenIssuer.tls { certFile, keyFile, clientCaFile? }`, Node `https` with `requestCert`; `chainVerified` is the TLS stack's own `authorized` against exactly `clientCaFile` (never the system roots) |
 | Cloudflare | accepted | `request.cf.tlsClientAuth`, filled by the edge from the handshake; a client cannot set it. PKI needs `certVerified === "SUCCESS"` and `certRevoked !== "1"`. The edge exposes no SANs, so SAN entries never match there (use `subjectDn`); the operator must enable mTLS on the issuer host (a WAF rule may or may not block certificate-less requests: the issuer refuses them itself) |
-| Kubernetes | design accepts in-process TLS only; wiring deferred (TODO) | the chart would have to mount a TLS Secret and the ingress pass TLS through; an ingress that verifies and forwards a certificate header is refused (below) |
+| Kubernetes | accepted, implemented (K8s-g, 2026-11-30) | the issuer pod terminates TLS itself (`tokenIssuer.tls { clientCa?, expose? }`): the chart mounts a `kubernetes.io/tls` Secret and the client CA (ConfigMap or Secret) into that pod only, and the exposure passes TLS through (Gateway API `TLSRoute`, `LoadBalancer` or `NodePort` Service); a terminating Ingress is refused. Same `issuerTlsOptions` and `peerCertificateFrom` as standalone, shared as `@moriyoshi/errtraq-issuer-tls`; the files are re-read every minute. An ingress that verifies and forwards a certificate header stays refused (below) |
 | AWS Lambda function URL | refused | no client-certificate support. API Gateway HTTP API mTLS fills `requestContext.authentication.clientCert` (not forgeable), but it changes the platform shape (custom domain, truststore in S3, disabled default endpoint) and hands over a PEM that needs an X.509 parser; follow-up if asked |
 | Cloud Run | refused | an external HTTPS load balancer with mTLS can forward certificate headers, but nothing in the stack can prove that the load balancer is the only path to the service (a `run.app` URL or another ingress route reaches it without the header being set by Google) |
 
 A forwarded certificate header is never trusted: there is no code path that reads one. A reverse proxy cannot sign a
 header the way `proxyAuth` assertions are signed, and "the proxy is the sole network path" is something the stack
 config cannot assert, so a header-forwarding mode is not offered at all. Refusal at configuration time: stack
-validation of every platform other than standalone and Cloudflare rejects these two methods, and `createIssuerApp`
-throws at initialization when a client uses them but the platform supplied no certificate source (so a Lambda, Cloud
-Run or Kubernetes issuer cannot start with them).
+validation of every platform other than standalone, Cloudflare and Kubernetes rejects these two methods (Kubernetes accepts them
+only with `tokenIssuer.tls`, and refuses an Ingress for such an issuer), and `createIssuerApp` throws at initialization
+when a client uses them but the platform supplied no certificate source (so a Lambda or Cloud Run issuer, or a
+Kubernetes issuer without `ERRTRAQ_ISSUER_TLS`, cannot start with them).
 
 Audit: the log line carries `method`, `client` and the certificate's SHA-256 fingerprint and, for `tls_client_auth`,
 the matched subject DN; never the certificate body or a chain. Metadata lists `tls_client_auth` and
@@ -394,7 +395,7 @@ A combination, delivered in this order, with every method selectable per client:
    documented recipes; the issuer does no OIDC token exchange.
 3. `client_secret` (b) as an explicit per-client opt-in (`method: "client_secret"`), documented as the weakest
    choice, for `curl`-only scripts. Off unless a client names it.
-4. mTLS (d): opt-in per client (D12), standalone and Cloudflare only: section 4.4.1.
+4. mTLS (d): opt-in per client (D12), standalone, Kubernetes and Cloudflare only: section 4.4.1.
 
 Decided by the owner (D5 as narrowed by D9 and D10); the design keeps the methods behind one `ClientAuthenticator` interface
 (`authenticate(request) -> { clientId, evidence } | refusal`) so that adding one never touches policy or signing.

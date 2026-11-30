@@ -146,8 +146,9 @@ pnpm exec errtraq token secret generate
 
 ## Client certificates (mTLS), opt-in
 
-Off unless a client names it, and available on two platforms only: the standalone issuer (which terminates TLS
-itself) and Cloudflare Workers (the edge verifies the certificate). The other platforms refuse the configuration, at
+Off unless a client names it, and available on three platforms only: the standalone issuer and the Kubernetes issuer
+(each terminates TLS itself, in its process or pod) and Cloudflare Workers (the edge verifies the certificate). The
+other platforms refuse the configuration, at
 stack validation and again at start-up: a certificate forwarded in a header (by an ingress, a load balancer or API
 Gateway) is never trusted, because nothing in the stack can prove the proxy is the only way to reach the issuer.
 
@@ -179,6 +180,10 @@ fingerprint, never the certificate.
 - Standalone: `tokenIssuer.tls: { certFile, keyFile, clientCaFile }` makes the issuer listener HTTPS and requests a
   client certificate. `clientCaFile` is the only trust anchor (the system roots are never used) and is required for
   `tls_client_auth`. `publicUrl` must be the HTTPS origin clients use.
+- Kubernetes: `tokenIssuer.tls: { clientCa: true, expose: ... }` makes the issuer pod terminate TLS with a
+  certificate from a Secret and verify clients against a CA from a ConfigMap or Secret, both mounted into that pod
+  only. The exposure must pass TLS through (a Gateway API `TLSRoute`, a `LoadBalancer` or a `NodePort`); an Ingress is
+  refused. See [the Kubernetes token issuer](/docs/kubernetes/token-issuer#client-certificates).
 - Cloudflare: enable mTLS for the issuer's hostname (API Shield) and upload your CA. The Worker reads
   `request.cf.tlsClientAuth`, which the edge fills in and a client cannot set. `tls_client_auth` needs
   `certVerified` of `SUCCESS` and a certificate that is not revoked. The edge reports no SANs, so use `subjectDn`

@@ -6,6 +6,7 @@
   "references": [
     { "path": "../../core" },
     { "path": "../../http" },
+    { "path": "../../issuer-tls" },
     { "path": "../../adapters/signer-secret" }
   ]
 }

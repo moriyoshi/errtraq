@@ -4,7 +4,10 @@ import {
   type PublicKeyTokenSigner,
   parseDeliveredIssuerConfig,
 } from "@moriyoshi/errtraq-core/runtime";
-import { createIssuerApp } from "@moriyoshi/errtraq-http";
+import {
+  createIssuerApp,
+  type IssuerAppOptions,
+} from "@moriyoshi/errtraq-http";
 
 export interface IssuerHandlerOptions {
   /** The stack's signer (a Secret key, or Cloud KMS reached with the pod's identity). */
@@ -14,6 +17,11 @@ export interface IssuerHandlerOptions {
   logger?: Pick<Logger, "info" | "warn" | "error">;
   /** Seconds since the epoch. */
   now?: () => number;
+  /**
+   * The verified client certificate of the connection (design section 4.4.1), from the TLS socket
+   * the issuer terminates itself; never from a header. Without it an mTLS client refuses to start.
+   */
+  peerCertificate?: IssuerAppOptions["peerCertificate"];
 }
 
 /**
@@ -25,7 +33,7 @@ export interface IssuerHandlerOptions {
  */
 export function createIssuerHandler(
   options: IssuerHandlerOptions,
-): (request: Request) => Promise<Response> {
+): (request: Request, env?: unknown) => Promise<Response> {
   const delivered = parseDeliveredIssuerConfig(options.config);
   assertSignerListed(options.signer, delivered.apiKeyIds);
   const app = createIssuerApp({
@@ -35,6 +43,9 @@ export function createIssuerHandler(
     audience: delivered.audience,
     ...(options.logger ? { logger: options.logger } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.peerCertificate
+      ? { peerCertificate: options.peerCertificate }
+      : {}),
   });
-  return async (request) => app.fetch(request);
+  return async (request, env) => app.fetch(request, env);
 }

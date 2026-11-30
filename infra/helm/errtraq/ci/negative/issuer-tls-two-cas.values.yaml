@@ -1,0 +1,4 @@
+issuer:
+  tls:
+    clientCa:
+      secretName: both

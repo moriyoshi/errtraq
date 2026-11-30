@@ -1269,7 +1269,7 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
 * **Settings** (`tokenIssuer`: `publicUrl`, lifetimes, clients) are platform config, validated by the same core
   functions as on standalone, and delivered as one JSON value (`ERRTRAQ_ISSUER_CONFIG`) to the issuer function only.
   `iss` and `aud` come from the stack's `errtraq` issuer entry, so the API and the issuer cannot disagree.
-* **mTLS (opt-in, TI-g).** `tls_client_auth` and `self_signed_tls_client_auth`, only where the TLS terminator is trusted: the standalone issuer (`tokenIssuer.tls`) and Cloudflare (`request.cf.tlsClientAuth`). The certificate reaches the app through `IssuerAppOptions.peerCertificate`, never a header; other platforms refuse the methods (design 4.4.1).
+* **mTLS (opt-in, TI-g).** `tls_client_auth` and `self_signed_tls_client_auth`, only where the TLS terminator is trusted: the standalone issuer (`tokenIssuer.tls`), the Kubernetes issuer (the pod terminates TLS with Secret-mounted files; `tokenIssuer.tls { clientCa, expose }`, TLS passthrough exposure, no terminating Ingress) and Cloudflare (`request.cf.tlsClientAuth`). The certificate reaches the app through `IssuerAppOptions.peerCertificate`, never a header; other platforms refuse the methods (design 4.4.1).
 * **Client methods.** `private_key_jwt` (default), `aws-iam` and `client_secret`. `client_secret` is an explicit
   per-client opt-in and the weakest method: the stack config holds only `secretHash` (`sha256:` plus 64 hex of a 32-byte
   random secret, from `errtraq token secret generate`), verified in constant time; a request with credentials for two

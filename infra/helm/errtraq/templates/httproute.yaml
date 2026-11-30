@@ -14,6 +14,8 @@
 {{- /* The token issuer is the audience of client assertions, so it has an origin of its own. */}}
 {{- if and $issuerWorkload (not $hosts.issuer) }}{{ fail "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" }}{{ end }}
 {{- if and $issuerWorkload (or (eq (toString $hosts.issuer) (toString $hosts.api)) (eq (toString $hosts.issuer) (toString $hosts.ingest))) }}{{ fail "exposure.hosts.issuer must differ from the ingest and API hosts" }}{{ end }}
+{{- /* An issuer that terminates TLS itself is routed by a TLSRoute (issuer-tls.yaml), never an HTTPRoute. */}}
+{{- $issuerTls := and $issuerWorkload .Values.issuer.tls.enabled }}
 {{- $shared := and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
 {{- if $shared }}
 ---
@@ -83,7 +85,7 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if $issuerWorkload }}
+{{- if and $issuerWorkload (not $issuerTls) }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

@@ -346,6 +346,50 @@
             },
             "automountToken": { "type": "boolean" }
           }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "secretName": { "type": "string" },
+            "clientCa": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "secretName": { "type": "string" },
+                "configMapName": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            },
+            "expose": {
+              "enum": ["", "tls-route", "load-balancer", "node-port"]
+            },
+            "servicePort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "parentRefs": { "type": "array", "items": { "type": "object" } },
+            "tlsRouteApiVersion": { "type": "string" },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                },
+                "loadBalancerSourceRanges": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "externalTrafficPolicy": { "enum": ["", "Cluster", "Local"] },
+                "nodePort": { "type": ["integer", "null"] }
+              }
+            }
+          }
         }
       }
     },

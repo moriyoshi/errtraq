@@ -1,0 +1,25 @@
+# The same issuer behind the Gateway API: a TLSRoute on a Passthrough listener, the client CA in a
+# Secret. The API and ingest keep their HTTPRoutes.
+exposure:
+  kind: gateway-api
+  className: ""
+  tlsSecretName: ""
+  parentRefs:
+    - name: public
+      sectionName: https
+issuer:
+  tls:
+    enabled: true
+    secretName: errtraq-issuer-tls
+    clientCa:
+      enabled: true
+      secretName: errtraq-issuer-client-ca
+      key: ca.pem
+    expose: tls-route
+    parentRefs:
+      - name: public
+        sectionName: tls-passthrough
+workloads:
+  issuer:
+    env:
+      ERRTRAQ_ISSUER_TLS: "{\"certFile\":\"/var/run/errtraq/issuer-tls/tls.crt\",\"keyFile\":\"/var/run/errtraq/issuer-tls/tls.key\",\"clientCaFile\":\"/var/run/errtraq/issuer-client-ca/ca.crt\"}"

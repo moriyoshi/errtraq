@@ -24,6 +24,8 @@ import {
   listenPort,
 } from "./env.js";
 import { createArchiveCredentials } from "./identity.js";
+import type { IssuerHandlerOptions } from "./issuer-handler.js";
+import { issuerTls, issuerTlsFromEnvironment } from "./issuer-tls.js";
 import { createEnvSecretSource } from "./secrets.js";
 import { createServer } from "./server.js";
 import {
@@ -101,7 +103,11 @@ interface Built {
     signer?: PublicKeyTokenSigner;
     archive?: ArchiveStore;
   };
-  runtime(): Promise<RoleRuntime>;
+  runtime(
+    issuerPeerCertificate?: NonNullable<
+      IssuerHandlerOptions["peerCertificate"]
+    >,
+  ): Promise<RoleRuntime>;
   close(): Promise<void>;
 }
 async function build(
@@ -157,7 +163,7 @@ async function build(
   return {
     adapters,
     close: () => built.close(),
-    async runtime() {
+    async runtime(issuerPeerCertificate) {
       if (options.roles.includes("issuer")) {
         if (!adapters.signer) throw new Error("The issuer needs its signer");
         return createRoleRuntime({
@@ -167,6 +173,9 @@ async function build(
           issuer: {
             signer: adapters.signer,
             config: environment[ISSUER_CONFIG_ENV],
+            ...(issuerPeerCertificate
+              ? { peerCertificate: issuerPeerCertificate }
+              : {}),
           },
           logger,
         });
@@ -306,7 +315,24 @@ async function serve(
     process.once(signal, () => void stop(0));
   try {
     built = await build(options, environment, logger);
-    runtime = await built.runtime();
+    // The issuer terminates TLS itself when the chart mounted a certificate (design section 4.4.1):
+    // the verified client certificate then comes from the socket, never from a header.
+    const tlsConfig = options.roles.includes("issuer")
+      ? issuerTlsFromEnvironment(environment)
+      : undefined;
+    const tls = tlsConfig
+      ? await issuerTls(tlsConfig, {
+          onReloaded: () => logger.info("Issuer TLS files reloaded"),
+          onReloadError: (error) =>
+            logger.warn(
+              "Issuer TLS reload failed; keeping the previous files",
+              {
+                ...errorFields(error),
+              },
+            ),
+        })
+      : undefined;
+    runtime = await built.runtime(tls?.peerCertificate);
     // The Iceberg table is created once, idempotently, by the one workload that writes it; the
     // API and the jobs only read or append to a table that exists.
     const archive = built.adapters.archive as
@@ -318,9 +344,10 @@ async function serve(
     }
     if (runtime.fetch) {
       const fetchHandler = runtime.fetch;
-      pub = createServer((request) => fetchHandler(request), {
+      pub = createServer((request, env) => fetchHandler(request, env), {
         port: listenPort(environment),
         hostname: environment[HOST_ENV],
+        ...(tls ? { tls: tls.tls } : {}),
       });
     }
     if (runtime.pull) {

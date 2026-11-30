@@ -96,7 +96,19 @@ export default defineStack({
           scopes: ["event:read"],
           auth: { method: "private_key_jwt", jwks: clientJwks },
         },
+        // mTLS: the issuer terminates TLS in its pod and verifies against the CA the lane mounts
+        // (the lane generates the certificates; the subject is what it signs the client with).
+        {
+          id: "lane-mtls",
+          org: "default",
+          scopes: ["event:read"],
+          auth: {
+            method: "tls_client_auth",
+            subjectDn: "CN=lane-mtls,O=errtraq-lane",
+          },
+        },
       ],
+      tls: { clientCa: true },
     },
   }),
   // The same key the lane mints API tokens with (its public half is the API's `jwks` above): the

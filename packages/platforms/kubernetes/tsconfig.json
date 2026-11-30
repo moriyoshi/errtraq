@@ -3,5 +3,9 @@
   "compilerOptions": { "rootDir": "src", "outDir": "dist", "types": ["node"] },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../../core" }, { "path": "../../http" }]
+  "references": [
+    { "path": "../../core" },
+    { "path": "../../http" },
+    { "path": "../../issuer-tls" }
+  ]
 }

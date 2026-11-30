@@ -56,6 +56,11 @@ import {
   createIngestApp,
   createIssuerApp,
 } from "@moriyoshi/errtraq-http";
+import {
+  type IssuerTlsConfig,
+  issuerTlsOptions,
+  peerCertificateFrom,
+} from "@moriyoshi/errtraq-issuer-tls";
 import { create as createSecretSigner } from "@moriyoshi/errtraq-signer-secret";
 import { Hono } from "hono";
 import {
@@ -64,11 +69,6 @@ import {
   DEV_ISSUER_PATH,
   DEV_SUBJECT,
 } from "./dev-issuer.js";
-import {
-  type IssuerTlsConfig,
-  issuerTlsOptions,
-  peerCertificateFrom,
-} from "./issuer-tls.js";
 import {
   configSchema,
   devIssuerProblem,

@@ -8,7 +8,33 @@ metadata:
   name: {{ include "errtraq.workloadName" (dict "root" $root "name" $name) }}
   labels:
     {{- include "errtraq.labels" (dict "root" $root "name" $name) | nindent 4 }}
+  {{- if and (include "errtraq.issuerTls" (dict "root" $root "workload" $w)) $root.Values.issuer.tls.service.annotations }}
+  annotations:
+    {{- toYaml $root.Values.issuer.tls.service.annotations | nindent 4 }}
+  {{- end }}
 spec:
+  {{- if include "errtraq.issuerTls" (dict "root" $root "workload" $w) }}
+  {{- /* The issuer terminates TLS itself: the Service passes the TLS port straight through (it is never behind an Ingress). */}}
+  {{- $tls := $root.Values.issuer.tls }}
+  type: {{ if eq $tls.expose "load-balancer" }}LoadBalancer{{ else if eq $tls.expose "node-port" }}NodePort{{ else }}ClusterIP{{ end }}
+  {{- if and (eq $tls.expose "load-balancer") $tls.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml $tls.service.loadBalancerSourceRanges | nindent 4 }}
+  {{- end }}
+  {{- if and (has $tls.expose (list "load-balancer" "node-port")) $tls.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ $tls.service.externalTrafficPolicy }}
+  {{- end }}
+  selector:
+    {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ $tls.servicePort }}
+      targetPort: http
+      protocol: TCP
+      {{- if and (eq $tls.expose "node-port") $tls.service.nodePort }}
+      nodePort: {{ $tls.service.nodePort }}
+      {{- end }}
+  {{- else }}
   type: ClusterIP
   selector:
     {{- include "errtraq.selectorLabels" (dict "root" $root "name" $name) | nindent 4 }}
@@ -17,5 +43,6 @@ spec:
       port: {{ $w.port }}
       targetPort: http
       protocol: TCP
+  {{- end }}
 {{- end }}
 {{- end }}

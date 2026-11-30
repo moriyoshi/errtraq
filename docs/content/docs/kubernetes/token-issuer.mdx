@@ -112,10 +112,65 @@ credentials five minutes before they expire.
 
 ## Client certificates
 
-Not available yet. mTLS here would mean the issuer terminating TLS in the pod (the chart does not mount a TLS Secret
-or pass TLS through the ingress yet); a certificate forwarded by an ingress is never trusted. A client with an mTLS
-method fails stack validation and the pod would refuse to start. See
+Opt-in, and only with the issuer terminating TLS in its own pod. A client certificate cannot cross an Ingress or a
+load balancer that terminates TLS, and a certificate forwarded in a header is never trusted, so the stack refuses an
+mTLS client (`tls_client_auth` or `self_signed_tls_client_auth`) unless `tokenIssuer.tls` says how the pod gets its
+certificate and how the TLS connection reaches it. The methods themselves are described in
 [Client certificates (mTLS)](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
+```ts
+tokenIssuer: {
+  publicUrl: "https://tokens.example.com",
+  clients: [
+    { id: "ci", org: "my-org", scopes: ["event:write"],
+      auth: { method: "tls_client_auth", subjectDn: "CN=ci,O=Acme" } },
+  ],
+  // clientCa: mount a client CA (needed by tls_client_auth, refused otherwise).
+  // expose: how clients reach the pod without anything terminating TLS on the way.
+  tls: { clientCa: true, expose: "tls-route" }, // or "load-balancer" or "node-port"
+},
+```
+
+The stack config names no file and no Secret: the pod always reads `/var/run/errtraq/issuer-tls/tls.crt` and
+`tls.key`, and (with `clientCa`) `/var/run/errtraq/issuer-client-ca/ca.crt`, and the chart mounts them. You choose the
+Secret and ConfigMap names at install:
+
+```yaml
+issuer:
+  tls:
+    secretName: errtraq-issuer-tls          # a kubernetes.io/tls Secret: tls.crt, tls.key
+    clientCa:
+      configMapName: errtraq-issuer-client-ca   # or secretName; key defaults to ca.crt
+```
+
+- Only the issuer pod mounts them (the mounts are read-only, mode 0440, with an `fsGroup` on that pod alone), and no
+  other pod receives `ERRTRAQ_ISSUER_TLS`. The client CA is the only trust anchor; the system roots are never used. The
+  probe port stays plain HTTP and is never exposed, so the kubelet probes work unchanged.
+- The issuer Service exposes the TLS port as `https` on port 443 (`issuer.tls.servicePort`) and the pod serves TLS on
+  its usual port.
+- Exposure never terminates TLS. `tokenIssuer.tls.expose` picks one:
+  - `tls-route` (Gateway API, `exposure.kind: gateway-api`): the chart renders a `TLSRoute` on the issuer host. Its
+    listener must be `protocol: TLS` with `tls.mode: Passthrough`; an HTTPS listener would terminate TLS and drop the
+    certificate. Name that listener in `issuer.tls.parentRefs` (default: `exposure.parentRefs`).
+    `issuer.tls.tlsRouteApiVersion` follows the Gateway API your cluster serves (default
+    `gateway.networking.k8s.io/v1alpha2`). The API and ingest keep their `HTTPRoute`s.
+  - `load-balancer` or `node-port`: the issuer Service becomes a `LoadBalancer` (`issuer.tls.service.annotations` and
+    `loadBalancerSourceRanges`) or a `NodePort` (`issuer.tls.service.nodePort`); point the issuer host at it. The
+    issuer is then left out of the Ingress. List the load balancer's sources in `networkPolicy.ingressFrom`.
+  - nothing, only without `exposure`: the issuer Service stays `ClusterIP` and you expose it yourself, with something
+    that passes TLS through.
+- An Ingress is refused for such an issuer, at stack validation (`expose` must be `load-balancer` or `node-port`) and
+  again when the chart renders: an Ingress terminates TLS, so the certificate would never reach the pod. Some
+  controllers can pass TLS through by SNI (`ssl-passthrough`); that is not modelled here, use a `TLSRoute` or a Service.
+- The NetworkPolicy is unchanged: the same `networkPolicy.ingressFrom` sources reach the issuer pod's port.
+- Rotation: replace the Secret (and the CA). The issuer re-reads the three files every minute and swaps its
+  certificate for new connections without a restart; the kubelet refreshes a mounted Secret within about a minute, so
+  expect two. A reload that fails (an unreadable or half-written file) logs a warning and keeps the previous
+  certificate. `kubectl rollout restart` is the fallback. Revoking a client is removing its entry and redeploying.
+- Tested: real TLS handshakes against the issuer handler (a client chaining to the CA, a pinned self-signed
+  certificate, another CA, an expired certificate, no certificate, forged forwarding headers, a rotated server
+  certificate) and, in the opt-in local-cluster lane, the same through a port-forward to the pod. Not tested against a
+  Gateway controller, a cloud load balancer or a real `TLSRoute`.
 
 ## Operating it
 

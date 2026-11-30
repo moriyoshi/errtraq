@@ -171,6 +171,34 @@ affinity:
 {{- end }}
 {{- end -}}
 
+{{/* "true" when this workload is the token issuer and terminates TLS in its pod (issuer.tls.enabled): root context and workload. */}}
+{{- define "errtraq.issuerTls" -}}
+{{- if and (has "issuer" .workload.roles) .root.Values.issuer.tls.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/* Checks of issuer.tls that fail the render rather than expose an unusable or leaking issuer. */}}
+{{- define "errtraq.issuerTlsChecks" -}}
+{{- $tls := .Values.issuer.tls -}}
+{{- $_ := required "issuer.tls.secretName is required: the kubernetes.io/tls Secret (tls.crt, tls.key) of the issuer's server certificate" $tls.secretName -}}
+{{- if $tls.clientCa.enabled -}}
+{{- if not (or $tls.clientCa.secretName $tls.clientCa.configMapName) -}}{{- fail "issuer.tls.clientCa needs secretName or configMapName: the CA the client certificates chain to" -}}{{- end -}}
+{{- if and $tls.clientCa.secretName $tls.clientCa.configMapName -}}{{- fail "issuer.tls.clientCa takes secretName or configMapName, not both" -}}{{- end -}}
+{{- end -}}
+{{- $kind := .Values.exposure.kind -}}
+{{- if and (eq $kind "ingress") (not (has $tls.expose (list "load-balancer" "node-port"))) -}}
+{{- fail "an Ingress terminates TLS, so a client certificate would never reach the issuer pod: with exposure.kind ingress set issuer.tls.expose to load-balancer or node-port (the issuer is then left out of the Ingress)" -}}
+{{- end -}}
+{{- if and (eq $kind "gateway-api") (not $tls.expose) -}}
+{{- fail "issuer.tls.expose is required with exposure.kind gateway-api: tls-route (a TLSRoute on a Passthrough listener), load-balancer or node-port" -}}
+{{- end -}}
+{{- if and (eq $tls.expose "tls-route") (ne $kind "gateway-api") -}}
+{{- fail "issuer.tls.expose tls-route needs exposure.kind gateway-api" -}}
+{{- end -}}
+{{- if and (not $kind) $tls.expose (eq $tls.expose "tls-route") -}}
+{{- fail "issuer.tls.expose tls-route needs exposure.kind gateway-api" -}}
+{{- end -}}
+{{- end -}}
+
 {{/* One container; `command` is a list, `workload` the values block, `probes` selects the probe set, `identity` the decoded workload identity (or empty). */}}
 {{- define "errtraq.container" -}}
 {{- $w := .workload -}}
@@ -255,6 +283,17 @@ affinity:
       mountPath: /var/run/secrets/errtraq/aws
       readOnly: true
     {{- end }}
+    {{- if include "errtraq.issuerTls" (dict "root" .root "workload" $w) }}
+    {{- /* The issuer's server certificate and key, and the client CA: this pod only. */}}
+    - name: errtraq-issuer-tls
+      mountPath: /var/run/errtraq/issuer-tls
+      readOnly: true
+    {{- if .root.Values.issuer.tls.clientCa.enabled }}
+    - name: errtraq-issuer-client-ca
+      mountPath: /var/run/errtraq/issuer-client-ca
+      readOnly: true
+    {{- end }}
+    {{- end }}
 {{- end -}}
 
 {{/* `/tmp` of a pod: the chart default, or the workload's own (the archive engine keeps its home and spill files there). `identity` adds the audience-bound token of the web identity mode. */}}
@@ -272,6 +311,37 @@ affinity:
           audience: {{ .identity.audience | quote }}
           expirationSeconds: {{ .identity.tokenExpirationSeconds }}
           path: token
+{{- end }}
+{{- if include "errtraq.issuerTls" (dict "root" .root "workload" .workload) }}
+{{- /* Mode 0440 with the pod's fsGroup (deployment.yaml): the key is readable by the issuer's group only. */}}
+- name: errtraq-issuer-tls
+  secret:
+    secretName: {{ .root.Values.issuer.tls.secretName | quote }}
+    defaultMode: 288
+    items:
+      - key: tls.crt
+        path: tls.crt
+      - key: tls.key
+        path: tls.key
+{{- if .root.Values.issuer.tls.clientCa.enabled }}
+{{- $ca := .root.Values.issuer.tls.clientCa }}
+- name: errtraq-issuer-client-ca
+  {{- if $ca.secretName }}
+  secret:
+    secretName: {{ $ca.secretName | quote }}
+    defaultMode: 288
+    items:
+      - key: {{ $ca.key | quote }}
+        path: ca.crt
+  {{- else }}
+  configMap:
+    name: {{ $ca.configMapName | quote }}
+    defaultMode: 288
+    items:
+      - key: {{ $ca.key | quote }}
+        path: ca.crt
+  {{- end }}
+{{- end }}
 {{- end }}
 {{- end -}}
 

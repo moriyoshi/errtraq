@@ -1,0 +1,20 @@
+# An issuer that terminates TLS itself, for mTLS clients (stack-derived part: the env entry and the
+# `issuer.tls` switches; the Secret and ConfigMap names are the operator's). Behind an Ingress
+# stack the issuer is served by its own LoadBalancer Service and is left out of the Ingress.
+issuer:
+  tls:
+    enabled: true
+    secretName: errtraq-issuer-tls
+    clientCa:
+      enabled: true
+      configMapName: errtraq-issuer-client-ca
+    expose: load-balancer
+    service:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-type: nlb
+      loadBalancerSourceRanges:
+        - 203.0.113.0/24
+workloads:
+  issuer:
+    env:
+      ERRTRAQ_ISSUER_TLS: "{\"certFile\":\"/var/run/errtraq/issuer-tls/tls.crt\",\"keyFile\":\"/var/run/errtraq/issuer-tls/tls.key\",\"clientCaFile\":\"/var/run/errtraq/issuer-client-ca/ca.crt\"}"

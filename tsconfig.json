@@ -5,6 +5,9 @@
       "path": "./packages/aws-signing"
     },
     {
+      "path": "./packages/issuer-tls"
+    },
+    {
       "path": "./packages/gcp-auth"
     },
     {

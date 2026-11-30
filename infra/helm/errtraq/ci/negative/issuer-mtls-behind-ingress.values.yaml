@@ -1,0 +1,4 @@
+# An mTLS issuer cannot be served by a terminating Ingress.
+issuer:
+  tls:
+    expose: ""

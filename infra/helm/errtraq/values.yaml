@@ -134,6 +134,39 @@ issuer:
     # token). EKS Pod Identity, IRSA and GKE Workload Identity inject what they need themselves, so
     # most clusters leave this off; turn it on only for an identity setup that reads the default token.
     automountToken: false
+  # mTLS client certificates (tls_client_auth, self_signed_tls_client_auth) need the issuer to
+  # terminate TLS itself: a certificate cannot cross an Ingress or a load balancer that terminates
+  # it, and a forwarded certificate header is never trusted. The generated values set `enabled`,
+  # `clientCa.enabled` and `expose` (from tokenIssuer.tls of the stack); the Secret names are yours.
+  # What this mounts goes into the issuer pod only. The probe port stays plain HTTP.
+  tls:
+    enabled: false
+    # A kubernetes.io/tls Secret (tls.crt, tls.key) in the release namespace. Required when enabled.
+    # The files are re-read every minute: rotate the Secret and the issuer picks it up without a restart.
+    secretName: ""
+    # The CA the client certificates chain to (tls_client_auth). Name a ConfigMap or a Secret.
+    clientCa:
+      enabled: false
+      secretName: ""
+      configMapName: ""
+      key: ca.crt
+    # How the TLS port reaches clients without being terminated on the way:
+    #   tls-route       a Gateway API TLSRoute on a Passthrough listener (exposure.kind gateway-api)
+    #   load-balancer   a LoadBalancer Service on port `servicePort`
+    #   node-port       a NodePort Service
+    #   ""              the ClusterIP Service only; you expose it yourself (no exposure.kind)
+    # An Ingress is refused: it terminates TLS, so the client certificate would never reach the pod.
+    expose: ""
+    servicePort: 443
+    # tls-route: parents of the TLSRoute (the Passthrough listener); default exposure.parentRefs.
+    parentRefs: []
+    tlsRouteApiVersion: gateway.networking.k8s.io/v1alpha2
+    service:
+      annotations: {}
+      # load-balancer: restrict the callers when the cloud supports it.
+      loadBalancerSourceRanges: []
+      externalTrafficPolicy: ""
+      nodePort: null
 
 securityContext:
   runAsUser: 1000
