@@ -32,11 +32,18 @@ pnpm exec errtraq bootstrap --remote --stack stacks/cloudflare-bootstrap.ts \
   --org my-org --project my-project --ingest-url https://ingest.example.com
 ```
 
+If a call fails with 503 and "no ERRTRAQ_BOOTSTRAP_TOKEN secret" right after you set the token, the secret has not
+reached every Worker instance yet: retry after a minute.
+
 `migrate` creates or upgrades the store and KV schemas; schemas are never created on a cold start. `bootstrap --remote`
 migrates and then creates the organization, project and DSN idempotently, and prints the DSN (the project key is public
 by design). A deployment has one bootstrap identity: running again with the same inputs returns the same DSN, and
-different inputs are rejected. Rerun `migrate` to recover from an interrupted first migration. Afterwards you can remove
-the `bootstrap` role from the stack, or keep it on an operator-only hostname.
+different inputs are rejected. Rerun `migrate` to recover from an interrupted first migration.
+
+Afterwards, close the bootstrap Worker's public route: remove `bootstrap` from `exposure` (and the `bootstrap_url`
+output) and apply. The Worker and its token stay, with no route, until you need it again for a later `migrate`; add the
+`exposure` entry back for that. You can also remove the `bootstrap` role entirely, or keep the route on an operator-only
+hostname.
 
 ## Send the first event
 

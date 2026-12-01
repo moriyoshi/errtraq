@@ -36,5 +36,8 @@ export default defineStack({
   outputs: {
     ingest_url: output("platform", "ingest_url"),
     api_url: output("platform", "api_url"),
+    bootstrap_url: output("platform", "bootstrap_url"),
+    script_names: output("platform", "script_names"),
+    secret_names: output("platform", "secret_names"),
   },
 });

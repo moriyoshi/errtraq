@@ -1,7 +1,9 @@
 # Cloudflare Workers deployment runbook (operator)
 
-Status: prepared in M6i (2026-11-28), not yet run. **No agent runs anything in this document**: it touches a real Cloudflare
-account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
+Status: prepared in M6i (2026-11-28). Run 1 on 2026-12-01 (stack `cfv1`, `workers.dev` routes, owner's disposable account;
+an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 / 11.2 done, see the JOURNAL entries of that
+date; 11.3 and 11.4 not run. **No agent runs anything in this document without the owner's explicit approval**: it touches
+a real Cloudflare account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
 (section 11) that the emulated run (`CLOUDFLARE_EMULATOR_GAPS.md`) cannot give. It is the Cloudflare analogue of
 `M3H_RUN3_PLAN.md` and `G8_RUN1_PLAN.md`. Use a disposable account or zone first.
 
@@ -16,6 +18,10 @@ hostnames and zone ids; the examples validate with placeholders only.
 - An API token for Terraform in `CLOUDFLARE_API_TOKEN`, with Workers Scripts Write, D1 Write, Workers R2 Storage Write, Queues
   Write, Workers Routes or custom domain edit on the zone and, for the UI, Access edit; plus, for the archive, R2 Data Catalog
   write. The modules take no credential themselves. Terraform state and the token are yours to keep safe.
+- On a new account, two dashboard steps the API cannot do: enable R2 (until then every R2 call fails with "Please enable
+  R2 through the Cloudflare Dashboard"), and open Workers & Pages once to create the account's `workers.dev` subdomain
+  (`GET /accounts/<id>/workers/subdomain` returns it; it is the `workersDevSubdomain` value). An account-owned API token
+  verifies at `/accounts/<id>/tokens/verify`, not `/user/tokens/verify`.
 - Node `^22.18.0 || >=23.6.0`, pnpm, Terraform (the modules are validated at provider `cloudflare/cloudflare` 5.29.0, pinned `~> 5.29`).
 - Decide up front, because they are immutable in practice: D1 `primary_location_hint` or `jurisdiction`, the R2 `location` and
   `jurisdiction`, the stack name (resource names derive from it), and `protection = "production"` (default, `prevent_destroy`) or
@@ -58,7 +64,12 @@ unverified ordering items of section 11):
    stateful resources (find the module addresses in the plan).
 2. A full `terraform apply`.
 3. Record the outputs: `ingest_url`, `api_url`, `bootstrap_url` (when the bootstrap role is deployed), `script_names` and
-   `secret_names`.
+   `secret_names`. The root has only the outputs the stack declares in `outputs`; the example stacks declare them (run 1
+   found they did not).
+4. A second `terraform plan` must report no changes (run 1 fixed three perpetual diffs in 8577b8c).
+
+New `workers.dev` routes and cron triggers take time to reach the edge: in run 1 the api and bootstrap hostnames answered
+a plain `error code: 1042` 404 for about 9 minutes (ingest worked at once), and the first `*/5` tick did not fire.
 
 Stateful resources are created with `prevent_destroy` in production mode. Terraform sets no `secret_text` binding;
 `keep_bindings = ["secret_text"]` on each script stops later applies from removing the ones you set below.
@@ -82,6 +93,9 @@ npx wrangler secret put <NAME> --name <script-name>
 | Alert channel secrets (for example `ERRTRAQ_SECRET_ALERTS_OPS`) | the `notifier` Worker only (alerts stacks) | The destination URL of a channel (and, for a webhook, its signing secret), one secret per `urlRef` and `signingSecretRef` of the stack's `alerts.channels`; the name is the reference. The URL must be https, a public host name, no credentials; a Slack, Discord or Teams incoming-webhook URL is itself the secret. No other Worker holds them. |
 | `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` | `archive` (a token that can write the catalog) and `api` (a read-only token) | R2 Data Catalog API tokens (section 8). Set a different token per Worker. |
 
+A new secret reaches the Worker's instances gradually: in run 1 one `migrate` passed and the next `bootstrap` still got
+503 "no token" for about a minute. Retry.
+
 Auth configuration (`ERRTRAQ_AUTH_CONFIG`, from the stack's `issuers` and `proxyAuth`) is a plain variable, not a secret: it
 carries public keys and rules only. Check that `secret_names` lists no binding you have not set: a missing secret fails at the
 first request that needs it. Re-run `terraform plan` after setting them: it must show no change to bindings.
@@ -92,6 +106,9 @@ first request that needs it. Re-run `terraform plan` after setting them: it must
 curl -i https://<ingest host>/_errtraq/health        # 200
 curl -i -X POST https://<bootstrap host>/_errtraq/migrate    # 401 without the token
 ```
+
+Before the route has propagated both answer Cloudflare's plain-text 404 (`error code: 1042`); before the secret is live
+the second answers 503.
 
 ## 7. Migrate and bootstrap
 
@@ -108,8 +125,10 @@ pnpm exec errtraq bootstrap --remote --stack <your-stack>.ts --service-url <boot
 
 The bootstrap prints the project's DSN (the project key is public by design). A deployment has exactly one bootstrap identity: a
 second run with the same inputs returns the same DSN; different inputs are rejected ("Bootstrap secret does not match this
-deployment"). Re-running `migrate` is the recovery for an interrupted first migration. After bootstrap you may remove the
-`bootstrap` role (and its Worker) from the stack, or keep it on an operator-only hostname.
+deployment"). Re-running `migrate` is the recovery for an interrupted first migration. After bootstrap, remove the
+`bootstrap` entry from `exposure` (and the `bootstrap_url` output) and apply: the Worker keeps its secret and has no public
+route (run 1: subdomain `enabled: false`, public 404, `secret_text` still bound). Or remove the role, or keep it on an
+operator-only hostname.
 
 ## 8. The first SDK event
 
@@ -182,6 +201,10 @@ Record each outcome as a dated `JOURNAL.md` entry; expected results are in the r
 | Provider 5.29 behaviours: `cloudflare_d1_database` `num_tables` deprecation, `prevent_destroy` literals | No new deprecation failure on `plan`. |
 | Startup CPU and bundle size of the roughly 1 MB bundles | No "script startup exceeded CPU time limit" on any Worker; record `cpu_ms` headroom. |
 
+Run 1 (2026-12-01): all pass on `workers.dev` routes, after 8577b8c fixed three perpetual diffs (R2 lifecycle rule order,
+D1 `read_replication`). Bundles about 1.0 MB raw, 250 KB gzipped; CPU p99 at most 70 ms per Worker. `keep_bindings` held
+across a re-upload of every script (metadata change, same bundle code). Custom domains not tried (no zone).
+
 ### 11.2 Data plane (M6c to M6g)
 
 | Check | Pass |
@@ -193,6 +216,13 @@ Record each outcome as a dated `JOURNAL.md` entry; expected results are in the r
 | Duplicate event id replay | Count unchanged. |
 | D1 limits: a very large event, many statements in one batch | Within the documented limits or rejected with a clear error, never silently truncated. |
 | Cron jobs | Each schedule fires on time; retention and housekeeping run once per tick under the lease. |
+
+Run 1 (2026-12-01): the default ingest limit held at exactly 60 of 500 concurrent requests; with the limit off 500
+concurrent events counted exactly 500 (no D1 conflicts surfaced); paused delivery then resume recorded every event once,
+DLQ untouched; duplicate ids counted once; events over 128,000 bytes go to R2 (D1 keeps a 320-byte row), 2 MB gets 413;
+500 distinct issues in one burst all created. Cron: each schedule once per tick, 0 to 3 s late. The stack has no archive,
+so no cron lease applies (that is 11.4). Defaults kept (`batch_size` 10, `max_wait_time_ms` 5000, automatic concurrency).
+**Open**: R2 overflow deletion by retention (needs `retentionDays` 1 set in the D1 `projects` row and a day's wait).
 
 ### 11.3 UI, Access and CORS (M6h)
 

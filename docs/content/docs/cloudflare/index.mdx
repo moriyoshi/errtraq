@@ -11,9 +11,10 @@ KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled 
 <StackDiagram name="cloudflare" />
 
 <Callout type="warn">
-The Cloudflare adapters pass their contract tests on Miniflare, the real Sentry SDKs work end to end against the
-emulated stack, and the generated Terraform validates offline. It has not yet been applied to a real Cloudflare
-account, and errtraq is pre-release software. Use a disposable account or zone first.
+The base stack with the bootstrap role has been applied to a real Cloudflare account on `workers.dev` routes: ingest,
+queue delivery, recording in D1, R2 overflow, cron and the API worked end to end, under load and with queue delivery
+paused. The UI with Cloudflare Access, custom domains and the archive have not yet run on a real account, and errtraq is
+pre-release software. Use a disposable account or zone first.
 </Callout>
 
 ## What to expect
@@ -58,6 +59,9 @@ Create the schema, the first organization, project and DSN through the bootstrap
 - A Cloudflare account on a plan that allows Workers, D1, R2 and Queues (Queues needs the Workers Paid plan), and a zone
   whose DNS Cloudflare serves for the custom hostnames. Without a zone you can expose a Worker on a `workers.dev`
   subdomain of the account.
+- Two one-time steps in the dashboard on a new account: enable R2 (until then the API refuses every R2 call, so the
+  apply fails), and open **Workers & Pages** once, which creates the account's `workers.dev` subdomain. That subdomain
+  is the `workersDevSubdomain` value for `exposure`.
 - A Cloudflare API token for Terraform in `CLOUDFLARE_API_TOKEN` with Workers Scripts, D1, R2 and Queues write, plus
   Workers routes or custom domain edit on the zone. The UI with Cloudflare Access needs Access edit, and the archive
   needs R2 Data Catalog write. The generated modules take no credential themselves.

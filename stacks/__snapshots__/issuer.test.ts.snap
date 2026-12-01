@@ -588,6 +588,12 @@ exports[`the issuer role on cloudflare > renders the issuer settings and the sig
     },
     "issuer_url": {
       "value": "\${module.platform.issuer_url}"
+    },
+    "script_names": {
+      "value": "\${module.platform.script_names}"
+    },
+    "secret_names": {
+      "value": "\${module.platform.secret_names}"
     }
   }
 }

@@ -45,11 +45,27 @@ scripts need the database ids, bucket names and queue names, and the queue consu
 Only the roles you expose are reachable. Every Worker has its `workers.dev` route turned off unless you name a
 `workersDevSubdomain` for it, and a Worker with no `exposure` entry has no public route at all.
 
+New routes take a while to reach Cloudflare's edge. On a fresh account some `workers.dev` hostnames answered with a plain
+`error code: 1042` 404 for about ten minutes after the apply while others worked at once, and the first scheduled cron
+tick after the trigger was created did not fire. Wait before treating either as a deployment fault.
+
+A second `terraform plan` right after the apply should report no changes.
+
 ### Outputs
 
-`ingest_url` and `api_url` are the public URLs; `bootstrap_url` appears when the bootstrap role is deployed. The
-`script_names` output lists each Worker's script name (`<stack>-<function id>`) and `secret_names` lists, for each
-Worker, the secret bindings you must set.
+The root has the outputs the stack declares in `outputs`. `ingest_url` and `api_url` are the public URLs, and
+`bootstrap_url` is there when the bootstrap role is exposed. `script_names` lists each Worker's script name
+(`<stack>-<function id>`) and `secret_names` lists, for each Worker, the secret bindings you must set. The example stacks
+declare all of them; in your own stack, keep these lines:
+
+```ts
+outputs: {
+  ingest_url: output("platform", "ingest_url"),
+  api_url: output("platform", "api_url"),
+  script_names: output("platform", "script_names"),
+  secret_names: output("platform", "secret_names"),
+},
+```
 
 ## Set the secrets
 
@@ -69,6 +85,9 @@ npx wrangler secret put <NAME> --name <script-name>
 
 The module keeps secret bindings across later applies, so setting them once is enough. After setting them, `terraform plan`
 should show no change to bindings. A secret that is missing fails at the first request that needs it.
+
+A new secret does not reach every Worker instance at once. For about a minute after setting it, some requests may still
+behave as if it were missing (the bootstrap Worker answers 503); retry.
 
 ## Health check
 
