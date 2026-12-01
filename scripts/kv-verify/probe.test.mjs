@@ -80,6 +80,7 @@ describe("parseConfig", () => {
     expect(() => parseConfig({ target: "url", steps: ["flushall"] })).toThrow(
       /steps/,
     );
+    expect(() => parseConfig({ target: "url", holdMs: -1 })).toThrow(/holdMs/);
   });
 });
 
@@ -245,6 +246,75 @@ describe("runProbe (fake server)", () => {
     expect(report.steps[0]).toMatchObject({ step: "connect", status: "FAIL" });
     expect(report.steps.slice(1).every((s) => s.status === "SKIP")).toBe(true);
     expect(formatReport(report)[0]).toMatch(/^FAIL connect/);
+  });
+
+  it("holds the raw connection and reads until holdMs has passed", async () => {
+    const server = fakeServer({
+      allowed: allowedCommands(["read", "write", "delete"]),
+    });
+    let clock = 0;
+    const timing = {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    };
+    const report = await runProbe(
+      { target: "url", holdMs: 180000, steps: ["connect", "hold"] },
+      {
+        environment: env,
+        connect: server.client,
+        raw: server.client,
+        ...timing,
+      },
+    );
+    const hold = report.steps.find((s) => s.step === "hold");
+    expect(hold.status).toBe("PASS");
+    expect(hold.detail).toMatch(/^4 reads over 3 min, 0 reconnects/);
+
+    // A read that fails mid-hold (the server dropped the connection) fails the step.
+    let reads = 0;
+    const dropping = (target) => {
+      const client = server.client(target);
+      return {
+        ...client,
+        send: async (key, args) => {
+          if (args[0] === "GET" && ++reads === 3)
+            throw new Error("Socket closed unexpectedly");
+          return client.send(key, args);
+        },
+      };
+    };
+    clock = 0;
+    const failed = await runProbe(
+      { target: "url", holdMs: 180000, steps: ["connect", "hold"] },
+      { environment: env, connect: server.client, raw: dropping, ...timing },
+    );
+    expect(failed.steps.find((s) => s.step === "hold")).toMatchObject({
+      status: "FAIL",
+      detail: expect.stringMatching(/^after 2 reads/),
+    });
+  });
+
+  it("fails connect, not the run, when a binding is missing", async () => {
+    const report = await runProbe(
+      { target: "memorystore", steps: ["connect", "acl"] },
+      { environment: {}, accessToken: async () => "t" },
+    );
+    expect(report.steps[0]).toMatchObject({
+      step: "connect",
+      status: "FAIL",
+      detail: expect.stringMatching(/ERRTRAQ_KV_REDIS_/),
+    });
+  });
+
+  it("skips hold without holdMs", async () => {
+    const server = fakeServer({ allowed: allowedCommands(["read"]) });
+    const report = await runProbe(
+      { target: "url", capabilities: ["read"], steps: ["connect", "hold"] },
+      { environment: env, connect: server.client, raw: server.client },
+    );
+    expect(report.steps.find((s) => s.step === "hold").status).toBe("SKIP");
   });
 
   it("passes wrong-user when the other user is refused", async () => {

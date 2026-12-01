@@ -66,6 +66,9 @@ Memorystore node bill from creation until deletion, used or not.
     whose endpoint is an IP).
   - `wrong-user`: connecting as `wrongUser`, a user the execution role's policy does not name, must be refused.
   - `other-client-mode`: the other client mode (standalone or cluster), recorded as INFO.
+  - `hold`: with `holdMs`, the raw connection stays open and reads every `holdIntervalMs` (default one minute);
+    PASS when every read succeeds with no reconnect, and the detail counts the token fetches. For the Memorystore
+    token lifetime (C5): `holdMs` 4200000 in a job with a 90-minute task timeout. SKIP without `holdMs`.
   The probe input is JSON, for example
   `{"target":"elasticache","region":"<region>","keyPrefix":"","user":"<name>-kv-api","capabilities":["read"],"wrongUser":"<name>-kv-ingest"}`.
   `target` is `elasticache`, `memorydb`, `memorystore` or `url` (the local lane).
@@ -167,7 +170,7 @@ bootstrap, ingest e2e with the `scripts/gcp-verify` `sdk` probe.
 | C2 | Service connection policy (README 2) | inspect the endpoint's subnetwork; plan a second stack on the same network with `createConnectionPolicy: true` | the endpoint is in the policy's subnetwork; the second policy is refused (then `false` works) |
 | C3 | Role and condition (README 3) | `gcloud projects get-iam-policy`; probe from a service account with the grant on a different instance | the conditioned grant exists; the other instance refuses |
 | C4 | Discovery endpoint and CA (README 4, 6) | probe with the module's outputs | the discovery address connects; TLS verifies against `managed_server_ca` (record whether `servername` was needed) |
-| C5 | AUTH user and token (README 5) | probe connects as `default` with the access token; keep a connection over the token lifetime (about 1 h) | `AUTH` succeeds; the connection survives (the runtime re-AUTHs before expiry) |
+| C5 | AUTH user and token (README 5) | probe connects as `default` with the access token; probe `hold` keeps a connection for 70 minutes, over the token lifetime (about 1 h) | `AUTH` succeeds; the connection survives (the runtime re-AUTHs before expiry) |
 | C6 | Commands (README 7) | probe | `PEXPIRE ... NX` and `EVAL` pass |
 | C7 | Egress (section 13.13, private-network README) | services with `private-ranges-only`; `api` fetches a remote JWKS; Firestore and Pub/Sub work | all pass with no Cloud NAT |
 | C8 | Subnet sizing | scale ingest to its max instances; read the subnetwork's used addresses | recorded against the `/24` default |

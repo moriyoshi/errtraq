@@ -1,4 +1,4 @@
-import { formatReport, runProbe } from "./probe.mjs";
+import { formatReport, parseConfig, runProbe } from "./probe.mjs";
 
 /**
  * Cloud Run job (and command line) entry of the KV probe (Memorystore; also any target from a
@@ -10,6 +10,12 @@ try {
   config = JSON.parse(process.env.KV_PROBE_CONFIG ?? "");
 } catch {
   console.error("Set KV_PROBE_CONFIG to the probe config JSON");
+  process.exit(2);
+}
+try {
+  parseConfig(config);
+} catch (error) {
+  console.error(`Bad KV_PROBE_CONFIG: ${error.message}`);
   process.exit(2);
 }
 const report = await runProbe(config);

@@ -40,6 +40,7 @@ export const STEPS = [
   "tls-by-ip",
   "wrong-user",
   "other-client-mode",
+  "hold",
 ];
 const BINDING_NAMES = [
   "ERRTRAQ_KV_REDIS_HOST",
@@ -78,6 +79,12 @@ export function parseConfig(input = {}) {
   const steps = config.steps ?? STEPS;
   if (!Array.isArray(steps) || steps.some((s) => !STEPS.includes(s)))
     throw new Error(`steps must be a subset of ${STEPS.join(", ")}`);
+  for (const name of ["holdMs", "holdIntervalMs"])
+    if (
+      config[name] !== undefined &&
+      !(Number.isSafeInteger(config[name]) && config[name] > 0)
+    )
+      throw new Error(`${name} must be a positive integer`);
   for (const name of ["keyPrefix", "user", "cacheName", "wrongUser"])
     if (config[name] !== undefined && typeof config[name] !== "string")
       throw new Error(`${name} must be a string`);
@@ -95,6 +102,8 @@ export function parseConfig(input = {}) {
     ...(config.wrongUser ? { wrongUser: config.wrongUser } : {}),
     ...(config.servername ? { servername: config.servername } : {}),
     ttlWaitMs: config.ttlWaitMs ?? 2500,
+    ...(config.holdMs ? { holdMs: config.holdMs } : {}),
+    holdIntervalMs: config.holdIntervalMs ?? 60000,
   };
 }
 
@@ -280,6 +289,15 @@ export async function runProbe(input, dependencies = {}) {
     });
     accessToken = () => tokens.getAccessToken([CLOUD_PLATFORM]);
   }
+  // Counted for the hold step: a fresh token on a live connection shows the runtime's refresh.
+  let tokenFetches = 0;
+  if (accessToken) {
+    const fetchToken = accessToken;
+    accessToken = () => {
+      tokenFetches += 1;
+      return fetchToken();
+    };
+  }
   const results = [];
   const record = (step, status, detail, ms) =>
     results.push({
@@ -319,10 +337,11 @@ export async function runProbe(input, dependencies = {}) {
   const can = (capability) => config.capabilities.includes(capability);
 
   try {
-    const main = adapter();
-    // connect: the adapter opens, authenticates and reads once.
+    // connect: the adapter opens, authenticates and reads once (a missing binding fails here too).
+    let main;
     let started = now();
     try {
+      main = adapter();
       await main.kv.get(`${run}connect`);
       record(
         "connect",
@@ -339,7 +358,9 @@ export async function runProbe(input, dependencies = {}) {
     // handshake: a raw connection of the configured client mode (the cluster client asks for the
     // topology on connect), which the per-command checks then use.
     let client;
-    if (enabled("handshake") || enabled("acl") || enabled("pexpire-nx")) {
+    if (
+      ["handshake", "acl", "pexpire-nx", "hold"].some((step) => enabled(step))
+    ) {
       started = now();
       client = raw(target);
       let lastError;
@@ -513,6 +534,47 @@ export async function runProbe(input, dependencies = {}) {
           `${mode} client fails: ${describe(error)}`,
           now() - started,
         );
+      }
+    }
+
+    // hold: the raw connection stays open for `holdMs` (past the token lifetime) and reads every
+    // `holdIntervalMs`. Its reconnect strategy gives up after one retry, so a server that drops the
+    // connection at token expiry shows as a reconnect or a failed read.
+    if (enabled("hold")) {
+      if (!client) record("hold", "SKIP", "no raw connection");
+      else if (!config.holdMs) record("hold", "SKIP", "no holdMs given");
+      else {
+        started = now();
+        let reconnects = 0;
+        for (const event of ["reconnecting", "node-reconnecting"])
+          client.on(event, () => {
+            reconnects += 1;
+          });
+        const fetchesBefore = tokenFetches;
+        const key = prefixed("hold");
+        let reads = 0;
+        try {
+          while (now() - started < config.holdMs) {
+            await send(key, ["GET", key]);
+            reads += 1;
+            await sleep(config.holdIntervalMs);
+          }
+          await send(key, ["GET", key]);
+          reads += 1;
+          record(
+            "hold",
+            reconnects === 0 ? "PASS" : "INFO",
+            `${reads} reads over ${Math.round((now() - started) / 60000)} min, ${reconnects} reconnects, ${tokenFetches - fetchesBefore} token fetches`,
+            now() - started,
+          );
+        } catch (error) {
+          record(
+            "hold",
+            "FAIL",
+            `after ${reads} reads and ${Math.round((now() - started) / 60000)} min (${reconnects} reconnects): ${describe(error)}`,
+            now() - started,
+          );
+        }
       }
     }
 
