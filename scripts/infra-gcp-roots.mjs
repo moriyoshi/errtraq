@@ -57,6 +57,11 @@ export const gcpFixtures = {
   // and over an existing instance (only the connection grant).
   "gcp-memorystore": await load("gcp-memorystore.ts"),
   "gcp-memorystore-existing": await load("gcp-memorystore-existing.ts"),
+  // KV slice 5: the same instance on a network the stack creates; only the KV-holding services
+  // join it (the platform reads the network from the instance module's outputs).
+  "gcp-memorystore-created-network": await load(
+    "gcp-memorystore-created-network.ts",
+  ),
 };
 export const IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/app@sha256:${"a".repeat(64)}`;
 
@@ -76,6 +81,7 @@ output "test_subscriptions" { value = { for key, subscription in google_pubsub_s
 output "test_invokers" { value = { push = sort(keys(google_cloud_run_v2_service_iam_member.push)), scheduler = sort(keys(google_cloud_run_v2_service_iam_member.scheduler)), public = sort([for id, service in google_cloud_run_v2_service.function : id if service.invoker_iam_disabled]) } }
 output "test_crons" { value = { for key, job in google_cloud_scheduler_job.cron : key => { schedule = job.schedule, time_zone = job.time_zone, function = var.cron_triggers[key].function_id, audience = job.http_target[0].oidc_token[0].audience, path = trimprefix(job.http_target[0].uri, google_cloud_run_v2_service.function[var.cron_triggers[key].function_id].uri) } } }
 output "test_service_audiences" { value = { for id, service in google_cloud_run_v2_service.function : id => sort(tolist(service.custom_audiences)) } }
+output "test_vpc" { value = { for id, service in google_cloud_run_v2_service.function : id => flatten([for access in service.template[0].vpc_access : [for interface in access.network_interfaces : "\${interface.network}|\${interface.subnetwork}"]]) } }
 output "test_operators" { value = sort(keys(google_cloud_run_v2_service_iam_member.operator)) }
 output "test_sql_users" { value = sort([for key, user in google_sql_user.iam : "\${user.instance}|\${split("|", key)[0]}"]) }
 `;
@@ -302,6 +308,34 @@ export function prepareGcpRoot(parent, name, version) {
   }
 `
     : "";
+  // KV slice 5: a service joins the VPC only when it holds the KV (`vpcAttach: "required"`), or
+  // every service does (the default). The network is the operator's literals or the instance
+  // module's outputs.
+  const holders = view.functions
+    .filter((fn) => fn.policies.some((p) => p.selection === "kv"))
+    .map((fn) => fn.id);
+  const vpcConfig = stack.platform.config.vpc;
+  const vpcPair =
+    vpcConfig && memorystoreKv
+      ? vpcConfig.network?.selection === "kv"
+        ? `"\${module.kv.network}|\${module.kv.subnetwork}"`
+        : JSON.stringify(`${vpcConfig.network}|${vpcConfig.subnetwork}`)
+      : undefined;
+  const vpcAssertion = vpcPair
+    ? `  assert {
+    condition = jsonencode({${view.functions
+      .map((fn) => {
+        const joins =
+          stack.platform.config.vpcAttach !== "required" ||
+          holders.includes(fn.id);
+        return `
+      ${JSON.stringify(fn.id)} = ${joins ? `[${vpcPair}]` : "[]"}`;
+      })
+      .join(",")}\n    }) == jsonencode(module.platform.test_vpc)
+    error_message = "Only the services the platform attaches may use Direct VPC egress, on exactly the stack's network and subnetwork."
+  }
+`
+    : "";
   const expectations = {
     expected_env: env,
     expected_log_level: render(stack.platform.config.logLevel, "platform"),
@@ -362,13 +396,14 @@ ${view.functions
   }
 `
       : "";
-  const withKvAssertion = kvAssertion
-    ? test.replace(
-        "  assert {\n    condition = output.ingest_url",
-        `${kvAssertion}  assert {\n    condition = output.ingest_url`,
-      )
-    : test;
-  if (kvAssertion && withKvAssertion === test)
+  const withKvAssertion =
+    kvAssertion + vpcAssertion
+      ? test.replace(
+          "  assert {\n    condition = output.ingest_url",
+          `${kvAssertion}${vpcAssertion}  assert {\n    condition = output.ingest_url`,
+        )
+      : test;
+  if (kvAssertion + vpcAssertion && withKvAssertion === test)
     throw new Error("The KV assertion has no place in the root test");
   const withRoleAssertion = roleSecretAssertion
     ? withKvAssertion.replace(

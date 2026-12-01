@@ -28,3 +28,37 @@ exports[`Memorystore KV example stacks > matches the generated Terraform of the 
   ],
 }
 `;
+
+exports[`Memorystore KV example stacks > matches the generated Terraform of the created network 1`] = `
+{
+  "insideTheVpc": [
+    "api",
+    "ingest",
+    "record",
+  ],
+  "kv": {
+    "create_connection_policy": true,
+    "create_network": true,
+    "labels": {
+      "app": "errtraq",
+    },
+    "name": "gcp-ms-created-net",
+    "network_nat": false,
+    "node_type": "SHARED_CORE_NANO",
+    "project": "example-project",
+    "region": "europe-west1",
+    "replica_count": 0,
+    "shard_count": 1,
+    "source": "../../modules/google/memorystore",
+  },
+  "outsideTheVpc": [
+    "consumer",
+    "cron",
+    "notifier",
+  ],
+  "platform": {
+    "vpc_network": "\${module.kv.network}",
+    "vpc_subnetwork": "\${module.kv.subnetwork}",
+  },
+}
+`;

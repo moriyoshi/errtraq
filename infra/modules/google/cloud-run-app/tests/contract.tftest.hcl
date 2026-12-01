@@ -419,6 +419,18 @@ run "vpc_egress_and_extras" {
     error_message = "Direct VPC egress follows each function's egress setting."
   }
 }
+run "vpc_only_for_services_that_opt_in" {
+  command = apply
+  variables {
+    vpc_network    = "projects/example-project/global/networks/main"
+    vpc_subnetwork = "projects/example-project/regions/europe-west1/subnetworks/main"
+    functions      = merge(var.functions, { ingest = merge(var.functions["ingest"], { vpc = false }) })
+  }
+  assert {
+    condition     = length(google_cloud_run_v2_service.function["ingest"].template[0].vpc_access) == 0 && alltrue([for id, service in google_cloud_run_v2_service.function : length(service.template[0].vpc_access) == 1 && service.template[0].vpc_access[0].network_interfaces[0].subnetwork == "projects/example-project/regions/europe-west1/subnetworks/main" if id != "ingest"])
+    error_message = "A service with vpc = false stays outside the network while the others use Direct VPC egress."
+  }
+}
 run "reject_unsupported_binding_form" {
   command = plan
   variables {

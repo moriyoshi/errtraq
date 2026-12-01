@@ -4665,5 +4665,231 @@
     "file": "variables.tf",
     "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.user_name))",
     "replace": "true"
+  },
+  {
+    "id": "google-private-network-nat-on-by-default",
+    "provider": "google",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "  default     = false\n  validation {\n    condition     = var.nat != null",
+    "replace": "  default     = true\n  validation {\n    condition     = var.nat != null"
+  },
+  {
+    "id": "google-private-network-router-always",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "resource \"google_compute_router\" \"this\" {\n  count   = var.nat ? 1 : 0",
+    "replace": "resource \"google_compute_router\" \"this\" {\n  count   = 1"
+  },
+  {
+    "id": "google-private-network-nat-always",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "resource \"google_compute_router_nat\" \"this\" {\n  count                              = var.nat ? 1 : 0",
+    "replace": "resource \"google_compute_router_nat\" \"this\" {\n  count                              = 1"
+  },
+  {
+    "id": "google-private-network-nat-all-subnetworks",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "\"LIST_OF_SUBNETWORKS\"",
+    "replace": "\"ALL_SUBNETWORKS_ALL_IP_RANGES\""
+  },
+  {
+    "id": "google-private-network-private-google-access-off",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "private_ip_google_access = true",
+    "replace": "private_ip_google_access = false"
+  },
+  {
+    "id": "google-private-network-auto-subnetworks",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "auto_create_subnetworks = false",
+    "replace": "auto_create_subnetworks = true"
+  },
+  {
+    "id": "google-private-network-firewall-open",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "# ---- internet egress (only with nat = true) ----",
+    "replace": "resource \"google_compute_firewall\" \"open\" {\n  name          = \"${var.name}-open\"\n  network       = google_compute_network.this.id\n  source_ranges = [\"0.0.0.0/0\"]\n  allow {\n    protocol = \"tcp\"\n  }\n}\n# ---- internet egress (only with nat = true) ----"
+  },
+  {
+    "id": "google-private-network-subnet-wrong-region",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "  region                   = var.region\n  network                  = google_compute_network.this.id",
+    "replace": "  region                   = \"us-central1\"\n  network                  = google_compute_network.this.id"
+  },
+  {
+    "id": "google-private-network-nat-wrong-subnetwork",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "name                    = google_compute_subnetwork.run.id",
+    "replace": "name                    = google_compute_network.this.id"
+  },
+  {
+    "id": "google-private-network-nat-ip-ranges-primary",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "source_ip_ranges_to_nat = [\"ALL_IP_RANGES\"]",
+    "replace": "source_ip_ranges_to_nat = [\"PRIMARY_IP_RANGE\"]"
+  },
+  {
+    "id": "google-private-network-project-ignored",
+    "provider": "google",
+    "module": "private-network",
+    "file": "main.tf",
+    "find": "project = coalesce(var.project, data.google_client_config.current.project)",
+    "replace": "project = data.google_client_config.current.project"
+  },
+  {
+    "id": "google-private-network-network-output-literal",
+    "provider": "google",
+    "module": "private-network",
+    "file": "outputs.tf",
+    "find": "google_compute_network.this.name}",
+    "replace": "google_compute_network.this.id}"
+  },
+  {
+    "id": "google-private-network-internet-egress-always-nat",
+    "provider": "google",
+    "module": "private-network",
+    "file": "outputs.tf",
+    "find": "var.nat ? \"nat\" : \"none\"",
+    "replace": "\"nat\""
+  },
+  {
+    "id": "google-private-network-cidr-validation-dropped",
+    "provider": "google",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "tonumber(split(\"/\", var.subnet_cidr)[1]) <= 26",
+    "replace": "true"
+  },
+  {
+    "id": "google-private-network-name-validation-dropped",
+    "provider": "google",
+    "module": "private-network",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.name))",
+    "replace": "true"
+  },
+  {
+    "id": "memorystore-network-always-created",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "module \"network\" {\n  count       = var.create_network ? 1 : 0",
+    "replace": "module \"network\" {\n  count       = 1"
+  },
+  {
+    "id": "memorystore-created-network-ignored",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "network             = var.create_network ? module.network[0].network : local.operator_network",
+    "replace": "network             = local.operator_network"
+  },
+  {
+    "id": "memorystore-created-subnetwork-ignored",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "subnetwork          = var.create_network ? module.network[0].subnetwork : local.operator_subnetwork",
+    "replace": "subnetwork          = local.operator_subnetwork"
+  },
+  {
+    "id": "memorystore-network-nat-ignored",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "nat         = var.network_nat",
+    "replace": "nat         = false"
+  },
+  {
+    "id": "memorystore-network-mix-allowed",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "condition     = var.create_network ? (var.network == null && var.subnetwork == null) : (var.network != null && var.subnetwork != null)",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "memorystore-network-nat-on-by-default",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "variables.tf",
+    "find": "  default     = false\n  validation {\n    condition     = var.network_nat != null",
+    "replace": "  default     = true\n  validation {\n    condition     = var.network_nat != null"
+  },
+  {
+    "id": "memorystore-network-output-operator-only",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "  value       = local.network\n",
+    "replace": "  value       = local.operator_network\n"
+  },
+  {
+    "id": "memorystore-subnetwork-output-operator-only",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "outputs.tf",
+    "find": "  value       = local.subnetwork\n",
+    "replace": "  value       = local.operator_subnetwork\n"
+  },
+  {
+    "id": "cloud-run-app-vpc-ignores-function-flag",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "for_each = local.vpc && each.value.vpc ? [1] : []",
+    "replace": "for_each = local.vpc ? [1] : []"
+  },
+  {
+    "id": "cloud-run-app-vpc-flag-inverted",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "for_each = local.vpc && each.value.vpc ? [1] : []",
+    "replace": "for_each = local.vpc && !each.value.vpc ? [1] : []"
+  },
+  {
+    "id": "cloud-run-app-vpc-default-off",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "optional(bool, true)",
+    "replace": "optional(bool, false)"
+  },
+  {
+    "id": "gcp-memorystore-created-network-drop-vpc-from-holder",
+    "provider": "google",
+    "root": "gcp-memorystore-created-network",
+    "operation": "gcp-vpc-drop-from-holder"
+  },
+  {
+    "id": "gcp-memorystore-created-network-attach-notifier",
+    "provider": "google",
+    "root": "gcp-memorystore-created-network",
+    "operation": "gcp-vpc-attach-notifier"
+  },
+  {
+    "id": "gcp-memorystore-created-network-literal-network",
+    "provider": "google",
+    "root": "gcp-memorystore-created-network",
+    "operation": "gcp-vpc-network-literal"
   }
 ]

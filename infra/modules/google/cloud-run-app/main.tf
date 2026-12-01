@@ -139,8 +139,9 @@ resource "google_cloud_run_v2_service" "function" {
         }
       }
     }
+    # Only the services that opt in (the default) join the network; the others keep default internet egress.
     dynamic "vpc_access" {
-      for_each = local.vpc ? [1] : []
+      for_each = local.vpc && each.value.vpc ? [1] : []
       content {
         egress = local.vpc_egress[each.value.vpc_egress]
         network_interfaces {

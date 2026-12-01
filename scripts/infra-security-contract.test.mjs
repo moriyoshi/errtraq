@@ -12,6 +12,7 @@ import {
   cloudflareProtection,
   dynamoMetadataProtection,
   elasticacheContract,
+  googlePrivateNetworkContract,
   googleRoleContract,
   memorydbContract,
   memorystoreContract,
@@ -455,6 +456,53 @@ describe("private network contract", () => {
       mutated(
         "referenced_security_group_id = aws_security_group.function.id",
         'cidr_ipv4 = "0.0.0.0/0"',
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe("Google private network contract", () => {
+  const directory = "infra/modules/google/private-network";
+  const source = readFileSync(`${directory}/main.tf`, "utf8");
+  const variables = readFileSync(`${directory}/variables.tf`, "utf8");
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(
+    resolve(".agents-workspace/tmp/google-private-network-"),
+  );
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  function mutated(find, replace, file = "main.tf") {
+    const text = file === "main.tf" ? source : variables;
+    expect(text.split(find).length, find).toBe(2);
+    const target = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(target, "main.tf"), source);
+    writeFileSync(resolve(target, "variables.tf"), variables);
+    writeFileSync(resolve(target, file), text.replace(find, replace));
+    return googlePrivateNetworkContract(target);
+  }
+  it("holds for the module", () => {
+    expect(googlePrivateNetworkContract(directory)).toEqual([]);
+  });
+  it("flags NAT without nat, a NAT default, every subnetwork and a firewall rule", () => {
+    expect(
+      mutated(
+        'resource "google_compute_router" "this" {\n  count   = var.nat ? 1 : 0',
+        'resource "google_compute_router" "this" {\n  count   = 1',
+      ),
+    ).toEqual(["google_compute_router must exist only with nat = true"]);
+    expect(
+      mutated(
+        "  default     = false\n  validation {\n    condition     = var.nat != null",
+        "  default     = true\n  validation {\n    condition     = var.nat != null",
+        "variables.tf",
+      ),
+    ).toEqual(["nat must default to false"]);
+    expect(
+      mutated('"LIST_OF_SUBNETWORKS"', '"ALL_SUBNETWORKS_ALL_IP_RANGES"'),
+    ).toEqual(["the NAT must cover only the listed subnetwork"]);
+    expect(
+      mutated(
+        "# ---- internet egress (only with nat = true) ----",
+        'resource "google_compute_firewall" "any" {\n  source_ranges = ["0.0.0.0/0"]\n}',
       ).length,
     ).toBeGreaterThan(0);
   });

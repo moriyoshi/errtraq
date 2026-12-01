@@ -1,4 +1,4 @@
-import { variable } from "@moriyoshi/errtraq-core";
+import { output, variable } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import {
   cloudRun,
@@ -592,5 +592,85 @@ describe("cloud-run UI hosting and API settings", () => {
     expect(() => cloudRun({ ...base, issuers: [one, one] } as never)).toThrow(
       /distinct/,
     );
+  });
+  it("accepts literals, variables and module outputs for the VPC, and attaches every service by default", () => {
+    const platform = cloudRun({
+      ...base,
+      vpc: {
+        network: output("kv", "network"),
+        subnetwork: output("kv", "subnetwork"),
+      },
+    });
+    const inputs = platform.infra.inputs(platform.config, {
+      functions: [],
+      triggers: [],
+    } as never);
+    expect(inputs.vpc_network).toEqual(output("kv", "network"));
+    expect(inputs.vpc_subnetwork).toEqual(output("kv", "subnetwork"));
+    expect(manifest.infrastructureConfigReferences).toMatchObject({
+      "vpc.network": "string",
+      "vpc.subnetwork": "string",
+    });
+    expect(manifest.infrastructureOutputReferences).toEqual([
+      "vpc.network",
+      "vpc.subnetwork",
+    ]);
+    expect(manifest.provides).toContain("vpc");
+    expect(manifest.featureConfig).toEqual({ vpc: ["vpc"] });
+    expect(
+      cloudRun({ ...base, vpc: { network: "vpc", subnetwork: "run" } }).config,
+    ).toMatchObject({ vpc: { network: "vpc", subnetwork: "run" } });
+    expect(() =>
+      cloudRun({
+        ...base,
+        vpc: { network: variable("NETWORK"), subnetwork: variable("RUN") },
+      }),
+    ).not.toThrow();
+    // Other fields take no output: only the declared infrastructure fields do.
+    expect(() =>
+      cloudRun({ ...base, logLevel: output("kv", "x") as never }),
+    ).toThrow();
+    expect(() =>
+      cloudRun({ ...base, vpc: { network: "vpc" } as never }),
+    ).toThrow();
+    expect(cloudRun(base).config).toMatchObject({ vpcAttach: "all" });
+    expect(cloudRun({ ...base, vpcAttach: "required" }).config).toMatchObject({
+      vpcAttach: "required",
+    });
+    expect(() => cloudRun({ ...base, vpcAttach: "some" as never })).toThrow();
+  });
+  it("marks a service outside the VPC only with vpcAttach required, and only when another holds a feature", () => {
+    const deployment = (features: Record<string, string[]>) =>
+      ({
+        functions: Object.entries(features).map(([id, requiredFeatures]) => ({
+          id,
+          roles: [id],
+          http: [],
+          settings: {},
+          envBindings: [],
+          secretBindings: [],
+          policies: [],
+          secretReads: [],
+          requiredFeatures,
+        })),
+        triggers: [],
+      }) as never;
+    const vpc = { network: "vpc", subnetwork: "run" };
+    const functionsOf = (config: object, features: Record<string, string[]>) =>
+      cloudRun({ ...base, ...config }).infra.inputs(
+        configSchema.parse({ ...base, ...config }),
+        deployment(features),
+      ).functions as Record<string, Record<string, unknown>>;
+    const features = { ingest: ["vpc"], notifier: [] };
+    for (const fn of Object.values(functionsOf({ vpc }, features)))
+      expect("vpc" in fn).toBe(false);
+    const required = functionsOf({ vpc, vpcAttach: "required" }, features);
+    expect("vpc" in (required.ingest ?? {})).toBe(false);
+    expect(required.notifier?.vpc).toBe(false);
+    // Nothing requires the VPC: every service joins, so none is stranded outside it.
+    for (const fn of Object.values(
+      functionsOf({ vpc, vpcAttach: "required" }, { ingest: [], notifier: [] }),
+    ))
+      expect("vpc" in fn).toBe(false);
   });
 });

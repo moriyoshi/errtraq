@@ -96,6 +96,7 @@
     "endpoint_address": "string",
     "instance_id": "string",
     "instance_name": "string",
+    "network": "string",
     "policies": {
       "delete": {
         "primary": "json-document"
@@ -107,7 +108,8 @@
         "primary": "json-document"
       }
     },
-    "port": "string"
+    "port": "string",
+    "subnetwork": "string"
   },
   "memorystore-iam-access": {
     "policies": {
@@ -121,6 +123,11 @@
         "primary": "json-document"
       }
     }
+  },
+  "private-network": {
+    "internet_egress": "string",
+    "network": "string",
+    "subnetwork": "string"
   },
   "pubsub": {
     "policies": {

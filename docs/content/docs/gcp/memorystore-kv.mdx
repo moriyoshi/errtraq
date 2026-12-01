@@ -5,17 +5,19 @@ description: Keep the KV in a Memorystore for Valkey instance with IAM authentic
 
 The KV port (rate-limit counters, caches) can live in Memorystore for Valkey instead of Firestore. The `kv-redis`
 adapter speaks the Redis protocol over TLS and authenticates with the service account's OAuth access token, so no
-password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (errtraq creates the instance) and
-`stacks/gcp-memorystore-existing.ts` (you already run one). Only Cloud Run is supported: the other platforms are
+password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (errtraq creates the instance on your network),
+`stacks/gcp-memorystore-created-network.ts` (errtraq creates the network too) and `stacks/gcp-memorystore-existing.ts`
+(you already run an instance). Only Cloud Run is supported: the other platforms are
 rejected when the stack is validated.
 
 <Callout type="warn">
-errtraq creates **no Cloud NAT** and no network: Cloud NAT is off by default (it is billed by the hour) and is your
-choice for now. Cloud Run reaches the instance through Direct VPC egress on your network. With the default
-`private-ranges-only` egress only traffic to private addresses (the instance) uses the network and public traffic
-(Pub/Sub, Firestore, alert webhooks, OIDC JWKS) leaves Cloud Run directly, so no NAT is needed. If you set a role's
-`vpcEgress` to `all-traffic`, all of that traffic goes through your network and needs Cloud NAT or Private Google Access
-there first. Test the network in a real project first.
+errtraq creates **no Cloud NAT** unless you ask for one (`nat: true`): it is billed by the hour. Cloud Run reaches the
+instance through Direct VPC egress on your network (or the one the stack creates). With the default `private-ranges-only`
+egress only traffic to private addresses (the instance) uses the network and public traffic (Pub/Sub, Firestore, alert
+webhooks, OIDC JWKS) leaves Cloud Run directly, so no NAT is needed. If you set a role's `vpcEgress` to `all-traffic`,
+all of that traffic goes through the network, and a service there has **no internet egress** (alert webhooks, OIDC JWKS
+fetches, external APIs) without Cloud NAT. With `vpcAttach: "required"` on the platform only the services that hold the
+KV join the VPC. Test the network in a real project first.
 </Callout>
 
 ## Create the instance
@@ -32,10 +34,10 @@ platform: cloudRun({
 kv: memorystoreKv({ project: projectId, region, network: "my-vpc", subnetwork: "my-subnet" }),
 ```
 
-- Give the platform and the instance the **same** network and subnetwork. `cloudRun({ vpc })` applies to every
-  service of the stack (attaching only the services that hold the KV, and a stack-created network, are planned). The
-  platform's `vpc` takes literal values, so the example stacks read both from `ERRTRAQ_GCP_NETWORK` and
-  `ERRTRAQ_GCP_SUBNETWORK`.
+- Give the platform and the instance the **same** network and subnetwork. Validation requires the platform's `vpc`
+  (literals, variables or the instance module's outputs) and reports a clear error when it is missing; it cannot check
+  that it is the instance's own. `cloudRun({ vpc })` applies to every service by default (`vpcAttach: "all"`); the
+  example stack that operates on your network reads both from `ERRTRAQ_GCP_NETWORK` and `ERRTRAQ_GCP_SUBNETWORK`.
 - The subnetwork needs free addresses: Direct VPC egress uses addresses per Cloud Run instance, and the instance's private
   endpoint takes some (verify the counts).
 - Enable the Memorystore and Network Connectivity APIs (`memorystore.googleapis.com`,
@@ -52,11 +54,43 @@ kv: memorystoreKv({ project: projectId, region, network: "my-vpc", subnetwork: "
   metadata server, uses it as the `AUTH` password over TLS, pushes a fresh token on the live connection before the old one
   expires, and reconnects before the connection limit.
 - Options: `name` (prefix of the instance id `<name>-kv`, default the stack name), `project` (default the provider's),
-  `shards` (1), `replicas` (0), `nodeType` (`SHARED_CORE_NANO`, the cheapest), `keyPrefix`, `servername` (see below) and
-  `createConnectionPolicy`. `network` and `subnetwork` are names, or full paths for a shared VPC host project.
+  `shards` (1), `replicas` (0), `nodeType` (`SHARED_CORE_NANO`, the cheapest), `keyPrefix`, `servername` (see below),
+  `createConnectionPolicy` and `vpc`. `network` and `subnetwork` are names, or full paths for a shared VPC host project.
 - The endpoint is a private IP address and the CA is per instance, so the certificate must carry an IP address entry; if it
   does not, set `servername` to a name the certificate carries (verify). The connection is never made without verifying the
   certificate.
+
+## Create the network too
+
+`vpc: { created: {} }` makes the stack create the network (the `private-network` module, under the instance module): a
+custom-mode VPC and one subnetwork (default `10.43.0.0/24`, sized for Cloud Run's per-instance addresses and the
+instance's endpoints; verify) with Private Google Access on. No firewall rule is created: the implied rules deny all
+ingress. The instance module still owns the Private Service Connect policy, on that subnetwork. The platform takes its
+network from the instance module's outputs and, with `vpcAttach: "required"`, attaches only the services that hold the
+KV. See `stacks/gcp-memorystore-created-network.ts`.
+
+```ts
+platform: cloudRun({
+  projectId,
+  region,
+  image: variable("CLOUD_RUN_IMAGE"),
+  vpcAttach: "required",
+  vpc: { network: output("kv", "network"), subnetwork: output("kv", "subnetwork") },
+}),
+kv: memorystoreKv({ project: projectId, region, vpc: { created: {} } }),
+```
+
+Options: `vpc: { created: { cidr, nat } }` (`cidr` from /16 to /26). Give either `vpc` or `network` and `subnetwork`, never
+both.
+
+<Callout type="warn">
+`nat` is **off by default**. `vpc: { created: { nat: true } }` adds a Cloud Router and one Cloud NAT gateway for the
+subnetwork: Cloud NAT is billed by the hour while it exists, plus per GB processed (verify the current prices). Without
+it, a service whose traffic goes through the VPC (`vpcEgress: "all-traffic"`) has **no internet egress**: alert
+webhooks, OIDC JWKS fetches and any external API fail; only Google APIs (Private Google Access) and the VPC are reachable.
+The default `private-ranges-only` egress sends public traffic from Cloud Run directly and is unaffected. The notifier
+holds no KV, so with `vpcAttach: "required"` it stays outside the VPC either way.
+</Callout>
 
 ## Use an existing instance
 

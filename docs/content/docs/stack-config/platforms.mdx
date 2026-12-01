@@ -61,7 +61,14 @@ names; enable it only when needed.
 | `settings.<role>.maxInstances` | `2` with Cloud SQL, `20` otherwise | Per-role instance cap; see [connection limits](/docs/gcp/cloud-sql#connection-limits). |
 | `pushServiceAccountId`, `schedulerServiceAccountId` | `<stack>-push`, `<stack>-scheduler` | Invoker service account IDs. |
 | `oidcAudience` | `errtraq-push` | Audience for push, Scheduler and bootstrap tokens. |
+| `vpc` | none | `{ network, subnetwork }` for Direct VPC egress. Each value is a literal, a `variable()` reference, or an `output()` reference to a module that creates the network (the [Memorystore KV](/docs/gcp/memorystore-kv) with `vpc: { created: {} }`: `output("kv", "network")` and `output("kv", "subnetwork")`). Required when an adapter that needs the VPC is selected. Per-role `settings.<role>.vpcEgress` is `private-ranges-only` (default) or `all-traffic`. |
+| `vpcAttach` | `all` | `all`: every service joins the VPC. `required`: only the services holding an adapter that needs the VPC (Memorystore) join, and the rest (the alert notifier) keep default internet egress. Use `required` only when every other backend is reachable outside the VPC (Firestore, Pub/Sub, Cloud Storage); with a VPC-only database keep `all`, or the services left outside lose it. |
 | `tokenIssuer` | none | The [token issuer](/docs/gcp/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
+
+The platform itself creates no network, subnetwork or Cloud NAT. With the default `private-ranges-only` egress only
+private addresses use the VPC and public traffic leaves Cloud Run directly; a service with `all-traffic` egress has no
+internet access without Cloud NAT (alert webhooks, OIDC JWKS fetches and any external API fail). The Memorystore KV can
+create a network for you (no Cloud NAT by default).
 
 See [Google Cloud deployment](/docs/gcp) for ingress, service account and bootstrap guidance.
 

@@ -155,10 +155,13 @@ variable "functions" {
     max_instances = number
     ingress       = string
     vpc_egress    = string
-    environment   = map(string)
-    secrets       = map(string)
-    policies      = list(string)
-    secret_reads  = list(string)
+    # Joins the network when vpc_network and vpc_subnetwork are set; false keeps the service outside it
+    # (default internet egress, no NAT needed) while the others are attached.
+    vpc          = optional(bool, true)
+    environment  = map(string)
+    secrets      = map(string)
+    policies     = list(string)
+    secret_reads = list(string)
   }))
   validation {
     condition = alltrue([for id, fn in var.functions :

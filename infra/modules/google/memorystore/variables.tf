@@ -32,19 +32,48 @@ variable "region" {
     error_message = "region must be a GCP region identifier."
   }
 }
+variable "create_network" {
+  type        = bool
+  description = "Create the VPC with ../private-network (a custom-mode network and one subnetwork with Private Google Access, no firewall rule, no Cloud NAT unless network_nat) instead of using network and subnetwork, which must then be left unset. The platform takes the network from the network and subnetwork outputs."
+  default     = false
+  validation {
+    condition     = var.create_network != null
+    error_message = "create_network must be true or false."
+  }
+}
+variable "network_cidr" {
+  type        = string
+  description = "IPv4 range of the created subnetwork (create_network only): Cloud Run Direct VPC egress takes addresses from it per instance and the instance's endpoints take a few more (verify)."
+  default     = "10.43.0.0/24"
+  validation {
+    condition     = can(cidrhost(var.network_cidr, 0)) && tonumber(split("/", var.network_cidr)[1]) >= 16 && tonumber(split("/", var.network_cidr)[1]) <= 26
+    error_message = "network_cidr must be an IPv4 CIDR block between /16 and /26."
+  }
+}
+variable "network_nat" {
+  type        = bool
+  description = "Add a Cloud Router and Cloud NAT to the created network (create_network only). Off by default: Cloud NAT is billed by the hour plus per GB (verify), and without it a service whose traffic goes through the VPC (all-traffic egress) has no internet access (alert webhooks, OIDC JWKS fetches, any external API)."
+  default     = false
+  validation {
+    condition     = var.network_nat != null
+    error_message = "network_nat must be true or false."
+  }
+}
 variable "network" {
   type        = string
-  description = "The operator's VPC network (the one Cloud Run's Direct VPC egress uses): a name, or projects/<project>/global/networks/<name>. The module creates no network."
+  description = "The operator's VPC network (the one Cloud Run's Direct VPC egress uses): a name, or projects/<project>/global/networks/<name>. Leave unset with create_network."
+  default     = null
   validation {
-    condition     = can(regex("^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/global/networks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$", var.network))
+    condition     = var.network == null ? true : can(regex("^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/global/networks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$", var.network))
     error_message = "network must be a network name or projects/<project>/global/networks/<name>."
   }
 }
 variable "subnetwork" {
   type        = string
-  description = "Subnetwork of that network and region: the instance's private endpoint address comes from it. A name, or projects/<project>/regions/<region>/subnetworks/<name>."
+  description = "Subnetwork of that network and region: the instance's private endpoint address comes from it. A name, or projects/<project>/regions/<region>/subnetworks/<name>. Leave unset with create_network."
+  default     = null
   validation {
-    condition     = can(regex("^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/regions/[a-z0-9-]+/subnetworks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$", var.subnetwork))
+    condition     = var.subnetwork == null ? true : can(regex("^([a-z]([-a-z0-9]{0,61}[a-z0-9])?|projects/[a-z][a-z0-9.:-]{4,60}[a-z0-9]/regions/[a-z0-9-]+/subnetworks/[a-z]([-a-z0-9]{0,61}[a-z0-9])?)$", var.subnetwork))
     error_message = "subnetwork must be a subnetwork name or projects/<project>/regions/<region>/subnetworks/<name>."
   }
 }

@@ -14,6 +14,7 @@ import {
   cloudflareProtection,
   dynamoMetadataProtection,
   elasticacheContract,
+  googlePrivateNetworkContract,
   googleRoleContract,
   memorydbContract,
   memorystoreContract,
@@ -219,11 +220,20 @@ try {
         `MemoryDB contract baseline failed: ${memorydbContract(target)}`,
       );
     if (
+      provider === "aws" &&
       component === "private-network" &&
       privateNetworkContract(target).length
     )
       throw new Error(
         `Private network contract baseline failed: ${privateNetworkContract(target)}`,
+      );
+    if (
+      provider === "google" &&
+      component === "private-network" &&
+      googlePrivateNetworkContract(target).length
+    )
+      throw new Error(
+        `Google private network contract baseline failed: ${googlePrivateNetworkContract(target)}`,
       );
     if (component === "memorystore" && memorystoreContract(target).length)
       throw new Error(
@@ -280,8 +290,14 @@ try {
       mutation.module === "memorydb" && memorydbContract(target).length
         ? "source"
         : "",
+      provider === "aws" &&
       mutation.module === "private-network" &&
       privateNetworkContract(target).length
+        ? "source"
+        : "",
+      provider === "google" &&
+      mutation.module === "private-network" &&
+      googlePrivateNetworkContract(target).length
         ? "source"
         : "",
       mutation.module === "memorystore" && memorystoreContract(target).length
@@ -591,6 +607,20 @@ try {
           throw new Error("KV policy mutation target missing");
         break;
       }
+      // KV slice 5: exactly the services that hold the KV use Direct VPC egress.
+      case "gcp-vpc-drop-from-holder":
+        if (platform.functions.ingest.vpc === false)
+          throw new Error("VPC mutation target missing");
+        platform.functions.ingest.vpc = false;
+        break;
+      case "gcp-vpc-attach-notifier":
+        if (platform.functions.notifier?.vpc !== false)
+          throw new Error("VPC mutation target missing");
+        delete platform.functions.notifier.vpc;
+        break;
+      case "gcp-vpc-network-literal":
+        platform.vpc_network = "other-network";
+        break;
       case "gcp-drop-ca-binding":
         if (!platform.functions.ingest.environment.ERRTRAQ_KV_REDIS_CA)
           throw new Error("CA binding mutation target missing");

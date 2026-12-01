@@ -23,7 +23,7 @@ describe("memorystoreKv", () => {
       id: "kv-redis",
       kind: "kv",
       runtimes: ["node"],
-      requires: ["ambient-credentials"],
+      requires: ["ambient-credentials", "vpc"],
     });
     expect(selection.manifest.adapterAuthorization).toBeUndefined();
     expect(selection.manifest.capabilities.authorizationScope).toMatch(
@@ -93,5 +93,39 @@ describe("memorystoreKv", () => {
     expect(existing.infra.bindings).toEqual([]);
     expect(Object.keys(existing.infra.module.outputs)).toEqual(["policies"]);
     expect(existing.infra.resources.primary).toBe("external");
+  });
+  it("creates a network through the instance module, never together with the operator's", () => {
+    const base = { region: "europe-west1" };
+    const inputs = (options: object) =>
+      memorystoreKv({ ...base, ...options } as never).infra.inputs(
+        {} as never,
+        {} as never,
+      );
+    expect(inputs({ vpc: { created: {} } })).toMatchObject({
+      create_network: true,
+      network_nat: false,
+    });
+    expect(inputs({ vpc: { created: {} } })).not.toHaveProperty("network");
+    expect(
+      inputs({ vpc: { created: { cidr: "10.9.0.0/26", nat: true } } }),
+    ).toMatchObject({
+      create_network: true,
+      network_nat: true,
+      network_cidr: "10.9.0.0/26",
+    });
+    expect(inputs({ network: "vpc", subnetwork: "run" })).toMatchObject({
+      network: "vpc",
+      subnetwork: "run",
+    });
+    expect(inputs({ network: "vpc", subnetwork: "run" })).not.toHaveProperty(
+      "create_network",
+    );
+    for (const bad of [
+      {},
+      { network: "vpc" },
+      { vpc: { created: {} }, network: "vpc", subnetwork: "run" },
+      { vpc: { created: { cidr: "10.9.0.0/27" } } },
+    ])
+      expect(() => memorystoreKv({ ...base, ...bad } as never)).toThrow();
   });
 });

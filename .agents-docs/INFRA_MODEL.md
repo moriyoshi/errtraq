@@ -608,6 +608,17 @@ is an optional operator defense. No network infrastructure is created. Private s
 or appropriate S3, DynamoDB, SQS and Secrets Manager VPC endpoints, including correct DNS,
 routes and security-group rules, for the adapters' HTTPS calls.
 
+Cloud Run mirrors this (KV slice 5). `cloudRun({ vpc: { network, subnetwork } })` takes literals, variables or module
+outputs (`infrastructureOutputReferences: ["vpc.network", "vpc.subnetwork"]`; the dotted keys are declared in
+`infrastructureConfigReferences` like `oidc.issuer`), the platform `provides` `vpc` with `featureConfig: { vpc: ["vpc"] }`,
+and `vpcAttach` (`all` default, `required` opt-in, the same rule as Lambda) sets `vpc = false` on each service of
+`cloud-run-app` that stays outside (the module input is emitted only then, so existing stacks render unchanged). The
+Memorystore module with `create_network` calls `infra/modules/google/private-network` (a custom-mode VPC, one subnetwork
+with Private Google Access, no firewall rule, Cloud Router and Cloud NAT only with `nat`) and outputs `network` and
+`subnetwork` as paths built from configured names, so they are known at plan time (`vpc_network != null` decides
+the Direct VPC egress block). The Private Service Connect policy stays in the Memorystore module for both the operator's
+and the created network.
+
 
 Lambda `artifactBucket` may be a literal bucket name or a non-sensitive string variable. When
 set, Terraform uploads each ZIP to an encrypted, content-addressed object in that existing bucket

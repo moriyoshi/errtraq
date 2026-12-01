@@ -4,6 +4,7 @@ import {
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
+  type DeploymentView,
   deliveredIssuerConfig,
   deliveredIssuerConfigBytes,
   hasAuthSettings,
@@ -15,6 +16,7 @@ import {
   isOutputRef,
   isVariableRef,
   MAX_ISSUER_CONFIG_BYTES,
+  type OutputRef,
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
@@ -193,6 +195,8 @@ const settings = z.strictObject({
     .optional(),
   vpcEgress: z.enum(["private-ranges-only", "all-traffic"]).optional(),
 });
+const networkReference = <T extends z.ZodType>(schema: T) =>
+  z.union([configReference(schema), z.custom<OutputRef>(isOutputRef)]);
 export const configSchema = z
   .strictObject({
     /** Required, never defaulted (D8). */
@@ -214,13 +218,24 @@ export const configSchema = z
         z.custom<import("@moriyoshi/errtraq-core").VariableRef>(isVariableRef),
       ])
       .default("info"),
-    /** Optional Direct VPC egress network; per-role `vpcEgress` selects how much traffic uses it. */
+    /**
+     * Optional Direct VPC egress network; per-role `vpcEgress` selects how much traffic uses it. Each
+     * value is a literal, a stack variable, or a module output (a stack-created network,
+     * `output("kv", "network")` and `output("kv", "subnetwork")`; an output never reaches runtime).
+     */
     vpc: z
       .strictObject({
-        network: z.string().min(1),
-        subnetwork: z.string().min(1),
+        network: networkReference(z.string().min(1)),
+        subnetwork: networkReference(z.string().min(1)),
       })
       .optional(),
+    /**
+     * Which services join `vpc`. `all` (default): every service. `required`: only the services that
+     * hold an adapter that needs the VPC (it declares `requires: ["vpc"]`, for example Memorystore) when
+     * any does, so the rest keep their default internet egress without Cloud NAT; when none does, every
+     * service joins.
+     */
+    vpcAttach: z.enum(["all", "required"]).default("all"),
     rateLimit: z.number().int().positive().safe().nullable().default(60),
     /**
      * The audience of the OIDC tokens Pub/Sub and Cloud Scheduler attach. Not a URL: Cloud Run's
@@ -451,7 +466,9 @@ export const manifest: PlatformManifest = {
   maxStackNameLength: MAX_STACK_NAME_LENGTH,
   stackNameStartsWithLetter: true,
   // Tokens come from the metadata server; there is no filesystem persistence, but /tmp is writable.
-  provides: ["writable-filesystem", "ambient-credentials"],
+  provides: ["writable-filesystem", "ambient-credentials", "vpc"],
+  // An adapter that requires the VPC needs the stack to say which network.
+  featureConfig: { vpc: ["vpc"] },
   // IAM role bindings (member, role, resource) are the GCP form of an IAM policy document.
   authorization: "iam",
   bindingKinds: ["env", "secret"],
@@ -478,7 +495,11 @@ export const manifest: PlatformManifest = {
     "proxyAuth.signer": "string",
     "proxyAuth.team": "string",
     apiCorsOrigins: "string[]",
+    "vpc.network": "string",
+    "vpc.subnetwork": "string",
   },
+  // The network may come from a module output (a stack-created network); nothing else may.
+  infrastructureOutputReferences: ["vpc.network", "vpc.subnetwork"],
   // Pub/Sub ordering on the `record` queue is available, so grouped recording is the default (D13).
   groupedRecordQueues: ["queue-pubsub"],
   // A few redeliveries let the consumer acknowledge a missing claim before dead-lettering.
@@ -513,6 +534,23 @@ export const manifest: PlatformManifest = {
   ],
 };
 
+/**
+ * Whether the service joins the configured VPC. By default (`all`) every service does. `required`
+ * attaches only the services holding an adapter that requires `vpc` (Memorystore), so the others (the
+ * notifier) keep default internet egress. It is opt-in because the platform cannot tell whether another
+ * backend is reachable only inside the VPC: a service left outside would then lose it silently.
+ */
+function attachesToVpc(
+  config: Resolved,
+  deployment: DeploymentView,
+  fn: DeploymentFunction,
+): boolean {
+  if (config.vpcAttach === "all") return true;
+  const needs = (item: DeploymentFunction) =>
+    item.requiredFeatures?.includes("vpc") === true;
+  // `required` with nothing requiring the VPC would strand every service outside it: attach all.
+  return !deployment.functions.some(needs) || needs(fn);
+}
 /** Only variable references can reach the module; an environment reference has no meaning there. */
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
@@ -616,6 +654,7 @@ function functionInput(
   fn: DeploymentFunction<z.infer<typeof settings>>,
   config: Resolved,
   cloudSql: boolean,
+  vpc: boolean,
 ): Record<string, InfraValue> {
   const s = fn.settings;
   const consumes = fn.roles.includes("consumer") || fn.roles.includes("record");
@@ -665,6 +704,7 @@ function functionInput(
         ? "all"
         : "internal"),
     vpc_egress: s.vpcEgress ?? FUNCTION_DEFAULTS.vpcEgress,
+    ...(vpc ? {} : { vpc: false }),
     environment,
     secrets: Object.fromEntries(
       fn.secretBindings.map((item) => [item.binding.name, item.binding.value]),
@@ -772,7 +812,12 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       functions: Object.fromEntries(
         deployment.functions.map((fn) => [
           fn.id,
-          functionInput(fn, config, cloudSql),
+          functionInput(
+            fn,
+            config,
+            cloudSql,
+            attachesToVpc(config, deployment, fn),
+          ),
         ]),
       ),
       // One push subscription per physical queue. The module creates it under exactly the

@@ -398,6 +398,41 @@ export function privateNetworkContract(directory) {
 }
 
 /**
+ * Source-level rules for the stack-created GCP network (KV slice 5): the network is custom mode, the
+ * module creates no firewall rule (the implied rules deny all ingress, and an opened rule would
+ * widen it), the Cloud Router and Cloud NAT exist only with `nat = true` and cover the one subnetwork
+ * (never every subnetwork of the network), `nat` defaults to false, and Private Google Access is on.
+ * Returns the violations in `main.tf` and `variables.tf` (empty when clean).
+ */
+export function googlePrivateNetworkContract(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const variables = readFileSync(resolve(directory, "variables.tf"), "utf8");
+  const violations = [];
+  if (/resource "google_compute_(?:\w*firewall\w*)" /.test(text))
+    violations.push("the module must create no firewall rule");
+  if (/0\.0\.0\.0\/0/.test(text))
+    violations.push("no range may open the network to the internet");
+  if (!/auto_create_subnetworks\s*=\s*false/.test(text))
+    violations.push("the network must be custom mode");
+  if (!/private_ip_google_access\s*=\s*true/.test(text))
+    violations.push("Private Google Access must be on");
+  for (const kind of ["google_compute_router", "google_compute_router_nat"]) {
+    const body = text.match(
+      new RegExp(`resource "${kind}" "this" \\{([\\s\\S]*?)\\n\\}`),
+    )?.[1];
+    if (!body || !/count\s*=\s*var\.nat \? 1 : 0/.test(body))
+      violations.push(`${kind} must exist only with nat = true`);
+  }
+  if (
+    !/source_subnetwork_ip_ranges_to_nat\s*=\s*"LIST_OF_SUBNETWORKS"/.test(text)
+  )
+    violations.push("the NAT must cover only the listed subnetwork");
+  if (!/variable "nat" \{[\s\S]*?default\s*=\s*false/.test(variables))
+    violations.push("nat must default to false");
+  return violations;
+}
+
+/**
  * Source-level rules for the Memorystore KV instance (KV slice 4): IAM authentication and
  * server-authenticated TLS are on, the instance has exactly one endpoint, a private one created in
  * the operator's network (no user-created PSC connection, so no endpoint outside it), the grant is

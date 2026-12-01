@@ -26,3 +26,11 @@ output "policies" {
     delete = { primary = local.document }
   }
 }
+output "network" {
+  value       = local.network
+  description = "errtraq-type=string; errtraq-keys=; The network of the instance's endpoint: the created one, or network (a full path)"
+}
+output "subnetwork" {
+  value       = local.subnetwork
+  description = "errtraq-type=string; errtraq-keys=; The subnetwork of the instance's endpoint and the one Cloud Run's Direct VPC egress uses: the created one, or subnetwork (a full path)"
+}

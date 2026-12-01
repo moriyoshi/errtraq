@@ -366,9 +366,14 @@ a module output) to the functions as the env bindings `ERRTRAQ_KV_REDIS_HOST`, `
 instance-conditioned `roles/memorystore.dbConnectionUser`, and IAM is the only gate (no per-role ACL). Over an existing
 instance (`memorystore-iam-access`, the grant only) the CA is `caPem` or `caPath` in the config. Cloud Run reaches the
 private endpoint through Direct VPC egress on the operator's network (`cloudRun({ vpc: { network, subnetwork } })`,
-which applies to every service); with the default `private-ranges-only` egress public traffic leaves directly, and
-errtraq creates no Cloud NAT (needed only with `all-traffic`). A stack-created network, per-service attachment and
-MemoryDB are planned (see `.agents-docs/KV_MANAGED_PLAN.md`).
+which applies to every service by default, `vpcAttach: "all"`); with the default `private-ranges-only` egress public
+traffic leaves directly, and errtraq creates no Cloud NAT unless asked (needed only with `all-traffic`). Like the AWS
+selections it declares `requires: ["vpc"]` (Cloud Run `provides` it, and validation requires the platform's `vpc`, which
+may be literals, variables or, since KV slice 5, `output("kv", "network")` and `output("kv", "subnetwork")`).
+`vpcAttach: "required"` attaches only the services that hold the KV (`requiredFeatures`), so the notifier keeps internet
+egress; `cloud-run-app` takes a per-service `vpc` flag. `vpc: { created: {} }` makes the instance module call
+`infra/modules/google/private-network` (a custom-mode VPC and one subnetwork with Private Google Access, no firewall
+rule); no Cloud NAT exists unless `nat: true`, and a service with `all-traffic` egress then has no internet.
 
 `kv-nats` speaks a NATS JetStream KV-shaped bucket (stream `KV_<bucket>`, subjects `$KV.<bucket>.>`, one message per
 subject), runtime `node`, an existing server of NATS 2.11 or later (per-message TTL), no Terraform module. Keys are
@@ -790,7 +795,8 @@ Cloudflare Workers (M7d), set it.
   - **Cloud Run:** a `notifier` service (not public, no HTTP role), a `notifications` Pub/Sub topic with a push
     subscription whose OIDC identity is the one the other consumers use, and `secretAccessor` bindings on the
     channel secrets for that service's account alone. A service on a VPC with `vpcEgress: "all-traffic"` needs
-    Cloud NAT.
+    Cloud NAT. With a Memorystore KV and `vpcAttach: "required"` only the KV-holding services are attached, so the
+    notifier is unaffected.
   - **Cloudflare Workers:** a `notifier` Worker (queue consumer for `notifications`, no routes, no CPU setting),
     the `notifications` queue and consumer, and the channel references as Worker secret names: a `secret_text`
     binding the operator sets outside Terraform on that Worker only (the `secret_names` output lists them). Stack validation requires each reference to be a plain secret name

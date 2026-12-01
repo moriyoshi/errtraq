@@ -64,39 +64,72 @@ const pem = z
   )
   .refine((value) => !value.includes("PRIVATE KEY"));
 
-const createdSchema = z.strictObject({
-  /** Prefix of the instance id, `<name>-kv` (default: the stack name; at most 40 characters). */
-  name: z
-    .string()
-    .regex(/^[a-z][a-z0-9-]{0,39}$/)
-    .optional(),
-  /** Project of the instance and the grants; absent uses the provider's project. */
-  project: project.optional(),
-  region,
-  /**
-   * The operator's VPC network and subnetwork: the ones `cloudRun({ vpc: { network, subnetwork } })`
-   * names (pass the same values to both). Cloud Run reaches the instance's private endpoint through
-   * Direct VPC egress on this network. TODO(KV-5): a stack-created network and attaching only the
-   * services that hold the KV.
-   */
-  network,
-  subnetwork,
-  /** False when the operator already has a `gcp-memorystore` service connection policy there. */
-  createConnectionPolicy: z.boolean().optional(),
-  shards: z.number().int().min(1).max(250).optional(),
-  replicas: z.number().int().min(0).max(5).optional(),
-  nodeType: z
-    .enum([
-      "SHARED_CORE_NANO",
-      "STANDARD_SMALL",
-      "HIGHMEM_MEDIUM",
-      "HIGHMEM_XLARGE",
-    ])
-    .optional(),
-  keyPrefix: keyPrefix.optional(),
-  /** The name the certificate carries when it does not carry the endpoint's IP address (verify). */
-  servername: servername.optional(),
-});
+const createdSchema = z
+  .strictObject({
+    /** Prefix of the instance id, `<name>-kv` (default: the stack name; at most 40 characters). */
+    name: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,39}$/)
+      .optional(),
+    /** Project of the instance and the grants; absent uses the provider's project. */
+    project: project.optional(),
+    region,
+    /**
+     * The operator's VPC network and subnetwork: the ones `cloudRun({ vpc: { network, subnetwork } })`
+     * names (pass the same values to both). Cloud Run reaches the instance's private endpoint through
+     * Direct VPC egress on this network. Leave both unset with `vpc`.
+     */
+    network: network.optional(),
+    subnetwork: subnetwork.optional(),
+    /**
+     * A network the stack creates (the `private-network` module, through the instance module): a
+     * custom-mode VPC and one subnetwork with Private Google Access, no firewall rule. The platform
+     * takes it from the instance module's outputs: `vpc: { network: output("kv", "network"),
+     * subnetwork: output("kv", "subnetwork") }`, and `vpcAttach: "required"` joins only the services
+     * that hold the KV. `nat` adds a Cloud Router and Cloud NAT (billed by the hour; off by default):
+     * without it a service whose egress is `all-traffic` has no internet access.
+     */
+    vpc: z
+      .strictObject({
+        created: z
+          .strictObject({
+            /** IPv4 range of the subnetwork, /16 to /26 (default 10.43.0.0/24). */
+            cidr: z
+              .string()
+              .regex(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/(?:1[6-9]|2[0-6])$/)
+              .optional(),
+            nat: z.boolean().optional(),
+          })
+          .default({}),
+      })
+      .optional(),
+    /** False when the operator already has a `gcp-memorystore` service connection policy there. */
+    createConnectionPolicy: z.boolean().optional(),
+    shards: z.number().int().min(1).max(250).optional(),
+    replicas: z.number().int().min(0).max(5).optional(),
+    nodeType: z
+      .enum([
+        "SHARED_CORE_NANO",
+        "STANDARD_SMALL",
+        "HIGHMEM_MEDIUM",
+        "HIGHMEM_XLARGE",
+      ])
+      .optional(),
+    keyPrefix: keyPrefix.optional(),
+    /** The name the certificate carries when it does not carry the endpoint's IP address (verify). */
+    servername: servername.optional(),
+  })
+  .refine(
+    (value) =>
+      value.vpc === undefined
+        ? value.network !== undefined && value.subnetwork !== undefined
+        : value.network === undefined && value.subnetwork === undefined,
+    {
+      message:
+        "Give vpc.created, or network and subnetwork (the operator's); never both or neither",
+    },
+  );
+
 const existingSchema = z
   .strictObject({
     /** The discovery endpoint, a private address or a name on the certificate. */
@@ -129,7 +162,9 @@ const manifest: AdapterManifest = {
   // TCP to a private address: Cloudflare Workers cannot, so only Node platforms accept this.
   runtimes: ["node"],
   // The platform's service account supplies the access token (metadata server); Cloud Run only.
-  requires: ["ambient-credentials"],
+  // The instance has a private address only, so the services that hold it run in the VPC (`vpc`):
+  // the platform must be given the network, and may attach only these services to it.
+  requires: ["ambient-credentials", "vpc"],
   capabilities: { authorizationScope: scope },
 };
 const policyCapabilities = {
@@ -139,9 +174,10 @@ const policyCapabilities = {
 };
 
 /**
- * Memorystore for Valkey created by the stack on the operator's network, authenticated by IAM
- * (the service account's access token is the password; no secret exists). Runtime `node` on Cloud
- * Run only; the platform must be given the same network (`vpc`). Every service that holds the KV
+ * Memorystore for Valkey created by the stack, on the operator's network or on one the stack
+ * creates (`vpc: { created: {} }`), authenticated by IAM (the service account's access token is
+ * the password; no secret exists). Runtime `node` on Cloud Run only; the platform must be given the
+ * same network (`vpc`) and may attach only the services that hold the KV. Every service that holds the KV
  * receives `roles/memorystore.dbConnectionUser` on the instance, and the endpoint and the server
  * CA as env bindings.
  */
@@ -191,6 +227,8 @@ export function memorystoreKv(
         ca_pem: "string",
         instance_name: "string",
         instance_id: "string",
+        network: "string",
+        subnetwork: "string",
         policies: { map: { map: "json-document" } },
       },
     },
@@ -199,8 +237,19 @@ export function memorystoreKv(
       labels: stackValue("tags"),
       project: created.project ?? null,
       region: created.region,
-      network: created.network,
-      subnetwork: created.subnetwork,
+      ...(created.vpc
+        ? {
+            create_network: true,
+            ...(created.vpc.created.cidr === undefined
+              ? {}
+              : { network_cidr: created.vpc.created.cidr }),
+            network_nat: created.vpc.created.nat ?? false,
+          }
+        : {
+            // The refinement guarantees both when `vpc` is absent.
+            network: created.network as string | VariableRef,
+            subnetwork: created.subnetwork as string | VariableRef,
+          }),
       create_connection_policy: created.createConnectionPolicy ?? true,
       shard_count: created.shards ?? 1,
       replica_count: created.replicas ?? 0,

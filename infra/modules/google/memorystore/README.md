@@ -12,12 +12,15 @@ are marked `(verify)`.
 | `google_network_connectivity_service_connection_policy` | Service class `gcp-memorystore` (verify) on the operator's network and region, `psc_config.subnetworks` = the one subnetwork. Created unless `create_connection_policy = false`: a second policy for the same network, region and class is rejected (verify), so an operator who already has one sets it false. |
 | `google_memorystore_instance` | Valkey, `mode = "CLUSTER"`, `authorization_mode = "IAM_AUTH"`, `transit_encryption_mode = "SERVER_AUTHENTICATION"`, one `desired_auto_created_endpoints` block (the private endpoint in the operator's network), `deletion_protection_enabled = false` (the KV holds expiring data). No `desired_psc_auto_connections`, so no public endpoint exists. `depends_on` the policy. |
 
-No IAM binding is created here: `cloud-run-app` binds each function service account to the `policies` document. The module
-creates no network, subnetwork, router or NAT.
+No IAM binding is created here: `cloud-run-app` binds each function service account to the `policies` document. By default
+the module creates no network, subnetwork, router or NAT; with `create_network = true` it calls `../private-network` (a
+custom-mode VPC, one subnetwork with Private Google Access, no firewall rule, and a Cloud Router and Cloud NAT only with
+`network_nat = true`). The connection policy stays here and names the subnetwork in both cases, so it exists once.
 
 ## Inputs
 
-`name` (prefix; the instance id is `<name>-kv`), `labels`, `region`, `network`, `subnetwork`, and optional `project` (null
+`name` (prefix; the instance id is `<name>-kv`), `labels`, `region`, either `network` and `subnetwork` or `create_network = true`
+(never a mix; `network_cidr`, default `10.43.0.0/24`, and `network_nat`, default false, apply to the created network), and optional `project` (null
 uses the provider's), `create_connection_policy` (true), `shard_count` (1), `replica_count` (0), `node_type`
 (`SHARED_CORE_NANO`, the cheapest, verify the names), `engine_version` (`VALKEY_8_0`, verify). `network` and `subnetwork` are
 names or full resource paths (a shared VPC host project); use the same network and subnetwork as
@@ -25,7 +28,8 @@ names or full resource paths (a shared VPC host project); use the same network a
 
 ## Outputs
 
-`endpoint_address` and `port` (a string) of the discovery endpoint, taken from the connection of type
+`network` and `subnetwork` (full paths: the created ones, or the operator's; the Cloud Run platform reads them as
+`vpc_network` and `vpc_subnetwork`), `endpoint_address` and `port` (a string) of the discovery endpoint, taken from the connection of type
 `CONNECTION_TYPE_DISCOVERY` in `endpoints` (the `discovery_endpoints` attribute is deprecated and stays empty with
 automatically created endpoints, found with provider 8.12), `ca_pem` (the instance's server CA certificates, joined PEM,
 from `managed_server_ca`, public data delivered to the function as an env binding), `instance_name` (the full resource
@@ -40,8 +44,8 @@ holder of the role has full access to the instance.
 - Enable the Memorystore and Network Connectivity APIs (`memorystore.googleapis.com`, `networkconnectivity.googleapis.com`).
 - Cloud Run must use the same network (Direct VPC egress, the platform's `vpc`); `private-ranges-only` egress reaches the
   private endpoint (verify). The subnetwork needs free addresses for the endpoints (verify the count).
-- A function in a VPC with `all-traffic` egress has no internet without Cloud NAT. errtraq creates no Cloud NAT (it is
-  billed hourly and off by default); with the default `private-ranges-only` egress public traffic leaves Cloud Run
+- A function in a VPC with `all-traffic` egress has no internet without Cloud NAT. errtraq creates no Cloud NAT unless
+  `network_nat = true` (it is billed hourly and off by default); with the default `private-ranges-only` egress public traffic leaves Cloud Run
   directly.
 - The function verifies the TLS connection against `ca_pem`; the endpoint is a private IP address, so the certificate must
   carry an IP SAN, or the selection's `servername` must name a name on it (verify).

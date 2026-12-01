@@ -2,8 +2,11 @@ data "google_client_config" "current" {}
 locals {
   project     = coalesce(var.project, data.google_client_config.current.project)
   instance_id = "${var.name}-kv"
-  network     = startswith(var.network, "projects/") ? var.network : "projects/${local.project}/global/networks/${var.network}"
-  subnetwork  = startswith(var.subnetwork, "projects/") ? var.subnetwork : "projects/${local.project}/regions/${var.region}/subnetworks/${var.subnetwork}"
+  # The network the instance's endpoint and the functions share: created here (create_network) or the operator's.
+  operator_network    = var.network == null ? "" : (startswith(var.network, "projects/") ? var.network : "projects/${local.project}/global/networks/${var.network}")
+  operator_subnetwork = var.subnetwork == null ? "" : (startswith(var.subnetwork, "projects/") ? var.subnetwork : "projects/${local.project}/regions/${var.region}/subnetworks/${var.subnetwork}")
+  network             = var.create_network ? module.network[0].network : local.operator_network
+  subnetwork          = var.create_network ? module.network[0].subnetwork : local.operator_subnetwork
   # One grant, on the one instance and nothing wider (verify the role name, that the role accepts
   # IAM conditions, and the resource type string).
   condition = {
@@ -25,6 +28,15 @@ locals {
     resource  = "projects/${local.project}"
     condition = local.condition
   }])
+}
+module "network" {
+  count       = var.create_network ? 1 : 0
+  source      = "../private-network"
+  name        = var.name
+  project     = var.project
+  region      = var.region
+  subnet_cidr = var.network_cidr
+  nat         = var.network_nat
 }
 # Private Service Connect: the instance's endpoint is created automatically in the subnetwork the
 # policy names. The policy must exist before the instance (verify the service class name).
@@ -59,4 +71,10 @@ resource "google_memorystore_instance" "this" {
     project_id = local.project
   }
   depends_on = [google_network_connectivity_service_connection_policy.memorystore]
+  lifecycle {
+    precondition {
+      condition     = var.create_network ? (var.network == null && var.subnetwork == null) : (var.network != null && var.subnetwork != null)
+      error_message = "Set create_network, or set network and subnetwork; never a mix of both."
+    }
+  }
 }

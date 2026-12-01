@@ -136,3 +136,70 @@ run "reject_bad_node_type" {
   }
   expect_failures = [var.node_type]
 }
+run "created_network_feeds_the_policy_instance_and_outputs" {
+  command = apply
+  variables {
+    create_network = true
+    network        = null
+    subnetwork     = null
+  }
+  assert {
+    condition     = length(module.network) == 1 && module.network[0].network == "projects/example-project/global/networks/example-net" && module.network[0].subnetwork == "projects/example-project/regions/europe-west1/subnetworks/example-run"
+    error_message = "The private-network module must create the network of the example stack."
+  }
+  assert {
+    condition     = one(google_memorystore_instance.this.desired_auto_created_endpoints).network == output.network && one(one(google_network_connectivity_service_connection_policy.memorystore).psc_config).subnetworks == tolist([output.subnetwork]) && one(google_network_connectivity_service_connection_policy.memorystore).network == output.network
+    error_message = "The endpoint and the connection policy must use the created network and subnetwork."
+  }
+  assert {
+    condition     = module.network[0].internet_egress == "none"
+    error_message = "A created network has no Cloud NAT unless network_nat is set."
+  }
+  assert {
+    condition     = output.network == "projects/example-project/global/networks/example-net" && output.subnetwork == "projects/example-project/regions/europe-west1/subnetworks/example-run"
+    error_message = "The outputs the platform reads must be the created network and subnetwork."
+  }
+}
+run "created_network_with_nat_and_range" {
+  command = apply
+  variables {
+    create_network = true
+    network        = null
+    subnetwork     = null
+    network_nat    = true
+    network_cidr   = "10.99.0.0/24"
+  }
+  assert {
+    condition     = module.network[0].internet_egress == "nat" && length(module.network[0].subnetwork) > 0
+    error_message = "network_nat must reach the private-network module."
+  }
+}
+run "operator_network_creates_none_and_is_echoed" {
+  command = apply
+  assert {
+    condition     = length(module.network) == 0 && output.network == "projects/example-project/global/networks/vpc" && output.subnetwork == "projects/example-project/regions/europe-west1/subnetworks/subnet"
+    error_message = "With an operator network no network module exists and the outputs are the operator's paths."
+  }
+}
+run "reject_created_network_with_operator_network" {
+  command = plan
+  variables {
+    create_network = true
+  }
+  expect_failures = [google_memorystore_instance.this]
+}
+run "reject_missing_network" {
+  command = plan
+  variables {
+    network    = null
+    subnetwork = null
+  }
+  expect_failures = [google_memorystore_instance.this]
+}
+run "reject_bad_network_cidr" {
+  command = plan
+  variables {
+    network_cidr = "10.0.0.0/30"
+  }
+  expect_failures = [var.network_cidr]
+}
