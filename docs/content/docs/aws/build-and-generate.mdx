@@ -48,7 +48,7 @@ An API Gateway front door remains an open option: verify its 30 s integration ti
 
 Sign in to the UI with a JWT from `issuers`, or single sign-on through your identity provider; see [signing in to the web UI](/docs/auth/web-ui).
 
-To reach the API and the UI through an Application Load Balancer you already run, which signs users in, use the `alb` option instead of CloudFront: see [behind an Application Load Balancer](/docs/aws/alb), including the 1 MB request and response limits of a load balancer target.
+To reach the API and the UI through an Application Load Balancer you already run, which signs users in, use the `alb` option instead of CloudFront: see [behind an Application Load Balancer](/docs/aws/alb), including the 1 MiB request and response limits of a load balancer target.
 
 Builds include Brotli and gzip variants for suitable Lambda-served UI files. CloudFront mode uploads identity files and compresses eligible assets at the edge.
 

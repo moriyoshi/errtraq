@@ -1,3 +1,4 @@
+import "./auth/renew-strip";
 import {
   QueryCache,
   QueryClient,

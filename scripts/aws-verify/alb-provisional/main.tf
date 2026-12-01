@@ -214,11 +214,12 @@ resource "aws_cognito_user_pool_domain" "main" {
   user_pool_id = aws_cognito_user_pool.main.id
 }
 
-# App client 1: authenticate-cognito (no secret), authorization code, scope openid.
+# App client 1: authenticate-cognito. The load balancer refuses a client without a secret
+# ("InvalidLoadBalancerAction: The user pool client must have a client secret"), so it has one (in state; disposable).
 resource "aws_cognito_user_pool_client" "alb" {
   name                                 = "${var.name}-alb"
   user_pool_id                         = aws_cognito_user_pool.main.id
-  generate_secret                      = false
+  generate_secret                      = true
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_scopes                 = ["openid"]

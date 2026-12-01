@@ -54,7 +54,7 @@ resource "aws_lambda_function" "capture" {
   source_code_hash               = data.archive_file.function.output_base64sha256
   timeout                        = 10
   memory_size                    = 256
-  reserved_concurrent_executions = 2
+  reserved_concurrent_executions = var.reserved_concurrent_executions
   environment {
     variables = {
       EXPECTED_SIGNER = var.expected_signer

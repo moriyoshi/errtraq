@@ -834,6 +834,35 @@ test("proxy mode: no login page, the proxy assertion signs the user in and write
   expect(forged.status).toBe(401);
 });
 
+test("proxy mode: a session that ended is renewed by one top-level navigation, with several calls failing at once", async ({
+  page,
+  context,
+}) => {
+  const gated = process.env.ERRTRAQ_PROXY_GATED_URL ?? "";
+  await page.goto(`${gated}/`);
+  await expect(page).toHaveURL(issuesUrl);
+  await expect(
+    page.getByRole("link", { name: /inventory out of range/ }),
+  ).toBeVisible();
+  // The proxy session ends (the cookie is gone): every /api/0/ call now gets the bare 401.
+  await context.clearCookies();
+  const navigations: string[] = [];
+  page.on("request", (r) => {
+    if (r.isNavigationRequest()) navigations.push(r.url());
+  });
+  await page.getByRole("link", { name: /inventory out of range/ }).click();
+  // One navigation renews the session; the page works again and shows no error.
+  await expect(
+    page.getByRole("button", { name: /Resolve|Unresolve/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(navigations.filter((u) => u.includes("_errtraq_renew=")).length).toBe(
+    1,
+  );
+  // The renewal parameter is removed from the address bar.
+  expect(page.url()).not.toContain("_errtraq_renew");
+});
+
 test("virtualizes a long events list: few rows in the DOM, more pages as it scrolls", async ({
   page,
 }) => {

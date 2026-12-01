@@ -78,7 +78,7 @@ export function finalizeHttpResult(
   const body = JSON.stringify({
     error: "response_too_large",
     message:
-      "The response is larger than the 1 MB an Application Load Balancer accepts from a Lambda target. Narrow the request (a page size, a time range) or use the API function URL, which allows 6 MB.",
+      "The response is larger than the 1 MiB an Application Load Balancer accepts from a Lambda target. Narrow the request (a page size, a time range) or use the API function URL, which allows 6 MB.",
     limit: ALB_RESPONSE_LIMIT_BYTES,
   });
   const multi = (event as { multiValueHeaders?: unknown }).multiValueHeaders;

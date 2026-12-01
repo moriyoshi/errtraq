@@ -83,7 +83,7 @@ API but provisioned by you, and no example stack wires one.
   HTTPS listener and, with `alb.auth`, creates the `authenticate-cognito` or `authenticate-oidc` rules (an API rule
   that answers 401 and a catch-all that signs in; `auth: "none"` adds one forward-only rule for JWT sign-in); `proxyAuth`
   then needs only `grants`, because the preset defaults to `aws-alb` and the signer is the listener's load balancer.
-  See [behind an Application Load Balancer](/docs/aws/alb), which also covers the 1 MB limits and the secret an OIDC
+  See [behind an Application Load Balancer](/docs/aws/alb), which also covers the 1 MiB limits and the secret an OIDC
   rule puts into Terraform state. For a load balancer you configure yourself, write
   `proxyAuth: { preset: "aws-alb", signer: "<ALB ARN>" }`. The API checks the ES256 `x-amzn-oidc-data` assertion
   against the regional ALB key URL (derived from the ARN; set `keyUrl` outside the commercial regions) and that it was

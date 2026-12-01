@@ -19,10 +19,16 @@ Non-goals: creating a load balancer, a VPC, a certificate or DNS (errtraq attach
 Read 2026-12-01 from the AWS documentation (Lambda functions as targets; authenticate users) and the code:
 
 - A Lambda target receives at most 1 MB of request body, and its response JSON may be at most 1 MB. A function URL
-  allows 6 MB each way. The documentation does not say what the ALB does with an oversized response.
+  allows 6 MB each way. The documentation does not say what the ALB does with an oversized response. Measured (ALB-b run
+  1): a response envelope of 1,010,000 bytes passed and 1,060,000 gave a bare 502, so the unit is 2^20 (1,048,576), not
+  10^6; the guard stays at 1,000,000 (below the largest size seen to pass, a gain of under 5% from raising it).
 - `authenticate-oidc` and `authenticate-cognito` work only on HTTPS listeners. The OIDC client secret is part of the
   listener rule's action, so a rule Terraform creates puts the secret in Terraform state. `authenticate-cognito`
-  takes a user pool, client and domain, no secret.
+  takes a user pool, client and domain, no secret in the rule, but the app client must have a client secret: AWS refuses
+  the rule otherwise ("InvalidLoadBalancerAction: The user pool client must have a client secret", ALB-b run 1). The
+  client is the operator's, so the stack cannot check it; the docs and the `cognito.clientId` description say so.
+- The ALB does not forward its session cookie (`AWSELBAuthSessionCookie-*`) to the target; only `AWSALBAuthNonce`
+  arrived (ALB-b run 1). Nothing in errtraq depends on the cookie.
 - The ALB signs only `x-amzn-oidc-data` (ES256, keys at the regional `public-keys.auth.elb` URL per `kid`). The access
   token and identity headers are unsigned. The documentation does not say in so many words that Lambda targets receive
   these headers; it says the ALB forwards them to targets. To confirm on a real ALB.
@@ -39,7 +45,7 @@ Read 2026-12-01 from the AWS documentation (Lambda functions as targets; authent
   run"). So one API function can serve the ALB's browsers and JWT clients on its function URL.
 - sentry-cli's chunk upload advertises up to 3 MiB plus 64 KiB per request and 1 MiB chunks
   (`packages/core/src/artifact-bundles.ts:52`), which an ALB-fronted API cannot accept.
-- The built UI's largest file is about 330 KB today, under the 1 MB response limit even base64-encoded.
+- The built UI's largest file is about 330 KB today, under the response limit even base64-encoded.
 - Repository rule on AWS: secrets stay out of Terraform state (the bootstrap DSN secret is created by the CLI for that
   reason).
 
@@ -91,7 +97,9 @@ generated `proxyAuth` signer from the data source, so the stack never repeats th
 - The UI-file limit drops to what fits 1 MB after base64 when the API sits behind an ALB; `errtraq build` fails on a
   larger file instead of the browser seeing an error.
 - The chunk-upload options stay as they are: sentry-cli uses the function URL (A-3).
-- Proxy-mode UI: the 401 reload path already re-enters the ALB's login.
+- Proxy-mode UI: on a 401 the UI makes one top-level navigation to the current URL plus a `_errtraq_renew` parameter
+  (not `location.reload()`), which re-enters the ALB's login; several calls failing together start one navigation, and
+  the error appears only when the guard (once a minute) refuses (ALB-a3; `packages/ui/src/auth/proxy.ts`).
 
 ## 4. Decisions (owner, 2026-12-01)
 

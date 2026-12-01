@@ -15,7 +15,7 @@ load balancer and no VPC. The owner applies it first and destroys it last, from 
 | certificate | mode 1 (default): `tls_private_key`, `tls_self_signed_cert` for the load balancer's DNS name, imported with `aws_acm_certificate`. Mode 2 (`route53_zone_id` and `route53_host`): a DNS-validated ACM certificate for the host, the validation records and an alias record |
 | `aws_cognito_user_pool.main` | admin-created users only (no self sign-up), MFA off |
 | `aws_cognito_user_pool_domain.main` | hosted-UI domain `<cognito_domain_prefix>.auth.<region>.amazoncognito.com` |
-| app client 1 (`alb`) | no secret, authorization code, scope `openid`, callback `https://<run host>/oauth2/idpresponse`; for `authenticate-cognito` |
+| app client 1 (`alb`) | **with a secret** (the ALB refuses `authenticate-cognito` for a client without one: "InvalidLoadBalancerAction: The user pool client must have a client secret"), authorization code, scope `openid`, callback `https://<run host>/oauth2/idpresponse`; for `authenticate-cognito` |
 | app client 2 (`oidc`) | with a secret, same flow and callback; for the `alb-oidc` variant (Cognito as a generic OIDC provider) |
 
 Every resource carries the tags `app = errtraq-alb-provisional`, `albb-run = <run_tag>` (use the run's `$ALB_STACK`) and
@@ -32,8 +32,8 @@ certificate, then the listener. The Cognito callback URLs use the same name and 
 nothing depends on the listener and there is no cycle. In mode 2 the host is `route53_host` and the certificate does
 not depend on the load balancer at all; the alias record points at it.
 
-**The private key of the self-signed certificate is in Terraform state** (and in a saved plan file), as is app client
-2's secret. Both are disposable: the key serves only this load balancer for the run, the client is deleted with the
+**The private key of the self-signed certificate is in Terraform state** (and in a saved plan file), as are both app
+clients' secrets. All are disposable: the key serves only this load balancer for the run, the clients are deleted with the
 root. Keep state and plan files at mode 0600 (`umask 077`) and delete them after the destroy.
 
 A self-signed certificate means browsers show a warning (accept it for the run host) and `curl` needs `-k`. The

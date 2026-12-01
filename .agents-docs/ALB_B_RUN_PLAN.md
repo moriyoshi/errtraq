@@ -32,15 +32,17 @@ OIDC endpoints; its README has the apply order):
   scaffold (ELBv2, EC2 security group and read of the default VPC, ACM, Cognito) and the errtraq resources (Lambda, IAM
   roles, SQS, S3, DynamoDB, CloudWatch Logs, the target group, permission and listener rules). Same reauthentication
   discipline as the earlier AWS runs (section 1.5).
-- The **operator CIDR**: the operator's own address as a /32 for the scaffold's security group (443 only; there is no
-  default and nothing is open to the world).
+- The **operator CIDR**: the address the **browser** reaches the load balancer from, as a /32 for the scaffold's security
+  group (443 only; there is no default and nothing is open to the world). The browser's egress address may differ from
+  the operator machine's (run 1: it did, and a second /32 had to be added): open `https://checkip.amazonaws.com` in the
+  browser that will sign in, and add the operator machine's address too if `curl` is used.
 - The **stop time** and the **spending ceiling** (section 1.5).
 
 Nothing else is needed from the owner: the scaffold's certificate is self-signed for the load balancer's DNS name (the
 run host `$ALB_HOST`), so no domain, DNS record or existing certificate is required; the browser shows a warning to
 accept and `curl` uses `-k` for the ALB host. Optionally the owner may pass a Route53 zone and host for a DNS-validated
 certificate instead. The Cognito test user is created by the operator with the CLI after the scaffold apply (scaffold
-README); the OIDC variant uses the scaffold's app client 2 (Cognito as a generic OIDC provider), so no external IdP
+README); the Cognito variant uses app client 1 (it has a secret: the ALB refuses `authenticate-cognito` for a client without one), the OIDC variant app client 2 (Cognito as a generic OIDC provider), so no external IdP
 is involved.
 
 ### 1.3 What errtraq creates
@@ -66,7 +68,8 @@ Choose and export run values in the operator's shell, never in this tracked plan
 prefix the owner recognizes, for example `albb` plus a short random suffix; the target group name derives from it, 32
 characters at most, and the session cookie is named `errtraq-$ALB_STACK`; it is also the scaffold's `run_tag`),
 `$RUN_DIR` (`.agents-workspace/tmp/albb/`, git-ignored; sub-directories `scaffold/`, `stack/`, `root/`, `echo/`,
-`captures/`, `logs/`), `$ALB_PRIORITY`, `$ECHO_PRIORITY`, `$GRANT_SUB` and `$INGEST_HOST` (optional custom ingest
+`captures/`, `logs/`; keep run logs, plan files (`tfplan`, `plan.json`) and notes **beside** `root/`, never inside it:
+`errtraq infra generate` refuses an output directory that holds files it does not own), `$ALB_PRIORITY`, `$ECHO_PRIORITY`, `$GRANT_SUB` and `$INGEST_HOST` (optional custom ingest
 origin). The scaffold provides `$ALB_LISTENER_ARN`, `$ALB_ARN`, `$ALB_HOST`, `$POOL_ARN`, `$POOL_CLIENT_ID`,
 `$POOL_DOMAIN` (the hosted-UI prefix), and for the OIDC variant `$OIDC_ISSUER`, `$OIDC_AUTH_ENDPOINT`,
 `$OIDC_TOKEN_ENDPOINT`, `$OIDC_USERINFO_ENDPOINT` and `$OIDC_CLIENT_ID`, through `run.env` written from `terraform
@@ -76,7 +79,7 @@ repository. Protect state, plan JSON and cookie files at mode 0600 (use `umask 0
 
 - **State**: a separate directory per Terraform root under `$RUN_DIR` (`scaffold/`, `root/` for errtraq, `echo/` for
   the capture target), local backend, never `infra/generated/` shared with other runs. Back up state files before any
-  destroy. The scaffold's state holds the self-signed certificate's private key and the OIDC client secret: disposable,
+  destroy. The scaffold's state holds the self-signed certificate's private key and both app clients' secrets: disposable,
   but treated as secret.
 - **Rule priority**: the scaffold's listener serves nothing but the run (its default action is a fixed 404 and it has no
   other rule), so priority collisions with other users' rules cannot occur. Suggested values: `$ECHO_PRIORITY=10`
@@ -194,7 +197,7 @@ both, and the capture Lambda receives exactly the event the ALB would send errtr
 
 - The capture function **redacts inside the function before anything is logged or returned**, so the raw event never
   reaches CloudWatch Logs, the response, the operator's terminal or disk. It has no environment secrets, no VPC, no
-  IAM beyond log writing, a 10 second timeout and a reserved concurrency of 2.
+  IAM beyond log writing, a 10 second timeout and, optionally, a reserved concurrency (the `reserved_concurrent_executions` variable, default unreserved: run 1 showed an account with a low Lambda concurrency limit refuses any reservation).
 - It returns the redacted structure as the response body (`application/json`), and the operator saves that response to
   `$RUN_DIR/captures/` with `curl`. Nothing else writes to disk.
 - Its log retention is 1 day.
@@ -337,7 +340,13 @@ cd "$RUN_DIR/root" && terraform init && terraform plan -out=tfplan
 terraform show -json tfplan > ../plan.json
 ```
 
-(The `--out` and flags follow the earlier runs' commands; check `errtraq infra generate --help`.) Review privately:
+(The `--out` and flags follow the earlier runs' commands; check `errtraq infra generate --help`.) The run copy of the
+stack sets `protection: "disposable"` **before the first apply** (as the G8 plans did). Run 1 kept the default
+`"production"`, so the teardown was blocked by `prevent_destroy` on the store's production metadata item and by table
+deletion protection, and needed `terraform state rm` plus an extra apply; flipping a production table to disposable
+later is also refused by errtraq's conditional write on the metadata item. The `plan.json` and `tfplan` above are
+written next to `root/`, not into it. Run every `terraform apply` one at a time, never two in parallel (the scaffold,
+errtraq and capture roots share the listener and its rule priorities). Review privately:
 
 - `aws_lb_listener_rule.api["api_calls"]` and `aws_lb_listener_rule.api["catch_all"]` are the **only** rules created
   (two, ALB-a2); no `aws_lb_listener` resource in the plan;
@@ -375,7 +384,7 @@ JWT key (`errtraq keys generate`) for the function-URL client of check 5.9; add 
 
 ### 4.4 Capture target (A6)
 
-Create it from `scripts/aws-verify/alb-capture/` into `$RUN_DIR/echo/`, with its own state, on the scaffold's listener (`$ALB_LISTENER_ARN`; the capture root's `cognito` variable takes `$POOL_ARN`, `$POOL_CLIENT_ID` and `$POOL_DOMAIN`; add the tag `albb-run` to its provider's default tags in the run copy). Its rule has priority
+Create it from `scripts/aws-verify/alb-capture/` into `$RUN_DIR/echo/`, with its own state, on the scaffold's listener (`$ALB_LISTENER_ARN`; the capture root's `cognito` variable takes `$POOL_ARN`, `$POOL_CLIENT_ID` (client 1, which has a secret: the ALB refuses `authenticate-cognito` for a client without one) and `$POOL_DOMAIN`; its `name` variable is the **errtraq stack name** `$ALB_STACK` (the root appends `-capture` itself, so the session cookie `errtraq-$ALB_STACK` is shared with the errtraq rules); leave `reserved_concurrent_executions` at its default, unreserved, unless the account allows a reservation; add the tag `albb-run` to its provider's default tags in the run copy). Its rule has priority
 `$ECHO_PRIORITY` (lower than `$ALB_PRIORITY`), conditions `host_header = $ALB_HOST` and `path_pattern = /__capture/*`,
 and the same `authenticate-cognito` block as the errtraq rule. Review as in 4.2: exactly one new rule (priority below `$ALB_PRIORITY`), a lambda
 target group with multi-value headers on, a permission scoped to the target group, a function with a 1 day log
@@ -700,12 +709,12 @@ Time-box: begin at the stop time at the latest. The owner approves each destroy 
    rule** (known ARN from the state) by hand with `aws elbv2 delete-rule`, after approval, and logs it.
 3. Then the rest of the errtraq stack (target group, permission, functions, tables, queues, bucket: non-empty
    buckets and DynamoDB deletion protection follow the earlier runs' AWS destroy notes; the stack is `disposable`
-   protection). Back up state first.
+   protection, set in the run copy from the start: a `production` stack cannot be destroyed without state surgery, see 4.2). Back up state first.
 4. **The scaffold last**, from `$RUN_DIR/scaffold` with a new `terraform plan -destroy` reviewed by the owner: the
    load balancer, listener, security group, certificate and key, Cognito pool, domain and clients (the pool domain must
    go before the pool; Terraform orders it). The load balancer is the one billing resource, so this is not skipped when
    time runs out. Delete the state files, saved plans, `run.env` and the cookie file securely (owner's decision),
-   since the scaffold's state holds the certificate's private key and the OIDC client secret.
+   since the scaffold's state holds the certificate's private key and both app clients' secrets.
 5. Inventory of leftovers, written to `$RUN_DIR/inventory.md` (private, names only):
    - Terraform-owned: `terraform state list` of all three roots is empty, and the resource-tagging API by tag
      `albb-run=$ALB_STACK` (the scaffold, errtraq and capture all carry it) shows nothing (it may keep **stale entries** for a while for deleted resources: M3h run 3);

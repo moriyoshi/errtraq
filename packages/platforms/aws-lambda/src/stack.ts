@@ -225,6 +225,12 @@ const albCognito = z.strictObject({
         "must be a Cognito user pool ARN",
       ),
   ),
+  /**
+   * The app client's id. The client must have a client secret (AWS refuses `authenticate-cognito`
+   * otherwise, at apply time: "InvalidLoadBalancerAction: The user pool client must have a client
+   * secret"). The client is the operator's and not visible to offline validation, so the stack
+   * cannot check it.
+   */
   clientId: albText,
   /** The user pool domain: a prefix or a custom domain, as the load balancer's `UserPoolDomain`. */
   domain: albText,
@@ -254,7 +260,7 @@ const alb = z.strictObject({
    */
   priority: z.number().int().min(1).max(49999),
   /**
-   * Sign-in at the load balancer: `cognito` (authenticate-cognito, no secret) or `oidc`
+   * Sign-in at the load balancer: `cognito` (authenticate-cognito; the app client needs a client secret that errtraq never sees) or `oidc`
    * (authenticate-oidc), each with two rules (see the module); `"none"`: one forward-only rule
    * for the host and no sign-in at the load balancer, so there is no assertion and the API
    * signs users in with `issuers` (or `oidc`). Omitted: no rule is created and the operator's own

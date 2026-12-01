@@ -50,3 +50,12 @@ variable "expected_signer" {
   default     = ""
   description = "The load balancer ARN (read from the listener, check 5.4). Set as EXPECTED_SIGNER; the function only reports whether the assertion's signer equals it."
 }
+variable "reserved_concurrent_executions" {
+  type        = number
+  default     = null
+  description = "Reserved concurrency of the capture function; null (the default) leaves it unreserved. Accounts with a low Lambda concurrency limit refuse any reservation (a sandbox whose unreserved minimum is 10 refused 2), so a reservation is opt-in."
+  validation {
+    condition     = var.reserved_concurrent_executions == null ? true : (var.reserved_concurrent_executions >= 0 && floor(var.reserved_concurrent_executions) == var.reserved_concurrent_executions)
+    error_message = "reserved_concurrent_executions must be null or a whole number of 0 or more."
+  }
+}

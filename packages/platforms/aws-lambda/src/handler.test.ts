@@ -707,6 +707,8 @@ it("serves UI files through function URL events with gzip and binary encoding", 
     expect(result.isBase64Encoded).toBe(true);
     expect(Buffer.from(result.body, "base64").toString()).toContain("<html>");
     expect(result.headers.etag).toBeTruthy();
+    // Behind an ALB a cached page must be revalidated, so every load reaches the sign-in rule.
+    expect(result.headers["cache-control"]).toBe("no-cache");
     expect(
       (
         await request(path, {

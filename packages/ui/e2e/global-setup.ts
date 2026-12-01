@@ -92,12 +92,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let proxyUi: Awaited<ReturnType<typeof preview>> | undefined;
   let devUi: Awaited<ReturnType<typeof createViteServer>> | undefined;
   let signingProxy: HttpServer | undefined;
+  let gatedProxy: HttpServer | undefined;
   const teardown = async () => {
     await previewServer?.close();
     await ssoServer?.close();
     await proxyUi?.close();
     await devUi?.close();
     await new Promise((r) => (signingProxy ? signingProxy.close(r) : r(0)));
+    await new Promise((r) => (gatedProxy ? gatedProxy.close(r) : r(0)));
     await idp.close();
     if (server.exitCode === null) {
       const exited = new Promise((r) => server.once("exit", r));
@@ -185,48 +187,71 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       logLevel: "error",
     });
     const signing = { enabled: true };
-    signingProxy = createHttpServer((req, res) => {
-      const headers: Record<string, string | string[] | undefined> = {
-        ...req.headers,
-        host: `127.0.0.1:${proxyUiPort}`,
-      };
-      delete headers["x-e2e-assertion"];
-      if (signing.enabled) {
-        const now = Math.floor(Date.now() / 1000);
-        headers["x-e2e-assertion"] = idp.sign({
-          iss: idp.issuer,
-          aud: "errtraq-proxy",
-          sub: "proxy-user",
-          email: "proxy@example.test",
-          name: "Proxy Tester",
-          groups: ["errtraq-admins"],
-          iat: now,
-          exp: now + 300,
+    // `gated` plays an ALB with a session: a navigation (anything but /api/) without the session
+    // cookie gets one set (the sign-in round trip, collapsed) and a call to /api/0/ without it gets
+    // the `deny` rule's bare 401.
+    const makeProxy = (gated: boolean) =>
+      createHttpServer((req, res) => {
+        const headers: Record<string, string | string[] | undefined> = {
+          ...req.headers,
+          host: `127.0.0.1:${proxyUiPort}`,
+        };
+        delete headers["x-e2e-assertion"];
+        const hasSession = /(?:^|;\s*)e2e-alb-session=1/.test(
+          req.headers.cookie ?? "",
+        );
+        const isApi = (req.url ?? "").startsWith("/api/");
+        if (gated && isApi && !hasSession) {
+          res.writeHead(401, { "content-length": "0" });
+          res.end();
+          return;
+        }
+        if (signing.enabled) {
+          const now = Math.floor(Date.now() / 1000);
+          headers["x-e2e-assertion"] = idp.sign({
+            iss: idp.issuer,
+            aud: "errtraq-proxy",
+            sub: "proxy-user",
+            email: "proxy@example.test",
+            name: "Proxy Tester",
+            groups: ["errtraq-admins"],
+            iat: now,
+            exp: now + 300,
+          });
+        }
+        const upstream = httpRequest(
+          {
+            host: "127.0.0.1",
+            port: proxyUiPort,
+            path: req.url,
+            method: req.method,
+            headers,
+          },
+          (response) => {
+            const out = { ...response.headers };
+            if (gated && !isApi && !hasSession)
+              out["set-cookie"] = ["e2e-alb-session=1; Path=/"];
+            res.writeHead(response.statusCode ?? 502, out);
+            response.pipe(res);
+          },
+        );
+        upstream.on("error", () => {
+          res.writeHead(502);
+          res.end();
         });
-      }
-      const upstream = httpRequest(
-        {
-          host: "127.0.0.1",
-          port: proxyUiPort,
-          path: req.url,
-          method: req.method,
-          headers,
-        },
-        (response) => {
-          res.writeHead(response.statusCode ?? 502, response.headers);
-          response.pipe(res);
-        },
-      );
-      upstream.on("error", () => {
-        res.writeHead(502);
-        res.end();
+        req.pipe(upstream);
       });
-      req.pipe(upstream);
-    });
+    signingProxy = makeProxy(false);
+    gatedProxy = makeProxy(true);
     const proxyPort = await freePort();
     await new Promise<void>((resolve) =>
       signingProxy?.listen(proxyPort, "127.0.0.1", resolve),
     );
+    const gatedPort = await freePort();
+    await new Promise<void>((resolve) =>
+      gatedProxy?.listen(gatedPort, "127.0.0.1", resolve),
+    );
+    process.env.ERRTRAQ_PROXY_GATED_URL = `http://127.0.0.1:${gatedPort}`;
     process.env.ERRTRAQ_PROXY_UI_URL = `http://127.0.0.1:${proxyPort}`;
     process.env.ERRTRAQ_PROXY_DIRECT_URL = `http://127.0.0.1:${proxyUiPort}`;
     process.env.ERRTRAQ_TOKEN = token;
