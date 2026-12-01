@@ -2886,16 +2886,24 @@
     "provider": "cloudflare",
     "module": "d1",
     "file": "main.tf",
-    "find": "  primary_location_hint = var.primary_location_hint\n  jurisdiction          = var.jurisdiction\n  lifecycle {",
-    "replace": "  primary_location_hint = null\n  jurisdiction          = var.jurisdiction\n  lifecycle {"
+    "find": "  primary_location_hint = var.primary_location_hint\n  jurisdiction          = var.jurisdiction\n  read_replication      = local.read_replication\n  lifecycle {",
+    "replace": "  primary_location_hint = null\n  jurisdiction          = var.jurisdiction\n  read_replication      = local.read_replication\n  lifecycle {"
   },
   {
     "id": "cf-d1-drop-jurisdiction",
     "provider": "cloudflare",
     "module": "d1",
     "file": "main.tf",
-    "find": "  jurisdiction          = var.jurisdiction\n  lifecycle {",
-    "replace": "  jurisdiction          = null\n  lifecycle {"
+    "find": "  jurisdiction          = var.jurisdiction\n  read_replication      = local.read_replication\n  lifecycle {",
+    "replace": "  jurisdiction          = null\n  read_replication      = local.read_replication\n  lifecycle {"
+  },
+  {
+    "id": "cf-d1-drop-read-replication",
+    "provider": "cloudflare",
+    "module": "d1",
+    "file": "main.tf",
+    "find": "  read_replication = { mode = \"disabled\" }",
+    "replace": "  read_replication = null"
   },
   {
     "id": "cf-d1-output-id",
@@ -3030,8 +3038,16 @@
     "provider": "cloudflare",
     "module": "r2",
     "file": "main.tf",
-    "find": "id         = \"abort-incomplete-uploads\"\n      enabled    = true",
-    "replace": "id         = \"abort-incomplete-uploads\"\n      enabled    = false"
+    "find": "id         = \"abort-incomplete-uploads\"\n        enabled    = true",
+    "replace": "id         = \"abort-incomplete-uploads\"\n        enabled    = false"
+  },
+  {
+    "id": "cf-r2-rules-unsorted",
+    "provider": "cloudflare",
+    "module": "r2",
+    "file": "main.tf",
+    "find": "rules = [for id in sort(keys(local.lifecycle_rules))",
+    "replace": "rules = [for id in reverse(sort(keys(local.lifecycle_rules)))"
   },
   {
     "id": "cf-r2-expiry-disabled",

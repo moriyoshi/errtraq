@@ -12,6 +12,10 @@ run "disposable_permits_teardown" {
     condition     = length(cloudflare_d1_database.production) == 0 && length(cloudflare_d1_database.disposable) == 1 && output.database_name == "example-store"
     error_message = "Disposable protection creates only the unprotected database, with the same name and outputs."
   }
+  assert {
+    condition     = cloudflare_d1_database.disposable[0].read_replication.mode == "disabled"
+    error_message = "Read replication is stated (disabled); left unset, provider 5.29 plans a change on every run."
+  }
 }
 run "database_and_outputs" {
   command = apply
@@ -34,6 +38,10 @@ run "database_and_outputs" {
   assert {
     condition     = cloudflare_d1_database.production[0].primary_location_hint == null && cloudflare_d1_database.production[0].jurisdiction == null
     error_message = "Placement is unrestricted unless the operator sets it."
+  }
+  assert {
+    condition     = cloudflare_d1_database.production[0].read_replication.mode == "disabled"
+    error_message = "Read replication is stated (disabled); left unset, provider 5.29 plans a change on every run."
   }
 }
 run "placement_is_passed_through" {

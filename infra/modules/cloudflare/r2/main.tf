@@ -46,26 +46,33 @@ locals {
     }],
   )
 }
-resource "cloudflare_r2_bucket_lifecycle" "this" {
-  account_id   = var.account_id
-  bucket_name  = local.bucket_resource.name
-  jurisdiction = var.jurisdiction
-  rules = concat(
-    [{
-      id         = "abort-incomplete-uploads"
-      enabled    = true
-      conditions = { prefix = "" }
-      abort_multipart_uploads_transition = {
-        condition = { type = "Age", max_age = 7 * local.day }
+locals {
+  lifecycle_rules = merge(
+    {
+      "abort-incomplete-uploads" = {
+        id         = "abort-incomplete-uploads"
+        enabled    = true
+        conditions = { prefix = "" }
+        abort_multipart_uploads_transition = {
+          condition = { type = "Age", max_age = 7 * local.day }
+        }
       }
-    }],
-    [for rule in local.expiring : {
+    },
+    { for rule in local.expiring : rule.id => {
       id         = rule.id
       enabled    = true
       conditions = { prefix = rule.prefix }
       delete_objects_transition = {
         condition = { type = "Age", max_age = rule.days * local.day }
       }
-    }],
+    } },
   )
+}
+resource "cloudflare_r2_bucket_lifecycle" "this" {
+  account_id   = var.account_id
+  bucket_name  = local.bucket_resource.name
+  jurisdiction = var.jurisdiction
+  # The API returns the rules sorted by id and the provider compares the list in order, so any
+  # other order plans a change on every run (verified on a real account, 2026-12-01).
+  rules = [for id in sort(keys(local.lifecycle_rules)) : local.lifecycle_rules[id]]
 }

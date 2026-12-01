@@ -39,19 +39,23 @@ run "lifecycle_rules" {
     error_message = "One abort rule, three prefix rules and ten overflow digit rules apply to the bucket."
   }
   assert {
-    condition     = cloudflare_r2_bucket_lifecycle.this.rules[0].abort_multipart_uploads_transition.condition.max_age == 604800 && cloudflare_r2_bucket_lifecycle.this.rules[0].conditions.prefix == ""
+    condition     = { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abort-incomplete-uploads"].abort_multipart_uploads_transition.condition.max_age == 604800 && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abort-incomplete-uploads"].conditions.prefix == ""
     error_message = "Incomplete multipart uploads are aborted after seven days across the whole bucket."
+  }
+  assert {
+    condition     = join(",", [for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id]) == join(",", sort([for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id]))
+    error_message = "Rules are sorted by id, the order the API returns them in; any other order plans a change on every run."
   }
   assert {
     condition     = alltrue([for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.enabled])
     error_message = "Every rule is enabled."
   }
   assert {
-    condition     = cloudflare_r2_bucket_lifecycle.this.rules[1].conditions.prefix == "envelopes/" && cloudflare_r2_bucket_lifecycle.this.rules[1].delete_objects_transition.condition.max_age == 14 * 86400 && cloudflare_r2_bucket_lifecycle.this.rules[2].conditions.prefix == "payloads/records/" && cloudflare_r2_bucket_lifecycle.this.rules[2].delete_objects_transition.condition.max_age == 30 * 86400 && cloudflare_r2_bucket_lifecycle.this.rules[3].conditions.prefix == "artifacts/chunks/" && cloudflare_r2_bucket_lifecycle.this.rules[3].delete_objects_transition.condition.max_age == 7 * 86400
+    condition     = { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abandoned-envelopes"].conditions.prefix == "envelopes/" && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abandoned-envelopes"].delete_objects_transition.condition.max_age == 14 * 86400 && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["expired-record-claims"].conditions.prefix == "payloads/records/" && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["expired-record-claims"].delete_objects_transition.condition.max_age == 30 * 86400 && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abandoned-artifact-chunks"].conditions.prefix == "artifacts/chunks/" && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abandoned-artifact-chunks"].delete_objects_transition.condition.max_age == 7 * 86400
     error_message = "Envelopes, record claims and artifact chunks expire after the S3 module's retention."
   }
   assert {
-    condition     = cloudflare_r2_bucket_lifecycle.this.rules[4].conditions.prefix == "payloads/0" && cloudflare_r2_bucket_lifecycle.this.rules[13].conditions.prefix == "payloads/9" && cloudflare_r2_bucket_lifecycle.this.rules[4].delete_objects_transition.condition.max_age == 37 * 86400
+    condition     = { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["orphaned-overflow-payloads-0"].conditions.prefix == "payloads/0" && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["orphaned-overflow-payloads-9"].conditions.prefix == "payloads/9" && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["orphaned-overflow-payloads-0"].delete_objects_transition.condition.max_age == 37 * 86400
     error_message = "Orphaned overflow payloads expire after the longest retention plus the margin, one rule per leading project digit."
   }
   assert {
@@ -78,7 +82,7 @@ run "placement_and_retention_pass_through" {
     error_message = "Location, jurisdiction and storage class reach the bucket, and the jurisdiction the lifecycle."
   }
   assert {
-    condition     = cloudflare_r2_bucket_lifecycle.this.rules[1].delete_objects_transition.condition.max_age == 3 * 86400 && cloudflare_r2_bucket_lifecycle.this.rules[4].delete_objects_transition.condition.max_age == 100 * 86400
+    condition     = { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["abandoned-envelopes"].delete_objects_transition.condition.max_age == 3 * 86400 && { for rule in cloudflare_r2_bucket_lifecycle.this.rules : rule.id => rule }["orphaned-overflow-payloads-0"].delete_objects_transition.condition.max_age == 100 * 86400
     error_message = "Retention variables reach the rules."
   }
 }
