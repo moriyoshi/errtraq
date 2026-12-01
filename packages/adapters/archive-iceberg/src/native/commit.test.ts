@@ -308,6 +308,17 @@ describe("table creation", () => {
       request.properties?.["write.metadata.metrics.column.user_email"],
     ).toBe("none");
     expect(request.properties?.["write.delete.mode"]).toBe("merge-on-read");
+    // R2 Data Catalog refuses the metrics properties; the R2 archive leaves them out.
+    const r2 = archiveTableRequest({
+      formatVersion: 3,
+      metricsProperties: false,
+    });
+    expect(
+      Object.keys(r2.properties ?? {}).filter((k) =>
+        k.startsWith("write.metadata.metrics."),
+      ),
+    ).toEqual([]);
+    expect(r2.properties?.["write.delete.mode"]).toBe("merge-on-read");
   });
 
   it("loads the table when it already exists", async () => {

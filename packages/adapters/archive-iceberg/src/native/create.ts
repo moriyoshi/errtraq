@@ -10,7 +10,12 @@ import { archiveTableRequest } from "./table.js";
 export async function ensureArchiveTable(
   catalog: IcebergRestCatalog,
   namespace: Namespace,
-  options: { formatVersion?: 2 | 3; table?: string; location?: string } = {},
+  options: {
+    formatVersion?: 2 | 3;
+    table?: string;
+    location?: string;
+    metricsProperties?: boolean;
+  } = {},
 ): Promise<LoadTableResult> {
   const name = options.table ?? "events";
   await catalog.createNamespace(namespace, {}, { ifNotExists: true });
@@ -23,6 +28,9 @@ export async function ensureArchiveTable(
           ? { formatVersion: options.formatVersion }
           : {}),
         ...(options.location ? { location: options.location } : {}),
+        ...(options.metricsProperties === false
+          ? { metricsProperties: false }
+          : {}),
       }),
     );
   } catch (error) {

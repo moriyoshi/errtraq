@@ -55,7 +55,18 @@ export const SORT_COLUMNS = ["project_id", "issue_id", "received_at"] as const;
 
 /** The `CreateTableRequest` for the events table (explicit field ids, day partition, sort order). */
 export function archiveTableRequest(
-  options: { name?: string; formatVersion?: 2 | 3; location?: string } = {},
+  options: {
+    name?: string;
+    formatVersion?: 2 | 3;
+    location?: string;
+    /**
+     * Declare `write.metadata.metrics.column.<col> = none` for UNINDEXED_COLUMNS (default true).
+     * R2 Data Catalog refuses every `write.metadata.metrics.*` property (409
+     * FailedToSetProperties, run 1 on 2026-12-01), so the R2 archive passes false; the native
+     * writer omits those bounds either way, the property only tells other writers to.
+     */
+    metricsProperties?: boolean;
+  } = {},
 ): CreateTableRequest {
   const columnId = (name: string): number => {
     const column = ARCHIVE_COLUMNS.find((c) => c.name === name);
@@ -66,8 +77,9 @@ export function archiveTableRequest(
     "format-version": String(options.formatVersion ?? 3),
     "write.delete.mode": "merge-on-read",
   };
-  for (const name of UNINDEXED_COLUMNS)
-    properties[`write.metadata.metrics.column.${name}`] = "none";
+  if (options.metricsProperties !== false)
+    for (const name of UNINDEXED_COLUMNS)
+      properties[`write.metadata.metrics.column.${name}`] = "none";
   return {
     name: options.name ?? "events",
     schema: {

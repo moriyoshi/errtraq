@@ -202,6 +202,8 @@ export function create(
       bindings.locations ??
       s3LocationMapper({ bucket: config.locationBucket ?? warehouseBucket }),
     formatVersion: config.formatVersion,
+    // R2 Data Catalog refuses the metrics properties; keep its compaction off (the runbook).
+    metricsProperties: false,
     orphanGraceMs: config.orphanGraceMinutes * 60_000,
     ...(config.batchLimits ? { batchLimits: config.batchLimits } : {}),
     ...(config.retry ? { retry: config.retry } : {}),

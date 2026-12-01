@@ -1074,7 +1074,12 @@ pending before the DELETE and done after it), so the same resume-from-state work
 - **No subject bounds in metadata.** The engine sets `write.metadata.metrics.column.<col> = none`
   for the subject columns and the event payload, so manifests carry no bounds for them. Parquet
   row-group statistics inside the data files cannot be disabled in DuckDB; they leave with the
-  data file.
+  data file. R2 Data Catalog refuses every `write.metadata.metrics.*` property (409
+  `FailedToSetProperties`, verified 2026-12-01), so the R2 table is created without them: the
+  native writer omits those bounds from the column list in code either way, but nothing tells
+  another writer to. On R2 the catalog's own compaction therefore stays off (it is on by default
+  for a new catalog and runs only once a maintenance credential is stored on it), since it could
+  rewrite files and manifests with default metrics (not measured).
 
 - Verify which engines can *write* v3 DVs through a REST catalog and *honor* them on read:
   DuckDB's iceberg extension, Athena / S3 Tables, R2 Data Catalog. Lakekeeper is catalog-only

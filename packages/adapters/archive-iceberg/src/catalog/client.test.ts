@@ -249,6 +249,30 @@ describe("tables and namespaces", () => {
     });
   });
 
+  it("maps a create 409 to an existing table only when the catalog says so", async () => {
+    let type = "AlreadyExistsException";
+    const { fetch } = lakekeeper(
+      route("POST", `/catalog/v1/${PREFIX}/namespaces/errtraq/tables`, () =>
+        json(JSON.stringify({ error: { message: "x", type, code: 409 } }), 409),
+      ),
+    );
+    const catalog = new IcebergRestCatalog({ uri: BASE, fetch });
+    const request = {
+      name: "events",
+      schema: { type: "struct", "schema-id": 0, fields: [] },
+    };
+    await expect(
+      catalog.createTable(["errtraq"], request),
+    ).rejects.toBeInstanceOf(CatalogAlreadyExistsError);
+    // R2 Data Catalog refuses unsupported properties with a 409 too: not an existing table.
+    type = "FailedToSetProperties";
+    const refused = await catalog
+      .createTable(["errtraq"], request)
+      .catch((error: unknown) => error);
+    expect(refused).not.toBeInstanceOf(CatalogAlreadyExistsError);
+    expect(refused).toMatchObject({ status: 409 });
+  });
+
   it("createTable posts the request and the access delegation header only when asked", async () => {
     const { fetch, requests } = lakekeeper(
       route("POST", `/catalog/v1/${PREFIX}/namespaces/errtraq/tables`, () =>

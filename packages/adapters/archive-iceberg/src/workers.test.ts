@@ -34,7 +34,8 @@ function rig(
   extra: Partial<NativeArchiveBindings> = {},
   env: Record<string, string | undefined> = environment,
 ) {
-  const catalog = fakeCatalog();
+  // As R2 Data Catalog: the metrics properties are refused (run 1, 2026-12-01).
+  const catalog = fakeCatalog({ refuseMetricsProperties: true });
   const r2 = fakeR2();
   const seen: string[] = [];
   const store = create({
@@ -108,6 +109,13 @@ describe("the native archive on Workers", () => {
       store.hasBatch("b1", ["2024-03-01", "2024-03-01"] as never),
     ).resolves.toBe(false);
     expect(catalog.tables.size).toBe(1);
+    // Created without the metrics properties R2 refuses.
+    const [created] = [...catalog.tables.values()];
+    expect(
+      Object.keys(created?.properties ?? {}).filter((k) =>
+        k.startsWith("write.metadata.metrics."),
+      ),
+    ).toEqual([]);
     expect(seen.length).toBeGreaterThan(0);
     expect(new Set(seen)).toEqual(new Set(["Bearer token-1"]));
   });

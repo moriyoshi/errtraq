@@ -481,10 +481,15 @@ function mapError(call: Call, status: number, text: string): CatalogError {
   };
   if (status === 401 || status === 403) return new CatalogAuthError(init);
   if (status === 404) return new CatalogNotFoundError(init);
-  if (status === 409)
-    return call.isCommit
-      ? new CatalogCommitConflictError(init)
-      : new CatalogAlreadyExistsError(init);
+  if (status === 409) {
+    if (call.isCommit) return new CatalogCommitConflictError(init);
+    // Only an "already exists" 409 is one: R2 Data Catalog also answers 409 to a create it refuses
+    // (FailedToSetProperties), which must not read as an existing table.
+    const type = isErrorBody(parsed) ? parsed.error.type : undefined;
+    return type === undefined || /AlreadyExists/i.test(type)
+      ? new CatalogAlreadyExistsError(init)
+      : new CatalogRequestError(init);
+  }
   if (
     call.isCommit &&
     (status === 500 || status === 502 || status === 503 || status === 504)

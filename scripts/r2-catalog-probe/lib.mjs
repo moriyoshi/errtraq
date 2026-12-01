@@ -516,6 +516,8 @@ export async function runProbe(config, deps = {}) {
         const result = await ensureArchiveTable(catalog, namespace, {
           formatVersion: 3,
           table,
+          // R2 Data Catalog refuses write.metadata.metrics.* (as the R2 archive does).
+          metricsProperties: false,
         });
         state.tables.push(table);
         const metadata = result.metadata;
@@ -539,6 +541,8 @@ export async function runProbe(config, deps = {}) {
           const result = await ensureArchiveTable(catalog, namespace, {
             formatVersion: 2,
             table: v2,
+            // R2 Data Catalog refuses write.metadata.metrics.* (as the R2 archive does).
+            metricsProperties: false,
           });
           state.tables.push(v2);
           return {
@@ -738,6 +742,8 @@ export async function runProbe(config, deps = {}) {
         await ensureArchiveTable(catalog, namespace, {
           formatVersion: 3,
           table: scratch,
+          // R2 Data Catalog refuses write.metadata.metrics.* (as the R2 archive does).
+          metricsProperties: false,
         });
         state.tables.push(scratch);
         const meta = (

@@ -17,7 +17,12 @@ const conflict = () =>
   });
 
 export function fakeCatalog(
-  options: { bucket?: string; scheme?: string } = {},
+  options: {
+    bucket?: string;
+    scheme?: string;
+    /** Refuse `write.metadata.metrics.*` properties on create as R2 Data Catalog does (409). */
+    refuseMetricsProperties?: boolean;
+  } = {},
 ) {
   const bucket = options.bucket ?? "wh";
   const scheme = options.scheme ?? "s3";
@@ -85,6 +90,17 @@ export function fakeCatalog(
           },
         });
       const properties = body.properties as Record<string, string>;
+      const refused = Object.keys(properties).find((k) =>
+        k.startsWith("write.metadata.metrics."),
+      );
+      if (options.refuseMetricsProperties && refused)
+        return reply(409, {
+          error: {
+            message: `Properties contain unsupported property: '${refused}'`,
+            type: "FailedToSetProperties",
+            code: 409,
+          },
+        });
       const version = Number(properties["format-version"]);
       const metadata: TableMetadata = {
         "format-version": version,

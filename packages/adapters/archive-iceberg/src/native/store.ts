@@ -102,6 +102,8 @@ export interface NativeArchiveStoreOptions {
   formatVersion?: 2 | 3;
   /** Warehouse-relative location for a table `ensureTable` creates (the catalog chooses by default). */
   tableLocation?: string;
+  /** False: create the table without the metrics properties (see `archiveTableRequest`). */
+  metricsProperties?: boolean;
   /** `append` rejects larger batches (see `WORKERS_BATCH_LIMITS`); callers select prefixes with it. */
   batchLimits?: BatchLimits;
   /** Rows per Parquet file; a day with more rows is split into several files. Default `maxRows`. */
@@ -165,6 +167,9 @@ export class NativeArchiveStore implements ArchiveStore {
         : {}),
       ...(this.options.tableLocation
         ? { location: this.options.tableLocation }
+        : {}),
+      ...(this.options.metricsProperties === false
+        ? { metricsProperties: false }
         : {}),
     });
     return { created: true };
