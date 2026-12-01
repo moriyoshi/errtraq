@@ -12,12 +12,23 @@ resource "cloudflare_queue" "dlq" {
   settings = var.dlq_retention_sec == null ? null : {
     message_retention_period = var.dlq_retention_sec
   }
+  # A queue that leaves the map (a switch between shared and per-topic) is still bound to the
+  # Workers until they are updated, and Cloudflare refuses to delete a bound queue (11005). This
+  # defers its destroy until after the scripts drop the binding (verified on a real account,
+  # 2026-12-01). Queue names never repeat across keys, so the replacement-first order is safe.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 resource "cloudflare_queue" "main" {
   for_each     = var.physical_queues
   account_id   = var.account_id
   queue_name   = local.queue_names[each.key]
   jurisdiction = var.jurisdiction
+  # As for the dead-letter queues: destroy only after the Workers drop the binding.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 # TODO(M6g): the Workers platform supplies the consumer script (consumer_script_name) once its
 # worker exists; until then queues are created without consumers.
