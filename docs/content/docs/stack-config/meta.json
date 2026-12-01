@@ -1,4 +1,9 @@
 {
   "title": "Stack configuration",
-  "pages": ["define-stack", "platforms", "typical-stacks", "variables-and-outputs"]
+  "pages": [
+    "define-stack",
+    "platforms",
+    "typical-stacks",
+    "variables-and-outputs"
+  ]
 }
