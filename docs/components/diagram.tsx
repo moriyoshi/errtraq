@@ -48,31 +48,39 @@ export interface DiagramSpec {
   gap?: number;
 }
 
-const NODE_H = 52;
+export const NODE_H = 52;
 const ROW_GAP = 24;
-const COL_GAP = 54;
+export const COL_GAP = 54;
+/** Estimated width of one edge-label character at the edge label size (10.5px). */
+export const LABEL_CHAR_W = 5.8;
+/** Estimated height of an edge label's text. */
+export const LABEL_H = 10.5;
+/** How far a label sits off its line. */
+export const LABEL_OFFSET = 6;
+/** Spacing between the lanes of sources sharing one gap. */
+export const LANE_STEP = 9;
 const PAD_X = 10;
 const HEAD_H = 26;
 const PAD_Y = 8;
 const DEFAULT_W = 128;
 
-interface Box {
+export interface Box {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-type Pt = [number, number];
+export type Pt = [number, number];
 
-interface Routed {
+export interface Routed {
   edge: DiagramEdge;
   pts: Pt[];
   /** The fan-out this edge belongs to: edges leaving one side of a node share a trunk. */
   fan?: string;
 }
 
-function layout(spec: DiagramSpec) {
+export function layout(spec: DiagramSpec) {
   const gap = spec.gap ?? COL_GAP;
   const widths = spec.columns.map((c) => c.width ?? DEFAULT_W);
   const colX: number[] = [];
@@ -100,7 +108,7 @@ function layout(spec: DiagramSpec) {
 type Side = "l" | "r" | "t" | "b";
 
 /** Route every edge, spreading the ports of a node side evenly so edges do not pile up. */
-function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
+export function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
   const gap = spec.gap ?? COL_GAP;
   const nodeById = new Map(spec.nodes.map((n) => [n.id, n]));
   const sides: { from: Side; to: Side }[] = spec.edges.map((e) => {
@@ -264,7 +272,7 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     const owners = laneOwners.get(gapKey) ?? [];
     const lane = owners.indexOf(edge.from) - (owners.length - 1) / 2;
     const base = s.to === "l" ? b.x - gap / 2 : b.x + b.w + gap / 2;
-    const vx = base + lane * 9;
+    const vx = base + lane * LANE_STEP;
     return { edge, pts: [p, [vx, p[1]], [vx, q[1]], q], fan };
   });
 }
@@ -291,7 +299,7 @@ function headingFrom(P: Pt, pts: Pt[]): string | undefined {
 }
 
 /** Where a fan-out's trunk splits: a point its edges leave in different directions. */
-function junctions(routed: Routed[]): Pt[] {
+export function junctions(routed: Routed[]): Pt[] {
   const byFan = new Map<string, Pt[][]>();
   for (const r of routed)
     if (r.fan) byFan.set(r.fan, [...(byFan.get(r.fan) ?? []), r.pts]);
@@ -317,7 +325,7 @@ function junctions(routed: Routed[]): Pt[] {
  * runs along. Segments are first cut where another edge of the fan branches off, so the straight
  * edge of a fan gets its own run after the junction.
  */
-function ownRuns(r: Routed, routed: Routed[]): Pt[][] {
+export function ownRuns(r: Routed, routed: Routed[]): Pt[][] {
   if (!r.fan) return [r.pts];
   const fan = routed.filter((o) => o !== r && o.fan === r.fan);
   const labelled = fan.filter((o) => o.edge.label);
@@ -392,11 +400,11 @@ function arrow(tip: Pt, from: Pt): string {
  * Where the label goes among the given parts of a route: a horizontal run long enough to hold it
  * first (the text is estimated at 5.8 units a character at the edge label size), then the longest.
  */
-function labelSpot(
+export function labelSpot(
   runs: Pt[][],
   label: string,
 ): { x: number; y: number; vertical: boolean } {
-  const need = label.length * 5.8 + 14;
+  const need = label.length * LABEL_CHAR_W + 14;
   let best = { len: -1, x: 0, y: 0, vertical: false };
   for (const pts of runs)
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -411,6 +419,58 @@ function labelSpot(
         best = { len: score, x: (x1 + x2) / 2, y: (y1 + y2) / 2, vertical };
     }
   return best;
+}
+
+export interface LabelPlacement {
+  /** The text's x and y attributes. */
+  x: number;
+  y: number;
+  vertical: boolean;
+  /** Set below its line (a branch runs up through the spot above). */
+  below: boolean;
+  /** The estimated bounding box of the rendered text. */
+  box: Box;
+}
+
+/**
+ * Where an edge's label is drawn. A label sits above its line unless a line runs up through that
+ * spot (a branch leaving the junction upwards, say); then it goes below.
+ */
+export function placeLabel(r: Routed, routed: Routed[]): LabelPlacement {
+  const label = r.edge.label ?? "";
+  const spot = labelSpot(ownRuns(r, routed), label);
+  const w = label.length * LABEL_CHAR_W;
+  const half = w / 2;
+  const below =
+    !spot.vertical &&
+    routed.some(({ pts }) =>
+      pts.some((p, k) => {
+        const q = pts[k + 1];
+        if (!q || Math.abs(p[0] - q[0]) > 0.5) return false;
+        return (
+          p[0] > spot.x - half - 2 &&
+          p[0] < spot.x + half + 2 &&
+          Math.min(p[1], q[1]) < spot.y - 2 &&
+          Math.max(p[1], q[1]) > spot.y - 16
+        );
+      }),
+    );
+  if (spot.vertical)
+    return {
+      x: spot.x + 5,
+      y: spot.y,
+      vertical: true,
+      below: false,
+      box: { x: spot.x + 5, y: spot.y - LABEL_H / 2, w, h: LABEL_H },
+    };
+  const y = below ? spot.y + LABEL_OFFSET : spot.y - LABEL_OFFSET;
+  return {
+    x: spot.x,
+    y,
+    vertical: false,
+    below,
+    box: { x: spot.x - half, y: below ? y : y - LABEL_H, w, h: LABEL_H },
+  };
 }
 
 function NodeShape({ n, b }: { n: DiagramNode; b: Box }) {
@@ -595,39 +655,16 @@ export function Diagram({
           {routed.map((r) => {
             const { edge } = r;
             if (!edge.label) return null;
-            const spot = labelSpot(ownRuns(r, routed), edge.label);
-            // A label sits above its line unless a line runs up through that spot (a branch
-            // leaving the junction upwards, say); then it goes below.
-            const half = (edge.label.length * 5.8) / 2;
-            const crossedAbove =
-              !spot.vertical &&
-              routed.some(({ pts }) =>
-                pts.some((p, k) => {
-                  const q = pts[k + 1];
-                  if (!q || Math.abs(p[0] - q[0]) > 0.5) return false;
-                  return (
-                    p[0] > spot.x - half - 2 &&
-                    p[0] < spot.x + half + 2 &&
-                    Math.min(p[1], q[1]) < spot.y - 2 &&
-                    Math.max(p[1], q[1]) > spot.y - 16
-                  );
-                }),
-              );
+            const place = placeLabel(r, routed);
             return (
               <text
                 key={`t${edge.from}-${edge.to}`}
-                x={spot.vertical ? spot.x + 5 : spot.x}
-                y={
-                  spot.vertical
-                    ? spot.y
-                    : crossedAbove
-                      ? spot.y + 6
-                      : spot.y - 6
-                }
+                x={place.x}
+                y={place.y}
                 className="dg-edge-label"
-                textAnchor={spot.vertical ? "start" : "middle"}
+                textAnchor={place.vertical ? "start" : "middle"}
                 dominantBaseline={
-                  spot.vertical ? "central" : crossedAbove ? "hanging" : "auto"
+                  place.vertical ? "central" : place.below ? "hanging" : "auto"
                 }
               >
                 {edge.label}
