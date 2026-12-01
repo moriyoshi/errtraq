@@ -224,11 +224,14 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     return [v, box.y + box.h];
   };
 
-  // Vertical lanes in the gap in front of the target, shared by edges with one source.
+  // Vertical lanes in the gap in front of the target, shared by edges with one source. Only edges
+  // that bend take a lane; a straight edge crosses the gap without one, so a gap with one bending
+  // source puts its lane (and a fan-out's branch point) in the middle.
   const laneOwners = new Map<string, string[]>();
   spec.edges.forEach((e, i) => {
     const s = sides[i] as { from: Side; to: Side };
     if (s.from !== "r" && s.from !== "l") return;
+    if (Math.abs(portPos(i, "from")[1] - portPos(i, "to")[1]) < 0.5) return;
     const b = boxes.get(e.to) as Box;
     const gapKey =
       s.to === "l" ? `l${Math.round(b.x)}` : `r${Math.round(b.x + b.w)}`;
