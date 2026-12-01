@@ -43,6 +43,7 @@
       }
     },
     "port": "string",
+    "role_user_names": {},
     "server_security_group_id": "string",
     "subnet_ids": ["string", "string"],
     "user_name": "string",
@@ -111,6 +112,7 @@
       }
     },
     "port": "string",
+    "role_user_names": {},
     "server_security_group_id": "string",
     "subnet_ids": ["string", "string"],
     "user_name": "string",

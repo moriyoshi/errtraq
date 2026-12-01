@@ -11,7 +11,20 @@ locals {
   # node-redis announces itself with CLIENT SETINFO, and may send PING and HELLO (verify each
   # against a real cluster; the subcommand syntax of MemoryDB access strings is unconfirmed).
   access_string = "on ${local.key_pattern} -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards +client|setinfo"
-  arn_prefix    = "arn:${data.aws_partition.current.partition}:memorydb:${var.region}:${data.aws_caller_identity.current.account_id}"
+  # Per-role users (KV slice 6): the commands a role's capabilities need, and nothing else. A role
+  # that reads only gets GET; writing and incrementing (the counter script) is SET and EVAL with
+  # its INCRBY and PEXPIRE; deleting is DEL. The connection housekeeping is the same as above.
+  role_commands = {
+    read   = ["+get"]
+    write  = ["+get", "+set", "+eval", "+incrby", "+pexpire"]
+    delete = ["+del"]
+  }
+  role_housekeeping = "+ping +hello +cluster|slots +cluster|shards +client|setinfo"
+  role_user_names   = { for role, capabilities in var.role_users : role => "${var.name}-kv-${role}" }
+  role_access_strings = {
+    for role, capabilities in var.role_users : role => "on ${local.key_pattern} -@all ${join(" ", distinct(flatten([for capability in capabilities : local.role_commands[capability]])))} ${local.role_housekeeping}"
+  }
+  arn_prefix = "arn:${data.aws_partition.current.partition}:memorydb:${var.region}:${data.aws_caller_identity.current.account_id}"
   # The network the cluster and the functions share: created here (create_network) or the operator's.
   vpc_id                    = var.create_network ? module.network[0].vpc_id : var.vpc_id
   subnet_ids                = var.create_network ? module.network[0].subnet_ids : var.subnet_ids
@@ -25,6 +38,17 @@ locals {
       Resource = ["${local.arn_prefix}:cluster/${local.cluster_name}", "${local.arn_prefix}:user/${local.user_name}"]
     }]
   })
+  # One policy per role user, each naming the cluster and exactly that user (no wildcard).
+  role_connect_policies = {
+    for role, user in local.role_user_names : "role-${role}" => jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect   = "Allow"
+        Action   = ["memorydb:Connect"]
+        Resource = ["${local.arn_prefix}:cluster/${local.cluster_name}", "${local.arn_prefix}:user/${user}"]
+      }]
+    })
+  }
 }
 module "network" {
   count    = var.create_network ? 1 : 0
@@ -71,10 +95,29 @@ resource "aws_memorydb_user" "iam" {
   }
   tags = var.tags
 }
+# One IAM user per role (role_users), each with its own access string; the shared user above stays
+# for the bootstrap function and for functions that host several roles.
+resource "aws_memorydb_user" "role" {
+  for_each      = var.role_users
+  user_name     = local.role_user_names[each.key]
+  access_string = local.role_access_strings[each.key]
+  authentication_mode {
+    type = "iam"
+  }
+  tags = var.tags
+  lifecycle {
+    precondition {
+      # MemoryDB user names are at most 40 characters (verify).
+      condition     = length(local.role_user_names[each.key]) <= 40
+      error_message = "The role user name <name>-kv-<role> must be at most 40 characters; shorten name."
+    }
+  }
+}
 # A cluster must have an ACL; the built-in open-access ACL is incompatible with IAM users (verify).
+# An ACL lists up to 100 users (verify): the shared user and one per role.
 resource "aws_memorydb_acl" "this" {
   name       = local.acl_name
-  user_names = [aws_memorydb_user.iam.user_name]
+  user_names = concat([aws_memorydb_user.iam.user_name], [for role, user in aws_memorydb_user.role : user.user_name])
   tags       = var.tags
 }
 resource "aws_memorydb_cluster" "this" {

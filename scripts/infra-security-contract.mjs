@@ -204,6 +204,101 @@ export function staticSiteContract(directory) {
 }
 
 /**
+ * Source-level rules for the per-role cache users (KV slice 6) shared by the ElastiCache and
+ * MemoryDB modules: each capability maps to its own commands (`read` is GET alone, `delete` is DEL
+ * alone, `write` never DEL), no command category and no administrative command appears, the role
+ * access string starts from `-@all`, is limited to the key prefix and is built from the role's own
+ * capabilities only, the role user authenticates by IAM, and each role connect policy allows only
+ * the connect action on the cluster and that role's user (never the shared user or a wildcard).
+ * Returns the violations in `main.tf`.
+ */
+function roleUsersContract(text, resource, action) {
+  const violations = [];
+  const commands =
+    text.match(/role_commands = \{([\s\S]*?)\n {2}\}/)?.[1] ?? "";
+  const list = (name) =>
+    commands
+      .match(new RegExp(`\\b${name}\\s*=\\s*\\[([^\\]]*)\\]`))?.[1]
+      ?.split(",")
+      .map((item) => item.trim().replace(/^"|"$/g, ""))
+      .filter(Boolean);
+  const same = (actual, expected) =>
+    actual?.length === expected.length &&
+    expected.every((item) => actual.includes(item));
+  if (!same(list("read"), ["+get"]))
+    violations.push("a read role user may run GET alone");
+  if (!same(list("delete"), ["+del"]))
+    violations.push("a delete role user may run DEL alone");
+  const write = list("write");
+  if (
+    !write ||
+    write.some(
+      (item) =>
+        !["+get", "+set", "+eval", "+incrby", "+pexpire"].includes(item),
+    )
+  )
+    violations.push(
+      "a write role user may run only GET, SET, EVAL, INCRBY and PEXPIRE",
+    );
+  if (/\+@|\+flushall|\+config|\+acl|\+keys|\+scan/i.test(commands))
+    violations.push(
+      "role commands must not include a category or admin command",
+    );
+  const access =
+    text.match(/role_access_strings = \{([\s\S]*?)\n {2}\}/)?.[1] ?? "";
+  if (
+    !/"on \$\{local\.key_pattern\} -@all \$\{join\(" ", distinct\(flatten\(\[for capability in capabilities : local\.role_commands\[capability\]\]\)\)\)\} \$\{local\.role_housekeeping\}"/.test(
+      access,
+    )
+  )
+    violations.push(
+      "a role access string must be -@all, the key prefix and the role's own capabilities' commands",
+    );
+  const housekeeping =
+    text.match(/role_housekeeping\s*=\s*"([^"]*)"/)?.[1] ?? "";
+  if (
+    !housekeeping ||
+    housekeeping
+      .split(" ")
+      .some(
+        (item) =>
+          ![
+            "+ping",
+            "+hello",
+            "+cluster|slots",
+            "+cluster|shards",
+            "+client|setinfo",
+          ].includes(item),
+      )
+  )
+    violations.push("role housekeeping must be connection commands only");
+  const role = text.match(
+    new RegExp(`resource "${resource}" "role" \\{([\\s\\S]*?)\\n\\}`),
+  )?.[1];
+  if (!role) violations.push("role user resource not found");
+  else {
+    if (!/authentication_mode\s*\{\s*type\s*=\s*"iam"/.test(role))
+      violations.push("a role user must authenticate by IAM");
+    if (
+      !/access_string\s*=\s*local\.role_access_strings\[each\.key\]/.test(role)
+    )
+      violations.push("a role user's ACL must be its own access string");
+  }
+  const policy =
+    text.match(/role_connect_policies = \{([\s\S]*?)\n {2}\}\n\}/)?.[1] ?? "";
+  if (
+    !new RegExp(`Action\\s*=\\s*\\["${action}"\\]`).test(policy) ||
+    /\*/.test(policy) ||
+    /local\.user_name/.test(policy) ||
+    !/:user[:/]\$\{user\}"\]/.test(policy)
+  )
+    violations.push(
+      `a role policy must allow only ${action} on the cluster and that role's user`,
+    );
+  return violations;
+}
+
+/**
  * Source-level rules for the ElastiCache KV cache (KV slice 2): the cache accepts connections only
  * from referenced security groups (no CIDR, no inline `ingress` block, port 6379 alone), the IAM
  * user is switched on with `-@all` and never gets a command category (`+@`), the required default
@@ -261,6 +356,9 @@ export function elasticacheContract(directory) {
     violations.push(
       "the connect policy must allow only elasticache:Connect on exact ARNs",
     );
+  violations.push(
+    ...roleUsersContract(text, "aws_elasticache_user", "elasticache:Connect"),
+  );
   return violations;
 }
 
@@ -304,7 +402,9 @@ export function memorydbContract(directory) {
   )?.[1];
   if (
     !acl ||
-    !/user_names\s*=\s*\[aws_memorydb_user\.iam\.user_name\]/.test(acl) ||
+    !/user_names\s*=\s*concat\(\[aws_memorydb_user\.iam\.user_name\],\s*\[for role, user in aws_memorydb_user\.role : user\.user_name\]\)/.test(
+      acl,
+    ) ||
     /open-access/.test(acl)
   )
     violations.push(
@@ -333,6 +433,9 @@ export function memorydbContract(directory) {
     violations.push(
       "the connect policy must allow only memorydb:Connect on exact ARNs",
     );
+  violations.push(
+    ...roleUsersContract(text, "aws_memorydb_user", "memorydb:Connect"),
+  );
   return violations;
 }
 

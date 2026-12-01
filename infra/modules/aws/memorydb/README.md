@@ -30,6 +30,21 @@ rejected). `name` (at most 29 characters: the longest derived name is `<name>-kv
 verify), `tags`, `region`, and optional `key_prefix`, `kms_key_arn`, `node_type`, `num_shards`, `num_replicas_per_shard`,
 `snapshot_retention_limit` and `engine_version`. There is no `protection` input and no `maintenance_window`.
 
+## Per-role users
+
+`role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
+the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
+`aws_memorydb_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, verify) whose access string is
+`on ~<key_prefix>* -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from
+the role's capabilities only: `read` is `+get`, `write` is `+get +set +eval +incrby +pexpire`, `delete` is `+del`. A read-only
+user can therefore not run `SET`, `EVAL` or `DEL`. The users are added to the ACL next to the shared user, which stays for the
+bootstrap function and any function that hosts several roles (at most 100 users in a ACL, verify).
+
+The `policies` output gains `role-<role>.primary` per entry: `memorydb:Connect` on the cluster and that role's user only (never the shared
+user, never a wildcard). `role_user_names` maps each role to its user name; the stack delivers it as that role's
+`ERRTRAQ_KV_REDIS_USER`. The user id `<name>-kv-<role>` must stay within 40 characters (verify), so a long `name` fails a
+precondition when a long role such as `notifier` is listed.
+
 ## Outputs
 
 `endpoint_address` and `port` (a string) of the cluster configuration endpoint, `cluster_name` (what the token is signed
@@ -61,3 +76,5 @@ two), and `policies`: `read`, `write` and `delete`, each `primary`, one document
 7. `PEXPIRE ... NX` and `EVAL` support, and the default `maxmemory-policy` (expected `noeviction`).
 8. The smallest node type, and prices (node-hours plus data written).
 9. The `cluster_endpoint` attribute order (`[0]` is the configuration endpoint).
+10. Per-role users: that several IAM users in one ACL can each be connected to with its own token, that the `memorydb:Connect` resource for each is `...:user/<name>`, and the per-ACL user limit (100 users).
+11. That a read-only ACL (`+get` and the housekeeping) lets node-redis finish its handshake and run `GET`.

@@ -30,9 +30,11 @@ import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
 import elasticache from "../stacks/aws-elasticache.ts";
 import elasticacheCreatedVpc from "../stacks/aws-elasticache-created-vpc.ts";
 import elasticacheExisting from "../stacks/aws-elasticache-existing.ts";
+import elasticacheRoleUsers from "../stacks/aws-elasticache-role-users.ts";
 import memorydb from "../stacks/aws-memorydb.ts";
 import memorydbCreatedVpc from "../stacks/aws-memorydb-created-vpc.ts";
 import memorydbExisting from "../stacks/aws-memorydb-existing.ts";
+import memorydbRoleUsers from "../stacks/aws-memorydb-role-users.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
@@ -311,6 +313,9 @@ export const fixtures = {
   memorydb,
   "memorydb-existing": memorydbExisting,
   "memorydb-created-vpc": memorydbCreatedVpc,
+  // KV slice 6: one IAM user per role, each function's connect policy naming its own user only.
+  "elasticache-role-users": elasticacheRoleUsers,
+  "memorydb-role-users": memorydbRoleUsers,
   "postgres-vpc": variant(shared, {
     recordMode: "direct",
     store: postgres({
@@ -1234,9 +1239,14 @@ override_resource {
     condition = alltrue([${view.functions
       .map((fn) => {
         const holds = fn.policies.some((item) => item.selection === "kv");
+        // A function that hosts exactly one role with its own cache user connects as that user.
+        const roleUser =
+          fn.roles.length === 1 && stack.kv.infra.rolePolicies?.[fn.roles[0]]
+            ? `${stack.name}-kv-${fn.roles[0]}`
+            : cacheUser;
         return `toset([for p in module.platform.test_policies[${JSON.stringify(fn.id)}] : jsondecode(p).Statement[0].Resource if jsonencode(try(jsondecode(p).Statement[0].Action, null)) == "[\\"${connectAction}\\"]"]) == toset(${
           holds
-            ? `[["${connectArnPrefix}${cacheName}", "${connectUserPrefix}${cacheUser}"]]`
+            ? `[["${connectArnPrefix}${cacheName}", "${connectUserPrefix}${roleUser}"]]`
             : "[]"
         })`;
       })

@@ -6,13 +6,17 @@ import {
   validateStack,
   variable,
 } from "@moriyoshi/errtraq-core";
+import { dynamoKv } from "@moriyoshi/errtraq-kv-dynamodb/stack";
 import { elasticacheKv } from "@moriyoshi/errtraq-kv-redis/elasticache/stack";
 import { awsLambda } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
+import { sqsQueue } from "@moriyoshi/errtraq-queue-sqs/stack";
 import { describe, expect, it } from "vitest";
 import { generate } from "../packages/infra-gen/src/index.js";
 import created from "./aws-elasticache.js";
 import createdVpc from "./aws-elasticache-created-vpc.js";
+import durable from "./aws-elasticache-durable.js";
 import existing from "./aws-elasticache-existing.js";
+import roleUsers from "./aws-elasticache-role-users.js";
 import postgresVpc from "./aws-postgres-iam-roles.js";
 import cloudflare from "./cloudflare.js";
 
@@ -403,6 +407,175 @@ describe("ElastiCache KV example stacks", () => {
         .filter(([, fn]) => fn.vpc !== false)
         .map(([id]) => id)
         .sort(),
+    }).toMatchSnapshot();
+  });
+});
+
+describe("ElastiCache per-role users", () => {
+  const userBinding = "ERRTRAQ_KV_REDIS_USER";
+  const rolePolicy = (role: string, module = "kv") =>
+    `${"$"}{module.${module}.policies["role-${role}"]["primary"]}`;
+  it("validates and creates one user per listed role in the module", () => {
+    expect(messages(roleUsers)).toEqual([]);
+    const { json } = root(roleUsers);
+    expect(json.module.kv).toMatchObject({
+      source: "../../modules/aws/elasticache",
+      role_users: {
+        ingest: ["read", "write"],
+        consumer: ["read", "write"],
+        api: ["read"],
+      },
+    });
+    expect(roleUsers.kv.manifest.capabilities.authorizationScope).toMatch(
+      /roles ingest, consumer, api connection to its own cache user.*ACL, not errtraq/s,
+    );
+  });
+  it("gives a single-role function its own user and policy, and the bootstrap function the shared user", () => {
+    const { json, view } = root(roleUsers);
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    const user = (id: string) => functions[id]?.environment[userBinding];
+    expect(user("ingest")).toBe("$" + '{module.kv.role_user_names["ingest"]}');
+    expect(user("consumer")).toBe(
+      "$" + '{module.kv.role_user_names["consumer"]}',
+    );
+    expect(user("api")).toBe("$" + '{module.kv.role_user_names["api"]}');
+    expect(user("bootstrap")).toBe("$" + "{module.kv.user_name}");
+    // A role without a KV row holds neither the user nor a connect policy.
+    expect(user("cron")).toBeUndefined();
+    expect(user("record")).toBeUndefined();
+    for (const role of ["ingest", "consumer", "api"]) {
+      const kvPolicies = functions[role]?.policies.filter(policyOf) ?? [];
+      expect(kvPolicies, role).toEqual([rolePolicy(role)]);
+      expect(
+        kvPolicies.some((reference) =>
+          /policies\.(read|write)\./.test(reference),
+        ),
+      ).toBe(false);
+    }
+    const bootstrap = functions.bootstrap?.policies.filter(policyOf) ?? [];
+    expect(bootstrap.length).toBeGreaterThan(0);
+    expect(bootstrap.some((reference) => /role-/.test(reference))).toBe(false);
+    // Exactly one user binding per function, never the shared one next to a dedicated one.
+    for (const fn of view.functions)
+      expect(
+        Object.keys(functions[fn.id]?.environment ?? {}).filter(
+          (name) => name === userBinding,
+        ).length,
+      ).toBeLessThanOrEqual(1);
+  });
+  it("leaves the stack without roleUsers exactly as it was", () => {
+    const { json } = root(created);
+    expect(json.module.kv).not.toHaveProperty("role_users");
+    for (const fn of functionsOf(json).filter(
+      (item) => item.environment[userBinding],
+    ))
+      expect(fn.environment[userBinding]).toBe("$" + "{module.kv.user_name}");
+  });
+  it("keeps the shared user for a function that hosts several roles", () => {
+    const merged = resolveStack({
+      ...copy(roleUsers),
+      queue: sqsQueue({ mode: "shared" }),
+      recordMode: "direct",
+      platform: awsLambda({
+        roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
+        split: ["ingest", "bootstrap"],
+        bootstrapSecretName: "errtraq/bootstrap/elasticache-roles",
+        vpcAttach: "required",
+        vpcSubnetIds: variable("SUBNETS"),
+        vpcSecurityGroupIds: variable("SECURITY_GROUPS"),
+      }),
+    } as StackConfig);
+    expect(messages(merged)).toEqual([]);
+    const { view, json } = root(merged);
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    const multi = view.functions.filter(
+      (fn) => fn.roles.length > 1 && !fn.roles.includes("bootstrap"),
+    );
+    expect(multi.length).toBeGreaterThan(0);
+    for (const fn of multi) {
+      expect(functions[fn.id]?.environment[userBinding]).toBe(
+        "$" + "{module.kv.user_name}",
+      );
+      expect(
+        functions[fn.id]?.policies
+          .filter(policyOf)
+          .some((r) => /role-/.test(r)),
+      ).toBe(false);
+    }
+  });
+  it("serves a role user from the durableKv slot as well", () => {
+    const stack = resolveStack({
+      ...copy(durable),
+      kv: dynamoKv(),
+      durableKv: elasticacheKv({
+        region: "us-east-1",
+        vpc: {
+          vpcId: variable("VPC_ID"),
+          subnetIds: variable("SUBNETS"),
+          securityGroupIds: variable("SECURITY_GROUPS"),
+        },
+        roleUsers: { api: ["read", "write"], consumer: ["read"] },
+      }),
+      rateRejection: undefined,
+    } as StackConfig);
+    expect(messages(stack)).toEqual([]);
+    const { json } = root(stack);
+    expect(json.module.durable_kv).toMatchObject({
+      role_users: { api: ["read", "write"], consumer: ["read"] },
+    });
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    expect(functions.api?.environment[userBinding]).toBe(
+      "$" + '{module.durable_kv.role_user_names["api"]}',
+    );
+    expect(functions.api?.policies).toContain(rolePolicy("api", "durable_kv"));
+    expect(functions.consumer?.environment[userBinding]).toBe(
+      "$" + '{module.durable_kv.role_user_names["consumer"]}',
+    );
+  });
+  it("rejects a role that does not exist or has no capabilities", () => {
+    for (const bad of [
+      { bootstrap: ["read"] },
+      { api: [] },
+      { other: ["read"] },
+    ])
+      expect(() =>
+        elasticacheKv({
+          region: "us-east-1",
+          vpc: {
+            vpcId: "vpc-12345678",
+            subnetIds: ["subnet-12345678"],
+            securityGroupIds: ["sg-12345678"],
+          },
+          roleUsers: bad as never,
+        }),
+      ).toThrow();
+  });
+  it("matches the generated Terraform of the role users", () => {
+    const { json } = root(roleUsers);
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    expect({
+      kv: json.module.kv,
+      perFunction: Object.fromEntries(
+        Object.entries(functions).map(([id, fn]) => [
+          id,
+          {
+            user: fn.environment[userBinding],
+            kvPolicies: fn.policies.filter(policyOf),
+          },
+        ]),
+      ),
     }).toMatchSnapshot();
   });
 });

@@ -243,3 +243,91 @@ run "reject_created_network_with_operator_vpc" {
   }
   expect_failures = [aws_security_group.server]
 }
+run "no_role_users_by_default" {
+  command = apply
+  assert {
+    condition     = length(aws_memorydb_user.role) == 0 && length(output.role_user_names) == 0
+    error_message = "Without role_users there is no role user."
+  }
+}
+run "role_users_get_their_own_acl_and_policy" {
+  command = apply
+  variables {
+    key_prefix = "errtraq:"
+    role_users = {
+      api      = ["read"]
+      ingest   = ["read", "write"]
+      consumer = ["read", "write", "delete"]
+      cron     = ["delete"]
+    }
+  }
+  assert {
+    condition     = toset([for token in split(" ", aws_memorydb_user.role["api"].access_string) : token if startswith(token, "+")]) == toset(["+get", "+ping", "+hello", "+cluster|slots", "+cluster|shards", "+client|setinfo"]) && !strcontains(aws_memorydb_user.role["api"].access_string, "+set") && !strcontains(aws_memorydb_user.role["api"].access_string, "+del") && !strcontains(aws_memorydb_user.role["api"].access_string, "+eval")
+    error_message = "A read-only role user may run GET and the connection housekeeping only."
+  }
+  assert {
+    condition     = toset([for token in split(" ", aws_memorydb_user.role["ingest"].access_string) : token if startswith(token, "+")]) == toset(["+get", "+set", "+eval", "+incrby", "+pexpire", "+ping", "+hello", "+cluster|slots", "+cluster|shards", "+client|setinfo"])
+    error_message = "A writing role user may GET, SET and run the counter script, but not DEL."
+  }
+  assert {
+    condition     = toset([for token in split(" ", aws_memorydb_user.role["consumer"].access_string) : token if startswith(token, "+")]) == toset([for token in split(" ", aws_memorydb_user.iam.access_string) : token if startswith(token, "+")])
+    error_message = "A role with read, write and delete gets the shared user's commands."
+  }
+  assert {
+    condition     = toset([for token in split(" ", aws_memorydb_user.role["cron"].access_string) : token if startswith(token, "+")]) == toset(["+del", "+ping", "+hello", "+cluster|slots", "+cluster|shards", "+client|setinfo"])
+    error_message = "A delete-only role user may run DEL and the housekeeping only."
+  }
+  assert {
+    condition     = alltrue([for role, user in aws_memorydb_user.role : startswith(user.access_string, "on ~errtraq:* -@all ") && !strcontains(user.access_string, "+@") && one(user.authentication_mode).type == "iam"])
+    error_message = "Every role user is an IAM user on the key prefix, built from -@all, with its id equal to its name."
+  }
+  assert {
+    condition     = jsonencode(output.role_user_names) == jsonencode({ api = "example-kv-api", consumer = "example-kv-consumer", cron = "example-kv-cron", ingest = "example-kv-ingest" })
+    error_message = "role_user_names must map each role to its user."
+  }
+  assert {
+    condition     = toset(aws_memorydb_acl.this.user_names) == toset(["example-kv-iam", "example-kv-api", "example-kv-consumer", "example-kv-cron", "example-kv-ingest"])
+    error_message = "The ACL lists the shared user and every role user."
+  }
+  assert {
+    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "role-api", "role-ingest", "role-consumer", "role-cron"]) && jsonencode(jsondecode(output.policies["role-api"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["memorydb:Connect"], Resource = ["arn:aws:memorydb:us-east-1:123456789012:cluster/example-kv", "arn:aws:memorydb:us-east-1:123456789012:user/example-kv-api"] }] })
+    error_message = "Each role policy allows memorydb:Connect on the cache and that role's user alone."
+  }
+  assert {
+    condition     = alltrue([for role in ["api", "ingest", "consumer", "cron"] : !strcontains(output.policies["role-${role}"].primary, "*") && !strcontains(output.policies["role-${role}"].primary, "example-kv-iam") && strcontains(output.policies["role-${role}"].primary, "/example-kv-${role}\"")])
+    error_message = "A role policy never names the shared user or a wildcard."
+  }
+  assert {
+    condition     = output.policies.read.primary == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["memorydb:Connect"], Resource = ["arn:aws:memorydb:us-east-1:123456789012:cluster/example-kv", "arn:aws:memorydb:us-east-1:123456789012:user/example-kv-iam"] }] })
+    error_message = "The capability policies keep naming the shared user."
+  }
+}
+run "reject_unknown_role" {
+  command = plan
+  variables {
+    role_users = { bootstrap = ["read"] }
+  }
+  expect_failures = [var.role_users]
+}
+run "reject_unknown_capability" {
+  command = plan
+  variables {
+    role_users = { api = ["admin"] }
+  }
+  expect_failures = [var.role_users]
+}
+run "reject_empty_capabilities" {
+  command = plan
+  variables {
+    role_users = { api = [] }
+  }
+  expect_failures = [var.role_users]
+}
+run "reject_role_user_id_too_long" {
+  command = plan
+  variables {
+    name       = "abcdefghijklmnopqrstuvwxyz123"
+    role_users = { notifier = ["read"] }
+  }
+  expect_failures = [aws_memorydb_user.role["notifier"]]
+}

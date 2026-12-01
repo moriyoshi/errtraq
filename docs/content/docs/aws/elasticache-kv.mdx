@@ -81,6 +81,46 @@ kv: elasticacheKv({
   `kmsKeyId` (a customer-managed key for encryption at rest), `maxDataGb` and `maxEcpuPerSecond` (cost caps).
 - Cloudflare Workers is rejected: it cannot open a TCP connection into a VPC.
 
+## Per-role users
+
+By default every function that holds the KV connects as one elasticache user, so IAM cannot tell a read from a write and an `api`
+function that only reads has the same ACL as `ingest`. `roleUsers` gives the roles you name a user of their own, with an
+ACL limited to what the role does:
+
+```ts
+kv: elasticacheKv({
+  region: "us-east-1",
+  vpc: { /* ... */ },
+  roleUsers: {
+    ingest: ["read", "write"],
+    consumer: ["read", "write"],
+    api: ["read"],
+  },
+}),
+```
+
+- The keys are roles that can hold the KV (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`); the
+  values are the capabilities the role holds on the KV: `read` (`GET`), `write` (`SET`, and the counter script's `EVAL`
+  with `INCRBY` and `PEXPIRE`; it reads too) and `delete` (`DEL`). Each user's access string starts from `-@all`, is limited
+  to the key prefix and adds only those commands plus the connection housekeeping.
+- A function that hosts **exactly** that role connects as that user (`ERRTRAQ_KV_REDIS_USER` carries its name) and its
+  policy allows `elasticache:Connect` on the cache and that user alone. The bootstrap function, and any function that hosts
+  several roles, keep the shared user, so the shared user and its ACL stay.
+- List what the role's code does. The deployment does not check the list against the roles' requirement rows: a command
+  the role needs but was not given fails at runtime with `NOPERM`, and a role listed with more than it needs only widens
+  its own user. The requirement rows are in `packages/core/src/stack-requirements.ts` (for example `api` writes the
+  erasure suppression list only with `subjectIndex`, and `cron` or `archive` hosts the erasure worker that deletes).
+- It works for the `kv` slot and for `durableKv` alike: the users belong to the selection, so a role can have a user on
+  each cache that holds a KV group.
+- The module's `role_users` input is a map from role to capabilities and creates one user per entry (a user id is
+  `<name>-kv-<role>`, so with roles `name` must leave room for it: at most 40 characters in all, verify).
+  The user group holds at most 100 users (verify): the default user, the shared user and one per role.
+- `existing` does not accept `roleUsers`: errtraq did not create that cache's users, so it can only generate the shared
+  user's connect policy.
+- `capabilities.authorizationScope` of the selection names the roles that have their own user.
+
+The example is `stacks/aws-elasticache-role-users.ts`.
+
 ## Use an existing cache
 
 ```ts

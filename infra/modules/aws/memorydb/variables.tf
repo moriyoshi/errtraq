@@ -136,3 +136,17 @@ variable "engine_version" {
     error_message = "engine_version must be a Valkey version of 7.0 or later such as 7.3."
   }
 }
+variable "role_users" {
+  type        = map(list(string))
+  description = "Optional IAM user per errtraq role (the key is the role, the value the capabilities the role holds on the KV: read, write, delete). Each gets its own ACL limited to the commands those capabilities need, and its own memorydb:Connect policy (role-<role>.primary) naming that user alone, delivered only to the function that hosts exactly that role. The shared user remains for the bootstrap function and for functions that host several roles."
+  default     = {}
+  validation {
+    condition     = alltrue([for role, capabilities in var.role_users : contains(["ingest", "consumer", "record", "notifier", "api", "cron", "archive"], role) && length(capabilities) >= 1 && length(distinct(capabilities)) == length(capabilities) && alltrue([for capability in capabilities : contains(["read", "write", "delete"], capability)])])
+    error_message = "role_users must map errtraq roles (ingest, consumer, record, notifier, api, cron, archive) to distinct capabilities among read, write and delete."
+  }
+  validation {
+    # The default user, the shared user and one per role must fit one user group (100, verify).
+    condition     = length(var.role_users) <= 7
+    error_message = "role_users has at most one entry per role."
+  }
+}

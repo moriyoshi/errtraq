@@ -10,6 +10,13 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
 import {
+  normaliseRoleUsers,
+  roleUsersInput,
+  roleUsersSchema,
+  roleUsersScope,
+  withRoleUsers,
+} from "./role-users.js";
+import {
   configSchema,
   REDIS_CACHE_NAME_BINDING,
   REDIS_HOST_BINDING,
@@ -80,6 +87,13 @@ const createdSchema = z.strictObject({
   vpc: vpcSchema,
   /** Prepended to every key; it also narrows the IAM user's key pattern to `<prefix>*`. */
   keyPrefix: keyPrefix.optional(),
+  /**
+   * An IAM user of its own per role, with an ACL limited to the commands of the capabilities listed
+   * for the role (`api: ["read"]` gets GET only). A function that hosts exactly that role connects
+   * as that user; the bootstrap function and functions that host several roles keep the shared
+   * user. List what the role's code does: a missing command fails with NOPERM at runtime.
+   */
+  roleUsers: roleUsersSchema.optional(),
   /** Customer-managed KMS key ARN that encrypts the cluster at rest; default: AWS-owned. */
   kmsKeyArn: z.union([variableRef, z.string().min(1)]).optional(),
   /** Node type of every node (default `db.t4g.small`, verify the smallest on offer). */
@@ -108,7 +122,7 @@ export type MemorydbKvOptions = z.input<typeof createdSchema>;
 export type MemorydbExistingOptions = z.input<typeof existingSchema>;
 
 const scope =
-  "IAM grants connect to one MemoryDB user; that user's ACL, not errtraq, decides what it may run and on which keys.";
+  "IAM grants connect to one MemoryDB user; that user's ACL, not errtraq, limits it to GET, SET, DEL, EVAL, INCRBY and PEXPIRE on the key prefix. Without per-role users every role that holds the KV shares it, and IAM cannot tell a read from a write.";
 const manifest: AdapterManifest = {
   ...redisManifest,
   // TCP into a VPC: Cloudflare Workers cannot, so only Node platforms accept this selection.
@@ -146,8 +160,15 @@ export function memorydbKv(options: {
 export function memorydbKv(
   options: MemorydbKvOptions | { existing: MemorydbExistingOptions },
 ): AdapterSelection<RedisKvConfig> {
-  if ("existing" in options) return existingSelection(options.existing);
+  if ("existing" in options) {
+    if ("roleUsers" in options)
+      throw new Error(
+        "memorydbKv `existing` does not support roleUsers: the users of a cluster that errtraq did not create are managed outside it, and only the shared user's connect policy is generated",
+      );
+    return existingSelection(options.existing);
+  }
   const created = createdSchema.parse(options);
+  const roleUsers = normaliseRoleUsers(created.roleUsers);
   const config = configSchema.parse({
     transport: "tcp",
     endpointFrom: "bindings",
@@ -186,6 +207,7 @@ export function memorydbKv(
         subnet_ids: "string[]",
         client_security_group_ids: "string[]",
         policies: { map: { map: "json-document" } },
+        role_user_names: { map: "string" },
       },
     },
     inputs: () => ({
@@ -205,6 +227,7 @@ export function memorydbKv(
             subnet_ids: created.vpc.subnetIds,
             client_security_group_ids: created.vpc.securityGroupIds,
           }),
+      ...roleUsersInput(roleUsers),
       key_prefix: created.keyPrefix ?? "",
       kms_key_arn: created.kmsKeyArn ?? null,
       ...(created.nodeType === undefined
@@ -225,8 +248,16 @@ export function memorydbKv(
     bindings,
   };
   return {
-    manifest,
-    infra,
+    manifest: roleUsers.length
+      ? {
+          ...manifest,
+          capabilities: {
+            ...manifest.capabilities,
+            authorizationScope: roleUsersScope("cluster", roleUsers, scope),
+          },
+        }
+      : manifest,
+    infra: withRoleUsers(infra, roleUsers),
     runtimeModule: "@moriyoshi/errtraq-kv-redis/tcp",
     config,
   };

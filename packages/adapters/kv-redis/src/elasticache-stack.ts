@@ -10,6 +10,13 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
 import {
+  normaliseRoleUsers,
+  roleUsersInput,
+  roleUsersSchema,
+  roleUsersScope,
+  withRoleUsers,
+} from "./role-users.js";
+import {
   configSchema,
   REDIS_CACHE_NAME_BINDING,
   REDIS_HOST_BINDING,
@@ -80,6 +87,13 @@ const createdSchema = z.strictObject({
   vpc: vpcSchema,
   /** Prepended to every key; it also narrows the IAM user's key pattern to `<prefix>*`. */
   keyPrefix: keyPrefix.optional(),
+  /**
+   * An IAM user of its own per role, with an ACL limited to the commands of the capabilities listed
+   * for the role (`api: ["read"]` gets GET only). A function that hosts exactly that role connects
+   * as that user; the bootstrap function and functions that host several roles keep the shared
+   * user. List what the role's code does: a missing command fails with NOPERM at runtime.
+   */
+  roleUsers: roleUsersSchema.optional(),
   /** Customer-managed KMS key (id or ARN) that encrypts the cache at rest; default: AWS-owned. */
   kmsKeyId: z.union([variableRef, z.string().min(1)]).optional(),
   /** Cost caps of the serverless cache (the data limit in GB, the compute limit in ECPU/s). */
@@ -101,7 +115,7 @@ export type ElasticacheKvOptions = z.input<typeof createdSchema>;
 export type ElasticacheExistingOptions = z.input<typeof existingSchema>;
 
 const scope =
-  "IAM grants connect to one cache user; that user's ACL, not errtraq, decides what it may run and on which keys.";
+  "IAM grants connect to one cache user; that user's ACL, not errtraq, limits it to GET, SET, DEL, EVAL, INCRBY and PEXPIRE on the key prefix. Without per-role users every role that holds the KV shares it, and IAM cannot tell a read from a write.";
 const manifest: AdapterManifest = {
   ...redisManifest,
   // TCP into a VPC: Cloudflare Workers cannot, so only Node platforms accept this selection.
@@ -139,8 +153,15 @@ export function elasticacheKv(options: {
 export function elasticacheKv(
   options: ElasticacheKvOptions | { existing: ElasticacheExistingOptions },
 ): AdapterSelection<RedisKvConfig> {
-  if ("existing" in options) return existingSelection(options.existing);
+  if ("existing" in options) {
+    if ("roleUsers" in options)
+      throw new Error(
+        "elasticacheKv `existing` does not support roleUsers: the users of a cache that errtraq did not create are managed outside it, and only the shared user's connect policy is generated",
+      );
+    return existingSelection(options.existing);
+  }
   const created = createdSchema.parse(options);
+  const roleUsers = normaliseRoleUsers(created.roleUsers);
   const config = configSchema.parse({
     transport: "tcp",
     endpointFrom: "bindings",
@@ -180,6 +201,7 @@ export function elasticacheKv(
         subnet_ids: "string[]",
         client_security_group_ids: "string[]",
         policies: { map: { map: "json-document" } },
+        role_user_names: { map: "string" },
       },
     },
     inputs: () => ({
@@ -199,6 +221,7 @@ export function elasticacheKv(
             subnet_ids: created.vpc.subnetIds,
             client_security_group_ids: created.vpc.securityGroupIds,
           }),
+      ...roleUsersInput(roleUsers),
       key_prefix: created.keyPrefix ?? "",
       kms_key_id: created.kmsKeyId ?? null,
       max_data_gb: created.maxDataGb ?? null,
@@ -209,8 +232,16 @@ export function elasticacheKv(
     bindings,
   };
   return {
-    manifest,
-    infra,
+    manifest: roleUsers.length
+      ? {
+          ...manifest,
+          capabilities: {
+            ...manifest.capabilities,
+            authorizationScope: roleUsersScope("cache", roleUsers, scope),
+          },
+        }
+      : manifest,
+    infra: withRoleUsers(infra, roleUsers),
     runtimeModule: "@moriyoshi/errtraq-kv-redis/tcp",
     config,
   };

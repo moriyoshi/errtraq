@@ -62,3 +62,71 @@ exports[`ElastiCache KV example stacks > matches the generated Terraform of the 
   ],
 }
 `;
+
+exports[`ElastiCache per-role users > matches the generated Terraform of the role users 1`] = `
+{
+  "kv": {
+    "client_security_group_ids": "\${var.SECURITY_GROUPS}",
+    "key_prefix": "",
+    "kms_key_id": null,
+    "max_data_gb": null,
+    "max_ecpu_per_second": null,
+    "name": "aws-elasticache-role-users",
+    "region": "us-east-1",
+    "role_users": {
+      "api": [
+        "read",
+      ],
+      "consumer": [
+        "read",
+        "write",
+      ],
+      "ingest": [
+        "read",
+        "write",
+      ],
+    },
+    "source": "../../modules/aws/elasticache",
+    "subnet_ids": "\${var.SUBNETS}",
+    "tags": {
+      "app": "errtraq",
+    },
+    "vpc_id": "\${var.VPC_ID}",
+  },
+  "perFunction": {
+    "api": {
+      "kvPolicies": [
+        "\${module.kv.policies["role-api"]["primary"]}",
+      ],
+      "user": "\${module.kv.role_user_names["api"]}",
+    },
+    "bootstrap": {
+      "kvPolicies": [
+        "\${module.kv.policies["read"]["primary"]}",
+        "\${module.kv.policies["write"]["primary"]}",
+      ],
+      "user": "\${module.kv.user_name}",
+    },
+    "consumer": {
+      "kvPolicies": [
+        "\${module.kv.policies["role-consumer"]["primary"]}",
+      ],
+      "user": "\${module.kv.role_user_names["consumer"]}",
+    },
+    "cron": {
+      "kvPolicies": [],
+      "user": undefined,
+    },
+    "ingest": {
+      "kvPolicies": [
+        "\${module.kv.policies["role-ingest"]["primary"]}",
+      ],
+      "user": "\${module.kv.role_user_names["ingest"]}",
+    },
+    "record": {
+      "kvPolicies": [],
+      "user": undefined,
+    },
+  },
+}
+`;

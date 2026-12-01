@@ -13,6 +13,7 @@ import { generate } from "../packages/infra-gen/src/index.js";
 import created from "./aws-memorydb.js";
 import createdVpc from "./aws-memorydb-created-vpc.js";
 import existing from "./aws-memorydb-existing.js";
+import roleUsers from "./aws-memorydb-role-users.js";
 import postgresVpc from "./aws-postgres-iam-roles.js";
 import cloudflare from "./cloudflare.js";
 
@@ -402,5 +403,51 @@ describe("MemoryDB KV example stacks", () => {
         .map(([id]) => id)
         .sort(),
     }).toMatchSnapshot();
+  });
+});
+
+describe("MemoryDB per-role users", () => {
+  const userBinding = "ERRTRAQ_KV_REDIS_USER";
+  const rolePolicy = (role: string) =>
+    `${"$"}{module.kv.policies["role-${role}"]["primary"]}`;
+  it("creates one user per listed role and delivers each to its own function", () => {
+    expect(messages(roleUsers)).toEqual([]);
+    const { json } = root(roleUsers);
+    expect(json.module.kv).toMatchObject({
+      source: "../../modules/aws/memorydb",
+      role_users: {
+        ingest: ["read", "write"],
+        consumer: ["read", "write"],
+        api: ["read"],
+      },
+    });
+    expect(roleUsers.kv.manifest.capabilities.authorizationScope).toMatch(
+      /roles ingest, consumer, api connection to its own cluster user.*ACL, not errtraq/s,
+    );
+    const functions = json.module.platform?.functions as Record<
+      string,
+      FunctionJson
+    >;
+    for (const role of ["ingest", "consumer", "api"]) {
+      expect(functions[role]?.environment[userBinding], role).toBe(
+        `${"$"}{module.kv.role_user_names["${role}"]}`,
+      );
+      expect(functions[role]?.policies.filter(policyOf), role).toEqual([
+        rolePolicy(role),
+      ]);
+    }
+    // The bootstrap function keeps the shared user and the capability policies.
+    expect(functions.bootstrap?.environment[userBinding]).toBe(
+      "$" + "{module.kv.user_name}",
+    );
+    expect(
+      functions.bootstrap?.policies
+        .filter(policyOf)
+        .some((reference) => /role-/.test(reference)),
+    ).toBe(false);
+    expect(functions.cron?.environment[userBinding]).toBeUndefined();
+  });
+  it("leaves the stack without roleUsers exactly as it was", () => {
+    expect(root(created).json.module.kv).not.toHaveProperty("role_users");
   });
 });

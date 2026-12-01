@@ -274,15 +274,18 @@ describe("ElastiCache contract", () => {
     expect(
       mutated('access_string = "off -@all"', 'access_string = "on ~* +@all"'),
     ).toEqual(["the default user must be switched off"]);
-    expect(mutated('type = "iam"', 'type = "no-password-required"')).toEqual([
-      "the user must authenticate by IAM",
-    ]);
+    expect(
+      mutated(
+        'access_string = local.access_string\n  authentication_mode {\n    type = "iam"',
+        'access_string = local.access_string\n  authentication_mode {\n    type = "no-password-required"',
+      ),
+    ).toEqual(["the user must authenticate by IAM"]);
   });
   it("flags a broad connect policy", () => {
     expect(
       mutated(
-        'Action   = ["elasticache:Connect"]',
-        'Action   = ["elasticache:*"]',
+        'Action   = ["elasticache:Connect"]\n      Resource',
+        'Action   = ["elasticache:*"]\n      Resource',
       ),
     ).toEqual([
       "the connect policy must allow only elasticache:Connect on exact ARNs",
@@ -321,12 +324,15 @@ describe("MemoryDB contract", () => {
   });
   it("flags a broad ACL, a non-IAM user, an open ACL and TLS off", () => {
     expect(mutated("-@all +get", "+@all +get")).toHaveLength(1);
-    expect(mutated('type = "iam"', 'type = "password"')).toEqual([
-      "the user must authenticate by IAM",
-    ]);
     expect(
       mutated(
-        "user_names = [aws_memorydb_user.iam.user_name]",
+        'access_string = local.access_string\n  authentication_mode {\n    type = "iam"',
+        'access_string = local.access_string\n  authentication_mode {\n    type = "password"',
+      ),
+    ).toEqual(["the user must authenticate by IAM"]);
+    expect(
+      mutated(
+        "user_names = concat([aws_memorydb_user.iam.user_name], [for role, user in aws_memorydb_user.role : user.user_name])",
         'user_names = ["open-access"]',
       ),
     ).toEqual(["the ACL must list exactly the IAM user (never open-access)"]);
@@ -336,7 +342,10 @@ describe("MemoryDB contract", () => {
   });
   it("flags a broad connect policy", () => {
     expect(
-      mutated('Action   = ["memorydb:Connect"]', 'Action   = ["memorydb:*"]'),
+      mutated(
+        'Action   = ["memorydb:Connect"]\n      Resource',
+        'Action   = ["memorydb:*"]\n      Resource',
+      ),
     ).toEqual([
       "the connect policy must allow only memorydb:Connect on exact ARNs",
     ]);
@@ -505,5 +514,76 @@ describe("Google private network contract", () => {
         'resource "google_compute_firewall" "any" {\n  source_ranges = ["0.0.0.0/0"]\n}',
       ).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe.each([
+  {
+    module: "elasticache",
+    contract: elasticacheContract,
+    service: "elasticache",
+    userSeparator: ":user:",
+  },
+  {
+    module: "memorydb",
+    contract: memorydbContract,
+    service: "memorydb",
+    userSeparator: ":user/",
+  },
+])("per-role users contract ($module)", (target) => {
+  const source = readFileSync(
+    `infra/modules/aws/${target.module}/main.tf`,
+    "utf8",
+  );
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(
+    resolve(`.agents-workspace/tmp/${target.module}-roles-`),
+  );
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return target.contract(directory);
+  }
+  const loosePolicy = `a role policy must allow only ${target.service}:Connect on the cluster and that role's user`;
+  it("flags a role user that runs more than its capabilities allow", () => {
+    expect(mutated('read   = ["+get"]', 'read   = ["+get", "+set"]')).toEqual([
+      "a read role user may run GET alone",
+    ]);
+    expect(mutated('delete = ["+del"]', 'delete = ["+del", "+set"]')).toEqual([
+      "a delete role user may run DEL alone",
+    ]);
+    expect(
+      mutated(
+        "flatten([for capability in capabilities : local.role_commands[capability]])",
+        "flatten(values(local.role_commands))",
+      ),
+    ).toHaveLength(1);
+    expect(
+      mutated('-@all ${join(" ", distinct', '+@all ${join(" ", distinct'),
+    ).toHaveLength(1);
+    expect(
+      mutated(
+        'authentication_mode {\n    type = "iam"\n  }\n  tags = var.tags\n  lifecycle',
+        'authentication_mode {\n    type = "password"\n  }\n  tags = var.tags\n  lifecycle',
+      ),
+    ).toEqual(["a role user must authenticate by IAM"]);
+  });
+  it("flags a role policy that names the shared user, a wildcard or a broad action", () => {
+    for (const user of [`${"$"}{local.user_name}`, "*"])
+      expect(
+        mutated(
+          `${target.userSeparator}\${user}"]`,
+          `${target.userSeparator}${user}"]`,
+        ),
+        user,
+      ).toEqual([loosePolicy]);
+    expect(
+      mutated(
+        `Action   = ["${target.service}:Connect"]\n        Resource`,
+        `Action   = ["${target.service}:*"]\n        Resource`,
+      ),
+    ).toEqual([loosePolicy]);
   });
 });

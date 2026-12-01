@@ -29,6 +29,21 @@ verify), `tags`, `region`, `vpc_id`, `subnet_ids`, `client_security_group_ids`, 
 `max_data_gb`, `max_ecpu_per_second` (at least 1000, verify), `major_engine_version`. There is no `protection` input: the
 KV holds expiring data and the resource has no deletion-protection argument (verify).
 
+## Per-role users
+
+`role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
+the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
+`aws_elasticache_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, verify) whose access string is
+`on ~<key_prefix>* -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from
+the role's capabilities only: `read` is `+get`, `write` is `+get +set +eval +incrby +pexpire`, `delete` is `+del`. A read-only
+user can therefore not run `SET`, `EVAL` or `DEL`. The users are added to the user group next to the shared user, which stays for the
+bootstrap function and any function that hosts several roles (at most 100 users in a user group, verify).
+
+The `policies` output gains `role-<role>.primary` per entry: `elasticache:Connect` on the cache and that role's user only (never the shared
+user, never a wildcard). `role_user_names` maps each role to its user name; the stack delivers it as that role's
+`ERRTRAQ_KV_REDIS_USER`. The user id `<name>-kv-<role>` must stay within 40 characters (verify), so a long `name` fails a
+precondition when a long role such as `notifier` is listed.
+
 ## Outputs
 
 `endpoint_address` and `port` (a string) of the primary endpoint, `cache_name` (what the token is signed for), `cache_arn`,
@@ -58,3 +73,5 @@ write: the ACL is the separation.
 6. The serverless endpoint count (`endpoint[0]` is the primary) and whether port 6380 must be open.
 7. The token signing scope `elasticache` and the `ResourceType=ServerlessCache` parameter (in `aws-signing`).
 8. `PEXPIRE ... NX` support (needs Valkey 7.0 or later behaviour) on the serverless proxy.
+9. Per-role users: that several IAM users in one user group can each be connected to with its own token, that the `elasticache:Connect` resource for each is `...:user:<id>`, and the per-account and per-group user limits (100 users in a group).
+10. That a read-only ACL (`+get` and the housekeeping) lets node-redis finish its handshake and run `GET`.

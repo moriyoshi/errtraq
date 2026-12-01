@@ -23,12 +23,19 @@ output "server_security_group_id" {
   description = "errtraq-type=string; errtraq-keys=; Security group of the cluster"
 }
 output "policies" {
-  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,write.primary,delete.primary; The same memorydb:Connect grant on the cluster and its IAM user for each capability; the user's ACL, not IAM, separates reads, writes and deletes."
-  value = {
-    read   = { primary = local.connect_policy }
-    write  = { primary = local.connect_policy }
-    delete = { primary = local.connect_policy }
-  }
+  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,write.primary,delete.primary,role-*.primary; The same memorydb:Connect grant on the cluster and its IAM user for each capability (the user's ACL, not IAM, separates reads, writes and deletes), plus one grant per role user (role-<role>.primary) that names that user alone."
+  value = merge(
+    {
+      read   = { primary = local.connect_policy }
+      write  = { primary = local.connect_policy }
+      delete = { primary = local.connect_policy }
+    },
+    { for key, policy in local.role_connect_policies : key => { primary = policy } },
+  )
+}
+output "role_user_names" {
+  value       = { for role, user in aws_memorydb_user.role : role => user.user_name }
+  description = "errtraq-type=map(string); errtraq-keys=*; The IAM user of each role in role_users (its name is its id), keyed by role"
 }
 output "vpc_id" {
   value       = local.vpc_id

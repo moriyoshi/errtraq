@@ -3099,3 +3099,8 @@ Built to `TOKEN_ISSUER_DESIGN.md` 4.4.1 (now "implemented" for Kubernetes). Live
 * Shape: an optional `durableKv` slot (module `durable_kv`, rows tagged `group: "durable"` remap to it only when present, so existing stacks are byte-identical); `capabilities.kvPersistence` per selection (`persistent` / `volatile` / `unknown`); `stackWarnings()` is the first non-fatal validation channel, printed by the CLI's `loadStack` on stderr.
 * Core consumers keep one `kv` option; platforms pass `durableKvOf(adapters)` (`durableKv ?? kv`) to the subject runtime, erasure host, project bootstrap and the bootstrap vault.
 * Implemented by a Sonnet subagent, reviewed by Claude; `pnpm e2e` run because standalone wiring changed.
+## 2026-12-01 — KV slice 6: per-role ElastiCache and MemoryDB users
+
+* `roleUsers` is an explicit map (role to `read` / `write` / `delete`), like Postgres. Deriving it from the deployment view does not work: grants there are deduplicated by policy output, so a reader and a writer look alike.
+* Every dedicated binding has the same name (`ERRTRAQ_KV_REDIS_USER`) and core hands all of them to `bootstrap`, which would collide; the dedicated bindings carry `withheldFrom: ["bootstrap"]`, so bootstrap and multi-role functions keep the shared user. Postgres avoids this with per-role binding names.
+* Stacks without `roleUsers` generate byte-identical output (`role_users` is omitted when empty). 28 new mutations, 86 in the elasticache/memorydb families all detected. Implemented by a Sonnet subagent, reviewed by Claude.

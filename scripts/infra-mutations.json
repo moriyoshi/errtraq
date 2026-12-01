@@ -287,15 +287,15 @@
     "id": "elasticache-broad-action",
     "module": "elasticache",
     "file": "main.tf",
-    "find": "Action   = [\"elasticache:Connect\"]",
-    "replace": "Action   = [\"elasticache:*\"]"
+    "find": "Action   = [\"elasticache:Connect\"]\n      Resource",
+    "replace": "Action   = [\"elasticache:*\"]\n      Resource"
   },
   {
     "id": "elasticache-wildcard-cache",
     "module": "elasticache",
     "file": "main.tf",
-    "find": ":serverlesscache:${local.cache_name}",
-    "replace": ":serverlesscache:*"
+    "find": ":serverlesscache:${local.cache_name}\", \"${local.arn_prefix}:user:${local.user_name}",
+    "replace": ":serverlesscache:*\", \"${local.arn_prefix}:user:${local.user_name}"
   },
   {
     "id": "elasticache-wildcard-user",
@@ -350,8 +350,8 @@
     "id": "elasticache-user-not-iam",
     "module": "elasticache",
     "file": "main.tf",
-    "find": "type = \"iam\"",
-    "replace": "type = \"no-password-required\""
+    "find": "access_string = local.access_string\n  authentication_mode {\n    type = \"iam\"",
+    "replace": "access_string = local.access_string\n  authentication_mode {\n    type = \"no-password-required\""
   },
   {
     "id": "elasticache-user-id-differs",
@@ -4439,15 +4439,15 @@
     "id": "memorydb-broad-action",
     "module": "memorydb",
     "file": "main.tf",
-    "find": "Action   = [\"memorydb:Connect\"]",
-    "replace": "Action   = [\"memorydb:*\"]"
+    "find": "Action   = [\"memorydb:Connect\"]\n      Resource",
+    "replace": "Action   = [\"memorydb:*\"]\n      Resource"
   },
   {
     "id": "memorydb-wildcard-cluster",
     "module": "memorydb",
     "file": "main.tf",
-    "find": ":cluster/${local.cluster_name}",
-    "replace": ":cluster/*"
+    "find": ":cluster/${local.cluster_name}\", \"${local.arn_prefix}:user/${local.user_name}",
+    "replace": ":cluster/*\", \"${local.arn_prefix}:user/${local.user_name}"
   },
   {
     "id": "memorydb-wildcard-user",
@@ -4495,21 +4495,21 @@
     "id": "memorydb-user-not-iam",
     "module": "memorydb",
     "file": "main.tf",
-    "find": "type = \"iam\"",
-    "replace": "type = \"password\""
+    "find": "access_string = local.access_string\n  authentication_mode {\n    type = \"iam\"",
+    "replace": "access_string = local.access_string\n  authentication_mode {\n    type = \"password\""
   },
   {
     "id": "memorydb-acl-open-access",
     "module": "memorydb",
     "file": "main.tf",
-    "find": "user_names = [aws_memorydb_user.iam.user_name]",
+    "find": "user_names = concat([aws_memorydb_user.iam.user_name], [for role, user in aws_memorydb_user.role : user.user_name])",
     "replace": "user_names = [\"open-access\"]"
   },
   {
     "id": "memorydb-acl-without-user",
     "module": "memorydb",
     "file": "main.tf",
-    "find": "user_names = [aws_memorydb_user.iam.user_name]",
+    "find": "user_names = concat([aws_memorydb_user.iam.user_name], [for role, user in aws_memorydb_user.role : user.user_name])",
     "replace": "user_names = []"
   },
   {
@@ -4891,5 +4891,187 @@
     "provider": "google",
     "root": "gcp-memorystore-created-network",
     "operation": "gcp-vpc-network-literal"
+  },
+  {
+    "id": "elasticache-role-read-granted-set",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "read   = [\"+get\"]",
+    "replace": "read   = [\"+get\", \"+set\"]"
+  },
+  {
+    "id": "elasticache-role-delete-granted-write",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "delete = [\"+del\"]",
+    "replace": "delete = [\"+del\", \"+set\"]"
+  },
+  {
+    "id": "elasticache-role-user-gets-other-roles-commands",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "flatten([for capability in capabilities : local.role_commands[capability]])",
+    "replace": "flatten(values(local.role_commands))"
+  },
+  {
+    "id": "elasticache-role-acl-category",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "-@all ${join(\" \", distinct",
+    "replace": "+@all ${join(\" \", distinct"
+  },
+  {
+    "id": "elasticache-role-acl-ignores-key-prefix",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "\"on ${local.key_pattern} -@all ${join(",
+    "replace": "\"on ~* -@all ${join("
+  },
+  {
+    "id": "elasticache-role-policy-names-shared-user",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": ":user:${user}\"]",
+    "replace": ":user:${local.user_name}\"]"
+  },
+  {
+    "id": "elasticache-role-policy-wildcard-user",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": ":user:${user}\"]",
+    "replace": ":user:*\"]"
+  },
+  {
+    "id": "elasticache-role-policy-broad-action",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "Action   = [\"elasticache:Connect\"]\n        Resource",
+    "replace": "Action   = [\"elasticache:*\"]\n        Resource"
+  },
+  {
+    "id": "elasticache-role-user-not-iam",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "authentication_mode {\n    type = \"iam\"\n  }\n  tags = var.tags\n  lifecycle",
+    "replace": "authentication_mode {\n    type = \"no-password-required\"\n  }\n  tags = var.tags\n  lifecycle"
+  },
+  {
+    "id": "elasticache-role-policy-dropped-from-output",
+    "module": "elasticache",
+    "file": "outputs.tf",
+    "find": "{ for key, policy in local.role_connect_policies : key => { primary = policy } },",
+    "replace": "{},"
+  },
+  {
+    "id": "elasticache-role-validation-dropped",
+    "module": "elasticache",
+    "file": "variables.tf",
+    "find": "contains([\"ingest\", \"consumer\", \"record\", \"notifier\", \"api\", \"cron\", \"archive\"], role) && ",
+    "replace": ""
+  },
+  {
+    "id": "elasticache-role-users-not-in-group",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": "[for role, user in aws_elasticache_user.role : user.user_id]",
+    "replace": "[]"
+  },
+  {
+    "id": "memorydb-role-read-granted-set",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "read   = [\"+get\"]",
+    "replace": "read   = [\"+get\", \"+set\"]"
+  },
+  {
+    "id": "memorydb-role-delete-granted-write",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "delete = [\"+del\"]",
+    "replace": "delete = [\"+del\", \"+set\"]"
+  },
+  {
+    "id": "memorydb-role-user-gets-other-roles-commands",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "flatten([for capability in capabilities : local.role_commands[capability]])",
+    "replace": "flatten(values(local.role_commands))"
+  },
+  {
+    "id": "memorydb-role-acl-category",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "-@all ${join(\" \", distinct",
+    "replace": "+@all ${join(\" \", distinct"
+  },
+  {
+    "id": "memorydb-role-acl-ignores-key-prefix",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "\"on ${local.key_pattern} -@all ${join(",
+    "replace": "\"on ~* -@all ${join("
+  },
+  {
+    "id": "memorydb-role-policy-names-shared-user",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": ":user/${user}\"]",
+    "replace": ":user/${local.user_name}\"]"
+  },
+  {
+    "id": "memorydb-role-policy-wildcard-user",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": ":user/${user}\"]",
+    "replace": ":user/*\"]"
+  },
+  {
+    "id": "memorydb-role-policy-broad-action",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "Action   = [\"memorydb:Connect\"]\n        Resource",
+    "replace": "Action   = [\"memorydb:*\"]\n        Resource"
+  },
+  {
+    "id": "memorydb-role-user-not-iam",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "authentication_mode {\n    type = \"iam\"\n  }\n  tags = var.tags\n  lifecycle",
+    "replace": "authentication_mode {\n    type = \"no-password-required\"\n  }\n  tags = var.tags\n  lifecycle"
+  },
+  {
+    "id": "memorydb-role-policy-dropped-from-output",
+    "module": "memorydb",
+    "file": "outputs.tf",
+    "find": "{ for key, policy in local.role_connect_policies : key => { primary = policy } },",
+    "replace": "{},"
+  },
+  {
+    "id": "memorydb-role-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "contains([\"ingest\", \"consumer\", \"record\", \"notifier\", \"api\", \"cron\", \"archive\"], role) && ",
+    "replace": ""
+  },
+  {
+    "id": "memorydb-role-users-not-in-acl",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "[for role, user in aws_memorydb_user.role : user.user_name]",
+    "replace": "[]"
+  },
+  {
+    "id": "elasticache-role-policy-wildcard-resource",
+    "module": "elasticache",
+    "file": "main.tf",
+    "find": ":serverlesscache:${local.cache_name}\", \"${local.arn_prefix}:user:${user}",
+    "replace": ":serverlesscache:*\", \"${local.arn_prefix}:user:${user}"
+  },
+  {
+    "id": "memorydb-role-policy-wildcard-resource",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": ":cluster/${local.cluster_name}\", \"${local.arn_prefix}:user/${user}",
+    "replace": ":cluster/*\", \"${local.arn_prefix}:user/${user}"
   }
 ]

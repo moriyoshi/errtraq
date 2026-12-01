@@ -86,4 +86,83 @@ describe("elasticacheKv", () => {
     expect(existing.infra.bindings).toEqual([]);
     expect(Object.keys(existing.infra.module.outputs)).toEqual(["policies"]);
   });
+  it("gives named roles their own user, policy and binding, and withholds the shared user from them", () => {
+    const selection = elasticacheKv({
+      region: "us-east-1",
+      vpc,
+      roleUsers: { api: ["read"], ingest: ["read", "write"] },
+    });
+    expect(
+      selection.infra.inputs(selection.config as never, {
+        functions: [],
+        triggers: [],
+      }),
+    ).toMatchObject({
+      role_users: { api: ["read"], ingest: ["read", "write"] },
+    });
+    expect(Object.keys(selection.infra.rolePolicies ?? {}).sort()).toEqual([
+      "api",
+      "ingest",
+    ]);
+    expect(selection.infra.rolePolicies?.api).toMatchObject({
+      name: "policies",
+      path: ["role-api", "primary"],
+    });
+    const users = selection.infra.bindings.filter(
+      (binding) => binding.name === "ERRTRAQ_KV_REDIS_USER",
+    );
+    expect(users.map((binding) => binding.dedicatedTo)).toEqual([
+      undefined,
+      "ingest",
+      "api",
+    ]);
+    expect(users[0]?.withheldWhenDedicated).toBe(true);
+    for (const binding of users.slice(1)) {
+      expect(binding.withheldFrom).toEqual(["bootstrap"]);
+      expect(binding.value).toMatchObject({ name: "role_user_names" });
+    }
+    expect(selection.infra.module.outputs.role_user_names).toEqual({
+      map: "string",
+    });
+    expect(selection.manifest.capabilities.authorizationScope).toMatch(
+      /roles ingest, api connection.*ACL, not errtraq/s,
+    );
+    // The same stack without roleUsers is unchanged.
+    const plain = elasticacheKv({ region: "us-east-1", vpc });
+    expect(plain.infra.rolePolicies).toBeUndefined();
+    expect(
+      plain.infra.inputs(plain.config as never, {
+        functions: [],
+        triggers: [],
+      }),
+    ).not.toHaveProperty("role_users");
+    expect(plain.infra.bindings.some((b) => b.dedicatedTo)).toBe(false);
+    expect(plain.infra.bindings.some((b) => b.withheldWhenDedicated)).toBe(
+      false,
+    );
+  });
+  it("rejects malformed roleUsers and roleUsers on an existing cache", () => {
+    for (const roleUsers of [
+      { bootstrap: ["read"] },
+      { api: [] },
+      { api: ["admin"] },
+      { api: ["read", "read"] },
+      { api: "read" },
+    ])
+      expect(
+        () => elasticacheKv({ region: "us-east-1", vpc, roleUsers } as never),
+        JSON.stringify(roleUsers),
+      ).toThrow();
+    expect(() =>
+      elasticacheKv({
+        existing: {
+          host: "c.serverless.use1.cache.amazonaws.com",
+          cacheName: "c",
+          user: "u",
+          region: "us-east-1",
+        },
+        roleUsers: { api: ["read"] },
+      } as never),
+    ).toThrow(/does not support roleUsers/);
+  });
 });
