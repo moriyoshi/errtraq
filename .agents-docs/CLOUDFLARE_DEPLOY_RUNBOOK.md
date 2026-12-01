@@ -1,8 +1,8 @@
 # Cloudflare Workers deployment runbook (operator)
 
 Status: prepared in M6i (2026-11-28). Run 1 on 2026-12-01 (stack `cfv1`, `workers.dev` routes, owner's disposable account;
-an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 / 11.2 done, see the JOURNAL entries of that
-date; 11.3 and 11.4 not run. **No agent runs anything in this document without the owner's explicit approval**: it touches
+an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 to 11.3 done, see the JOURNAL entries of that
+date; 11.4 not run. **No agent runs anything in this document without the owner's explicit approval**: it touches
 a real Cloudflare account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
 (section 11) that the emulated run (`CLOUDFLARE_EMULATOR_GAPS.md`) cannot give. It is the Cloudflare analogue of
 `M3H_RUN3_PLAN.md` and `G8_RUN1_PLAN.md`. Use a disposable account or zone first.
@@ -148,10 +148,21 @@ logs (`wrangler tail`), the queue's backlog and DLQ in the dashboard, the consum
 With a stack that sets `ui` (see `cloudflare-ui.ts`): the UI is served as static assets of the API Worker. Create a Cloudflare
 Access application for the API hostname (Zero Trust), copy its AUD tag and your team name into the stack variables
 `access_audience` and `access_team`, and set `proxyAuth.maxLifetimeSec` to match the Access session length (Access sessions can
-last a month; the limit is 30 days). Re-apply. The Worker verifies `Cf-Access-Jwt-Assertion` against
+last a month; the limit is 30 days). It must not be shorter: an Access assertion's `exp - iat` is the session length, and the
+Worker refuses any assertion whose lifetime exceeds `maxLifetimeSec`, so a shorter value refuses every request (run 1: a 30m
+session against 900 s answered 401 to fresh sign-ins). Re-apply. The Worker verifies `Cf-Access-Jwt-Assertion` against
 `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`. Without Access, drop `proxyAuth` and sign in with a JWT issuer.
-List every browser origin in `apiCorsOrigins` if the UI is served from another origin. Programmatic API clients behind an
-Access application need an Access service token or a bypass policy; the platform has no separate split.
+List every browser origin in `apiCorsOrigins` if the UI is served from another origin, and turn on the Access application's
+`options_preflight_bypass` (CORS settings, "Bypass options requests to origin"): otherwise Access answers every preflight with
+its own 403, even one carrying a service token (run 1). Programmatic API clients behind an Access application need an Access
+service token or a bypass policy; the platform has no separate split. A service token's assertion has no `email`: grant it on
+`claim: "common_name"` with the token's client id as the value.
+
+Rotating the Access signing key (Zero Trust settings, or `POST /accounts/<id>/access/keys/rotate`) ends every session at once:
+Access itself sends the old cookie to the sign-in page, so the Worker never sees a stale assertion. In proxy mode the UI turns
+that redirect into one reload and the user signs in again. For roughly 45 to 60 s after a rotation Access signs with the new key
+before `/cdn-cgi/access/certs` publishes it, so new sign-ins get 401 from the Worker until it refetches (at most once a minute
+per instance). Rotate outside busy hours, or leave it to the automatic rotation.
 
 ### Enabling the archive
 
@@ -234,6 +245,23 @@ so no cron lease applies (that is 11.4). Defaults kept (`batch_size` 10, `max_wa
 | Access key rotation | Rotating the Access signing key leaves existing sessions valid and new ones work (the Worker refetches `/cdn-cgi/access/certs`). |
 | Access session length | A session older than `proxyAuth.maxLifetimeSec` is refused. |
 | CORS preflight from `apiCorsOrigins` through Access | The preflight succeeds or the documented bypass is needed; record which. |
+
+Run 1 (2026-12-01; Access application `cfv1-api` on the api `workers.dev` hostname, which Access gates like a custom domain):
+- UI change: a changed shell with an unchanged bundle plans a change to the api script only and is served after the apply
+  (`/` within about 10 s, edge revalidation). Provider 5.29 also detects it on its own: its computed
+  `assets.asset_manifest_sha256` changes, so `ERRTRAQ_UI_ASSETS_SHA256` is redundant but harmless.
+- Headers: `index.html` at `/` and through the binding at deep links carries the three `_headers` headers; hashed assets
+  are `immutable`. The Worker does not add them itself.
+- Missing file: `/assets/missing.js` is a 404; with `Accept: text/html` it is the shell, by design (the shared handler rule).
+- Access first refused every token: `fetch(..., { redirect: "error" })` is a TypeError on workerd, so every remote key
+  fetch failed (inline-JWKS issuers were unaffected). Fixed in 76caf41 (`redirect: "manual"`).
+- Session length: `exp - iat` equals the Access session length, so `maxLifetimeSec` below it refuses every request, and a
+  session older than `maxLifetimeSec` is already expired at Access. Pass with the two equal (900 s).
+- Rotation: existing sessions end at Access (302 to the sign-in page, cookie and navigation alike; the UI reloaded to the
+  login page); new sessions got 401 for about 45 s, until the certs published the new key, then 200. The pre-published second
+  key in the certs was not the one Access switched to, and the previous key left the certs at once.
+- CORS: the documented bypass is needed. Without `options_preflight_bypass` Access answers 403 to every preflight; with it the
+  Worker answers 204, `Access-Control-Allow-Origin` only for a listed origin, and real requests stay gated.
 
 ### 11.4 Archive (M6k5, with the M6k0 probe)
 

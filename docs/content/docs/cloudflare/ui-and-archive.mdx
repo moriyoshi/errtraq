@@ -16,7 +16,7 @@ pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
 
 `stacks/cloudflare-ui.ts` is the example. Cloudflare serves a file request from the assets without running the Worker,
 so asset requests are not billed as Worker invocations. A changed UI file with an unchanged bundle is picked up because
-the module hashes the asset directory.
+the module hashes the asset directory (and the provider also tracks the directory itself).
 
 ### Cloudflare Access
 
@@ -25,13 +25,21 @@ The example signs users in through a Cloudflare Access application in front of t
 1. Create the Access application for the API hostname in Zero Trust.
 2. Copy its audience (AUD) tag and your team name into the stack variables `access_audience` and `access_team`.
 3. Set `proxyAuth.maxLifetimeSec` to the Access session length. Access sessions can last a month, and the limit is 30
-   days.
+   days. Do not set it lower: an Access token lives exactly as long as the session, and the Worker refuses any token that
+   lives longer than `maxLifetimeSec`, so every request would fail.
 4. Apply again.
 
 The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`.
 Unsigned identity headers are refused on Cloudflare because a Worker is reachable without the proxy. Without Access,
 drop `proxyAuth` and sign in with a JWT issuer. List every browser origin in `apiCorsOrigins` if you serve the UI from a
-different origin. Programmatic API clients behind an Access application need an Access service token or a bypass policy.
+different origin, and turn on "Bypass options requests to origin" in the Access application's CORS settings: otherwise
+Access answers every CORS preflight with its own 403. Programmatic API clients behind an Access application need an Access
+service token or a bypass policy. A service token's token carries no `email`; grant it with `claim: "common_name"` and the
+token's client id as the value.
+
+Rotating the Access signing key signs everyone out: Access sends the old session to its sign-in page, and the UI reloads
+into it. For about a minute after a rotation, new sign-ins can get 401 while Cloudflare publishes the new key; they recover
+on their own.
 See [signing in to the API](/docs/auth). The `VITE_ERRTRAQ_AUTH=proxy` build above must be paired with `proxyAuth`; see [signing in to the web UI](/docs/auth/web-ui).
 
 ## The archive
