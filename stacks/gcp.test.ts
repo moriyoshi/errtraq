@@ -9,6 +9,7 @@ const env = {
   ERRTRAQ_GCP_REGION: "europe-west1",
   ERRTRAQ_GCP_SQL_INSTANCE: "example-sql",
   ERRTRAQ_GCP_OPERATOR_MEMBER: "user:operator@example.com",
+  ERRTRAQ_GCP_CATALOG_IMAGE: `europe-west1-docker.pkg.dev/example-project/errtraq/lakekeeper-firestore@sha256:${"a".repeat(64)}`,
 };
 const stacks = {
   "gcp-firestore": () => import("./gcp-firestore.js"),
@@ -16,6 +17,7 @@ const stacks = {
   "gcp-firestore-bootstrap": () => import("./gcp-firestore-bootstrap.js"),
   "gcp-firestore-per-topic": () => import("./gcp-firestore-per-topic.js"),
   "gcp-firestore-ui": () => import("./gcp-firestore-ui.js"),
+  "gcp-firestore-archive": () => import("./gcp-firestore-archive.js"),
 };
 /** A fresh module graph, so the stack file reads the environment this test set. */
 async function fresh(name: keyof typeof stacks) {
@@ -173,6 +175,139 @@ describe("gcp-firestore-ui", () => {
     expect(platform.auth_config.proxy.audience).toBeUndefined();
   });
 });
+describe("gcp-firestore-archive", () => {
+  const load = async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    return fresh("gcp-firestore-archive");
+  };
+  it("validates and adds the archive service, the archive.project queue and its Scheduler jobs", async () => {
+    const { stack, deriveDeployment } = await load();
+    const view = deriveDeployment(stack);
+    expect(view.functions.map((fn) => fn.id).sort()).toEqual([
+      "api",
+      "archive",
+      "consumer",
+      "cron",
+      "ingest",
+      "record",
+    ]);
+    const archive = view.functions.find((fn) => fn.id === "archive");
+    expect(archive?.roles).toEqual(["archive"]);
+    expect(archive?.http).toEqual([]);
+    expect(archive?.settings).toMatchObject({
+      timeoutSec: 100,
+      memoryMb: 1024,
+    });
+    expect(
+      view.triggers.flatMap((trigger) =>
+        trigger.kind === "queue" && trigger.functionId === "archive"
+          ? [[trigger.physical, trigger.settings.visibilityTimeoutSec]]
+          : [],
+      ),
+    ).toEqual([["archive_project", 600]]);
+    expect(
+      view.triggers
+        .flatMap((trigger) =>
+          trigger.kind === "cron"
+            ? [`${trigger.functionId}:${trigger.name}`]
+            : [],
+        )
+        .sort(),
+    ).toEqual([
+      "archive:archive-planner",
+      "archive:retention",
+      "cron:bundle-cleanup",
+      "cron:staged-recovery",
+    ]);
+  });
+  it("gives the archive service bucket read, write and delete and the api service read only, and the catalog bindings to both", async () => {
+    const { stack, deriveDeployment } = await load();
+    const view = deriveDeployment(stack);
+    const grants = (id: string) =>
+      view.functions
+        .find((fn) => fn.id === id)
+        ?.policies.filter((grant) => grant.selection === "archive")
+        .map((grant) => grant.capability)
+        .sort();
+    expect(grants("archive")).toEqual(["delete", "read", "write"]);
+    expect(grants("api")).toEqual(["read"]);
+    for (const id of ["ingest", "consumer", "record", "cron"])
+      expect(grants(id)).toEqual([]);
+    const bindings = (id: string) =>
+      view.functions
+        .find((fn) => fn.id === id)
+        ?.envBindings.map((item) => item.binding.name)
+        .filter((name) => name.startsWith("ERRTRAQ_ARCHIVE_"))
+        .sort();
+    const expected = [
+      "ERRTRAQ_ARCHIVE_BUCKET",
+      "ERRTRAQ_ARCHIVE_CATALOG_URI",
+      "ERRTRAQ_ARCHIVE_KEY_PREFIX",
+      "ERRTRAQ_ARCHIVE_WAREHOUSE",
+    ];
+    expect(bindings("archive")).toEqual(expected);
+    expect(bindings("api")).toEqual(expected);
+    for (const id of ["ingest", "consumer", "record", "cron"])
+      expect(bindings(id)).toEqual([]);
+  });
+  it("generates the catalog module beside the platform and wires the archive.project subscription", async () => {
+    const { stack, generate } = await load();
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    const archive = root.module.archive;
+    expect(archive.source).toMatch(/modules\/google\/lakekeeper-firestore$/);
+    expect(archive).toMatchObject({
+      project_id: "example-project",
+      location: "europe-west1",
+      warehouse_name: "errtraq",
+      key_prefix: "warehouse",
+      namespace: "errtraq",
+      protection: "production",
+    });
+    expect(archive.image).toContain("@sha256:");
+    expect(archive.invokers).toBeUndefined();
+    // The platform binds the catalog's run.invoker (inside `read`) and the bucket roles per service.
+    const functions = root.module.platform.functions;
+    const policy = (capability: string) =>
+      `\${module.archive.policies["${capability}"]["primary"]}`;
+    const read = policy("read");
+    expect(functions.archive.policies).toEqual(
+      expect.arrayContaining([read, policy("write"), policy("delete")]),
+    );
+    expect(functions.api.policies).toContain(read);
+    expect(
+      functions.api.policies.filter((item: string) =>
+        item.includes("module.archive."),
+      ),
+    ).toEqual([read]);
+    for (const id of ["ingest", "consumer", "record", "cron"])
+      expect(JSON.stringify(functions[id].policies)).not.toContain(
+        "module.archive",
+      );
+    expect(functions.archive.ingress).toBe("internal");
+    expect(functions.archive.concurrency).toBe(1);
+    expect(root.module.platform.cron_triggers["archive-planner"]).toMatchObject(
+      {
+        function_id: "archive",
+        path: "/_errtraq/cron/archive-planner",
+      },
+    );
+    expect(root.module.platform.queue_triggers.archive_project).toMatchObject({
+      function_id: "archive",
+      ack_deadline_sec: 600,
+    });
+    const outputs = JSON.parse(result.files["outputs.tf.json"] ?? "{}");
+    expect(outputs.output.catalog_url.value).toBe(
+      `\${module.archive.service_url}`,
+    );
+  });
+  it("refuses an unpinned or missing catalog image at the module, and without the environment value", async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    vi.stubEnv("ERRTRAQ_GCP_CATALOG_IMAGE", "");
+    await expect(fresh("gcp-firestore-archive")).rejects.toThrow(/no default/);
+  });
+});
 describe.each(Object.keys(stacks) as (keyof typeof stacks)[])("%s", (name) => {
   it("generates Terraform for the google provider", async () => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
@@ -310,12 +445,11 @@ describe("GCP stack validation", () => {
       "Region is required for the Google provider",
     );
   });
-  it("rejects an archive on Cloud Run until the GCP archive tier exists", async () => {
+  it("accepts the GCP archive and rejects an archive of another cloud", async () => {
     const { default: aws } = await import("./aws-dynamodb-archive.js");
     const found = await issues(() => ({ archive: aws.archive }));
-    expect(found.join("\n")).toContain(
-      "Platform cloud-run does not support an archive yet",
-    );
+    expect(found.join("\n")).toContain("Missing provider");
+    expect(found.join("\n")).not.toContain("does not support an archive");
   });
   it("rejects an ack deadline below six consumer timeouts", async () => {
     const found = await issues(() => ({

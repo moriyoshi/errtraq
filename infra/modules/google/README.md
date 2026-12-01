@@ -19,6 +19,7 @@ Terraform resource, and an unknown form fails the plan:
 | `projects/<project>` | `google_project_iam_member` (conditions allowed) |
 | `projects/_/buckets/<bucket>` | `google_storage_bucket_iam_member` |
 | `projects/<project>/topics/<topic>` | `google_pubsub_topic_iam_member` |
+| `projects/<project>/locations/<region>/services/<service>` | `google_cloud_run_v2_service_iam_member` (the catalog's `roles/run.invoker`; no wildcard names) |
 
 Documents are built only from configured attributes (names and ids), so they are known at plan time:
 `cloud-run-app` derives `for_each` keys from them, and the generated-root test plans with every
@@ -33,8 +34,9 @@ each grant after its role.
   overwrite deletes) and `delete`, bound on the bucket. No staging prefix.
 * `lakekeeper-firestore`: the GCP archive tier's Iceberg REST catalog (M7g2): the owner's lakekeeper-firestore image as a private Cloud Run
   service (`run.invoker` only) with a Firestore database of its own (the catalog's composite indexes, exemptions and TTL policy), the
-  warehouse bucket `<stack>-<project>-archive` and custom roles `read`, `write` and `delete` on it, and an `invoke` document for
-  `roles/run.invoker` on the service. See its README.
+  warehouse bucket `<stack>-<project>-archive` and custom roles `read`, `write` and `delete` on it. `read` also carries
+  `roles/run.invoker` on the service (every read goes through the catalog), and an `invoke` document grants it alone. The archive
+  stack is `stacks/gcp-firestore-archive.ts`. See its README.
 * `pubsub`: topics `<stack>-<physical>` and, with a dead-letter queue, `<stack>-<physical>-dlq` plus a
   retaining pull subscription of the same name (14 days, never expires). The push subscription name
   `projects/<project>/subscriptions/<stack>-<physical>` is only reserved here; `cloud-run-app` creates it.

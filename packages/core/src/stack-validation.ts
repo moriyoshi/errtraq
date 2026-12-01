@@ -1354,7 +1354,7 @@ function inspect(input: unknown): {
   if (functions.roles.includes("archive") && !stack.archive)
     fail("platform.config.roles", "The archive role requires an archive");
   if (stack.archive && platform.supportsArchive === false)
-    // TODO(G-archive): the archive tier on GCP is deferred (GCP_PLAN D14).
+    // A platform without an archive role says so in its manifest (every shipped platform has one since M7g2).
     fail("archive", `Platform ${platform.id} does not support an archive yet`);
   validateSubjectIndex(stack, fail);
   validateIssuer(stack, platform.supportsIssuer === true, functions, fail);

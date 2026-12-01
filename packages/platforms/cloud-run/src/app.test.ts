@@ -9,6 +9,7 @@ import {
   createTestAuth,
   DeterministicIdGen,
   MemoryActiveStore,
+  MemoryArchiveStore,
   MemoryBlobStore,
   MemoryKV,
   MemoryQueue,
@@ -131,6 +132,113 @@ describe("Pub/Sub push route", () => {
     expect((await handler(push(pushBody()))).status).toBe(404);
   });
 });
+describe("the archive role (M7g2b)", () => {
+  const archivePush = (body: unknown) =>
+    new Request("https://service.test/_errtraq/push/archive_project", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer good",
+      },
+      body: JSON.stringify(body),
+    });
+  const archiveSubscription = `projects/${project}/subscriptions/stack-archive_project`;
+  const archivePushBody = (body: unknown) => ({
+    message: {
+      data: btoa(JSON.stringify({ key: "k", body })),
+      attributes: { "errtraq-topic": "archive.project" },
+      messageId: "m-1",
+      publishTime: "2026-11-26T00:00:00Z",
+    },
+    subscription: archiveSubscription,
+  });
+  const make = (
+    roles: ("archive" | "cron")[],
+    overrides: Partial<Parameters<typeof createHandler>[0]> = {},
+  ) => {
+    const queue = new PubsubQueue({
+      projectId: project,
+      region: "europe-west1",
+      bindings: {
+        ARCHIVE_PROJECT: `projects/${project}/topics/stack-archive_project`,
+      },
+      topics: {
+        "archive.project": {
+          physical: "archive_project",
+          producerBinding: "ARCHIVE_PROJECT",
+        },
+      },
+      consumers: [
+        {
+          physical: "archive_project",
+          eventSource: archiveSubscription,
+          topics: ["archive.project"],
+        },
+      ],
+      accessToken: async () => "t",
+      verifyPush: async (request) => verify(request.headers as never),
+    });
+    return createHandler({
+      roles,
+      http: [],
+      stackArchive: true,
+      queuePhysicals: ["archive_project"],
+      verifyCron: async (headers) =>
+        headers.get("authorization") === "Bearer good",
+      invocationTimeoutMs: 100_000,
+      adapters: {
+        store: new MemoryActiveStore(),
+        blob: new MemoryBlobStore(),
+        kv: new MemoryKV(),
+        queue,
+        archive: new MemoryArchiveStore(),
+      },
+      ...overrides,
+    });
+  };
+  const cron = (job: string) =>
+    new Request(`https://service.test/_errtraq/cron/${job}`, {
+      method: "POST",
+      headers: { authorization: "Bearer good" },
+    });
+  it("serves the archive.project push route and acknowledges an invalid message without running anything", async () => {
+    const handler = make(["archive"]);
+    expect(
+      (await handler(archivePush(archivePushBody({ projectId: "not-an-id" }))))
+        .status,
+    ).toBe(204);
+  });
+  it("retries an archive delivery on a function that does not host the archive worker", async () => {
+    const handler = make(["cron"]);
+    // The cron role has no queue worker here, so the route does not exist.
+    expect(
+      (await handler(archivePush(archivePushBody({ projectId: "1" })))).status,
+    ).toBe(404);
+  });
+  it("hosts the planner, retention and housekeeping jobs on the archive role and the sweeps on the cron role, in a stack with an archive", async () => {
+    const archiveFn = vi.fn(async () => {});
+    const hosted = make(["archive"], { cronHandler: archiveFn });
+    expect((await hosted(cron("archive-planner"))).status).toBe(204);
+    expect((await hosted(cron("retention"))).status).toBe(204);
+    // The archive role does not host the function-platform sweeps.
+    expect((await hosted(cron("staged-recovery"))).status).toBe(404);
+    const cronFn = vi.fn(async () => {});
+    const sweeps = make(["cron"], { cronHandler: cronFn });
+    expect((await sweeps(cron("staged-recovery"))).status).toBe(204);
+    expect((await sweeps(cron("bundle-cleanup"))).status).toBe(204);
+    expect((await sweeps(cron("archive-planner"))).status).toBe(404);
+    expect((await sweeps(cron("retention"))).status).toBe(404);
+    expect(archiveFn.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      "archive-planner",
+      "retention",
+    ]);
+  });
+  it("runs the planner and housekeeping end to end over the archive adapters", async () => {
+    const handler = make(["archive"]);
+    expect((await handler(cron("archive-planner"))).status).toBe(204);
+    expect((await handler(cron("retention"))).status).toBe(204);
+  });
+});
 describe("Cloud Scheduler route", () => {
   const cron = (job: string, token = "good") =>
     new Request(`https://service.test/_errtraq/cron/${job}`, {
@@ -235,10 +343,10 @@ describe("other routes", () => {
     expect(ok.status).toBe(200);
     expect(bootstrap).toHaveBeenCalledWith({ version: 1 });
   });
-  it("refuses the archive role until the GCP archive tier exists", () => {
+  it("fails closed when the archive role lacks its adapters", () => {
     expect(() =>
       createHandler({ roles: ["archive"], http: [], adapters: {} }),
-    ).toThrow("not supported on Cloud Run");
+    ).toThrow("Archive adapters are missing");
   });
   it("fails closed when HTTP adapters are missing", () => {
     expect(() =>

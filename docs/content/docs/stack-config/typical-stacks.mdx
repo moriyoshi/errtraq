@@ -64,7 +64,9 @@ and the `notifications` queue by itself. To choose direct recording, add `record
 ## Google Cloud: Cloud Run, Pub/Sub and Firestore
 
 Every role is a Cloud Run service from one image, Pub/Sub push subscriptions deliver the queue, and Cloud Scheduler
-calls the cron service. Recording is direct by default. There is no archive tier.
+calls the cron service. Recording is direct by default. An archive (`stacks/gcp-firestore-archive.ts`) adds an `archive`
+service and a private Lakekeeper catalog on Cloud Run over a Cloud Storage warehouse; see
+[the archive on Google Cloud](/docs/gcp/archive).
 
 <StackDiagram name="gcp" />
 

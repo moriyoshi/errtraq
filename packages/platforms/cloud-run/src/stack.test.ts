@@ -1,6 +1,11 @@
-import { output, variable } from "@moriyoshi/errtraq-core";
+import {
+  ARCHIVE_ROLE_DEFAULTS,
+  output,
+  variable,
+} from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import {
+  ARCHIVE_TIMEOUT_SEC,
   cloudRun,
   configSchema,
   FUNCTION_DEFAULTS,
@@ -158,12 +163,74 @@ describe("cloud-run manifest", () => {
       bindingKinds: ["env", "secret"],
       groupedRecordQueues: ["queue-pubsub"],
       minQueueDlqAttempts: 5,
-      supportsArchive: false,
+      supportsArchive: true,
+      archiveRoleSettings: {
+        timeoutSec: 100,
+        memoryMb: ARCHIVE_ROLE_DEFAULTS.memoryMb,
+      },
     });
     expect(manifest.provides).toContain("ambient-credentials");
     expect(manifest.reservedBindings).toContain("PORT");
     expect(manifest.reservedBindings).toContain("ERRTRAQ_HOST");
     expect(manifest.reservedBindings).toContain("ERRTRAQ_LOG_LEVEL");
+  });
+  it("gives the archive role a request timeout whose queue visibility fits Pub/Sub, one request per instance and 1 GiB", () => {
+    const selection = cloudRun({
+      ...base,
+      roles: ["ingest", "consumer", "cron", "archive"],
+      split: ["ingest", "consumer", "cron", "archive"],
+    });
+    const config = selection.config as {
+      settings: { archive?: { timeoutSec: number; memoryMb: number } };
+    };
+    expect(config.settings.archive).toEqual({
+      timeoutSec: 100,
+      memoryMb: ARCHIVE_ROLE_DEFAULTS.memoryMb,
+    });
+    expect(config.settings.archive?.timeoutSec).toBe(ARCHIVE_TIMEOUT_SEC);
+    // Six timeouts of visibility must fit the 600 s Pub/Sub maximum.
+    expect(ARCHIVE_TIMEOUT_SEC * 6).toBeLessThanOrEqual(600);
+    const view = {
+      functions: [
+        {
+          id: "archive",
+          roles: ["archive"],
+          http: [],
+          settings: { ...config.settings.archive },
+          envBindings: [],
+          secretBindings: [],
+          policies: [],
+          secretReads: [],
+        },
+      ],
+      triggers: [
+        {
+          kind: "cron",
+          functionId: "archive",
+          name: "archive-planner",
+          schedule: "0 * * * *",
+        },
+      ],
+    };
+    const inputs = selection.infra.inputs(
+      selection.config as never,
+      view as never,
+    ) as {
+      functions: Record<string, Record<string, unknown>>;
+      cron_triggers: Record<string, Record<string, unknown>>;
+    };
+    expect(inputs.functions.archive).toMatchObject({
+      roles: ["archive"],
+      public: false,
+      timeout_sec: 100,
+      memory_mb: 1024,
+      concurrency: 1,
+      ingress: "internal",
+    });
+    expect(inputs.cron_triggers["archive-planner"]).toMatchObject({
+      function_id: "archive",
+      path: "/_errtraq/cron/archive-planner",
+    });
   });
   it("describes functions for the module", () => {
     const selection = cloudRun({

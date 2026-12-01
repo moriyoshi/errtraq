@@ -775,3 +775,140 @@ describe("authentication", () => {
     });
   });
 });
+
+describe("ensureWarehouse", () => {
+  const spec = {
+    name: "main",
+    gcs: { bucket: "errtraq-archive", keyPrefix: "warehouse" },
+  };
+  const options = (fetch: typeof globalThis.fetch) => ({
+    uri: BASE,
+    warehouse: "main",
+    fetch,
+    auth: {
+      type: "id-token" as const,
+      audience: "http://catalog.example.test",
+      idToken: () => "idt",
+    },
+  });
+
+  it("bootstraps then creates the warehouse over the role's own identity, at the origin's management API", async () => {
+    const { fetch, requests } = fakeFetch([
+      route("POST", "/management/v1/bootstrap", () => json("{}")),
+      route("POST", "/management/v1/warehouse", () => json("{}")),
+    ]);
+    const catalog = new IcebergRestCatalog(options(fetch));
+    expect(await catalog.ensureWarehouse(spec)).toEqual({ created: true });
+    expect(requests.map((r) => r.url.pathname)).toEqual([
+      "/management/v1/bootstrap",
+      "/management/v1/warehouse",
+    ]);
+    expect(requests[0]?.headers.get("authorization")).toBe("Bearer idt");
+    expect(JSON.parse(requests[0]?.body ?? "")).toEqual({
+      "accept-terms-of-use": true,
+    });
+    expect(JSON.parse(requests[1]?.body ?? "")).toEqual({
+      "warehouse-name": "main",
+      "storage-profile": {
+        type: "gcs",
+        bucket: "errtraq-archive",
+        "key-prefix": "warehouse",
+        "sts-enabled": false,
+      },
+      "storage-credential": {
+        type: "gcs",
+        "credential-type": "gcp-system-identity",
+      },
+    });
+  });
+
+  it("treats an already bootstrapped server and an existing warehouse as success", async () => {
+    for (const bootstrapStatus of [409, 400]) {
+      const { fetch } = fakeFetch([
+        route("POST", "/management/v1/bootstrap", () =>
+          json(
+            JSON.stringify({
+              error: {
+                message: "Server is already bootstrapped",
+                type: "CatalogAlreadyBootstrapped",
+                code: bootstrapStatus,
+              },
+            }),
+            bootstrapStatus,
+          ),
+        ),
+        route("POST", "/management/v1/warehouse", () =>
+          json(
+            JSON.stringify({
+              error: {
+                message: "exists",
+                type: "WarehouseAlreadyExists",
+                code: 409,
+              },
+            }),
+            409,
+          ),
+        ),
+      ]);
+      expect(
+        await new IcebergRestCatalog(options(fetch)).ensureWarehouse(spec),
+      ).toEqual({ created: false });
+    }
+  });
+
+  it("treats Lakekeeper's 400 overlap with the same warehouse as success and with another warehouse as an error", async () => {
+    const overlap = (name: string) =>
+      json(
+        JSON.stringify({
+          error: {
+            message: `Storage profile overlaps with existing warehouse ${name}`,
+            type: "CreateWarehouseStorageProfileOverlap",
+            code: 400,
+          },
+        }),
+        400,
+      );
+    const bootstrap = route("POST", "/management/v1/bootstrap", () =>
+      json(
+        JSON.stringify({
+          error: {
+            message: "Catalog is not open for bootstrap",
+            type: "CatalogAlreadyBootstrapped",
+            code: 400,
+          },
+        }),
+        400,
+      ),
+    );
+    const same = fakeFetch([
+      bootstrap,
+      route("POST", "/management/v1/warehouse", () => overlap("main")),
+    ]);
+    expect(
+      await new IcebergRestCatalog(options(same.fetch)).ensureWarehouse(spec),
+    ).toEqual({ created: false });
+    const other = fakeFetch([
+      bootstrap,
+      route("POST", "/management/v1/warehouse", () => overlap("legacy")),
+    ]);
+    await expect(
+      new IcebergRestCatalog(options(other.fetch)).ensureWarehouse(spec),
+    ).rejects.toBeInstanceOf(CatalogRequestError);
+  });
+
+  it("surfaces a refused bootstrap and an unrelated bad request", async () => {
+    const forbidden = fakeFetch([
+      route("POST", "/management/v1/bootstrap", () => json("{}", 403)),
+    ]);
+    await expect(
+      new IcebergRestCatalog(options(forbidden.fetch)).ensureWarehouse(spec),
+    ).rejects.toBeInstanceOf(CatalogAuthError);
+    const bad = fakeFetch([
+      route("POST", "/management/v1/bootstrap", () => json("{}")),
+      route("POST", "/management/v1/warehouse", () => json("{}", 400)),
+    ]);
+    await expect(
+      new IcebergRestCatalog(options(bad.fetch)).ensureWarehouse(spec),
+    ).rejects.toBeInstanceOf(CatalogRequestError);
+  });
+});

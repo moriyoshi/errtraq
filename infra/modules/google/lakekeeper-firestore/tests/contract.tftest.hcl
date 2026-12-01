@@ -55,12 +55,12 @@ run "catalog_database_bucket_and_service" {
   }
   assert {
     condition = alltrue([for capability in ["read", "write", "delete"] :
-      jsondecode(output.policies[capability].primary) == [{
+      jsondecode(output.policies[capability].primary) == concat([{
         role     = "projects/example-project/roles/example_archive_${capability}"
         resource = "projects/_/buckets/example-example-project-archive"
-      }]
+      }], capability == "read" ? [{ role = "roles/run.invoker", resource = "projects/example-project/locations/europe-west1/services/example-catalog" }] : [])
     ])
-    error_message = "Every capability document grants its custom role on the warehouse bucket only."
+    error_message = "Every capability document grants its custom role on the warehouse bucket; only read adds run.invoker on the catalog service (every read goes through the catalog)."
   }
   assert {
     condition     = jsondecode(output.policies["invoke"].primary) == [{ role = "roles/run.invoker", resource = "projects/example-project/locations/europe-west1/services/example-catalog" }] && toset(keys(output.policies)) == toset(["read", "write", "delete", "invoke"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary"])])

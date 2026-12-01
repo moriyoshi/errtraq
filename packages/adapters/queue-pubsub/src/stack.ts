@@ -28,6 +28,11 @@ export const configSchema = z
     mode: z.enum(["shared", "per-topic"]).default("shared"),
     /** Push ack deadline; validation requires six consumer timeouts. */
     ackDeadlineSec: z.number().int().min(10).max(600).default(180),
+    /**
+     * Per-topic mode only: the ack deadline of the `archive.project` queue. The archive service runs
+     * up to 100 s (its default on Cloud Run), and the deadline is six times that, Pub/Sub's maximum.
+     */
+    archiveAckDeadlineSec: z.number().int().min(10).max(600).default(600),
     minBackoffSec: z.number().int().min(0).max(600).default(10),
     maxBackoffSec: z.number().int().min(0).max(600).default(600),
     dlq: z.boolean().default(true),
@@ -99,6 +104,10 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         notifications: "notifications",
       };
   const keys = [...new Set([...Object.values(physical), "record"])];
+  const ackDeadline = (key: string) =>
+    config.mode === "per-topic" && key === physical["archive.project"]
+      ? config.archiveAckDeadlineSec
+      : config.ackDeadlineSec;
   const binding = (key: string) => `ERRTRAQ_QUEUE_${key.toUpperCase()}_TOPIC`;
   const bindings: Binding[] = keys.map((key) => ({
     name: binding(key),
@@ -134,7 +143,7 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
         key,
         {
           // One message per push request: batchSize is not a setting.
-          visibilityTimeoutSec: config.ackDeadlineSec,
+          visibilityTimeoutSec: ackDeadline(key),
           retryBackoffSec: {
             min: config.minBackoffSec,
             max: config.maxBackoffSec,
@@ -174,7 +183,7 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
           key,
           {
             ordered: key === "record",
-            ack_deadline_sec: config.ackDeadlineSec,
+            ack_deadline_sec: ackDeadline(key),
             min_backoff_sec: config.minBackoffSec,
             max_backoff_sec: config.maxBackoffSec,
             dlq_enabled: config.dlq || key === "record",

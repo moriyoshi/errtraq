@@ -1,40 +1,24 @@
 import {
   type ActiveStore,
-  AlertEmitter,
   type AlertsStackConfig,
-  ARCHIVE_PROJECT_TOPIC,
+  type ArchiveStore,
   type AuthSettings,
-  type BatchHandler,
   type BlobStore,
   type Clock,
-  ConsumerService,
-  CRON_JOBS,
   type CronHandler,
-  createCronHandler,
-  createErasureHost,
-  createLeaseHolder,
-  createSubjectRuntime,
-  cronJobRole,
-  durableKvOf,
-  FUNCTION_CRON_JOBS,
   type FunctionRole,
   IngestService,
   type KV,
   type Logger,
-  NOTIFICATIONS_TOPIC,
-  NotifierService,
-  projectReader,
   type Queue,
   type RateRejectionConfig,
-  RecordHandler,
-  releaseReader,
   type SecretSource,
-  SUBJECT_INDEX_ROLES,
   type SubjectIndexFactory,
   type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
+  composeRoleWorkers,
   createApiApp,
   createIngestApp,
   type UiHandler,
@@ -61,11 +45,16 @@ export interface HandlerOptions {
     kv?: KV;
     /** The durable KV group (erasure, project id counter); absent means the active store's KV facet (`store.kv`) serves it. */
     durableKv?: KV;
+    /**
+     * Selected archive (`archive-iceberg-gcs`). The `archive` role runs the worker, the planner and
+     * housekeeping with it; the `api` role reads it for federated queries.
+     */
+    archive?: ArchiveStore;
   };
   /**
    * The stack's `subjectIndex` section (M4k3). With it, the API serves `erasure-requests`, the
-   * consumers suppress and index, and the cron role runs the `erasure-worker` job (Cloud Run has
-   * no archive role). Needs `secretSource`.
+   * consumers suppress and index, and the function that hosts the `erasure-worker` job (the archive
+   * role, or the cron role without an archive) runs it. Needs `secretSource`.
    */
   subjectIndex?: SubjectIndexStackConfig;
   /**
@@ -83,8 +72,10 @@ export interface HandlerOptions {
   alerts?: AlertsStackConfig;
   /** Reads the peppers, the suppression secret and the channel secrets (Secret Manager). */
   secretSource?: Pick<SecretSource, "read">;
-  /** The function's timeout in milliseconds; the erasure worker stops starting work at 60% of it. */
+  /** The function's timeout in milliseconds; the archive and erasure workers stop starting work at 60% of it. */
   invocationTimeoutMs?: number;
+  /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
+  archiveRetentionDays?: number;
   /** Physical queues this function consumes; a push to any other path is a 404. */
   queuePhysicals?: readonly string[];
   /** Authenticates the Cloud Scheduler call of a cron route; absent rejects every cron request. */
@@ -110,7 +101,7 @@ export interface HandlerOptions {
    * Whether the stack selects an archive (the deployed plan's `archive`). On a function platform an
    * archive stack hosts `archive-planner`, `retention` and `erasure-worker` on the `archive` role
    * only, so a cron-only function refuses them (it would otherwise sweep unarchived events).
-   * Defaults to false (Cloud Run hosts no archive role yet).
+   * Defaults to whether this function has the `archive` role.
    */
   stackArchive?: boolean;
 }
@@ -155,9 +146,6 @@ export function createHandler(
   options: HandlerOptions,
 ): (request: Request) => Promise<Response> {
   const { roles, adapters } = options;
-  if (roles.includes("archive"))
-    // TODO(G-archive): the archive tier on GCP is deferred (GCP_PLAN D14).
-    throw new Error("The archive role is not supported on Cloud Run yet");
   const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
   const log = options.logger ?? logger;
   const app = new Hono({ strict: false });
@@ -182,70 +170,31 @@ export function createHandler(
       ),
     );
   }
-  // Erasure by subject (M4k3): the same runtime on every function whose roles use it.
-  const needsSubjects = roles.some((role) =>
-    ["api", "consumer", "record"].includes(role),
-  );
-  const subjects = (() => {
-    const config = options.subjectIndex;
-    if (!config) return undefined;
-    // Every function holds the store, and with it the durable KV facet, so the adapters no longer
-    // tell which functions use erasure: the roles do (the cron role hosts the worker only
-    // in a stack without an archive).
-    if (
-      !needsSubjects &&
-      !(roles.includes("cron") && !(options.stackArchive ?? false))
-    )
-      return undefined;
-    const ready =
-      options.secretSource &&
-      adapters.store &&
-      adapters.blob &&
-      durableKvOf(adapters);
-    if (!ready) {
-      if (needsSubjects)
-        throw new Error(
-          "The subject index adapters or secret source are missing",
-        );
-      return undefined;
-    }
-    const needsIndex = roles.some((role) =>
-      (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
-    );
-    if (needsIndex && !options.createSubjectIndex)
-      throw new Error("The subject index factory is missing");
-    return createSubjectRuntime({
-      config,
-      ...(needsIndex ? { createIndex: options.createSubjectIndex } : {}),
-      secrets: options.secretSource as Pick<SecretSource, "read">,
-      store: adapters.store as ActiveStore,
-      blobs: adapters.blob as BlobStore,
-      kv: durableKvOf(adapters) as KV,
-      clock,
-      logger: log,
-    });
-  })();
-  // Alerts (M7d): the emitter exists only in the roles that learn a transition and hold store
-  // read, KV and the producer; the notifier never evaluates. The API gets channel names and
-  // types, never the secret references.
-  const alertEmitter =
-    options.alerts &&
-    (roles.includes("api") ||
-      roles.includes("record") ||
-      (roles.includes("consumer") && options.recordMode !== "grouped")) &&
-    adapters.store &&
-    adapters.kv &&
-    adapters.queue
-      ? new AlertEmitter({
-          kv: adapters.kv,
-          clock,
-          producer: adapters.queue.producer,
-          projects: adapters.store.projects,
-          logger: log,
-        })
-      : undefined;
-  if (options.alerts && roles.includes("record") && !alertEmitter)
-    throw new Error("Alert adapters are missing");
+  const workers = composeRoleWorkers({
+    roles,
+    adapters,
+    clock,
+    logger: log,
+    ...(options.recordMode ? { recordMode: options.recordMode } : {}),
+    ...(options.rateRejection ? { rateRejection: options.rateRejection } : {}),
+    ...(options.subjectIndex ? { subjectIndex: options.subjectIndex } : {}),
+    ...(options.createSubjectIndex
+      ? { createSubjectIndex: options.createSubjectIndex }
+      : {}),
+    ...(options.alerts ? { alerts: options.alerts } : {}),
+    ...(options.secretSource ? { secretSource: options.secretSource } : {}),
+    ...(options.archiveRetentionDays === undefined
+      ? {}
+      : { archiveRetentionDays: options.archiveRetentionDays }),
+    ...(options.stackArchive === undefined
+      ? {}
+      : { stackArchive: options.stackArchive }),
+    ...(options.invocationTimeoutMs === undefined
+      ? {}
+      : { archiveInvocationTimeoutMs: options.invocationTimeoutMs }),
+    ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+  });
+  const { subjects, alertEmitter } = workers;
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -258,6 +207,7 @@ export function createHandler(
         rateRejection: options.rateRejection,
         clock,
         logger: log,
+        archive: adapters.archive,
         ...(subjects ? { erasure: subjects.service } : {}),
         ...(alertEmitter ? { alerts: alertEmitter } : {}),
         ...(options.alerts
@@ -277,170 +227,11 @@ export function createHandler(
       }),
     );
   }
-  const grouped = options.recordMode === "grouped";
-  if (
-    grouped &&
-    roles.includes("consumer") &&
-    options.rateRejection?.issueRateLimit &&
-    !adapters.store
-  )
-    throw new Error(
-      "Grouped consumer adapters are missing project read access",
-    );
-  const consumer =
-    roles.includes("consumer") &&
-    adapters.blob &&
-    (grouped ? adapters.queue : adapters.store)
-      ? new ConsumerService({
-          ...(grouped
-            ? {
-                projects:
-                  options.rateRejection?.issueRateLimit && adapters.store
-                    ? projectReader(adapters.store)
-                    : undefined,
-              }
-            : {
-                store: adapters.store,
-                ...(alertEmitter ? { alerts: alertEmitter } : {}),
-              }),
-          releases: adapters.store ? releaseReader(adapters.store) : undefined,
-          blobs: adapters.blob,
-          recordMode: options.recordMode,
-          rateRejection: options.rateRejection,
-          kv: adapters.kv,
-          queue: adapters.queue,
-          logger: log,
-          ...(subjects
-            ? {
-                suppression: subjects.suppression,
-                subjects: { indexer: subjects.indexer, index: subjects.index },
-              }
-            : {}),
-        })
-      : undefined;
-  const record =
-    roles.includes("record") && adapters.store && adapters.blob
-      ? new RecordHandler({
-          store: adapters.store,
-          blobs: adapters.blob,
-          kv: adapters.kv,
-          rateRejection: options.rateRejection,
-          logger: log,
-          ...(alertEmitter ? { alerts: alertEmitter } : {}),
-          ...(subjects ? { suppression: subjects.suppression } : {}),
-        })
-      : undefined;
-  // The notifier role (M7d): consumes `notifications`, reads the channel secrets and calls out.
-  if (roles.includes("notifier") && !(options.alerts && options.secretSource))
-    throw new Error(
-      "The notifier needs the stack's alerts and a secret source",
-    );
-  const notifier =
-    roles.includes("notifier") &&
-    options.alerts &&
-    options.secretSource &&
-    adapters.store &&
-    adapters.queue
-      ? new NotifierService({
-          store: adapters.store,
-          secrets: options.secretSource as SecretSource,
-          channels: options.alerts.channels,
-          logger: log,
-          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
-          retryDelay: adapters.queue.capabilities.delay,
-        })
-      : undefined;
-  if (roles.includes("notifier") && !notifier)
-    throw new Error("Notifier adapters are missing");
-  // Without an archive (Cloud Run has none) the cron role hosts the erasure worker with a
-  // lease-only holder; the stack only schedules the job there when it has a subject index.
-  const erasureHost =
-    subjects &&
-    options.subjectIndex &&
-    roles.includes("cron") &&
-    adapters.store &&
-    adapters.blob &&
-    durableKvOf(adapters) &&
-    adapters.queue
-      ? createErasureHost({
-          config: options.subjectIndex,
-          subjects,
-          store: adapters.store,
-          blobs: adapters.blob,
-          kv: durableKvOf(adapters) as KV,
-          queue: adapters.queue,
-          leases: createLeaseHolder({
-            store: adapters.store,
-            blobs: adapters.blob,
-            queue: adapters.queue.producer,
-            logger: log,
-            clock,
-            ...(options.invocationTimeoutMs === undefined
-              ? {}
-              : { invocationTimeoutMs: options.invocationTimeoutMs }),
-          }),
-          logger: log,
-          clock,
-          ...(options.invocationTimeoutMs === undefined
-            ? {}
-            : { invocationTimeoutMs: options.invocationTimeoutMs }),
-        })
-      : undefined;
-  const dispatch: BatchHandler = async (batch) => {
-    const results: Awaited<ReturnType<BatchHandler>> = [];
-    for (const topic of ["ingest", "record", NOTIFICATIONS_TOPIC]) {
-      const selected = batch.filter((delivery) => delivery.topic === topic);
-      if (!selected.length) continue;
-      const handler =
-        topic === "ingest"
-          ? consumer?.handle
-          : topic === "record"
-            ? record?.handle
-            : notifier?.handle;
-      if (!handler)
-        results.push(
-          ...selected.map((delivery) => ({
-            deliveryId: delivery.id,
-            action: "retry" as const,
-          })),
-        );
-      else results.push(...(await handler(selected)));
-    }
-    for (const delivery of batch)
-      if (
-        delivery.topic !== "ingest" &&
-        delivery.topic !== "record" &&
-        delivery.topic !== NOTIFICATIONS_TOPIC &&
-        delivery.topic !== ARCHIVE_PROJECT_TOPIC
-      )
-        results.push({ deliveryId: delivery.id, action: "retry" });
-    // The archive topic has no consumer here; retry until the dead-letter policy takes it.
-    for (const delivery of batch)
-      if (delivery.topic === ARCHIVE_PROJECT_TOPIC)
-        results.push({ deliveryId: delivery.id, action: "retry" });
-    return results;
-  };
-  // The jobs a function platform schedules without an archive (the others need the archive tier).
-  const hostedJobs = new Set<string>(
-    roles.includes("cron")
-      ? CRON_JOBS.filter(
-          (job) =>
-            cronJobRole(job, options.stackArchive ?? false) === "cron" &&
-            (FUNCTION_CRON_JOBS.has(job.name) ||
-              job.name === "retention" ||
-              (job.name === "erasure-worker" && !!erasureHost)),
-        ).map((job) => job.name)
-      : [],
-  );
   const physicals = new Set(options.queuePhysicals ?? []);
   app.post(`${PUSH_ROUTE_PREFIX}:physical`, async (c) => {
     const physical = c.req.param("physical");
     const push = adapters.queue?.push;
-    if (
-      !push ||
-      (!consumer && !record && !notifier) ||
-      !physicals.has(physical)
-    )
+    if (!push || !workers.consumes || !physicals.has(physical))
       return text(404);
     // The adapter authenticates (verifyPush), maps the `subscription` field to its consumer
     // route and answers with the status Pub/Sub understands (204 acks, anything else nacks).
@@ -450,19 +241,16 @@ export function createHandler(
         headers: c.req.raw.headers,
         body: await c.req.text(),
       },
-      dispatch,
+      workers.dispatch,
     );
     return text((result as { status: number }).status);
   });
   app.post(`${CRON_ROUTE_PREFIX}:job`, async (c) => {
     const name = c.req.param("job");
-    if (!hostedJobs.has(name)) return text(404);
+    if (!workers.hostedJobs.has(name)) return text(404);
     if (!(await options.verifyCron?.(c.req.raw.headers))) return text(401);
     try {
-      await (options.cronHandler ?? defaultCron(options, log, erasureHost))(
-        name,
-        clock.now(),
-      );
+      await (options.cronHandler ?? workers.cron())(name, clock.now());
       return text(204);
     } catch {
       log.error("Cron job failed", { job: name });
@@ -493,34 +281,4 @@ export function createHandler(
       async (c, next) => (await ui(c.req.raw)) ?? next(),
     );
   return async (request) => app.fetch(request);
-}
-function defaultCron(
-  options: HandlerOptions,
-  log: Logger,
-  erasureHost?: ReturnType<typeof createErasureHost>,
-): CronHandler {
-  const { adapters } = options;
-  return createCronHandler(
-    log,
-    adapters.blob && adapters.queue
-      ? { blobs: adapters.blob, queue: adapters.queue.producer }
-      : undefined,
-    adapters.blob && adapters.store
-      ? {
-          projects: adapters.store.projects,
-          releases: adapters.store.releases,
-          blobs: adapters.blob,
-        }
-      : undefined,
-    undefined,
-    adapters.blob && adapters.store
-      ? {
-          store: adapters.store,
-          blobs: adapters.blob,
-          archived: false,
-          ...(erasureHost ? { subjectIndex: erasureHost.maintenance } : {}),
-        }
-      : undefined,
-    erasureHost?.worker,
-  );
 }

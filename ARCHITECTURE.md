@@ -1584,8 +1584,20 @@ cloud-run-app,artifact-registry}`; project and region are always explicit stack 
 floor is `hashicorp/google` 8.0.0.
 
 Alerts (M7d), the web UI (served from the API service's image) and Identity-Aware Proxy are described in their own sections.
-**There is no archive tier on Cloud Run** (`supportsArchive: false`; the archive role is rejected): the BigLake REST catalog
-and GCS behaviour need an owner-run probe first (M7g1, `.agents-docs/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md`; M7g2 waits for it).
+**The archive tier on Cloud Run (M7g2, decision D9)**: the `archive` role is a service of its own (`supportsArchive: true`; request timeout
+100 s, since the Pub/Sub ack deadline of `archive.project` is six timeouts and at most 600 s; one request per instance). It runs the
+native Iceberg engine (`archive-iceberg-gcs`, runtime entry `archive-iceberg/gcp`: errtraq's committer over a GCS JSON API
+`BlobStore`, no DuckDB) against an Iceberg REST catalog that is the owner's lakekeeper-firestore on a private Cloud Run service
+(`infra/modules/google/lakekeeper-firestore`: a Firestore database of its own, the warehouse bucket, `roles/run.invoker` only). The
+archive and api services call the catalog with a Cloud Run ID token (audience: the catalog URL) and the bucket with their own access
+token (`sts-enabled: false`, `gcp-system-identity`), both from the metadata server through the platform's `googleIdToken` and
+`googleAccessToken` host bindings. The archive service holds the bucket roles `read`, `write` and `delete` and the invoker; the api
+service `read` and the invoker (the invoker is part of `read` because every read goes through the catalog). The warehouse, namespace
+and table are created by the archive service at first use (`ensureWarehouse`, idempotent), and `cloud-run-app` binds the module's
+`projects/<p>/locations/<l>/services/<svc>` policy documents with `google_cloud_run_v2_service_iam_member`. The handler composition
+shared by the function platforms is `composeRoleWorkers` in `packages/http` (Cloud Run uses it; `aws-lambda` still has its own copy,
+`TODO(G-archive)`). Verified offline and on the local Lakekeeper lane only: a real project has not run it (the owner checks are
+listed in `infra/modules/google/lakekeeper-firestore/README.md` and `docs/content/docs/gcp/archive.mdx`).
 The design record is `.agents-docs/GCP_PLAN.md`; the emulator gaps are `.agents-docs/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
 2026-11) deployed Firestore and Cloud SQL stacks with six split roles and grouped recording to a real project: ingest through
 record, push token and ingress behaviour, Cloud SQL IAM and the per-instance CA, and the Firestore TTL lag (about 14 hours, so TTL
@@ -1602,9 +1614,9 @@ is a backstop only) were observed; the runs are in `JOURNAL.md`.
 | **M4** | Archive: REST catalog client, DuckDB engine, archival job, federated query, erasure requests with v3 deletion vectors; Lakekeeper+winterbaume in compose; engine spike | Hot/cold tiering |
 | **M5** | Releases, chunk upload, artifact bundles, JS symbolication. M5a (done): the sentry-cli upload path. M5b (done): JS symbolication, bundle-cleanup cron. Cloudflare moves to M6 | sentry-cli compatibility |
 | **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the real-account probe M6k0 and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 are owner-run and open | Most constrained runtime |
-| **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; no archive tier (M7g) | Second cloud |
+| **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; the archive tier came later (M7g2) | Second cloud |
 | **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
-| **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. Prepared, owner-run and not run: M7g1 the GCP archive probe. Open: M7g2 (the Cloud Run archive role, waits for the probe and decision D9) and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
+| **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. M7g2 done locally (2026-12-01; the Cloud Run archive role on lakekeeper-firestore, D9: native engine, GCS `BlobStore`, catalog module, `composeRoleWorkers`; the BigLake probe M7g1 stays prepared and unrun). Open: the real-project checks of M7g2 and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
 | **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented and offline-verified (K8s-b queue-nats, K8s-c platform, chart, values generator, `pnpm helm:check`); the cluster lane (K8s-d, kind or k3d) is pending, then K8s-e (per-role DB users: ingest, consumer, record and notifier done, see `.agents-docs/PER_ROLE_DB_USERS.md`; KEDA values, issuer and archive roles, unsigned `proxyAuth`, `bindings` authorization). See `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
 | **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |
 

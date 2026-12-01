@@ -16,8 +16,11 @@ const conflict = () =>
     error: { message: "conflict", type: "CommitFailedException", code: 409 },
   });
 
-export function fakeCatalog(options: { bucket?: string } = {}) {
+export function fakeCatalog(
+  options: { bucket?: string; scheme?: string } = {},
+) {
   const bucket = options.bucket ?? "wh";
+  const scheme = options.scheme ?? "s3";
   const tables = new Map<string, TableMetadata>();
   const namespaces = new Set<string>();
   const state = {
@@ -26,10 +29,27 @@ export function fakeCatalog(options: { bucket?: string } = {}) {
     beforeCommit: undefined as ((n: number) => Promise<void>) | undefined,
     /** The nth commit is applied, then answered with a 503 (the outcome is unknown to the caller). */
     failAfterApply: undefined as number | undefined,
+    /** Management calls received (Lakekeeper bootstrap and warehouse creation), in order. */
+    management: [] as { path: string; body: Json }[],
   };
   const handler = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
+    if (url.pathname.startsWith("/management/v1/") && method === "POST") {
+      const body = JSON.parse(String(init?.body)) as Json;
+      const duplicate = state.management.some((c) => c.path === url.pathname);
+      state.management.push({ path: url.pathname, body });
+      // A second bootstrap or warehouse creation answers like Lakekeeper: a conflict.
+      return duplicate
+        ? reply(409, {
+            error: {
+              message: "already exists",
+              type: "AlreadyExists",
+              code: 409,
+            },
+          })
+        : reply(200, {});
+    }
     if (url.pathname === "/v1/config")
       return reply(200, { defaults: {}, overrides: {} });
     if (url.pathname === "/v1/namespaces" && method === "POST") {
@@ -69,7 +89,7 @@ export function fakeCatalog(options: { bucket?: string } = {}) {
       const metadata: TableMetadata = {
         "format-version": version,
         "table-uuid": "11111111-2222-3333-4444-555555555555",
-        location: `s3://${bucket}/${match[1]}/${body.name}`,
+        location: `${scheme}://${bucket}/${match[1]}/${body.name}`,
         "last-sequence-number": 0,
         ...(version >= 3 ? { "next-row-id": 0 } : {}),
         schemas: [body.schema as Json],
@@ -84,7 +104,7 @@ export function fakeCatalog(options: { bucket?: string } = {}) {
       };
       tables.set(key, metadata);
       return reply(200, {
-        "metadata-location": `s3://${bucket}/m.json`,
+        "metadata-location": `${scheme}://${bucket}/m.json`,
         metadata,
       });
     }
@@ -173,7 +193,7 @@ export function fakeCatalog(options: { bucket?: string } = {}) {
         },
       });
     return reply(200, {
-      "metadata-location": `s3://${bucket}/m.json`,
+      "metadata-location": `${scheme}://${bucket}/m.json`,
       metadata,
     });
   };

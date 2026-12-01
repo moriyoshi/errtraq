@@ -25,6 +25,13 @@ import type {
   TableUpdate,
 } from "./types.js";
 
+/** The storage a warehouse is created over (Lakekeeper management API). */
+export interface WarehouseSpec {
+  name: string;
+  /** A GCS warehouse: the role's own identity reaches the bucket (`gcp-system-identity`, no STS vending). */
+  gcs: { bucket: string; keyPrefix: string };
+}
+
 export interface IcebergRestCatalogOptions {
   /** The catalog base URI, for example `http://host:8181/catalog` or the S3 Tables `/iceberg` URL. */
   uri: string;
@@ -76,6 +83,8 @@ interface Call {
   body?: unknown;
   /** Config requests are issued before a prefix is known. */
   raw?: boolean;
+  /** Lakekeeper management API: `<origin>/management/v1...`, outside the REST catalog base. */
+  management?: boolean;
   isCommit?: boolean;
   headers?: Record<string, string>;
 }
@@ -149,6 +158,57 @@ export class IcebergRestCatalog {
       return { created: true };
     } catch (error) {
       if (options.ifNotExists && error instanceof CatalogAlreadyExistsError)
+        return { created: false };
+      throw error;
+    }
+  }
+
+  /**
+   * Idempotent bootstrap of a Lakekeeper server and its warehouse (M7g2b): `POST /management/v1/
+   * bootstrap` (an already bootstrapped server is success) then `POST /management/v1/warehouse`
+   * (an existing warehouse, 409 or Lakekeeper's 400 overlap with itself, is success). The warehouse uses `sts-enabled: false` and
+   * `gcp-system-identity`, so the catalog is a metadata service and the clients read and write
+   * data with their own identity. Needs the management permission of the calling identity (on Cloud
+   * Run, `run.invoker` is the only gate).
+   */
+  async ensureWarehouse(spec: WarehouseSpec): Promise<{ created: boolean }> {
+    try {
+      await this.call({
+        operation: "bootstrap",
+        method: "POST",
+        path: "/management/v1/bootstrap",
+        management: true,
+        body: { "accept-terms-of-use": true },
+      });
+    } catch (error) {
+      if (!isAlreadyBootstrapped(error)) throw error;
+    }
+    try {
+      await this.call({
+        operation: "createWarehouse",
+        method: "POST",
+        path: "/management/v1/warehouse",
+        management: true,
+        body: {
+          "warehouse-name": spec.name,
+          "storage-profile": {
+            type: "gcs",
+            bucket: spec.gcs.bucket,
+            "key-prefix": spec.gcs.keyPrefix,
+            "sts-enabled": false,
+          },
+          "storage-credential": {
+            type: "gcs",
+            "credential-type": "gcp-system-identity",
+          },
+        },
+      });
+      return { created: true };
+    } catch (error) {
+      if (
+        error instanceof CatalogAlreadyExistsError ||
+        isWarehouseOverlap(error, spec.name)
+      )
         return { created: false };
       throw error;
     }
@@ -246,7 +306,9 @@ export class IcebergRestCatalog {
   private async url(call: Call): Promise<string> {
     let root: string;
     let path = call.path;
-    if (call.raw) {
+    if (call.management) {
+      root = new URL(this.base).origin;
+    } else if (call.raw) {
       root = this.base;
     } else {
       await this.getConfig();
@@ -320,6 +382,25 @@ export class IcebergRestCatalog {
       }
     }
   }
+}
+
+/** Lakekeeper answers a second bootstrap with 409 or a 400 naming `AlreadyBootstrapped`. */
+function isAlreadyBootstrapped(error: unknown): boolean {
+  if (error instanceof CatalogAlreadyExistsError) return true;
+  if (!(error instanceof CatalogRequestError)) return false;
+  const text = `${error.body?.type ?? ""} ${error.body?.message ?? ""} ${error.rawBody ?? ""}`;
+  return /already.?bootstrapped/i.test(text);
+}
+
+/**
+ * Lakekeeper 0.15 answers a second creation of the same warehouse with 400 `CreateWarehouseStorageProfileOverlap`
+ * ("Storage profile overlaps with existing warehouse <name>"), not 409; it is success only when the
+ * overlapped warehouse is ours (another warehouse on the same bucket and prefix is a misconfiguration).
+ */
+function isWarehouseOverlap(error: unknown, name: string): boolean {
+  if (!(error instanceof CatalogRequestError)) return false;
+  if (error.body?.type !== "CreateWarehouseStorageProfileOverlap") return false;
+  return (error.body.message ?? "").split(/\s+/).at(-1) === name;
 }
 
 function accessDelegationHeader(

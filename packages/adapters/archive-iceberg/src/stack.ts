@@ -444,7 +444,8 @@ export const nativeManifest: AdapterManifest<NativeConfig> = {
   id: "archive-iceberg-native",
   kind: "archive",
   configSchema: nativeConfigSchema,
-  runtimes: ["workers"],
+  // The committer and reader are Web-API only: they run on Workers and, over another `BlobStore`, on Node.
+  runtimes: ["workers", "node"],
   requires: [],
   capabilities: { rowDelete: "deletion-vector" },
 };
@@ -539,6 +540,180 @@ export function r2CatalogArchive(
     infra: nativeInfra,
     config: nativeConfigSchema.parse(input),
     runtimeModule: "@moriyoshi/errtraq-archive-iceberg/workers",
+    ...(existing ? { existing } : {}),
+  };
+}
+
+/** GCS variant bindings (the warehouse bucket and the key prefix join the shared catalog bindings). */
+export const ARCHIVE_KEY_PREFIX_BINDING = "ERRTRAQ_ARCHIVE_KEY_PREFIX";
+
+/**
+ * The native archive on Cloud Run (M7g2b): errtraq's own Iceberg committer over a Lakekeeper catalog
+ * on Firestore (`infra/modules/google/lakekeeper-firestore`, a private Cloud Run service) and the
+ * warehouse GCS bucket. The catalog is called with a Cloud Run ID token and the bucket is reached
+ * with the role's own access token, both from the metadata server through the platform's
+ * `googleIdToken` and `googleAccessToken` bindings.
+ */
+export const gcsConfigSchema = z.strictObject({
+  /** Terraform inputs of the catalog module; never defaulted (D7, D8). */
+  projectId: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/),
+  location: z.string().regex(/^[a-z]+-[a-z]+[0-9]+$/),
+  /**
+   * The released lakekeeper-firestore image in the project's Artifact Registry (a sha256 digest, or a
+   * tag that is not `latest`; the module enforces it). Build it with the catalog repository's
+   * `deploy/cloudbuild.yaml`; nothing here builds it.
+   */
+  image: z.string().min(1),
+  /** Lakekeeper warehouse the archive role creates at first use. */
+  warehouse: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}$/)
+    .default("errtraq"),
+  /** Object key prefix of the warehouse inside the bucket. */
+  keyPrefix: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+    .default("warehouse"),
+  namespace: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .default("errtraq"),
+  table: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .default("events"),
+  /** v3 only: the native committer writes deletion vectors, and no v2 position-delete writer exists. */
+  formatVersion: z.literal(3).default(3),
+  /** Catalog ingress: `all` (gated by `run.invoker`) or `internal` (callers need Direct VPC egress). */
+  ingress: z.enum(["all", "internal"]).optional(),
+  /** Named principals that may call the catalog besides the archive and api service accounts. */
+  invokers: z.array(z.string().min(1)).max(50).optional(),
+  minInstances: z.number().int().min(1).max(100).optional(),
+  maxInstances: z.number().int().min(1).max(100).optional(),
+  /** Exact Firestore database id of the catalog; absent derives `<stack>-catalog`. */
+  databaseId: z.string().min(1).optional(),
+  requestTimeoutMs: z.number().int().min(1).max(300000).optional(),
+  ignoreServerUri: z.boolean().default(false),
+  batchLimits: nativeConfigSchema.shape.batchLimits,
+  orphanGraceMinutes: z.number().int().min(1).max(10080).default(60),
+  retry: engineConfigSchema.shape.retry.optional(),
+});
+export type GcsConfig = z.input<typeof gcsConfigSchema>;
+export type ParsedGcsConfig = z.output<typeof gcsConfigSchema>;
+
+export const gcsManifest: AdapterManifest<GcsConfig> = {
+  id: "archive-iceberg-gcs",
+  kind: "archive",
+  configSchema: gcsConfigSchema,
+  runtimes: ["node"],
+  requires: [],
+  capabilities: { rowDelete: "deletion-vector" },
+};
+
+/**
+ * Google Cloud: the catalog module `lakekeeper-firestore`. Grants are keyed by capability only; the
+ * stack's requirement rows give them to the `archive` role (read, write, delete) and the `api` role
+ * (read). The bucket roles come from the module's `policies.<capability>.primary`, and `read` also
+ * carries `roles/run.invoker` on the catalog service, since every read of the archive goes through
+ * the catalog. The warehouse, namespace and table are created by the archive role at first use.
+ */
+export const gcsInfra: InfraDescriptor<GcsConfig> = {
+  module: {
+    provider: "google",
+    component: "lakekeeper-firestore",
+    outputs: {
+      service_url: "string",
+      catalog_uri: "string",
+      warehouse: "string",
+      bucket_name: "string",
+      key_prefix: "string",
+      namespace: "string",
+      database_id: "string",
+      service_account_email: "string",
+      policies: { map: { map: "json-document" } },
+    },
+  },
+  inputs: (config) => {
+    const inputs: Record<string, InfraValue> = {
+      name: stackValue("name"),
+      protection: stackValue("protection"),
+      labels: stackValue("tags"),
+      project_id: config.projectId,
+      location: config.location,
+      image: config.image,
+      warehouse_name: config.warehouse ?? "errtraq",
+      key_prefix: config.keyPrefix ?? "warehouse",
+      namespace: config.namespace ?? "errtraq",
+    };
+    const optional: Record<string, InfraValue | undefined> = {
+      ingress: config.ingress,
+      invokers: config.invokers,
+      min_instances: config.minInstances,
+      max_instances: config.maxInstances,
+      database_id: config.databaseId,
+    };
+    for (const [key, value] of Object.entries(optional))
+      if (value !== undefined) inputs[key] = value;
+    return inputs;
+  },
+  resources: { primary: out("bucket_name") },
+  capabilities: Object.fromEntries(
+    ["read", "write", "delete"].map((capability) => [
+      capability,
+      { primary: out("policies", capability, "primary") },
+    ]),
+  ),
+  bindings: [
+    {
+      name: ARCHIVE_CATALOG_URI_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("catalog_uri"),
+    },
+    {
+      name: ARCHIVE_WAREHOUSE_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("warehouse"),
+    },
+    {
+      name: ARCHIVE_BUCKET_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("bucket_name"),
+    },
+    {
+      name: ARCHIVE_KEY_PREFIX_BINDING,
+      kind: "env",
+      purpose: "primary",
+      value: out("key_prefix"),
+    },
+  ] satisfies Binding[],
+};
+
+export interface GcsCatalogArchiveOptions extends GcsConfig {
+  /**
+   * An operator promise that the catalog and its bucket exist: no module is generated and these
+   * outputs (`catalog_uri`, `warehouse`, `bucket_name`, `key_prefix`, and one `policies.<read|write|
+   * delete>.primary` binding document each) are used as they are.
+   */
+  existing?: Record<string, InfraValue>;
+}
+
+/**
+ * Cloud Run: `archive: gcsCatalogArchive({ projectId, location, image })`. The archive runs from
+ * the `archive` service (Pub/Sub push for `archive.project`, planner and housekeeping on
+ * Cloud Scheduler) and is read by the `api` service for federated queries.
+ */
+export function gcsCatalogArchive(
+  options: GcsCatalogArchiveOptions,
+): AdapterSelection<GcsConfig> {
+  const { existing, ...input } = options;
+  return {
+    manifest: gcsManifest,
+    infra: gcsInfra,
+    config: gcsConfigSchema.parse(input),
+    runtimeModule: "@moriyoshi/errtraq-archive-iceberg/gcp",
     ...(existing ? { existing } : {}),
   };
 }

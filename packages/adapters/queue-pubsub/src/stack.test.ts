@@ -111,6 +111,43 @@ describe("manifest and descriptor", () => {
     });
     expect(selection.infra.topics?.settings?.record?.dlq?.enabled).toBe(true);
   });
+  it("gives the archive.project queue its own ack deadline in per-topic mode only", () => {
+    const perTopic = pubsubQueue({ ...valid, mode: "per-topic" });
+    const settings = perTopic.infra.topics?.settings;
+    expect(settings?.archive_project?.visibilityTimeoutSec).toBe(600);
+    expect(settings?.ingest?.visibilityTimeoutSec).toBe(180);
+    expect(settings?.record?.visibilityTimeoutSec).toBe(180);
+    const inputs = perTopic.infra.inputs(
+      perTopic.config as never,
+      {
+        functions: [],
+        triggers: [
+          { kind: "queue", physical: "archive_project" },
+          { kind: "queue", physical: "ingest" },
+        ],
+      } as never,
+    ) as {
+      physical_queues: Record<string, { ack_deadline_sec: number }>;
+    };
+    expect(inputs.physical_queues.archive_project?.ack_deadline_sec).toBe(600);
+    expect(inputs.physical_queues.ingest?.ack_deadline_sec).toBe(180);
+    const custom = pubsubQueue({
+      ...valid,
+      mode: "per-topic",
+      archiveAckDeadlineSec: 300,
+    });
+    expect(
+      custom.infra.topics?.settings?.archive_project?.visibilityTimeoutSec,
+    ).toBe(300);
+    // The shared queue carries archive.project on the one deadline.
+    expect(
+      pubsubQueue({ ...valid, archiveAckDeadlineSec: 300 }).infra.topics
+        ?.settings?.shared?.visibilityTimeoutSec,
+    ).toBe(180);
+    expect(() =>
+      pubsubQueue({ ...valid, archiveAckDeadlineSec: 601 }),
+    ).toThrow();
+  });
   it("has a default descriptor", () => {
     expect(infra.module.component).toBe("pubsub");
   });

@@ -784,6 +784,19 @@ try {
       case "gcp-issuer-private":
         platform.functions.issuer.public = false;
         break;
+      // M7g2b, the Cloud Run archive role: the warehouse write grant stays with the archive service,
+      // the planner stays on it, and the archive service is never public.
+      case "gcp-archive-api-write":
+        platform.functions.api.policies.push(
+          ["$", '{module.archive.policies["write"]["primary"]}'].join(""),
+        );
+        break;
+      case "gcp-archive-planner-to-cron":
+        platform.cron_triggers["archive-planner"].function_id = "cron";
+        break;
+      case "gcp-archive-public":
+        platform.functions.archive.public = true;
+        break;
       case "cf-issuer-drop-secret":
         platform.functions.issuer.secret_names = [];
         break;

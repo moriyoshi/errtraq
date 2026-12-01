@@ -89,9 +89,9 @@ const aws: DiagramProps = {
 const gcp: DiagramProps = {
   title: "Typical Google Cloud stack",
   description:
-    "Clients reach the ingest and API Cloud Run services through their public URLs. Ingest stores the envelope in Cloud Storage and publishes a reference on a Pub/Sub topic that pushes to the consumer service, which records events into Firestore. Cloud Scheduler triggers the cron service. Dashed parts are optional: Identity-Aware Proxy in front of the API for the web UI, and the notifier with its topic.",
+    "Clients reach the ingest and API Cloud Run services through their public URLs. Ingest stores the envelope in Cloud Storage and publishes a reference on a Pub/Sub topic that pushes to the consumer service, which records events into Firestore. Cloud Scheduler triggers the cron service. Dashed parts are optional: Identity-Aware Proxy in front of the API for the web UI, the notifier with its topic, and the archive: a service that moves old events into Iceberg tables on a Cloud Storage warehouse through a private Lakekeeper catalog on Cloud Run.",
   stack: "stacks/gcp-firestore.ts",
-  note: "Dashed parts come from gcp-firestore-ui.ts (Identity-Aware Proxy on the API service, which then serves the UI) and gcp-firestore-alerts.ts (notifier and the notifications topic). gcp-cloudsql.ts swaps Firestore for an existing Cloud SQL instance. Recording is direct and there is no archive on Google Cloud.",
+  note: "Dashed parts come from gcp-firestore-ui.ts (Identity-Aware Proxy on the API service, which then serves the UI), gcp-firestore-alerts.ts (notifier and the notifications topic) and gcp-firestore-archive.ts (archive service, Lakekeeper catalog and warehouse bucket; the queue is per-topic there). gcp-cloudsql.ts swaps Firestore for an existing Cloud SQL instance. Recording is direct.",
   spec: {
     columns: [
       { title: "Clients", width: 92 },
@@ -103,6 +103,15 @@ const gcp: DiagramProps = {
     ],
     nodes: [
       n("iap", "entry", "IAP", "Identity-Aware", 1, 0, { optional: true }),
+      n("archive", "compute", "archive", "Cloud Run service", 4, 0, {
+        optional: true,
+      }),
+      n("catalog", "service", "Lakekeeper", "Cloud Run, Firestore", 3, 0, {
+        optional: true,
+      }),
+      n("warehouse", "store", "Warehouse", "Cloud Storage, Iceberg", 5, 0, {
+        optional: true,
+      }),
       n("browser", "actor", "Browser, CLI", undefined, 0, 1),
       n("apiurl", "entry", "API URL", "run.app or domain", 1, 1),
       n("api", "compute", "api", "Cloud Run service", 2, 1),
@@ -143,6 +152,9 @@ const gcp: DiagramProps = {
       { from: "consumer", to: "notq", optional: true },
       { from: "notq", to: "notifier", optional: true },
       { from: "notifier", to: "hook", optional: true },
+      { from: "archive", to: "catalog", label: "metadata", optional: true },
+      { from: "archive", to: "warehouse", label: "move", optional: true },
+      { from: "archive", to: "store", optional: true },
     ],
   },
 };

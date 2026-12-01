@@ -55,6 +55,9 @@ notifier holds no KV, so with an ElastiCache or MemoryDB KV it stays outside the
 
 Cloud Run stack names must start with a lowercase letter and be at most 20 characters.
 
+With an archive, Cloud Run adds the `archive` role as a service of its own (request timeout 100 seconds, 1 GiB, one request per
+instance; Pub/Sub's 600 second ack deadline caps the timeout). See [the archive on Google Cloud](/docs/gcp/archive).
+
 `cloudRun({ logLevel: "info", ... })` sets the minimum log level for every service. The default is
 `info`; `debug`, `warn`, and `error` are also accepted. A declared string `variable("LOG_LEVEL")`
 can supply the level through Terraform. Unknown runtime values warn once and fall back to `info`.

@@ -27,14 +27,14 @@ errtraq is under active development and pre-release. The platforms differ in how
 | --- | --- |
 | Standalone (one Node.js process, or a container) | Implemented and used for local development |
 | AWS Lambda (DynamoDB or PostgreSQL, SQS, S3) | Implemented; the runtime adapters have passed real deployments |
-| Google Cloud Run (Firestore or Cloud SQL, Pub/Sub, Cloud Storage) | Implemented; three real runs. No archive tier yet |
+| Google Cloud Run (Firestore or Cloud SQL, Pub/Sub, Cloud Storage) | Implemented; three real runs. The archive tier (Lakekeeper on Cloud Run) is implemented and not yet run on a real project |
 | Cloudflare Workers (D1, Queues, R2) | Implemented and tested on emulators only; not yet applied to a real account |
 | Kubernetes (Helm chart; services you run) | Implemented; verified offline and on a local single-node cluster, not on a managed cluster |
 
 Also implemented: releases and JavaScript sourcemap symbolication, the web UI, alert rules with webhook, Slack, Discord
 and Teams notifications, a [token issuer](/docs/auth/machine-clients) for machine clients, and one database user per role
 on the cloud platforms and Kubernetes. Archiving older events to Iceberg works on the standalone, AWS, Cloudflare and
-Kubernetes platforms (not yet on Google Cloud), and PII erasure is available where an archive exists. Azure and Vercel are
+Kubernetes platforms, and on Google Cloud in code (not yet run on a real project), and PII erasure is available where an archive exists. Azure and Vercel are
 not built. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
 
 ## Where to go next

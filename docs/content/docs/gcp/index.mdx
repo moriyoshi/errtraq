@@ -6,14 +6,16 @@ description: Overview of the Google Cloud stack and the deployment flow.
 The Google Cloud stack runs every function as a Cloud Run service from one container image. Pub/Sub push
 subscriptions deliver the queue, Cloud Scheduler triggers the cron jobs, Cloud Storage holds raw envelopes, and the
 store is either Firestore or an existing Cloud SQL for PostgreSQL instance. Firestore also serves the KV (rate
-counters). The shipped examples are `stacks/gcp-firestore.ts` and `stacks/gcp-cloudsql.ts`.
+counters). The shipped examples are `stacks/gcp-firestore.ts` and `stacks/gcp-cloudsql.ts`. With an archive
+(`stacks/gcp-firestore-archive.ts`), an `archive` service moves old events into Iceberg tables in a Cloud Storage
+bucket through a private Lakekeeper catalog on Cloud Run; see [the archive](/docs/gcp/archive).
 
 <StackDiagram name="gcp" />
 
 <Callout type="warn">
 The Google Cloud adapters have passed two real deployments (Firestore, and Cloud SQL over the unix socket and private
-IP), but errtraq is pre-release software. Test your own configuration in a non-production project first. There is
-no archive tier on Google Cloud yet.
+IP), but errtraq is pre-release software. Test your own configuration in a non-production project first. The archive
+tier has not been run in a real project yet: it has passed the local fakes and the Lakekeeper lane only.
 </Callout>
 
 ## The flow
@@ -57,7 +59,7 @@ Create the first organization, project and DSN. See [bootstrap](/docs/gcp/bootst
 | `cloudscheduler.googleapis.com` | the cron jobs |
 | `firestore.googleapis.com` | the Firestore store and KV databases |
 | `secretmanager.googleapis.com` | the bootstrap secret holding the DSN |
-| `storage.googleapis.com` | the blob bucket |
+| `storage.googleapis.com` | the blob bucket and, with an archive, the warehouse bucket |
 | `iam.googleapis.com`, `iamcredentials.googleapis.com` | service accounts, custom roles and operator ID tokens |
 | `cloudresourcemanager.googleapis.com` | project IAM bindings |
 | `artifactregistry.googleapis.com` | the image repository |

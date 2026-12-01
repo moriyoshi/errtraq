@@ -16,6 +16,7 @@ process.env.ERRTRAQ_GCP_PROJECT = "example-project";
 process.env.ERRTRAQ_GCP_REGION = "europe-west1";
 process.env.ERRTRAQ_GCP_SQL_INSTANCE = "example-sql";
 process.env.ERRTRAQ_GCP_OPERATOR_MEMBER = "user:operator@example.com";
+process.env.ERRTRAQ_GCP_CATALOG_IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/lakekeeper-firestore@sha256:${"b".repeat(64)}`;
 process.env.ERRTRAQ_GCP_NETWORK = "errtraq-vpc";
 process.env.ERRTRAQ_GCP_SUBNETWORK = "errtraq-run";
 process.env.ERRTRAQ_GCP_MEMORYSTORE_INSTANCE = "existing-kv";
@@ -49,6 +50,8 @@ export const gcpFixtures = {
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
+  // M7g2: the archive service, the archive.project queue, Scheduler jobs and the Lakekeeper catalog module.
+  "gcp-fs-archive": await load("gcp-firestore-archive.ts"),
   // M7d: alerts add the `notifier` service, its push subscription and the channel secret reads.
   "gcp-fs-alerts": await load("gcp-firestore-alerts.ts"),
   // TI-c: the token issuer service, its Cloud KMS key and the key-scoped signing binding.
@@ -74,6 +77,7 @@ output "test_bindings" {
     [for key, member in google_storage_bucket_iam_member.binding : "\${member.role}|projects/_/buckets/\${member.bucket}" if startswith(key, "\${id}|")],
     [for key, member in google_pubsub_topic_iam_member.binding : "\${member.role}|projects/\${member.project}/topics/\${member.topic}" if startswith(key, "\${id}|")],
     [for key, member in google_kms_crypto_key_iam_member.binding : "\${member.role}|\${member.crypto_key_id}" if startswith(key, "\${id}|")],
+    [for key, member in google_cloud_run_v2_service_iam_member.binding : "\${member.role}|projects/\${member.project}/locations/\${member.location}/services/\${member.name}" if startswith(key, "\${id}|")],
   ) }
 }
 output "test_secret_reads" { value = { for id in keys(var.functions) : id => [for key, member in google_secret_manager_secret_iam_member.read : "projects/\${member.project}/secrets/\${member.secret_id}" if startswith(key, "\${id}|")] } }
@@ -396,6 +400,33 @@ ${view.functions
   }
 `
       : "";
+  // M7g2b: the archive service reads, writes and deletes the warehouse bucket and may invoke the
+  // catalog; the API only reads the bucket and invokes the catalog (the invoker is part of `read`,
+  // since every read goes through the catalog); no other service touches either.
+  const archiveStack = name === "gcp-fs-archive";
+  const bucket = `projects/_/buckets/${stack.name}-example-project-archive`;
+  const catalogService = `projects/example-project/locations/europe-west1/services/${stack.name}-catalog`;
+  const role = (capability) =>
+    `projects/example-project/roles/${stack.name.replaceAll("-", "_")}_archive_${capability}|${bucket}`;
+  const invoker = `roles/run.invoker|${catalogService}`;
+  const archiveAssertion = archiveStack
+    ? `  assert {
+    condition = alltrue([for id, bindings in module.platform.test_bindings : toset([for binding in bindings : binding if endswith(binding, "${bucket}") || endswith(binding, "${catalogService}")]) == toset(lookup({
+      archive = ${JSON.stringify([role("read"), role("write"), role("delete"), invoker])},
+      api     = ${JSON.stringify([role("read"), invoker])}
+    }, id, []))])
+    error_message = "Only the archive service may read, write and delete the warehouse bucket, and only it and the API may read it and invoke the catalog."
+  }
+  assert {
+    condition = jsonencode(module.platform.test_invokers.scheduler) == jsonencode(["archive", "cron"]) && jsonencode(module.platform.test_invokers.push) == jsonencode(["archive", "consumer", "record"]) && !contains(module.platform.test_invokers.public, "archive")
+    error_message = "The archive service is invoked by Pub/Sub push and Cloud Scheduler through the invoker identities, and is never public."
+  }
+  assert {
+    condition = jsonencode({ for key, job in module.platform.test_crons : key => job.function if job.function == "archive" }) == jsonencode({ archive-planner = "archive", retention = "archive" }) && jsonencode({ for key, subscription in module.platform.test_subscriptions : key => subscription.function if subscription.function == "archive" }) == jsonencode({ archive_project = "archive" })
+    error_message = "The planner and retention jobs and the archive.project subscription target the archive service."
+  }
+`
+    : "";
   const withKvAssertion =
     kvAssertion + vpcAssertion
       ? test.replace(
@@ -405,13 +436,17 @@ ${view.functions
       : test;
   if (kvAssertion + vpcAssertion && withKvAssertion === test)
     throw new Error("The KV assertion has no place in the root test");
-  const withRoleAssertion = roleSecretAssertion
-    ? withKvAssertion.replace(
-        "  assert {\n    condition = output.ingest_url",
-        `${roleSecretAssertion}  assert {\n    condition = output.ingest_url`,
-      )
-    : withKvAssertion;
-  if (roleSecretAssertion && withRoleAssertion === withKvAssertion)
+  const withRoleAssertion =
+    roleSecretAssertion + archiveAssertion
+      ? withKvAssertion.replace(
+          "  assert {\n    condition = output.ingest_url",
+          `${roleSecretAssertion}${archiveAssertion}  assert {\n    condition = output.ingest_url`,
+        )
+      : withKvAssertion;
+  if (
+    roleSecretAssertion + archiveAssertion &&
+    withRoleAssertion === withKvAssertion
+  )
     throw new Error("The role secret assertion has no place in the root test");
   const fixtureTest =
     name === "gcp-cloudsql"

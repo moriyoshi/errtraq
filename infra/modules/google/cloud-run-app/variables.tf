@@ -245,7 +245,7 @@ variable "queue_triggers" {
   validation {
     condition = alltrue([for trigger in values(var.queue_triggers) :
       contains(keys(var.functions), trigger.function_id) && !contains(try(var.functions[trigger.function_id].roles, []), "bootstrap") &&
-      can(regex("^projects/[^/]+/subscriptions/[a-z][a-z0-9-]{2,254}$", trigger.subscription)) &&
+      can(regex("^projects/[^/]+/subscriptions/[a-z][a-z0-9_-]{2,254}$", trigger.subscription)) &&
       startswith(trigger.push_path, "/_errtraq/push/") &&
       trigger.ack_deadline_sec >= 10 && trigger.ack_deadline_sec <= 600 && floor(trigger.ack_deadline_sec) == trigger.ack_deadline_sec &&
       (trigger.min_backoff_sec == null ? true : trigger.min_backoff_sec >= 0 && trigger.min_backoff_sec <= 600) &&

@@ -20,9 +20,10 @@ Terraform stack (`deploy/terraform`), which this module follows.
 
 The catalog runs Lakekeeper's allow-all authorizer: anyone who reaches the server administers every warehouse, so Cloud Run IAM is
 the only gate. The module never grants `allUsers` and refuses it in `invokers`. The archive and api service accounts get
-`roles/run.invoker` through the `invoke` policy document, which `cloud-run-app` binds (M7g2b adds the
-`projects/<project>/locations/<region>/services/<service>` resource form to its table, applied with
-`google_cloud_run_v2_service_iam_member`).
+`roles/run.invoker` through the `read` policy document (the capability both roles hold: every read goes through the catalog, so
+`read` is the bucket's read role plus the invoker), which `cloud-run-app` binds with the
+`projects/<project>/locations/<region>/services/<service>` resource form, applied with
+`google_cloud_run_v2_service_iam_member`. The `invoke` document grants the same role alone, for any other caller.
 
 ## Inputs
 
@@ -36,12 +37,12 @@ module builds nothing), `labels`, `protection` (`production` default, or `dispos
 
 `service_url` (the audience of the Google ID token), `catalog_uri` (`<service_url>/catalog`), `warehouse`, `bucket_name`,
 `key_prefix`, `namespace`, `database_id`, `service_account_email`, and `policies` keyed by capability: `read`, `write` and
-`delete` (each `primary`: the bucket binding documents) and `invoke` (`primary`: `roles/run.invoker` on the service).
+`delete` (each `primary`: the bucket binding documents; `read` adds `roles/run.invoker` on the service) and `invoke` (`primary`: `roles/run.invoker` on the service alone).
 
 ## What the module does not do
 
 * It creates no warehouse and no table. The archive engine bootstraps the catalog and creates the warehouse and the `events` table
-  at first use (M7g2b), the way it creates the table on S3 Tables. An operator who wants to do it by hand, with a Google ID token
+  at first use (`ensureWarehouse`, idempotent), the way it creates the table on S3 Tables. An operator who wants to do it by hand, with a Google ID token
   for the service URL (`gcloud auth print-identity-token --audiences=$URL`, or an impersonated service account):
 
   ```sh

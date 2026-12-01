@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { out } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import * as publicApi from "./index.js";
 import { create, infra, manifest } from "./index.js";
@@ -9,6 +12,10 @@ import {
 import {
   ARCHIVE_CATALOG_TOKEN_BINDING,
   configSchema,
+  type GcsConfig,
+  gcsCatalogArchive,
+  gcsInfra,
+  gcsManifest,
   icebergArchive,
   localInfra,
   type NativeConfig,
@@ -361,13 +368,13 @@ describe("google-id-token catalog auth (M7g2a)", () => {
 
 describe("the native archive selection (Workers, M6k5)", () => {
   const accountId = "0123456789abcdef0123456789abcdef";
-  it("is a Workers-only archive with deletion vectors and a runtime module of its own", () => {
+  it("is a Workers and Node archive with deletion vectors and a runtime module of its own", () => {
     const selection = r2CatalogArchive({ accountId });
     expect(selection.manifest).toBe(nativeManifest);
     expect(nativeManifest).toMatchObject({
       id: "archive-iceberg-native",
       kind: "archive",
-      runtimes: ["workers"],
+      runtimes: ["workers", "node"],
       capabilities: { rowDelete: "deletion-vector" },
     });
     expect(selection.runtimeModule).toBe(
@@ -469,5 +476,115 @@ describe("the native archive selection (Workers, M6k5)", () => {
     expect(r2CatalogArchive({ accountId, existing }).existing).toEqual(
       existing,
     );
+  });
+});
+
+describe("the GCP archive selection (gcsCatalogArchive)", () => {
+  const image = `europe-west1-docker.pkg.dev/p/errtraq/lakekeeper-firestore@sha256:${"a".repeat(64)}`;
+  const options = {
+    projectId: "example-project",
+    location: "europe-west1",
+    image,
+  };
+  it("is a node archive over the native engine with the deletion-vector mode and its own runtime entry", () => {
+    const selection = gcsCatalogArchive(options);
+    expect(selection.manifest).toBe(gcsManifest);
+    expect(gcsManifest).toMatchObject({
+      id: "archive-iceberg-gcs",
+      kind: "archive",
+      runtimes: ["node"],
+      capabilities: { rowDelete: "deletion-vector" },
+    });
+    expect(selection.runtimeModule).toBe(
+      "@moriyoshi/errtraq-archive-iceberg/gcp",
+    );
+    expect(selection.config).toMatchObject({
+      warehouse: "errtraq",
+      keyPrefix: "warehouse",
+      namespace: "errtraq",
+      table: "events",
+      formatVersion: 3,
+    });
+    // The native manifest now says it also runs on Node.
+    expect(nativeManifest.runtimes).toEqual(["workers", "node"]);
+  });
+  it("rejects v2, a bad project, region or key prefix and unknown fields", () => {
+    for (const bad of [
+      { formatVersion: 2 },
+      { projectId: "X" },
+      { location: "europe" },
+      { keyPrefix: "a/b" },
+      { unknown: true },
+      { image: "" },
+    ])
+      expect(() =>
+        gcsCatalogArchive({ ...options, ...bad } as never),
+      ).toThrow();
+  });
+  it("grants bucket capabilities from the module's policies and delivers the four catalog bindings", () => {
+    expect(gcsInfra.capabilities).toEqual({
+      read: { primary: out("policies", "read", "primary") },
+      write: { primary: out("policies", "write", "primary") },
+      delete: { primary: out("policies", "delete", "primary") },
+    });
+    expect(gcsInfra.bindings.map((b) => [b.name, b.kind, b.purpose])).toEqual([
+      ["ERRTRAQ_ARCHIVE_CATALOG_URI", "env", "primary"],
+      ["ERRTRAQ_ARCHIVE_WAREHOUSE", "env", "primary"],
+      ["ERRTRAQ_ARCHIVE_BUCKET", "env", "primary"],
+      ["ERRTRAQ_ARCHIVE_KEY_PREFIX", "env", "primary"],
+    ]);
+    // No credential is delivered: the catalog and the bucket are reached with the role's own identity.
+    expect(gcsInfra.bindings.some((b) => b.kind === "secret")).toBe(false);
+  });
+  it("declares exactly the HCL module's outputs and supplies only its variables", () => {
+    const directory = fileURLToPath(
+      new URL(
+        "../../../../infra/modules/google/lakekeeper-firestore",
+        import.meta.url,
+      ),
+    );
+    const read = (file: string) => readFileSync(`${directory}/${file}`, "utf8");
+    const outputs = [...read("outputs.tf").matchAll(/^output "(\w+)"/gm)]
+      .map((match) => match[1])
+      .sort();
+    expect(outputs).toEqual(Object.keys(gcsInfra.module.outputs).sort());
+    const variables = [
+      ...read("variables.tf").matchAll(/^variable "(\w+)"/gm),
+    ].map((match) => match[1]);
+    const config = gcsCatalogArchive({
+      ...options,
+      ingress: "internal",
+      invokers: ["user:operator@example.com"],
+      minInstances: 1,
+      maxInstances: 5,
+      databaseId: "my-catalog",
+    }).config as GcsConfig;
+    const inputs = gcsInfra.inputs(config, { functions: [], triggers: [] });
+    expect(
+      Object.keys(inputs).filter((name) => !variables.includes(name)),
+    ).toEqual([]);
+    expect(inputs).toMatchObject({
+      project_id: "example-project",
+      location: "europe-west1",
+      image,
+      ingress: "internal",
+      invokers: ["user:operator@example.com"],
+      min_instances: 1,
+      max_instances: 5,
+      database_id: "my-catalog",
+    });
+    // Optional inputs are absent, not null, so the module's defaults apply.
+    const bare = gcsInfra.inputs(
+      gcsCatalogArchive(options).config as GcsConfig,
+      {
+        functions: [],
+        triggers: [],
+      },
+    );
+    for (const name of ["ingress", "invokers", "min_instances", "database_id"])
+      expect(bare).not.toHaveProperty(name);
+    // A name that is a required module variable is always supplied.
+    for (const name of ["name", "project_id", "location", "image"])
+      expect(bare).toHaveProperty(name);
   });
 });

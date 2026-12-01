@@ -344,6 +344,7 @@ locals {
             can(regex("^projects/_/buckets/[^/]+$", binding.resource)) ? "bucket" :
             can(regex("^projects/[^/]+/locations/[a-z0-9-]+/keyRings/[A-Za-z0-9_-]+/cryptoKeys/[A-Za-z0-9_-]+$", binding.resource)) ? "crypto_key" :
             can(regex("^projects/[^/]+/topics/[^/]+$", binding.resource)) ? "topic" :
+            can(regex("^projects/[^/]+/locations/[a-z0-9-]+/services/[a-z][a-z0-9-]*$", binding.resource)) ? "service" :
             "unsupported"
           )
         })
@@ -354,6 +355,7 @@ locals {
   bucket_bindings  = { for b in local.bindings : b.key => b if b.kind == "bucket" }
   topic_bindings   = { for b in local.bindings : b.key => b if b.kind == "topic" }
   key_bindings     = { for b in local.bindings : b.key => b if b.kind == "crypto_key" }
+  service_bindings = { for b in local.bindings : b.key => b if b.kind == "service" }
   unsupported      = [for b in local.bindings : b.resource if b.kind == "unsupported"]
   # Cloud SQL IAM database users: one per function service account and instance.
   sql_users = {
@@ -430,6 +432,17 @@ resource "google_pubsub_topic_iam_member" "binding" {
       expression  = condition.value.expression
     }
   }
+  depends_on = [terraform_data.binding_forms]
+}
+# Another Cloud Run service (the archive catalog's `invoke` document): the grant is on that one service,
+# role roles/run.invoker by the module that owns it. Conditions are not applied to it.
+resource "google_cloud_run_v2_service_iam_member" "binding" {
+  for_each   = local.service_bindings
+  project    = element(split("/", each.value.resource), 1)
+  location   = element(split("/", each.value.resource), 3)
+  name       = element(split("/", each.value.resource), 5)
+  role       = each.value.role
+  member     = "serviceAccount:${google_service_account.function[each.value.function].email}"
   depends_on = [terraform_data.binding_forms]
 }
 # A Cloud KMS key (the token issuer's signing key): the binding is on that one key, never on the key ring or

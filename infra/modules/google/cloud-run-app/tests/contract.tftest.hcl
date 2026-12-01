@@ -754,6 +754,101 @@ run "reject_a_key_ring_wide_binding" {
   }
   expect_failures = [terraform_data.binding_forms]
 }
+run "accept_an_underscored_queue_key" {
+  command = plan
+  variables {
+    queue_triggers = merge(var.queue_triggers, {
+      archive_project = {
+        function_id           = "consumer"
+        subscription          = "projects/example-project/subscriptions/example-archive_project"
+        topics                = ["archive.project"]
+        push_path             = "/_errtraq/push/archive_project"
+        ack_deadline_sec      = 600
+        min_backoff_sec       = 10
+        max_backoff_sec       = 600
+        dlq_enabled           = true
+        max_delivery_attempts = 5
+      }
+    })
+  }
+  assert {
+    condition     = google_pubsub_subscription.push["archive_project"].name == "example-archive_project" && google_pubsub_subscription.push["archive_project"].ack_deadline_seconds == 600
+    error_message = "The archive.project queue is named with an underscore (as the pubsub module names it) and keeps its 600 s ack deadline."
+  }
+}
+run "bind_run_invoker_on_the_catalog_service" {
+  command = apply
+  override_resource {
+    target = google_service_account.function["archive"]
+    values = {
+      email = "archive-sa@example-project.iam.gserviceaccount.com"
+      name  = "projects/example-project/serviceAccounts/archive-sa@example-project.iam.gserviceaccount.com"
+    }
+  }
+  variables {
+    functions = {
+      archive = {
+        roles         = ["archive"]
+        http          = []
+        public        = false
+        command       = ["node", "/app/archive/index.mjs"]
+        memory_mb     = 1024
+        cpu           = 1
+        timeout_sec   = 300
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 5
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = [jsonencode([{ role = "roles/run.invoker", resource = "projects/example-project/locations/europe-west1/services/example-catalog" }])]
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.binding) == 1 &&
+      one(values(google_cloud_run_v2_service_iam_member.binding)).name == "example-catalog" &&
+      one(values(google_cloud_run_v2_service_iam_member.binding)).location == "europe-west1" &&
+      one(values(google_cloud_run_v2_service_iam_member.binding)).role == "roles/run.invoker" &&
+      one(values(google_cloud_run_v2_service_iam_member.binding)).member == "serviceAccount:archive-sa@example-project.iam.gserviceaccount.com" &&
+      length(google_project_iam_member.binding) == 0 && length(google_storage_bucket_iam_member.binding) == 0
+    )
+    error_message = "A services/<name> binding is run.invoker on that one service for the function's service account only."
+  }
+}
+run "reject_a_service_binding_with_a_wildcard_name" {
+  command = plan
+  variables {
+    functions = {
+      archive = {
+        roles         = ["archive"]
+        http          = []
+        public        = false
+        command       = ["node", "/app/archive/index.mjs"]
+        memory_mb     = 1024
+        cpu           = 1
+        timeout_sec   = 300
+        concurrency   = 1
+        min_instances = 0
+        max_instances = 5
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = [jsonencode([{ role = "roles/run.invoker", resource = "projects/example-project/locations/europe-west1/services/*" }])]
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [terraform_data.binding_forms]
+}
 run "reject_a_private_issuer" {
   command = plan
   variables {

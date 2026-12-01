@@ -63,12 +63,18 @@ function required(
  */
 export class WorkersArchiveStore extends NativeArchiveStore {
   private ready: Promise<unknown> | undefined;
+  /** Runs once before the table is ensured (a catalog that needs its warehouse created, M7g2b); default none. */
+  protected prepare(): Promise<void> {
+    return Promise.resolve();
+  }
   private ensure(): Promise<unknown> {
     if (!this.ready)
-      this.ready = this.ensureTable().catch((error) => {
-        this.ready = undefined;
-        throw error;
-      });
+      this.ready = this.prepare()
+        .then(() => this.ensureTable())
+        .catch((error) => {
+          this.ready = undefined;
+          throw error;
+        });
     return this.ready;
   }
   private async orEmpty<T>(action: () => Promise<T>, empty: T): Promise<T> {

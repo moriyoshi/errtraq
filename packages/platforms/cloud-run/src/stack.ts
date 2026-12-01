@@ -1,4 +1,5 @@
 import {
+  ARCHIVE_ROLE_DEFAULTS,
   type AuthSettingsInput,
   authSettingsProblem,
   CONSUMER_MAX_MISSING_ATTEMPTS,
@@ -64,6 +65,8 @@ export const HEALTH_ROUTE = "/_errtraq/health";
  */
 /** Service account ids are 6 to 30 characters; `<stack>-<function id>` must fit unless the module shortens it. */
 export const MAX_STACK_NAME_LENGTH = 20;
+/** Default request timeout of the `archive` service: the largest one whose six-fold queue visibility fits Pub/Sub's 600 s. */
+export const ARCHIVE_TIMEOUT_SEC = 100;
 export const FUNCTION_DEFAULTS = {
   memoryMb: 512,
   cpu: 1,
@@ -438,6 +441,17 @@ export const configSchema = z
       ...(config.roles.includes("record")
         ? { record: { timeoutSec: 30, ...config.settings.record } }
         : {}),
+      // Pub/Sub holds a message for at most 600 s and the visibility is six timeouts (QUEUE_VISIBILITY_FACTOR),
+      // so the archive service's request timeout stops at 100 s; the worker stops starting batches at 60 percent.
+      ...(config.roles.includes("archive")
+        ? {
+            archive: {
+              ...ARCHIVE_ROLE_DEFAULTS,
+              timeoutSec: ARCHIVE_TIMEOUT_SEC,
+              ...config.settings.archive,
+            },
+          }
+        : {}),
       ...(config.roles.includes("bootstrap")
         ? { bootstrap: { timeoutSec: 120, ...config.settings.bootstrap } }
         : {}),
@@ -504,8 +518,12 @@ export const manifest: PlatformManifest = {
   groupedRecordQueues: ["queue-pubsub"],
   // A few redeliveries let the consumer acknowledge a missing claim before dead-lettering.
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
-  // The archive tier on GCP is deferred (GCP_PLAN D14).
-  supportsArchive: false,
+  // M7g2b: the `archive` role is a service of its own (Pub/Sub push for `archive.project`, Cloud
+  // Scheduler for the planner and housekeeping) over the native engine and a Lakekeeper catalog.
+  supportsArchive: true,
+  // Literals, not a spread of ARCHIVE_ROLE_DEFAULTS: a spread keeps the manifest (and with it every
+  // reserved binding name) in the bundles of services that never read it. A test pins the memory.
+  archiveRoleSettings: { timeoutSec: ARCHIVE_TIMEOUT_SEC, memoryMb: 1024 },
   // M7d: the `notifier` role is a service of its own that consumes `notifications` over push.
   supportsAlerts: true,
   // TI-c: the `issuer` role is a service of its own on its own URL.
@@ -658,8 +676,9 @@ function functionInput(
 ): Record<string, InfraValue> {
   const s = fn.settings;
   const consumes = fn.roles.includes("consumer") || fn.roles.includes("record");
+  // Scheduled jobs, the bootstrap and the archive worker (one project per request, a lease, up to 1 GiB) run alone on an instance.
   const alone = fn.roles.every(
-    (item) => item === "cron" || item === "bootstrap",
+    (item) => item === "cron" || item === "bootstrap" || item === "archive",
   );
   const environment: Record<string, InfraValue> = Object.fromEntries(
     fn.envBindings.map((item) => [item.binding.name, item.binding.value]),

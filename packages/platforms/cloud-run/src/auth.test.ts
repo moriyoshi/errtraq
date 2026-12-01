@@ -151,6 +151,54 @@ describe("metadata-backed runtime auth", () => {
       "ya29.x",
     );
   });
+  it("mints the archive catalog's ID token for the audience and the bucket access token from the metadata server, cached", async () => {
+    const urls: string[] = [];
+    const part = (value: object) =>
+      btoa(JSON.stringify(value))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+    const jwt = `${part({ alg: "RS256" })}.${part({ exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return String(input).includes("/identity")
+        ? new Response(jwt)
+        : Response.json({ access_token: "ya29.bucket", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const auth = createGcpRuntimeAuth({}, fetcher);
+    const selection = {
+      path: "archive",
+      id: "archive-iceberg-gcs",
+      kind: "archive",
+    };
+    const bindings = gcpHostBindings(
+      auth,
+      vi.fn(async () => true),
+    )(selection) as {
+      googleIdToken: (audience: string) => Promise<string>;
+      googleAccessToken: (scopes?: readonly string[]) => Promise<string>;
+    };
+    expect(Object.keys(bindings).sort()).toEqual([
+      "googleAccessToken",
+      "googleIdToken",
+    ]);
+    const audience = "https://catalog-abc-ew.a.run.app";
+    expect(await bindings.googleIdToken(audience)).toBe(jwt);
+    expect(await bindings.googleIdToken(audience)).toBe(jwt);
+    expect(
+      urls.filter((url) =>
+        url.includes(`identity?audience=${encodeURIComponent(audience)}`),
+      ),
+    ).toHaveLength(1);
+    expect(
+      await bindings.googleAccessToken([
+        "https://www.googleapis.com/auth/devstorage.read_write",
+      ]),
+    ).toBe("ya29.bucket");
+    expect(urls.some((url) => url.includes("devstorage.read_write"))).toBe(
+      true,
+    );
+  });
   it("delivers the platform's grant user list to the Postgres adapter, which declares no binding for it", () => {
     const auth = createGcpRuntimeAuth({}, fetchFake().fetcher);
     const verifyPush = vi.fn(async () => true);

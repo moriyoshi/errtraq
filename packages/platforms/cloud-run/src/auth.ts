@@ -169,6 +169,15 @@ export function gcpHostBindings(
         return { accessToken: auth.accessToken };
       case "queue-pubsub":
         return { accessToken: auth.accessToken, verifyPush };
+      // The archive on Lakekeeper: an ID token for the private catalog (audience = its service
+      // URL) and the role's own access token for the warehouse bucket, both from the metadata
+      // server (cached, renewed ahead of expiry).
+      case "archive-iceberg-gcs":
+        return {
+          googleIdToken: (audience: string) => auth.tokens.getIdToken(audience),
+          googleAccessToken: (scopes?: readonly string[]) =>
+            auth.tokens.getAccessToken(scopes ?? [CLOUD_PLATFORM_SCOPE]),
+        };
       case "postgres": {
         // RDS mode ignores these; Cloud SQL IAM mode reads them.
         const grantUsers = environment.ERRTRAQ_POSTGRES_GRANT_USERS;

@@ -10,6 +10,7 @@ import {
 import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import loaded from "../../../stacks/gcp-firestore.js";
+import archiveStack from "../../../stacks/gcp-firestore-archive.js";
 import issuerStack from "../../../stacks/gcp-firestore-issuer.js";
 import uiStack from "../../../stacks/gcp-firestore-ui.js";
 import { buildStack, cloudRunDockerfile } from "./build.js";
@@ -20,6 +21,7 @@ vi.hoisted(() => {
   process.env.ERRTRAQ_GCP_PROJECT = "example-project";
   process.env.ERRTRAQ_GCP_REGION = "europe-west1";
   process.env.ERRTRAQ_GCP_OPERATOR_MEMBER = "user:operator@example.com";
+  process.env.ERRTRAQ_GCP_CATALOG_IMAGE = `europe-west1-docker.pkg.dev/example-project/errtraq/lakekeeper-firestore@sha256:${"a".repeat(64)}`;
 });
 const repo = process.cwd();
 let temp: string;
@@ -91,6 +93,44 @@ describe("Cloud Run build", () => {
     expect(
       await readFile(resolve(output, "ingest/index.mjs"), "utf8"),
     ).not.toContain("ERRTRAQ_UI_DIR");
+  }, 60000);
+  it("builds the archive service on the native engine: no DuckDB, the catalog and bucket code in the archive and api bundles only", async () => {
+    const output = resolve(temp, "gcp-archive");
+    const manifest = await buildStack(
+      archiveStack,
+      repo,
+      output,
+      resolve(repo, "stacks/gcp-firestore-archive.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "archive",
+      "consumer",
+      "cron",
+      "ingest",
+      "record",
+    ]);
+    // One image for every service: the native engine needs no extension image or native binding.
+    expect(manifest.archiveDockerfile).toBeUndefined();
+    const dockerfile = await readFile(resolve(output, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("/app/archive/index.mjs");
+    expect(dockerfile).not.toContain("duckdb");
+    const archive = await readFile(
+      resolve(output, "archive/index.mjs"),
+      "utf8",
+    );
+    expect(containsLocalPath(archive, repo)).toBe(false);
+    expect(archive).not.toContain("@duckdb");
+    // The warehouse bootstrap, the bucket store and the ID token binding are in the archive service.
+    expect(archive).toContain("/management/v1/warehouse");
+    expect(archive).toContain("devstorage.read_write");
+    expect(archive).toContain("ERRTRAQ_ARCHIVE_KEY_PREFIX");
+    expect(archive).toContain("/_errtraq/cron/");
+    for (const id of ["ingest", "consumer", "record", "cron"]) {
+      const other = await readFile(resolve(output, id, "index.mjs"), "utf8");
+      expect(other, id).not.toContain("/management/v1/warehouse");
+      expect(other, id).not.toContain("ERRTRAQ_ARCHIVE_KEY_PREFIX");
+    }
   }, 60000);
   it("builds the issuer service with the Cloud KMS signer and the token endpoint only", async () => {
     const output = resolve(temp, "gcp-issuer");

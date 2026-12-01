@@ -1,0 +1,97 @@
+---
+title: Archive on Google Cloud
+description: Move old events to Iceberg tables on Cloud Storage through a private Lakekeeper catalog on Cloud Run, what runs, what it grants and what is unproven.
+---
+
+The archive tier moves events older than a project's retention from the active store to an Iceberg table and serves
+federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On Google Cloud the table lives in a
+Cloud Storage bucket and its catalog is the [lakekeeper-firestore](https://github.com/moriyoshi/lakekeeper-firestore)
+image (Lakekeeper with a Firestore catalog store), which errtraq deploys as a **private** Cloud Run service next to your
+stack. The example is `stacks/gcp-firestore-archive.ts`.
+
+<Callout type="warn">
+The archive on Google Cloud has been exercised against in-memory fakes, the local Lakekeeper lane and Terraform mock
+providers only. No real project has run it yet. Items that need a real project are marked (verify) below. Do not point it at
+production data before you have run the owner checks at the end of this page.
+</Callout>
+
+## What runs
+
+A stack with an archive gets, besides the other services:
+
+| Object | What it does |
+| --- | --- |
+| `archive` Cloud Run service | the archive worker: it receives the `archive.project` Pub/Sub push, moves one project's old events per message, and creates the warehouse, namespace and table at first use |
+| Cloud Scheduler jobs `archive-planner`, `retention` (and `erasure-worker` with a `subjectIndex`) | enqueue the per-project work, expire data and snapshots, and run the erasure ledger; they call the `archive` service, as the same jobs call the archive function on AWS |
+| `<stack>-catalog` Cloud Run service | the Lakekeeper catalog (Iceberg REST), private: only `roles/run.invoker` holders reach it |
+| `<stack>-catalog` Firestore database | the catalog's own database (34 composite indexes, 16 field exemptions and a TTL policy), separate from the store's |
+| `<stack>-<project>-archive` bucket | the warehouse: data files, manifests and deletion vectors; no versioning, no soft delete, public access prevented |
+| `api` service | unchanged, except that it reads the archive for federated queries, so it has read access to the bucket and may call the catalog |
+
+`cron` keeps `staged-recovery` and `bundle-cleanup`. The archive service is never public and has no HTTP role. Use
+`mode: "per-topic"` on the Pub/Sub queue: `archive.project` needs its own topic and subscription.
+
+## The stack
+
+```ts
+queue: pubsubQueue({ projectId, region, mode: "per-topic" }),
+archive: gcsCatalogArchive({
+  projectId,
+  location: region,
+  image: "europe-west1-docker.pkg.dev/my-project/errtraq/lakekeeper-firestore@sha256:...",
+}),
+```
+
+The example reads the catalog image from `ERRTRAQ_GCP_CATALOG_IMAGE` (a digest, or a tag that is not `latest`; the module
+refuses `latest`). errtraq builds and pushes no catalog image: build it with the catalog repository's `deploy/cloudbuild.yaml`
+into your Artifact Registry repository. The settings you may change are `warehouse` (`errtraq`), `keyPrefix`
+(`warehouse`), `namespace` (`errtraq`), `table` (`events`), `ingress` (`all`, gated by `run.invoker`, or `internal`, which
+needs Direct VPC egress on the callers), `invokers` (extra operators that may call the catalog), `minInstances` (1),
+`maxInstances` (3), `databaseId` and the batch bound `batchLimits`. The `existing` option takes a catalog you run yourself.
+
+The Pub/Sub ack deadline of `archive.project` is 600 seconds (`archiveAckDeadlineSec`), which is six times the default
+request timeout of the `archive` service (100 seconds, the largest that fits). The worker stops starting batches after 60
+percent of it. Raise the timeout only together with a longer ack deadline; Pub/Sub allows 600 seconds at most, so the
+service timeout cannot exceed 100 seconds.
+
+## How it reaches the catalog and the bucket
+
+* The catalog trusts Cloud Run IAM only (its authorizer allows everything). The archive and api services call it with a
+  Google ID token whose audience is the catalog's service URL, minted from the metadata server and renewed ahead of expiry.
+* The data files are read and written with the service's own access token, so the bucket grants are errtraq's: the warehouse is
+  created with `sts-enabled: false` and the `gcp-system-identity` credential, and the catalog hands out no credentials.
+* The `archive` service holds the bucket roles `read`, `write` and `delete` and `roles/run.invoker` on the catalog; the `api`
+  service holds `read` and `roles/run.invoker`. No other service holds either. The module binds them to each service
+  account through the `read`, `write` and `delete` policy outputs (the invoker is part of `read`, since every read goes
+  through the catalog).
+* The catalog's own service account holds `roles/datastore.user` on its database (by an IAM condition) and
+  `roles/storage.objectUser` on the bucket.
+
+## Apply
+
+The first apply creates the Firestore database and its indexes, which build in the background and take about half an hour
+(`timeouts.create = 60m`). Apply with `-parallelism=1` if Firestore rejects concurrent index builds. After that, the
+`archive` service creates the warehouse (it calls the catalog's `bootstrap` and `warehouse` management endpoints, both
+idempotent) and the table on its first archival run. Nothing for you to run by hand.
+
+To do it by hand, with an ID token for the catalog URL:
+
+```sh
+URL=$(terraform output -raw catalog_url)
+TOKEN=$(gcloud auth print-identity-token --audiences="$URL")
+curl -sS --fail-with-body -X POST "$URL/management/v1/bootstrap" -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"accept-terms-of-use": true}'
+```
+
+## Limits and what is unproven
+
+* The native Iceberg engine (not DuckDB) runs here: table format v3 with deletion vectors only, pure JavaScript, in the same
+  container image as every other service. There is no second image.
+* Not run against a real project (verify): the IAM condition on `roles/datastore.user`; that the 34 indexes are `READY` on
+  a cold start; `sts-enabled: false` with the services' own bucket grants; that `create` and `delete` suffice for writes
+  and `get` and `list` for reads; that the catalog answers 403 without `run.invoker` and `/catalog/v1/config` with it; a
+  federated query, a row delete (deletion vector), snapshot expiry and `hardErase` end to end.
+* The catalog keeps one instance warm (`min_instances = 1`, CPU always allocated), which is billed whether or not events
+  are being archived.
+* With `ingress: "internal"` the catalog is reachable only from the VPC, so the archive and api services need Direct VPC
+  egress (`vpc` on the platform).

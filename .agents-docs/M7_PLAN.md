@@ -717,6 +717,17 @@ image needs `search indexes` re-run only when the indexes changed.
   lane stack, the docs page and the architecture diagram, registering the module in `infra-security-contract` if wanted.
 - **Owner-run real-project checks** after M7g2b (list above).
 
+**M7g2b result (2026-12-01).** Done locally. Deviations from the plan above: (a) the catalog's `invoke` document stays, but the
+`read` document now also carries `roles/run.invoker`, because the requirement rows have no `invoke` capability and both the archive
+and api roles hold `read` (adding a row would have changed every archive selection); (b) the archive selection is
+`gcsCatalogArchive()` with its own manifest `archive-iceberg-gcs` and runtime entry `archive-iceberg/gcp` (the native manifest keeps
+its Cloudflare config and now says `runtimes: ["workers", "node"]`); (c) `queue-pubsub` gained `archiveAckDeadlineSec` (600, per-topic
+mode), because the archive service's 100 s timeout needs a 600 s ack deadline while the other queues keep 180 s; (d) the plan's
+`pnpm test:gcp-emulated` archive stack was not added (the generated entry cannot inject the catalog and bucket fakes; the wiring is
+covered by the handler tests, the bundle build test and the contract suite over a fake GCS and catalog, and the native engine ran the
+crash and erasure matrix on the local Lakekeeper lane); (e) real Lakekeeper 0.15 answers a second warehouse creation with 400
+`CreateWarehouseStorageProfileOverlap`, not 409, and `ensureWarehouse` treats it as success only for the same warehouse name.
+
 **Owner decisions needed:** none blocking. Defaults taken that the owner may overturn: `sts-enabled: false` with the role's own
 identity (decision 2), `ingress` public-but-IAM-gated by default (decision 3), a separate Firestore database (decision 4), and
 bootstrap by the archive role at first use (decision 6).

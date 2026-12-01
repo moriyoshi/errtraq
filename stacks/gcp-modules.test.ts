@@ -12,6 +12,7 @@ const env = {
   ERRTRAQ_GCP_REGION: "europe-west1",
   ERRTRAQ_GCP_SQL_INSTANCE: "example-sql",
   ERRTRAQ_GCP_OPERATOR_MEMBER: "user:operator@example.com",
+  ERRTRAQ_GCP_CATALOG_IMAGE: `europe-west1-docker.pkg.dev/example-project/errtraq/lakekeeper-firestore@sha256:${"a".repeat(64)}`,
   ERRTRAQ_GCP_NETWORK: "errtraq-vpc",
   ERRTRAQ_GCP_SUBNETWORK: "errtraq-run",
   ERRTRAQ_GCP_MEMORYSTORE_INSTANCE: "existing-kv",
@@ -24,6 +25,7 @@ const stacks = {
   "gcp-cloudsql": () => import("./gcp-cloudsql.js"),
   "gcp-firestore-bootstrap": () => import("./gcp-firestore-bootstrap.js"),
   "gcp-firestore-per-topic": () => import("./gcp-firestore-per-topic.js"),
+  "gcp-firestore-archive": () => import("./gcp-firestore-archive.js"),
   "gcp-memorystore": () => import("./gcp-memorystore.js"),
   "gcp-memorystore-existing": () => import("./gcp-memorystore-existing.js"),
 };
@@ -101,6 +103,7 @@ describe.each(Object.keys(stacks) as (keyof typeof stacks)[])(
         stack.queue,
         stack.blob,
         stack.kv,
+        ...(stack.archive ? [stack.archive] : []),
       ]) {
         const module = selection.infra.module;
         expect(module.provider).toBe("google");

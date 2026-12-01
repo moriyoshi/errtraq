@@ -58,7 +58,7 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | --- | --- | --- | --- | --- | --- |
 | Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory, NATS JetStream | Filesystem | In-memory, Redis | DuckDB engine |
 | AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB, ElastiCache or MemoryDB (Valkey, in your VPC; see [ElastiCache and MemoryDB KV](/docs/aws/valkey-kv)) | DuckDB engine |
-| Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore, Memorystore (Valkey, on your network; see [Memorystore KV](/docs/gcp/memorystore-kv)) | not yet |
+| Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore, Memorystore (Valkey, on your network; see [Memorystore KV](/docs/gcp/memorystore-kv)) | native engine over Lakekeeper on Cloud Run (see [archive on Google Cloud](/docs/gcp/archive)); not yet run on a real project |
 | Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
 | Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | DuckDB engine, workload identity only (see [archive on Kubernetes](/docs/kubernetes/archive)) |
 
@@ -70,7 +70,6 @@ platforms has not been verified yet. On Kubernetes they are the supported choice
 
 | Area | Planned | Status |
 | --- | --- | --- |
-| Archive | An archive tier on Google Cloud (Cloud Run) | Waits for an owner-run probe of the BigLake catalog |
 | Azure | Blob Storage, PostgreSQL with Entra, Service Bus, Container Apps, an email alert channel | Only on request (M8) |
 | Vercel | The platform | Only on request (M8), blocked on Vercel Queues leaving beta |
 | Alerts | A transactional outbox for exactly-once notification | Only on request (M8); notifications are at least once today |

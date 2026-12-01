@@ -32,6 +32,11 @@
       "development": "./src/workers.ts",
       "types": "./dist/workers.d.ts",
       "import": "./dist/workers.js"
+    },
+    "./gcp": {
+      "development": "./src/gcp.ts",
+      "types": "./dist/gcp.d.ts",
+      "import": "./dist/gcp.js"
     }
   },
   "publishConfig": {
@@ -60,6 +65,10 @@
       "./workers": {
         "types": "./dist/workers.d.ts",
         "import": "./dist/workers.js"
+      },
+      "./gcp": {
+        "types": "./dist/gcp.d.ts",
+        "import": "./dist/gcp.js"
       }
     }
   },

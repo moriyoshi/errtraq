@@ -5309,5 +5309,165 @@
     "file": "variables.tf",
     "find": "condition     = alltrue([for member in var.invokers :",
     "replace": "condition     = true || alltrue([for member in var.invokers :"
+  },
+  {
+    "id": "g2b-run-service-binding-wrong-name",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "  name       = element(split(\"/\", each.value.resource), 5)\n",
+    "replace": "  name       = element(split(\"/\", each.value.resource), 1)\n"
+  },
+  {
+    "id": "g2b-run-service-binding-admin",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "  name       = element(split(\"/\", each.value.resource), 5)\n  role       = each.value.role",
+    "replace": "  name       = element(split(\"/\", each.value.resource), 5)\n  role       = \"roles/run.admin\""
+  },
+  {
+    "id": "g2b-run-service-binding-member-push",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "  role       = each.value.role\n  member     = \"serviceAccount:${google_service_account.function[each.value.function].email}\"\n  depends_on = [terraform_data.binding_forms]\n}\n# A Cloud KMS key",
+    "replace": "  role       = each.value.role\n  member     = \"serviceAccount:${google_service_account.push.email}\"\n  depends_on = [terraform_data.binding_forms]\n}\n# A Cloud KMS key"
+  },
+  {
+    "id": "g2b-run-service-binding-as-project",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "/services/[a-z][a-z0-9-]*$\", binding.resource)) ? \"service\" :",
+    "replace": "/services/[a-z][a-z0-9-]*$\", binding.resource)) ? \"project\" :"
+  },
+  {
+    "id": "g2b-run-service-binding-ignored",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "  service_bindings = { for b in local.bindings : b.key => b if b.kind == \"service\" }",
+    "replace": "  service_bindings = {}"
+  },
+  {
+    "id": "g2b-run-service-binding-wildcard-form",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "/services/[a-z][a-z0-9-]*$\", binding.resource))",
+    "replace": "/services/.*$\", binding.resource))"
+  },
+  {
+    "id": "g2b-run-cron-audience-url",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "      service_account_email = google_service_account.scheduler.email\n      audience              = var.oidc_audience",
+    "replace": "      service_account_email = google_service_account.scheduler.email\n      audience              = google_cloud_run_v2_service.function[each.value.function_id].uri"
+  },
+  {
+    "id": "g2b-lkfs-read-drops-invoker",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "capability == \"read\" ? [local.invoker] : []",
+    "replace": "[]"
+  },
+  {
+    "id": "g2b-lkfs-write-adds-invoker",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "capability == \"read\" ? [local.invoker] : []",
+    "replace": "capability != \"delete\" ? [local.invoker] : []"
+  },
+  {
+    "id": "g2b-lkfs-delete-adds-invoker",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "capability == \"read\" ? [local.invoker] : []",
+    "replace": "capability != \"write\" ? [local.invoker] : []"
+  },
+  {
+    "id": "g2b-lkfs-invoke-document-empty",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "{ primary = jsonencode([local.invoker]) }",
+    "replace": "{ primary = jsonencode([]) }"
+  },
+  {
+    "id": "g2b-lkfs-invoker-wrong-service",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "resource = local.service_resource }\n",
+    "replace": "resource = \"projects/${var.project_id}/locations/${var.location}/services/${var.name}-archive\" }\n"
+  },
+  {
+    "id": "g2b-lkfs-invoker-owner-role",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "invoker = { role = \"roles/run.invoker\"",
+    "replace": "invoker = { role = \"roles/run.admin\""
+  },
+  {
+    "id": "g2b-root-archive-grant-to-consumer",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "archive-grant-to-consumer"
+  },
+  {
+    "id": "g2b-root-archive-drop-archive-policy",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "archive-drop-archive-policy"
+  },
+  {
+    "id": "g2b-root-archive-queue-to-consumer",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "archive-queue-to-consumer"
+  },
+  {
+    "id": "g2b-root-archive-retention-to-cron",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "archive-retention-to-cron"
+  },
+  {
+    "id": "g2b-root-archive-binding-to-ingest",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "archive-binding-to-ingest"
+  },
+  {
+    "id": "g2b-root-archive-api-write",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "gcp-archive-api-write"
+  },
+  {
+    "id": "g2b-root-archive-planner-to-cron",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "gcp-archive-planner-to-cron"
+  },
+  {
+    "id": "g2b-root-archive-public",
+    "provider": "google",
+    "root": "gcp-fs-archive",
+    "operation": "gcp-archive-public"
+  },
+  {
+    "id": "g2b-run-subscription-underscore-refused",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "subscriptions/[a-z][a-z0-9_-]{2,254}",
+    "replace": "subscriptions/[a-z][a-z0-9-]{2,254}"
   }
 ]

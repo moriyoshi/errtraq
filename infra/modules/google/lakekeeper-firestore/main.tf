@@ -32,13 +32,17 @@ locals {
   role_names = {
     for capability in keys(local.permissions) : capability => "projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}"
   }
+  invoker = { role = "roles/run.invoker", resource = local.service_resource }
+  # Every read of the archive goes through the catalog (it names the files), so the `read` capability, which the
+  # archive and api roles both hold, also carries run.invoker on the catalog service; write and delete add only
+  # bucket access. The `invoke` document is the same grant on its own, for any other caller.
   policies = merge(
     {
       for capability in keys(local.permissions) : capability => {
-        primary = jsonencode([{ role = local.role_names[capability], resource = local.bucket_resource }])
+        primary = jsonencode(concat([{ role = local.role_names[capability], resource = local.bucket_resource }], capability == "read" ? [local.invoker] : []))
       }
     },
-    { invoke = { primary = jsonencode([{ role = "roles/run.invoker", resource = local.service_resource }]) } },
+    { invoke = { primary = jsonencode([local.invoker]) } },
   )
 }
 # --- Firestore: a database of its own, so the indexes and the TTL policy never mix with the store's ---
