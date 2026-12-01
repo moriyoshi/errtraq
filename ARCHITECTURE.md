@@ -215,7 +215,10 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   `max_ack_pending: 1`, so the server allows one unacknowledged message per partition across every connection and a redelivery
   precedes later messages. The record queue has no delay, always has a dead-letter stream (what releases a key behind a poison
   message), and runs one message per handler call; every other queue is unordered. It implements `Queue.idle` (nothing running
-  here and nothing left in the consumed streams), which the standalone platform needs. Design and trade-offs:
+  here and nothing left in the consumed streams), which the standalone platform needs. At start it reads back an
+  operator-provisioned record queue (`provision: false`) and refuses to consume unless every partition consumer exists with
+  its own filter subject and `max_ack_pending: 1`, and it refuses a `groupPartitions` that differs from the count recorded
+  on the stream while messages are stored (drain, then change; no online re-partitioning). Design and trade-offs:
   `.agents-docs/KUBERNETES_DESIGN.md` section 3.5.
 - Push sources are driven by the platform entrypoint; pull sources need a long-lived process
   (standalone / container). Stack validation rejects pull-only queue + function-only compute.
