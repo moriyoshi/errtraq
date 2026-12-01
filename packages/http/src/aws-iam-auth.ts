@@ -251,12 +251,19 @@ export function awsIamAuthenticator(
           method: "POST",
           headers: forwarded,
           body,
-          redirect: "error",
+          // Not "error": workerd throws a TypeError for it.
+          redirect: "manual",
           signal: AbortSignal.timeout(STS_TIMEOUT_MS),
         });
       } catch {
         throw new Error("STS is not reachable");
       }
+      // STS never redirects; an opaque redirect (status 0) or a 3xx is not an answer.
+      if (
+        response.status < 200 ||
+        (response.status >= 300 && response.status < 400)
+      )
+        throw new Error(`STS answered ${response.status}`);
       const text = await boundedResponseText(response);
       if (text === undefined) throw new Error("STS answered too much");
       if (response.status >= 500)

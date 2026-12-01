@@ -87,6 +87,13 @@ function fakeSts(nowSec: () => number) {
   const calls: Request[] = [];
   let forced: Response | undefined;
   const handler = async (url: string | URL, init?: RequestInit) => {
+    // As workerd: redirect "error" is a TypeError there, so the bridge must not use it.
+    if (
+      init?.redirect !== undefined &&
+      init.redirect !== "follow" &&
+      init.redirect !== "manual"
+    )
+      throw new TypeError(`Invalid redirect value ${init.redirect}`);
     const request = new Request(url, init);
     calls.push(request.clone());
     if (forced) return forced.clone();
@@ -296,7 +303,7 @@ describe("AWS IAM bridge: issuing", () => {
     const call = t.sts.calls[0] as Request;
     expect(call.url).toBe(STS);
     expect(call.method).toBe("POST");
-    expect(call.redirect).toBe("error");
+    expect(call.redirect).toBe("manual");
     expect(call.headers.get("authorization")).toBe(sent.headers.authorization);
     expect(call.headers.get("x-amz-security-token")).toBe(
       sent.headers["x-amz-security-token"],
@@ -570,6 +577,14 @@ describe("AWS IAM bridge: refusals", () => {
     const down = await t.send(assertion);
     expect(down.status).toBe(500);
     expect(await down.json()).toMatchObject({ error: "server_error" });
+    // STS never redirects: a redirect is not an answer either.
+    t.sts.force(
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://example.com/" },
+      }),
+    );
+    expect((await t.send(assertion)).status).toBe(500);
     // A 200 that is not a GetCallerIdentityResponse is not an identity.
     t.sts.force(new Response("<html></html>", { status: 200 }));
     expect((await t.send(assertion)).status).toBe(500);

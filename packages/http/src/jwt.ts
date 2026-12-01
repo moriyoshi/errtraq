@@ -283,7 +283,8 @@ async function fetchBounded(
   let response: Response;
   try {
     response = await fetchFn(url, {
-      redirect: "error",
+      // Not "error": workerd throws a TypeError for it. A redirect is refused below as not ok.
+      redirect: "manual",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: { accept: "application/json, application/x-pem-file, */*" },
     });

@@ -926,8 +926,21 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     const keys = [await accessKey("k1")];
     let published = keys;
     const fetches: string[] = [];
-    const authFetch = vi.fn(async (url: string) => {
+    let redirectTo: string | undefined;
+    const authFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      // As workerd: redirect "error" is a TypeError there (seen on a real account, 2026-12-01).
+      if (
+        init?.redirect !== undefined &&
+        init.redirect !== "follow" &&
+        init.redirect !== "manual"
+      )
+        throw new TypeError(`Invalid redirect value ${init.redirect}`);
       fetches.push(url);
+      if (redirectTo)
+        return new Response(null, {
+          status: 302,
+          headers: { location: redirectTo },
+        });
       return Response.json(
         { keys: published.map((key) => key.publicJwk) },
         { headers: { "cache-control": "max-age=300" } },
@@ -982,6 +995,9 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
       publish(next: Awaited<ReturnType<typeof accessKey>>[]) {
         published = next;
       },
+      redirectCerts(location: string) {
+        redirectTo = location;
+      },
       keys,
     };
   }
@@ -989,6 +1005,13 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     const t = await setup();
     const token = await t.keys[0]?.sign(claims(t.now()));
     expect((await t.call(token)).status).toBe(200);
+    expect(t.fetches).toEqual([CERTS]);
+  });
+  it("refuses a token when the certs endpoint redirects, without following it", async () => {
+    const t = await setup();
+    t.redirectCerts("https://evil.example.com/certs");
+    const token = await t.keys[0]?.sign(claims(t.now()));
+    expect((await t.call(token)).status).toBe(401);
     expect(t.fetches).toEqual([CERTS]);
   });
   it("refuses a request without the assertion or with a forged one, and never reads another header", async () => {
