@@ -13,6 +13,8 @@ export const captureRuns = {
   "rds-iam-access": "rds_connect_policies",
   elasticache: "cache_user_and_policies",
   "elasticache-iam-access": "elasticache_policies",
+  memorydb: "cluster_user_acl_and_policies",
+  "memorydb-iam-access": "memorydb_policies",
   "private-network": "private_network",
   "lambda-app": "functions_triggers_and_urls",
   s3: "policies_and_lifecycle",

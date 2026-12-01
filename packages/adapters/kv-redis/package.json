@@ -28,6 +28,11 @@
       "types": "./dist/elasticache-stack.d.ts",
       "import": "./dist/elasticache-stack.js"
     },
+    "./memorydb/stack": {
+      "development": "./src/memorydb-stack.ts",
+      "types": "./dist/memorydb-stack.d.ts",
+      "import": "./dist/memorydb-stack.js"
+    },
     "./memorystore/stack": {
       "development": "./src/memorystore-stack.ts",
       "types": "./dist/memorystore-stack.d.ts",
@@ -56,6 +61,10 @@
       "./elasticache/stack": {
         "types": "./dist/elasticache-stack.d.ts",
         "import": "./dist/elasticache-stack.js"
+      },
+      "./memorydb/stack": {
+        "types": "./dist/memorydb-stack.d.ts",
+        "import": "./dist/memorydb-stack.js"
       },
       "./memorystore/stack": {
         "types": "./dist/memorystore-stack.d.ts",

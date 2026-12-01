@@ -265,6 +265,78 @@ export function elasticacheContract(directory) {
 }
 
 /**
+ * Source-level rules for the MemoryDB KV cluster (KV slice 7): the cluster accepts connections only
+ * from referenced security groups (no CIDR, no inline `ingress` block, port 6379 alone), TLS is on,
+ * the IAM user is switched on with `-@all` and never gets a command category (`+@`), the user
+ * authenticates by IAM, the cluster uses the ACL that lists that user (never `open-access`), and the
+ * connect policy allows only `memorydb:Connect`. Returns the violations in `main.tf` (empty when
+ * clean).
+ */
+export function memorydbContract(directory) {
+  const text = readFileSync(resolve(directory, "main.tf"), "utf8");
+  const violations = [];
+  if (/\bingress\s*\{/.test(text) || /\bcidr_ipv[46]\b/.test(text))
+    violations.push("ingress must be a referenced-security-group rule only");
+  const rules = [
+    ...text.matchAll(
+      /resource "aws_vpc_security_group_ingress_rule" "[^"]+" \{([\s\S]*?)\n\}/g,
+    ),
+  ];
+  if (rules.length !== 1)
+    violations.push("exactly one ingress rule is expected");
+  for (const rule of rules) {
+    if (!/referenced_security_group_id\s*=\s*each\.value/.test(rule[1] ?? ""))
+      violations.push("ingress must reference a function security group");
+    if (
+      !/from_port\s*=\s*6379/.test(rule[1] ?? "") ||
+      !/to_port\s*=\s*6379/.test(rule[1] ?? "")
+    )
+      violations.push("ingress must be port 6379 alone");
+  }
+  const iam = text.match(
+    /resource "aws_memorydb_user" "iam" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!iam) violations.push("IAM user not found");
+  else if (!/authentication_mode\s*\{\s*type\s*=\s*"iam"/.test(iam))
+    violations.push("the user must authenticate by IAM");
+  const acl = text.match(
+    /resource "aws_memorydb_acl" "this" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (
+    !acl ||
+    !/user_names\s*=\s*\[aws_memorydb_user\.iam\.user_name\]/.test(acl) ||
+    /open-access/.test(acl)
+  )
+    violations.push(
+      "the ACL must list exactly the IAM user (never open-access)",
+    );
+  const cluster = text.match(
+    /resource "aws_memorydb_cluster" "this" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!cluster || !/acl_name\s*=\s*aws_memorydb_acl\.this\.name/.test(cluster))
+    violations.push("the cluster must use the module's ACL");
+  if (!cluster || !/tls_enabled\s*=\s*true/.test(cluster))
+    violations.push("TLS must be enabled");
+  const access =
+    text.match(/^\s*access_string\s*=\s*"(on \$\{[^"]*)"/m)?.[1] ?? "";
+  if (
+    !/-@all/.test(access) ||
+    /\+@/.test(access) ||
+    /\+flushall|\+config|\+acl/i.test(access)
+  )
+    violations.push(
+      `access string must start from -@all and add commands one by one (${access})`,
+    );
+  const policy =
+    text.match(/connect_policy = jsonencode\(([\s\S]*?)\n {2}\}\)/)?.[1] ?? "";
+  if (!/Action\s*=\s*\["memorydb:Connect"\]/.test(policy) || /\*/.test(policy))
+    violations.push(
+      "the connect policy must allow only memorydb:Connect on exact ARNs",
+    );
+  return violations;
+}
+
+/**
  * Source-level rules for the stack-created VPC (KV slice 3): the function security group has no
  * ingress; the only ingress rule is HTTPS to the interface endpoints from that group; the internet
  * (`0.0.0.0/0`) appears only in the three resources that exist solely with `nat = true`; `nat`

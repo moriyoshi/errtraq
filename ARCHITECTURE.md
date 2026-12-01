@@ -348,7 +348,14 @@ database, a Redis or NATS URL) is reachable only inside the VPC, and a function 
 the cache module call `infra/modules/aws/private-network` (two private subnets, S3 and DynamoDB gateway endpoints, SQS
 and Secrets Manager interface endpoints, an ingress-free function security group). No NAT gateway exists unless
 `nat: true`: functions in the VPC lose internet egress (OIDC JWKS, external hosts), while the notifier, which holds no
-KV, stays outside and keeps it. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
+KV, stays outside and keeps it. The `memorydbKv` selection (`kv-redis/memorydb/stack`, KV slice 7) is the durable
+sibling: the same shapes (created in the operator's VPC or in a `vpc: { created: {} }` network, or over an existing
+cluster), the same `requires: ["vpc"]`, token scope `memorydb` with no `ResourceType`, and the same command-limited
+ACL, through `infra/modules/aws/memorydb` (an `aws_memorydb_cluster` with TLS, a subnet group, an ACL listing the one
+IAM user, and `memorydb:Connect` on the cluster and user ARNs) and the policy-only `memorydb-iam-access`. MemoryDB
+acknowledges writes after a Multi-AZ transaction log, so unlike ElastiCache Serverless it keeps data; it bills per
+node-hour (tens of USD a month for one shard with one replica). The backend's persistence flag for the durable-KV
+group is still `TODO(kv-durable)`. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
 slice 4) is the GCP counterpart, `gcp-iam` auth on Cloud Run only (it requires `ambient-credentials`, so Lambda,
 Workers and standalone are rejected). Created by the stack on the operator's network (module
 `infra/modules/google/memorystore`: a Private Service Connect service connection policy, omitted when the operator has
@@ -778,7 +785,7 @@ Cloudflare Workers (M7d), set it.
     channel secret ARNs for that function alone. The API and the record (or direct consumer) function hold the
     produce grant and KV `read`/`write`. The function URL CORS block of the API gains `DELETE`, `if-match` and
     `etag` (the rules API's version protocol). The notifier calls out to the channel hosts: a function attached to
-    a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create. With an ElastiCache KV only the KV-holding
+    a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create. With an ElastiCache or MemoryDB KV only the KV-holding
     functions are attached, so the notifier is unaffected.
   - **Cloud Run:** a `notifier` service (not public, no HTTP role), a `notifications` Pub/Sub topic with a push
     subscription whose OIDC identity is the one the other consumers use, and `secretAccessor` bindings on the

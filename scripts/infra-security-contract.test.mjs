@@ -13,6 +13,7 @@ import {
   dynamoMetadataProtection,
   elasticacheContract,
   googleRoleContract,
+  memorydbContract,
   memorystoreContract,
   privateNetworkContract,
   staticSiteContract,
@@ -284,6 +285,59 @@ describe("ElastiCache contract", () => {
       ),
     ).toEqual([
       "the connect policy must allow only elasticache:Connect on exact ARNs",
+    ]);
+  });
+});
+
+describe("MemoryDB contract", () => {
+  const source = readFileSync("infra/modules/aws/memorydb/main.tf", "utf8");
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/memorydb-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  /** The violations of the module's main.tf after one textual change. */
+  function mutated(find, replace) {
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
+    return memorydbContract(directory);
+  }
+  it("holds for the module", () => {
+    expect(memorydbContract("infra/modules/aws/memorydb")).toEqual([]);
+  });
+  it("flags an open or widened ingress", () => {
+    expect(
+      mutated(
+        "referenced_security_group_id = each.value",
+        'cidr_ipv4 = "0.0.0.0/0"',
+      ),
+    ).toEqual([
+      "ingress must be a referenced-security-group rule only",
+      "ingress must reference a function security group",
+    ]);
+    expect(
+      mutated("from_port                    = 6379", "from_port = 0"),
+    ).toEqual(["ingress must be port 6379 alone"]);
+  });
+  it("flags a broad ACL, a non-IAM user, an open ACL and TLS off", () => {
+    expect(mutated("-@all +get", "+@all +get")).toHaveLength(1);
+    expect(mutated('type = "iam"', 'type = "password"')).toEqual([
+      "the user must authenticate by IAM",
+    ]);
+    expect(
+      mutated(
+        "user_names = [aws_memorydb_user.iam.user_name]",
+        'user_names = ["open-access"]',
+      ),
+    ).toEqual(["the ACL must list exactly the IAM user (never open-access)"]);
+    expect(
+      mutated("tls_enabled              = true", "tls_enabled = false"),
+    ).toEqual(["TLS must be enabled"]);
+  });
+  it("flags a broad connect policy", () => {
+    expect(
+      mutated('Action   = ["memorydb:Connect"]', 'Action   = ["memorydb:*"]'),
+    ).toEqual([
+      "the connect policy must allow only memorydb:Connect on exact ARNs",
     ]);
   });
 });

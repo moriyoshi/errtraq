@@ -1,0 +1,124 @@
+---
+title: MemoryDB KV (Valkey)
+description: Keep the KV in a durable Amazon MemoryDB (Valkey) cluster with IAM authentication inside your VPC.
+---
+
+The KV port (rate-limit counters, caches, and the erasure suppression list and drain markers) can live in Amazon MemoryDB
+for Valkey instead of DynamoDB. The `kv-redis` adapter speaks the Redis protocol over TLS and authenticates with a
+short-lived IAM token, so no password or secret exists. It is the durable sibling of the
+[ElastiCache KV](/docs/aws/elasticache-kv): MemoryDB writes to a Multi-AZ transaction log before it acknowledges, so
+acknowledged writes survive a node or availability-zone failure. The example stacks are `stacks/aws-memorydb.ts` (errtraq
+creates the cluster in your VPC), `stacks/aws-memorydb-created-vpc.ts` (errtraq creates the network too) and
+`stacks/aws-memorydb-existing.ts` (you already run one).
+
+<Callout type="warn">
+Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
+the hour). With `vpcAttach: "required"` on the Lambda platform (as the example stacks set) only the functions that hold
+the KV join the VPC, so the notifier, which holds none, keeps its internet egress and needs no NAT for alert webhooks.
+Keep the default `vpcAttach: "all"` if another backend (a SQL database) is reachable only inside the VPC. Those functions
+need a NAT gateway or VPC endpoints to reach SQS, S3, DynamoDB and Secrets Manager, and the `api` role needs egress to an
+OIDC issuer's JWKS; use inline `jwks` where there is no NAT. Test the network in a real account first.
+</Callout>
+
+## MemoryDB or ElastiCache Serverless
+
+| | ElastiCache Serverless (Valkey) | MemoryDB (Valkey) |
+| --- | --- | --- |
+| Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify) | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify) |
+| Billing | Stored GB-hours plus ECPUs; no instance floor, so an idle small stack costs a few USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month, plus data-written charges (verify) |
+| Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
+| Use it for | Rate-limit counters and caches, which tolerate loss | A stack that needs the KV to keep what it was told, such as the erasure suppression list and drain markers |
+
+A lost erasure suppression entry could let erased data be ingested again, so a stack with a subject index and erasure
+should use MemoryDB (or a persistent KV such as DynamoDB or Firestore) rather than ElastiCache Serverless. Prices are
+orders of magnitude only `(verify)`: check the AWS pricing calculator for your region before you choose.
+
+## Create the network too
+
+`vpc: { created: {} }` makes the stack create the VPC (the `private-network` module, under the cluster module): two
+private subnets in two zones, free gateway endpoints for S3 and DynamoDB, interface endpoints for SQS and Secrets
+Manager (about 0.01 USD per hour per endpoint per zone), and a function security group with no ingress. The platform
+takes its network from the cluster module's outputs. See `stacks/aws-memorydb-created-vpc.ts`.
+
+```ts
+platform: awsLambda({
+  vpcAttach: "required",
+  vpcSubnetIds: output("kv", "subnet_ids"),
+  vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+}),
+kv: memorydbKv({ region: "us-east-1", vpc: { created: {} } }),
+```
+
+<Callout type="warn">
+`nat` is **off by default**. `vpc: { created: { nat: true } }` adds one public subnet, an internet gateway and ONE NAT
+gateway in the first zone: about 0.045 USD per hour (roughly 33 USD a month) plus 0.045 USD per GB processed, and a
+single-zone dependency. Without it the functions in the VPC reach AWS only through the endpoints, so the `api` role
+cannot fetch an OIDC issuer's JWKS and no function can call an external host.
+</Callout>
+
+## Create the cluster
+
+```ts
+import { memorydbKv } from "@moriyoshi/errtraq-kv-redis/memorydb/stack";
+
+platform: awsLambda({
+  vpcAttach: "required",
+  vpcSubnetIds: variable("SUBNETS"),
+  vpcSecurityGroupIds: variable("SECURITY_GROUPS"),
+}),
+kv: memorydbKv({
+  region: "us-east-1",
+  vpc: {
+    vpcId: variable("VPC_ID"),
+    subnetIds: variable("SUBNETS"),
+    securityGroupIds: variable("SECURITY_GROUPS"),
+  },
+}),
+```
+
+- Give the platform and the cluster the **same** subnets and security groups. Validation requires the platform's
+  `vpcSubnetIds` and `vpcSecurityGroupIds` (variables, literals or the cluster module's outputs) and reports a clear error
+  when they are missing; it cannot check that they are the cluster's own.
+- The module creates the MemoryDB cluster (Valkey, TLS on, one shard with one replica of `db.t4g.small` by default), a
+  subnet group, its security group (port 6379 from the listed function security groups only, never a CIDR), an
+  IAM-authenticated user, and an ACL that lists that user. A cluster must have an ACL, and the built-in `open-access` ACL
+  cannot be used with IAM users (verify).
+- The user's access string switches the user on, starts from `-@all` and allows `GET`, `SET`, `DEL`, `EVAL`, `INCRBY`
+  and `PEXPIRE` (what the adapter and its counter script run) plus the connection housekeeping the cluster client needs.
+  With `keyPrefix` it allows only keys that start with the prefix.
+- Every function that holds the KV gets `memorydb:Connect` on exactly two ARNs, the cluster and the user. IAM does not
+  separate reads, writes and deletes: the user's ACL is the limit.
+- The function's endpoint, cluster name and user arrive as the environment variables `ERRTRAQ_KV_REDIS_HOST`,
+  `ERRTRAQ_KV_REDIS_PORT`, `ERRTRAQ_KV_REDIS_CACHE_NAME` (the cluster name) and `ERRTRAQ_KV_REDIS_USER`. The runtime signs
+  a token with the function's own role credentials (SigV4 presign for `memorydb`, with no `ResourceType`, verify), uses it
+  as the `AUTH` password over TLS with certificate and host name verification, and reconnects before the 12 hour
+  connection limit.
+- Options: `name` (prefix of the cluster, user and ACL names, at most 29 characters, default the stack name), `keyPrefix`,
+  `kmsKeyArn` (a customer-managed key for encryption at rest), `nodeType`, `numShards`, `numReplicasPerShard` and
+  `snapshotRetentionLimit`. With zero replicas the cluster is cheaper but a node failure interrupts the KV.
+- Cloudflare Workers is rejected: it cannot open a TCP connection into a VPC.
+
+## Use an existing cluster
+
+```ts
+kv: memorydbKv({
+  existing: {
+    host: "clustercfg.<cluster>.<id>.memorydb.<region>.amazonaws.com",
+    clusterName: "<cluster name>",
+    user: "<iam user>",
+    region: "us-east-1",
+  },
+}),
+```
+
+errtraq then creates only the `memorydb:Connect` policy for that cluster and user. The cluster must already have an
+IAM-authenticated user whose id equals its name, in an ACL attached to it, with an access string that allows the commands
+above; TLS must be on, and it must accept port 6379 from the functions' security groups. Use the DNS name, never an IP
+address: the certificate names the host.
+
+## Verify before you rely on it
+
+IAM authentication per engine version, the access-string syntax, the ARN forms of the policy, the token signing scope and
+the prices are marked `(verify)` in `infra/modules/aws/memorydb/README.md`: they have not been run against a real account.
+Run `errtraq infra generate`, read the plan, and test an ingest request in a non-production account first. Nodes bill from
+the moment the cluster exists.

@@ -7,6 +7,7 @@
     "bootstrap",
     "private-database",
     "elasticache-kv",
+    "memorydb-kv",
     "tokens-and-limits",
     "token-issuer"
   ]

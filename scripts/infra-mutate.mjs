@@ -15,6 +15,7 @@ import {
   dynamoMetadataProtection,
   elasticacheContract,
   googleRoleContract,
+  memorydbContract,
   memorystoreContract,
   privateNetworkContract,
   staticSiteContract,
@@ -213,6 +214,10 @@ try {
       throw new Error(
         `ElastiCache contract baseline failed: ${elasticacheContract(target)}`,
       );
+    if (component === "memorydb" && memorydbContract(target).length)
+      throw new Error(
+        `MemoryDB contract baseline failed: ${memorydbContract(target)}`,
+      );
     if (
       component === "private-network" &&
       privateNetworkContract(target).length
@@ -270,6 +275,9 @@ try {
         ? "source"
         : "",
       mutation.module === "elasticache" && elasticacheContract(target).length
+        ? "source"
+        : "",
+      mutation.module === "memorydb" && memorydbContract(target).length
         ? "source"
         : "",
       mutation.module === "private-network" &&

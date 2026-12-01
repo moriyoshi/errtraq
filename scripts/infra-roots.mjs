@@ -30,6 +30,9 @@ import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
 import elasticache from "../stacks/aws-elasticache.ts";
 import elasticacheCreatedVpc from "../stacks/aws-elasticache-created-vpc.ts";
 import elasticacheExisting from "../stacks/aws-elasticache-existing.ts";
+import memorydb from "../stacks/aws-memorydb.ts";
+import memorydbCreatedVpc from "../stacks/aws-memorydb-created-vpc.ts";
+import memorydbExisting from "../stacks/aws-memorydb-existing.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
@@ -304,6 +307,10 @@ export const fixtures = {
   "elasticache-existing": elasticacheExisting,
   // KV slice 3: the same cache in a VPC the stack creates; only the KV-holding functions attach.
   "elasticache-created-vpc": elasticacheCreatedVpc,
+  // KV slice 7: MemoryDB (Valkey) with IAM: operator VPC, a created VPC, and an existing cluster.
+  memorydb,
+  "memorydb-existing": memorydbExisting,
+  "memorydb-created-vpc": memorydbCreatedVpc,
   "postgres-vpc": variant(shared, {
     recordMode: "direct",
     store: postgres({
@@ -1166,8 +1173,11 @@ override_data {
       : "";
   // The cache module's computed endpoint and the account behind its connect policy are mocked.
   const kvModule = stack.kv.infra.module;
+  const memorydbModule =
+    kvModule.provider === "aws" && kvModule.component.startsWith("memorydb");
   const elasticacheKv =
-    kvModule.provider === "aws" && kvModule.component.startsWith("elasticache");
+    kvModule.provider === "aws" &&
+    (kvModule.component.startsWith("elasticache") || memorydbModule);
   const kvOverride = elasticacheKv
     ? `
 override_data {
@@ -1187,28 +1197,46 @@ override_resource {
     endpoint = [{ address = "${stack.name}-kv.serverless.use1.cache.amazonaws.com", port = 6379 }]
   }
 }`
-          : ""
+          : kvModule.component === "memorydb"
+            ? `
+override_resource {
+  target = module.kv.aws_memorydb_cluster.this
+  values = {
+    arn              = "arn:aws:memorydb:us-east-1:123456789012:cluster/${stack.name}-kv"
+    cluster_endpoint = [{ address = "clustercfg.${stack.name}-kv.abc123.memorydb.us-east-1.amazonaws.com", port = 6379 }]
+  }
+}`
+            : ""
       }`
     : "";
-  // Every function that holds a KV grant is allowed elasticache:Connect on the cache and its user,
+  // Every function that holds a KV grant is allowed elasticache:Connect (memorydb:Connect for MemoryDB) on the cache and its user,
   // and no function without one is.
   const cacheName =
-    kvModule.component === "elasticache"
+    kvModule.component === "elasticache" || kvModule.component === "memorydb"
       ? `${stack.name}-kv`
       : stack.kv.config.auth?.cacheName;
   const cacheUser =
-    kvModule.component === "elasticache"
+    kvModule.component === "elasticache" || kvModule.component === "memorydb"
       ? `${stack.name}-kv-iam`
       : stack.kv.config.auth?.user;
+  const connectAction = memorydbModule
+    ? "memorydb:Connect"
+    : "elasticache:Connect";
+  const connectArnPrefix = memorydbModule
+    ? "arn:aws:memorydb:us-east-1:123456789012:cluster/"
+    : "arn:aws:elasticache:us-east-1:123456789012:serverlesscache:";
+  const connectUserPrefix = memorydbModule
+    ? "arn:aws:memorydb:us-east-1:123456789012:user/"
+    : "arn:aws:elasticache:us-east-1:123456789012:user:";
   const kvAssertions = elasticacheKv
     ? `
   assert {
     condition = alltrue([${view.functions
       .map((fn) => {
         const holds = fn.policies.some((item) => item.selection === "kv");
-        return `toset([for p in module.platform.test_policies[${JSON.stringify(fn.id)}] : jsondecode(p).Statement[0].Resource if jsonencode(try(jsondecode(p).Statement[0].Action, null)) == "[\\"elasticache:Connect\\"]"]) == toset(${
+        return `toset([for p in module.platform.test_policies[${JSON.stringify(fn.id)}] : jsondecode(p).Statement[0].Resource if jsonencode(try(jsondecode(p).Statement[0].Action, null)) == "[\\"${connectAction}\\"]"]) == toset(${
           holds
-            ? `[["arn:aws:elasticache:us-east-1:123456789012:serverlesscache:${cacheName}", "arn:aws:elasticache:us-east-1:123456789012:user:${cacheUser}"]]`
+            ? `[["${connectArnPrefix}${cacheName}", "${connectUserPrefix}${cacheUser}"]]`
             : "[]"
         })`;
       })

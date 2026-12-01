@@ -423,12 +423,13 @@ describe("TCP transport: ElastiCache from the function's environment", () => {
     over: {
       bindings?: Record<string, unknown>;
       environment?: Record<string, string | undefined>;
+      auth?: Record<string, unknown>;
     } = {},
   ) {
     const seen: TcpTarget[] = [];
     const kv = create(
       {
-        config: config as never,
+        config: (over.auth ? { ...config, auth: over.auth } : config) as never,
         bindings: over.bindings ?? bindings,
         dependencies: {},
         environment: over.environment ?? environment,
@@ -464,6 +465,34 @@ describe("TCP transport: ElastiCache from the function's environment", () => {
     expect(password).toContain("X-Amz-Credential=AKIDEXAMPLE%2F");
     expect(password).toContain("us-east-1%2Felasticache%2Faws4_request");
     expect(password).toContain("X-Amz-Security-Token=session-example");
+    expect(password).not.toContain("secret-example");
+    expect(password).not.toContain("https://");
+  });
+  it("signs a MemoryDB token under the memorydb scope with no ResourceType", async () => {
+    const target = await connect({
+      bindings: {
+        ...bindings,
+        [REDIS_HOST_BINDING]:
+          "clustercfg.stack-kv.abc.memorydb.us-east-1.amazonaws.com",
+        [REDIS_CACHE_NAME_BINDING]: "stack-kv",
+      },
+      auth: { kind: "aws-iam", service: "memorydb", region: "us-east-1" },
+    });
+    expect(target.cluster).toBe(true);
+    expect(target.endpoint).toMatchObject({
+      host: "clustercfg.stack-kv.abc.memorydb.us-east-1.amazonaws.com",
+      tls: true,
+    });
+    const provider = target.endpoint.credentials as {
+      credentials(): Promise<{ username: string; password: string }>;
+    };
+    const { username, password } = await provider.credentials();
+    expect(username).toBe("stack-kv-iam");
+    expect(password).toMatch(
+      /^stack-kv\/\?Action=connect&User=stack-kv-iam&X-Amz-Expires=900&/,
+    );
+    expect(password).not.toContain("ResourceType");
+    expect(password).toContain("us-east-1%2Fmemorydb%2Faws4_request");
     expect(password).not.toContain("secret-example");
     expect(password).not.toContain("https://");
   });

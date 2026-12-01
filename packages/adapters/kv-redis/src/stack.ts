@@ -13,7 +13,7 @@ import { z } from "zod";
 /** Binding that delivers the secret: the REST token or the TCP connection URL (a secret value). */
 export const REDIS_SECRET_BINDING = "ERRTRAQ_KV_REDIS_SECRET";
 /**
- * Env bindings of a stack-created managed server (`elasticacheKv`): the module outputs, delivered
+ * Env bindings of a stack-created managed server (`elasticacheKv`, `memorydbKv`): the module outputs, delivered
  * to every role that holds the KV grant. A selection over an existing endpoint carries the same
  * values in its config instead.
  */
@@ -41,8 +41,8 @@ export const restConfigSchema = z.strictObject({
 /**
  * How a managed server is authenticated: a short-lived token is the password (ElastiCache and
  * MemoryDB IAM, Memorystore IAM). No password is ever configured. `elasticacheKv` fills this in
- * (`./elasticache-stack.ts`) and `memorystoreKv` fills in `gcp-iam` (`./memorystore-stack.ts`).
- * TODO(KV-5): `memorydbKv`.
+ * (`./elasticache-stack.ts`), `memorydbKv` fills in the MemoryDB form (`./memorydb-stack.ts`) and
+ * `memorystoreKv` fills in `gcp-iam` (`./memorystore-stack.ts`).
  */
 export const authSchema = z.discriminatedUnion("kind", [
   z.strictObject({

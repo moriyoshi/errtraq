@@ -31,7 +31,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | KV | DynamoDB | `kv-dynamodb` | `dynamoKv` |
 | KV | Firestore | `kv-firestore` | `firestoreKv` |
 | KV | Cloudflare D1 (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
-| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret, or short-lived IAM tokens for ElastiCache Serverless and Memorystore for Valkey; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack`, `elasticacheKv` from `kv-redis/elasticache/stack` (created in your VPC, or an existing cache), `memorystoreKv` from `kv-redis/memorystore/stack` (created on your network, or an existing instance); MemoryDB is planned |
+| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret, or short-lived IAM tokens for ElastiCache Serverless, MemoryDB and Memorystore for Valkey; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack`, `elasticacheKv` from `kv-redis/elasticache/stack` (created in your VPC, or an existing cache), `memorystoreKv` from `kv-redis/memorystore/stack` (created on your network, or an existing instance), `memorydbKv` from `kv-redis/memorydb/stack` (created in your VPC, or an existing cluster; durable) |
 | KV | NATS JetStream KV bucket (an existing server, 2.11 or later; function platforms with a declared reachable server) | `kv-nats` | `natsKv` from `kv-nats/stack` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
@@ -57,7 +57,7 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | Platform | Stores | Queue | Blob | KV | Archive |
 | --- | --- | --- | --- | --- | --- |
 | Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory, NATS JetStream | Filesystem | In-memory, Redis | DuckDB engine |
-| AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB, ElastiCache (Valkey, in your VPC; see [ElastiCache KV](/docs/aws/elasticache-kv)) | DuckDB engine |
+| AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB, ElastiCache (Valkey, in your VPC; see [ElastiCache KV](/docs/aws/elasticache-kv)), MemoryDB (Valkey, durable; see [MemoryDB KV](/docs/aws/memorydb-kv)) | DuckDB engine |
 | Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore, Memorystore (Valkey, on your network; see [Memorystore KV](/docs/gcp/memorystore-kv)) | not yet |
 | Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
 | Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | DuckDB engine, workload identity only (see [archive on Kubernetes](/docs/kubernetes/archive)) |

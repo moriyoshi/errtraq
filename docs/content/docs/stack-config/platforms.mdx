@@ -32,16 +32,16 @@ those minus `record`, each as its own function.
 | `logLevel` | `info` | Minimum application log level: `debug`, `info`, `warn`, or `error`; accepts a string `variable()`. Terraform delivers the reserved `ERRTRAQ_LOG_LEVEL` to every function. |
 | `runtime` | `nodejs26.x` | Lambda runtime: `nodejs26.x` or `nodejs22.x`. Keep `nodejs22.x` only for existing deployments (22 is deprecated 2027-05-30, 26 on 2029-04-30). Bundles target the matching Node major. |
 | `vpcSubnetIds`, `vpcSecurityGroupIds` | none | Place functions in a VPC. Set both. Accepts literals, `variable()` references, or `output()` references to a module that creates the network (the [ElastiCache KV](/docs/aws/elasticache-kv) with `vpc: { created: {} }`). Required when an adapter that needs the VPC is selected. |
-| `vpcAttach` | `all` | `all`: every function joins the VPC. `required`: only the functions holding an adapter that needs the VPC (ElastiCache) join, and the rest (the alert notifier) keep their internet egress. Use `required` only when every other backend is reachable outside the VPC (DynamoDB, SQS, S3); with a VPC-only database keep `all`, or the functions left outside lose it. |
+| `vpcAttach` | `all` | `all`: every function joins the VPC. `required`: only the functions holding an adapter that needs the VPC (ElastiCache, MemoryDB) join, and the rest (the alert notifier) keep their internet egress. Use `required` only when every other backend is reachable outside the VPC (DynamoDB, SQS, S3); with a VPC-only database keep `all`, or the functions left outside lose it. |
 | `artifactBucket` | none | Existing same-region S3 bucket for content-addressed ZIPs, uploaded by Terraform. Without it ZIPs upload directly and the CLI rejects ZIPs above 50 MB. |
 | `bootstrapSecretName` | none | Required with the `bootstrap` role, invalid without it. |
 | `tokenIssuer` | none | The [token issuer](/docs/aws/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
 | `alarmTopicArn` | none | Existing SNS topic notified by function alarms. |
 
 The platform itself creates no VPC, subnets, security groups, NAT gateway or endpoints; it attaches functions to the
-ones you name. The ElastiCache KV can create a network for you (no NAT by default). **A function in a VPC has no
+ones you name. The ElastiCache and MemoryDB KVs can create a network for you (no NAT by default). **A function in a VPC has no
 internet egress** without a NAT gateway or endpoints: alert webhooks, OIDC JWKS fetches and any external API fail. The
-notifier holds no KV, so with an ElastiCache KV it stays outside the VPC.
+notifier holds no KV, so with an ElastiCache or MemoryDB KV it stays outside the VPC.
 
 {/* TODO(docs): document cron retry options, the lambda-app alarms, and per-role queue trigger settings. */}
 

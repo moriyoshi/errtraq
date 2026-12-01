@@ -1,0 +1,60 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`MemoryDB KV example stacks > matches the generated Terraform of the created VPC 1`] = `
+{
+  "insideTheVpc": [
+    "api",
+    "ingest",
+    "record",
+  ],
+  "kv": {
+    "create_network": true,
+    "key_prefix": "",
+    "kms_key_arn": null,
+    "name": "aws-memorydb-created-vpc",
+    "network_nat": false,
+    "region": "us-east-1",
+    "source": "../../modules/aws/memorydb",
+    "tags": {
+      "app": "errtraq",
+    },
+  },
+  "outsideTheVpc": [
+    "consumer",
+    "cron",
+    "notifier",
+  ],
+  "platform": {
+    "vpc_security_group_ids": "\${module.kv.client_security_group_ids}",
+    "vpc_subnet_ids": "\${module.kv.subnet_ids}",
+  },
+}
+`;
+
+exports[`MemoryDB KV example stacks > matches the generated Terraform of the created cluster 1`] = `
+{
+  "kv": {
+    "client_security_group_ids": "\${var.SECURITY_GROUPS}",
+    "key_prefix": "",
+    "kms_key_arn": null,
+    "name": "aws-memorydb",
+    "region": "us-east-1",
+    "source": "../../modules/aws/memorydb",
+    "subnet_ids": "\${var.SUBNETS}",
+    "tags": {
+      "app": "errtraq",
+    },
+    "vpc_id": "\${var.VPC_ID}",
+  },
+  "kvEnvironment": {
+    "ERRTRAQ_KV_REDIS_CACHE_NAME": "\${module.kv.cluster_name}",
+    "ERRTRAQ_KV_REDIS_HOST": "\${module.kv.endpoint_address}",
+    "ERRTRAQ_KV_REDIS_PORT": "\${module.kv.port}",
+    "ERRTRAQ_KV_REDIS_USER": "\${module.kv.user_name}",
+  },
+  "kvPolicies": [
+    "\${module.kv.policies["read"]["primary"]}",
+    "\${module.kv.policies["write"]["primary"]}",
+  ],
+}
+`;

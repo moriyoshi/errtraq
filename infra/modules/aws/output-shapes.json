@@ -94,6 +94,41 @@
     "ui_distribution_id": "string",
     "ui_domain_name": "string"
   },
+  "memorydb": {
+    "client_security_group_ids": ["string"],
+    "cluster_arn": "string",
+    "cluster_name": "string",
+    "endpoint_address": "string",
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    },
+    "port": "string",
+    "server_security_group_id": "string",
+    "subnet_ids": ["string", "string"],
+    "user_name": "string",
+    "vpc_id": "string"
+  },
+  "memorydb-iam-access": {
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    }
+  },
   "private-network": {
     "function_security_group_id": "string",
     "internet_egress": "string",

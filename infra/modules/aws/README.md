@@ -148,6 +148,12 @@ the same `elasticache:Connect` document on exactly the cache and user ARNs. The 
 gateway: the functions it serves are attached to the same operator-supplied subnets and lose internet egress without a
 route.
 
+The `memorydb` module (KV slice 7) creates a MemoryDB (Valkey) cluster for the KV, the durable sibling of `elasticache`:
+a subnet group, a server security group (port 6379 from the function security groups only), an IAM-authenticated user, an
+ACL that lists it, and `memorydb:Connect` on exactly the cluster and user ARNs; `create_network` reuses `private-network`
+as `elasticache` does. `memorydb-iam-access` is the policy-only twin for a cluster the operator already runs (see each
+module's README and `docs/content/docs/aws/memorydb-kv.mdx`). Nodes bill per hour.
+
 ## Web UI (static-site)
 
 `static-site` is called by `lambda-app` when CDN hosting is selected (`awsLambda({ ui: { directory, cdn: true } })`); Lambda serves the UI itself by default. It is also a module of its own with its contract test. It

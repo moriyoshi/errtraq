@@ -4434,5 +4434,236 @@
     "file": "main.tf",
     "find": "for_each = contains(keys(local.vpc_functions), each.key) ? [1] : []",
     "replace": "for_each = local.vpc_enabled ? [1] : []"
+  },
+  {
+    "id": "memorydb-broad-action",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "Action   = [\"memorydb:Connect\"]",
+    "replace": "Action   = [\"memorydb:*\"]"
+  },
+  {
+    "id": "memorydb-wildcard-cluster",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": ":cluster/${local.cluster_name}",
+    "replace": ":cluster/*"
+  },
+  {
+    "id": "memorydb-wildcard-user",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": ":user/${local.user_name}\"]",
+    "replace": ":user/*\"]"
+  },
+  {
+    "id": "memorydb-ingress-open-cidr",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "referenced_security_group_id = each.value",
+    "replace": "cidr_ipv4                   = \"0.0.0.0/0\""
+  },
+  {
+    "id": "memorydb-ingress-wide-ports",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "from_port                    = 6379",
+    "replace": "from_port                    = 0"
+  },
+  {
+    "id": "memorydb-acl-all-commands",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "-@all +get",
+    "replace": "+@all +get"
+  },
+  {
+    "id": "memorydb-acl-dangerous-command",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "+pexpire +ping",
+    "replace": "+pexpire +flushall +ping"
+  },
+  {
+    "id": "memorydb-acl-ignores-key-prefix",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "key_pattern = \"~${var.key_prefix}*\"",
+    "replace": "key_pattern = \"~*\""
+  },
+  {
+    "id": "memorydb-user-not-iam",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "type = \"iam\"",
+    "replace": "type = \"password\""
+  },
+  {
+    "id": "memorydb-acl-open-access",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "user_names = [aws_memorydb_user.iam.user_name]",
+    "replace": "user_names = [\"open-access\"]"
+  },
+  {
+    "id": "memorydb-acl-without-user",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "user_names = [aws_memorydb_user.iam.user_name]",
+    "replace": "user_names = []"
+  },
+  {
+    "id": "memorydb-cluster-without-acl",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "acl_name                 = aws_memorydb_acl.this.name",
+    "replace": "acl_name                 = \"open-access\""
+  },
+  {
+    "id": "memorydb-tls-off",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "tls_enabled              = true",
+    "replace": "tls_enabled              = false"
+  },
+  {
+    "id": "memorydb-engine-not-valkey",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "engine                   = \"valkey\"",
+    "replace": "engine                   = \"redis\""
+  },
+  {
+    "id": "memorydb-subnet-group-ignores-subnets",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "subnet_ids  = local.subnet_ids",
+    "replace": "subnet_ids  = var.subnet_ids"
+  },
+  {
+    "id": "memorydb-no-server-security-group",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "security_group_ids       = [aws_security_group.server.id]",
+    "replace": "security_group_ids       = []"
+  },
+  {
+    "id": "memorydb-write-policy-differs",
+    "module": "memorydb",
+    "file": "outputs.tf",
+    "find": "write  = { primary = local.connect_policy }",
+    "replace": "write  = { primary = jsonencode({ Version = \"2012-10-17\", Statement = [] }) }"
+  },
+  {
+    "id": "memorydb-client-groups-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "length(var.client_security_group_ids) >= 1 && length(var.client_security_group_ids) <= 5 && ",
+    "replace": "true && "
+  },
+  {
+    "id": "memorydb-key-prefix-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[A-Za-z0-9:_./-]{0,64}$\", var.key_prefix))",
+    "replace": "true"
+  },
+  {
+    "id": "memorydb-name-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,28}$\", var.name))",
+    "replace": "true"
+  },
+  {
+    "id": "memorydb-node-type-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "can(regex(\"^db\\\\.[a-z0-9]+\\\\.[a-z0-9]+$\", var.node_type))",
+    "replace": "true"
+  },
+  {
+    "id": "memorydb-engine-version-validation-dropped",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[0-9]+\\\\.[0-9]+$\", var.engine_version)) && tonumber(split(\".\", var.engine_version)[0]) >= 7",
+    "replace": "true"
+  },
+  {
+    "id": "memorydb-replicas-default-zero",
+    "module": "memorydb",
+    "file": "variables.tf",
+    "find": "default     = 1\n  validation {\n    condition     = var.num_replicas_per_shard",
+    "replace": "default     = 0\n  validation {\n    condition     = var.num_replicas_per_shard"
+  },
+  {
+    "id": "memorydb-network-always-created",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "module \"network\" {\n  count    = var.create_network ? 1 : 0",
+    "replace": "module \"network\" {\n  count    = 1"
+  },
+  {
+    "id": "memorydb-network-nat-forced",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "nat      = var.network_nat",
+    "replace": "nat      = true"
+  },
+  {
+    "id": "memorydb-created-client-group-dropped",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "[module.network[0].function_security_group_id] : var.client_security_group_ids",
+    "replace": "var.client_security_group_ids : var.client_security_group_ids"
+  },
+  {
+    "id": "memorydb-created-subnets-ignored",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "subnet_ids                = var.create_network ? module.network[0].subnet_ids : var.subnet_ids",
+    "replace": "subnet_ids                = var.subnet_ids"
+  },
+  {
+    "id": "memorydb-network-mix-allowed",
+    "module": "memorydb",
+    "file": "main.tf",
+    "find": "var.create_network ? (var.vpc_id == null && length(var.subnet_ids) == 0 && length(var.client_security_group_ids) == 0) : (var.vpc_id != null",
+    "replace": "true ? true : (var.vpc_id != null"
+  },
+  {
+    "id": "memorydb-iam-broad-action",
+    "module": "memorydb-iam-access",
+    "file": "main.tf",
+    "find": "Action   = [\"memorydb:Connect\"]",
+    "replace": "Action   = [\"memorydb:*\"]"
+  },
+  {
+    "id": "memorydb-iam-wildcard-cluster",
+    "module": "memorydb-iam-access",
+    "file": "main.tf",
+    "find": ":cluster/${var.cluster_name}",
+    "replace": ":cluster/*"
+  },
+  {
+    "id": "memorydb-iam-wildcard-user",
+    "module": "memorydb-iam-access",
+    "file": "main.tf",
+    "find": ":user/${var.user_name}\"]",
+    "replace": ":user/*\"]"
+  },
+  {
+    "id": "memorydb-iam-cluster-validation-dropped",
+    "module": "memorydb-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.cluster_name))",
+    "replace": "true"
+  },
+  {
+    "id": "memorydb-iam-user-validation-dropped",
+    "module": "memorydb-iam-access",
+    "file": "variables.tf",
+    "find": "can(regex(\"^[a-z][a-z0-9-]{0,39}$\", var.user_name))",
+    "replace": "true"
   }
 ]
