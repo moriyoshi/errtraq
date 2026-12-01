@@ -10,7 +10,8 @@ origin (the build then lists that origin in the page's `connect-src`).
 
 ## Hosting
 
-Build the UI first, then point the stack at the output. The sections below say how each platform serves it.
+[Hosting the web UI](/docs/getting-started/web-ui) covers the build, the serving rules, caching and compression, and a UI
+on another origin. In short: build the UI first, then point the stack at the output. How each platform serves it:
 
 | Platform | How the UI is served |
 | --- | --- |
@@ -18,7 +19,7 @@ Build the UI first, then point the stack at the output. The sections below say h
 | Google Cloud | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
 | Cloudflare | As the static assets of the API Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
 | Kubernetes | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
-| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`, which wins) is served at `/`. See [platforms](/docs/stack-config/platforms#standalone). |
+| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`, which wins) is served at `/`. See [hosting the web UI](/docs/getting-started/web-ui#standalone). |
 
 ## Sign-in is fixed at build time
 

@@ -44,81 +44,32 @@ pnpm seed:ui -- --dsn '<DSN line>' --token '<JWT line>'
 pnpm --filter @moriyoshi/errtraq-ui dev
 ```
 
-For an API on another origin, build with `VITE_ERRTRAQ_API_BASE=https://api.example.com`. The CSP
-`connect-src` then lists that origin, and the API must allow it through CORS (UI-a); the default
-is same origin, which needs no CORS.
-
 ## Hosting the build
 
-The build is static files; the API serves them on the same origin as `/api/0`, so no CORS is
-needed. Build first (`pnpm --filter @moriyoshi/errtraq-ui build`), then point a stack at `dist/`.
+The build is static files that the API serves on the same origin as `/api/0`. Which setting each
+platform takes, the serving rules (SPA fallback, cache and security headers, path checks),
+compression, and a UI on another origin (`VITE_ERRTRAQ_API_BASE` with `apiCorsOrigins`) are in the
+user docs: [Hosting the web UI](../../docs/content/docs/getting-started/web-ui.mdx)
+(`/docs/getting-started/web-ui` on the docs site). The sign-in pairing is in
+[Signing in to the web UI](../../docs/content/docs/auth/web-ui.mdx).
 
-**Standalone** (`errtraq dev` and the container). The platform setting `uiDirectory`, or the
-environment variable `ERRTRAQ_UI_DIR` (which wins), names the directory; the same HTTP server then
-serves it at `/`:
+Developer notes:
 
-```sh
-ERRTRAQ_UI_DIR=packages/ui/dist ERRTRAQ_DATA_DIR=.errtraq node packages/cli/dist/bin.js dev --stack stacks/local.ts
-```
+- `pnpm dev` serves the sources and `pnpm preview` serves `dist/`, both through Vite and not
+  through the errtraq handler, so the SPA fallback comes from Vite and the cache and security
+  headers of the docs page do not apply. To see the real rules, point `errtraq dev` at the build:
 
-Real files are served as they are, and any other `GET` that is not under `/api/` and accepts
-`text/html` gets `index.html` (the SPA routes), so deep links and reloads work. `/api/**` never
-falls back. `assets/*` is `Cache-Control: public, max-age=31536000, immutable`, `index.html` is
-`no-cache`, and HTML carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
-`Content-Security-Policy: frame-ancestors 'none'` (the `<meta>` CSP cannot set `frame-ancestors`).
-A path never leaves the directory: dot segments (also encoded), dotfiles, backslashes and
-symbolic links that resolve outside it are refused. A directory that is missing or has no
-`index.html` fails at startup.
+  ```sh
+  ERRTRAQ_UI_DIR=packages/ui/dist ERRTRAQ_DATA_DIR=.errtraq node packages/cli/dist/bin.js dev --stack stacks/local.ts
+  ```
 
-`stacks/local.ts` sets no `uiDirectory`; use the environment variable with it. In a stack of your
-own, `uiDirectory: "/abs/path/to/dist"` (a literal path resolves against the working directory at
-run time, and against the stack file's directory in `errtraq build`; prefer an absolute path or an
-`env()` reference). When `errtraq build` sees a literal `uiDirectory` it copies the directory into
-`<build>/ui/site`, adds `COPY ui/site /app/ui` and `ENV ERRTRAQ_UI_DIR=/app/ui` to the generated
-Dockerfile, so the container serves the UI with no further setup.
-
-`errtraq build` stores Brotli and gzip variants when they save at least 5% for compressible
-files of at least 1 KiB. Standalone, Lambda and Cloud Run negotiate stored variants, use distinct
-ETags and send `Vary: Accept-Encoding`; raw directories and older builds without variants serve
-identity. CloudFront receives identity assets and compresses at the edge.
-
-A UI served from another origin needs `apiCorsOrigins: ["https://ui.example.com"]` (exact origins)
-on the platform, and `VITE_ERRTRAQ_API_BASE` at build time.
-
-Status changes are optimistic. While a single update or a bulk operation is pending, the UI asks
-the browser to show its generic leave-page warning; it removes the listener when all writes settle.
-[Browsers may suppress the warning](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event),
-especially without user activation or on mobile. In-app navigation does not abort these requests.
-
-Status PUTs opt into [fetch keepalive](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive),
-which can let a request continue after its page closes but cannot guarantee delivery. The Fetch
-standard limits the combined in-flight keepalive request bodies to [64 KiB](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch) and
-[rejects streaming bodies](https://fetch.spec.whatwg.org/#concept-bodyinit-extract); status bodies
-are tiny JSON, not streams. A request rejected by the quota reports an error; failures roll back the optimistic
-status while the page is open. Bulk updates send batches sequentially, so leaving may prevent
-later batches from being started even if the current request survives.
-
-Keepalive preserves the explicit Bearer `Authorization` header. A cross-origin PUT and its JSON
-and Authorization headers require a [CORS preflight](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS);
-configure `apiCorsOrigins` and allow the required headers. MDN's [browser compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Request.json)
-lists basic keepalive support in Chrome 66, Firefox 133 and Safari 13; those versions are not a
-separate guarantee of keepalive with preflight. For example, [Chrome 70 rejected that combination](https://github.com/mdn/browser-compat-data/issues/16414),
-and the issue does not establish the first fixed release. Test the browsers used by a cross-origin
-deployment. A browser that ignores keepalive can still cancel a request on unload; one that rejects
-the request reports a network failure rather than silently retrying a potentially completed write.
-
-**AWS Lambda.** `ui: { directory: "../packages/ui/dist" }` serves the UI from the API function URL. The build packages the files in the ZIP or DuckDB image. Set `cdn: true` to use the private S3 bucket and CloudFront instead; `aliases`, `certificateArn`, `wafAclArn` or `priceClass` also select CloudFront. This provides custom domains, TLS, WAF, edge caching and HTTP/3. Parallel cold asset requests can start separate Lambda environments. Ingest must have a separate function URL. `errtraq build` copies the files and manifest to `<build>/ui`; `errtraq infra generate` verifies the manifest.
-
-An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
-
-**Cloud Run.** The platform setting `ui: { directory: "../packages/ui/dist" }` makes `errtraq build`
-copy the build into `<build>/ui` and the image carry it at `/app/ui`; the API service serves it
-(`ERRTRAQ_UI_DIR`), with the same rules as standalone, on the same origin as `/api/0`. Nothing runs
-while idle (no load balancer). The API must be a service without ingest (the default `split`): the
-platform rejects `ui`, `iap`, `proxyAuth`, `oidc` and `apiCorsOrigins` when they share one. Sign in
-with a JWT (`issuers`), or Identity-Aware Proxy enabled directly on the service
-(`iap: { members }` with `proxyAuth: { kind: "signed", preset: "google-iap", grants }`; the audience
-is filled in). Example: `stacks/gcp-firestore-ui.ts`.
+- The handler is `createUiHandler` in `packages/http/src/static-ui.ts`; each platform supplies a
+  file reader (`packages/platforms/*/src/ui-files.ts`, shared cases in `uiFileReaderContract` of
+  `packages/testing`). `errtraq build` copies and compresses the files in
+  `packages/cli/src/ui-build.ts`. Change the SPA fallback `Accept` rule together with the
+  CloudFront Function `infra/modules/aws/static-site/spa-rewrite.js`.
+- A stack example per platform: `stacks/aws-dynamodb-ui.ts`, `stacks/aws-dynamodb-alb-ui.ts`,
+  `stacks/gcp-firestore-ui.ts`, `stacks/cloudflare-ui.ts`.
 
 ## Getting a JWT
 
@@ -162,6 +113,29 @@ search is hidden unless the API reports `errtraq.capabilities.textSearch`.
   both themes.
 - **Raw JSON**: the event page's "Download JSON" saves the event through a `Blob` URL (revoked
   right after the click); the build's CSP allows it.
+- **Status changes are optimistic.** The row or the issue page shows the new status at once and
+  restores it if the server refuses. While a single update or a bulk operation is pending, the UI
+  asks the browser to show its generic leave-page warning (`beforeunload`) and removes the
+  listener when all writes settle. [Browsers may suppress the warning](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event),
+  especially without user activation or on mobile. In-app navigation does not abort these
+  requests.
+- **Keepalive.** Status PUTs opt into [fetch keepalive](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive),
+  which can let a request continue after its page closes but cannot guarantee delivery. The Fetch
+  standard limits the combined in-flight keepalive request bodies to [64 KiB](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch) and
+  [rejects streaming bodies](https://fetch.spec.whatwg.org/#concept-bodyinit-extract); status
+  bodies are tiny JSON, not streams. A request rejected by the quota reports an error, and failures
+  roll back the optimistic status while the page is open. Bulk updates send batches sequentially,
+  so leaving may prevent later batches from being started even if the current request survives.
+- **Keepalive and CORS.** Keepalive preserves the explicit Bearer `Authorization` header. A
+  cross-origin PUT with its JSON and Authorization headers requires a [CORS preflight](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS),
+  so configure `apiCorsOrigins` (the standalone server allows `Authorization`, `Content-Type` and
+  `If-Match`). MDN's [browser compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Request.json)
+  lists basic keepalive support in Chrome 66, Firefox 133 and Safari 13; those versions are not a
+  separate guarantee of keepalive with preflight. For example, [Chrome 70 rejected that combination](https://github.com/mdn/browser-compat-data/issues/16414),
+  and the issue does not establish the first fixed release. Test the browsers used by a
+  cross-origin deployment. A browser that ignores keepalive can still cancel a request on unload;
+  one that rejects the request reports a network failure rather than silently retrying a
+  potentially completed write.
 
 ### Keyboard shortcuts
 

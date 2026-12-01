@@ -1,4 +1,4 @@
 {
   "title": "Getting started",
-  "pages": ["local", "send-an-event", "sourcemaps", "installing"]
+  "pages": ["local", "web-ui", "send-an-event", "sourcemaps", "installing"]
 }
