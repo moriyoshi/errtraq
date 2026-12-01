@@ -1,8 +1,9 @@
 # ALB-b: real-account run plan
 
 Status: plan only (updated by ALB-a2, 2026-12-01: the two-rule layout, the function-URL replay fix, the forward-only
-variant and the capture target are built offline). Nothing here has been run against AWS. The owner reviews and approves every resource-creating
-operation, Terraform plan and apply, change to a shared listener, and destroy. Agents prepare and review; they do not
+variant and the capture target are built offline; updated 2026-12-01 with the owner's answers: the run creates its own
+disposable ALB with the provisional scaffold `scripts/aws-verify/alb-provisional/`, section 12). Nothing here has been run against AWS. The owner reviews and approves every resource-creating
+operation, Terraform plan and apply, change to a listener, and destroy. Agents prepare and review; they do not
 touch the cloud, use credentials, or run a plan or apply against a real provider. A successful offline test is not a
 run result: record results (and inconclusive checks) in a later JOURNAL entry.
 
@@ -19,64 +20,79 @@ ALB-a proved event and assertion handling with documentation-shaped fixtures onl
 Application Load Balancer can: the headers a Lambda target receives (names, casing, shape), the assertion's `exp` and
 `signer`, the listener rule and permission on a real account, browser sign-in end to end, session expiry with the UI
 open, the 1 MB behaviour, and `sentry-cli` through the function URL. The checks are the seven items of the TODO entry,
-plus the `alb-oidc` and `alb-no-rule` variants if the owner wants them (section 5.12).
+plus the variants the owner chose: Cognito (core), `alb-oidc` (5.12), forward-only (5.13) and the function URL with `urlAuth: "AWS_IAM"` (5.9). The `alb-no-rule` variant (5.11) was not requested.
 
-### 1.2 What the owner supplies (never created or modified by errtraq or this run)
+### 1.2 What the owner supplies
 
-- An **existing Application Load Balancer** and one **HTTPS listener** on it, with its certificate, and the DNS
-  record for the run host name (`$ALB_HOST`, a name under the owner's own domain; the tracked stack uses
-  `errtraq.example.com` only as a placeholder). The module refuses a non-HTTPS listener. The load balancer is the
-  owner's and already billed.
-- A **Cognito user pool**, an app client and a hosted-UI domain, with `$ALB_HOST`'s callback URL
-  (`https://$ALB_HOST/oauth2/idpresponse`) registered on the client (the ALB supports a client with or without a secret), and one test user the owner can sign in as. Allowed OAuth flow: authorization code,
-  scope `openid`.
-- Optionally, for the `alb-oidc` variant: an OIDC client (issuer, authorization, token and user-info endpoints,
-  client id and a secret) whose redirect URI is the same callback. Use a **disposable client** created for this run
-  and deleted afterwards: the secret will be in Terraform state (decision A-2).
-- The AWS identity the run uses: scoped to the run region, able to create Lambda, IAM roles, SQS, S3, DynamoDB,
-  CloudWatch Logs, and the ELBv2 target group, Lambda permission and listener rule. Use the same profile and
-  reauthentication discipline as the earlier AWS runs (section 1.5).
+Only these (the provisional scaffold, `scripts/aws-verify/alb-provisional/`, supplies everything else: the load
+balancer, its HTTPS listener, the certificate, the host name, the Cognito pool, domain, both app clients and the
+OIDC endpoints; its README has the apply order):
+
+- The **AWS profile** and **region** of the run (a disposable account if the owner has a choice), scoped to create the
+  scaffold (ELBv2, EC2 security group and read of the default VPC, ACM, Cognito) and the errtraq resources (Lambda, IAM
+  roles, SQS, S3, DynamoDB, CloudWatch Logs, the target group, permission and listener rules). Same reauthentication
+  discipline as the earlier AWS runs (section 1.5).
+- The **operator CIDR**: the operator's own address as a /32 for the scaffold's security group (443 only; there is no
+  default and nothing is open to the world).
+- The **stop time** and the **spending ceiling** (section 1.5).
+
+Nothing else is needed from the owner: the scaffold's certificate is self-signed for the load balancer's DNS name (the
+run host `$ALB_HOST`), so no domain, DNS record or existing certificate is required; the browser shows a warning to
+accept and `curl` uses `-k` for the ALB host. Optionally the owner may pass a Route53 zone and host for a DNS-validated
+certificate instead. The Cognito test user is created by the operator with the CLI after the scaffold apply (scaffold
+README); the OIDC variant uses the scaffold's app client 2 (Cognito as a generic OIDC provider), so no external IdP
+is involved.
 
 ### 1.3 What errtraq creates
 
 The `aws-dynamodb-alb-ui` stack with the shared-queue DynamoDB, SQS and S3 pieces of the example, and in addition
 (the module `infra/modules/aws/alb-lambda-target`): a Lambda target group (multi-value headers on), the
 `elasticloadbalancing.amazonaws.com` invoke permission scoped to that target group, the attachment, and with `auth`
-**one listener rule** on the owner's listener (host-header condition, `authenticate-cognito` at order 1, forward at
+**two listener rules** (ALB-a2) on the scaffold's listener (host-header condition, `authenticate-cognito` at order 1, forward at
 order 2). Without `auth` (no-rule variant) there is no rule.
 
-The run also creates, outside errtraq, a **capture target** (section 3): one small Lambda, one target group, one
-Lambda permission and one extra listener rule on the same listener. It is a separate Terraform root with its own
-state, created only after the owner approves it, and destroyed before the errtraq stack.
+The run also creates, outside errtraq, two more Terraform roots, each with its own state: the **provisional scaffold**
+(`scripts/aws-verify/alb-provisional/`: the disposable ALB, its security group, the HTTPS listener whose default action
+is a fixed 404, the self-signed certificate imported into ACM, a Cognito user pool with a hosted-UI domain and two app
+clients), applied first and destroyed last; and a **capture target** (section 3): one small Lambda, one target group,
+one Lambda permission and one extra listener rule on the scaffold's listener, created only after the owner approves it
+and destroyed before the errtraq stack. errtraq itself still creates no load balancer, listener, certificate or
+VPC.
 
 ### 1.4 Isolation
 
 Choose and export run values in the operator's shell, never in this tracked plan: `$AWS_PROFILE`, `$AWS_REGION`,
 `$ALB_STACK` (run-specific stack name, lower-case, at most 20 characters, starting with a letter and beginning with a
 prefix the owner recognizes, for example `albb` plus a short random suffix; the target group name derives from it, 32
-characters at most, and the session cookie is named `errtraq-$ALB_STACK`), `$RUN_DIR`
-(`.agents-workspace/tmp/albb/`, git-ignored; sub-directories `stack/`, `root/`, `echo/`, `captures/`, `logs/`),
-`$ALB_LISTENER_ARN`, `$ALB_HOST`, `$ALB_PRIORITY`, `$ECHO_PRIORITY`, `$POOL_ARN`, `$POOL_CLIENT_ID`,
-`$POOL_DOMAIN`, `$GRANT_SUB`, `$INGEST_HOST` (optional custom ingest origin), and for the OIDC variant
-`$OIDC_ISSUER`, `$OIDC_AUTH_ENDPOINT`, `$OIDC_TOKEN_ENDPOINT`, `$OIDC_USERINFO_ENDPOINT`, `$OIDC_CLIENT_ID` and
-`TF_VAR_alb_oidc_client_secret`. Do not echo any of them into the plan, logs or the repository. Protect state, plan
-JSON and cookie files at mode 0600 (use `umask 077`).
+characters at most, and the session cookie is named `errtraq-$ALB_STACK`; it is also the scaffold's `run_tag`),
+`$RUN_DIR` (`.agents-workspace/tmp/albb/`, git-ignored; sub-directories `scaffold/`, `stack/`, `root/`, `echo/`,
+`captures/`, `logs/`), `$ALB_PRIORITY`, `$ECHO_PRIORITY`, `$GRANT_SUB` and `$INGEST_HOST` (optional custom ingest
+origin). The scaffold provides `$ALB_LISTENER_ARN`, `$ALB_ARN`, `$ALB_HOST`, `$POOL_ARN`, `$POOL_CLIENT_ID`,
+`$POOL_DOMAIN` (the hosted-UI prefix), and for the OIDC variant `$OIDC_ISSUER`, `$OIDC_AUTH_ENDPOINT`,
+`$OIDC_TOKEN_ENDPOINT`, `$OIDC_USERINFO_ENDPOINT` and `$OIDC_CLIENT_ID`, through `run.env` written from `terraform
+output` (scaffold README; mode 0600, never committed); `TF_VAR_alb_oidc_client_secret` is read from the scaffold's
+sensitive output into the shell only, never into `run.env`. Do not echo any of them into the plan, logs or the
+repository. Protect state, plan JSON and cookie files at mode 0600 (use `umask 077`).
 
-- **State**: a separate directory per Terraform root under `$RUN_DIR` (`root/` for errtraq, `echo/` for the capture
-  target), local backend, never `infra/generated/` shared with other runs. Back up state files before any destroy.
-- **Rule priority**: before choosing, the owner lists the listener's rules read-only
-  (`aws elbv2 describe-rules --listener-arn "$ALB_LISTENER_ARN"`) and saves the full output to
-  `$RUN_DIR/listener-rules-before.json` (mode 0600). Choose `$ALB_PRIORITY` and `$ECHO_PRIORITY` (the echo rule must
-  be numerically lower than the errtraq rule so it is evaluated first, and both must be unused). Pick priorities
-  well away from existing ones; priority 1 to 50000 are valid. **errtraq never modifies, reorders or deletes an
-  existing rule**; the run lists them only. Adding a rule with a number of its own never changes another rule's
-  priority, so any rule-set difference at the end other than the run's own two rules is a finding to stop on.
-- **Host and path scope**: the errtraq rule matches only `$ALB_HOST`. The echo rule matches `$ALB_HOST` AND the path
-  `/__capture/*` AND is the only way to reach the capture function. Neither rule affects any other host the listener
-  serves. If the owner prefers, use a host name that is used by nothing else, so the run cannot change what any
-  existing user sees.
-- **Names**: every resource carries the stack tag `app = errtraq` plus a run tag `albb-run = $ALB_STACK`
-  (add it to the run's stack copy), so the inventory in section 8 can list by tag.
+- **State**: a separate directory per Terraform root under `$RUN_DIR` (`scaffold/`, `root/` for errtraq, `echo/` for
+  the capture target), local backend, never `infra/generated/` shared with other runs. Back up state files before any
+  destroy. The scaffold's state holds the self-signed certificate's private key and the OIDC client secret: disposable,
+  but treated as secret.
+- **Rule priority**: the scaffold's listener serves nothing but the run (its default action is a fixed 404 and it has no
+  other rule), so priority collisions with other users' rules cannot occur. Suggested values: `$ECHO_PRIORITY=10`
+  (lower than errtraq's, so the capture rule is evaluated first) and `$ALB_PRIORITY=100` (errtraq takes it and +1).
+  The saved-rules diff stays as a control: before the errtraq apply the owner saves
+  `aws elbv2 describe-rules --listener-arn "$ALB_LISTENER_ARN"` to `$RUN_DIR/listener-rules-before.json` (mode 0600;
+  expect only the default rule) and diffs after each apply and destroy; any difference other than the run's own rules
+  is a finding to stop on. **errtraq never modifies, reorders or deletes an existing rule.**
+- **Host and path scope**: the errtraq rules match only `$ALB_HOST`. The capture rule matches `$ALB_HOST` AND the path
+  `/__capture/*` and is the only way to reach the capture function. The host is the scaffold's own load balancer, so no
+  other user's traffic is involved.
+- **Source address**: the scaffold's security group admits only the operator CIDR on 443; the function URLs of the
+  stack stay public as designed (the replay and forgery checks of 5.10 depend on that).
+- **Names**: every resource carries the tag `albb-run = $ALB_STACK` (the scaffold sets it as a default tag; add it to
+  the errtraq run copy's `tags`; the capture root's provider tags it likewise when the run copy passes it) plus
+  `app = errtraq`, so the inventory in section 8 can list by tag.
 
 ### 1.5 Time, cost and stop time
 
@@ -84,10 +100,15 @@ Budget **3 to 4 hours** hands-on, plus buffer for DNS or certificate delays: app
 no VPC); the browser, capture and sizing checks are the bulk. The 15-minute login window and a deliberate session
 expiry (check 5.7) need waiting time; plan about an hour for those.
 
-What the run adds to the owner's bill (the ALB is already billed, and it keeps billing independent of this run):
-LCUs for the run's requests (negligible), the Lambda target groups and Lambda invocations (negligible), DynamoDB
-on-demand, SQS and S3 requests (cents), CloudWatch Logs for the five or so functions (small), and the Lambda execution
-cost of the 1 MB-response probes. Cognito and the OIDC client are the owner's. Estimate with current regional prices
+What the run adds to the owner's bill (scaffold README, rates read 2026-12-01 from the AWS pricing pages, to be
+confirmed at run time): the **ALB itself**, USD 0.0225 per ALB-hour (partial hours billed as full hours) plus USD 0.008
+per LCU-hour (one LCU is 25 new connections per second, 3,000 active connections per minute, 1 GB per hour of processed
+bytes, 0.4 GB for Lambda targets, or 1,000 rule evaluations per second, whichever is highest), so a 4 hour run is
+about USD 0.10 for the hour charge plus a few cents of LCUs, and the ALB bills for every hour until the scaffold is
+destroyed; its public IPv4 addresses (check at run time, cents per hour); Cognito (free at this size under the 10,000
+monthly-active-user free tier); the imported certificate (check at run time); the Lambda target groups and Lambda
+invocations (negligible), DynamoDB on-demand, SQS and S3 requests (cents), CloudWatch Logs for the five or so
+functions (small), and the Lambda execution cost of the 1 MB-response probes. Estimate with current regional prices
 at execution time and state the figure in the owner's approval. **A budget alert is not a spending cap**; set it
 anyway.
 
@@ -96,8 +117,8 @@ sets a calendar reminder. After it, stop creating anything and go to section 8. 
 
 - **Keep the operator machine awake** for the whole run (for example `caffeinate -dimsu` in a separate terminal). In
   G8 run 3 the machine slept twice, the session suspended and both stacks stayed up about 20 hours past the stop time.
-  The ALB is not billed by errtraq, but the rest of the stack is, and the run's two listener rules and the extra
-  Lambda target affect the owner's shared listener for as long as they stay.
+  The scaffold's load balancer is the one resource that bills while idle, and the rest of the stack bills too;
+  nothing is shared with the owner's other infrastructure, so a leftover is a cost issue, not a traffic one.
 - **Reauthentication**: SSO or scoped credentials expired mid-destroy in M3h run 3 (Terraform failed to refresh while
   cached CLI credentials still worked) and twice in G8 run 3. Check `aws sts get-caller-identity` (output not
   printed to logs) before every long wait and before destroy; reauthenticate the same profile rather than
@@ -108,7 +129,8 @@ sets a calendar reminder. After it, stop creating anything and go to section 8. 
 
 Status (ALB-a2, 2026-12-01): items 1 and 2 are built (`scripts/aws-verify/alb-capture/`: `lambda/` with `index.mjs`,
 `redact.mjs` and `patterns.mjs`; `terraform/`, a hand-written root validated offline; `check-clean.mjs`; unit tests in
-`redact.test.mjs` and `check-clean.test.mjs`, run by `pnpm test`). Items 3 to 5 stay run-time work. The capture root
+`redact.test.mjs` and `check-clean.test.mjs`, run by `pnpm test`). Item 0 (2026-12-01) is the provisional scaffold `scripts/aws-verify/alb-provisional/` (hand-written root, README,
+`.gitignore`, validated offline, nothing applied). Items 3 to 5 stay run-time work. The capture root
 takes `region`, `name`, `listener_arn`, `host`, `priority`, `errtraq_priority`, `cognito` and `expected_signer`; its
 rule must have a priority lower than errtraq's API rule (`alb.priority`), which a precondition enforces. Use:
 `node scripts/aws-verify/alb-capture/check-clean.mjs [--secret-file PATH]... [--env NAME]... FILE...`.
@@ -138,16 +160,18 @@ The owner approves each of these separately and in this order. The agent running
 
 | # | Approval | What the owner reviews |
 | --- | --- | --- |
-| A1 | Prerequisites and run values | Listener, host, pool, priority choices, listener rule list saved, stop time, cost estimate |
-| A2 | Credentials and region | Which profile and region; no production account if the owner has a choice |
+| A0 | **Scaffold plan and apply** (its own point, before anything of errtraq) | Section 4.0: the disposable ALB, security group (operator CIDR only), listener with fixed 404, certificate, Cognito pool and clients; cost estimate; stop time |
+| A1 | Run values | Priorities, listener rule list saved (only the default rule), stop time, cost estimate |
+| A2 | Credentials and region | Which profile and region; no production account if the owner has a choice (asked before A0) |
 | A3 | `terraform plan` of the errtraq stack | Full plan. See section 4.2: it must contain exactly two `aws_lb_listener_rule` creates (the API rule and the catch-all, ALB-a2) and no update or delete of any listener-attached resource it does not own |
-| A4 | **Listener rule creation (errtraq)** | Called out on its own: this changes the owner's shared listener. The owner reads both rules' host, priorities (`alb.priority` and `alb.priority + 1`, both free), actions (authenticate-cognito then forward), the API rule's path `/api/0/*` and `deny`, the shared session cookie name and cookie timeout, then approves the exact saved plan |
+| A4 | **Listener rule creation (errtraq)** | Called out on its own, although the listener is the scaffold's. The owner reads both rules' host, priorities (`alb.priority` and `alb.priority + 1`, both free), actions (authenticate-cognito then forward), the API rule's path `/api/0/*` and `deny`, the shared session cookie name and cookie timeout, then approves the exact saved plan |
 | A5 | `terraform apply` of the saved errtraq plan | Exactly the reviewed plan file; re-plan and re-approve after any change or drift |
-| A6 | Capture target plan and apply | A third listener rule on the shared listener (path `/__capture/*`), a Lambda, a target group; the Lambda source reviewed by the owner (it must log only redacted data) |
-| A7 | Each manual check that changes anything | Temporary session-cookie handling, session invalidation (5.7), changing `urlAuth` to `AWS_IAM` (no-rule variant), large test uploads |
-| A8 | `alb-oidc` variant: plan and apply | Section 5.12: secret as sensitive variable, state protection, disposable client |
-| A9 | Destroy | Newly generated destroy plans, one for the echo root, one for the errtraq root, in that order; the listener rule list afterwards |
-| A10 | Committing captures to the repository | The redacted files, after the scrub checker passes and the owner has read them (section 3.5) |
+| A6 | Capture target plan and apply | A third listener rule on the scaffold's listener (path `/__capture/*`), a Lambda, a target group; the Lambda source reviewed by the owner (it must log only redacted data) |
+| A7 | Each manual check that changes anything and each variant switch (section 4.5) | Temporary session-cookie handling, session invalidation (5.7), `urlAuth: "AWS_IAM"` (5.9), the forward-only variant (5.13), large test uploads |
+| A8 | `alb-oidc` variant: plan and apply | Section 5.12: secret as sensitive variable from the scaffold's app client 2, state protection |
+| A9 | Destroy | Newly generated destroy plans for the echo root, the errtraq root and the scaffold, in that order; the listener rule list after the first two |
+
+There is no approval for committing captures: they are not committed (section 3.4). (A10 of the earlier plan was dropped.)
 
 If a plan differs from what is described here, stop and report; do not apply.
 
@@ -215,7 +239,7 @@ in memory**, using a throwaway script that reads the token from a pipe, never pr
 
 ### 3.4 Scrub checks before anything enters the repository
 
-Run `scripts/aws-verify/alb-capture/check-clean.mjs` on every candidate file; it must report zero hits for:
+Run `scripts/aws-verify/alb-capture/check-clean.mjs` on every capture file and on every excerpt that goes into a JOURNAL note; it must report zero hits for:
 
 - JWT shapes (`eyJ`, or three base64url segments joined by dots);
 - `arn:` strings other than the placeholder target group ARN above, and any 12-digit run;
@@ -226,10 +250,14 @@ Run `scripts/aws-verify/alb-capture/check-clean.mjs` on every candidate file; it
 - the run's cookie file content and user sub (substring match against the secret files, hashed comparison not
   required: the checker reads them locally).
 
-Then the owner (A10) reads the files. Only then are they copied to
-`packages/platforms/aws-lambda/src/fixtures/captured/alb-*.json`, with the README updated to name the new files, the
-date, and the scrub, and `aws-captures.test.ts` extended with an ALB parity case (key sets of `albEvent` against the
-capture). That is a follow-up after the run, not part of it, and the capture function's raw output is never committed.
+Decision (owner, 2026-12-01): the redacted captures **stay in the run directory** (`$RUN_DIR/captures/`) and are
+never committed. The durable findings (header names and casing, shape, `exp` place and lifetime, signer form,
+encodings) go into the JOURNAL entry of section 10 as prose and small structural tables, written from the captures
+and read by the owner; the captures are deleted after the JOURNAL notes are written. Fixture files under
+`packages/platforms/aws-lambda/src/fixtures/captured/` and an ALB parity case in `aws-captures.test.ts` are a
+possible later follow-up from the JOURNAL notes, not part of this run. The scrub checker stays the gate: nothing
+leaves the capture function's output into a file, a note or a JOURNAL entry unless `check-clean.mjs` reports zero hits
+on it, and the capture function's raw output is never saved at all.
 
 ### 3.5 Anything captured that cannot be redacted
 
@@ -238,19 +266,66 @@ and length; add a rule to the redactor and re-run. Never loosen the checker.
 
 ## 4. Setup
 
+### 4.0 The scaffold (A0, its own approval point)
+
+Before anything of errtraq exists, the owner applies `scripts/aws-verify/alb-provisional/` from a copy in
+`$RUN_DIR/scaffold` with its own state (README: commands, variables, cost). The plan must show only: the load balancer,
+its security group and the ingress rules of the operator CIDR (443 only), the listener (HTTPS, default action fixed
+404), the self-signed key, certificate and its ACM import, the Cognito pool, domain and the two app clients, with data
+reads of the default VPC and subnets; the tag `albb-run = $ALB_STACK` everywhere it is supported. The owner then
+creates the test user with the CLI (README), writes `run.env` from `terraform output`, and checks in the browser that
+`https://$ALB_HOST/` answers the fixed 404 (after accepting the certificate warning). Only then the run values (A1) and
+the saved rule list (only the default rule) follow.
+
 ### 4.1 Run order summary
 
 | Order | Step | Pass criterion |
 | --- | --- | --- |
-| 1 | Prerequisites, listener rules saved, run values (A1, A2) | Rules saved; priorities free |
-| 2 | Build UI (proxy mode), build stack, generate root, init, **plan** (A3, A4) | Section 4.2 plan review passes |
-| 3 | Apply errtraq stack, repeat plan empty (A5) | Applied; second plan exit 0 |
-| 4 | Capture target plan and apply (A6) | Applied |
-| 5 | First browser sign-in; get `$GRANT_SUB` from the capture record (5.2); regrant | Browser reaches `/__capture/headers` after the Cognito login |
-| 6 | Checks 5.1 to 5.6 | Each pass criterion |
-| 7 | Checks 5.7 to 5.10 | Each pass criterion |
-| 8 | Optional variants 5.11 and 5.12 (A7, A8) | As stated |
-| 9 | Echo destroy, errtraq destroy, inventory (A9) | Section 8 |
+| 1 | AWS profile, region, operator CIDR, stop time, spending ceiling (A2, A1) | Recorded in `$RUN_DIR` |
+| 2 | **Scaffold plan and apply** (A0), test user, `run.env` | Applied; the listener answers the fixed 404; rules list saved (default only) |
+| 3 | Build UI (proxy mode), build stack, generate root, init, **plan** (A3, A4) | Section 4.2 plan review passes |
+| 4 | Apply errtraq stack, repeat plan empty (A5) | Applied; second plan exit 0 |
+| 5 | Capture target plan and apply (A6) | Applied |
+| 6 | First browser sign-in; get `$GRANT_SUB` from the capture record (5.2); regrant | Browser reaches `/__capture/headers` after the Cognito login |
+| 7 | **Variant 1, Cognito (core)**: checks 5.1 to 5.8 and 5.10, plus the JWT client of 5.6 | Each pass criterion |
+| 8 | **Variant 2, function URL `urlAuth: "AWS_IAM"`** (A7): check 5.9 | As stated; revert and re-plan empty |
+| 9 | **Variant 3, `alb-oidc`** (A8): destroy the capture root first, re-apply with the OIDC `alb` setting, check 5.12 | As stated |
+| 10 | **Variant 4, forward-only** (A7): re-apply with `alb.auth: "none"` and the token-mode UI, check 5.13 | As stated |
+| 11 | Capture destroy (if still up), errtraq destroy, scaffold destroy, inventory (A9) | Section 8 |
+
+### 4.5 Variants: one errtraq root, re-applied
+
+All four variants are **re-applies of the same errtraq root** (the run copy of the stack, edited in place and
+re-planned), not separate roots. Why this is cheaper and safer:
+
+- Only one host exists (the scaffold's load balancer name), and a second root would put a second set of rules on the
+  same host and priorities, so two roots cannot run side by side; sequential variants of one root can.
+- A re-apply changes the listener rules in place (the target group, function, tables, queue and bucket stay), so it is
+  minutes and cents rather than a second full stack, a second target group and a second set of CloudWatch groups.
+- One state to protect and one destroy plan; the secret of the OIDC variant enters only that one state, and only from
+  step 9.
+- A change of `alb.auth` replaces the rules (create and destroy at the same priorities); the plan of each re-apply is
+  reviewed like A3/A4 and must show only the rule, the API function's environment (`ERRTRAQ_AUTH_CONFIG`) and, for
+  step 8, the function URL's auth type.
+
+Order and reasons:
+
+1. **Cognito** (the stack as planned, `alb.auth.cognito` with the scaffold's `$POOL_*` and client 1). Everything else
+   depends on this and its checks need the open function URL (5.6, 5.10), so it comes first with the capture rule up.
+2. **`urlAuth: "AWS_IAM"`** next, on the Cognito configuration (`settings: { api: { urlAuth: "AWS_IAM" } }`): it changes
+   only the function URL, needs the capture rule for the ALB-path half, and must come after 5.6 and 5.10 which need the
+   open URL. Revert it before the next variant.
+3. **OIDC** next: destroy the capture root first (its rule signs in with `authenticate-cognito` under the same
+   session cookie name, which would conflict with the OIDC rule), then replace the Cognito rule action with
+   `authenticate-oidc` using the scaffold's **app client 2** (`$OIDC_*`, `TF_VAR_alb_oidc_client_secret`). The UI stays
+   in proxy mode, so no UI rebuild is needed between steps 1 to 3. The assertion's `iss` and `client` shape for OIDC are
+   read from the stack side only if the owner asks for an OIDC-capable capture root (a follow-up; mark NOT RUN
+   otherwise); the check that matters, browser sign-in end to end, uses the UI.
+4. **Forward-only** (`alb.auth: "none"`, `issuers`, no `proxyAuth`) last: it needs the **token-mode UI** (a rebuild and
+   a function update), which is why it follows the proxy-mode variants; it removes the sign-in rules and ends with one
+   plain forward rule.
+
+The `alb-no-rule` variant (5.11) was not requested; it stays optional and would be a fifth re-apply (a hand rule).
 
 ### 4.2 Plan review (A3, A4)
 
@@ -291,7 +366,7 @@ plan.
 `terraform apply tfplan`, timed; then `terraform plan -detailed-exitcode` must exit 0. Export
 `terraform output -json > $RUN_DIR/outputs.json` (mode 0600). The `alb_api_url`, `alb_target_group_arn` and
 `alb_load_balancer_arn` outputs are used by the checks. Read the listener's rules again and diff against
-`listener-rules-before.json`: the only changes are the two new rules.
+`listener-rules-before.json`: the only changes are the two new rules (the default rule is the scaffold's fixed 404).
 
 Bootstrap the stack through the CLI as in earlier AWS runs (`errtraq bootstrap --remote`, see the AWS bootstrap
 page), with the organization and project slugs in `$ERRTRAQ_ORG` and `$ERRTRAQ_PROJECT`. Generate the errtraq
@@ -300,7 +375,7 @@ JWT key (`errtraq keys generate`) for the function-URL client of check 5.9; add 
 
 ### 4.4 Capture target (A6)
 
-Create it from `scripts/aws-verify/alb-capture/` into `$RUN_DIR/echo/`, with its own state. Its rule has priority
+Create it from `scripts/aws-verify/alb-capture/` into `$RUN_DIR/echo/`, with its own state, on the scaffold's listener (`$ALB_LISTENER_ARN`; the capture root's `cognito` variable takes `$POOL_ARN`, `$POOL_CLIENT_ID` and `$POOL_DOMAIN`; add the tag `albb-run` to its provider's default tags in the run copy). Its rule has priority
 `$ECHO_PRIORITY` (lower than `$ALB_PRIORITY`), conditions `host_header = $ALB_HOST` and `path_pattern = /__capture/*`,
 and the same `authenticate-cognito` block as the errtraq rule. Review as in 4.2: exactly one new rule (priority below `$ALB_PRIORITY`), a lambda
 target group with multi-value headers on, a permission scoped to the target group, a function with a 1 day log
@@ -371,7 +446,7 @@ the preset would reject every real assertion and the design needs a code change 
 
 - The derived record's `matchesLoadBalancerArn` must be `true` (the capture function is configured with
   `EXPECTED_SIGNER` set by the operator to `$(terraform output -raw alb_load_balancer_arn)`, passed through its own
-  Terraform variable; it is the owner's load balancer ARN, in state of the echo root only).
+  Terraform variable; it is the scaffold's load balancer ARN, in state of the echo root only).
 - That the errtraq API function's own signer value equals it: from the errtraq root `terraform output -raw
   alb_load_balancer_arn` against `aws lambda get-function-configuration` for the API function's
   `ERRTRAQ_AUTH_CONFIG` `signer` (read it into a shell variable and compare, never print).
@@ -496,9 +571,9 @@ found in (a); if (a) shows the ALB's real boundary is larger than 1,000,000 (2^2
 most 4.8%: record it and decide whether to raise `ALB_RESPONSE_LIMIT_BYTES`. FAIL if there is a response size between
 the guard's accept threshold and the ALB's refusal (the ALB's failure is then what the user sees).
 
-### 5.9 The API function URL with `urlAuth: "AWS_IAM"` (no-rule variant, optional; decision A-3)
+### 5.9 The API function URL with `urlAuth: "AWS_IAM"` (requested; decision A-3; variant 2 of section 4.5)
 
-Only if the owner wants it (A7). In the run copy add `settings: { api: { urlAuth: "AWS_IAM" } }`, plan, review,
+(A7.) In the run copy add `settings: { api: { urlAuth: "AWS_IAM" } }`, plan, review,
 apply. Observe: an unsigned request to the function URL is 403; a SigV4-signed one with the run's credentials
 reaches the function; a JWT client such as `sentry-cli` (which cannot sign SigV4) is locked out, **by design**; the
 ALB path keeps working because the ALB invokes the function through the permission, not the URL. This documents the
@@ -532,21 +607,22 @@ ignored and the request falls through to a Bearer JWT (design doc, ALB-a2). With
 Pass: 1, 2 (both halves) and 3 are 401 or 200 as stated; no response body or log line contains the assertion or key
 material (check the function's log group for the substring `eyJ` using a count only, no output).
 
-### 5.11 The `alb-no-rule` variant (optional)
+### 5.11 The `alb-no-rule` variant (optional; not requested by the owner, 2026-12-01)
 
-Only if the owner wants it (A7). A separate stack name, apply the `alb-no-rule` root (no rule is created), then the
+Only if the owner asks for it later (A7). A separate stack name, apply the `alb-no-rule` root (no rule is created), then the
 owner creates their own `authenticate-cognito` rule forwarding to the output `alb_target_group_arn` (a **third**
-rule on the shared listener, created by hand or by a small Terraform root of the owner's; record it). Confirm: the
+rule on the scaffold's listener, created by hand or by a small Terraform root of the owner's; record it). Confirm: the
 plan creates no `aws_lb_listener_rule`; the target group exists and has no listener rule until the owner's; after
 the owner's rule exists, check 5.2 works unchanged. Destroy order: the owner's rule first, then the stack.
 
-### 5.12 The `alb-oidc` variant and the client secret (optional; decision A-2)
+### 5.12 The `alb-oidc` variant and the client secret (requested; decision A-2; variant 3 of section 4.5)
 
-Only if the owner wants it (A8). Use a disposable OIDC client, never a shared one.
+(A8.) The OIDC client is the scaffold's app client 2 (Cognito as a generic OIDC provider, with a secret, disposable,
+deleted with the scaffold); the issuer and endpoints come from `run.env`.
 
-1. Export the secret in the operator's shell only: `export TF_VAR_alb_oidc_client_secret=...`
-   (`read -s`, never written to a file, never on a command line, never in shell history). Use a separate stack name
-   and state directory.
+1. Export the secret in the operator's shell only: `export TF_VAR_alb_oidc_client_secret="$(terraform output -raw
+   oidc_client_secret)"` run in the scaffold directory (never written to a file, never on a command line, never in
+   shell history, never in `run.env`). Same errtraq state directory as the other variants (section 4.5).
 2. Confirm the variable is declared `sensitive: true` in the generated root (the stack validation refuses otherwise)
    and that the plan output shows it as `(sensitive value)`.
 3. **Confirm the secret is in state and nowhere else.** After apply:
@@ -561,14 +637,14 @@ Only if the owner wants it (A8). Use a disposable OIDC client, never a shared on
      (the secret is part of the action), so the owner knows who can read it from the listener rule.
 4. Sign in through the OIDC IdP in a browser, as 5.2. Assertion `iss` and `client` in the header describe the
    IdP: record their shape.
-5. Destroy: after the destroy, delete the state file securely (owner's decision), revoke the disposable client's
-   secret at the IdP.
+5. Destroy: after the destroy, delete the state files (errtraq root and scaffold) securely (owner's decision); the
+   secret disappears at the IdP with the scaffold's app client.
 
 Pass: the secret is in state only, and every other place has a count of 0; sign-in works. FAIL on any other location.
 
-### 5.13 The `alb-forward` variant (optional; ALB-a2, owner request)
+### 5.13 The `alb-forward` variant (requested; ALB-a2; variant 4 of section 4.5)
 
-Only if the owner wants it (A7). A separate stack name and the `alb-forward` root (`alb.auth: "none"`, `issuers`, no
+(A7.) The same errtraq root re-applied, shaped like the `alb-forward` root (`alb.auth: "none"`, `issuers`, no
 `proxyAuth`; the UI built in token mode, the default). Confirm: the plan creates exactly **one**
 `aws_lb_listener_rule` (`api["forward"]`, host condition, priority `$ALB_PRIORITY`, one `forward` action, no
 authenticate action) and `ERRTRAQ_AUTH_CONFIG` has no `proxy`; a JWT client (the errtraq key of 5.6) reaches
@@ -595,9 +671,10 @@ Likely failures and what they mean:
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| `redirect_mismatch` at the hosted UI | callback URL on the app client lacks `https://$ALB_HOST/oauth2/idpresponse` | owner fixes the client, no errtraq change |
+| `redirect_mismatch` at the hosted UI | callback URL on the app client lacks `https://$ALB_HOST/oauth2/idpresponse` (the scaffold sets it from the ALB's DNS name; a Route53 host differs) | fix the scaffold variable and re-apply it, no errtraq change |
 | Apply fails on the rule: priority in use | collision with an existing rule | pick another priority, re-plan, new approval; do not touch the existing rule |
-| Apply fails `ValidationError` on the rule action | hosted UI domain is a prefix vs a full domain; the module passes `domain` as given | owner confirms `$POOL_DOMAIN` form; record the exact accepted form as a finding for `alb.mdx` |
+| Apply fails `ValidationError` on the rule action | hosted UI domain is a prefix vs a full domain; the module passes `domain` as given (`$POOL_DOMAIN` is the prefix) | record the exact accepted form as a finding for `alb.mdx`; a client without a secret rejected for `authenticate-cognito` is a finding for the scaffold (README) |
+| Browser certificate warning, `curl` SSL error on the ALB host | the scaffold's certificate is self-signed | accept it in the browser, `curl -k` for the ALB host only; expected |
 | Apply fails on the permission | `source_arn` form (`aws_lb_target_group` ARN) | record the error; part of TODO item 5 |
 | 502 with no body from the ALB at once | the target group has no healthy target or lacks permission, or the function error | check the Lambda log group, the permission and the attachment |
 | `x-amzn-oidc-data` missing at the function | the listener rule has no authenticate action in front of the forward, or the capture rule is evaluated before the sign-in rule | check the rule order and priorities |
@@ -613,30 +690,37 @@ Anything inconclusive is recorded as inconclusive, not as a pass.
 Time-box: begin at the stop time at the latest. The owner approves each destroy plan.
 
 1. Remove temporary state: delete the cookie file, restore any `urlAuth` change (5.9) and the temporary variant
-   (5.11, 5.12) before destroying.
-2. **The listener rules first.** Destroy the capture root (`$RUN_DIR/echo`) with a new `terraform plan -destroy`
-   reviewed by the owner: it must show only the capture Lambda, target group, permission, the rule, the log group and
-   the role. Then destroy the errtraq root: the plan must show the errtraq listener rule among its destroys. Verify
-   after each that the **listener's rules are exactly `listener-rules-before.json`**: re-run
-   `aws elbv2 describe-rules`, compare the rule ARNs, priorities, conditions and actions of every pre-existing rule
-   (a diff over a normalized, sorted form) and record the result. Any other difference is an incident for the owner.
-   If the errtraq rule remains after a failed destroy, the owner removes **only that rule** (known ARN from the state)
-   by hand with `aws elbv2 delete-rule`, after approval, and logs it.
+   (5.11) before destroying. The errtraq root is whatever variant was applied last (forward-only, step 10).
+2. **The listener rules first.** Destroy the capture root (`$RUN_DIR/echo`, unless step 9 already did) with a new
+   `terraform plan -destroy` reviewed by the owner: it must show only the capture Lambda, target group, permission,
+   the rule, the log group and the role. Then destroy the errtraq root: the plan must show the errtraq listener
+   rule(s) among its destroys. Verify after each that the **listener's rules are exactly `listener-rules-before.json`**
+   (only the default rule): re-run `aws elbv2 describe-rules` and compare normalized and sorted. Any other difference
+   is an incident for the owner. If an errtraq rule remains after a failed destroy, the owner removes **only that
+   rule** (known ARN from the state) by hand with `aws elbv2 delete-rule`, after approval, and logs it.
 3. Then the rest of the errtraq stack (target group, permission, functions, tables, queues, bucket: non-empty
    buckets and DynamoDB deletion protection follow the earlier runs' AWS destroy notes; the stack is `disposable`
    protection). Back up state first.
-4. For the `alb-oidc` variant: delete state and the saved plan securely, and revoke the disposable client secret.
+4. **The scaffold last**, from `$RUN_DIR/scaffold` with a new `terraform plan -destroy` reviewed by the owner: the
+   load balancer, listener, security group, certificate and key, Cognito pool, domain and clients (the pool domain must
+   go before the pool; Terraform orders it). The load balancer is the one billing resource, so this is not skipped when
+   time runs out. Delete the state files, saved plans, `run.env` and the cookie file securely (owner's decision),
+   since the scaffold's state holds the certificate's private key and the OIDC client secret.
 5. Inventory of leftovers, written to `$RUN_DIR/inventory.md` (private, names only):
-   - Terraform-owned: `terraform state list` of both roots is empty, and the resource-tagging API by tag
-     `albb-run=$ALB_STACK` shows nothing (it may keep **stale entries** for a while for deleted resources: M3h run 3);
-   - the listener's rules equal the pre-run list; the capture and errtraq target groups are gone
+   - Terraform-owned: `terraform state list` of all three roots is empty, and the resource-tagging API by tag
+     `albb-run=$ALB_STACK` (the scaffold, errtraq and capture all carry it) shows nothing (it may keep **stale entries** for a while for deleted resources: M3h run 3);
+   - the load balancer, listener, security group, ACM certificate, Cognito pool and domain of the scaffold are gone
+     (`describe-load-balancers`, `list-certificates`, `list-user-pools`, security group lookup by tag);
+   - the capture and errtraq target groups are gone
      (`describe-target-groups`), the Lambda permissions are gone with their functions;
    - CloudWatch log groups of the run's functions (Terraform-owned log groups are deleted; retained ones are not),
      including the capture function's log group which held only redacted data;
    - IAM roles and policies of the run, the function URLs, DynamoDB tables, SQS queues and the S3 bucket;
-   - the owner's items that the run needed and the owner removes: the Cognito test user, the app client callback URL
-     for the run host, the DNS record for `$ALB_HOST`, the disposable OIDC client, local files under `$RUN_DIR`;
+   - what is outside Terraform: local files under `$RUN_DIR` (state, plan files, `run.env`, the cookie file, the
+     captures once the JOURNAL notes are written), and any Route53 records if mode 2 was used (they are in the
+     scaffold's state);
    - an unfinished deletion or retention, recorded separately.
+5b. Record the final spend against the ceiling.
 6. Revoke only the run's scoped credentials with the owner's approval.
 
 ## 9. Mapping results to open items
@@ -646,7 +730,7 @@ Time-box: begin at the stop time at the latest. The owner approves each destroy 
 | TODO "ALB exposure ALB-b" (1): headers, casing, `x-amzn-oidc-identity` and accesstoken, `exp` | 5.1 and 5.3. Update `alb.mdx` (remove the "only fixtures" callout when confirmed), `docs/.../auth/web-ui.mdx` ("not been run against a real ALB"), and the `alb-fixtures.ts` header comment |
 | UI-e follow-up (TODO line "AWS ALB preset takes `exp` from the JWT header ...") | 5.3: close or file the code change; the Pomerium note stays open (not part of this run) |
 | (2) `signer` and the key URL | 5.4. Update the `aws-alb` preset note in the design doc |
-| (3) event shape, query encoding, joined headers | 5.1 and 5.5: add `fixtures/captured/alb-*.json` and parity tests in `aws-captures.test.ts`; fix `albEvent` |
+| (3) event shape, query encoding, joined headers | 5.1 and 5.5: findings go into the JOURNAL entry (captures are not committed); fix `albEvent` and add tests built from the written findings if they differ |
 | (4) oversized response, 10^6 or 2^20 | 5.8. Update `alb-limits.ts` comment and `ALB_RESPONSE_LIMIT_BYTES`, `uiFileLimitBytes`, `alb.mdx` "The 1 MB limits", design doc facts |
 | (5) permission `source_arn`, rule priority collisions, cookie sharding, session expiry with the UI open | Apply (4.3) and 5.2, 5.7, section 7. Module README and docs |
 | (6) `sentry-cli` through the function URL | 5.6 and 5.9 |
@@ -665,7 +749,9 @@ lifetime; the signer form; the query encoding; the repeated-header outcome; the 
 response to an oversized one; the cookie shard names and sizes; the session-expiry behaviour of the proxy-mode UI;
 the rule/permission apply behaviour and any provider error text; the cost and wall time actually spent; the secret
 locations found in 5.12; what the capture mechanism got right or wrong; the final listener-rule diff result; leftovers.
-Not routine progress. Then update `TODO.md` (mark the ALB-b item done or split what remained), the design doc status
+The redacted captures are deleted after this entry is written (section 3.4); the scaffold's findings (the self-signed
+certificate behaviour, `authenticate-cognito` with a secretless client, the real cost) belong in it too. Not routine
+progress. Then update `TODO.md` (mark the ALB-b item done or split what remained), the design doc status
 line, `alb.mdx` and the web-UI doc callouts, and queue the follow-ups listed in section 11.
 
 ## 11. Findings from preparing this plan: code that needs a change before the run
@@ -674,7 +760,7 @@ Observed by reading ALB-a; none is applied by this plan.
 
 1. **No capture hook exists** (and the chosen design deliberately adds none to the handler): the run needs the
    capture target of section 3, which is new offline work under `scripts/aws-verify/alb-capture/` with tests.
-   It is part of the pre-run build (1.6), not product code, and must go through the layering rules (it is a script, not
+   It is part of the pre-run build (1.6), not product code (the same holds for the provisional scaffold), and must go through the layering rules (it is a script, not
    a package under `packages`).
 2. **Resolved by ALB-a2 (check 5.7 verifies it).** The module now creates two rules: `/api/0/*` with
    `on_unauthenticated_request = "deny"` at the stack's priority and the catch-all with `authenticate` at priority + 1,
@@ -693,16 +779,17 @@ Observed by reading ALB-a; none is applied by this plan.
 7. **Resolved by ALB-a2: the replayed assertion on the function URL.** The `aws-alb` source runs only for ALB events;
    check 5.10 verifies it on the real function URL. Question 6 of section 12 is answered by the fix.
 
-## 12. Open questions for the owner
+## 12. Questions for the owner (answered 2026-12-01 unless marked open)
 
-1. Which listener, host name and Cognito pool will be used, and is there a listener or host on the load balancer
-   that nothing else serves, so the run's rules cannot change anyone's traffic?
-2. Is a second **temporary** listener rule (the capture rule, path `/__capture/*`) acceptable, in addition to the
-   errtraq rule? The alternative, an errtraq-side capture hook, is rejected in section 3.1; if the owner prefers
-   it, that is a code change and a separate slice.
-3. Which variants to run: `alb-oidc` (secret in state, with a disposable client) and `alb-no-rule` (a third rule by
-   hand)? And `urlAuth: "AWS_IAM"` (5.9)?
-4. Stop time, spending ceiling and the AWS profile and region.
-5. May the redacted captures, once checked and read by the owner, be committed as repository fixtures?
+1. ~~Which listener, host name and Cognito pool?~~ **Answered**: the run creates its own disposable ALB (the
+   provisional scaffold, `scripts/aws-verify/alb-provisional/`), so there is no existing listener to protect; its
+   listener serves nothing but the run. Host: the ALB's DNS name with a self-signed certificate (a Route53 host
+   optional); Cognito pool and clients: the scaffold's.
+2. ~~Is a temporary capture rule acceptable?~~ **Answered: yes**, the path `/__capture/*` rule of section 3.
+3. ~~Which variants?~~ **Answered**: Cognito (core), forward-only (`alb.auth: "none"`), OIDC (the scaffold's app
+   client 2) and the function URL with `urlAuth: "AWS_IAM"`; order in section 4.5. `alb-no-rule` not requested.
+4. **OPEN: the AWS profile, region, operator CIDR, stop time and spending ceiling.** These are the only open items.
+5. ~~May the redacted captures be committed?~~ **Answered: no.** They stay in the run directory and are deleted after
+   the JOURNAL notes are written; the scrub checker remains the gate (section 3.4).
 6. (Answered by ALB-a2: the assertion is ignored on the function URL, so no exposure remains and `AWS_IAM` stays
    optional.)

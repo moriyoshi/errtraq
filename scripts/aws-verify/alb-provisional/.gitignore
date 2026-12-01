@@ -1,0 +1,12 @@
+# Disposable run state: holds the self-signed certificate's private key and the OIDC client secret.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.json
+run.env
+*.auto.tfvars
+terraform.tfvars
+crash.log
