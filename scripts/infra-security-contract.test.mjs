@@ -663,10 +663,94 @@ describe("ALB target contract", () => {
     expect(
       mutated(
         "main.tf",
-        'user_pool_domain           = action.value.domain\n        on_unauthenticated_request = "authenticate"',
-        'user_pool_domain           = action.value.domain\n        on_unauthenticated_request = "allow"',
+        'on_unauthenticated_request = each.value.on_unauthenticated_request\n        scope                      = "openid"\n        session_cookie_name        = local.session_cookie_name\n      }\n    }\n  }\n  dynamic "action" {\n    for_each = var.auth == null ? [] : (var.auth.oidc',
+        'on_unauthenticated_request = "allow"\n        scope                      = "openid"\n        session_cookie_name        = local.session_cookie_name\n      }\n    }\n  }\n  dynamic "action" {\n    for_each = var.auth == null ? [] : (var.auth.oidc',
       ),
-    ).toEqual(["unauthenticated requests must be sent to sign in"]);
+    ).toEqual([
+      "both sign-in actions must take on_unauthenticated_request from the rule",
+    ]);
+  });
+  it("flags the two-rule layout going wrong: a swapped deny, a missing API rule, a shared priority", () => {
+    const api =
+      'api_calls = { priority = var.priority, paths = ["/api/0/*"], on_unauthenticated_request = "deny" }';
+    expect(
+      mutated(
+        "main.tf",
+        'paths = ["/api/0/*"], on_unauthenticated_request = "deny"',
+        'paths = ["/api/0/*"], on_unauthenticated_request = "authenticate"',
+      ),
+    ).toEqual([
+      "the API rule must match /api/0/* and deny unauthenticated requests",
+    ]);
+    expect(
+      mutated(
+        "main.tf",
+        'paths = [], on_unauthenticated_request = "authenticate"',
+        'paths = [], on_unauthenticated_request = "deny"',
+      ),
+    ).toEqual([
+      "the catch-all rule must match the host only and send unauthenticated requests to sign in",
+    ]);
+    expect(mutated("main.tf", `${api}\n`, "")).toEqual([
+      "the rules are api_calls and catch_all with auth, one forward rule with forward_only, none otherwise",
+    ]);
+    expect(
+      mutated(
+        "main.tf",
+        "catch_all = { priority = var.priority + 1,",
+        "catch_all = { priority = var.priority,",
+      ),
+    ).toEqual([
+      "the catch-all rule must come after the API rule (priority + 1)",
+    ]);
+    expect(mutated("main.tf", 'paths = ["/api/0/*"]', "paths = []")).toEqual([
+      "the API rule must match /api/0/* and deny unauthenticated requests",
+    ]);
+  });
+  it("flags a forward-only rule that signs in, is missing or shares the API rule's priority", () => {
+    expect(
+      mutated(
+        "main.tf",
+        "for_each = var.auth == null ? [] : (var.auth.cognito",
+        "for_each = var.auth == null ? [1] : (var.auth.cognito",
+      ),
+    ).toEqual([
+      "a sign-in action may exist only when auth is given (never in forward-only mode)",
+    ]);
+    expect(
+      mutated(
+        "main.tf",
+        'forward = { priority = var.priority, paths = [], on_unauthenticated_request = "" }\n',
+        "",
+      ),
+    ).toEqual([
+      "the rules are api_calls and catch_all with auth, one forward rule with forward_only, none otherwise",
+    ]);
+    expect(
+      mutated(
+        "main.tf",
+        "forward = { priority = var.priority, paths = []",
+        "forward = { priority = var.priority + 1, paths = []",
+      ),
+    ).toEqual([
+      "the forward-only rule must match the host only at the stack's priority and carry no sign-in setting",
+    ]);
+    expect(
+      mutated(
+        "main.tf",
+        'forward = { priority = var.priority, paths = [], on_unauthenticated_request = ""',
+        'forward = { priority = var.priority, paths = [], on_unauthenticated_request = "authenticate"',
+      ),
+    ).toEqual([
+      "the forward-only rule must match the host only at the stack's priority and carry no sign-in setting",
+    ]);
+    expect(
+      mutated(
+        "variables.tf",
+        "condition     = !var.forward_only || var.auth == null",
+        "condition     = true",
+      ),
+    ).toEqual(["forward_only and auth must be exclusive"]);
   });
   it("flags a shared session cookie and a secret that is not sensitive", () => {
     expect(

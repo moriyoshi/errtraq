@@ -299,6 +299,38 @@ export const fixtures = {
       settings: { api: { urlAuth: "AWS_IAM" } },
     }),
   }),
+  // A forward-only rule: the stack adds one rule for the host, no sign-in at the load balancer and no
+  // proxy assertion; the API signs callers in with JWT issuers (the UI is built in token mode).
+  "alb-forward": variant(albExample, {
+    platform: awsLambda({
+      ...Object.fromEntries(
+        Object.entries(albExample.platform.config).filter(
+          ([key]) => key !== "proxyAuth",
+        ),
+      ),
+      alb: {
+        listenerArn: variable("alb_listener_arn"),
+        host: "errtraq.example.com",
+        priority: 100,
+        auth: "none",
+      },
+      issuers: [
+        {
+          issuer: "https://idp.example.com",
+          audience: "errtraq",
+          jwksUri: "https://idp.example.com/.well-known/jwks.json",
+          grants: [
+            {
+              claim: "sub",
+              value: "00000000-0000-0000-0000-000000000000",
+              org: "errtraq",
+              scopes: ["event:read"],
+            },
+          ],
+        },
+      ],
+    }),
+  }),
   "config-refs": variant(shared, {
     store: {
       ...shared.store,
@@ -628,7 +660,7 @@ output "test_alb" {
     target_group = { name = aws_lb_target_group.api.name, type = aws_lb_target_group.api.target_type, multi_value = aws_lb_target_group.api.lambda_multi_value_headers_enabled }
     permission   = { principal = aws_lambda_permission.alb.principal, action = aws_lambda_permission.alb.action, function_name = aws_lambda_permission.alb.function_name, source_arn = aws_lambda_permission.alb.source_arn }
     attachment   = { target_id = aws_lb_target_group_attachment.api.target_id, target_group_arn = aws_lb_target_group_attachment.api.target_group_arn }
-    rules        = [for r in aws_lb_listener_rule.api : { listener_arn = r.listener_arn, priority = r.priority, hosts = sort(flatten([for c in r.condition : [for h in c.host_header : tolist(h.values)]])), actions = sort([for a in r.action : "\${a.order}:\${a.type}"]) }]
+    rules        = [for r in aws_lb_listener_rule.api : { listener_arn = r.listener_arn, priority = r.priority, hosts = sort(flatten([for c in r.condition : [for h in c.host_header : tolist(h.values)]])), paths = sort(flatten([for c in r.condition : [for p in c.path_pattern : tolist(p.values)]])), actions = sort([for a in r.action : "\${a.order}:\${a.type}"]), unauthenticated = flatten([for a in r.action : concat([for x in a.authenticate_cognito : x.on_unauthenticated_request], [for x in a.authenticate_oidc : x.on_unauthenticated_request])]), cookies = sort(flatten([for a in r.action : concat([for x in a.authenticate_cognito : x.session_cookie_name], [for x in a.authenticate_oidc : x.session_cookie_name])])) }]
   }
 }
 `;
@@ -1198,19 +1230,45 @@ export function prepareRoot(parent, name, version) {
           target_id: `arn:aws:lambda:us-east-1:123456789012:function:${albApi.id}`,
           target_group_arn: albTargetGroup,
         },
-        rules: albConfig.auth
-          ? [
-              {
-                listener_arn: render(albConfig.listenerArn, "platform"),
-                priority: albConfig.priority,
-                hosts: [albConfig.host],
-                actions: [
-                  `1:authenticate-${"cognito" in albConfig.auth ? "cognito" : "oidc"}`,
-                  "2:forward",
-                ],
-              },
-            ]
-          : [],
+        // The API rule (deny, so an XHR without a session gets a 401) comes first, then the catch-all
+        // that signs page navigations in; the probe lists them in key order (api_calls, catch_all).
+        // With auth "none" the one rule only forwards.
+        rules:
+          albConfig.auth === "none"
+            ? [
+                {
+                  listener_arn: render(albConfig.listenerArn, "platform"),
+                  hosts: [albConfig.host],
+                  paths: [],
+                  priority: albConfig.priority,
+                  actions: ["2:forward"],
+                  unauthenticated: [],
+                  cookies: [],
+                },
+              ]
+            : albConfig.auth
+              ? [
+                  {
+                    paths: ["/api/0/*"],
+                    priority: albConfig.priority,
+                    unauthenticated: ["deny"],
+                  },
+                  {
+                    paths: [],
+                    priority: albConfig.priority + 1,
+                    unauthenticated: ["authenticate"],
+                  },
+                ].map((rule) => ({
+                  listener_arn: render(albConfig.listenerArn, "platform"),
+                  hosts: [albConfig.host],
+                  actions: [
+                    `1:authenticate-${"cognito" in albConfig.auth ? "cognito" : "oidc"}`,
+                    "2:forward",
+                  ],
+                  cookies: [`errtraq-${stack.name}`],
+                  ...rule,
+                }))
+              : [],
       }
     : null;
   const expectations = Object.fromEntries(

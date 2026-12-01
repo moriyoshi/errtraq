@@ -56,20 +56,6 @@
     "replace": "order = 3\n      type  = \"authenticate-oidc\""
   },
   {
-    "id": "alb-cognito-allows-unauthenticated",
-    "module": "alb-lambda-target",
-    "file": "main.tf",
-    "find": "user_pool_domain           = action.value.domain\n        on_unauthenticated_request = \"authenticate\"",
-    "replace": "user_pool_domain           = action.value.domain\n        on_unauthenticated_request = \"allow\""
-  },
-  {
-    "id": "alb-oidc-allows-unauthenticated",
-    "module": "alb-lambda-target",
-    "file": "main.tf",
-    "find": "client_secret              = var.oidc_client_secret\n        on_unauthenticated_request = \"authenticate\"",
-    "replace": "client_secret              = var.oidc_client_secret\n        on_unauthenticated_request = \"allow\""
-  },
-  {
     "id": "alb-shared-session-cookie",
     "module": "alb-lambda-target",
     "file": "main.tf",
@@ -117,5 +103,131 @@
     "file": "variables.tf",
     "find": "!var.ui.cdn",
     "replace": "true"
+  },
+  {
+    "id": "alb-api-rule-authenticates-instead-of-deny",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [\"/api/0/*\"], on_unauthenticated_request = \"deny\"",
+    "replace": "paths = [\"/api/0/*\"], on_unauthenticated_request = \"authenticate\""
+  },
+  {
+    "id": "alb-api-rule-allows-unauthenticated",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [\"/api/0/*\"], on_unauthenticated_request = \"deny\"",
+    "replace": "paths = [\"/api/0/*\"], on_unauthenticated_request = \"allow\""
+  },
+  {
+    "id": "alb-catch-all-denies-instead-of-authenticate",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [], on_unauthenticated_request = \"authenticate\"",
+    "replace": "paths = [], on_unauthenticated_request = \"deny\""
+  },
+  {
+    "id": "alb-catch-all-allows-unauthenticated",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [], on_unauthenticated_request = \"authenticate\"",
+    "replace": "paths = [], on_unauthenticated_request = \"allow\""
+  },
+  {
+    "id": "alb-api-rule-missing",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "api_calls = { priority = var.priority, paths = [\"/api/0/*\"], on_unauthenticated_request = \"deny\" }\n",
+    "replace": ""
+  },
+  {
+    "id": "alb-api-rule-wrong-path",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [\"/api/0/*\"]",
+    "replace": "paths = [\"/api/1/*\"]"
+  },
+  {
+    "id": "alb-api-rule-matches-every-path",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "paths = [\"/api/0/*\"]",
+    "replace": "paths = []"
+  },
+  {
+    "id": "alb-api-rule-after-catch-all",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "catch_all = { priority = var.priority + 1,",
+    "replace": "catch_all = { priority = var.priority - 1,"
+  },
+  {
+    "id": "alb-rules-share-a-priority",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "catch_all = { priority = var.priority + 1,",
+    "replace": "catch_all = { priority = var.priority,"
+  },
+  {
+    "id": "alb-api-rule-ignores-its-rule-action",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "on_unauthenticated_request = each.value.on_unauthenticated_request\n        scope                      = \"openid\"",
+    "replace": "on_unauthenticated_request = \"authenticate\"\n        scope                      = \"openid\""
+  },
+  {
+    "id": "alb-priority-allows-the-last-slot",
+    "module": "alb-lambda-target",
+    "file": "variables.tf",
+    "find": "var.priority <= 49999",
+    "replace": "var.priority <= 50000"
+  },
+  {
+    "id": "alb-forward-only-rule-missing",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "      forward = { priority = var.priority, paths = [], on_unauthenticated_request = \"\" }\n",
+    "replace": ""
+  },
+  {
+    "id": "alb-forward-only-rule-wrong-priority",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "forward = { priority = var.priority,",
+    "replace": "forward = { priority = var.priority + 1,"
+  },
+  {
+    "id": "alb-forward-only-rule-limited-to-api-path",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "forward = { priority = var.priority, paths = []",
+    "replace": "forward = { priority = var.priority, paths = [\"/api/0/*\"]"
+  },
+  {
+    "id": "alb-forward-only-adds-authenticate-cognito",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "for_each = var.auth == null ? [] : (var.auth.cognito == null",
+    "replace": "for_each = var.auth == null ? (var.forward_only ? [{ user_pool_arn = \"arn:aws:cognito-idp:us-east-1:123456789012:userpool/x\", client_id = \"c\", domain = \"d\" }] : []) : (var.auth.cognito == null"
+  },
+  {
+    "id": "alb-forward-only-adds-authenticate-oidc",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "for_each = var.auth == null ? [] : (var.auth.oidc == null",
+    "replace": "for_each = var.auth == null ? (var.forward_only ? [{ issuer = \"https://i.example.com\", authorization_endpoint = \"https://i.example.com/a\", token_endpoint = \"https://i.example.com/t\", user_info_endpoint = \"https://i.example.com/u\", client_id = \"c\", scope = \"openid\" }] : []) : (var.auth.oidc == null"
+  },
+  {
+    "id": "alb-forward-only-and-auth-not-exclusive",
+    "module": "alb-lambda-target",
+    "file": "variables.tf",
+    "find": "condition     = !var.forward_only || var.auth == null",
+    "replace": "condition     = true"
+  },
+  {
+    "id": "alb-forward-only-ignored",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "(var.forward_only ? {",
+    "replace": "(false ? {"
   }
 ]

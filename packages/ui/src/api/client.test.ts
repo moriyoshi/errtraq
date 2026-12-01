@@ -172,4 +172,53 @@ describe("proxy mode", () => {
     expect(write?.headers.get("x-errtraq-csrf")).toBe("1");
     expect(write?.headers.get("content-type")).toBe("application/json");
   });
+
+  describe("proxy mode", () => {
+    function proxied(respond: () => Response | Promise<Response>) {
+      const onUnauthorized = vi.fn();
+      const client = createApiClient({
+        base: "",
+        getToken: () => null,
+        onUnauthorized,
+        proxy: true,
+        fetch: (async () => respond()) as typeof fetch,
+      });
+      return { client, onUnauthorized };
+    }
+    it("treats a network error like a 401 and still reports it as a network error", async () => {
+      const { client, onUnauthorized } = proxied(() => {
+        throw new TypeError("Failed to fetch");
+      });
+      await expect(client.get("/api/0/x/", z.unknown())).rejects.toMatchObject({
+        kind: "network",
+      });
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    });
+    it("treats an opaque redirect like a 401", async () => {
+      const redirect = {
+        ok: false,
+        status: 0,
+        type: "opaqueredirect",
+      } as Response;
+      const { client, onUnauthorized } = proxied(() => redirect);
+      await expect(client.get("/api/0/x/", z.unknown())).rejects.toMatchObject({
+        kind: "unauthorized",
+      });
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    });
+    it("does not reload for an aborted request or a quiet one", async () => {
+      const abort = new AbortController();
+      const { client, onUnauthorized } = proxied(() => {
+        abort.abort();
+        throw new DOMException("aborted", "AbortError");
+      });
+      await expect(
+        client.get("/api/0/x/", z.unknown(), { signal: abort.signal }),
+      ).rejects.toBeDefined();
+      await expect(
+        client.get("/api/0/x/", z.unknown(), { quiet401: true }),
+      ).rejects.toBeDefined();
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+  });
 });

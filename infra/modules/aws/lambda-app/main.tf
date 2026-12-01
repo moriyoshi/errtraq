@@ -322,5 +322,6 @@ module "alb_target" {
   function_name      = aws_lambda_function.function[local.alb_function_ids[0]].function_name
   function_arn       = aws_lambda_function.function[local.alb_function_ids[0]].arn
   auth               = var.alb.auth
+  forward_only       = var.alb.forward_only
   oidc_client_secret = var.alb_oidc_client_secret
 }

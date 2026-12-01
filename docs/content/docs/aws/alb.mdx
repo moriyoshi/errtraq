@@ -26,19 +26,30 @@ errtraq creates, in the generated Terraform:
 - a Lambda target group for the API function, with multi-value headers on, so repeated headers and cookies are kept;
 - the permission that lets the load balancer service invoke that function, scoped to that target group;
 - the function as the group's target;
-- with `alb.auth`, one listener rule on your listener: a host-header condition, the sign-in action
-  (`authenticate-cognito` or `authenticate-oidc`, sending unauthenticated requests to sign in, with a session cookie
-  named for the stack) and then a forward to the target group.
+- with `alb.auth` set to `cognito` or `oidc`, **two** listener rules on your listener (see [the two rules](#the-two-rules)),
+  each with the sign-in action (`authenticate-cognito` or `authenticate-oidc`, with a session cookie named for the
+  stack) and then a forward to the target group;
+- with `alb.auth: "none"`, **one** forward-only rule for the host: no sign-in action, only a forward.
 
 The module refuses a listener that is not HTTPS, because the sign-in actions work on HTTPS listeners only.
 
-## The three modes
+## The four modes
 
-| Mode | `alb.auth` | Rule | Secret |
-| --- | --- | --- | --- |
-| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | errtraq creates an `authenticate-cognito` rule | none |
-| OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | errtraq creates an `authenticate-oidc` rule | the client secret, in Terraform state (see below) |
-| Your own rule | omitted | none; you forward to the `alb_target_group_arn` output | none in Terraform |
+| Mode | `alb.auth` | Rules errtraq adds | Secret | UI build |
+| --- | --- | --- | --- | --- |
+| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | two, with `authenticate-cognito` | none | `VITE_ERRTRAQ_AUTH=proxy` |
+| OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | two, with `authenticate-oidc` | the client secret, in Terraform state (see below) | `VITE_ERRTRAQ_AUTH=proxy` |
+| Forward only | `"none"` | one, a forward and nothing else | none | the token build (the default) |
+| Your own rule | omitted | none; you forward to the `alb_target_group_arn` output | none in Terraform | whichever your rule implies |
+
+**When to pick forward only.** The load balancer is the front door but does not sign anyone in: users and CLIs sign in
+with a JWT (`issuers` or `oidc`, see [signing in to the API](/docs/auth)), or authentication happens somewhere else in
+front of the listener, such as a WAF. There is no assertion, so errtraq does not derive `proxyAuth`, and the stack
+refuses an explicit `proxyAuth` (nothing at the load balancer signs the header, so trusting it would let any client
+claim any identity). `issuers` or `oidc` is required, and the web UI is built in token mode, the default. The one rule
+matches the host, at `priority`, and forwards to the target group; the listener must still be HTTPS, because the JWTs
+travel in the `Authorization` header. The proxy assertion is ignored on every path, as it is on the [function
+URL](#the-function-url-stays-for-jwt-clients).
 
 ```ts
 awsLambda({
@@ -48,7 +59,7 @@ awsLambda({
   alb: {
     listenerArn: variable("alb_listener_arn"), // an existing HTTPS listener
     host: "errtraq.example.com",               // the rule's host-header condition and the public origin
-    priority: 100,                             // 1 to 50000, unique on the listener
+    priority: 100,                             // 1 to 49999; this and priority + 1 must be free on the listener
     auth: {
       cognito: {
         userPoolArn: variable("alb_user_pool_arn"),
@@ -74,8 +85,25 @@ The rules of the option:
 - The origin the API puts into `Link` headers, permalinks and alert links, `publicApiUrl`, defaults to `https://<host>`.
 - `ui.cdn` and the other CloudFront settings cannot be combined with `alb`: the API function serves the UI through the
   load balancer.
-- The stack still needs a way for the API to accept the signed-in users, so `alb.auth` needs `proxyAuth` (or, with your
-  own rule, `proxyAuth`, `issuers` or `oidc`).
+- The stack still needs a way for the API to accept the signed-in users, so `alb.auth` with `cognito` or `oidc` needs
+  `proxyAuth` (with your own rule, `proxyAuth`, `issuers` or `oidc`; with `"none"`, `issuers` or `oidc` and no
+  `proxyAuth`).
+
+### The two rules
+
+With `cognito` or `oidc`, errtraq creates two rules for the host, both forwarding to the same target group and both
+using the same session cookie, so a sign-in on a page also covers that page's API calls:
+
+| Rule | Priority | Matches | `on_unauthenticated_request` |
+| --- | --- | --- | --- |
+| API calls | `priority` | the host and `/api/0/*` | `deny`: an XHR without a session gets a **401** |
+| Everything else | `priority + 1` | the host | `authenticate`: a page navigation is sent to sign in |
+
+Why two: with one `authenticate` rule, an expired session turns the web UI's next API call into a cross-origin redirect
+to the identity provider, which a script sees only as a network error, so the UI's 401 handling never runs. With the
+`deny` rule the UI gets a 401, reloads the page once, and the catch-all rule signs the user in again. `priority` must
+be from 1 to 49999 and **both `priority` and `priority + 1` must be free on the listener** (the listener refuses a
+duplicate, and the API rule must have the smaller number to win). The forward-only mode uses `priority` alone.
 
 ### The assertion and the grants
 
@@ -83,8 +111,28 @@ The rules of the option:
 the preset defaults to `aws-alb` and the **signer**, the ARN of the listener's load balancer, is filled in from the
 listener, so the stack never repeats it. An explicit `signer`, or another preset, is used as written. The API checks
 the `x-amzn-oidc-data` header only: the other `x-amzn-oidc-*` headers are not signed and are ignored. A request that
-carries the header is judged by it alone (a bad assertion is a 401 even beside a valid Bearer token); a request without
-it falls through to the `issuers`, which is how JWT clients keep working (see below).
+came through the load balancer and carries the header is judged by it alone (a bad assertion is a 401 even beside a
+valid Bearer token); a request without it falls through to the `issuers`, which is how JWT clients keep working (see
+below).
+
+### Only the load balancer's requests are trusted
+
+The assertion is trusted only on requests that came through the load balancer. The platform tells an ALB event
+(its request context has an `elb` entry) from a function URL event; on a function URL request the `aws-alb` source
+does not run at all. The `x-amzn-oidc-data` header there is **ignored**, not refused: the request falls through to a
+Bearer JWT, so `sentry-cli` keeps working, and with no JWT it is a 401 like any unauthenticated request. Ignoring
+cannot be used to smuggle anything (the header is never read, so it can neither authenticate nor refuse), where
+refusing would add a way to make a JWT client fail by sending a header. Without this a genuine assertion, replayed
+to the public function URL, would be accepted until it expired. The signal is the Lambda event's own request context,
+set by AWS and not by the client, never a header or a query value.
+
+Other platforms: Cloud Run with IAP has no such exposure, because IAP is enforced in front of the service and the
+service's invoker permission is granted to the IAP service agent only, so there is no unauthenticated address to
+replay to. Cloudflare Access protects the hostname you bind it to: the Workers module turns `workers.dev` off unless you
+name a `workersDevSubdomain`, so a replay needs a second route of the same Worker that Access does not cover. If you
+enable `workers.dev` or bind a second hostname next to Access, cover it with Access too. (A request-level guard for
+that case is on the to-do list.)
+
 
 ## OIDC and the client secret
 
@@ -143,8 +191,10 @@ VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
 pnpm exec errtraq build --stack stacks/aws-dynamodb-alb-ui.ts
 ```
 
-The proxy-mode UI sends no token; when a call answers 401 (an expired session) it reloads the page, which sends the
-browser back through the load balancer's sign-in. See [signing in to the web UI](/docs/auth/web-ui) for the pairing of
+The proxy-mode UI sends no token; when a call answers 401 (an expired session, thanks to [the API rule](#the-two-rules))
+or fails with a network error or an unreadable redirect, it reloads the page once, which sends the browser back through
+the load balancer's sign-in; a second failure within a minute shows an error. For the forward-only and own-rule modes
+with JWT sign-in, build the UI in token mode (no `VITE_ERRTRAQ_AUTH`). See [signing in to the web UI](/docs/auth/web-ui) for the pairing of
 UI builds and stack settings.
 
 ## Outputs

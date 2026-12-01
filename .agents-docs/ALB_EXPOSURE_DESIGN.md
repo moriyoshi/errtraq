@@ -1,7 +1,7 @@
 # ALB exposure for the AWS Lambda platform (plan)
 
 Status: ALB-a built (2026-12-01; offline only, see the JOURNAL entry "ALB-a" for what was built and the deviations);
-ALB-b (real account) is open. Owner request: "Plan the ALB exposure mode". Decisions A-1 to A-5 were taken by the owner
+ALB-a2 built (2026-12-01, offline, section 6); ALB-b (real account) is open. Owner request: "Plan the ALB exposure mode". Decisions A-1 to A-5 were taken by the owner
 on 2026-12-01 (section 4).
 
 ## 1. Goal
@@ -124,3 +124,41 @@ generated `proxyAuth` signer from the data source, so the stack never repeats th
 
 Emulation: no ELBv2 emulator is assumed; ALB-a proves the event and assertion handling with fixtures, and only ALB-b
 proves the ALB itself.
+
+## 6. ALB-a2 (2026-12-01, offline): fixes the run plan found, the forward-only mode, the capture target
+
+Owner decision: "Fix both first" (the two findings of `ALB_B_RUN_PLAN.md` section 11 and 5.10), and the run captures the
+real ALB event with the plan's temporary capture function. Later the same day the owner asked: "Support a scenario
+where the stack adds a new rule to the user-brought ALB listener" (the forward-only mode below).
+
+- **Replay through the function URL.** The signed proxy assertion is trusted only on requests that came through the load
+  balancer. `createApiApp` takes `proxyTrusted(env)`, called with the Hono bindings (`c.env`) of the request;
+  `createAuthenticator`'s `authenticate(request, { proxyTrusted })` skips the configured proxy source (signed or
+  unsigned) when it is `false`, and the default is trusted (other platforms are unchanged). The AWS Lambda platform sets
+  it, only when the proxy is the `aws-alb` preset, to "the event's `requestContext` has an own `elb` property": the
+  Hono Lambda adapter binds the event as `env.event`, and AWS builds the request context, so no header, query value or
+  body field of a client can set it. **Chosen: ignore, not refuse.** The header is never read on a function URL
+  request, so it can neither authenticate nor make a JWT client fail, and the request falls through to the Bearer JWT
+  (sentry-cli keeps working; with no JWT it is a 401 like any unauthenticated request). Refusing with a 401 whenever the
+  header is present would let anyone who can reach the URL break a JWT client behind a proxy that adds the header and
+  adds nothing in return. Not changed in this slice, with the reason: Cloud Run with IAP (IAP is enforced before the
+  service and only the IAP agent holds `run.invoker`, so there is no unauthenticated address); Cloudflare Access (the
+  Workers module turns `workers.dev` off unless `workersDevSubdomain` is named and a Worker has no route without an
+  entry, so Access covers the hostnames the operator binds; a second route not covered by Access would accept a
+  replayed Access JWT until it expires, TODO filed).
+- **Session expiry in proxy mode.** With `auth` the module creates two rules for the host sharing one session cookie:
+  `/api/0/*` with `on_unauthenticated_request = "deny"` at `priority` (a 401 for an XHR without a session) and the
+  catch-all with `authenticate` at `priority + 1`. `priority` is validated 1 to 49999 (module and stack) so both fit
+  1 to 50000, and both must be free on the listener. The proxy-mode UI client also treats a network error or an opaque
+  redirect (`redirect: "manual"`) on an API call as a 401: one reload, then the existing error state. Resource
+  addresses are now `aws_lb_listener_rule.api["api_calls"]` and `["catch_all"]` (no deployment existed).
+- **Forward-only mode (owner request).** `alb.auth: "none"`: the stack adds ONE rule for the host at `priority`
+  (`api["forward"]`) whose only action is a `forward`; the HTTPS precondition stays (JWTs travel in `Authorization`).
+  No assertion exists, so `proxyAuth` is not derived and an explicit `proxyAuth` is refused with a clear message, and
+  `issuers` or `oidc` is required; the UI is built in token mode. Omitting `auth` keeps the no-rule mode. The module
+  takes `forward_only` (exclusive with `auth`). The replay fix still applies.
+- **Capture target** for ALB-b: `scripts/aws-verify/alb-capture/` (see `ALB_B_RUN_PLAN.md` sections 1.6 and 3): a
+  default-deny redactor that emits derived facts only (never the assertion), `/__capture/size?bytes=N`, a hand-written
+  Terraform root with a temporary rule below errtraq's priority number, and `check-clean.mjs`, with unit tests on hostile
+  inputs; nothing in it runs in the default gate except those pure tests.
+

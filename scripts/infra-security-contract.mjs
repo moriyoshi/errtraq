@@ -587,8 +587,9 @@ export function memorystoreContract(directory) {
  * Source-level rules for exposing the API through an Application Load Balancer. In
  * `alb-lambda-target`: the one invoke permission names the load balancer service and this target
  * group (and nothing wider), the target group is a Lambda group with multi-value headers on and
- * refuses a listener that is not HTTPS, every sign-in action comes before the forward and sends
- * unauthenticated requests to sign in, and the session cookie is the stack's own. In every module
+ * refuses a listener that is not HTTPS, two listener rules cover the host (the API calls, `/api/0/*`, deny
+ * unauthenticated requests at the better precedence; the catch-all at priority + 1 sends them to sign in), every sign-in
+ * action comes before the forward, and the one session cookie is the stack's own. In every module
  * that takes the OIDC client secret (`oidc_client_secret`, `alb_oidc_client_secret`) the variable
  * is sensitive. Returns the violations (empty when clean); a directory without the resources is
  * checked only for the variables it has.
@@ -642,8 +643,81 @@ export function albTargetContract(directory) {
   const rule = main.match(
     /resource "aws_lb_listener_rule" "api" \{([\s\S]*?)\n\}/,
   )?.[1];
+  // The two rules of the host: the API calls (deny, so an XHR gets a 401 the web UI handles) at
+  // the better precedence, then the catch-all that signs page navigations in.
+  const layout = main.match(
+    /rules = var\.auth != null \? \{([\s\S]*?)\n\s*\} : \(var\.forward_only \? \{([\s\S]*?)\n\s*\} : \{\}\)/,
+  );
+  const rules = layout?.[1];
+  const forwardRules = layout?.[2];
+  const apiCalls = rules?.match(/api_calls = \{([^\n]*)\}/)?.[1];
+  const catchAll = rules?.match(/catch_all = \{([^\n]*)\}/)?.[1];
+  const forwardOnly = forwardRules?.match(/forward = \{([^\n]*)\}/)?.[1];
+  if (
+    !apiCalls ||
+    !catchAll ||
+    (rules?.match(/\w+ = \{/g) ?? []).length !== 2 ||
+    !forwardOnly ||
+    (forwardRules?.match(/\w+ = \{/g) ?? []).length !== 1
+  )
+    violations.push(
+      "the rules are api_calls and catch_all with auth, one forward rule with forward_only, none otherwise",
+    );
+  else {
+    if (
+      !/paths\s*=\s*\["\/api\/0\/\*"\]/.test(apiCalls) ||
+      !/on_unauthenticated_request\s*=\s*"deny"/.test(apiCalls)
+    )
+      violations.push(
+        "the API rule must match /api/0/* and deny unauthenticated requests",
+      );
+    if (!/priority\s*=\s*var\.priority(?!\w|\s*[-+])/.test(apiCalls))
+      violations.push("the API rule must take the stack's priority");
+    if (
+      !/paths\s*=\s*\[\]/.test(catchAll) ||
+      !/on_unauthenticated_request\s*=\s*"authenticate"/.test(catchAll)
+    )
+      violations.push(
+        "the catch-all rule must match the host only and send unauthenticated requests to sign in",
+      );
+    if (!/priority\s*=\s*var\.priority\s*\+\s*1\b/.test(catchAll))
+      violations.push(
+        "the catch-all rule must come after the API rule (priority + 1)",
+      );
+    if (
+      !/paths\s*=\s*\[\]/.test(forwardOnly) ||
+      !/priority\s*=\s*var\.priority(?!\w|\s*[-+])/.test(forwardOnly) ||
+      /on_unauthenticated_request\s*=\s*"[^"]/.test(forwardOnly)
+    )
+      violations.push(
+        "the forward-only rule must match the host only at the stack's priority and carry no sign-in setting",
+      );
+    if (
+      !/var\.auth\s*==\s*null\s*\?\s*\[\]\s*:\s*\(var\.auth\.cognito/.test(
+        main,
+      ) ||
+      !/var\.auth\s*==\s*null\s*\?\s*\[\]\s*:\s*\(var\.auth\.oidc/.test(main)
+    )
+      violations.push(
+        "a sign-in action may exist only when auth is given (never in forward-only mode)",
+      );
+    if (
+      !/condition\s*=\s*!var\.forward_only \|\| var\.auth == null/.test(
+        variables,
+      )
+    )
+      violations.push("forward_only and auth must be exclusive");
+  }
   if (!rule) violations.push("the listener rule is missing");
   else {
+    if (!/for_each\s*=\s*local\.rules/.test(rule))
+      violations.push("the rules must come from local.rules");
+    if (!/priority\s*=\s*each\.value\.priority/.test(rule))
+      violations.push("each rule must take its own priority");
+    if (!/values\s*=\s*\[var\.host\]/.test(rule))
+      violations.push("each rule must match the host");
+    if (!/values\s*=\s*condition\.value/.test(rule))
+      violations.push("the API rule's path pattern must come from its rule");
     const forward = rule.match(
       /action \{\s*order\s*=\s*(\d+)\s*type\s*=\s*"forward"/,
     );
@@ -660,14 +734,17 @@ export function albTargetContract(directory) {
         violations.push(
           `authenticate-${signIn[2]} must come before the forward`,
         );
-    const unauthenticated = [
-      ...rule.matchAll(/on_unauthenticated_request\s*=\s*"([^"]+)"/g),
-    ].map((match) => match[1]);
     if (
-      unauthenticated.length !== 2 ||
-      unauthenticated.some((value) => value !== "authenticate")
+      [
+        ...rule.matchAll(
+          /on_unauthenticated_request\s*=\s*each\.value\.on_unauthenticated_request/g,
+        ),
+      ].length !== 2 ||
+      /on_unauthenticated_request\s*=\s*"/.test(rule)
     )
-      violations.push("unauthenticated requests must be sent to sign in");
+      violations.push(
+        "both sign-in actions must take on_unauthenticated_request from the rule",
+      );
     if (
       [
         ...rule.matchAll(

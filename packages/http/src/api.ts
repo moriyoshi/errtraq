@@ -235,6 +235,14 @@ export function createApiApp(options: {
   auth?: AuthSettings;
   /** Fetch used for JWKS and discovery; defaults to the global `fetch`. For tests. */
   authFetch?: FetchLike;
+  /**
+   * Whether this request came through the identity-aware proxy, decided by the platform from what
+   * only the platform sees (the Hono bindings, `c.env`: for example the AWS event's request
+   * context), never from a request header a client could set. Where it returns `false` the
+   * configured proxy source is skipped and the request may authenticate with a Bearer JWT only.
+   * Absent, every request is treated as having come through the proxy.
+   */
+  proxyTrusted?: (env: unknown) => boolean;
 }): Hono<Env> {
   const publicOrigin = publicApiOrigin(options.publicApiUrl);
   const app = new Hono<Env>({ strict: false });
@@ -442,7 +450,10 @@ export function createApiApp(options: {
     // not-found responses built by handlers carry it too.
     const noStore = () => c.header("Cache-Control", "private, no-store");
     noStore();
-    const result = await authenticate(c.req.raw);
+    const result = await authenticate(
+      c.req.raw,
+      options.proxyTrusted ? { proxyTrusted: options.proxyTrusted(c.env) } : {},
+    );
     if (!result.ok) return c.json({ detail: result.detail }, result.status);
     const principal = result.principal;
     const write = ["PUT", "POST", "PATCH", "DELETE"].includes(c.req.method);

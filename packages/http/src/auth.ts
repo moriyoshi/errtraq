@@ -157,6 +157,17 @@ function principalFrom(
   };
 }
 
+/** Per-request facts the platform knows and a client cannot set. */
+export interface AuthenticateContext {
+  /**
+   * Whether the request reached the service through the identity-aware proxy. `false` skips the
+   * configured proxy source for this request (its assertion header is ignored, not refused), so a
+   * genuine assertion replayed to an address that bypasses the proxy authenticates nobody.
+   * Default `true`: platforms where the proxy is the only way in need not set it.
+   */
+  proxyTrusted?: boolean;
+}
+
 /** Builds the per-request authenticator: the configured proxy first, then a Bearer JWT. */
 export function createAuthenticator(options: AuthenticatorOptions) {
   const { store, now, settings } = options;
@@ -296,12 +307,18 @@ export function createAuthenticator(options: AuthenticatorOptions) {
     return undefined;
   }
 
-  return async function authenticate(request: Request): Promise<AuthResult> {
+  return async function authenticate(
+    request: Request,
+    context: AuthenticateContext = {},
+  ): Promise<AuthResult> {
     const bearer = request.headers
       .get("authorization")
       ?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    // 1. The configured proxy; a failed assertion is final.
-    const viaProxy = await proxy(request);
+    // 1. The configured proxy; a failed assertion is final. A request the platform says did not
+    // pass through the proxy never consults the proxy source: its headers are not read, so they
+    // can neither authenticate nor refuse it, and the request falls through to the Bearer JWT.
+    const viaProxy =
+      context.proxyTrusted === false ? undefined : await proxy(request);
     if (viaProxy) return viaProxy;
     // 2. A Bearer JWT, verified by the issuer it names and by no other. Anything that is not a
     // JWT (an `errtraq_` string from an earlier release included) is simply not a credential.

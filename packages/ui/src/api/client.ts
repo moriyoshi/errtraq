@@ -114,10 +114,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         ...(opts.keepalive ? { keepalive: true } : {}),
         // Bearer tokens never need cookies; the proxy session cookie does.
         credentials: options.proxy ? "same-origin" : "omit",
+        // The API never redirects; a redirect in proxy mode is the proxy sending an expired
+        // session to its sign-in page, which a script must not follow.
+        ...(options.proxy ? { redirect: "manual" as const } : {}),
       });
     } catch (cause) {
       if (opts.signal?.aborted) throw cause;
+      // Behind a proxy that redirects unauthenticated calls to a sign-in host, an expired session
+      // reaches a script only as a network error (the cross-origin redirect fails CORS): treat it
+      // as a 401, so the page reloads once and the proxy signs the user in again.
+      if (options.proxy && !opts.quiet401) options.onUnauthorized?.();
       throw new ApiError("network", "Could not reach the API");
+    }
+    if (options.proxy && response.type === "opaqueredirect") {
+      if (!opts.quiet401) options.onUnauthorized?.();
+      throw new ApiError("unauthorized", "Your session ended", 401);
     }
     if (!response.ok) {
       const error = new ApiError(

@@ -248,15 +248,21 @@ const alb = z.strictObject({
     .string()
     .max(128)
     .regex(ALIAS, "alb.host must be a lower-case DNS host name"),
-  /** Listener rule priority; unique on the listener. */
-  priority: z.number().int().min(1).max(50000),
+  /**
+   * Priority of the API rule (`/api/0/*`, unauthenticated requests get a 401); the rule that signs
+   * the user in takes `priority + 1`, so both must be free on the listener (1 to 50000).
+   */
+  priority: z.number().int().min(1).max(49999),
   /**
    * Sign-in at the load balancer: `cognito` (authenticate-cognito, no secret) or `oidc`
-   * (authenticate-oidc). Omitted: no rule is created and the operator's own rule forwards to the
-   * `alb_target_group_arn` output.
+   * (authenticate-oidc), each with two rules (see the module); `"none"`: one forward-only rule
+   * for the host and no sign-in at the load balancer, so there is no assertion and the API
+   * signs users in with `issuers` (or `oidc`). Omitted: no rule is created and the operator's own
+   * rule forwards to the `alb_target_group_arn` output.
    */
   auth: z
     .union([
+      z.literal("none"),
       z.strictObject({ cognito: albCognito }),
       z.strictObject({ oidc: albOidc }),
     ])
@@ -543,7 +549,19 @@ export const configSchema = z
         "alb serves the web UI from the API function: ui.cdn and the CloudFront settings (aliases, certificateArn, wafAclArn, priceClass) cannot be combined with it",
         ["ui"],
       );
-    if (
+    if (config.alb.auth === "none") {
+      // Nothing at the load balancer signs the assertion header, so trusting it would be wrong.
+      if (config.proxyAuth !== undefined)
+        issue(
+          'alb.auth "none" adds a forward-only rule and nothing at the load balancer signs an identity header, so proxyAuth must not be set (a header any client can send would be trusted); sign users in with issuers or oidc',
+          ["proxyAuth"],
+        );
+      if (config.issuers === undefined && config.oidc === undefined)
+        issue(
+          'alb.auth "none" needs issuers (or oidc): the API is the only thing that signs anyone in, with a Bearer JWT',
+          ["issuers"],
+        );
+    } else if (
       config.alb.auth === undefined &&
       config.proxyAuth === undefined &&
       config.issuers === undefined &&
@@ -844,14 +862,17 @@ function albInput(
   options: NonNullable<Config["alb"]>,
 ): Record<string, InfraValue> {
   const auth = options.auth;
-  const oidc = auth && "oidc" in auth ? auth.oidc : undefined;
-  const cognito = auth && "cognito" in auth ? auth.cognito : undefined;
+  const oidc =
+    auth && auth !== "none" && "oidc" in auth ? auth.oidc : undefined;
+  const cognito =
+    auth && auth !== "none" && "cognito" in auth ? auth.cognito : undefined;
   return {
     alb: {
       listener_arn: options.listenerArn as InfraValue,
       host: options.host,
       priority: options.priority,
       derive_proxy_signer: albProxy(config).derive,
+      ...(auth === "none" ? { forward_only: true } : {}),
       ...(cognito
         ? {
             auth: {

@@ -55,6 +55,7 @@ const oidc = (extra: Partial<IssuerSettings> = {}): AuthSettings => ({
 let ta: TestAuth;
 /** An errtraq-signed JWT for the bootstrap organization, valid at the fixed test time. */
 const secret = () => ta.mint("org", [...write], { now: NOW });
+const mintErrtraq = secret;
 
 async function setup(auth?: AuthSettings, fetchFn?: FetchLike) {
   const store = new MemoryActiveStore();
@@ -690,6 +691,79 @@ describe("signed proxy assertions", () => {
   });
 });
 
+describe("proxyTrusted: the platform says the request did not come through the proxy", () => {
+  const secret = "s3cret-shared-value-123";
+  const auth: AuthSettings = {
+    issuers: [],
+    proxy: {
+      kind: "unsigned",
+      trustUnsignedHeaders: true,
+      preset: "oauth2-proxy",
+      secretHeader: "x-errtraq-proxy-secret",
+      secret,
+      grants: [
+        { claim: "groups", value: "ops", org: "org", scopes: [...write] },
+      ],
+    },
+  };
+  const headers = {
+    "x-forwarded-user": "alice",
+    "x-forwarded-groups": "ops",
+    "x-errtraq-proxy-secret": secret,
+  };
+  async function appFor(trusted: (env: unknown) => boolean) {
+    const store = new MemoryActiveStore();
+    const clock = new FakeClock("2025-01-01T00:00:00.000Z");
+    await bootstrapProject({
+      store,
+      kv: new MemoryKV(clock),
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "project",
+    });
+    return createApiApp({
+      store,
+      clock,
+      auth: { ...auth, issuers: [...ta.settings.issuers] },
+      proxyTrusted: trusted,
+    });
+  }
+  const viaProxy = (env: unknown) =>
+    (env as { via?: string } | undefined)?.via === "proxy";
+  it("skips the proxy source for an untrusted request and falls through to a Bearer JWT", async () => {
+    const app = await appFor(viaProxy);
+    const proxy = { via: "proxy" };
+    const direct = { via: "direct" };
+    expect((await app.request("/api/0/", { headers }, proxy)).status).toBe(200);
+    // Not through the proxy: the headers authenticate nobody and are not an error by themselves.
+    expect((await app.request("/api/0/", { headers }, direct)).status).toBe(
+      401,
+    );
+    expect((await app.request("/api/0/", { headers }, undefined)).status).toBe(
+      401,
+    );
+    const jwt = bearer(await mintErrtraq());
+    expect(
+      (
+        await app.request(
+          "/api/0/",
+          { headers: { ...headers, ...jwt } },
+          direct,
+        )
+      ).status,
+    ).toBe(200);
+    // A client cannot say it came through the proxy: only the platform's env decides.
+    expect(
+      (
+        await app.request(
+          "/api/0/?via=proxy",
+          { headers: { ...headers, via: "proxy", "x-via": "proxy" } },
+          direct,
+        )
+      ).status,
+    ).toBe(401);
+  });
+});
 describe("unsigned identity headers", () => {
   const secret = "s3cret-shared-value-123";
   const grants = [

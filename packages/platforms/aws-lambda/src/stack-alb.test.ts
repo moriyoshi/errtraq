@@ -146,7 +146,7 @@ describe("alb option: shape and rules", () => {
       /ui\.cdn and the CloudFront settings/,
     );
   });
-  it("requires a host and a priority from 1 to 50000", () => {
+  it("requires a host and a priority from 1 to 49999 (the sign-in rule takes the next one)", () => {
     const { host: _host, ...withoutHost } = alb();
     expect(() => awsLambda({ alb: withoutHost, proxyAuth } as never)).toThrow(
       /host/,
@@ -159,9 +159,9 @@ describe("alb option: shape and rules", () => {
       "a.example.com:8443",
     ])
       expect(() => make({ alb: alb({ host }) })).toThrow();
-    for (const priority of [0, -1, 50001, 1.5, "100"])
+    for (const priority of [0, -1, 50000, 50001, 1.5, "100"])
       expect(() => make({ alb: alb({ priority }) })).toThrow();
-    for (const priority of [1, 50000])
+    for (const priority of [1, 49999])
       expect(() => make({ alb: alb({ priority }) })).not.toThrow();
   });
   it("accepts only an Application Load Balancer listener ARN", () => {
@@ -368,5 +368,66 @@ describe("alb.auth.oidc: the client secret", () => {
     expect(platform.manifest.configSchema.parse(platform.config)).toEqual(
       platform.config,
     );
+  });
+});
+
+describe('alb.auth "none": a forward-only rule', () => {
+  const issuers = [
+    { issuer: "https://idp.example.com", audience: "a", grants: [grant] },
+  ];
+  const forwardOnly = (extra: Record<string, unknown> = {}) =>
+    awsLambda({
+      alb: alb({ auth: "none" }),
+      issuers,
+      ...extra,
+    } as never);
+  it("passes forward_only to the module and derives no proxy settings", () => {
+    const platform = forwardOnly();
+    expect(validateStack(stackOf(platform))).toEqual([]);
+    const inputs = inputsOf(platform);
+    expect(inputs.alb).toEqual({
+      listener_arn: LISTENER,
+      host: "errtraq.example.com",
+      priority: 100,
+      derive_proxy_signer: false,
+      forward_only: true,
+    });
+    expect(inputs.alb).not.toHaveProperty("auth");
+    expect(inputs).not.toHaveProperty("alb_oidc_client_secret");
+    expect(inputs.auth_config).not.toHaveProperty("proxy");
+    expect(inputs.auth_config).toHaveProperty("issuers");
+    expect(inputs.public_api_url).toBe("https://errtraq.example.com");
+  });
+  it("accepts the stack's own oidc setting instead of issuers", () => {
+    expect(() =>
+      awsLambda({
+        alb: alb({ auth: "none" }),
+        oidc: {
+          issuer: "https://idp.example.com",
+          audience: "a",
+          grants: [grant],
+        },
+      } as never),
+    ).not.toThrow();
+  });
+  it("refuses an explicit proxyAuth: nothing at the load balancer signs the header", () => {
+    for (const proxy of [
+      proxyAuth,
+      { ...proxyAuth, preset: "aws-alb" },
+      { kind: "unsigned", grants: [grant] },
+    ])
+      expect(() => forwardOnly({ proxyAuth: proxy })).toThrow(
+        /nothing at the load balancer signs an identity header/,
+      );
+  });
+  it("needs issuers or oidc: the API is the only sign-in", () => {
+    expect(() => awsLambda({ alb: alb({ auth: "none" }) } as never)).toThrow(
+      /needs issuers/,
+    );
+  });
+  it("the other modes are unchanged: only the literal none is the forward-only word", () => {
+    for (const auth of ["None", "forward", "", true])
+      expect(() => make({ alb: alb({ auth }) })).toThrow();
+    expect(inputsOf(make()).alb).not.toHaveProperty("forward_only");
   });
 });

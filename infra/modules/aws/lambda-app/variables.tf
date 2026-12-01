@@ -303,6 +303,8 @@ variable "alb" {
     priority     = number
     # The listener's load balancer ARN becomes the signer of the proxy assertion (auth_config.proxy.signer).
     derive_proxy_signer = optional(bool, true)
+    # One forward-only listener rule (no sign-in at the load balancer); exclusive with auth.
+    forward_only = optional(bool, false)
     auth = optional(object({
       cognito = optional(object({
         user_pool_arn = string

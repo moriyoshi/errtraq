@@ -59,7 +59,7 @@ import {
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
 import { handle, type LambdaEvent } from "hono/aws-lambda";
-import { finalizeHttpResult, type HttpResult } from "./alb.js";
+import { finalizeHttpResult, type HttpResult, isAlbEvent } from "./alb.js";
 
 export interface HandlerOptions {
   ui?: UiHandler;
@@ -316,6 +316,17 @@ export function createHandler(
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
+        // The `aws-alb` assertion is the load balancer's alone. A function URL (or any other path
+        // to this function) carries no `requestContext.elb`, so a genuine assertion replayed there
+        // authenticates nobody. Other proxies (for example Cloudflare Access in front of a CDN)
+        // are not ours to gate. The Hono adapter binds the Lambda event as `env.event`.
+        ...(options.auth?.proxy?.kind === "signed" &&
+        options.auth.proxy.preset === "aws-alb"
+          ? {
+              proxyTrusted: (env: unknown) =>
+                isAlbEvent((env as { event?: unknown } | null)?.event),
+            }
+          : {}),
       }),
     );
   }

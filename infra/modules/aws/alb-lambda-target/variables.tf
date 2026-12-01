@@ -32,10 +32,10 @@ variable "host" {
 }
 variable "priority" {
   type        = number
-  description = "Listener rule priority; unique on the listener."
+  description = "Priority of the API rule (/api/0/* with deny); the catch-all rule that signs the user in takes priority + 1. Both must be free on the listener. With forward_only the one forward-only rule takes this priority (priority + 1 is not used)."
   validation {
-    condition     = var.priority >= 1 && var.priority <= 50000 && floor(var.priority) == var.priority
-    error_message = "priority must be a whole number from 1 to 50000."
+    condition     = var.priority >= 1 && var.priority <= 49999 && floor(var.priority) == var.priority
+    error_message = "priority must be a whole number from 1 to 49999 (the rule after it takes priority + 1, and the listener allows 1 to 50000)."
   }
 }
 variable "function_name" {
@@ -83,6 +83,15 @@ variable "auth" {
   validation {
     condition     = var.auth == null || var.auth.oidc == null ? true : alltrue([for url in [var.auth.oidc.issuer, var.auth.oidc.authorization_endpoint, var.auth.oidc.token_endpoint, var.auth.oidc.user_info_endpoint] : can(regex("^https://[^/?#@]+(/[^?#]*)?$", url))]) && length(var.auth.oidc.client_id) > 0
     error_message = "auth.oidc needs https issuer, authorization, token and user info endpoints and a client id."
+  }
+}
+variable "forward_only" {
+  type        = bool
+  description = "Create one listener rule for the host (priority) that only forwards: no sign-in action at the load balancer, the API authenticates callers itself. Exclusive with auth."
+  default     = false
+  validation {
+    condition     = !var.forward_only || var.auth == null
+    error_message = "forward_only and auth are exclusive: a forward-only rule has no sign-in action."
   }
 }
 variable "oidc_client_secret" {

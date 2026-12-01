@@ -241,6 +241,129 @@ describe("ALB events through the handler: the signed assertion", () => {
   });
 });
 
+describe("the assertion is the load balancer's: a function URL does not accept it", () => {
+  const urlEvent = (headers: Record<string, string>) =>
+    functionUrlEvent({ method: "GET", rawPath: "/api/0/", headers });
+  it("ignores a genuine assertion replayed to the function URL, with and without a Bearer JWT", async () => {
+    const { handler } = await api();
+    const calls = stubKeyEndpoint(await albPublicKeyPem(key));
+    const token = await signAlbAssertion(key, claims(), header);
+    // The same token that an ALB event accepts.
+    expect(
+      (
+        await whoami(
+          albEvent({
+            method: "GET",
+            path: "/api/0/",
+            multiValue: true,
+            headers: { "x-amzn-oidc-data": token },
+          }),
+          handler,
+        )
+      ).statusCode,
+    ).toBe(200);
+    calls.length = 0;
+    expect(
+      (await whoami(urlEvent({ "x-amzn-oidc-data": token }), handler))
+        .statusCode,
+    ).toBe(401);
+    // The header is not even looked at: no key fetch.
+    expect(calls).toEqual([]);
+    // A JWT client keeps working, whether or not it also carries the (ignored) header, and the
+    // principal is the JWT's, not the assertion's.
+    const bearer = `Bearer ${await ta.mint("org", ["event:read"], { now: NOW })}`;
+    for (const extra of [
+      {} as Record<string, string>,
+      { "x-amzn-oidc-data": token },
+      { "x-amzn-oidc-data": "garbage" },
+    ]) {
+      const result = await whoami(
+        urlEvent({ authorization: bearer, ...extra }),
+        handler,
+      );
+      expect(result.statusCode).toBe(200);
+    }
+  });
+  it("cannot be turned on by a client: no header, query or body field makes a function URL event trusted", async () => {
+    const { handler } = await api();
+    stubKeyEndpoint(await albPublicKeyPem(key));
+    const token = await signAlbAssertion(key, claims(), header);
+    for (const spoof of [
+      { "x-amzn-elb": "1", "x-elb": "1", elb: "1" },
+      { "x-forwarded-for": "10.0.0.1", "x-amzn-trace-id": "Self=elb" },
+      { "x-errtraq-proxy-trusted": "1", "x-amzn-requestcontext-elb": "{}" },
+    ] as Record<string, string>[]) {
+      const result = await whoami(
+        functionUrlEvent({
+          method: "GET",
+          rawPath: "/api/0/",
+          rawQueryString: "requestContext.elb=1&elb=1",
+          headers: { "x-amzn-oidc-data": token, ...spoof },
+        }),
+        handler,
+      );
+      expect(result.statusCode).toBe(401);
+    }
+  });
+  it("trusts only requestContext.elb as the event's own property", () => {
+    expect(
+      isAlbEvent({ requestContext: { elb: { targetGroupArn: "x" } } }),
+    ).toBe(true);
+    expect(
+      isAlbEvent({ requestContext: { http: {} }, headers: { elb: "1" } }),
+    ).toBe(false);
+    expect(isAlbEvent({ requestContext: Object.create({ elb: {} }) })).toBe(
+      false,
+    );
+  });
+  it("leaves another proxy kind alone: an unsigned source still runs on a function URL event", async () => {
+    // Only the aws-alb preset is gated by the platform.
+    const store = new MemoryActiveStore();
+    const clock = new FakeClock("2025-01-01T00:00:00.000Z");
+    await bootstrapProject({
+      store,
+      kv: new MemoryKV(clock),
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "project",
+    });
+    const handler = createHandler({
+      roles: ["api"],
+      http: ["api"],
+      auth: lambdaAuthSettings(
+        JSON.stringify({
+          proxy: {
+            kind: "unsigned",
+            preset: "oauth2-proxy",
+            trustUnsignedHeaders: true,
+            secretHeader: "x-proxy-secret",
+            secret: "s".repeat(32),
+            grants: [
+              { claim: "sub", value: "u", org: "org", scopes: ["event:read"] },
+            ],
+          },
+          issuers: [],
+        }),
+      ),
+      clock,
+      logger: silent(),
+      adapters: { store, blob: new MemoryBlobStore() },
+    });
+    const through = async (secret: string) =>
+      (
+        (await handler(
+          functionUrlEvent({
+            method: "GET",
+            rawPath: "/api/0/",
+            headers: { "x-forwarded-user": "u", "x-proxy-secret": secret },
+          }),
+        )) as HttpResult
+      ).statusCode;
+    expect(await through("s".repeat(32))).toBe(200);
+    expect(await through("w".repeat(32))).toBe(401);
+  });
+});
+
 describe("ALB events: what the Hono adapter does with the documented shapes", () => {
   const echo = new Hono({ strict: false });
   echo.all("/echo/*", async (c) =>

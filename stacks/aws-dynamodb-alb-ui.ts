@@ -9,7 +9,8 @@ import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
 // Amazon Cognito (`authenticate-cognito`); the API trusts the ALB's signed `x-amzn-oidc-data`
 // assertion. The load balancer, its HTTPS listener, the certificate, the DNS record and the
 // Cognito user pool, app client and domain are yours; this stack adds a Lambda target group, the
-// invoke permission and one listener rule for the host.
+// invoke permission and two listener rules for the host (the API calls with a 401 for an expired session,
+// and everything else, which signs the user in).
 //
 // Build the UI for the proxy sign-in first, then `errtraq build` copies it into the build output:
 //   VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
@@ -30,7 +31,7 @@ export default defineStack({
     alb: {
       listenerArn: variable("alb_listener_arn"),
       host: "errtraq.example.com",
-      // Unique among the rules of the listener.
+      // This and the next number must be free on the listener (the API rule and the sign-in rule).
       priority: 100,
       auth: {
         cognito: {
