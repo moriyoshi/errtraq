@@ -59,6 +59,7 @@ import {
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
 import { handle, type LambdaEvent } from "hono/aws-lambda";
+import { finalizeHttpResult, type HttpResult } from "./alb.js";
 
 export interface HandlerOptions {
   ui?: UiHandler;
@@ -599,17 +600,12 @@ export function createHandler(
     }
     if (!("requestContext" in event) || !options.http.length)
       throw new Error("Unsupported Lambda event");
-    const result = await http(event as LambdaEvent);
-    // Lambda buffers a JSON envelope: uncompressed text containing quotes or control characters
-    // can expand past 6 MB when JSON-escaped even below our 4 MB UI file limit. Base64 bounds
-    // expansion and preserves bytes. Gzip and binary responses are already encoded by Hono.
-    if (result.headers?.["x-errtraq-internal-ui"] === "1") {
-      delete result.headers["x-errtraq-internal-ui"];
-      if (!result.isBase64Encoded && result.body) {
-        result.body = Buffer.from(result.body, "utf8").toString("base64");
-        result.isBase64Encoded = true;
-      }
-    }
-    return result;
+    // UI files are base64-encoded (in either header shape), and a response too large for a load
+    // balancer target becomes a logged 502; a function URL response is returned as before.
+    return finalizeHttpResult(
+      (await http(event as LambdaEvent)) as HttpResult,
+      event,
+      log,
+    );
   };
 }

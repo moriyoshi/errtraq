@@ -41,6 +41,15 @@ mock_provider "aws" {
   mock_resource "aws_cloudfront_function" {
     defaults = { arn = "arn:aws:cloudfront::000000000000:function/example-ui-spa" }
   }
+  mock_data "aws_lb_listener" {
+    defaults = {
+      protocol          = "HTTPS"
+      load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/50dc6c495c0c9188"
+    }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/example-api/6d0ecf831eec9f09" }
+  }
 }
 run "functions_triggers_and_urls" {
   command = apply
@@ -1045,4 +1054,109 @@ run "archive_role_is_an_unexposed_image_function" {
     cron_triggers  = {}
   }
   expect_failures = [var.functions]
+}
+
+run "alb_exposes_the_api_and_signs_the_assertion_with_the_load_balancer" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+    alb = {
+      listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/example/50dc6c495c0c9188/f2f7dc8efc522ab2"
+      host         = "errtraq.example.com"
+      priority     = 100
+      auth         = { cognito = { user_pool_arn = "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_Example", client_id = "exampleclientid", domain = "auth.example.com" } }
+    }
+    ui          = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    auth_config = { proxy = { preset = "aws-alb" } }
+    functions = {
+      ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      api    = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", auth_type = "AWS_IAM", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = length(module.alb_target) == 1 && module.alb_target[0].target_group_arn == output.alb_target_group_arn && output.alb_api_url == "https://errtraq.example.com" && output.ui_domain_name == "https://errtraq.example.com" && length(module.static_site) == 0
+    error_message = "The ALB module must front the API function and the UI must be served at its origin."
+  }
+  assert {
+    condition     = jsondecode(aws_lambda_function.function["api"].environment[0].variables["ERRTRAQ_AUTH_CONFIG"]).proxy == { preset = "aws-alb", signer = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/50dc6c495c0c9188" } && output.alb_load_balancer_arn == "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/50dc6c495c0c9188"
+    error_message = "The assertion signer must be the listener's load balancer."
+  }
+  assert {
+    condition     = !contains(keys(aws_lambda_function.function["ingest"].environment[0].variables), "ERRTRAQ_AUTH_CONFIG") && aws_lambda_function_url.http["ingest"].authorization_type == "NONE" && aws_lambda_function_url.http["api"].authorization_type == "AWS_IAM" && length(aws_lambda_permission.url) == 1 && contains(keys(aws_lambda_permission.url), "ingest")
+    error_message = "Ingest keeps its public function URL, and an IAM-protected API URL gets no public permission."
+  }
+}
+run "alb_keeps_an_explicit_proxy_signer" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+    alb = {
+      listener_arn        = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/example/50dc6c495c0c9188/f2f7dc8efc522ab2"
+      host                = "errtraq.example.com"
+      priority            = 100
+      derive_proxy_signer = false
+    }
+    auth_config    = { proxy = { preset = "aws-alb", signer = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/other/aaaaaaaaaaaaaaaa" } }
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = jsondecode(aws_lambda_function.function["api"].environment[0].variables["ERRTRAQ_AUTH_CONFIG"]).proxy.signer == "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/other/aaaaaaaaaaaaaaaa" && output.alb_target_group_arn != ""
+    error_message = "An explicit signer must win, and the target group is still exported."
+  }
+}
+run "alb_refuses_an_api_that_shares_ingest" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+    alb = {
+      listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/example/50dc6c495c0c9188/f2f7dc8efc522ab2"
+      host         = "errtraq.example.com"
+      priority     = 100
+    }
+    functions      = { shared = { roles = ["ingest", "api"], http = ["ingest", "api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.alb]
+}
+run "alb_oidc_secret_goes_with_oidc_only" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+    alb = {
+      listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/example/50dc6c495c0c9188/f2f7dc8efc522ab2"
+      host         = "errtraq.example.com"
+      priority     = 100
+    }
+    alb_oidc_client_secret = "unexpected"
+    functions              = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers         = {}
+    cron_triggers          = {}
+  }
+  expect_failures = [var.alb_oidc_client_secret]
+}
+run "alb_cannot_serve_the_cdn_ui" {
+  command = plan
+  variables {
+    name = "example"
+    tags = {}
+    alb = {
+      listener_arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/example/50dc6c495c0c9188/f2f7dc8efc522ab2"
+      host         = "errtraq.example.com"
+      priority     = 100
+    }
+    ui             = { build_anchor = "tests/ui-build/api/bundle.zip", cdn = true }
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.ui]
 }

@@ -7,6 +7,7 @@
     "bootstrap",
     "private-database",
     "valkey-kv",
+    "alb",
     "tokens-and-limits",
     "token-issuer"
   ]

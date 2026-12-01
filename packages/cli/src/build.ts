@@ -33,6 +33,7 @@ import {
   LAMBDA_RUNTIMES,
   type LambdaRuntime,
   lambdaEsbuildTarget,
+  uiFileLimitBytes,
   uiServedByCdn,
 } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
 import {
@@ -333,10 +334,15 @@ export async function buildStack(
       output,
     );
     if (awsUi && !uiServedByCdn(awsUi)) {
-      const tooLarge = built.assets.find((asset) => asset.size > 4_000_000);
+      // Behind an ALB the response must fit the load balancer's 1 MB envelope after base64.
+      const alb = (stack.platform.config as { alb?: unknown }).alb;
+      const limit = uiFileLimitBytes({ alb });
+      const tooLarge = built.assets.find((asset) => asset.size > limit);
       if (tooLarge)
         throw new Error(
-          `UI file ${tooLarge.path} exceeds the 4 MB Lambda buffered response limit`,
+          alb === undefined
+            ? `UI file ${tooLarge.path} exceeds the 4 MB Lambda buffered response limit`
+            : `UI file ${tooLarge.path} (${tooLarge.size} bytes) exceeds the ${limit} bytes that fit an Application Load Balancer's 1 MB response limit after base64 encoding; split the bundle or serve the UI without alb`,
         );
     }
     // Workers static assets are uploaded from a directory of their own (no precompressed copies).

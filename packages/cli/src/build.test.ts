@@ -31,6 +31,7 @@ import {
 import { unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import shared from "../../../stacks/aws-dynamodb.js";
+import albStack from "../../../stacks/aws-dynamodb-alb-ui.js";
 import archiveStack from "../../../stacks/aws-dynamodb-archive.js";
 import bootstrapStack from "../../../stacks/aws-dynamodb-bootstrap.js";
 import issuerStack from "../../../stacks/aws-dynamodb-issuer.js";
@@ -1125,6 +1126,34 @@ describe("built stacks", () => {
         resolve(repo, "stacks/aws-dynamodb.ts"),
       ),
     ).rejects.toThrow(/exceeds the 4 MB/);
+  }, 60000);
+  it("limits the Lambda-served UI to what fits a load balancer's 1 MB response after base64", async () => {
+    const source = join(temp, "alb-ui-src");
+    await mkdir(source, { recursive: true });
+    await writeFile(join(source, "index.html"), "<html>UI</html>");
+    // uiFileLimitBytes({ alb }) of the platform: what fits 1 MB after base64 (alb.test.ts pins it).
+    const limit = 737_712;
+    const withUi = resolveStack({
+      ...Object.fromEntries(Object.entries(albStack)),
+      platform: {
+        ...albStack.platform,
+        config: {
+          ...(albStack.platform.config as object),
+          ui: { directory: source },
+        },
+      },
+    });
+    const stackFile = resolve(repo, "stacks/aws-dynamodb-alb-ui.ts");
+    await writeFile(join(source, "large.bin"), Buffer.alloc(limit + 1));
+    await expect(
+      buildStack(withUi, repo, join(temp, "alb-ui-large"), stackFile),
+    ).rejects.toThrow(/large\.bin.*Application Load Balancer.*1 MB/);
+    // A file under the limit (but over what base64 would allow a bigger one) is accepted, and the
+    // function URL's 4 MB limit does not apply here.
+    await writeFile(join(source, "large.bin"), Buffer.alloc(limit));
+    await expect(
+      buildStack(withUi, repo, join(temp, "alb-ui-fits"), stackFile),
+    ).resolves.toBeDefined();
   }, 60000);
   it("copies the web UI into the AWS build and generates Terraform that reads the copy", async () => {
     const source = join(temp, "aws-ui-src");

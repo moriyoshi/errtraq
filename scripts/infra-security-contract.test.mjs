@@ -9,6 +9,7 @@ import {
 import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  albTargetContract,
   cloudflareProtection,
   dynamoMetadataProtection,
   elasticacheContract,
@@ -585,5 +586,98 @@ describe.each([
         `Action   = ["${target.service}:*"]\n        Resource`,
       ),
     ).toEqual([loosePolicy]);
+  });
+});
+
+describe("ALB target contract", () => {
+  const read = (name) =>
+    readFileSync(`infra/modules/aws/alb-lambda-target/${name}`, "utf8");
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const temp = mkdtempSync(resolve(".agents-workspace/tmp/alb-target-"));
+  afterAll(() => rmSync(temp, { recursive: true, force: true }));
+  /** The violations after one textual change to a file of the module. */
+  function mutated(file, find, replace) {
+    const source = read(file);
+    expect(source.split(find).length, find).toBe(2);
+    const directory = mkdtempSync(resolve(temp, "m-"));
+    for (const name of ["main.tf", "variables.tf"])
+      writeFileSync(
+        resolve(directory, name),
+        name === file ? source.replace(find, replace) : read(name),
+      );
+    return albTargetContract(directory);
+  }
+  it("holds for the module and for the secret variable of lambda-app", () => {
+    expect(albTargetContract("infra/modules/aws/alb-lambda-target")).toEqual(
+      [],
+    );
+    expect(albTargetContract("infra/modules/aws/lambda-app")).toEqual([]);
+  });
+  it("flags a permission that is wider than this target group", () => {
+    expect(
+      mutated(
+        "main.tf",
+        'principal     = "elasticloadbalancing.amazonaws.com"',
+        'principal     = "*"',
+      ),
+    ).toEqual(["the permission must name the load balancer service"]);
+    expect(
+      mutated(
+        "main.tf",
+        "source_arn    = aws_lb_target_group.api.arn",
+        "source_arn    = var.listener_arn",
+      ),
+    ).toEqual(["the permission must be scoped to the target group"]);
+    expect(
+      mutated(
+        "main.tf",
+        'action        = "lambda:InvokeFunction"',
+        'action        = "lambda:*"',
+      ),
+    ).toEqual(["the permission must grant lambda:InvokeFunction only"]);
+  });
+  it("flags a missing HTTPS check and multi-value headers off", () => {
+    expect(
+      mutated(
+        "main.tf",
+        'data.aws_lb_listener.this.protocol == "HTTPS"',
+        "true",
+      ),
+    ).toEqual(["the target group must refuse a listener that is not HTTPS"]);
+    expect(
+      mutated(
+        "main.tf",
+        "lambda_multi_value_headers_enabled = true",
+        "lambda_multi_value_headers_enabled = false",
+      ),
+    ).toEqual(["multi-value headers must be on"]);
+  });
+  it("flags a forward before sign-in and a rule that lets unauthenticated requests through", () => {
+    expect(
+      mutated(
+        "main.tf",
+        'order = 1\n      type  = "authenticate-cognito"',
+        'order = 3\n      type  = "authenticate-cognito"',
+      ),
+    ).toEqual(["authenticate-cognito must come before the forward"]);
+    expect(
+      mutated(
+        "main.tf",
+        'user_pool_domain           = action.value.domain\n        on_unauthenticated_request = "authenticate"',
+        'user_pool_domain           = action.value.domain\n        on_unauthenticated_request = "allow"',
+      ),
+    ).toEqual(["unauthenticated requests must be sent to sign in"]);
+  });
+  it("flags a shared session cookie and a secret that is not sensitive", () => {
+    expect(
+      mutated(
+        "main.tf",
+        `session_cookie_name = "errtraq-${"$"}{var.name}"`,
+        'session_cookie_name = "AWSELBAuthSessionCookie"',
+      ),
+    ).toEqual(["the session cookie name must derive from the stack name"]);
+    expect(
+      mutated("variables.tf", "sensitive   = true", "sensitive   = false"),
+    ).toEqual(["oidc_client_secret must be sensitive"]);
   });
 });

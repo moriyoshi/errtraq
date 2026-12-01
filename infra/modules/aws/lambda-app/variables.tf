@@ -276,8 +276,12 @@ variable "ui" {
   description = "Host the built web UI from the API function, or from S3 behind CloudFront when cdn is true (../static-site). build_anchor is the build-output path of the API function's artifact (<build>/<function id>/...); the UI build copy is <build>/ui next to the function directories. Requires the API to be exposed by a function whose URL authorization is NONE: the API checks the Bearer token itself, and origin access control would replace it."
   default     = null
   validation {
-    condition     = var.ui == null ? true : anytrue([for fn in values(var.functions) : contains(fn.http, "api") && fn.auth_type == "NONE"])
-    error_message = "ui needs the API exposed over HTTP with URL authorization NONE."
+    condition     = var.ui == null ? true : anytrue([for fn in values(var.functions) : contains(fn.http, "api") && (fn.auth_type == "NONE" || var.alb != null)])
+    error_message = "ui needs the API exposed over HTTP with URL authorization NONE (or behind alb, where the load balancer serves the UI and the function URL may stay IAM-protected)."
+  }
+  validation {
+    condition     = var.ui == null || var.alb == null ? true : !var.ui.cdn
+    error_message = "ui.cdn cannot be combined with alb: the load balancer serves the UI from the API function."
   }
   validation {
     condition     = var.ui == null ? true : (length(var.ui.aliases) == 0) == (var.ui.certificate_arn == null)
@@ -290,5 +294,45 @@ variable "ui" {
   validation {
     condition     = var.ui == null ? true : length(var.ui.build_anchor) > 0 && !startswith(var.ui.build_anchor, "/")
     error_message = "ui.build_anchor must be a relative path."
+  }
+}
+variable "alb" {
+  type = object({
+    listener_arn = string
+    host         = string
+    priority     = number
+    # The listener's load balancer ARN becomes the signer of the proxy assertion (auth_config.proxy.signer).
+    derive_proxy_signer = optional(bool, true)
+    auth = optional(object({
+      cognito = optional(object({
+        user_pool_arn = string
+        client_id     = string
+        domain        = string
+      }))
+      oidc = optional(object({
+        issuer                 = string
+        authorization_endpoint = string
+        token_endpoint         = string
+        user_info_endpoint     = string
+        client_id              = string
+        scope                  = optional(string, "openid")
+      }))
+    }))
+  })
+  description = "Expose the API function (and the UI it serves) through an existing Application Load Balancer HTTPS listener (../alb-lambda-target): a Lambda target group, the invoke permission and, with auth, a listener rule that signs the user in. The load balancer, listener, certificate and DNS stay the operator's. The API function must be one function without ingest; ingest never goes through the load balancer."
+  default     = null
+  validation {
+    condition     = var.alb == null ? true : length([for fn in values(var.functions) : fn if contains(fn.http, "api") && !contains(fn.http, "ingest")]) == 1
+    error_message = "alb needs the API exposed by a function that does not also expose ingest."
+  }
+}
+variable "alb_oidc_client_secret" {
+  type        = string
+  description = "Client secret of alb.auth.oidc. Sensitive, and stored in Terraform state because it is part of the listener rule's authenticate-oidc action; required exactly with alb.auth.oidc."
+  default     = null
+  sensitive   = true
+  validation {
+    condition     = (var.alb != null && try(var.alb.auth.oidc, null) != null) == (var.alb_oidc_client_secret != null)
+    error_message = "alb_oidc_client_secret is required with alb.auth.oidc and invalid without it."
   }
 }

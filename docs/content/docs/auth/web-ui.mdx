@@ -69,20 +69,25 @@ The UI build and the stack's sign-in setting must be a pair.
 | Token mode with the OIDC variables | `issuers` with an entry for that provider (its `issuer`, `audience` and `grants`). |
 | Token mode without them (pasted JWT) | `issuers` with the `errtraq` preset (errtraq-signed JWTs), or any other issuer whose tokens users hold. |
 | Proxy mode | `proxyAuth` with `preset: "google-iap"` (Cloud Run with `iap`) or `preset: "cloudflare-access"` (Cloudflare Access). |
+| Proxy mode behind an ALB (AWS) | `alb` with `proxyAuth` grants; the preset is `aws-alb` ([details](/docs/aws/alb)). |
 | Proxy mode behind a proxy you run | `proxyAuth` with `preset: "aws-alb"`, `"pomerium"` or `"generic"` (see below). |
 
 ### A proxy you bring
 
-The stacks create only the proxies above: IAP on Cloud Run and the Access-protected API Worker. Other signed-assertion
-proxies are verified by the API but provisioned by you, and no example stack wires one.
+The stacks create the proxies above (IAP on Cloud Run, the Access-protected API Worker) and, on AWS, the target group
+and sign-in rule of an Application Load Balancer you already run. Other signed-assertion proxies are verified by the
+API but provisioned by you, and no example stack wires one.
 
-- **AWS ALB with `authenticate-oidc`**: `proxyAuth: { preset: "aws-alb", signer: "<ALB ARN>" }`. The API checks the
-  ES256 `x-amzn-oidc-data` assertion against the regional ALB key URL (derived from the ARN; set `keyUrl` outside the
-  commercial regions) and that it was signed by that ALB; an ALB assertion has no audience, and its issuer (your
-  identity provider) is checked only when you set `issuer`. errtraq creates no load balancer, so the ALB, its listener
-  and a target group for the API function are yours; the API's function URL stays reachable beside it, where requests
-  without a valid assertion or JWT get 401. This preset has not been run against a real ALB yet: it reads `exp` from
-  the JWT header when the payload has none, as the AWS documentation describes.
+- **AWS ALB**: the AWS Lambda platform wires this for you. The `alb` option attaches the API function to an existing
+  HTTPS listener and, with `alb.auth`, creates the `authenticate-cognito` or `authenticate-oidc` rule; `proxyAuth`
+  then needs only `grants`, because the preset defaults to `aws-alb` and the signer is the listener's load balancer.
+  See [behind an Application Load Balancer](/docs/aws/alb), which also covers the 1 MB limits and the secret an OIDC
+  rule puts into Terraform state. For a load balancer you configure yourself, write
+  `proxyAuth: { preset: "aws-alb", signer: "<ALB ARN>" }`. The API checks the ES256 `x-amzn-oidc-data` assertion
+  against the regional ALB key URL (derived from the ARN; set `keyUrl` outside the commercial regions) and that it was
+  signed by that ALB; an ALB assertion has no audience, and its issuer (your identity provider) is checked only when you
+  set `issuer`. Requests without a valid assertion or JWT get 401. This preset has not been run against a real ALB yet:
+  it reads `exp` from the JWT header when the payload has none, as the AWS documentation describes.
 - **Pomerium**: `proxyAuth: { preset: "pomerium", audience: "<route host>" }`.
 - **Anything else that signs a JWT into a header**: `preset: "generic"` with `header`, the key source (`jwks`,
   `jwksUri` or `keyUrl`) and the `issuer` and `audience` to check.

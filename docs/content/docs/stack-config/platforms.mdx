@@ -42,6 +42,7 @@ those minus `record`, each as its own function.
 | `bootstrapSecretName` | none | Required with the `bootstrap` role, invalid without it. |
 | `tokenIssuer` | none | The [token issuer](/docs/aws/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
 | `alarmTopicArn` | none | Existing SNS topic notified by function alarms. |
+| `alb` | none | Serve the API and the web UI through an existing Application Load Balancer HTTPS listener: `listenerArn` (literal or `variable()`), `host`, `priority` (1 to 50000) and optional `auth` (`{ cognito: { userPoolArn, clientId, domain } }` or `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }`). Needs `api` in `http` and in `split`; `publicApiUrl` defaults to `https://<host>` and `proxyAuth` gets the load balancer as signer. `clientSecret` must be `variable()` of a `sensitive: true` variable and lands in Terraform state. Without `auth` no rule is created and you forward to the `alb_target_group_arn` output. See [behind an Application Load Balancer](/docs/aws/alb). |
 
 The platform itself creates no VPC, subnets, security groups, NAT gateway or endpoints; it attaches functions to the
 ones you name. The ElastiCache and MemoryDB KVs can create a network for you (no NAT by default). **A function in a VPC has no

@@ -582,3 +582,104 @@ export function memorystoreContract(directory) {
     violations.push("the grant must be conditioned on exactly this instance");
   return violations;
 }
+
+/**
+ * Source-level rules for exposing the API through an Application Load Balancer. In
+ * `alb-lambda-target`: the one invoke permission names the load balancer service and this target
+ * group (and nothing wider), the target group is a Lambda group with multi-value headers on and
+ * refuses a listener that is not HTTPS, every sign-in action comes before the forward and sends
+ * unauthenticated requests to sign in, and the session cookie is the stack's own. In every module
+ * that takes the OIDC client secret (`oidc_client_secret`, `alb_oidc_client_secret`) the variable
+ * is sensitive. Returns the violations (empty when clean); a directory without the resources is
+ * checked only for the variables it has.
+ */
+export function albTargetContract(directory) {
+  const violations = [];
+  const read = (name) => {
+    try {
+      return readFileSync(resolve(directory, name), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const main = read("main.tf");
+  const variables = read("variables.tf");
+  for (const name of ["oidc_client_secret", "alb_oidc_client_secret"]) {
+    const block = variables.match(
+      new RegExp(`variable "${name}" \\{([\\s\\S]*?)\n\\}`),
+    )?.[1];
+    if (block !== undefined && !/sensitive\s*=\s*true/.test(block))
+      violations.push(`${name} must be sensitive`);
+  }
+  if (!/resource "aws_lb_target_group" "api"/.test(main)) return violations;
+  const permissions = [
+    ...main.matchAll(
+      /resource "aws_lambda_permission" "[^"]+" \{([\s\S]*?)\n\}/g,
+    ),
+  ];
+  if (permissions.length !== 1)
+    violations.push("exactly one Lambda permission is expected");
+  for (const permission of permissions) {
+    const body = permission[1] ?? "";
+    if (!/principal\s*=\s*"elasticloadbalancing\.amazonaws\.com"/.test(body))
+      violations.push("the permission must name the load balancer service");
+    if (!/action\s*=\s*"lambda:InvokeFunction"/.test(body))
+      violations.push("the permission must grant lambda:InvokeFunction only");
+    if (!/source_arn\s*=\s*aws_lb_target_group\.api\.arn/.test(body))
+      violations.push("the permission must be scoped to the target group");
+  }
+  const group = main.match(
+    /resource "aws_lb_target_group" "api" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!/target_type\s*=\s*"lambda"/.test(group ?? ""))
+    violations.push("the target group must be a Lambda target group");
+  if (!/lambda_multi_value_headers_enabled\s*=\s*true/.test(group ?? ""))
+    violations.push("multi-value headers must be on");
+  if (!/protocol\s*==\s*"HTTPS"/.test(group ?? ""))
+    violations.push(
+      "the target group must refuse a listener that is not HTTPS",
+    );
+  const rule = main.match(
+    /resource "aws_lb_listener_rule" "api" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!rule) violations.push("the listener rule is missing");
+  else {
+    const forward = rule.match(
+      /action \{\s*order\s*=\s*(\d+)\s*type\s*=\s*"forward"/,
+    );
+    const signIns = [
+      ...rule.matchAll(
+        /order\s*=\s*(\d+)\s*type\s*=\s*"authenticate-(cognito|oidc)"/g,
+      ),
+    ];
+    if (signIns.length !== 2)
+      violations.push("the rule needs a Cognito and an OIDC sign-in action");
+    if (!forward) violations.push("the rule must forward");
+    for (const signIn of signIns)
+      if (!forward || Number(signIn[1]) >= Number(forward[1]))
+        violations.push(
+          `authenticate-${signIn[2]} must come before the forward`,
+        );
+    const unauthenticated = [
+      ...rule.matchAll(/on_unauthenticated_request\s*=\s*"([^"]+)"/g),
+    ].map((match) => match[1]);
+    if (
+      unauthenticated.length !== 2 ||
+      unauthenticated.some((value) => value !== "authenticate")
+    )
+      violations.push("unauthenticated requests must be sent to sign in");
+    if (
+      [
+        ...rule.matchAll(
+          /session_cookie_name\s*=\s*local\.session_cookie_name/g,
+        ),
+      ].length !== 2
+    )
+      violations.push(
+        "both sign-in actions must use the stack's own session cookie",
+      );
+  }
+  if (!/session_cookie_name\s*=\s*"errtraq-\$\{var\.name\}"/.test(main))
+    violations.push("the session cookie name must derive from the stack name");
+  return violations;
+}

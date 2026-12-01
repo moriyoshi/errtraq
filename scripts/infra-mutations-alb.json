@@ -1,0 +1,121 @@
+[
+  {
+    "id": "alb-permission-any-principal",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "principal     = \"elasticloadbalancing.amazonaws.com\"",
+    "replace": "principal     = \"*\""
+  },
+  {
+    "id": "alb-permission-not-scoped-to-target-group",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "source_arn    = aws_lb_target_group.api.arn",
+    "replace": "source_arn    = var.listener_arn"
+  },
+  {
+    "id": "alb-permission-all-lambda-actions",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "action        = \"lambda:InvokeFunction\"",
+    "replace": "action        = \"lambda:*\""
+  },
+  {
+    "id": "alb-plain-http-listener-allowed",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "data.aws_lb_listener.this.protocol == \"HTTPS\"",
+    "replace": "true"
+  },
+  {
+    "id": "alb-multi-value-headers-off",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "lambda_multi_value_headers_enabled = true",
+    "replace": "lambda_multi_value_headers_enabled = false"
+  },
+  {
+    "id": "alb-target-group-not-lambda",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "target_type = \"lambda\"",
+    "replace": "target_type = \"instance\""
+  },
+  {
+    "id": "alb-cognito-after-forward",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "order = 1\n      type  = \"authenticate-cognito\"",
+    "replace": "order = 3\n      type  = \"authenticate-cognito\""
+  },
+  {
+    "id": "alb-oidc-after-forward",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "order = 1\n      type  = \"authenticate-oidc\"",
+    "replace": "order = 3\n      type  = \"authenticate-oidc\""
+  },
+  {
+    "id": "alb-cognito-allows-unauthenticated",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "user_pool_domain           = action.value.domain\n        on_unauthenticated_request = \"authenticate\"",
+    "replace": "user_pool_domain           = action.value.domain\n        on_unauthenticated_request = \"allow\""
+  },
+  {
+    "id": "alb-oidc-allows-unauthenticated",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "client_secret              = var.oidc_client_secret\n        on_unauthenticated_request = \"authenticate\"",
+    "replace": "client_secret              = var.oidc_client_secret\n        on_unauthenticated_request = \"allow\""
+  },
+  {
+    "id": "alb-shared-session-cookie",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "session_cookie_name = \"errtraq-${var.name}\"",
+    "replace": "session_cookie_name = \"AWSELBAuthSessionCookie\""
+  },
+  {
+    "id": "alb-rule-without-host-condition",
+    "module": "alb-lambda-target",
+    "file": "main.tf",
+    "find": "values = [var.host]",
+    "replace": "values = [\"*\"]"
+  },
+  {
+    "id": "alb-oidc-secret-not-sensitive",
+    "module": "alb-lambda-target",
+    "file": "variables.tf",
+    "find": "sensitive   = true",
+    "replace": "sensitive   = false"
+  },
+  {
+    "id": "alb-app-secret-not-sensitive",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "sensitive   = true",
+    "replace": "sensitive   = false"
+  },
+  {
+    "id": "alb-app-signer-not-the-load-balancer",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "signer = module.alb_target[0].load_balancer_arn",
+    "replace": "signer = \"arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/other/aaaaaaaaaaaaaaaa\""
+  },
+  {
+    "id": "alb-app-api-shares-ingest",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "length([for fn in values(var.functions) : fn if contains(fn.http, \"api\") && !contains(fn.http, \"ingest\")]) == 1",
+    "replace": "length([for fn in values(var.functions) : fn if contains(fn.http, \"api\")]) == 1"
+  },
+  {
+    "id": "alb-app-cdn-ui-allowed",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "!var.ui.cdn",
+    "replace": "true"
+  }
+]

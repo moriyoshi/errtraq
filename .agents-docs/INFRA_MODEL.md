@@ -138,7 +138,8 @@ their scalar non-secret metadata keys are allowlisted. Backend credentials must 
 backend's own environment, never config values or `generationEnv`. Backend values may be literals
 or `generationEnv`, not Terraform variables or module/runtime references. There is currently no
 separate stack-metadata environment-reference field. Sensitive variables are rejected everywhere
-except module inputs whose top-level names appear in `module.sensitiveInputs`; their handling by
+except module inputs whose top-level names appear in `module.sensitiveInputs`, and such an input takes only
+variables declared `sensitive: true` (the AWS Lambda `alb_oidc_client_secret` is the first user); their handling by
 Terraform and the provider module still matters for state. A secret binding instead carries a
 non-sensitive string variable identifying an existing secret or an output typed `secret-ref`.
 Core derives one `secretReads` requirement for each function receiving that binding. The optional

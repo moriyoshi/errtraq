@@ -1428,6 +1428,30 @@ describe("infrastructure model", () => {
       variable("IDENTIFIER"),
     );
   });
+  it("rejects a non-sensitive variable behind a sensitive module input", () => {
+    const v = stack();
+    v.store.infra.inputs = () => ({
+      region: stackValue("region"),
+      secret: variable("PLAIN"),
+    });
+    v.store.infra.module.sensitiveInputs = ["secret"];
+    v.variables = {
+      ...v.variables,
+      PLAIN: { type: "string", sensitive: false },
+    };
+    expect(
+      validateStack(v).some((i) =>
+        i.message.includes(
+          "A sensitive module input requires a variable declared with sensitive: true (PLAIN is not)",
+        ),
+      ),
+    ).toBe(true);
+    v.variables = {
+      ...v.variables,
+      PLAIN: { type: "string", sensitive: true },
+    };
+    expect(validateStack(v)).toEqual([]);
+  });
   it("rejects dangling selections, outputs, variables and runtime refs in module inputs", () => {
     const v = stack();
     v.store.infra.inputs = () => ({

@@ -207,3 +207,73 @@ export const eventBridgeConstantInput = (job: string) => ({ job });
  * https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.html
  */
 export const eventBridgeSchedulerEmptyEvent = {};
+
+export const ALB_TARGET_GROUP_ARN =
+  "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/lambda-279XGJDqGZ5rsrHC2Fjr/49e9d65c45c6791a";
+
+/**
+ * Application Load Balancer request to a Lambda target, following "Lambda functions as targets":
+ * https://docs.aws.amazon.com/elasticloadbalancing/latest/application/lambda-functions.html
+ * ("Event from the load balancer" and "Multi-value headers"). Without the target group's
+ * multi-value attribute the event has `queryStringParameters` and `headers` (a repeated header
+ * keeps its last value); with it, `multiValueQueryStringParameters` and `multiValueHeaders`
+ * (arrays) replace them. The documented `requestContext.elb.targetGroupArn` names the group; the
+ * header names are lower-case as on the page. Query string values arrive URL-encoded, as sent.
+ * This builder is NOT checked against a real capture yet (slice ALB-b does that), unlike the
+ * function URL and SQS builders above.
+ */
+export function albEvent(options: {
+  method: string;
+  path: string;
+  /** Query parameters as the ALB reports them (values still URL-encoded). */
+  query?: Record<string, string[]>;
+  headers?: Record<string, string | string[]>;
+  body?: string;
+  isBase64Encoded?: boolean;
+  /** The target group's multi-value headers attribute (errtraq's module turns it on). */
+  multiValue?: boolean;
+}) {
+  const headers: Record<string, string[]> = {
+    accept: ["*/*"],
+    host: ["errtraq.example.com"],
+    "user-agent": ["Mozilla/5.0"],
+    "x-amzn-trace-id": ["Root=1-58337262-36d228ad5d99923122bbe354"],
+    "x-forwarded-for": ["203.0.113.10"],
+    "x-forwarded-port": ["443"],
+    "x-forwarded-proto": ["https"],
+    ...Object.fromEntries(
+      Object.entries(options.headers ?? {}).map(([name, value]) => [
+        name.toLowerCase(),
+        Array.isArray(value) ? value : [value],
+      ]),
+    ),
+  };
+  const query = options.query ?? {};
+  return {
+    requestContext: { elb: { targetGroupArn: ALB_TARGET_GROUP_ARN } },
+    httpMethod: options.method,
+    path: options.path,
+    ...(options.multiValue
+      ? {
+          multiValueQueryStringParameters: query,
+          multiValueHeaders: headers,
+        }
+      : {
+          // Single-value mode: the last value of a repeated name wins.
+          queryStringParameters: Object.fromEntries(
+            Object.entries(query).map(([name, values]) => [
+              name,
+              values.at(-1) ?? "",
+            ]),
+          ),
+          headers: Object.fromEntries(
+            Object.entries(headers).map(([name, values]) => [
+              name,
+              values.at(-1) ?? "",
+            ]),
+          ),
+        }),
+    body: options.body ?? "",
+    isBase64Encoded: options.isBase64Encoded ?? false,
+  };
+}

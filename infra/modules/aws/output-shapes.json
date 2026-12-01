@@ -1,4 +1,9 @@
 {
+  "alb-lambda-target": {
+    "api_url": "string",
+    "load_balancer_arn": "string",
+    "target_group_arn": "string"
+  },
   "dynamodb": {
     "policies": {
       "delete": {
@@ -88,6 +93,9 @@
     "public_key": "string"
   },
   "lambda-app": {
+    "alb_api_url": "string",
+    "alb_load_balancer_arn": "string",
+    "alb_target_group_arn": "string",
     "api_url": "string",
     "bootstrap_function_arn": "string",
     "bootstrap_function_name": "string",

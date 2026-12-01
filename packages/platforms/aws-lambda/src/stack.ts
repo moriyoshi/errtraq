@@ -24,6 +24,7 @@ import {
   stackValue,
   tokenIssuerProblem,
   type VariableRef,
+  variable,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -32,6 +33,8 @@ import {
   BOOTSTRAP_SECRET_NAME,
 } from "./bootstrap-constants.js";
 import { SECRET_ARN_PATTERN } from "./secret-reference.js";
+
+export { ALB_RESPONSE_LIMIT_BYTES, uiFileLimitBytes } from "./alb-limits.js";
 
 /** CloudFront is selected explicitly or by any CloudFront-specific option. */
 export function uiServedByCdn(
@@ -167,6 +170,134 @@ function authConfigBytes(config: {
   const { value } = withoutReferences(rawAuthSettings(config));
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
+/** A commercial-region ALB listener ARN (the `aws-alb` assertion preset derives the key URL from the signer's region). */
+const ALB_LISTENER_ARN =
+  /^arn:aws:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:listener\/app\/[A-Za-z0-9-]{1,32}\/[0-9a-f]{16}\/[0-9a-f]{16}$/;
+/** A sample load balancer ARN of maximal length: it stands in for the derived signer when sizes are checked. */
+const ALB_SIGNER_SAMPLE = `arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/${"a".repeat(32)}/${"0".repeat(16)}`;
+/** A literal or a stack variable; an environment reference has no meaning in Terraform inputs. */
+const literalOrVariable = <T extends z.ZodType>(schema: T) =>
+  z.union([z.custom<VariableRef>(isVariableRef), schema]);
+const albText = literalOrVariable(z.string().min(1).max(512));
+const albEndpoint = literalOrVariable(
+  z
+    .string()
+    .max(512)
+    .regex(/^https:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/, "must be an https URL"),
+);
+const CLIENT_SECRET_MESSAGE =
+  'alb.auth.oidc.clientSecret must be variable("name") of a variable declared with sensitive: true. A literal would sit in the stack file (and source control), and a non-sensitive variable is printed in plans and may carry a default written to tfvars. The secret becomes part of the listener rule and so of the Terraform state; protect the state backend, or omit alb.auth and create the rule yourself to keep it out of state.';
+const albOidc = z
+  .strictObject({
+    issuer: albEndpoint,
+    authorizationEndpoint: albEndpoint,
+    tokenEndpoint: albEndpoint,
+    userInfoEndpoint: albEndpoint,
+    clientId: albText,
+    /** A sensitive stack variable (`variable("name")`); never a literal. */
+    clientSecret: z
+      .custom<VariableRef>(isVariableRef, CLIENT_SECRET_MESSAGE)
+      .optional(),
+    /** The same variable by name: what `clientSecret` is normalized to, so validation never walks a sensitive reference in config. */
+    clientSecretVariable: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+      .optional(),
+    scope: z.string().min(1).max(256).optional(),
+  })
+  .refine(
+    (oidc) =>
+      (oidc.clientSecret === undefined) !==
+      (oidc.clientSecretVariable === undefined),
+    { message: CLIENT_SECRET_MESSAGE, path: ["clientSecret"] },
+  )
+  .transform(({ clientSecret, clientSecretVariable, ...rest }) => ({
+    ...rest,
+    clientSecretVariable: (clientSecret?.name ??
+      clientSecretVariable) as string,
+  }));
+const albCognito = z.strictObject({
+  userPoolArn: literalOrVariable(
+    z
+      .string()
+      .regex(
+        /^arn:aws(?:-cn|-us-gov)?:cognito-idp:[a-z0-9-]+:[0-9]{12}:userpool\/[A-Za-z0-9_-]+$/,
+        "must be a Cognito user pool ARN",
+      ),
+  ),
+  clientId: albText,
+  /** The user pool domain: a prefix or a custom domain, as the load balancer's `UserPoolDomain`. */
+  domain: albText,
+});
+/**
+ * Expose the API through an existing Application Load Balancer HTTPS listener. The load balancer,
+ * its certificate and DNS stay the operator's; this adds a Lambda target group, the invoke permission
+ * and, with `auth`, a listener rule that signs the user in before it forwards.
+ */
+const alb = z.strictObject({
+  listenerArn: literalOrVariable(
+    z
+      .string()
+      .regex(
+        ALB_LISTENER_ARN,
+        "listenerArn must be an Application Load Balancer listener ARN in a commercial region (arn:aws:elasticloadbalancing:<region>:<account>:listener/app/<name>/<id>/<id>)",
+      ),
+  ),
+  /** The host name of the rule's host-header condition and the public origin (`https://<host>`). */
+  host: z
+    .string()
+    .max(128)
+    .regex(ALIAS, "alb.host must be a lower-case DNS host name"),
+  /** Listener rule priority; unique on the listener. */
+  priority: z.number().int().min(1).max(50000),
+  /**
+   * Sign-in at the load balancer: `cognito` (authenticate-cognito, no secret) or `oidc`
+   * (authenticate-oidc). Omitted: no rule is created and the operator's own rule forwards to the
+   * `alb_target_group_arn` output.
+   */
+  auth: z
+    .union([
+      z.strictObject({ cognito: albCognito }),
+      z.strictObject({ oidc: albOidc }),
+    ])
+    .optional(),
+});
+/**
+ * The sign-in settings as the API function receives them. With `alb`, a signed proxy without a
+ * preset uses `aws-alb`, and the `aws-alb` preset without a `signer` is bound to the listener's
+ * load balancer, whose ARN only the module knows (`derive`); `view` carries a sample ARN of
+ * maximal size so validation and size checks see a complete assertion setting.
+ */
+function albProxy(config: { alb?: unknown; proxyAuth?: unknown }): {
+  proxy: unknown;
+  view: unknown;
+  derive: boolean;
+} {
+  const proxy = config.proxyAuth;
+  if (config.alb === undefined || !isObject(proxy))
+    return { proxy, view: proxy, derive: false };
+  const signed = proxy as {
+    kind?: unknown;
+    preset?: unknown;
+    signer?: unknown;
+  };
+  if (signed.kind === "unsigned") return { proxy, view: proxy, derive: false };
+  const preset = signed.preset ?? "aws-alb";
+  const named = { ...(proxy as object), preset };
+  const derive = preset === "aws-alb" && signed.signer === undefined;
+  return {
+    proxy: named,
+    view: derive ? { ...named, signer: ALB_SIGNER_SAMPLE } : named,
+    derive,
+  };
+}
+/** The config with its proxy settings complete, for validation and size checks. */
+function authView<T extends { alb?: unknown; proxyAuth?: unknown }>(
+  config: T,
+): T {
+  const { proxy, view } = albProxy(config);
+  return proxy === undefined ? config : { ...config, proxyAuth: view };
+}
 const settings = z.strictObject({
   memoryMb: z.number().int().min(128).max(10240).optional(),
   timeoutSec: z.number().int().min(1).max(900).optional(),
@@ -248,6 +379,13 @@ export const configSchema = z
      * request URL is used. A literal or a stack variable, like `publicIngestUrl`.
      */
     publicApiUrl: configReference(apiPublicOrigin).optional(),
+    /**
+     * Reach the API and the web UI through an existing Application Load Balancer listener (see
+     * `alb` above). Needs `api` in `http` and in its own function (`split`); ingest is never routed
+     * through it. `publicApiUrl` defaults to `https://<host>`, and `proxyAuth` with the `aws-alb`
+     * preset (the preset is the default here) gets the listener's load balancer ARN as its signer.
+     */
+    alb: alb.optional(),
     /**
      * Origins allowed to call the API from a browser when the UI is hosted elsewhere. They go into
      * the API function URL's CORS block (the app does not add CORS headers itself, as for ingest),
@@ -355,7 +493,8 @@ export const configSchema = z
     },
   )
   .superRefine((config, ctx) => {
-    const problem = authSettingsProblem(config);
+    const auth = authView(config);
+    const problem = authSettingsProblem(auth);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
     else if (hasAuthSettings(config) && !config.http.includes("api"))
       ctx.addIssue({
@@ -363,7 +502,7 @@ export const configSchema = z
         message:
           "issuers (or oidc) and proxyAuth need the api role exposed over HTTP",
       });
-    else if (authConfigBytes(config) > MAX_AUTH_CONFIG_BYTES)
+    else if (authConfigBytes(auth) > MAX_AUTH_CONFIG_BYTES)
       ctx.addIssue({
         code: "custom",
         message: `The sign-in settings (issuers, oidc, proxyAuth) serialize to more than ${MAX_AUTH_CONFIG_BYTES} bytes; Lambda limits all environment variables together to 4 KB, so use fewer issuers, fewer or shorter grants, or a smaller key set`,
@@ -384,6 +523,41 @@ export const configSchema = z
   })
   .refine((config) => !config.ui || config.roles.includes("api"), {
     message: "ui requires the api role",
+  })
+  .superRefine((config, ctx) => {
+    if (!config.alb) return;
+    const issue = (message: string, path: (string | number)[] = ["alb"]) =>
+      ctx.addIssue({ code: "custom", message, path });
+    if (!config.roles.includes("api"))
+      issue("alb routes the api role, which this stack does not deploy");
+    else if (!config.http.includes("api"))
+      issue(
+        'alb needs the api role exposed over HTTP: add "api" to http (the load balancer reaches the API function through its Lambda target group)',
+      );
+    else if (!config.split.includes("api"))
+      issue(
+        'alb needs the api role in a function of its own: add "api" to split (ingest is never routed through the load balancer and keeps its function URL, and the target group serves one function)',
+      );
+    if (uiServedByCdn(config.ui))
+      issue(
+        "alb serves the web UI from the API function: ui.cdn and the CloudFront settings (aliases, certificateArn, wafAclArn, priceClass) cannot be combined with it",
+        ["ui"],
+      );
+    if (
+      config.alb.auth === undefined &&
+      config.proxyAuth === undefined &&
+      config.issuers === undefined &&
+      config.oidc === undefined
+    )
+      issue(
+        "alb without auth only creates the target group; the API still needs proxyAuth (preset aws-alb with grants), issuers or oidc to accept the users your own listener rule signs in",
+        ["proxyAuth"],
+      );
+    else if (config.proxyAuth === undefined && config.alb.auth !== undefined)
+      issue(
+        'alb.auth signs users in at the load balancer, and the API accepts them through proxyAuth: set proxyAuth { kind: "signed", grants } (the preset defaults to aws-alb and the signer to the listener\'s load balancer)',
+        ["proxyAuth"],
+      );
   })
   .refine(
     (config) =>
@@ -514,6 +688,15 @@ export const manifest: PlatformManifest = {
     "proxyAuth.signer": "string",
     "proxyAuth.team": "string",
     apiCorsOrigins: "string[]",
+    "alb.listenerArn": "string",
+    "alb.auth.cognito.userPoolArn": "string",
+    "alb.auth.cognito.clientId": "string",
+    "alb.auth.cognito.domain": "string",
+    "alb.auth.oidc.issuer": "string",
+    "alb.auth.oidc.authorizationEndpoint": "string",
+    "alb.auth.oidc.tokenEndpoint": "string",
+    "alb.auth.oidc.userInfoEndpoint": "string",
+    "alb.auth.oidc.clientId": "string",
     vpcSubnetIds: "string[]",
     vpcSecurityGroupIds: "string[]",
   },
@@ -573,10 +756,11 @@ function assertVariableReferencesOnly(value: unknown, path: string): void {
     for (const [key, item] of Object.entries(value as object))
       assertVariableReferencesOnly(item, `${path}.${key}`);
 }
-/** The API origin the function is told: the setting, else `https://<first alias>`, else none. */
+/** The API origin the function is told: the setting, else `https://<alb host>`, else `https://<first alias>`, else none. */
 function effectivePublicApiUrl(config: Config): unknown {
   return (
     config.publicApiUrl ??
+    (config.alb ? `https://${config.alb.host}` : undefined) ??
     (config.ui?.aliases?.[0] ? `https://${config.ui.aliases[0]}` : undefined)
   );
 }
@@ -611,7 +795,7 @@ function assertEnvironmentFits(
         ? envBytes(BOOTSTRAP_SECRET_ENV, config.bootstrapSecretName)
         : 0) +
       (fn === apiFunction && hasAuthSettings(config)
-        ? AUTH_CONFIG_ENV.length + authConfigBytes(config)
+        ? AUTH_CONFIG_ENV.length + authConfigBytes(authView(config))
         : 0) +
       (fn.roles.includes("issuer")
         ? ISSUER_CONFIG_ENV.length +
@@ -643,14 +827,65 @@ function authConfigInput(
   assertVariableReferencesOnly(config.issuers, "issuers");
   assertVariableReferencesOnly(config.oidc, "oidc");
   assertVariableReferencesOnly(config.proxyAuth, "proxyAuth");
+  // With alb the preset defaults to aws-alb, and the signer (the listener's load balancer) is
+  // filled in by the module once it has read the listener.
+  const proxy = albProxy(config).proxy;
   return {
     ...(config.issuers === undefined
       ? {}
       : { issuers: config.issuers as InfraValue }),
     ...(config.oidc === undefined ? {} : { oidc: config.oidc as InfraValue }),
-    ...(config.proxyAuth === undefined
-      ? {}
-      : { proxy: config.proxyAuth as InfraValue }),
+    ...(proxy === undefined ? {} : { proxy: proxy as InfraValue }),
+  };
+}
+/** The module inputs of the `alb` option; the OIDC client secret is a module input of its own (sensitive). */
+function albInput(
+  config: Config,
+  options: NonNullable<Config["alb"]>,
+): Record<string, InfraValue> {
+  const auth = options.auth;
+  const oidc = auth && "oidc" in auth ? auth.oidc : undefined;
+  const cognito = auth && "cognito" in auth ? auth.cognito : undefined;
+  return {
+    alb: {
+      listener_arn: options.listenerArn as InfraValue,
+      host: options.host,
+      priority: options.priority,
+      derive_proxy_signer: albProxy(config).derive,
+      ...(cognito
+        ? {
+            auth: {
+              cognito: {
+                user_pool_arn: cognito.userPoolArn as InfraValue,
+                client_id: cognito.clientId as InfraValue,
+                domain: cognito.domain as InfraValue,
+              },
+            },
+          }
+        : {}),
+      ...(oidc
+        ? {
+            auth: {
+              oidc: {
+                issuer: oidc.issuer as InfraValue,
+                authorization_endpoint:
+                  oidc.authorizationEndpoint as InfraValue,
+                token_endpoint: oidc.tokenEndpoint as InfraValue,
+                user_info_endpoint: oidc.userInfoEndpoint as InfraValue,
+                client_id: oidc.clientId as InfraValue,
+                ...(oidc.scope === undefined ? {} : { scope: oidc.scope }),
+              },
+            },
+          }
+        : {}),
+    },
+    ...(oidc
+      ? {
+          alb_oidc_client_secret: variable(
+            (oidc as { clientSecretVariable: string }).clientSecretVariable,
+          ),
+        }
+      : {}),
   };
 }
 export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
@@ -667,7 +902,12 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       ui_domain_name: "string",
       ui_distribution_id: "string",
       ui_bucket_name: "string",
+      alb_target_group_arn: "string",
+      alb_load_balancer_arn: "string",
+      alb_api_url: "string",
     },
+    // The OIDC client secret of alb.auth.oidc (a sensitive stack variable; in state, by design).
+    sensitiveInputs: ["alb_oidc_client_secret"],
   },
   inputs: (config, deployment): Record<string, InfraValue> => {
     const images = deployment.functions.filter(isImageFunction);
@@ -697,6 +937,14 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
           `apiCorsOrigins needs the api role in a function of its own (it shares ${apiFunction.id} with ingest); add "api" to split`,
         );
     }
+    if (config.alb) {
+      if (!apiFunction)
+        throw new Error("alb needs the api role exposed over HTTP");
+      if (apiFunction.roles.length !== 1 || apiFunction.http.includes("ingest"))
+        throw new Error(
+          `alb needs the api role in a function of its own (${apiFunction.id} hosts ${apiFunction.roles.join(", ")}); add "api" to split`,
+        );
+    }
     if (config.ui) {
       if (!apiFunction)
         throw new Error("ui needs the api role exposed over HTTP");
@@ -706,7 +954,9 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
         );
       // CloudFront cannot call an IAM-protected function URL without origin access control, which
       // would replace the user's Bearer token with its own signature.
-      if (apiFunction.settings.urlAuth === "AWS_IAM")
+      // Behind an ALB the load balancer serves the UI and the function URL is only for JWT
+      // clients, so it may stay closed (AWS_IAM).
+      if (!config.alb && apiFunction.settings.urlAuth === "AWS_IAM")
         throw new Error(
           `ui needs the API function URL without IAM authorization (urlAuth NONE); ${apiFunction.id} uses AWS_IAM`,
         );
@@ -760,6 +1010,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
           }
         : {}),
       ...(publicApiUrl ? { public_api_url: publicApiUrl } : {}),
+      ...(config.alb ? albInput(config, config.alb) : {}),
       ...(config.publicIngestUrl
         ? { ingest_public_url: config.publicIngestUrl }
         : {}),

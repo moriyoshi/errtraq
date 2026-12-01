@@ -208,6 +208,21 @@ Outputs: `domain_name` (the UI URL),
 `distribution_id`, `bucket_name`; `lambda-app` re-exports them as `ui_domain_name`,
 `ui_distribution_id`, `ui_bucket_name`.
 
+## Application Load Balancer exposure (lambda-app, alb-lambda-target)
+
+`alb` (listener ARN, host, priority 1 to 50000, optional `auth`) puts the API function behind an existing
+Application Load Balancer HTTPS listener through `../alb-lambda-target`: a Lambda target group (multi-value headers
+on), the `elasticloadbalancing.amazonaws.com` invoke permission scoped to that target group, the function as the
+target and, with `auth`, one listener rule (host-header condition, then `authenticate-cognito` or
+`authenticate-oidc` with unauthenticated requests sent to sign in, then a forward). The load balancer, listener,
+certificate and DNS are never created, and a listener that is not HTTPS is refused. The API must be a function
+without ingest, which keeps its own function URL. With `auth_config.proxy` and `alb.derive_proxy_signer` (the
+default) the module sets the proxy `signer` to the listener's load balancer ARN. `alb_oidc_client_secret` is
+sensitive and, being part of the rule's action, lands in Terraform state (an owner-approved exception); with no `auth`
+no rule exists and `alb_target_group_arn` is the operator's to forward to. `ui` is served through the load balancer
+(`ui.cdn` cannot be combined with `alb`, and the API function URL may then be `AWS_IAM`). Outputs:
+`alb_target_group_arn`, `alb_load_balancer_arn`, `alb_api_url`. (verify) on a real account: see `alb-lambda-target/README.md`.
+
 ## API browser access and DSNs (lambda-app)
 
 `api_cors_origins` (exact origins, at most 20) puts a CORS block on the API function URL

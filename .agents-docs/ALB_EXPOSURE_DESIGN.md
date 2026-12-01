@@ -1,7 +1,8 @@
 # ALB exposure for the AWS Lambda platform (plan)
 
-Status: plan, 2026-12-01. Owner request: "Plan the ALB exposure mode". Nothing is built. Decisions A-1 to A-5 were
-taken by the owner on 2026-12-01 (section 4).
+Status: ALB-a built (2026-12-01; offline only, see the JOURNAL entry "ALB-a" for what was built and the deviations);
+ALB-b (real account) is open. Owner request: "Plan the ALB exposure mode". Decisions A-1 to A-5 were taken by the owner
+on 2026-12-01 (section 4).
 
 ## 1. Goal
 

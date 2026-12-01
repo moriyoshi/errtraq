@@ -9,6 +9,7 @@ export const snapshotPaths = {
 };
 export const snapshotPath = snapshotPaths.aws;
 export const captureRuns = {
+  "alb-lambda-target": "cognito_rule_signs_in_before_it_forwards",
   dynamodb: "store_indexes_and_permissions",
   "rds-iam-access": "rds_connect_policies",
   elasticache: "cache_user_and_policies",

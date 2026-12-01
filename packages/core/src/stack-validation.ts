@@ -1716,6 +1716,17 @@ function inspect(input: unknown): {
             path,
             "Sensitive variables require a declared sensitive module input",
           );
+        else if (
+          !declaration.sensitive &&
+          context === "input" &&
+          sensitiveInput
+        )
+          // A secret in a non-sensitive variable is printed in plans and may carry a default that
+          // lands in the tfvars file.
+          fail(
+            path,
+            `A sensitive module input requires a variable declared with sensitive: true (${value.name} is not)`,
+          );
       } else if (
         isEnvRef(value) &&
         keys.every((k) =>

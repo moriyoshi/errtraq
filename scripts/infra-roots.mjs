@@ -23,6 +23,7 @@ import {
 } from "../packages/infra-gen/dist/index.js";
 import { awsLambda } from "../packages/platforms/aws-lambda/dist/stack.js";
 import shared from "../stacks/aws-dynamodb.ts";
+import albExample from "../stacks/aws-dynamodb-alb-ui.ts";
 import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
@@ -258,6 +259,45 @@ export const fixtures = {
       ui_distribution_id: output("platform", "ui_distribution_id"),
       ui_bucket_name: output("platform", "ui_bucket_name"),
     },
+  }),
+  // ALB exposure (slice ALB-a): the API and the UI behind an existing listener with a Cognito rule,
+  // and the same with authenticate-oidc (the client secret is a sensitive variable, in state by design).
+  alb: albExample,
+  "alb-oidc": variant(albExample, {
+    platform: awsLambda({
+      ...albExample.platform.config,
+      alb: {
+        listenerArn: variable("alb_listener_arn"),
+        host: "errtraq.example.com",
+        priority: 100,
+        auth: {
+          oidc: {
+            issuer: "https://idp.example.com",
+            authorizationEndpoint: "https://idp.example.com/authorize",
+            tokenEndpoint: "https://idp.example.com/token",
+            userInfoEndpoint: "https://idp.example.com/userinfo",
+            clientId: "exampleclientid",
+            clientSecret: variable("alb_oidc_client_secret"),
+          },
+        },
+      },
+    }),
+    variables: {
+      ...albExample.variables,
+      alb_oidc_client_secret: { type: "string", sensitive: true },
+    },
+  }),
+  // No rule: the operator's own rule forwards to the target group; the function URL stays IAM-protected.
+  "alb-no-rule": variant(albExample, {
+    platform: awsLambda({
+      ...albExample.platform.config,
+      alb: {
+        listenerArn: variable("alb_listener_arn"),
+        host: "errtraq.example.com",
+        priority: 100,
+      },
+      settings: { api: { urlAuth: "AWS_IAM" } },
+    }),
   }),
   "config-refs": variant(shared, {
     store: {
@@ -549,6 +589,9 @@ export const fixtures = {
   }),
 };
 
+// The load balancer the mocked listener data source returns: the signer the module must put into the proxy settings.
+const ALB_ARN =
+  "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/50dc6c495c0c9188";
 // Expose actual resources from the copied, otherwise unchanged module to the root test.
 const probe = `
 output "test_vpc" { value = { for id, fn in aws_lambda_function.function : id => { subnet_ids = try(tolist(fn.vpc_config[0].subnet_ids), []), security_group_ids = try(tolist(fn.vpc_config[0].security_group_ids), []) } } }
@@ -575,6 +618,18 @@ output "test_cors" {
 }
 output "test_http" {
   value = { for role in ["ingest", "api", "issuer"] : role => local.role_urls[role] if local.role_urls[role] != "" }
+}
+output "test_alb" { value = try(module.alb_target[0].test_alb, null) }
+`;
+// What the load balancer module created, as the root test sees it (a copy of the module carries it).
+const albProbe = `
+output "test_alb" {
+  value = {
+    target_group = { name = aws_lb_target_group.api.name, type = aws_lb_target_group.api.target_type, multi_value = aws_lb_target_group.api.lambda_multi_value_headers_enabled }
+    permission   = { principal = aws_lambda_permission.alb.principal, action = aws_lambda_permission.alb.action, function_name = aws_lambda_permission.alb.function_name, source_arn = aws_lambda_permission.alb.source_arn }
+    attachment   = { target_id = aws_lb_target_group_attachment.api.target_id, target_group_arn = aws_lb_target_group_attachment.api.target_group_arn }
+    rules        = [for r in aws_lb_listener_rule.api : { listener_arn = r.listener_arn, priority = r.priority, hosts = sort(flatten([for c in r.condition : [for h in c.host_header : tolist(h.values)]])), actions = sort([for a in r.action : "\${a.order}:\${a.type}"]) }]
+  }
 }
 `;
 const queueProbe = `
@@ -606,6 +661,8 @@ const test = `mock_provider "aws" {
   mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::test-bucket", id = "test-bucket", bucket_regional_domain_name = "test-bucket.s3.us-east-1.amazonaws.com" } }
   mock_resource "aws_cloudfront_distribution" { defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/TEST", id = "TEST", domain_name = "d111111abcdef8.cloudfront.net" } }
   mock_resource "aws_cloudfront_function" { defaults = { arn = "arn:aws:cloudfront::123456789012:function/test" } }
+  mock_data "aws_lb_listener" { defaults = { protocol = "HTTPS", load_balancer_arn = "${ALB_ARN}" } }
+  mock_resource "aws_lb_target_group" { defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/test-api/6d0ecf831eec9f09" } }
 }
 run "generated_root" {
   command = apply
@@ -766,6 +823,7 @@ export function prepareRoot(parent, name, version) {
   cpSync(resolve("infra/modules"), modules, { recursive: true });
   writeFileSync(resolve(modules, "aws/lambda-app/probe.tf"), probe);
   writeFileSync(resolve(modules, "aws/sqs/probe.tf"), queueProbe);
+  writeFileSync(resolve(modules, "aws/alb-lambda-target/probe.tf"), albProbe);
   const view = deriveDeployment(stack);
   // Independent access matrix: root tests below compare actual module env and policies
   // against this derived view, while these assertions constrain the view itself.
@@ -926,11 +984,14 @@ export function prepareRoot(parent, name, version) {
         // The notifier renders issue links, so it receives the origin too.
         ...((fn.http.includes("api") || fn.roles.includes("notifier")) &&
         (stack.platform.config.publicApiUrl ||
+          stack.platform.config.alb ||
           stack.platform.config.ui?.aliases?.length)
           ? {
               ERRTRAQ_PUBLIC_API_URL: stack.platform.config.publicApiUrl
                 ? render(stack.platform.config.publicApiUrl, "platform")
-                : `https://${stack.platform.config.ui.aliases[0]}`,
+                : stack.platform.config.alb
+                  ? `https://${stack.platform.config.alb.host}`
+                  : `https://${stack.platform.config.ui.aliases[0]}`,
             }
           : {}),
         // The module delivers the issuer settings to the issuer function only (keys sorted).
@@ -955,7 +1016,15 @@ export function prepareRoot(parent, name, version) {
                   ? { issuers: stack.platform.config.issuers }
                   : {}),
                 ...(stack.platform.config.proxyAuth
-                  ? { proxy: stack.platform.config.proxyAuth }
+                  ? {
+                      proxy: stack.platform.config.alb
+                        ? {
+                            ...stack.platform.config.proxyAuth,
+                            preset: "aws-alb",
+                            signer: ALB_ARN,
+                          }
+                        : stack.platform.config.proxyAuth,
+                    }
                   : {}),
               }),
             }
@@ -1108,8 +1177,45 @@ export function prepareRoot(parent, name, version) {
         });
     }
   }
+  const albConfig = stack.platform.config.alb;
+  const albApi = view.functions.find((fn) => fn.http.includes("api"));
+  const albTargetGroup =
+    "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/test-api/6d0ecf831eec9f09";
+  const alb = albConfig
+    ? {
+        target_group: {
+          name: `${stack.name}-api`.slice(0, 32).replace(/-$/, ""),
+          type: "lambda",
+          multi_value: true,
+        },
+        permission: {
+          principal: "elasticloadbalancing.amazonaws.com",
+          action: "lambda:InvokeFunction",
+          function_name: `${stack.name}-${albApi.id}`,
+          source_arn: albTargetGroup,
+        },
+        attachment: {
+          target_id: `arn:aws:lambda:us-east-1:123456789012:function:${albApi.id}`,
+          target_group_arn: albTargetGroup,
+        },
+        rules: albConfig.auth
+          ? [
+              {
+                listener_arn: render(albConfig.listenerArn, "platform"),
+                priority: albConfig.priority,
+                hosts: [albConfig.host],
+                actions: [
+                  `1:authenticate-${"cognito" in albConfig.auth ? "cognito" : "oidc"}`,
+                  "2:forward",
+                ],
+              },
+            ]
+          : [],
+      }
+    : null;
   const expectations = Object.fromEntries(
     Object.entries({
+      alb,
       function_alarms,
       queue_alarms,
       env,
@@ -1340,8 +1446,21 @@ override_resource {
   }
 `
       : "";
-  const uiAssertion =
-    name === "ui-lambda"
+  const albAssertion = stack.platform.config.alb
+    ? `
+  assert {
+    condition = output.alb_api_url == "https://${stack.platform.config.alb.host}" && output.alb_load_balancer_arn == "${ALB_ARN}" && output.alb_target_group_arn == "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/test-api/6d0ecf831eec9f09" && module.platform.ui_domain_name == output.alb_api_url
+    error_message = "The ALB outputs must come from the load balancer module."
+  }
+  assert {
+    condition = jsonencode(module.platform.test_alb) == jsonencode(output.expected_alb)
+    error_message = "The ALB target group, permission, attachment and listener rule differ from the stack."
+  }
+`
+    : "";
+  const uiAssertion = stack.platform.config.alb
+    ? ""
+    : name === "ui-lambda"
       ? `
   assert {
     condition = output.ui_domain_name == module.platform.api_url && output.ui_distribution_id == "" && output.ui_bucket_name == ""
@@ -1358,11 +1477,15 @@ override_resource {
         : "";
   const rootTest = test.replace(
     /\n}\s*$/,
-    `${vpcAssertions}${kvVpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}\n}\n`,
+    `${vpcAssertions}${kvVpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}${albAssertion}\n}\n`,
   );
+  // A sensitive variable has no default, so the test supplies the (fake) client secret.
+  const secretVariables = albConfig?.auth?.oidc
+    ? `variables {\n  ${albConfig.auth.oidc.clientSecretVariable} = "errtraq-sensitive-canary"\n}\n`
+    : "";
   writeFileSync(
     resolve(target, "tests/root.tftest.hcl"),
-    `${functionOverrides}\n${queueOverrides}${archiveOverride}${kvOverride}\n${rootTest}`,
+    `${functionOverrides}\n${queueOverrides}${archiveOverride}${kvOverride}\n${secretVariables}${rootTest}`,
   );
   return target;
 }

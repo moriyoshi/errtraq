@@ -1,7 +1,11 @@
 locals {
-  public_functions            = { for id, fn in local.http_functions : id => fn if fn.auth_type == "NONE" }
-  http_functions              = { for id, fn in var.functions : id => fn if length(fn.http) > 0 }
-  role_urls                   = { for role in ["ingest", "api", "issuer"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
+  public_functions = { for id, fn in local.http_functions : id => fn if fn.auth_type == "NONE" }
+  http_functions   = { for id, fn in var.functions : id => fn if length(fn.http) > 0 }
+  role_urls        = { for role in ["ingest", "api", "issuer"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
+  alb_function_ids = [for id, fn in local.http_functions : id if contains(fn.http, "api") && !contains(fn.http, "ingest")]
+  # With alb the proxy assertion is signed by the listener's load balancer, which only exists after the data source reads it.
+  # Strings, not objects: the two branches have different object types (only one carries a signer).
+  auth_config_json            = var.auth_config == null ? null : (var.alb != null && try(var.alb.derive_proxy_signer && var.auth_config.proxy != null, false) ? jsonencode(merge(var.auth_config, { proxy = merge(var.auth_config.proxy, { signer = module.alb_target[0].load_balancer_arn }) })) : jsonencode(var.auth_config))
   api_origin_read_timeout_sec = min(120, coalesce(one([for fn in values(local.http_functions) : fn.timeout_sec if contains(fn.http, "api")]), 30))
   policies                    = { for item in flatten([for id, fn in var.functions : [for index, policy in fn.policies : { key = "${id}-${index}", id = id, policy = policy }]]) : item.key => item }
   secret_functions            = { for id, fn in var.functions : id => fn if length(fn.secret_reads) > 0 }
@@ -125,7 +129,7 @@ resource "aws_lambda_function" "function" {
       command = ["${each.key}/${var.handler}"]
     }
   }
-  environment { variables = merge(each.value.environment, each.value.secrets, contains(each.value.roles, "bootstrap") ? { ERRTRAQ_BOOTSTRAP_SECRET_NAME = var.bootstrap_secret_name } : {}, contains(each.value.http, "api") && var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {}, (contains(each.value.http, "api") || contains(each.value.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}, contains(each.value.http, "api") && var.auth_config != null ? { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) } : {}, contains(each.value.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}) }
+  environment { variables = merge(each.value.environment, each.value.secrets, contains(each.value.roles, "bootstrap") ? { ERRTRAQ_BOOTSTRAP_SECRET_NAME = var.bootstrap_secret_name } : {}, contains(each.value.http, "api") && var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {}, (contains(each.value.http, "api") || contains(each.value.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}, contains(each.value.http, "api") && local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {}, contains(each.value.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}) }
   dynamic "vpc_config" {
     for_each = contains(keys(local.vpc_functions), each.key) ? [1] : []
     content {
@@ -304,4 +308,19 @@ module "static_site" {
   aliases                     = var.ui.aliases
   certificate_arn             = var.ui.certificate_arn
   waf_acl_arn                 = var.ui.waf_acl_arn
+}
+# The API (and the UI it serves) behind an existing Application Load Balancer listener. Ingest keeps its own
+# function URL and is never routed here.
+module "alb_target" {
+  count              = var.alb == null ? 0 : 1
+  source             = "../alb-lambda-target"
+  name               = var.name
+  tags               = var.tags
+  listener_arn       = var.alb.listener_arn
+  host               = var.alb.host
+  priority           = var.alb.priority
+  function_name      = aws_lambda_function.function[local.alb_function_ids[0]].function_name
+  function_arn       = aws_lambda_function.function[local.alb_function_ids[0]].arn
+  auth               = var.alb.auth
+  oidc_client_secret = var.alb_oidc_client_secret
 }

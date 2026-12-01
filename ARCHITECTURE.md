@@ -1156,11 +1156,28 @@ variable, such as a custom domain), delivered to the API function as `ERRTRAQ_PU
 It cannot be derived from the ingest function's own URL output (a Terraform cycle).
 
 Absolute URLs the API builds (`Link`, issue permalinks, the chunk-upload URL) use the request URL
-unless the platform sets the public API origin: Lambda `publicApiUrl` (default `https://<first
-ui.aliases>`), delivered as `ERRTRAQ_PUBLIC_API_URL`. It is configuration only, never
+unless the platform sets the public API origin: Lambda `publicApiUrl` (default `https://<alb.host>` with
+`alb`, else `https://<first ui.aliases>`), delivered as `ERRTRAQ_PUBLIC_API_URL`. It is configuration only, never
 `X-Forwarded-Host` or any request header, because CloudFront forwards viewer headers. A custom
 domain is `ui: { aliases, certificateArn, wafAclArn? }` with an existing us-east-1 ACM certificate
 (the stack validates the region); no certificate or DNS record is created.
+
+On Lambda the API (and the UI it serves) can instead sit behind an existing Application Load Balancer:
+`alb: { listenerArn, host, priority, auth? }` (ALB-a, `.agents-docs/ALB_EXPOSURE_DESIGN.md`). The module
+`alb-lambda-target`, nested in `lambda-app`, creates a Lambda target group (multi-value headers on), the
+`elasticloadbalancing.amazonaws.com` invoke permission scoped to that group, the function as its target and, with
+`auth` (`cognito` or `oidc`), one listener rule that signs the user in (`authenticate-*`, order 1) before it forwards
+(order 2). The load balancer, its HTTPS listener (a listener that is not HTTPS is refused), the certificate and the DNS
+record stay the operator's; without `auth` no rule exists and the `alb_target_group_arn` output is the operator's to
+forward to. `proxyAuth` keeps its grants: with `alb` its preset defaults to `aws-alb` and the module fills its `signer`
+with the listener's load balancer ARN (a signer or another preset set by the stack wins). `api` must be in `http` and in
+`split`; ingest is never routed through the load balancer and keeps its function URL, and so does the API for JWT clients
+(`settings.api.urlAuth: "AWS_IAM"` closes it); `ui.cdn` is refused with `alb`. The OIDC client secret
+(`alb.auth.oidc.clientSecret`, a `variable()` of a `sensitive: true` variable) is part of the rule's action and so lands
+in Terraform state, an owner-approved exception (A-2) to keeping secrets out of state; `validateStack` refuses a
+non-sensitive variable behind any `sensitiveInputs` module input. A Lambda target answers at most 1 MB of response JSON:
+the handler turns a larger ALB response into a logged 502 (`finalizeHttpResult`), and `errtraq build` rejects a UI file
+above `uiFileLimitBytes({ alb })` (737,712 bytes).
 
 On Cloud Run (G-ui) the **API service serves the UI from its own container image**: the platform
 setting `ui: { directory }` makes `errtraq build` copy the build to `<build>/ui` and the image carry

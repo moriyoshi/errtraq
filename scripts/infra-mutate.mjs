@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -11,6 +12,7 @@ import {
 import { resolve } from "node:path";
 import { copyChildren } from "./infra-children.mjs";
 import {
+  albTargetContract,
   cloudflareProtection,
   dynamoMetadataProtection,
   elasticacheContract,
@@ -64,9 +66,13 @@ for (const [name, family] of Object.entries(families))
     )
   )
     throw new Error("Provider is not cached; run pnpm infra:validate first");
-const mutations = JSON.parse(
-  readFileSync(resolve("scripts/infra-mutations.json"), "utf8"),
-);
+// scripts/infra-mutations.json plus one file per feature (scripts/infra-mutations-<feature>.json).
+const mutations = readdirSync(resolve("scripts"))
+  .filter((name) => /^infra-mutations(?:-[a-z0-9-]+)?\.json$/.test(name))
+  .sort()
+  .flatMap((name) =>
+    JSON.parse(readFileSync(resolve("scripts", name), "utf8")),
+  );
 const providerOf = (item) => item.provider ?? "aws";
 // INFRA_MUTATE_PROVIDER=google (aws or cloudflare) restricts the run to one provider family while iterating.
 // INFRA_MUTATE_ID=<regular expression> further restricts it to the mutations whose id matches.
@@ -211,6 +217,13 @@ try {
       throw new Error(
         `Static site contract baseline failed: ${staticSiteContract(target)}`,
       );
+    if (
+      ["alb-lambda-target", "lambda-app"].includes(component) &&
+      albTargetContract(target).length
+    )
+      throw new Error(
+        `ALB target contract baseline failed: ${albTargetContract(target)}`,
+      );
     if (component === "elasticache" && elasticacheContract(target).length)
       throw new Error(
         `ElastiCache contract baseline failed: ${elasticacheContract(target)}`,
@@ -282,6 +295,10 @@ try {
         ? "source"
         : "",
       mutation.module === "static-site" && staticSiteContract(target).length
+        ? "source"
+        : "",
+      ["alb-lambda-target", "lambda-app"].includes(mutation.module) &&
+      albTargetContract(target).length
         ? "source"
         : "",
       mutation.module === "elasticache" && elasticacheContract(target).length

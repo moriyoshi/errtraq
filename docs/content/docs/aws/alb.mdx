@@ -1,0 +1,158 @@
+---
+title: Behind an Application Load Balancer
+description: Serve the API and the web UI through an existing ALB that signs users in, on the AWS Lambda platform.
+---
+
+The `alb` option puts the API function, and the web UI it serves, behind an Application Load Balancer you already run.
+The load balancer signs users in (Amazon Cognito or any OpenID Connect provider) and adds a signed assertion to every
+request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/auth/web-ui#a-proxy-you-bring) preset.
+Ingest never goes through the load balancer: Sentry SDKs cannot sign in at an ALB, and envelopes can be larger than the
+1 MB a Lambda target accepts. Ingest keeps its function URL.
+
+`stacks/aws-dynamodb-alb-ui.ts` is a complete example with the Cognito variant.
+
+<Callout type="warn">
+  This path has been built and tested with documentation-shaped fixtures only. It has not run against a real load
+  balancer yet, so what the ALB actually sends a Lambda target (the headers in particular) is still to be confirmed.
+</Callout>
+
+## What you bring and what errtraq creates
+
+You bring the load balancer, an **HTTPS** listener on it, its certificate, the DNS record for the host name, and (for
+sign-in) a Cognito user pool with an app client and domain, or an OIDC client. errtraq creates nothing of these.
+
+errtraq creates, in the generated Terraform:
+
+- a Lambda target group for the API function, with multi-value headers on, so repeated headers and cookies are kept;
+- the permission that lets the load balancer service invoke that function, scoped to that target group;
+- the function as the group's target;
+- with `alb.auth`, one listener rule on your listener: a host-header condition, the sign-in action
+  (`authenticate-cognito` or `authenticate-oidc`, sending unauthenticated requests to sign in, with a session cookie
+  named for the stack) and then a forward to the target group.
+
+The module refuses a listener that is not HTTPS, because the sign-in actions work on HTTPS listeners only.
+
+## The three modes
+
+| Mode | `alb.auth` | Rule | Secret |
+| --- | --- | --- | --- |
+| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | errtraq creates an `authenticate-cognito` rule | none |
+| OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | errtraq creates an `authenticate-oidc` rule | the client secret, in Terraform state (see below) |
+| Your own rule | omitted | none; you forward to the `alb_target_group_arn` output | none in Terraform |
+
+```ts
+awsLambda({
+  roles: ["ingest", "api", "consumer", "cron"],
+  split: ["ingest", "api", "consumer", "cron"],
+  http: ["ingest", "api"],
+  alb: {
+    listenerArn: variable("alb_listener_arn"), // an existing HTTPS listener
+    host: "errtraq.example.com",               // the rule's host-header condition and the public origin
+    priority: 100,                             // 1 to 50000, unique on the listener
+    auth: {
+      cognito: {
+        userPoolArn: variable("alb_user_pool_arn"),
+        clientId: variable("alb_user_pool_client_id"),
+        domain: "auth.example.com",
+      },
+    },
+  },
+  proxyAuth: {
+    kind: "signed",
+    grants: [{ claim: "sub", value: "<user id>", org: "errtraq", scopes: ["event:read", "event:write"] }],
+  },
+  ui: { directory: "../packages/ui/dist" },
+})
+```
+
+The rules of the option:
+
+- `api` must be in `http` and in `split`: the target group serves one function, and the API must not share it with
+  ingest.
+- `host` is required (a lower-case DNS name). `listenerArn` is a literal or a `variable()`; it must be a listener of an
+  Application Load Balancer in a commercial region.
+- The origin the API puts into `Link` headers, permalinks and alert links, `publicApiUrl`, defaults to `https://<host>`.
+- `ui.cdn` and the other CloudFront settings cannot be combined with `alb`: the API function serves the UI through the
+  load balancer.
+- The stack still needs a way for the API to accept the signed-in users, so `alb.auth` needs `proxyAuth` (or, with your
+  own rule, `proxyAuth`, `issuers` or `oidc`).
+
+### The assertion and the grants
+
+`proxyAuth` takes the usual settings (`grants` map the user's claims to an organization and scopes). With `alb` set,
+the preset defaults to `aws-alb` and the **signer**, the ARN of the listener's load balancer, is filled in from the
+listener, so the stack never repeats it. An explicit `signer`, or another preset, is used as written. The API checks
+the `x-amzn-oidc-data` header only: the other `x-amzn-oidc-*` headers are not signed and are ignored. A request that
+carries the header is judged by it alone (a bad assertion is a 401 even beside a valid Bearer token); a request without
+it falls through to the `issuers`, which is how JWT clients keep working (see below).
+
+## OIDC and the client secret
+
+The OIDC client secret is part of the listener rule's action, so a rule Terraform creates puts the secret **in the
+Terraform state**. This is a deliberate exception to the rule that errtraq keeps secrets out of state (the DSN secret
+is created by the CLI for that reason). To keep it narrow:
+
+- `clientSecret` must be `variable("name")` of a variable declared `sensitive: true`. A literal in the stack file, or a
+  variable that is not sensitive, is refused: a literal would sit in source control, and a non-sensitive variable is
+  printed in plans and may carry a default that is written to the tfvars file.
+- Supply the value outside the repository (`TF_VAR_<name>`), and protect the state backend (encryption, access
+  control) as you would the secret itself.
+
+If you do not want the secret in state, use the third mode: omit `alb.auth`, create the `authenticate-oidc` rule
+yourself (the console, or Terraform with the secret from your own store), and forward to the target group:
+
+```hcl
+action {
+  type             = "forward"
+  order            = 2
+  target_group_arn = module.errtraq.alb_target_group_arn
+}
+```
+
+Cognito needs no secret, so it is the simplest mode when it fits.
+
+## The function URL stays for JWT clients
+
+The API function keeps its function URL. `sentry-cli` and CI use it with a JWT (see [signing in to the
+API](/docs/auth)), and it has no 1 MB limit, which matters for [source map and debug file uploads](#the-1-mb-limits).
+To close it and serve only the load balancer, set `settings: { api: { urlAuth: "AWS_IAM" } }`; with `alb` the web UI no
+longer needs the URL to be public.
+
+## The 1 MB limits
+
+A Lambda target receives at most 1 MB of request body and may return a response JSON of at most 1 MB. The function URL
+allows 6 MB each way.
+
+- **Requests.** Anything over 1 MB cannot go through the load balancer: `sentry-cli` chunk uploads (source maps, debug
+  files, release files) send up to about 3 MB per request, so point `sentry-cli` at the function URL, as above.
+- **Responses.** A response that would not fit is turned into a `502` with a JSON body
+  (`{"error": "response_too_large", ...}`) and an error in the function's log, instead of an undefined failure at the
+  load balancer. Views that can reach the limit are those that carry whole events: an event whose stored JSON is near
+  the 1 MB envelope limit, long pages of events, and release file downloads. Ask for smaller pages, or use the function
+  URL for those.
+- **The web UI.** The files of the UI are base64-encoded in the response, so the largest file must be under about 737 KB
+  (today's largest is about 330 KB). `errtraq build` fails with the file's name when one is larger, instead of the
+  browser failing to load it.
+
+## Building the UI in proxy mode
+
+The browser signs in at the load balancer, so build the UI for the proxy sign-in, then run `errtraq build`:
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+pnpm exec errtraq build --stack stacks/aws-dynamodb-alb-ui.ts
+```
+
+The proxy-mode UI sends no token; when a call answers 401 (an expired session) it reloads the page, which sends the
+browser back through the load balancer's sign-in. See [signing in to the web UI](/docs/auth/web-ui) for the pairing of
+UI builds and stack settings.
+
+## Outputs
+
+| Output | Meaning |
+| --- | --- |
+| `alb_api_url` | `https://<host>`, the origin of the API and the web UI. |
+| `alb_target_group_arn` | The Lambda target group; forward to it from your own rule when `alb.auth` is omitted. |
+| `alb_load_balancer_arn` | The listener's load balancer, the signer of the assertion. |
+
+Add the ones you want to the stack's `outputs` with `output("platform", "<name>")`, as the example does.

@@ -23,8 +23,8 @@ output "image_repository_url" {
   description = "errtraq-type=string; errtraq-keys=; ECR repository URL for the container-image functions, or an empty string when none exist"
 }
 output "ui_domain_name" {
-  value       = length(module.static_site) > 0 ? module.static_site[0].domain_name : (var.ui == null ? "" : local.role_urls.api)
-  description = "errtraq-type=string; errtraq-keys=; CloudFront domain name in CDN mode, API function URL in Lambda-hosted mode, or an empty string without ui"
+  value       = length(module.static_site) > 0 ? module.static_site[0].domain_name : (var.ui == null ? "" : (var.alb == null ? local.role_urls.api : module.alb_target[0].api_url))
+  description = "errtraq-type=string; errtraq-keys=; CloudFront domain name in CDN mode, the load balancer origin with alb, API function URL in Lambda-hosted mode, or an empty string without ui"
 }
 output "ui_distribution_id" {
   value       = length(module.static_site) > 0 ? module.static_site[0].distribution_id : ""
@@ -33,4 +33,16 @@ output "ui_distribution_id" {
 output "ui_bucket_name" {
   value       = length(module.static_site) > 0 ? module.static_site[0].bucket_name : ""
   description = "errtraq-type=string; errtraq-keys=; S3 bucket that holds the web UI assets, or an empty string without ui"
+}
+output "alb_target_group_arn" {
+  value       = length(module.alb_target) > 0 ? module.alb_target[0].target_group_arn : ""
+  description = "errtraq-type=string; errtraq-keys=; Lambda target group of the API behind the load balancer (forward to it from your own listener rule when alb has no auth), or an empty string without alb"
+}
+output "alb_load_balancer_arn" {
+  value       = length(module.alb_target) > 0 ? module.alb_target[0].load_balancer_arn : ""
+  description = "errtraq-type=string; errtraq-keys=; ARN of the listener's load balancer (the signer of the x-amzn-oidc-data assertion), or an empty string without alb"
+}
+output "alb_api_url" {
+  value       = length(module.alb_target) > 0 ? module.alb_target[0].api_url : ""
+  description = "errtraq-type=string; errtraq-keys=; https origin of the API and the web UI behind the load balancer, or an empty string without alb"
 }
