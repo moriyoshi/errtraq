@@ -63,6 +63,9 @@ kv: memorystoreKv({ project: projectId, region, network: "my-vpc", subnetwork: "
 - Options: `name` (prefix of the instance id `<name>-kv`, default the stack name), `project` (default the provider's),
   `shards` (1), `replicas` (0), `nodeType` (`SHARED_CORE_NANO`, the cheapest), `keyPrefix`, `servername` (see below),
   `createConnectionPolicy` and `vpc`. `network` and `subnetwork` are names, or full paths for a shared VPC host project.
+- Cost: the instance bills per node-hour from creation, used or not. One `SHARED_CORE_NANO` node is about 0.03 USD per
+  hour (roughly 23 USD a month, region-dependent, verify); each replica and each shard adds a node. The private endpoint
+  adds a forwarding rule (verify).
 - The endpoint is a private IP address and the CA is per instance, so the certificate must carry an IP address entry; if it
   does not, set `servername` to a name the certificate carries (verify). The connection is never made without verifying the
   certificate.

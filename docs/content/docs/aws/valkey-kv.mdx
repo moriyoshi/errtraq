@@ -28,7 +28,7 @@ The example stacks are:
 | | ElastiCache Serverless | MemoryDB |
 | --- | --- | --- |
 | Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify). Declared volatile. | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify). Declared persistent. |
-| Billing | Stored GB-hours plus ECPUs; no instance floor, so an idle small stack costs a few USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month, plus data-written charges (verify) |
+| Billing | Stored GB-hours plus ECPUs; no instance floor, but Valkey meters at least 100 MB, so an idle stack costs about 6 USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month; data written is free up to 10 TB a month on Valkey (verify) |
 | Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
 | Use it for | Rate-limit windows and throttles, which tolerate loss | A KV that must keep what it was told, for example as an explicit `durableKv` for [the durable group](/docs/stack-config/define-stack#the-two-kv-groups) |
 
@@ -102,7 +102,7 @@ kv: elasticacheKv({ // or memorydbKv
 
 `vpc: { created: {} }` makes the stack create the VPC (the `private-network` module, under the KV module): two private
 subnets in two zones, free gateway endpoints for S3 and DynamoDB, interface endpoints for SQS and Secrets Manager (about
-0.01 USD per hour per endpoint per zone), and a function security group with no ingress. The platform takes its network
+0.01 USD per hour per endpoint per zone, so roughly 29 USD a month for the four, often more than the cache itself), and a function security group with no ingress. The platform takes its network
 from the KV module's outputs.
 
 ```ts

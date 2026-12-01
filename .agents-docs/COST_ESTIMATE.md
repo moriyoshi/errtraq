@@ -143,6 +143,32 @@ unconditional, so changing it is an architecture decision.
   (~$75/month of DynamoDB deletes). The archive tier will move old events to cheaper storage rather than
   delete them.
 
+## Managed KV (KV slices 2 to 8)
+
+The default KV (DynamoDB, Firestore, D1) is billed per request and is in the results above. A managed Valkey KV
+replaces that request cost with a mostly fixed one. The durable group stays on the active store unless a
+`durableKv` is named, so its cost does not change. List prices from public pricing pages and
+secondary sources, as of 2026-12-01 (verify in the target region; `KV_MANAGED_RUN_PLAN.md` records measured
+values):
+
+| Selection | Floor (idle, per month) | Variable | Notes |
+| --- | --- | --- | --- |
+| `elasticacheKv` (Serverless, Valkey) | ~$6 (100 MB minimum at ~$0.084 / GB-hour) | ~$0.0023 per million ECPUs (1 ECPU per KB read or written) | Example-scale rate limiting is about 30 M increments a month; with the script's reads that stays well under $1 of ECPUs. `maxDataGb` and `maxEcpuPerSecond` cap the worst case. |
+| `memorydbKv` (Valkey) | two `db.t4g.small` nodes (one shard, one replica): tens of USD (verify the US rate) | data written is free up to 10 TB a month for Valkey, then $0.04 / GB | Bills per node-hour from creation. A new account's free trial covers 750 `t4g.small` hours a month for two months. |
+| `memorystoreKv` (Valkey) | one `SHARED_CORE_NANO` node: ~$23 (~$0.032 / hour, region-dependent) | none for KV operations; network egress | `replicas` multiplies the node cost; the PSC endpoint adds a forwarding rule (verify). |
+| `natsKv` | the operator's server | none from errtraq | No managed NATS on AWS or GCP. |
+
+Network costs that come with the VPC-only selections, when errtraq creates the network:
+- AWS `private-network`: interface endpoints for SQS and Secrets Manager in two zones, about $0.01 per hour each
+  (~$29 a month for the four); S3 and DynamoDB gateway endpoints are free. This is usually more than the
+  ElastiCache floor. An operator VPC that already has the endpoints or a NAT gateway pays nothing extra.
+- AWS `nat: true`: one NAT gateway, ~$33 a month plus $0.045 / GB processed.
+- GCP `private-network`: no fixed cost without NAT; Cloud NAT with `nat: true` is billed per hour plus per GB.
+
+So the cheapest managed KV on AWS is ElastiCache on an existing VPC (~$6 a month), and a created VPC adds about
+$29. Compared with the default KV, ElastiCache pays off only when DynamoDB's counter writes cost more than that,
+or when the hot-key latency matters (G8 run 1 measured p95 2.4 s for one hot Firestore counter).
+
 ## Sources
 
 - [AWS Lambda](https://aws.amazon.com/lambda/pricing/)
@@ -151,10 +177,14 @@ unconditional, so changing it is an architecture decision.
 - [Amazon S3](https://aws.amazon.com/s3/pricing/)
 - [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/)
 - [Amazon RDS](https://aws.amazon.com/rds/postgresql/pricing/)
+- [Amazon ElastiCache](https://aws.amazon.com/elasticache/pricing/)
+- [Amazon MemoryDB](https://aws.amazon.com/memorydb/pricing/)
+- [AWS PrivateLink](https://aws.amazon.com/privatelink/pricing/) and [NAT gateway](https://aws.amazon.com/vpc/pricing/)
 - [Cloud Run](https://cloud.google.com/run/pricing)
 - [Firestore](https://cloud.google.com/firestore/pricing)
 - [Pub/Sub](https://cloud.google.com/pubsub/pricing)
 - [Cloud Storage](https://cloud.google.com/storage/pricing)
+- [Memorystore for Valkey](https://cloud.google.com/memorystore/docs/valkey/pricing)
 - [Workers](https://developers.cloudflare.com/workers/platform/pricing/)
 - [D1](https://developers.cloudflare.com/d1/platform/pricing/)
 - [Queues](https://developers.cloudflare.com/queues/platform/pricing/)
