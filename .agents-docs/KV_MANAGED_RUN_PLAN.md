@@ -187,7 +187,12 @@ network may need a second destroy later.
 ## 6. Run D: kv-nats on Lambda (optional)
 
 Only against an owner-run NATS 2.11+ server reachable from the functions (a server in run A's VPC, or a public
-one with TLS). Copy `aws-nats-kv.ts`, set `nats_url` and the Secrets Manager secret holding the token. Checks:
+one with TLS). Copy `aws-nats-kv.ts`, set `nats_url` and the Secrets Manager secret holding the token. The run kit's
+default (2026-12-01, pending the owner's answer to question 5) is a disposable server it creates in run A's VPC: one
+`t4g.nano` instance with nats-server from the release tarball fetched through the S3 gateway endpoint, token auth,
+plain `nats://` inside the VPC, and a second security group on the functions because run A's function group allows
+only 443 and the cache port out. A read-only inspect function in the VPC reports the bucket's stream settings and
+which keys carry `Nats-TTL`. Checks:
 bootstrap creates the bucket (or finds it); ingest e2e; the rate-limit keys carry `Nats-TTL`; an ingest
 burst over the DSN rate limit is throttled (the probe covers `kv-redis` only); a thaw as in A9. The per-message TTL and CAS facts (section 13 items 14 and 15) were already
 confirmed on local servers (JOURNAL, KV slice 8); this run checks reachability and auth only.
