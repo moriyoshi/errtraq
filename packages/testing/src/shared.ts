@@ -15,6 +15,7 @@ import {
   eventCursorScope,
   InvalidCursorError,
   pageLimit,
+  rawSubjectMatches,
 } from "@moriyoshi/errtraq-core";
 
 export class FakeClock implements Clock {
@@ -107,9 +108,10 @@ const USER_PROPERTY = {
 } as const;
 
 /**
- * Whether an archive selector matches an event. The fake reducer is the identity (a reduced key's
- * digest is the plain value), so a reduced key matches the event's field directly; `before` bounds
- * reduced selectors only (an event-id selector names its rows).
+ * Whether an archive selector matches an event: the field equals a reduced key's digest (a field
+ * stored `reduced`; the fake reducer is the identity, so there the digest is the plain value), or
+ * normalizes to one of the `raw` values (a field stored `raw`). `before` bounds reduced selectors
+ * only (an event-id selector names its rows).
  */
 export function matchesArchiveSelector(
   event: StoredEvent,
@@ -120,9 +122,12 @@ export function matchesArchiveSelector(
     return selector.eventIds.includes(event.eventId);
   return (
     event.receivedAt <= before &&
-    selector.keys.some(
+    (selector.keys.some(
       (key) => event.user?.[USER_PROPERTY[key.field]] === key.digest,
-    )
+    ) ||
+      (selector.raw ?? []).some(({ field, value }) =>
+        rawSubjectMatches(field, event.user?.[USER_PROPERTY[field]], value),
+      ))
   );
 }
 

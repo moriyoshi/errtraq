@@ -42,6 +42,7 @@ import type {
   SubjectReducer,
 } from "./ports.js";
 import { ownsOverflowBlob } from "./retention.js";
+import { normalizeSubjectValue } from "./subject-reducer.js";
 
 /**
  * End-user erasure (M4j): the two-phase ledger without the physical path. A request is an
@@ -635,8 +636,23 @@ export class ErasureWorker {
     request: ErasureRequest & { selector: SubjectSelector },
   ): Promise<ArchiveErasureSelector> {
     const keys = await this.keysOf(request);
+    const { selector } = request;
+    // The archive also gets the normalized value: rows of a field kept `raw` (the default, and
+    // whatever a field held before its storage mode changed) hold plaintext, never a digest, and
+    // nothing else would match them. Held in memory for the match only (ArchiveErasureSelector).
     return keys
-      ? { kind: "reduced", keys }
+      ? selector.kind === "eventIds"
+        ? { kind: "reduced", keys }
+        : {
+            kind: "reduced",
+            keys,
+            raw: [
+              {
+                field: selector.kind,
+                value: normalizeSubjectValue(selector.kind, selector.value),
+              },
+            ],
+          }
       : {
           kind: "eventIds",
           eventIds: (request.selector as { eventIds: EventId[] }).eventIds,

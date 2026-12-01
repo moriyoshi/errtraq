@@ -231,9 +231,21 @@ export type ReducedSubjectKey = {
   version: string;
   digest: string;
 };
-/** What the archive masks: reduced subject keys, or explicit event ids. Never plaintext fields. */
+/** A normalized subject value, for rows that keep the field `raw` (`normalizeSubjectValue`). */
+export type RawSubjectValue = { field: SubjectField; value: string };
+/**
+ * What the archive masks: reduced subject keys, or explicit event ids. A row matches a `reduced`
+ * selector when its subject column equals a key's digest (the field is stored `reduced`) or, after
+ * `normalizeSubjectValue`, one of the `raw` values (the field is stored `raw`, the default, or was
+ * when the row was written). The raw values are plaintext held in memory for the match only: an
+ * implementation never persists, logs or names them in object keys, summaries or records.
+ */
 export type ArchiveErasureSelector =
-  | { kind: "reduced"; keys: readonly ReducedSubjectKey[] }
+  | {
+      kind: "reduced";
+      keys: readonly ReducedSubjectKey[];
+      raw?: readonly RawSubjectValue[];
+    }
   | { kind: "eventIds"; eventIds: readonly EventId[] };
 /** One subject index row: a reduced identity field of one event. Never carries a plaintext value. */
 export type SubjectEntry = {

@@ -157,6 +157,23 @@ function normalizeEmail(text: string): string | null {
  * ipAddress: canonical bytes (see `normalizeIp`). Empty values and invalid forms are rejected
  * with `InvalidSubjectValueError`; absence is the caller's concern (it does not call the reducer).
  */
+/**
+ * Whether a stored subject column (a `raw` field as the event carried it) is the normalized value
+ * an erasure names. Anything that does not normalize (absent, empty, invalid) never matches.
+ */
+export function rawSubjectMatches(
+  field: SubjectField,
+  stored: unknown,
+  normalized: string,
+): boolean {
+  if (typeof stored !== "string") return false;
+  try {
+    return normalizeSubjectValue(field, stored) === normalized;
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeSubjectValue(
   field: SubjectField,
   value: string,

@@ -27,6 +27,7 @@ import {
   type KV,
   type Message,
   NotFoundError,
+  normalizeSubjectValue,
   type Occurrence,
   type OrgId,
   type Project,
@@ -3288,6 +3289,48 @@ export function archiveStoreContract(
         expect(deleted.rowsDeleted).toBe(1);
         expect(await a.getEvent(project, "early" as EventId)).toBeNull();
         expect(await a.getEvent(project, "late" as EventId)).not.toBeNull();
+      },
+    );
+    it.skipIf(!erasure)(
+      "masks rows of a field kept raw by its normalized value, and no digest stands in for it",
+      async () => {
+        const a = await setup();
+        await a.append({
+          batchId: "raw",
+          dayRange: [day, day],
+          rows: [
+            // As ingested: spaces and an upper-case domain, which normalization removes.
+            event("r1", 2, { user: { email: " Raw.Subject@Example.ORG " } }),
+            // The local part is case-sensitive: another subject.
+            event("r2", 3, { user: { email: "raw.subject@example.org" } }),
+            event("r3", 4, { user: { email: "not an email" } }),
+          ],
+        });
+        const deleted = await a.deleteWhere({
+          erasureId: "raw" as ErasureId,
+          projectId: project,
+          // The HMAC digest of a reduced field never equals a raw row's plaintext.
+          selector: {
+            kind: "reduced",
+            keys: [
+              { field: "email", version: "hmac", digest: "0f".repeat(32) },
+            ],
+            raw: [
+              {
+                field: "email",
+                value: normalizeSubjectValue(
+                  "email",
+                  "Raw.Subject@EXAMPLE.org",
+                ),
+              },
+            ],
+          },
+          before: t(10),
+        });
+        expect(deleted.rowsDeleted).toBe(1);
+        expect(await a.getEvent(project, "r1" as EventId)).toBeNull();
+        expect(await a.getEvent(project, "r2" as EventId)).not.toBeNull();
+        expect(await a.getEvent(project, "r3" as EventId)).not.toBeNull();
       },
     );
     const awaitsMaintenance = options.hardErase === "awaits-maintenance";

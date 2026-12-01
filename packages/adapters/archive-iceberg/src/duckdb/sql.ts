@@ -12,6 +12,7 @@ import {
   type EventQuery,
   type ProjectId,
   type StoredEvent,
+  type SubjectField,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 
@@ -183,15 +184,34 @@ const SUBJECT_COLUMN = {
 } as const;
 
 /**
+ * The candidate rows of a `raw` selector value: the project's rows up to the bound whose subject
+ * column is set, with that column, for `rawSubjectMatches` to normalize in TypeScript (SQL cannot
+ * reproduce `normalizeSubjectValue`). The plaintext never enters the SQL.
+ */
+export function rawSubjectCandidatesStatement(
+  namespace: string,
+  projectId: ProjectId,
+  field: SubjectField,
+  before: Timestamp,
+): Statement {
+  const column = SUBJECT_COLUMN[field];
+  return {
+    sql: `SELECT event_id, ${column} AS subject FROM ${tableRef(namespace)} WHERE project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ) AND ${column} IS NOT NULL`,
+    params: [projectId, before],
+  };
+}
+
+/**
  * The WHERE clause of an erasure: one project, rows received at or before the bound, and either
- * rows whose subject column equals a reduced digest (the archive stores the reduced value, the
- * identity reduction until the HMAC reducer lands in the archive path) or explicit event ids. An
- * empty selector matches nothing.
+ * rows whose subject column equals a reduced digest or whose event id a `raw` value resolved to
+ * (`rawEventIds`, from `rawSubjectCandidatesStatement`), or explicit event ids. An empty selector
+ * matches nothing.
  */
 export function erasurePredicate(
   projectId: ProjectId,
   selector: ArchiveErasureSelector,
   before: Timestamp,
+  rawEventIds: readonly string[] = [],
 ): { where: string; params: unknown[] } {
   const base = `project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ)`;
   const params: unknown[] = [projectId, before];
@@ -203,11 +223,16 @@ export function erasurePredicate(
       params,
     };
   }
-  if (selector.keys.length === 0) return { where: "FALSE", params: [] };
+  if (selector.keys.length === 0 && rawEventIds.length === 0)
+    return { where: "FALSE", params: [] };
   const terms = selector.keys.map((key) => {
     params.push(key.digest);
     return `${SUBJECT_COLUMN[key.field]} = ?`;
   });
+  if (rawEventIds.length) {
+    params.push(...rawEventIds);
+    terms.push(`event_id IN (${rawEventIds.map(() => "?").join(", ")})`);
+  }
   return { where: `${base} AND (${terms.join(" OR ")})`, params };
 }
 

@@ -2,6 +2,7 @@ import {
   createCronHandler,
   ErasureSuppression,
   type EventId,
+  HmacSubjectReducer,
   type ProjectId,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
@@ -13,6 +14,21 @@ import { IdentitySubjectReducer } from "./memory-subject.js";
 import { FakeClock } from "./shared.js";
 
 erasureSuite(async () => new MemoryActiveStore());
+
+// The deployed case: an HMAC reducer and the default `raw` storage, so archived rows hold the
+// plaintext and no digest equals it (real account, 2026-12-01: the archive was never masked).
+describe("with an HMAC reducer and raw storage", () => {
+  erasureSuite(async () => new MemoryActiveStore(), {
+    reducer: new HmacSubjectReducer({
+      secrets: { read: async () => "pepper-secret" },
+      config: {
+        fields: { email: "hmac", userId: "hmac" },
+        peppers: [{ id: "p1", secretId: "pepper" }],
+        writePepper: "p1",
+      },
+    }),
+  });
+});
 
 const projectId = "1" as ProjectId;
 const at = (iso: string) => iso as Timestamp;

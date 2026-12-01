@@ -11,6 +11,7 @@ import {
   InvalidCursorError,
   type ProjectId,
   pageLimit,
+  rawSubjectMatches,
   type StoredEvent,
   type Timestamp,
   UnsupportedQueryError,
@@ -48,6 +49,7 @@ import {
   matchingCountStatement,
   matchingFilesStatement,
   queryStatement,
+  rawSubjectCandidatesStatement,
   rewriteStatement,
   type Statement,
   snapshotDetailsStatement,
@@ -499,10 +501,28 @@ export class DuckDbArchiveStore implements ArchiveStore {
           rowsDeleted: memo.rowsDeleted,
           files: memo.files,
         };
+      // Rows of a field kept `raw` hold plaintext: resolve the normalized values to event ids.
+      const rawEventIds = new Set<string>();
+      if (request.selector.kind === "reduced")
+        for (const { field, value } of request.selector.raw ?? []) {
+          const candidates = rawSubjectCandidatesStatement(
+            this.namespace,
+            request.projectId,
+            field,
+            request.before,
+          );
+          for (const row of await session.all(
+            candidates.sql,
+            candidates.params,
+          ))
+            if (rawSubjectMatches(field, row.subject, value))
+              rawEventIds.add(String(row.event_id));
+        }
       const predicate = erasurePredicate(
         request.projectId,
         request.selector,
         request.before,
+        [...rawEventIds],
       );
       const record = (entry: ErasureRecord) => {
         const statement = erasureRecordStatement(this.namespace, entry);

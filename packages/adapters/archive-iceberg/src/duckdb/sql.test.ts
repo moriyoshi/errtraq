@@ -27,6 +27,7 @@ import {
   queryStatement,
   quoteIdentifier,
   quoteLiteral,
+  rawSubjectCandidatesStatement,
   rewriteStatement,
   snapshotsStatement,
   tableRef,
@@ -381,6 +382,38 @@ describe("erasure statements", () => {
     expect(erasureDeleteStatement("errtraq", predicate).sql).toBe(
       `DELETE FROM lake."errtraq"."events" WHERE ${predicate.where}`,
     );
+  });
+  it("adds the event ids raw values resolved to, and never puts the plaintext into SQL", () => {
+    const raw = "Raw.Subject@example.org";
+    const candidates = rawSubjectCandidatesStatement(
+      "errtraq",
+      project,
+      "email",
+      before,
+    );
+    expect(candidates.sql).toBe(
+      `SELECT event_id, user_email AS subject FROM lake."errtraq"."events" WHERE project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ) AND user_email IS NOT NULL`,
+    );
+    expect(candidates.params).toEqual([project, before]);
+    const selector = {
+      kind: "reduced" as const,
+      keys: [{ field: "email" as const, version: "n1.p1", digest: "d1" }],
+      raw: [{ field: "email" as const, value: raw }],
+    };
+    const predicate = erasurePredicate(project, selector, before, ["e1", "e2"]);
+    expect(predicate.where).toBe(
+      "project_id = ? AND received_at <= CAST(? AS TIMESTAMPTZ) AND (user_email = ? OR event_id IN (?, ?))",
+    );
+    expect(predicate.params).toEqual([project, before, "d1", "e1", "e2"]);
+    expect(JSON.stringify([candidates, predicate])).not.toContain(raw);
+    // Raw ids alone still select; no keys and no ids select nothing.
+    expect(
+      erasurePredicate(project, { ...selector, keys: [] }, before, ["e1"])
+        .where,
+    ).toContain("(event_id IN (?))");
+    expect(
+      erasurePredicate(project, { ...selector, keys: [] }, before).where,
+    ).toBe("FALSE");
   });
   it("selects event ids with bound parameters and matches nothing for an empty selector", () => {
     const predicate = erasurePredicate(

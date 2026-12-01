@@ -8,6 +8,7 @@ import {
   ErasureWorker,
   type EventId,
   type ProjectId,
+  type SubjectReducer,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
@@ -104,6 +105,8 @@ export async function erasureScenario(
   options: {
     archive?: ArchiveStore | ScenarioArchive;
     seedArchive?: boolean;
+    /** Default the identity; an HMAC reducer makes every digest differ from the stored value. */
+    reducer?: SubjectReducer;
   } = {},
 ): Promise<ErasureScenario> {
   const clock = new FakeClock(NOW);
@@ -117,9 +120,12 @@ export async function erasureScenario(
         : options.archive,
   });
   const kv = new MemoryKV(s.clock);
-  const reducer = new IdentitySubjectReducer();
+  const reducer = options.reducer ?? new IdentitySubjectReducer();
   const suppression = new ErasureSuppression(kv, "test-secret", reducer);
-  const index = new MemorySubjectIndex(s.store);
+  const index = new MemorySubjectIndex(
+    s.store,
+    options.reducer ? reducer : undefined,
+  );
   const service = new ErasureService({
     meta: s.store.meta,
     suppression,
@@ -294,7 +300,14 @@ export async function expectNoPii(e: ErasureScenario, id: string) {
  */
 export function erasureSuite(
   factory: () => Promise<ActiveStore>,
-  suiteOptions: { archive?: ScenarioArchive } = {},
+  suiteOptions: {
+    archive?: ScenarioArchive;
+    /**
+     * The scenarios' reducer (default the identity). An HMAC reducer with the default `raw`
+     * storage is the deployed case: archived rows hold plaintext that no digest equals.
+     */
+    reducer?: SubjectReducer;
+  } = {},
 ) {
   const erasureScenario = async (
     f: () => Promise<ActiveStore>,
@@ -303,6 +316,7 @@ export function erasureSuite(
     scenarioOf(f, {
       ...options,
       ...(suiteOptions.archive ? { archive: suiteOptions.archive } : {}),
+      ...(suiteOptions.reducer ? { reducer: suiteOptions.reducer } : {}),
     });
   describe("erasure ledger (M4j)", () => {
     it("walks received to done, masking both tiers and keeping the other subject intact", async () => {

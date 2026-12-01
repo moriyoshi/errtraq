@@ -8,6 +8,8 @@
 import {
   type ArchiveErasureSelector,
   type ProjectId,
+  rawSubjectMatches,
+  type SubjectField,
   UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core";
 import { tableLayout } from "./append.js";
@@ -24,7 +26,7 @@ import {
 } from "./read.js";
 import { RoaringPositionBitmap } from "./roaring.js";
 
-/** The archive columns the reduced subject fields live in (identity reduction until M4k). */
+/** The archive columns the subject fields live in: a digest when `reduced`, plaintext when `raw`. */
 const SUBJECT_COLUMN = {
   userId: "user_id",
   email: "user_email",
@@ -61,7 +63,12 @@ export async function scanMatches(
 ): Promise<Map<string, FileMatch>> {
   const matches = new Map<string, FileMatch>();
   const { selector, projectId, high } = options;
-  if (selector.kind === "reduced" && selector.keys.length === 0) return matches;
+  if (
+    selector.kind === "reduced" &&
+    selector.keys.length === 0 &&
+    !selector.raw?.length
+  )
+    return matches;
   if (selector.kind === "eventIds" && selector.eventIds.length === 0)
     return matches;
   const filter: FileFilter = { projectId };
@@ -73,7 +80,8 @@ export async function scanMatches(
       ? new Set<string>(selector.eventIds)
       : undefined;
   const columns = new Map<string, Set<string>>();
-  if (selector.kind === "reduced")
+  const raw: { column: string; field: SubjectField; value: string }[] = [];
+  if (selector.kind === "reduced") {
     for (const key of selector.keys) {
       const column = SUBJECT_COLUMN[key.field];
       let digests = columns.get(column);
@@ -83,10 +91,15 @@ export async function scanMatches(
       }
       digests.add(key.digest);
     }
+    for (const { field, value } of selector.raw ?? [])
+      raw.push({ column: SUBJECT_COLUMN[field], field, value });
+  }
   const needed = ["project_id"];
   if (high !== undefined) needed.push("received_at");
   if (ids) needed.push("event_id");
-  needed.push(...columns.keys());
+  needed.push(
+    ...new Set([...columns.keys(), ...raw.map((entry) => entry.column)]),
+  );
 
   for (const planned of await planFiles(ctx, filter)) {
     if (
@@ -121,7 +134,7 @@ export async function scanMatches(
           if (micros === undefined || micros > high) continue;
         }
         if (ids && !ids.has(String(row.event_id))) continue;
-        if (columns.size > 0) {
+        if (columns.size > 0 || raw.length > 0) {
           let hit = false;
           for (const [column, digests] of columns) {
             const value = row[column];
@@ -130,6 +143,10 @@ export async function scanMatches(
               break;
             }
           }
+          if (!hit)
+            hit = raw.some((entry) =>
+              rawSubjectMatches(entry.field, row[entry.column], entry.value),
+            );
           if (!hit) continue;
         }
         if (!loaded) {

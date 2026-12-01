@@ -59,7 +59,31 @@ export class MemorySubjectIndex implements ErasureSubjectIndex {
   private readonly removed = new Set<string>();
   /** Every `lookup` call, for assertions on leases and cutoffs. */
   readonly lookups: { before: Timestamp; hasLease: boolean }[] = [];
-  constructor(private readonly store: Pick<ActiveStore, "events">) {}
+  /**
+   * `reducer`: derive each event's keys with it, as the consumer's inline append does (an HMAC
+   * reducer). Absent: the identity, a key's digest is the stored value.
+   */
+  constructor(
+    private readonly store: Pick<ActiveStore, "events">,
+    private readonly reducer?: Pick<SubjectReducer, "readKeys">,
+  ) {}
+
+  private async matches(
+    projectId: ProjectId,
+    stored: unknown,
+    key: ReducedSubjectKey,
+  ): Promise<boolean> {
+    if (typeof stored !== "string") return false;
+    if (!this.reducer) return stored === key.digest;
+    try {
+      return (await this.reducer.readKeys(projectId, key.field, stored)).some(
+        (derived) =>
+          derived.version === key.version && derived.digest === key.digest,
+      );
+    } catch {
+      return false;
+    }
+  }
 
   async lookup(
     projectId: ProjectId,
@@ -80,20 +104,32 @@ export class MemorySubjectIndex implements ErasureSubjectIndex {
         "9999-12-31T23:59:59.999Z" as Timestamp,
         { cursor, limit: 100 },
       );
-      for (const event of page.items)
+      for (const event of page.items) {
         if (
-          event.receivedAt <= before &&
-          !this.removed.has(`${projectId}/${event.eventId}`) &&
-          keys.some(
-            (key) => event.user?.[USER_PROPERTY[key.field]] === key.digest,
-          )
+          event.receivedAt > before ||
+          this.removed.has(`${projectId}/${event.eventId}`)
         )
+          continue;
+        let hit = false;
+        for (const key of keys)
+          if (
+            await this.matches(
+              projectId,
+              event.user?.[USER_PROPERTY[key.field]],
+              key,
+            )
+          ) {
+            hit = true;
+            break;
+          }
+        if (hit)
           refs.push({
             projectId,
             issueId: event.issueId,
             eventId: event.eventId,
             receivedAt: event.receivedAt,
           });
+      }
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
     const limit = options.limit ?? 100;
