@@ -3192,3 +3192,25 @@ Offline follow-up slice of ALB-b run 1 (follow-ups 1 to 6).
 * Response limit is about 2^20 (envelope 1,010,000 passed, 1,060,000 gave a bare 502). The guard stays at 1,000,000: it is below the largest size seen to pass, the boundary was not measured, and raising it gains under 5%. Docs now say 1 MiB.
 * The capture root's reserved concurrency is optional (default unreserved). Run plan corrected: `protection: "disposable"` from the start, logs and plans outside the generated root, `name` is the errtraq stack name, browser egress IP check, applies one at a time. The ALB does not forward its session cookie; documented.
 * Implemented by a Sonnet subagent; reviewed by Claude (old-code e2e check).
+
+## 2026-12-02 — KV slice 9: run kits for the four managed-KV runs, and the owner decisions
+
+Kits for runs A to D of `.agents-docs/KV_MANAGED_RUN_PLAN.md`, prepared offline (nothing applied; the owner runs them). They live in `.agents-workspace/tmp/kv-run/<a|b|c|d>/` (git-ignored): a stack file, a probe or inspect root, a checks script with scrubbed PASS / FAIL / INFO output, `operator.env.example` (variable names only) and a RUNBOOK. TODO "KV real-account runs" tracks them.
+
+Owner decisions (2026-12-01): run A first, then B, C and D; a budget of 10 USD for each run; run D uses a disposable NATS server in run A's VPC (plan question 5), with public mode kept only as a fallback.
+
+Probe additions (`scripts/kv-verify/probe.mjs`, commits `ed73128`, `d78d318`):
+* `hold` keeps one connection open for `holdMs` and reads every `holdIntervalMs`. It checks C5 (the Memorystore IAM token is refreshed every 30 minutes on a live connection) with a 70-minute Cloud Run job: reconnects are INFO, a read error is FAIL.
+* `marker` writes a key on the first run and finds it on the second. It checks B9 (data survives a MemoryDB failover).
+* The adapter is now created inside the `connect` step, so a missing binding is `FAIL connect` instead of a crash. `job.mjs` exits 2 on an invalid config.
+
+Non-obvious constraints found while building the kits:
+* Runs B and D depend on run A's network. They run after run A's checks and are destroyed before run A's teardown. Run A's runbook says so.
+* Run A's function security group allows only 443 and the cache port out. Run D adds its own NATS client group (4222 out) next to it instead of widening run A's group.
+* kv-nats declares no VPC need, so a VPC NATS server needs `vpcAttach: "all"`. The bootstrap function holds no NATS KV, so the first function that uses the KV creates the bucket, not bootstrap.
+* Run A's VPC has no internet. The NATS server binary reaches the instance through a private bucket and run A's S3 gateway endpoint. The server is plain `nats://` with token auth inside the VPC, because kv-nats takes only a CA path for `tls://`.
+* C3 (the IAM condition names the instance) is checked with a second probe identity granted on a nonexistent instance id, which must be refused. C2's duplicate connection policy is a separate root that must be refused.
+* The AWS Pricing API is in us-east-1 only, so a region-appending helper breaks it. Use `execFileSync` without `--region`.
+* The operator shell sets NO_CLOBBER, so runbooks write outputs with `>|`.
+
+Not covered by the kits: run B, "TLS cannot be switched off" (B4) and open access (B3); run C, C8, the public-webhook half of C9, the erasure half of C10 and C2's operator half (optional); run D, Cloud Run, TLS in VPC mode, and `userpass` or `creds` auth.
