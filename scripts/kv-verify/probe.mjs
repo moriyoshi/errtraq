@@ -41,6 +41,7 @@ export const STEPS = [
   "wrong-user",
   "other-client-mode",
   "hold",
+  "marker",
 ];
 const BINDING_NAMES = [
   "ERRTRAQ_KV_REDIS_HOST",
@@ -85,7 +86,13 @@ export function parseConfig(input = {}) {
       !(Number.isSafeInteger(config[name]) && config[name] > 0)
     )
       throw new Error(`${name} must be a positive integer`);
-  for (const name of ["keyPrefix", "user", "cacheName", "wrongUser"])
+  for (const name of [
+    "keyPrefix",
+    "user",
+    "cacheName",
+    "wrongUser",
+    "markerKey",
+  ])
     if (config[name] !== undefined && typeof config[name] !== "string")
       throw new Error(`${name} must be a string`);
   return {
@@ -104,6 +111,8 @@ export function parseConfig(input = {}) {
     ttlWaitMs: config.ttlWaitMs ?? 2500,
     ...(config.holdMs ? { holdMs: config.holdMs } : {}),
     holdIntervalMs: config.holdIntervalMs ?? 60000,
+    ...(config.markerKey ? { markerKey: config.markerKey } : {}),
+    markerDelete: config.markerDelete === true,
   };
 }
 
@@ -574,6 +583,46 @@ export async function runProbe(input, dependencies = {}) {
             `after ${reads} reads and ${Math.round((now() - started) / 60000)} min (${reconnects} reconnects): ${describe(error)}`,
             now() - started,
           );
+        }
+      }
+    }
+
+    // marker: a key without TTL that outlives the run, for a check across invocations (a failover
+    // between them): the first run writes it, a later run finds it, `markerDelete` removes it.
+    if (enabled("marker")) {
+      if (!config.markerKey) record("marker", "SKIP", "no markerKey given");
+      else if (!can("write")) record("marker", "SKIP", "user has no write");
+      else {
+        started = now();
+        const key = `kv-probe-marker:${config.markerKey}`;
+        try {
+          const found = await main.kv.get(key);
+          if (found === null) {
+            if (config.markerDelete)
+              record("marker", "FAIL", "absent", now() - started);
+            else {
+              await main.kv.put(key, new Date().toISOString());
+              record("marker", "INFO", "absent; written now", now() - started);
+            }
+          } else {
+            let removed = "";
+            if (config.markerDelete) {
+              if (!can("delete"))
+                removed = "; not deleted (user has no delete)";
+              else {
+                await main.kv.delete(key);
+                removed = "; deleted";
+              }
+            }
+            record(
+              "marker",
+              "PASS",
+              `found, written ${found}${removed}`,
+              now() - started,
+            );
+          }
+        } catch (error) {
+          record("marker", "FAIL", describe(error), now() - started);
         }
       }
     }

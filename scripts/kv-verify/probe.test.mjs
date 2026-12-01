@@ -308,6 +308,37 @@ describe("runProbe (fake server)", () => {
     });
   });
 
+  it("writes a marker, finds it in a later run and deletes it", async () => {
+    const server = fakeServer({
+      allowed: allowedCommands(["read", "write", "delete"]),
+    });
+    // The adapter's put / get / delete through the fake server's GET, SET and DEL.
+    const marker = (extra) =>
+      runProbe(
+        {
+          target: "url",
+          markerKey: "b9",
+          steps: ["connect", "marker"],
+          ...extra,
+        },
+        { environment: env, connect: server.client, raw: server.client },
+      ).then((report) => report.steps.find((s) => s.step === "marker"));
+    expect(await marker()).toMatchObject({
+      status: "INFO",
+      detail: "absent; written now",
+    });
+    expect(await marker()).toMatchObject({
+      status: "PASS",
+      detail: expect.stringMatching(/^found, written \d{4}-/),
+    });
+    expect(await marker({ markerDelete: true })).toMatchObject({
+      status: "PASS",
+      detail: expect.stringMatching(/; deleted$/),
+    });
+    expect((await marker({ markerDelete: true })).status).toBe("FAIL");
+    expect(server.data.size).toBe(0);
+  });
+
   it("skips hold without holdMs", async () => {
     const server = fakeServer({ allowed: allowedCommands(["read"]) });
     const report = await runProbe(

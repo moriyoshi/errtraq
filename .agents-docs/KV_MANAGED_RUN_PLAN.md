@@ -69,6 +69,8 @@ Memorystore node bill from creation until deletion, used or not.
   - `hold`: with `holdMs`, the raw connection stays open and reads every `holdIntervalMs` (default one minute);
     PASS when every read succeeds with no reconnect, and the detail counts the token fetches. For the Memorystore
     token lifetime (C5): `holdMs` 4200000 in a job with a 90-minute task timeout. SKIP without `holdMs`.
+  - `marker`: with `markerKey`, a key without TTL that outlives the run: absent, it is written (INFO); present, it
+    is found (PASS) and, with `markerDelete`, deleted. For B9: write, fail over the shard, then find it.
   The probe input is JSON, for example
   `{"target":"elasticache","region":"<region>","keyPrefix":"","user":"<name>-kv-api","capabilities":["read"],"wrongUser":"<name>-kv-ingest"}`.
   `target` is `elasticache`, `memorydb`, `memorystore` or `url` (the local lane).
@@ -150,7 +152,7 @@ creation takes about 15 minutes), bootstrap, ingest e2e.
 | B6 | Commands and policy (README 7) | probe; read `maxmemory-policy` from the parameter group | `PEXPIRE ... NX` and `EVAL` pass; `noeviction` |
 | B7 | Endpoint (README 9) | compare `cluster_endpoint[0]` with the console | it is the configuration endpoint |
 | B8 | Node type and price (README 8) | `describe-reserved-nodes-offerings` or the price list API for the region | record the smallest node type and the hourly rate |
-| B9 | Durability | write a key, fail over the shard (`aws memorydb failover-shard`), read it | the key survives; the KV reconnects; record the interruption |
+| B9 | Durability | probe `marker` writes a key, fail over the shard (`aws memorydb failover-shard`) while sending events, probe `marker` reads it | the key survives; the KV reconnects; record the interruption |
 | B10 | Per-role users (README 10) | as A13 with `aws-memorydb-role-users.ts` | same pass as A13 |
 | B11 | KV semantics | probe `counter` and `semantics` | both pass |
 
