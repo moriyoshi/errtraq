@@ -1,0 +1,189 @@
+---
+title: ElastiCache and MemoryDB KV (Valkey)
+description: Keep the KV in an ElastiCache Serverless cache or a durable MemoryDB cluster (Valkey), with IAM authentication inside your VPC.
+---
+
+The KV port can live in Amazon ElastiCache Serverless or Amazon MemoryDB, both running Valkey, instead of DynamoDB. The
+two selections, `elasticacheKv()` and `memorydbKv()`, share the `kv-redis` adapter: it speaks the Redis protocol over TLS
+and authenticates with a short-lived IAM token, so no password or secret exists. Everything on this page applies to both
+unless a section says otherwise.
+
+```ts
+import { elasticacheKv } from "@moriyoshi/errtraq-kv-redis/elasticache/stack";
+import { memorydbKv } from "@moriyoshi/errtraq-kv-redis/memorydb/stack";
+```
+
+The example stacks are:
+
+| | ElastiCache Serverless | MemoryDB |
+| --- | --- | --- |
+| errtraq creates it in your VPC | `stacks/aws-elasticache.ts` | `stacks/aws-memorydb.ts` |
+| errtraq creates the network too | `stacks/aws-elasticache-created-vpc.ts` | `stacks/aws-memorydb-created-vpc.ts` |
+| Per-role users | `stacks/aws-elasticache-role-users.ts` | `stacks/aws-memorydb-role-users.ts` |
+| You already run one | `stacks/aws-elasticache-existing.ts` | `stacks/aws-memorydb-existing.ts` |
+| The durable group elsewhere | `stacks/aws-elasticache-durable.ts` | |
+
+## Which one
+
+| | ElastiCache Serverless | MemoryDB |
+| --- | --- | --- |
+| Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify). Declared volatile. | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify). Declared persistent. |
+| Billing | Stored GB-hours plus ECPUs; no instance floor, so an idle small stack costs a few USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month, plus data-written charges (verify) |
+| Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
+| Use it for | Rate-limit windows and throttles, which tolerate loss | A KV that must keep what it was told, including [the durable group](/docs/stack-config/define-stack#the-two-kv-groups) |
+
+The durable KV group (the erasure suppression list and drain markers, the project id counter) must not be lost: a lost
+erasure suppression entry could let erased data be ingested again. Keep it off ElastiCache Serverless; validation warns
+when a volatile backend serves it. Two `kv-redis` selections cannot fill both KV slots in this version, so pair
+ElastiCache with a non-Redis `durableKv` (see `stacks/aws-elasticache-durable.ts`), or use MemoryDB. Prices are orders
+of magnitude only `(verify)`: check the AWS pricing calculator for your region before you choose. MemoryDB nodes bill
+from the moment the cluster exists.
+
+<Callout type="warn">
+Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
+the hour). With `vpcAttach: "required"` on the Lambda platform (as the example stacks set) only the functions that hold
+the KV join the VPC, so the notifier, which holds none, keeps its internet egress and needs no NAT for alert webhooks.
+Keep the default `vpcAttach: "all"` if another backend (a SQL database) is reachable only inside the VPC. Those functions
+need a NAT gateway or VPC endpoints to reach SQS, S3, DynamoDB and Secrets Manager, and the `api` role needs egress to an
+OIDC issuer's JWKS; use inline `jwks` where there is no NAT. Test the network in a real account first.
+</Callout>
+
+## Create the cache or cluster
+
+```ts
+platform: awsLambda({
+  vpcAttach: "required",
+  vpcSubnetIds: variable("SUBNETS"),
+  vpcSecurityGroupIds: variable("SECURITY_GROUPS"),
+}),
+kv: elasticacheKv({ // or memorydbKv
+  region: "us-east-1",
+  vpc: {
+    vpcId: variable("VPC_ID"),
+    subnetIds: variable("SUBNETS"),
+    securityGroupIds: variable("SECURITY_GROUPS"),
+  },
+}),
+```
+
+- Give the platform and the KV the **same** subnets and security groups. Validation requires the platform's
+  `vpcSubnetIds` and `vpcSecurityGroupIds` (variables, literals or the KV module's outputs) and reports a clear error
+  when they are missing; it cannot check that they are the KV's own.
+- Both modules create a server security group (port 6379 from the listed function security groups only, never a CIDR)
+  and an IAM-authenticated user. Then:
+  - **ElastiCache** (`infra/modules/aws/elasticache`): the serverless cache, a user group, and the disabled `default`
+    user that a user group requires.
+  - **MemoryDB** (`infra/modules/aws/memorydb`): the cluster (TLS on, one shard with one replica of `db.t4g.small` by
+    default), a subnet group, and an ACL that lists the user. A cluster must have an ACL, and the built-in `open-access`
+    ACL cannot be used with IAM users (verify).
+- The user's access string switches the user on, starts from `-@all` and allows `GET`, `SET`, `DEL`, `EVAL`, `INCRBY`
+  and `PEXPIRE` (what the adapter and its counter script run) plus the connection housekeeping the cluster client needs.
+  With `keyPrefix` it allows only keys that start with the prefix.
+- Every function that holds the KV gets `elasticache:Connect` or `memorydb:Connect` on exactly two ARNs, the cache or
+  cluster and the user. IAM does not separate reads, writes and deletes: the user's ACL is the limit (see per-role users
+  below).
+- The function's endpoint, cache or cluster name and user arrive as the environment variables `ERRTRAQ_KV_REDIS_HOST`,
+  `ERRTRAQ_KV_REDIS_PORT`, `ERRTRAQ_KV_REDIS_CACHE_NAME` and `ERRTRAQ_KV_REDIS_USER`. The runtime signs a token with the
+  function's own role credentials (a SigV4 presign for `elasticache`, or for `memorydb` with no `ResourceType`, verify),
+  uses it as the `AUTH` password over TLS with certificate and host name verification, and reconnects before the 12 hour
+  connection limit.
+- Options for both: `name` (prefix of the resource and user names, at most 29 characters, default the stack name) and
+  `keyPrefix`.
+  - ElastiCache: `kmsKeyId` (a customer-managed key for encryption at rest), `maxDataGb` and `maxEcpuPerSecond` (cost
+    caps).
+  - MemoryDB: `kmsKeyArn`, `nodeType`, `numShards`, `numReplicasPerShard` and `snapshotRetentionLimit`. With zero
+    replicas the cluster is cheaper but a node failure interrupts the KV.
+- Cloudflare Workers is rejected: it cannot open a TCP connection into a VPC.
+
+## Create the network too
+
+`vpc: { created: {} }` makes the stack create the VPC (the `private-network` module, under the KV module): two private
+subnets in two zones, free gateway endpoints for S3 and DynamoDB, interface endpoints for SQS and Secrets Manager (about
+0.01 USD per hour per endpoint per zone), and a function security group with no ingress. The platform takes its network
+from the KV module's outputs.
+
+```ts
+platform: awsLambda({
+  vpcAttach: "required",
+  vpcSubnetIds: output("kv", "subnet_ids"),
+  vpcSecurityGroupIds: output("kv", "client_security_group_ids"),
+}),
+kv: elasticacheKv({ region: "us-east-1", vpc: { created: {} } }), // or memorydbKv
+```
+
+<Callout type="warn">
+`nat` is **off by default**. `vpc: { created: { nat: true } }` adds one public subnet, an internet gateway and ONE NAT
+gateway in the first zone: about 0.045 USD per hour (roughly 33 USD a month) plus 0.045 USD per GB processed, and a
+single-zone dependency. Without it the functions in the VPC reach AWS only through the endpoints, so the `api` role
+cannot fetch an OIDC issuer's JWKS and no function can call an external host.
+</Callout>
+
+## Per-role users
+
+By default every function that holds the KV connects as one user, so IAM cannot tell a read from a write and an `api`
+function that only reads has the same ACL as `ingest`. `roleUsers` gives the roles you name a user of their own, with an
+ACL limited to what the role does:
+
+```ts
+kv: elasticacheKv({ // or memorydbKv
+  region: "us-east-1",
+  vpc: { /* ... */ },
+  roleUsers: {
+    ingest: ["read", "write"],
+    consumer: ["read", "write"],
+    api: ["read"],
+  },
+}),
+```
+
+- The keys are roles that can hold the KV (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`); the
+  values are the capabilities the role holds on the KV: `read` (`GET`), `write` (`SET`, and the counter script's `EVAL`
+  with `INCRBY` and `PEXPIRE`; it reads too) and `delete` (`DEL`). Each user's access string starts from `-@all`, is
+  limited to the key prefix and adds only those commands plus the connection housekeeping.
+- A function that hosts **exactly** that role connects as that user (`ERRTRAQ_KV_REDIS_USER` carries its name) and its
+  policy allows `Connect` on the cache or cluster and that user alone. The bootstrap function, and any function that
+  hosts several roles, keep the shared user, so the shared user and its ACL stay.
+- List what the role's code does. The deployment does not check the list against the roles' requirement rows: a command
+  the role needs but was not given fails at runtime with `NOPERM`, and a role listed with more than it needs only widens
+  its own user. The requirement rows are in `packages/core/src/stack-requirements.ts` (for example `api` writes the
+  erasure suppression list only with `subjectIndex`, and `cron` or `archive` hosts the erasure worker that deletes).
+- It works for the `kv` slot and for `durableKv` alike: the users belong to the selection.
+- The module's `role_users` input creates one user per entry. A user id is `<name>-kv-<role>`, at most 40 characters in
+  all (verify), so `name` must leave room for it. A user group or ACL holds at most 100 users (verify).
+- `existing` does not accept `roleUsers`: errtraq did not create that cache's or cluster's users, so it can only generate
+  the shared user's connect policy.
+- `capabilities.authorizationScope` of the selection names the roles that have their own user.
+
+## Use an existing cache or cluster
+
+```ts
+kv: elasticacheKv({
+  existing: {
+    host: "<cache>.serverless.<region-code>.cache.amazonaws.com",
+    cacheName: "<serverless cache name>",
+    user: "<iam user>",
+    region: "us-east-1",
+  },
+}),
+// or
+kv: memorydbKv({
+  existing: {
+    host: "clustercfg.<cluster>.<id>.memorydb.<region>.amazonaws.com",
+    clusterName: "<cluster name>",
+    user: "<iam user>",
+    region: "us-east-1",
+  },
+}),
+```
+
+errtraq then creates only the `Connect` policy (the `elasticache-iam-access` or `memorydb-iam-access` module) for that
+cache or cluster and user. It must already have an IAM-authenticated user whose id equals its name, in the cache's user
+group or the cluster's ACL, with an access string that allows the commands above; TLS must be on, and it must accept port
+6379 from the functions' security groups. Use the DNS name, never an IP address: the certificate names the host.
+
+## Verify before you rely on it
+
+The access-string syntax, the ARN forms of the policies, the token signing scope, IAM authentication per engine version
+and the prices are marked `(verify)` in `infra/modules/aws/elasticache/README.md` and
+`infra/modules/aws/memorydb/README.md`: they have not been run against a real account. Run `errtraq infra generate`, read
+the plan, and test an ingest request in a non-production account first.

@@ -6,8 +6,7 @@
     "apply",
     "bootstrap",
     "private-database",
-    "elasticache-kv",
-    "memorydb-kv",
+    "valkey-kv",
     "tokens-and-limits",
     "token-issuer"
   ]
