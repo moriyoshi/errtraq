@@ -87,6 +87,7 @@
     "@sentry/node": "^11.15.0",
     "@types/node": "^26.6.6",
     "miniflare": "4.20260730.0",
+    "redis": "6.4.0",
     "typescript": "~5.9.3",
     "vitest": "5.0.5",
     "zod": "4.6.7"

@@ -121,6 +121,8 @@ try {
       "vitest",
       "run",
       "packages/adapters/kv-redis/src/contract.redis.test.ts",
+      // The managed-KV probe against users with the modules' access strings.
+      "scripts/kv-verify/probe.redis.test.mjs",
     ],
     { stdio: "inherit", env },
   );

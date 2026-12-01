@@ -186,6 +186,9 @@
       "@moriyoshi/errtraq-archive-iceberg/native": [
         "packages/adapters/archive-iceberg/src/native/index.ts"
       ],
+      "@moriyoshi/errtraq-archive-iceberg/gcp": [
+        "packages/adapters/archive-iceberg/src/gcp.ts"
+      ],
       "@moriyoshi/errtraq-archive-iceberg/workers": [
         "packages/adapters/archive-iceberg/src/workers.ts"
       ],

@@ -44,19 +44,45 @@ Memorystore node bill from creation until deletion, used or not.
   29 characters for AWS KV names; the role users need `<name>-kv-<role>` within 40, so keep `name` at 20 or
   less), `protection: "disposable"` where the store offers it, and the run's variables. Keep `vpcAttach:
   "required"` as the examples set it.
-- A **KV probe**, built and reviewed before the run, in the run directory (not a product feature): a small Node
-  function that imports `@moriyoshi/errtraq-kv-redis/tcp`, connects with the same bindings a role gets, and
-  prints one line per step (`PASS` / `FAIL`, the measured value, the server error code, never the token). Steps:
-  connect and `AUTH`; each command the ACL lists (`GET`, `SET`, `DEL`, `EVAL` running the counter script,
-  `PING`, `HELLO`, `CLUSTER SLOTS`, `CLUSTER SHARDS`, `CLIENT SETINFO`); `PEXPIRE ... NX` directly and inside
-  `EVAL`; one command outside the ACL (`KEYS`, expected `NOPERM`); one key outside `keyPrefix` (expected
-  `NOPERM`); `CONFIG GET maxmemory-policy` where allowed (expected refused; read the policy from the console
-  instead). AWS: a Lambda function in the stack's subnets and function security group, its execution role given
-  the module's `policies` documents for the user under test. GCP: a Cloud Run job on the same subnetwork with
-  Direct VPC egress, run as a service account given the module's grant.
-- `kvContract` from `packages/testing` against the live endpoint, through the same probe function
-  (a `--contract` mode of the probe), so the adapter's semantics (expiry, `increment` keeping the TTL, CAS) are
-  checked on the real engine, not only on local Valkey.
+- The **KV probe**, `scripts/kv-verify/` (built 2026-12-01; not a product feature). `probe.mjs` connects through
+  the real `kv-redis` adapter with the env bindings a role gets (`ERRTRAQ_KV_REDIS_HOST`, `_PORT`, `_CACHE_NAME`,
+  `_USER`, `_CA`) and the role's credentials (an IAM token signed with the function's AWS credentials, or the
+  metadata server's access token on GCP), opens a raw node-redis connection authenticated the same way, and prints
+  one `PASS` / `FAIL` / `SKIP` / `INFO` line per step with the time taken. Addresses, signed parameters and tokens
+  are scrubbed from the output. Steps:
+  - `connect`: the adapter authenticates and reads; a failure stops the run.
+  - `handshake`: a raw client in the configured mode (the cluster client asks for the topology on connect).
+  - `acl`: every command of the module's access string (`GET`, `SET`, `DEL`, `EVAL`, `INCRBY`, `PEXPIRE`, `PING`,
+    `HELLO`, `CLUSTER SLOTS`, `CLUSTER SHARDS`, `CLIENT SETINFO`), then `KEYS`, `CONFIG GET maxmemory-policy` and a
+    key outside `keyPrefix`. A `NOPERM` reply counts as refused and any other reply (including `MOVED`) as
+    allowed, because the ACL is checked first. The expected set follows `capabilities` (a role user's) and
+    `acl: false` for Memorystore, which has no per-user ACL. A unit test keeps the probe's command lists equal to
+    the modules' `role_commands`, `role_housekeeping` and shared access string.
+  - `pexpire-nx`: `PEXPIRE ... NX` returns 1 and then 0.
+  - `counter`: the adapter's counter script (`EVAL` with `INCRBY` and `PEXPIRE`) keeps the TTL from creation.
+  - `semantics`: the KV port on the real engine (put, get, expiry, a put without TTL clearing it, delete, an
+    invalid counter): the part of `kvContract` that can run outside vitest.
+  - `tls-by-ip`: the endpoint's address without the name must fail the certificate check (INFO for Memorystore,
+    whose endpoint is an IP).
+  - `wrong-user`: connecting as `wrongUser`, a user the execution role's policy does not name, must be refused.
+  - `other-client-mode`: the other client mode (standalone or cluster), recorded as INFO.
+  The probe input is JSON, for example
+  `{"target":"elasticache","region":"<region>","keyPrefix":"","user":"<name>-kv-api","capabilities":["read"],"wrongUser":"<name>-kv-ingest"}`.
+  `target` is `elasticache`, `memorydb`, `memorystore` or `url` (the local lane).
+  - **Build:** `node scripts/kv-verify/bundle.mjs .agents-workspace/tmp/kv-run/probe` writes `lambda/index.mjs`
+    (handler `index.handler`) and `job/index.mjs` with a `Dockerfile`. Pin the base image by digest.
+  - **AWS:** a Lambda function (Node 22, about 256 MB, 60 s timeout) in the stack's KV subnets and function
+    security group, with the stack's `ERRTRAQ_KV_REDIS_*` values from the KV module outputs as environment
+    variables. Its execution role holds `AWSLambdaVPCAccessExecutionRole` plus the module's `policies` document of
+    the user under test (`role-<role>` for a role user). Invoke it with the probe input as the event; the result
+    is the report.
+  - **GCP:** a Cloud Run job from the job image, in the stack's subnetwork with Direct VPC egress, run as a service
+    account holding the module's grant, with `ERRTRAQ_KV_REDIS_HOST`, `_PORT` and `_CA` from the module outputs and
+    the input in `KV_PROBE_CONFIG`. The job exits 1 when a step fails.
+  - **Local check:** `pnpm test:redis` runs the probe against Valkey (standalone and cluster mode) with users
+    whose access strings are exactly the modules' (the shared user, a read-only and a write-only role user). It
+    passed on 2026-12-01, which confirms the access-string syntax, the `+get`-only handshake and `PEXPIRE ... NX`
+    on Valkey 8.1. The managed services can still differ.
 
 ## 3. Run A: ElastiCache Serverless on a created VPC
 
@@ -86,7 +112,7 @@ an ingest e2e against the deployed URLs (the AWS runs' `remote-e2e.mjs`, kept in
 | A12 | Eviction (section 13.6) | none forced; read `maxmemory-policy` and the eviction note from the console or docs | recorded; the docs keep "volatile" |
 | A13 | Per-role users (README 9, 10; slice 6) | redeploy with `aws-elasticache-role-users.ts`; probe as the `api` user (`GET` only) and as `ingest`; probe with the `api` policy but `ingest` user name | `api` can `GET` and is refused `SET`; ingest e2e passes; the wrong user is refused at connect; the read-only ACL completes the handshake |
 | A14 | Durable split (durable-KV follow-up 5) | redeploy with `aws-elasticache-durable.ts`; erasure request on a test subject; count the IAM policies on the `api` role | suppression rows in DynamoDB, throttles in the cache; the role stays under the inline-policy size limit |
-| A15 | Contract on the real engine | `kvContract` through the probe | every case passes |
+| A15 | KV semantics on the real engine | probe `counter` and `semantics` | both pass |
 
 ### 3.3 Not checked
 
@@ -123,7 +149,7 @@ creation takes about 15 minutes), bootstrap, ingest e2e.
 | B8 | Node type and price (README 8) | `describe-reserved-nodes-offerings` or the price list API for the region | record the smallest node type and the hourly rate |
 | B9 | Durability | write a key, fail over the shard (`aws memorydb failover-shard`), read it | the key survives; the KV reconnects; record the interruption |
 | B10 | Per-role users (README 10) | as A13 with `aws-memorydb-role-users.ts` | same pass as A13 |
-| B11 | Contract | `kvContract` through the probe | every case passes |
+| B11 | KV semantics | probe `counter` and `semantics` | both pass |
 
 Teardown: `terraform destroy` of run B, then check no cluster, ACL, user or subnet group with the run name
 remains, before run A's teardown.
@@ -147,7 +173,7 @@ bootstrap, ingest e2e with the `scripts/gcp-verify` `sdk` probe.
 | C8 | Subnet sizing | scale ingest to its max instances; read the subnetwork's used addresses | recorded against the `/24` default |
 | C9 | Private Google Access | a service with `vpcEgress: "all-traffic"` reaches Firestore and Pub/Sub, and fails a public webhook | as stated in the docs |
 | C10 | Durable split | redeploy with `gcp-memorystore-durable.ts`; erasure request | suppression in Firestore, throttles in Memorystore |
-| C11 | Contract | `kvContract` through the probe job | every case passes |
+| C11 | KV semantics | probe job `counter` and `semantics` | both pass |
 
 Teardown: `terraform destroy`; check that no instance, forwarding rule, service connection policy or address
 remains. A Direct VPC egress address persisted for over two hours after service deletion in G8 run 2, so the
@@ -157,8 +183,8 @@ network may need a second destroy later.
 
 Only against an owner-run NATS 2.11+ server reachable from the functions (a server in run A's VPC, or a public
 one with TLS). Copy `aws-nats-kv.ts`, set `nats_url` and the Secrets Manager secret holding the token. Checks:
-bootstrap creates the bucket (or finds it); ingest e2e; the rate-limit keys carry `Nats-TTL`; `kvContract` from
-a probe function; a thaw as in A9. The per-message TTL and CAS facts (section 13 items 14 and 15) were already
+bootstrap creates the bucket (or finds it); ingest e2e; the rate-limit keys carry `Nats-TTL`; an ingest
+burst over the DSN rate limit is throttled (the probe covers `kv-redis` only); a thaw as in A9. The per-message TTL and CAS facts (section 13 items 14 and 15) were already
 confirmed on local servers (JOURNAL, KV slice 8); this run checks reachability and auth only.
 
 ## 7. After each run
