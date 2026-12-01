@@ -68,6 +68,8 @@ type Pt = [number, number];
 interface Routed {
   edge: DiagramEdge;
   pts: Pt[];
+  /** The fan-out this edge belongs to: edges leaving one side of a node share a trunk. */
+  fan?: string;
 }
 
 function layout(spec: DiagramSpec) {
@@ -137,6 +139,35 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     }
     return { from: clamp(mid(B), A), to: clamp(mid(A), B) };
   });
+
+  // Fan-out: edges leaving the left or right side of one node share a single port and run as one
+  // trunk that branches, instead of leaving as parallel lines. The trunk keeps one edge straight
+  // when it can (the straight edge nearest the middle of the node). Two-way edges stay separate.
+  const fans = new Map<string, number[]>();
+  spec.edges.forEach((e, i) => {
+    const s = sides[i] as { from: Side; to: Side };
+    if (e.both || (s.from !== "l" && s.from !== "r")) return;
+    const k = `${e.from}:${s.from}`;
+    fans.set(k, [...(fans.get(k) ?? []), i]);
+  });
+  const fanOf = new Map<number, string>();
+  for (const [k, list] of fans) {
+    if (list.length < 2) continue;
+    const A = boxes.get(
+      (spec.edges[list[0] as number] as DiagramEdge).from,
+    ) as Box;
+    const midA = A.y + A.h / 2;
+    const w = (i: number) => want[i] as { from: number; to: number };
+    const straight = list
+      .filter((i) => w(i).from === w(i).to)
+      .sort((p, q) => Math.abs(w(p).from - midA) - Math.abs(w(q).from - midA));
+    const y = straight.length > 0 ? w(straight[0] as number).from : midA;
+    for (const i of list) {
+      w(i).from = y;
+      fanOf.set(i, k);
+    }
+  }
+
   const groups = new Map<string, { i: number; end: "from" | "to" }[]>();
   spec.edges.forEach((e, i) => {
     for (const end of ["from", "to"] as const) {
@@ -153,12 +184,25 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     const horizontal = side === "l" || side === "r";
     const lo = (horizontal ? box.y : box.x) + MARGIN;
     const hi = (horizontal ? box.y + box.h : box.x + box.w) - MARGIN;
-    const items = list
-      .map((it) => ({
-        ...it,
-        v: (want[it.i] as { from: number; to: number })[it.end],
-      }))
-      .sort((p, q) => p.v - q.v || p.i - q.i);
+    // A fan-out's edges take one port together; every other edge end takes its own.
+    const units = new Map<
+      string,
+      { i: number; v: number; members: { i: number; end: "from" | "to" }[] }
+    >();
+    for (const it of list) {
+      const key =
+        (it.end === "from" ? fanOf.get(it.i) : undefined) ??
+        `${it.i}:${it.end}`;
+      const unit = units.get(key);
+      if (unit) unit.members.push(it);
+      else
+        units.set(key, {
+          i: it.i,
+          v: (want[it.i] as { from: number; to: number })[it.end],
+          members: [it],
+        });
+    }
+    const items = [...units.values()].sort((p, q) => p.v - q.v || p.i - q.i);
     for (let j = 1; j < items.length; j++) {
       const prev = items[j - 1] as { v: number };
       const cur = items[j] as { v: number };
@@ -166,7 +210,8 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     }
     const over = (items[items.length - 1]?.v ?? 0) - hi;
     if (over > 0) for (const it of items) it.v = Math.max(lo, it.v - over);
-    for (const it of items) coord.set(`${it.i}:${it.end}`, it.v);
+    for (const it of items)
+      for (const m of it.members) coord.set(`${m.i}:${m.end}`, it.v);
   }
   const portPos = (i: number, end: "from" | "to"): Pt => {
     const e = spec.edges[i] as DiagramEdge;
@@ -192,17 +237,18 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     laneOwners.set(gapKey, owners);
   });
 
-  return spec.edges.map((edge, i) => {
+  return spec.edges.map((edge, i): Routed => {
     const s = sides[i] as { from: Side; to: Side };
     const p = portPos(i, "from");
     const q = portPos(i, "to");
+    const fan = fanOf.get(i);
     if (s.from === "t" || s.from === "b") {
       // Same column: a vertical run, with a jog when the ports differ.
       if (Math.abs(p[0] - q[0]) < 0.5) return { edge, pts: [p, q] };
       const my = (p[1] + q[1]) / 2;
       return { edge, pts: [p, [p[0], my], [q[0], my], q] };
     }
-    if (Math.abs(p[1] - q[1]) < 0.5) return { edge, pts: [p, q] };
+    if (Math.abs(p[1] - q[1]) < 0.5) return { edge, pts: [p, q], fan };
     const b = boxes.get(edge.to) as Box;
     const gapKey =
       s.to === "l" ? `l${Math.round(b.x)}` : `r${Math.round(b.x + b.w)}`;
@@ -210,8 +256,72 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     const lane = owners.indexOf(edge.from) - (owners.length - 1) / 2;
     const base = s.to === "l" ? b.x - gap / 2 : b.x + b.w + gap / 2;
     const vx = base + lane * 9;
-    return { edge, pts: [p, [vx, p[1]], [vx, q[1]], q] };
+    return { edge, pts: [p, [vx, p[1]], [vx, q[1]], q], fan };
   });
+}
+
+function onSegment(P: Pt, a: Pt, b: Pt): boolean {
+  const within = (v: number, x: number, y: number) =>
+    v >= Math.min(x, y) - 0.5 && v <= Math.max(x, y) + 0.5;
+  if (Math.abs(a[0] - b[0]) < 0.5)
+    return Math.abs(P[0] - a[0]) < 0.5 && within(P[1], a[1], b[1]);
+  return Math.abs(P[1] - a[1]) < 0.5 && within(P[0], a[0], b[0]);
+}
+
+/** The direction a route travels on from P, or undefined when P is not on it or ends it. */
+function headingFrom(P: Pt, pts: Pt[]): string | undefined {
+  for (let j = 0; j + 1 < pts.length; j++) {
+    const b = pts[j + 1] as Pt;
+    if (!onSegment(P, pts[j] as Pt, b)) continue;
+    const dx = b[0] - P[0];
+    const dy = b[1] - P[1];
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    return `${Math.sign(Math.round(dx))},${Math.sign(Math.round(dy))}`;
+  }
+  return undefined;
+}
+
+/** Where a fan-out's trunk splits: a point its edges leave in different directions. */
+function junctions(routed: Routed[]): Pt[] {
+  const byFan = new Map<string, Pt[][]>();
+  for (const r of routed)
+    if (r.fan) byFan.set(r.fan, [...(byFan.get(r.fan) ?? []), r.pts]);
+  const dots: Pt[] = [];
+  for (const paths of byFan.values()) {
+    const seen = new Set<string>();
+    for (const pts of paths)
+      for (const P of pts.slice(1, -1)) {
+        const key = `${P[0].toFixed(1)},${P[1].toFixed(1)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const headings = new Set(
+          paths.map((other) => headingFrom(P, other)).filter(Boolean),
+        );
+        if (headings.size > 1) dots.push(P);
+      }
+  }
+  return dots;
+}
+
+/** The runs of a fan-out edge that no other edge of the fan shares; its label goes there. */
+function ownRuns(r: Routed, routed: Routed[]): Pt[][] {
+  if (!r.fan) return [r.pts];
+  const others = routed.filter((o) => o !== r && o.fan === r.fan);
+  const runs: Pt[][] = [];
+  for (let j = 0; j + 1 < r.pts.length; j++) {
+    const a = r.pts[j] as Pt;
+    const b = r.pts[j + 1] as Pt;
+    const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const shared = others.some((o) =>
+      o.pts.some((_, k) =>
+        k + 1 < o.pts.length
+          ? onSegment(mid, o.pts[k] as Pt, o.pts[k + 1] as Pt)
+          : false,
+      ),
+    );
+    if (!shared) runs.push([a, b]);
+  }
+  return runs.length > 0 ? runs : [r.pts];
 }
 
 function pathOf(pts: Pt[]): string {
@@ -233,19 +343,20 @@ function arrow(tip: Pt, from: Pt): string {
   return `M${tip[0].toFixed(1)} ${tip[1].toFixed(1)} L${(bx - uy * W).toFixed(1)} ${(by + ux * W).toFixed(1)} L${(bx + uy * W).toFixed(1)} ${(by - ux * W).toFixed(1)} Z`;
 }
 
-/** The longest run of the route, where the label goes. */
-function labelSpot(pts: Pt[]): { x: number; y: number; vertical: boolean } {
+/** The longest run among the given parts of a route, where the label goes. */
+function labelSpot(runs: Pt[][]): { x: number; y: number; vertical: boolean } {
   let best = { len: -1, x: 0, y: 0, vertical: false };
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [x1, y1] = pts[i] as Pt;
-    const [x2, y2] = pts[i + 1] as Pt;
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    const vertical = Math.abs(x1 - x2) < 0.5;
-    // Horizontal runs read better; a vertical one wins only when it is much longer.
-    const score = vertical ? len * 0.5 : len;
-    if (score > best.len)
-      best = { len: score, x: (x1 + x2) / 2, y: (y1 + y2) / 2, vertical };
-  }
+  for (const pts of runs)
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [x1, y1] = pts[i] as Pt;
+      const [x2, y2] = pts[i + 1] as Pt;
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      const vertical = Math.abs(x1 - x2) < 0.5;
+      // Horizontal runs read better; a vertical one wins only when it is much longer.
+      const score = vertical ? len * 0.5 : len;
+      if (score > best.len)
+        best = { len: score, x: (x1 + x2) / 2, y: (y1 + y2) / 2, vertical };
+    }
   return best;
 }
 
@@ -398,7 +509,7 @@ export function Diagram({
               </text>
             ) : null,
           )}
-          {routed.map(({ edge, pts }, i) => {
+          {routed.map(({ edge, pts }) => {
             const last = pts[pts.length - 1] as Pt;
             const prev = pts[pts.length - 2] as Pt;
             const first = pts[0] as Pt;
@@ -416,12 +527,22 @@ export function Diagram({
               </g>
             );
           })}
+          {junctions(routed).map(([x, y]) => (
+            <circle
+              key={`j${x.toFixed(1)},${y.toFixed(1)}`}
+              cx={x}
+              cy={y}
+              r={2.6}
+              className="dg-head-fill"
+            />
+          ))}
           {spec.nodes.map((n) => (
             <NodeShape key={n.id} n={n} b={boxes.get(n.id) as Box} />
           ))}
-          {routed.map(({ edge, pts }, i) => {
+          {routed.map((r) => {
+            const { edge } = r;
             if (!edge.label) return null;
-            const spot = labelSpot(pts);
+            const spot = labelSpot(ownRuns(r, routed));
             return (
               <text
                 key={`t${edge.from}-${edge.to}`}
