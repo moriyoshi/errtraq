@@ -15,8 +15,9 @@ addresses into tracked files.
 
 ## 1. Runs, order and budget
 
-Four independent runs. Owner decision 12 (`KV_MANAGED_PLAN.md` section 14) is still open: which run first and
-the budget. Recommended order, cheapest and most-used first:
+Four independent runs. Owner decision 12 (`KV_MANAGED_PLAN.md` section 14), answered 2026-12-01: run A first, then
+B, C and D, with a budget of 10 USD for each run; the stop time is set per run. Recommended order, cheapest and
+most-used first:
 
 | Run | Stack (from `stacks/`, copied into the run directory) | Closes | Wall time | Cost of the run (verify) |
 | --- | --- | --- | --- | --- |
@@ -208,7 +209,8 @@ confirmed on local servers (JOURNAL, KV slice 8); this run checks reachability a
 
 ## 8. Open questions for the owner
 
-1. Which runs, in which order, and the budget and stop time (decision 12).
+1. Which runs, in which order, and the budget and stop time (decision 12). Answered 2026-12-01: A first, then B, C
+   and D; 10 USD for each run.
 2. Run B on run A's network, or its own created VPC.
 3. Whether the optional NAT hour (3.5) and the 12-hour connection check are wanted.
 4. For run C, whether a disposable operator network exists for the second stack.
