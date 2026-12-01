@@ -49,6 +49,7 @@ import {
   isOutputRef,
   isStackRef,
   isVariableRef,
+  type KvPersistence,
   NOTIFIER_ROLE_DEFAULTS,
   type OutputType,
   output,
@@ -62,6 +63,7 @@ import {
   type SecretReadRequirement,
   type StackConfig,
   type StackValidationIssue,
+  slotKind,
   TOPICS,
 } from "./stack-model.js";
 import {
@@ -133,7 +135,9 @@ function excessiveDepth(value: unknown, base: string): string | undefined {
 }
 /** Terraform's module address derived from a qualified selection path. */
 export function moduleName(path: string): string {
-  return path.replaceAll(".", "_");
+  // Only the `durableKv` slot is camelCase; it is snake-cased so no existing module is renamed.
+  const [head = "", ...rest] = path.split(".");
+  return [head === "durableKv" ? "durable_kv" : head, ...rest].join("_");
 }
 
 function featureEnabled(
@@ -225,12 +229,29 @@ function accessRequirements(
       roles.includes(row.role) &&
       featureEnabled(stack, row.feature, row.milestone),
   ).map((row) => ({
-    selection: row.kind,
+    selection:
+      row.kind === "kv" && row.group === "durable" && stack.durableKv
+        ? "durableKv"
+        : row.kind,
     role: row.role,
     capability: row.capability,
     purpose: row.purpose,
     ...(row.requireScoped ? { requireScoped: true } : {}),
   }));
+  // A volatile KV whose schema only the bootstrap role creates (kv-d1) must stay reachable from
+  // it when the durable group moves to its own selection, which takes over the bootstrap rows.
+  if (
+    stack.durableKv &&
+    roles.includes("bootstrap") &&
+    ownValue(stack.kv.manifest.capabilities, "kvMigratedByBootstrap") === true
+  )
+    for (const capability of ["read", "write"])
+      result.push({
+        selection: "kv",
+        role: "bootstrap",
+        capability,
+        purpose: "primary",
+      });
   const mapping = stack.queue.infra.topics;
   if (mapping)
     for (const topic of TOPICS) {
@@ -890,6 +911,7 @@ export function selections(stack: StackConfig): Map<string, AdapterSelection> {
     "blob",
     "archive",
     "kv",
+    "durableKv",
     "signer",
   ] as const) {
     const selection = stack[key];
@@ -1149,6 +1171,19 @@ function inspect(input: unknown): {
     if (previous) fail(path, `Module name ${name} collides with ${previous}`);
     else moduleNames.set(name, path);
   }
+  if (stack.durableKv) {
+    // Bindings are named by the adapter, not by the slot: two selections of one adapter family
+    // would deliver the same name with different values to a function that holds both (v1).
+    const kvNames = new Set(stack.kv.infra.bindings.map((b) => b.name));
+    for (const binding of stack.durableKv.infra.bindings)
+      if (kvNames.has(binding.name)) {
+        fail(
+          "durableKv",
+          `kv and durableKv both deliver binding ${binding.name}; select different adapters for the two groups`,
+        );
+        break;
+      }
+  }
   const rawConfigs = new Map<string, unknown>();
   const graph = new Map<string, Set<string>>();
   const moduleGraph = new Map<string, Set<string>>();
@@ -1158,8 +1193,8 @@ function inspect(input: unknown): {
   }
   for (const [path, sel] of all) {
     rawConfigs.set(path, sel.config);
-    if (!path.includes(".") && sel.manifest.kind !== path)
-      fail(path, `Expected ${path} adapter`);
+    if (!path.includes(".") && sel.manifest.kind !== slotKind(path))
+      fail(path, `Expected ${slotKind(path) ?? path} adapter`);
     for (const [key, child] of Object.entries(sel.children ?? {})) {
       const expected = ownValue(sel.manifest.childKinds, key);
       if (!expected)
@@ -1229,7 +1264,7 @@ function inspect(input: unknown): {
         "Provider source does not match the module provider family",
       );
     if (path.includes(".")) {
-      const parentKind = path.split(".")[0];
+      const parentKind = slotKind(path.split(".")[0] ?? "");
       const parentCapabilities = new Set(
         PORT_REQUIREMENTS.filter((row) => row.kind === parentKind).map(
           (row) => row.capability,
@@ -2742,6 +2777,40 @@ function inspect(input: unknown): {
   topological(moduleGraph, "Module");
   const order = topological(graph, "Runtime");
   return { issues, resolved: stack, order };
+}
+/** The `kvPersistence` a KV selection declares; an adapter that says nothing is `unknown`. */
+export function kvPersistenceOf(selection: AdapterSelection): KvPersistence {
+  const value = ownValue(selection.manifest.capabilities, "kvPersistence");
+  return value === "persistent" || value === "volatile" ? value : "unknown";
+}
+/**
+ * Non-fatal findings of a stack, which `validateStack` does not report. Today: the durable KV
+ * group (erasure suppression and drain markers, the project id counter) served by a backend that
+ * is not persistent. It warns when `durableKv` names such a backend, or when the group falls back
+ * to `kv` and the stack has a `subjectIndex` (erasure is on, which a lost suppression list
+ * breaks); a stack without erasure only loses a self-healing counter, so it is not warned.
+ */
+export function stackWarnings(input: StackConfig): StackValidationIssue[] {
+  const stack = input;
+  const slot = stack.durableKv ? "durableKv" : "kv";
+  const selection = stack.durableKv ?? stack.kv;
+  const persistence = kvPersistenceOf(selection);
+  if (persistence === "persistent") return [];
+  if (!stack.durableKv && !stack.subjectIndex) return [];
+  const id = selection.manifest.id;
+  const where = stack.durableKv
+    ? "the durable KV group"
+    : "the durable KV group (the stack has no durableKv, so it falls back to kv)";
+  const why =
+    persistence === "volatile"
+      ? `${id} does not persist its data`
+      : `${id} does not declare whether it persists its data`;
+  return [
+    {
+      path: slot,
+      message: `${where} holds the erasure suppression list and drain markers and the project id counter, and ${why}: a restart or eviction can lose them. Select a persistent backend as durableKv.`,
+    },
+  ];
 }
 export function validateStack(stack: unknown): StackValidationIssue[] {
   if (

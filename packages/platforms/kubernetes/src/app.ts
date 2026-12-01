@@ -16,6 +16,7 @@ import {
   createLeaseHolder,
   createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+  durableKvOf,
   errorFields,
   type FunctionRole,
   IngestService,
@@ -58,6 +59,8 @@ export interface RoleRuntimeOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+    durableKv?: KV;
     /** Selected archive: the `archive` role writes it, the `api` role reads it for federated queries. */
     archive?: ArchiveStore;
   };
@@ -165,7 +168,10 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
     const config = options.subjectIndex;
     if (!config) return undefined;
     const ready =
-      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+      options.secretSource &&
+      adapters.store &&
+      adapters.blob &&
+      durableKvOf(adapters);
     if (!ready) {
       if (needsSubjects)
         throw new Error(
@@ -184,7 +190,7 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,
-      kv: adapters.kv as KV,
+      kv: durableKvOf(adapters) as KV,
       clock,
       logger: log,
     });
@@ -339,14 +345,14 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
     (archival || (roles.includes("cron") && !stackArchive)) &&
     adapters.store &&
     adapters.blob &&
-    adapters.kv &&
+    durableKvOf(adapters) &&
     adapters.queue
       ? createErasureHost({
           config: options.subjectIndex,
           subjects,
           store: adapters.store,
           blobs: adapters.blob,
-          kv: adapters.kv,
+          kv: durableKvOf(adapters) as KV,
           queue: adapters.queue,
           ...(archival && adapters.archive
             ? { archive: adapters.archive }
@@ -503,7 +509,7 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
         run().catch((error: unknown) => {
           throw Object.assign(new Error(backend), { cause: error });
         });
-      const { store, kv, blob } = adapters;
+      const { store, kv, durableKv, blob } = adapters;
       // An ingest-only workload may hold a database user that reads project keys and nothing else
       // (per-role database users), so its probe is a key lookup that finds nothing.
       const keysOnly = roles.length === 1 && roles[0] === "ingest";
@@ -516,6 +522,8 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           ),
         );
       if (kv) probes.push(probe("kv", () => kv.get("errtraq/ready")));
+      if (durableKv)
+        probes.push(probe("durableKv", () => durableKv.get("errtraq/ready")));
       if (blob) probes.push(probe("blob", () => blob.head("cron/ready")));
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

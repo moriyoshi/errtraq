@@ -12,7 +12,8 @@ export const manifest: AdapterManifest<KvConfig> = {
   configSchema,
   runtimes: ["node"],
   requires: ["long-lived-process", "shared-process-state"],
-  capabilities: {},
+  // Process memory: gone on a restart (KV_MANAGED_PLAN section 16).
+  capabilities: { kvPersistence: "volatile" },
 };
 // TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<KvConfig> = {

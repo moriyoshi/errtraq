@@ -15,6 +15,7 @@ import {
   createLeaseHolder,
   createSubjectRuntime,
   cronJobRole,
+  durableKvOf,
   FUNCTION_CRON_JOBS,
   type FunctionRole,
   IngestService,
@@ -58,6 +59,8 @@ export interface HandlerOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+    durableKv?: KV;
   };
   /**
    * The stack's `subjectIndex` section (M4k3). With it, the API serves `erasure-requests`, the
@@ -187,7 +190,10 @@ export function createHandler(
     const config = options.subjectIndex;
     if (!config) return undefined;
     const ready =
-      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+      options.secretSource &&
+      adapters.store &&
+      adapters.blob &&
+      durableKvOf(adapters);
     if (!ready) {
       if (needsSubjects)
         throw new Error(
@@ -206,7 +212,7 @@ export function createHandler(
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,
-      kv: adapters.kv as KV,
+      kv: durableKvOf(adapters) as KV,
       clock,
       logger: log,
     });
@@ -346,14 +352,14 @@ export function createHandler(
     roles.includes("cron") &&
     adapters.store &&
     adapters.blob &&
-    adapters.kv &&
+    durableKvOf(adapters) &&
     adapters.queue
       ? createErasureHost({
           config: options.subjectIndex,
           subjects,
           store: adapters.store,
           blobs: adapters.blob,
-          kv: adapters.kv,
+          kv: durableKvOf(adapters) as KV,
           queue: adapters.queue,
           leases: createLeaseHolder({
             store: adapters.store,

@@ -34,7 +34,7 @@ export const manifest: AdapterManifest = {
   configSchema,
   runtimes: ["node", "workers"],
   requires: [],
-  capabilities: {},
+  capabilities: { kvPersistence: "persistent" },
 };
 
 const policy = (capability: string) => ({

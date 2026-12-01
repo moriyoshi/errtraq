@@ -19,6 +19,8 @@ import {
   createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+  durableKvOf,
+  type ExpiringKV,
   FUNCTION_CRON_JOBS,
   type FunctionRole,
   IngestService,
@@ -71,6 +73,8 @@ export interface HandlerOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+    durableKv?: KV;
     /**
      * Selected archive (the native one, M6k5). The `archive` role runs the per-project worker, the
      * planner and housekeeping with it; the `api` role reads it for federated queries.
@@ -206,7 +210,10 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     const config = options.subjectIndex;
     if (!config) return undefined;
     const ready =
-      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+      options.secretSource &&
+      adapters.store &&
+      adapters.blob &&
+      durableKvOf(adapters);
     if (!ready) {
       if (needsSubjects)
         throw new Error(
@@ -225,7 +232,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,
-      kv: adapters.kv as KV,
+      kv: durableKvOf(adapters) as KV,
       clock,
       logger: log,
     });
@@ -363,7 +370,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     options.subjectIndex &&
     adapters.store &&
     adapters.blob &&
-    adapters.kv &&
+    durableKvOf(adapters) &&
     adapters.queue &&
     (archival || (roles.includes("cron") && !stackArchive))
       ? createErasureHost({
@@ -371,7 +378,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
           subjects,
           store: adapters.store,
           blobs: adapters.blob,
-          kv: adapters.kv,
+          kv: durableKvOf(adapters) as KV,
           queue: adapters.queue,
           ...(archival && adapters.archive
             ? { archive: adapters.archive }
@@ -555,8 +562,12 @@ function defaultCron(
       : undefined,
     erasureHost?.worker,
   );
-  const { kv } = adapters;
-  if (!kv || !isExpiringKV(kv)) return handler;
+  // Either KV group may be a kv-d1 (the durable group has its own instance when `durableKv` is set).
+  const expiring = [adapters.kv, adapters.durableKv].filter(
+    (kv, index, all): kv is KV & ExpiringKV =>
+      kv !== undefined && isExpiringKV(kv) && all.indexOf(kv) === index,
+  );
+  if (!expiring.length) return handler;
   // A KV that removes expired rows only on writes (kv-d1) is swept here, bounded per run. The
   // `bundle-cleanup` job is the carrier because every Workers stack schedules it on the cron role;
   // `retention` exists only with an archive or a subject index.
@@ -568,17 +579,18 @@ function defaultCron(
     } catch (error) {
       failure = error;
     }
-    try {
-      const removed = await kv.sweepExpired(KV_SWEEP_LIMIT);
-      if (removed)
-        log.info("KV expiry sweep", {
-          removed,
-          hasMore: removed >= KV_SWEEP_LIMIT,
-        });
-    } catch {
-      log.error("KV expiry sweep failed", { job: name });
-      failure ??= new Error("KV expiry sweep failed");
-    }
+    for (const kv of expiring)
+      try {
+        const removed = await kv.sweepExpired(KV_SWEEP_LIMIT);
+        if (removed)
+          log.info("KV expiry sweep", {
+            removed,
+            hasMore: removed >= KV_SWEEP_LIMIT,
+          });
+      } catch {
+        log.error("KV expiry sweep failed", { job: name });
+        failure ??= new Error("KV expiry sweep failed");
+      }
     if (failure) throw failure;
   };
 }

@@ -110,7 +110,11 @@ const manifest: AdapterManifest = {
   // has a private address only, so the functions that hold it run in the VPC (`vpc`): the platform
   // must be given the network, and attaches only these functions to it.
   requires: ["aws-credentials", "vpc"],
-  capabilities: { authorizationScope: scope },
+  capabilities: {
+    authorizationScope: scope,
+    // ElastiCache Serverless is a cache: scheduled snapshots only, no transaction log.
+    kvPersistence: "volatile",
+  },
 };
 const policyCapabilities = {
   read: { primary: out("policies", "read", "primary") },

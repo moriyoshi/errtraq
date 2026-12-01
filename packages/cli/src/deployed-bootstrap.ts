@@ -59,8 +59,26 @@ export async function openDeployedStack(
   plan.selections = plan.selections.filter(
     (selection) =>
       !selection.path.includes(".") &&
-      (selection.kind === "store" || selection.kind === "kv"),
+      (selection.kind === "store" || selection.path === "kv"),
   );
+  // The project id counter is a durable-group key: with a `durableKv` the operator opens that
+  // selection instead (the ingest function does not hold it, so it comes from one that does).
+  if (stack.durableKv) {
+    const holder = deriveDeployment(stack)
+      .functions.map((item) => deployedPlan(stack, item.id))
+      .find((candidate) =>
+        candidate.selections.some(
+          (selection) => selection.path === "durableKv",
+        ),
+      )
+      ?.selections.find((selection) => selection.path === "durableKv");
+    if (!holder)
+      throw new Error("No function holds the durable KV (durableKv)");
+    plan.selections = [
+      ...plan.selections.filter((selection) => selection.kind === "store"),
+      holder,
+    ];
+  }
   const storePath = plan.selections.find(
     (selection) => selection.kind === "store",
   )?.path;

@@ -165,7 +165,11 @@ const manifest: AdapterManifest = {
   // The instance has a private address only, so the services that hold it run in the VPC (`vpc`):
   // the platform must be given the network, and may attach only these services to it.
   requires: ["ambient-credentials", "vpc"],
-  capabilities: { authorizationScope: scope },
+  capabilities: {
+    authorizationScope: scope,
+    // Created without RDB or AOF persistence (the instance settings are not configurable here).
+    kvPersistence: "volatile",
+  },
 };
 const policyCapabilities = {
   read: { primary: out("policies", "read", "primary") },

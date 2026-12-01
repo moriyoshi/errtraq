@@ -1,0 +1,110 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the durable KV group on AWS (ElastiCache plus DynamoDB) > matches the generated modules and function wiring 1`] = `
+{
+  "durable_kv": {
+    "name": "aws-elasticache-durable",
+    "protection": "production",
+    "purpose": "kv",
+    "source": "../../modules/aws/dynamodb",
+    "tags": {
+      "app": "errtraq",
+    },
+  },
+  "functions": {
+    "api": {
+      "kvEnv": [
+        "ERRTRAQ_KV_REDIS_CACHE_NAME",
+        "ERRTRAQ_KV_REDIS_HOST",
+        "ERRTRAQ_KV_REDIS_PORT",
+        "ERRTRAQ_KV_REDIS_USER",
+        "ERRTRAQ_KV_TABLE",
+      ],
+      "policies": [
+        "\${module.kv.policies["read"]["primary"]}",
+        "\${module.durable_kv.policies["read"]["primary"]}",
+        "\${module.durable_kv.policies["write"]["primary"]}",
+      ],
+      "roles": [
+        "api",
+      ],
+      "vpc": null,
+    },
+    "consumer": {
+      "kvEnv": [
+        "ERRTRAQ_KV_REDIS_CACHE_NAME",
+        "ERRTRAQ_KV_REDIS_HOST",
+        "ERRTRAQ_KV_REDIS_PORT",
+        "ERRTRAQ_KV_REDIS_USER",
+        "ERRTRAQ_KV_TABLE",
+      ],
+      "policies": [
+        "\${module.kv.policies["read"]["primary"]}",
+        "\${module.kv.policies["write"]["primary"]}",
+        "\${module.durable_kv.policies["read"]["primary"]}",
+      ],
+      "roles": [
+        "consumer",
+      ],
+      "vpc": null,
+    },
+    "cron": {
+      "kvEnv": [
+        "ERRTRAQ_KV_TABLE",
+      ],
+      "policies": [
+        "\${module.durable_kv.policies["read"]["primary"]}",
+        "\${module.durable_kv.policies["write"]["primary"]}",
+        "\${module.durable_kv.policies["delete"]["primary"]}",
+      ],
+      "roles": [
+        "cron",
+      ],
+      "vpc": false,
+    },
+    "ingest": {
+      "kvEnv": [
+        "ERRTRAQ_KV_REDIS_CACHE_NAME",
+        "ERRTRAQ_KV_REDIS_HOST",
+        "ERRTRAQ_KV_REDIS_PORT",
+        "ERRTRAQ_KV_REDIS_USER",
+      ],
+      "policies": [
+        "\${module.kv.policies["read"]["primary"]}",
+        "\${module.kv.policies["write"]["primary"]}",
+      ],
+      "roles": [
+        "ingest",
+      ],
+      "vpc": null,
+    },
+    "record": {
+      "kvEnv": [
+        "ERRTRAQ_KV_TABLE",
+      ],
+      "policies": [
+        "\${module.durable_kv.policies["read"]["primary"]}",
+      ],
+      "roles": [
+        "record",
+      ],
+      "vpc": false,
+    },
+  },
+  "kv": {
+    "client_security_group_ids": "\${var.SECURITY_GROUPS}",
+    "key_prefix": "",
+    "kms_key_id": null,
+    "max_data_gb": null,
+    "max_ecpu_per_second": null,
+    "name": "aws-elasticache-durable",
+    "region": "us-east-1",
+    "source": "../../modules/aws/elasticache",
+    "subnet_ids": "\${var.SUBNETS}",
+    "tags": {
+      "app": "errtraq",
+    },
+    "vpc_id": "\${var.VPC_ID}",
+  },
+}
+`;

@@ -74,7 +74,8 @@ const baseManifest: AdapterManifest = {
   // A KV client does not need a long-lived process, only a reachable server; the declaration
   // `reachableFromFunctions` lifts this (see `natsKv`).
   requires: ["long-lived-process"],
-  capabilities: {},
+  // The default bucket uses file storage; `natsKv` overrides it per selection (`storage: "memory"`).
+  capabilities: { kvPersistence: "persistent" },
 };
 export const manifest: AdapterManifest = baseManifest;
 
@@ -149,16 +150,23 @@ export function natsKv(options: NatsKvOptions): AdapterSelection<Config> {
     manifest: {
       ...baseManifest,
       requires: config.reachableFromFunctions ? [] : ["long-lived-process"],
-      ...(secret === undefined
-        ? {}
-        : {
-            // With a credential the server's account, not errtraq, enforces what a role may do.
-            adapterAuthorization: "secret-binding" as const,
-            capabilities: {
+      capabilities: {
+        // Memory storage loses the bucket on a server restart.
+        kvPersistence:
+          config.storage === "file"
+            ? ("persistent" as const)
+            : ("volatile" as const),
+        ...(secret === undefined
+          ? {}
+          : {
               authorizationScope:
                 "One NATS credential; the server's account permissions, not errtraq, decide what it may do.",
-            },
-          }),
+            }),
+      },
+      // With a credential the server's account, not errtraq, enforces what a role may do.
+      ...(secret === undefined
+        ? {}
+        : { adapterAuthorization: "secret-binding" as const }),
     },
     infra: { ...base, bindings: [...base.bindings, ...credentials] },
     config,

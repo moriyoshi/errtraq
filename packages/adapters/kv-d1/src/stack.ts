@@ -26,7 +26,8 @@ export const manifest: AdapterManifest = {
   configSchema,
   runtimes: ["workers"],
   requires: [],
-  capabilities: {},
+  // D1 is durable and strongly consistent (not Workers KV, which is eventually consistent).
+  capabilities: { kvPersistence: "persistent", kvMigratedByBootstrap: true },
 };
 /**
  * HCL module contract (`infra/modules/cloudflare/d1` with `purpose = "kv"`, a database of its own so

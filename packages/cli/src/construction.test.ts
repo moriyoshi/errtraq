@@ -4,6 +4,7 @@ import {
   resolveStack,
   selections,
 } from "@moriyoshi/errtraq-core";
+import { memoryKv } from "@moriyoshi/errtraq-kv-memory/stack";
 import { expect, it } from "vitest";
 import local from "../../../stacks/local.js";
 import { constructStack } from "./construction.js";
@@ -43,6 +44,31 @@ it("resolves the standalone log level from the runtime environment", async () =>
   );
   try {
     expect(received).toMatchObject({ logLevel: "warn" });
+  } finally {
+    await built.close();
+  }
+});
+
+it("hands the platform both KV instances under their slot names", async () => {
+  const stack = resolveStack({ ...copyStack(local), durableKv: memoryKv() });
+  let dependencies: Record<string, unknown> = {};
+  let count = 0;
+  const built = await constructStack(stack, roles, {}, async (specifier) => ({
+    create(context: { dependencies: Record<string, unknown> }) {
+      if (specifier === stack.platform.runtimeModule)
+        dependencies = context.dependencies;
+      return { instance: ++count };
+    },
+  }));
+  try {
+    expect(Object.keys(dependencies).sort()).toEqual([
+      "blob",
+      "durableKv",
+      "kv",
+      "queue",
+      "store",
+    ]);
+    expect(dependencies.kv).not.toBe(dependencies.durableKv);
   } finally {
     await built.close();
   }

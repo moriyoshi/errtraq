@@ -57,6 +57,9 @@ import { ownsOverflowBlob } from "./retention.js";
 
 const SUPPRESSION_PREFIX = "erasure-suppress/";
 const DRAIN_PREFIX = "erasure-drain/";
+/** The two erasure KV key prefixes (durable group, see `kv-groups.ts`). */
+export const ERASURE_SUPPRESSION_PREFIX = SUPPRESSION_PREFIX;
+export const ERASURE_DRAIN_PREFIX = DRAIN_PREFIX;
 /** Blob key of the list of archive files a request touched (it can exceed a KV item). */
 export const erasureFilesKey = (projectId: ProjectId, id: ErasureId) =>
   `erasure/${projectId}/${id}/files.json`;

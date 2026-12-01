@@ -327,6 +327,7 @@ export const rootSchema = z.strictObject({
   blob: selectionSchema,
   archive: selectionSchema.optional(),
   kv: selectionSchema,
+  durableKv: selectionSchema.optional(),
   signer: selectionSchema.optional(),
   features: z
     .strictObject({ notifications: z.boolean().optional() })
@@ -377,6 +378,10 @@ export const requiredCapabilities: Partial<
     delay: z.boolean(),
     dlq: z.boolean(),
     visibilityTimeout: z.boolean(),
+  },
+  // `kvPersistence` is optional: an adapter that does not declare it is read as "unknown".
+  kv: {
+    kvPersistence: z.enum(["persistent", "volatile", "unknown"]).optional(),
   },
   archive: {
     rowDelete: z.enum(["deletion-vector", "position-delete", "copy-on-write"]),

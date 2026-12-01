@@ -387,7 +387,7 @@ export async function buildStack(
       const kinds = Object.fromEntries(
         plan.selections
           .filter((item) => !item.path.includes("."))
-          .map((item) => [item.kind, item.path]),
+          .map((item) => [item.path, item.path]),
       );
       const bootstrapFn = fn.roles.includes("bootstrap");
       const issuerFn = fn.roles.includes("issuer");
@@ -413,7 +413,7 @@ export async function buildStack(
         : issuerFn
           ? "createIssuerHandler"
           : "createHandler, createDirectoryUiHandler";
-      const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:awsBootstrapVault(process.env),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
+      const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.durableKv??adapters.kv,vault:awsBootstrapVault(process.env),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       entry = `${imports}\n${indexImport}${engineImport}import { constructDeployedPlan, createLevelLogger, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { ${handlerImports}, createSecretsManagerSource, lambdaAwsCredentials, lambdaAuthSettings, lambdaIngestUrl, lambdaPublicApiUrl, lambdaRateLimit, retryableInitialization } from "@moriyoshi/errtraq-platform-aws-lambda/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createLevelLogger(process.env.ERRTRAQ_LOG_LEVEL,console);\nconst secretSource=createSecretsManagerSource({environment:process.env});
 const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : issuerFn ? "createIssuerHandler({signer:adapters.signer,config:process.env.ERRTRAQ_ISSUER_CONFIG,logger})" : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,stackArchive:plan.archive===true,subjectIndex:plan.subjectIndex,${indexOption}alerts:plan.alerts,secretSource,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui"),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
     } else if (stack.platform.manifest.id === "cloud-run") {
@@ -430,13 +430,13 @@ const getHandler=retryableInitialization(async()=>{ const built=await constructD
       const kinds = Object.fromEntries(
         plan.selections
           .filter((item) => !item.path.includes("."))
-          .map((item) => [item.kind, item.path]),
+          .map((item) => [item.path, item.path]),
       );
       const bootstrapFn = fn.roles.includes("bootstrap");
       const issuerFn = fn.roles.includes("issuer");
       const projectId = (stack.platform.config as { projectId: string })
         .projectId;
-      const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.kv,vault:gcpBootstrapVault({projectId:${JSON.stringify(projectId)},tokens:auth.tokens}),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
+      const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.durableKv??adapters.kv,vault:gcpBootstrapVault({projectId:${JSON.stringify(projectId)},tokens:auth.tokens}),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       // Fail closed: the verifiers reject every request when the deployment lacks a binding.
       entry = `${imports}\n${indexImport}import { constructDeployedPlan, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { bootstrapSecretName, cloudRunApiOptions, cloudRunRateLimit, createBootstrapHandler, createCloudRunLogger, createGcpRuntimeAuth, createHandler, createIssuerHandler, createOidcVerifier, createSecretManagerSource, createServer, gcpBootstrapVault, gcpHostBindings, retryableInitialization } from "@moriyoshi/errtraq-platform-cloud-run/handler";
 const plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createCloudRunLogger(process.env.ERRTRAQ_LOG_LEVEL);
@@ -458,7 +458,7 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.cl
       const kinds = Object.fromEntries(
         plan.selections
           .filter((item) => !item.path.includes("."))
-          .map((item) => [item.kind, item.path]),
+          .map((item) => [item.path, item.path]),
       );
       entry = kubernetesEntrySource({
         stackName: stack.name,
@@ -486,7 +486,7 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.cl
       const kinds = Object.fromEntries(
         plan.selections
           .filter((item) => !item.path.includes("."))
-          .map((item) => [item.kind, item.path]),
+          .map((item) => [item.path, item.path]),
       );
       const bootstrapOptions = fn.roles.includes("bootstrap")
         ? `,bootstrap:{stackName:${JSON.stringify(stack.name)},secretName:${JSON.stringify((stack.platform.config as { bootstrapSecretName: string }).bootstrapSecretName)},...${JSON.stringify(bootstrapRetentionPolicy(stack))}}`

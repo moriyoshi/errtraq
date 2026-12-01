@@ -1,0 +1,270 @@
+import {
+  deriveAccess,
+  deriveDeployment,
+  type ResolvedStack,
+  resolveStack,
+  type StackConfig,
+  stackWarnings,
+  validateStack,
+  variable,
+} from "@moriyoshi/errtraq-core";
+import { dynamoKv } from "@moriyoshi/errtraq-kv-dynamodb/stack";
+import { memoryKv } from "@moriyoshi/errtraq-kv-memory/stack";
+import { memorydbKv } from "@moriyoshi/errtraq-kv-redis/memorydb/stack";
+import { redisKv } from "@moriyoshi/errtraq-kv-redis/stack";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { generate } from "../packages/infra-gen/src/index.js";
+import single from "./aws-elasticache.js";
+import durable from "./aws-elasticache-durable.js";
+
+const copy = (stack: object) =>
+  Object.fromEntries(Object.entries(stack)) as StackConfig;
+const messages = (stack: StackConfig) =>
+  validateStack(stack).map((issue) => `${issue.path}: ${issue.message}`);
+const warnings = (stack: StackConfig) =>
+  stackWarnings(stack).map((issue) => `${issue.path}: ${issue.message}`);
+const without = (stack: object, ...keys: string[]) => {
+  const result = copy(stack) as unknown as Record<string, unknown>;
+  for (const key of keys) delete result[key];
+  return result as unknown as StackConfig;
+};
+function root(stack: ResolvedStack) {
+  const view = deriveDeployment(stack);
+  const result = generate(stack, {
+    outputDirectory: "infra/generated/example",
+    modulesDirectory: "infra/modules",
+    generationEnv: {},
+    artifactPaths: Object.fromEntries(
+      view.functions.map((fn) => [fn.id, `build/${fn.id}.mjs`]),
+    ),
+  });
+  if (result.kind !== "terraform") throw new Error("expected terraform");
+  return {
+    view,
+    json: JSON.parse(result.files["main.tf.json"] ?? "{}") as {
+      module: Record<string, Record<string, unknown>>;
+    },
+  };
+}
+type FunctionJson = {
+  roles: string[];
+  vpc?: boolean;
+  environment: Record<string, string>;
+  policies: string[];
+};
+const functionsOf = (json: ReturnType<typeof root>["json"]) =>
+  Object.entries(
+    json.module.platform?.functions as Record<string, FunctionJson>,
+  );
+
+describe("the durable KV group on AWS (ElastiCache plus DynamoDB)", () => {
+  it("validates and does not warn: the durable backend persists", () => {
+    expect(messages(durable)).toEqual([]);
+    expect(warnings(durable)).toEqual([]);
+    expect(durable.kv.manifest.capabilities.kvPersistence).toBe("volatile");
+    expect(durable.durableKv?.manifest.capabilities.kvPersistence).toBe(
+      "persistent",
+    );
+  });
+  it("generates a module of its own for each group", () => {
+    const { json } = root(durable);
+    expect(Object.keys(json.module).sort()).toEqual(
+      expect.arrayContaining(["durable_kv", "kv"]),
+    );
+    expect(json.module.durable_kv).toMatchObject({
+      source: "../../modules/aws/dynamodb",
+      purpose: "kv",
+    });
+    expect(String(json.module.kv?.source)).toMatch(/elasticache$/);
+  });
+  it("grants the durable rows on durableKv and the rest on kv", () => {
+    const grants = deriveAccess(durable).grants;
+    const bySelection = (selection: string) =>
+      new Set(
+        grants
+          .filter((grant) => grant.selection === selection)
+          .map((grant) => grant.functionId),
+      );
+    // Erasure is durable; ingest and the rate rejection windows stay volatile. (This stack has
+    // no archive and no bootstrap function.)
+    expect(bySelection("durableKv")).toEqual(
+      new Set(["api", "consumer", "record", "cron"]),
+    );
+    expect(bySelection("kv")).toEqual(new Set(["ingest", "consumer", "api"]));
+    const durableGrantsOfApi = grants.filter(
+      (grant) => grant.selection === "durableKv" && grant.functionId === "api",
+    );
+    expect(durableGrantsOfApi.map((grant) => grant.capability).sort()).toEqual([
+      "read",
+      "write",
+    ]);
+  });
+  it("keeps the KV-free functions out of the VPC and names both policies where used", () => {
+    const { json } = root(durable);
+    for (const [id, fn] of functionsOf(json)) {
+      const kvPolicies = fn.policies.filter((p) =>
+        /module\.kv\.policies/.test(p),
+      );
+      const durablePolicies = fn.policies.filter((p) =>
+        /module\.durable_kv\.policies/.test(p),
+      );
+      // A function without a volatile-KV policy does not join the VPC (vpcAttach required).
+      if (kvPolicies.length === 0) expect(fn.vpc, id).toBe(false);
+      else expect(fn.vpc, id).not.toBe(false);
+      if (fn.roles.includes("archive") || fn.roles.includes("cron"))
+        expect(durablePolicies.length, id).toBeGreaterThan(0);
+    }
+  });
+  it("delivers each group's own binding", () => {
+    const { json } = root(durable);
+    const envs = functionsOf(json).map(([, fn]) => fn.environment);
+    expect(envs.some((env) => "ERRTRAQ_KV_REDIS_HOST" in env)).toBe(true);
+    expect(envs.some((env) => "ERRTRAQ_KV_TABLE" in env)).toBe(true);
+    const both = envs.filter(
+      (env) => "ERRTRAQ_KV_REDIS_HOST" in env && "ERRTRAQ_KV_TABLE" in env,
+    );
+    expect(both.length).toBeGreaterThan(0);
+  });
+  it("matches the generated modules and function wiring", () => {
+    const { json } = root(durable);
+    expect({
+      kv: json.module.kv,
+      durable_kv: json.module.durable_kv,
+      functions: Object.fromEntries(
+        functionsOf(json).map(([id, fn]) => [
+          id,
+          {
+            roles: fn.roles,
+            vpc: fn.vpc ?? null,
+            kvEnv: Object.keys(fn.environment)
+              .filter((name) => name.startsWith("ERRTRAQ_KV_"))
+              .sort(),
+            policies: fn.policies.filter((p) =>
+              /module\.(durable_)?kv\./.test(p),
+            ),
+          },
+        ]),
+      ),
+    }).toMatchSnapshot();
+  });
+  it("leaves a stack without durableKv exactly as before", () => {
+    const base = copy(single);
+    expect(messages(base)).toEqual([]);
+    const { json } = root(single);
+    expect(json.module.durable_kv).toBeUndefined();
+    expect(
+      deriveAccess(single).grants.some((g) => g.selection === "durableKv"),
+    ).toBe(false);
+  });
+});
+
+describe("persistence warnings", () => {
+  const withErasure = {
+    ...copy(durable),
+    durableKv: undefined,
+  } as unknown as StackConfig;
+  const fallback = (stack: StackConfig) =>
+    resolveStack(without(stack, "durableKv"));
+  it("warns when the fallback KV is volatile and erasure is on", () => {
+    const stack = fallback(withErasure);
+    expect(validateStack(stack)).toEqual([]);
+    const found = warnings(stack);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^kv: /);
+    expect(found[0]).toMatch(/falls back to kv/);
+    expect(found[0]).toMatch(/does not persist/);
+  });
+  it("does not warn for a volatile kv when erasure is off", () => {
+    expect(warnings(without(durable, "durableKv", "subjectIndex"))).toEqual([]);
+  });
+  it("warns for an explicit volatile durableKv even without erasure", () => {
+    const stack = {
+      ...without(durable, "subjectIndex"),
+      durableKv: memoryKv(),
+    } as StackConfig;
+    const found = warnings(stack);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^durableKv: /);
+    expect(found[0]).toMatch(/kv-memory does not persist/);
+  });
+  it("words an undeclared persistence (a plain Redis) differently", () => {
+    const plain = redisKv({
+      transport: "rest",
+      endpoint: "https://example.upstash.io",
+      secret: variable("redis_token"),
+    });
+    expect(plain.manifest.capabilities.kvPersistence).toBe("unknown");
+  });
+  it("does not warn when the durable backend persists, whatever kv is", () => {
+    const stack = { ...copy(durable), kv: memoryKv() } as StackConfig;
+    expect(warnings(stack)).toEqual([]);
+  });
+  it("treats MemoryDB as persistent", () => {
+    const stack = { ...copy(durable), kv: durable.kv } as StackConfig;
+    expect(
+      memorydbKv({
+        region: "us-east-1",
+        vpc: { created: {} },
+      }).manifest.capabilities.kvPersistence,
+    ).toBe("persistent");
+    expect(warnings(stack)).toEqual([]);
+  });
+});
+
+describe("slot validation", () => {
+  it("rejects the same adapter family in both slots (binding collision)", () => {
+    const stack = { ...copy(durable), durableKv: durable.kv } as StackConfig;
+    expect(messages(stack).join("\n")).toMatch(
+      /durableKv: kv and durableKv both deliver binding ERRTRAQ_KV_REDIS_HOST/,
+    );
+  });
+  it("rejects a durableKv that is not a KV adapter", () => {
+    const stack = { ...copy(durable), durableKv: durable.store } as StackConfig;
+    expect(messages(stack).join("\n")).toMatch(
+      /durableKv: Expected kv adapter/,
+    );
+  });
+  it("rejects two DynamoDB KVs for the same reason", () => {
+    const stack = {
+      ...copy(durable),
+      kv: dynamoKv(),
+      durableKv: dynamoKv(),
+    } as StackConfig;
+    expect(messages(stack).join("\n")).toMatch(/ERRTRAQ_KV_TABLE/);
+  });
+});
+
+describe("the GCP example (Memorystore plus Firestore)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("validates without warnings and splits the modules", async () => {
+    vi.stubEnv("ERRTRAQ_GCP_PROJECT", "example-project");
+    vi.stubEnv("ERRTRAQ_GCP_REGION", "europe-west1");
+    vi.stubEnv("ERRTRAQ_GCP_NETWORK", "errtraq-vpc");
+    vi.stubEnv("ERRTRAQ_GCP_SUBNETWORK", "errtraq-run");
+    vi.resetModules();
+    const core = await import("@moriyoshi/errtraq-core");
+    const stack = (await import("./gcp-memorystore-durable.js"))
+      .default as ResolvedStack;
+    expect(
+      core.validateStack(stack).map((i) => `${i.path}: ${i.message}`),
+    ).toEqual([]);
+    expect(core.stackWarnings(stack)).toEqual([]);
+    const { generate: generateFresh } = await import(
+      "../packages/infra-gen/src/index.js"
+    );
+    const result = generateFresh(stack, {
+      outputDirectory: "infra/generated/example",
+      modulesDirectory: "infra/modules",
+      generationEnv: {},
+      artifactPaths: {},
+    });
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const json = JSON.parse(result.files["main.tf.json"] ?? "{}") as {
+      module: Record<string, Record<string, unknown>>;
+    };
+    expect(Object.keys(json.module)).toEqual(
+      expect.arrayContaining(["kv", "durable_kv"]),
+    );
+    expect(json.module.durable_kv?.source).toMatch(/google\/firestore$/);
+  });
+});

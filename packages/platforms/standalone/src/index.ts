@@ -102,6 +102,8 @@ export interface Bindings {
   queue: Queue;
   blob: BlobStore;
   kv: KV;
+  /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+  durableKv?: KV;
   clock?: Clock;
   logger?: Logger;
   cronHandler?: CronHandler;
@@ -366,9 +368,10 @@ export function create({
         | undefined;
       await archive?.ensureTable?.();
       const ids = new WebCryptoIdGen();
+      const durableKv = bindings.durableKv ?? bindings.kv;
       const project = await bootstrapProject({
         store: bindings.store,
-        kv: bindings.kv,
+        kv: durableKv,
         ids,
         orgSlug: "default",
         projectSlug: "default",
@@ -444,7 +447,7 @@ export function create({
               secrets: secretSource,
               store: bindings.store,
               blobs: bindings.blob,
-              kv: bindings.kv,
+              kv: bindings.durableKv ?? bindings.kv,
               clock,
               logger,
             })
@@ -690,7 +693,7 @@ export function create({
               reducer: subjects.reducer,
               index: subjects.index,
               suppression: subjects.suppression,
-              kv: bindings.kv,
+              kv: bindings.durableKv ?? bindings.kv,
               queue: bindings.queue,
               logger,
               clock,

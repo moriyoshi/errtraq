@@ -27,10 +27,12 @@ OIDC issuer's JWKS; use inline `jwks` where there is no NAT. Test the network in
 | Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify) | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify) |
 | Billing | Stored GB-hours plus ECPUs; no instance floor, so an idle small stack costs a few USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month, plus data-written charges (verify) |
 | Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
-| Use it for | Rate-limit counters and caches, which tolerate loss | A stack that needs the KV to keep what it was told, such as the erasure suppression list and drain markers |
+| Use it for | Rate-limit counters and caches, which tolerate loss (declared volatile) | A stack that needs the KV to keep what it was told, such as the erasure suppression list and drain markers |
 
 A lost erasure suppression entry could let erased data be ingested again, so a stack with a subject index and erasure
-should use MemoryDB (or a persistent KV such as DynamoDB or Firestore) rather than ElastiCache Serverless. Prices are
+should serve the durable group from MemoryDB or a persistent KV such as DynamoDB or Firestore (`durableKv`) rather than
+from ElastiCache Serverless; validation warns otherwise. Two `kv-redis` selections cannot take both slots in this
+version, so use MemoryDB as the whole `kv`, or pair ElastiCache with DynamoDB or Firestore. Prices are
 orders of magnitude only `(verify)`: check the AWS pricing calculator for your region before you choose.
 
 ## Create the network too

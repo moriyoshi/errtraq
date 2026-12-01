@@ -451,3 +451,79 @@ NATS:
   - MemoryDB.
   - kv-nats: standalone and a function platform with a reachable server.
   - The durable-KV group: a stack that splits the two groups across backends.
+
+## 16. Durable-KV group (design)
+
+Implements the owner decision in section 15: KV uses split into a **durable** group and a **volatile** group with separate configuration, each backend declares whether it persists, and validation warns when a non-persistent backend serves the durable group. This section was written before the code; deviations are noted in the final report.
+
+### 16.1 Key families and their group
+
+Survey of every KV consumer in `packages/core/src`, `packages/http/src` and the platforms. "Counters" means a counter that must not reset (a monotonic id source), as opposed to a rate-limit window counter whose value expires by design.
+
+| Prefix | File | Holds | Consequence of loss | Group | Why |
+| --- | --- | --- | --- | --- | --- |
+| `erasure-suppress/` | `erasure.ts` | the suppression list: subject-key digest to `{requestedAt, erasureId}` | a delivery for an erased subject is indexed again and persisted (a compliance failure) until the ledger re-publishes | durable | correctness of end-user erasure; it must outlive a cache flush or restart |
+| `erasure-drain/` | `erasure.ts` | per-project drain markers while the erasure worker drains in-flight deliveries | the worker may declare a drain complete too early, so a late delivery escapes the purge | durable | the same erasure guarantee |
+| `bootstrap:project-id` | `bootstrap.ts` | the monotonic project id counter (the one "must not reset" counter) | ids restart; the allocation loop probes `store.projects.get` and skips taken ids, so it self-heals at O(n) probes, never a duplicate | durable | a counter; cheap to keep durable, expensive to explain when reset |
+| `bootstrap/<name>` | `packages/platforms/{cloudflare,kubernetes}/src/bootstrap.ts` (`kvBootstrapVault`) | the DSN document the bootstrap job publishes | the next bootstrap run re-creates the same deterministic document (convergent claim) | durable | it rides the bootstrap role, which holds one KV selection; losing it forces a re-run and invalidates nothing |
+| `ingest-rate:<keyId>:<bucket>` | `ingest.ts` | fixed-window request counter per DSN key | the window restarts, so a burst may exceed the limit once | volatile | a throttle; expires by design (`ttlSec` of two windows) |
+| `rate:issue:*` | `rate-rejection.ts` | per-issue fixed-window counters | the window restarts | volatile | a throttle |
+| `rate:dropped:*` | `rate-rejection.ts` | per-issue dropped-event count read by the API | the dropped count under-reports for one window | volatile | informational, window-bound |
+| `rate:charged:*` | `rate-rejection.ts` | idempotency markers so a redelivery is not charged twice | a redelivery inside the window is charged twice | volatile | bounded by the window |
+| `rate:outcome:*` | `rate-rejection.ts` | the cached admit or reject decision of a delivery | a redelivery recomputes the decision | volatile | a cache |
+| `alert:sent:*` | `alerts.ts` | throttle marker per rule and issue | a duplicate alert inside the throttle window | volatile | a throttle |
+| `alert:freq:*` | `alerts.ts` | frequency-trigger window counter | the count restarts, so a frequency alert fires late | volatile | window-bound counter |
+| `errtraq/ready` | `packages/platforms/kubernetes/src/app.ts` | a readiness probe `get` (never written) | none | volatile | probe only; the probe also checks the durable instance when distinct |
+
+The subject index itself is not in KV (it is Parquet in the blob store plus ledger rows in `store.meta`); what the "subject index" feature puts in KV is the suppression list and the drain markers, which are the two erasure rows above. The DSN-key cache named in older docs does not exist in KV. A guard test in core (`kv-groups.test.ts`) pins the table: every family has a prefix builder and a group, so a new family must be classified.
+
+### 16.2 Stack-config shape
+
+An optional second selection slot **`durableKv`** next to `kv` (camelCase like `subjectIndex`, `rateRejection`; a top-level `AdapterSelection` of manifest kind `kv`).
+
+- `durableKv` absent: the durable group uses `kv`. Existing stacks, requirement rows, module names and snapshots do not change.
+- `durableKv` present: durable families live there; every other family stays on `kv`.
+- Terraform module name `durable_kv` (the `moduleName(path)` of `durableKv`; a camelCase path segment is snake-cased only for this slot, so no existing module is renamed). References are `output("durableKv", "<name>")`.
+- Slot to kind: `selections()` keys it as `durableKv`; the slot check that `manifest.kind === path` accepts `durableKv` for kind `kv`; a child of it is `durableKv.<child>`.
+
+### 16.3 Persistence declaration
+
+A manifest capability `capabilities.kvPersistence: "persistent" | "volatile" | "unknown"`, set per selection (a selection builds its own manifest copy, as `elasticacheKv` and `natsKv` already do for `authorizationScope`). It is optional in `requiredCapabilities.kv` (an invalid value is an error; an absent value is read as `unknown`), so out-of-tree and test adapters keep working.
+
+| Selection | `kvPersistence` | Reason |
+| --- | --- | --- |
+| `kv-memory` | volatile | process memory |
+| `kv-dynamodb` | persistent | DynamoDB table |
+| `kv-firestore` | persistent | Firestore |
+| `kv-d1` | persistent | D1 (SQLite, durable, strongly consistent). Note: errtraq's Cloudflare KV port is D1, not Workers KV; Workers KV is eventually consistent (a suppression written in one location can be read stale elsewhere for up to about a minute), which is not acceptable for erasure and is not implemented, so the question does not arise |
+| `kv-redis` `elasticacheKv` | volatile | ElastiCache Serverless is a cache: no append-only log, snapshots only on a schedule |
+| `kv-redis` `memorydbKv` | persistent | MemoryDB's Multi-AZ transaction log |
+| `kv-redis` `memorystoreKv` | volatile | Memorystore for Valkey is created without RDB or AOF persistence here; the persistence settings of the instance are not configurable through this selection (follow-up if the owner wants it) |
+| `kv-redis` plain `redisKv` (Upstash, Valkey or Redis anywhere) | unknown | the operator's server decides (Upstash persists; a bare Redis may not); treated as non-persistent with a distinct warning wording |
+| `kv-nats` | persistent when `storage: "file"` (default), volatile when `"memory"` | the JetStream storage type |
+
+### 16.4 Validation warning
+
+There is no warning channel today (`validateStack` returns errors only). The smallest addition: `stackWarnings(stack): StackValidationIssue[]` exported from core next to `validateStack`, a pure function over a resolved stack, and the CLI (`loadStack` in `bin.ts`) prints each as `Warning: <path>: <message>` on stderr. Errors stay errors; warnings never fail validation.
+
+Rule: let `effective = durableKv ?? kv`.
+- `kvPersistence` of `effective` is `volatile` or `unknown`, and either `durableKv` is present (the operator named it for the durable group), or the stack has a `subjectIndex` section (erasure is on, which is what a lost suppression list breaks): warn at path `durableKv` (or `kv` for the fallback).
+- Without `durableKv` and without `subjectIndex`, the only durable families are the project id counter (self-healing) and the convergent bootstrap vault, so no warning (a stack with ElastiCache and no erasure is not noisy). Determined, not guessed: erasure is a stack feature (`subjectIndex`), and the bootstrap families cannot lose data.
+
+### 16.5 Runtime wiring
+
+- Core consumers keep a single `kv: KV` option each. The platform decides which instance to pass. A helper `durableKvOf(adapters)` in core returns `adapters.durableKv ?? adapters.kv`. Volatile consumers (ingest, rate rejection, alerts, API throttles) keep `adapters.kv`; durable consumers (`createSubjectRuntime`, `createErasureHost`, `bootstrapProject`, `kvBootstrapVault`) get the durable instance. No port or contract changes.
+- A function holds a selection only if one of its roles has a row for it, so a durable-only function (the archive role, a bootstrap function) receives `adapters.durableKv` and no `adapters.kv`. Platforms therefore resolve the durable instance by `durableKvOf`, never require `adapters.kv` for a durable-only role.
+- Instance delivery: the generated entries and `constructDeployedPlan` build `adapters` as `Object.fromEntries(kinds)`, keyed by kind. `kinds` is now keyed by the top-level selection path (equal to the kind for every existing slot), so `durableKv` is its own key. `constructStack` (standalone, `errtraq dev`) did `dependencies[kind] = adapter`; it now keys by the top-level path, and the standalone `Bindings` gains an optional `durableKv`.
+- Requirement rows: `PortRequirement` gets `group?: "durable"`; `accessRequirements` maps a durable kv row to selection `durableKv` when that slot exists and to `kv` otherwise (the rows themselves are unchanged for existing stacks, so grants and snapshots are byte-identical). Durable rows: every erasure kv row, and the bootstrap role's kv rows.
+- Sweeping: Cloudflare `scheduled` sweeps an expiring KV (`kv-d1`); it now sweeps both instances when they differ.
+
+### 16.6 Collisions
+
+- Environment bindings: bindings are named by the adapter (`ERRTRAQ_KV_REDIS_HOST`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_KV_DATABASE`, `ERRTRAQ_KV_D1`, `ERRTRAQ_KV_NATS_BUCKET`, `ERRTRAQ_KV_NATS_CREDENTIALS`, `ERRTRAQ_KV_REDIS_SECRET`...), and validation already rejects a duplicate binding name in one function (`Duplicate binding ... in function`). Two selections of the same adapter family in both slots would deliver the same names with different values. **v1 decision**: reject it up front with a clear error at `durableKv` (`kv and durableKv both deliver binding <NAME>; use different adapters`), computed from the two descriptors' binding names. So `kv` on ElastiCache with `durableKv` on MemoryDB (both `kv-redis`) is not supported in v1 (a follow-up could prefix the binding names with the slot); ElastiCache or Memorystore with DynamoDB, Firestore or D1 is. `kv-memory` has no bindings and is allowed in both slots.
+- Terraform: module key `kv` versus `durable_kv`; `output("kv", ...)` references are unchanged and `output("durableKv", ...)` is the new form. The existing module-name collision check covers any clash.
+- IAM: grants and policies derive from the selection path, so the function's inline policies list both modules' `policies` outputs. The inline policy budget of a per-topic role is the one thing to watch (consumer and cron roles gain one more policy when both slots are in use).
+
+### 16.7 Examples and docs
+
+`stacks/aws-elasticache-durable.ts` (ElastiCache for the volatile group, DynamoDB for the durable group, with `subjectIndex`), a Cloud Run variant `stacks/gcp-memorystore-durable.ts` (Memorystore plus Firestore), and a deliberately volatile `stacks/aws-elasticache-erasure-warning.ts` is not added (the warning is tested inline). Tests: `stacks/durable-kv.test.ts` (validation, warnings, snapshot). Docs: the stack-config page, the ElastiCache and Memorystore pages, ARCHITECTURE.md (Small ports) and `.agents-docs/INFRA_MODEL.md`.

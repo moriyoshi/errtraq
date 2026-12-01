@@ -9,6 +9,7 @@ import {
   resolveStack,
   selections,
   stackOrigin,
+  stackWarnings,
 } from "@moriyoshi/errtraq-core";
 import { buildSummary, dsnHost, dsnOrigin } from "./address.js";
 import { archiveBindings, hasEnsureTable } from "./archive-engine.js";
@@ -98,7 +99,11 @@ async function loadStack(stackOption: string) {
     throw new Error(
       "The stack file loads a different copy of @moriyoshi/errtraq-core than the errtraq CLI; install one shared @moriyoshi/errtraq-core (it is a peer dependency of every errtraq package) and avoid duplicate copies in node_modules",
     );
-  return { file, stack: resolveStack(imported.default) };
+  const stack = resolveStack(imported.default);
+  // Findings that do not fail validation (a non-persistent durable KV group) go to stderr.
+  for (const warning of stackWarnings(stack))
+    console.error(`Warning: ${warning.path}: ${warning.message}`);
+  return { file, stack };
 }
 
 /** Parse `--flag value` pairs; `repeatable` flags collect every occurrence. */

@@ -20,7 +20,7 @@ export const manifest: AdapterManifest = {
   configSchema,
   runtimes: ["node", "workers"],
   requires: [],
-  capabilities: {},
+  capabilities: { kvPersistence: "persistent" },
 };
 /** HCL module contract; policies are module outputs, not provider IAM in TypeScript. */
 export const infra: InfraDescriptor<Config> = {

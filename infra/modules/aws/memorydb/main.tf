@@ -93,5 +93,4 @@ resource "aws_memorydb_cluster" "this" {
   snapshot_retention_limit = var.snapshot_retention_limit
   kms_key_arn              = var.kms_key_arn
   tags                     = var.tags
-  # TODO(kv-durable): a backend persistence flag (MemoryDB is durable via its Multi-AZ transaction log) is declared by the descriptor once the durable-KV group lands.
 }

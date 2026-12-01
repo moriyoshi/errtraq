@@ -32,6 +32,7 @@ import {
   createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
+  durableKvOf,
   type FunctionRole,
   IngestService,
   type KV,
@@ -80,6 +81,8 @@ export interface HandlerOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+    durableKv?: KV;
     /**
      * Selected archive. The `archive` role runs the worker, the planner and housekeeping with it;
      * the `api` role reads it for federated queries.
@@ -225,7 +228,10 @@ export function createHandler(
     const config = options.subjectIndex;
     if (!config) return undefined;
     const ready =
-      options.secretSource && adapters.store && adapters.blob && adapters.kv;
+      options.secretSource &&
+      adapters.store &&
+      adapters.blob &&
+      durableKvOf(adapters);
     if (!ready) {
       if (needsSubjects)
         throw new Error(
@@ -244,7 +250,7 @@ export function createHandler(
       secrets: options.secretSource as Pick<SecretSource, "read">,
       store: adapters.store as ActiveStore,
       blobs: adapters.blob as BlobStore,
-      kv: adapters.kv as KV,
+      kv: durableKvOf(adapters) as KV,
       clock,
       logger: log,
     });
@@ -430,7 +436,7 @@ export function createHandler(
     options.subjectIndex &&
     adapters.store &&
     adapters.blob &&
-    adapters.kv &&
+    durableKvOf(adapters) &&
     adapters.queue &&
     (archival || (roles.includes("cron") && !stackArchive))
       ? createErasureHost({
@@ -438,7 +444,7 @@ export function createHandler(
           subjects,
           store: adapters.store,
           blobs: adapters.blob,
-          kv: adapters.kv,
+          kv: durableKvOf(adapters) as KV,
           queue: adapters.queue,
           ...(archival && adapters.archive
             ? { archive: adapters.archive }

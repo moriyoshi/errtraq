@@ -7,7 +7,9 @@ The illustrative descriptors below are test fixtures.
 
 ## Selections and descriptors
 
-A `StackConfig` names a platform, store, queue, blob, KV and optional archive, along with
+A `StackConfig` names a platform, store, queue, blob, KV, an optional second KV (`durableKv`, the durable group of
+KV_MANAGED_PLAN section 16: rows with `group: "durable"` in `PORT_REQUIREMENTS` map to it, else to `kv`; module
+`durable_kv`; `kvPersistence` manifest capability; `stackWarnings`) and optional archive, along with
 providers, variables, backend, optional output references and optional capability requirements.
 `protection` defaults to `production`; `disposable` explicitly permits AWS table / bucket teardown.
 A selection contains a manifest, `config`, a `runtimeModule`, an `infra` descriptor, optional

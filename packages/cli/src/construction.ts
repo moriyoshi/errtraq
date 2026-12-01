@@ -76,10 +76,10 @@ export async function constructStack(
         }),
       );
       if (selection.manifest.kind === "platform") {
-        for (const [name, adapter] of instances) {
-          const kind = selected.get(name)?.manifest.kind;
-          if (kind && !name.includes(".")) dependencies[kind] = adapter;
-        }
+        // Keyed by the top-level slot (equal to the kind except `durableKv`, a second KV).
+        for (const [name, adapter] of instances)
+          if (selected.has(name) && !name.includes("."))
+            dependencies[name] = adapter;
       }
       const queueContext =
         selection.manifest.kind === "queue"

@@ -118,6 +118,25 @@ export function cronJobRole(
   return split && "archiveRole" in job ? job.archiveRole : job.role;
 }
 export type CapabilityValue = string | number | boolean;
+/** Whether a KV selection keeps its data across restarts, the `kvPersistence` manifest capability. */
+export type KvPersistence = "persistent" | "volatile" | "unknown";
+/** The manifest capability a KV selection declares to say whether it persists. */
+export const KV_PERSISTENCE_CAPABILITY = "kvPersistence";
+/** The top-level slots that hold a selection, mapped to the manifest kind each requires. */
+export const SLOT_KINDS: Readonly<Record<string, PortKind>> = {
+  platform: "platform",
+  store: "store",
+  queue: "queue",
+  blob: "blob",
+  archive: "archive",
+  kv: "kv",
+  durableKv: "kv",
+  signer: "signer",
+};
+/** The manifest kind of a selection path (`durableKv.x` is a child of a `kv`). */
+export function slotKind(path: string): PortKind | undefined {
+  return Object.hasOwn(SLOT_KINDS, path) ? SLOT_KINDS[path] : undefined;
+}
 export const ENVIRONMENT_FEATURES = [
   "writable-filesystem",
   "long-lived-process",
@@ -747,6 +766,12 @@ export interface StackConfig {
   blob: AdapterSelection;
   archive?: AdapterSelection;
   kv: AdapterSelection;
+  /**
+   * The durable KV group (KV_MANAGED_PLAN section 16): the erasure suppression list and drain
+   * markers and the project id counter. Absent means the durable group uses `kv`. It is a KV
+   * selection (manifest kind `kv`) under the slot name `durableKv`.
+   */
+  durableKv?: AdapterSelection;
   /**
    * The token signer (TI-c): `signer-secret`, `signer-aws-kms` or `signer-gcp-kms`. Present exactly
    * when the platform deploys the `issuer` role; only that role receives its grant or secret.

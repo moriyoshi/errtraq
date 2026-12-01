@@ -26,6 +26,7 @@ export * from "./event-query.js";
 export * from "./identifier-limits.js";
 export * from "./ids.js";
 export * from "./ingest.js";
+export * from "./kv-groups.js";
 export * from "./log-level.js";
 export * from "./log-redaction.js";
 export * from "./normalize.js";

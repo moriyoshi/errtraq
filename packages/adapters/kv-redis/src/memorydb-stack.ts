@@ -107,8 +107,6 @@ const existingSchema = z.strictObject({
 export type MemorydbKvOptions = z.input<typeof createdSchema>;
 export type MemorydbExistingOptions = z.input<typeof existingSchema>;
 
-// TODO(kv-durable): declare a backend persistence flag here (MemoryDB persists through its Multi-AZ
-// transaction log) once the durable-KV group lands.
 const scope =
   "IAM grants connect to one MemoryDB user; that user's ACL, not errtraq, decides what it may run and on which keys.";
 const manifest: AdapterManifest = {
@@ -119,7 +117,11 @@ const manifest: AdapterManifest = {
   // has a private address only, so the functions that hold it run in the VPC (`vpc`): the platform
   // must be given the network, and attaches only these functions to it.
   requires: ["aws-credentials", "vpc"],
-  capabilities: { authorizationScope: scope },
+  capabilities: {
+    authorizationScope: scope,
+    // MemoryDB is durable through its Multi-AZ transaction log.
+    kvPersistence: "persistent",
+  },
 };
 const policyCapabilities = {
   read: { primary: out("policies", "read", "primary") },

@@ -172,7 +172,8 @@ export const manifest: AdapterManifest = {
   configSchema,
   runtimes: ["node", "workers"],
   requires: [],
-  capabilities: {},
+  // The operator's server decides (Upstash persists, a bare Redis may not): not declared as durable.
+  capabilities: { kvPersistence: "unknown" },
 };
 /**
  * No Terraform module: the server is an external endpoint (Upstash, Valkey or Redis anywhere) and
@@ -239,6 +240,7 @@ export function redisKv(options: RedisKvOptions): AdapterSelection {
       capabilities: {
         authorizationScope:
           "One server credential; the server's ACL, not errtraq, decides what it may do.",
+        kvPersistence: "unknown",
       },
     },
     infra: { ...infra, bindings: [binding] },

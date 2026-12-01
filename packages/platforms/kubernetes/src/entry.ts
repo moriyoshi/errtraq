@@ -7,6 +7,7 @@ import {
   createLevelLogger,
   type DeployedModuleLoader,
   type DeployedPlan,
+  durableKvOf,
   errorFields,
   type FunctionRole,
   type KV,
@@ -100,6 +101,7 @@ interface Built {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
+    durableKv?: KV;
     signer?: PublicKeyTokenSigner;
     archive?: ArchiveStore;
   };
@@ -239,7 +241,8 @@ export async function runRole(options: RoleEntryOptions): Promise<void> {
         await (await built.runtime()).runJob(mode.name);
         ok = true;
       } else {
-        const { store, kv } = built.adapters;
+        const { store } = built.adapters;
+        const kv = durableKvOf(built.adapters);
         if (!store || !kv) throw new Error("Bootstrap adapters are missing");
         ok = await runBootstrapJob({
           stackName: options.stackName,

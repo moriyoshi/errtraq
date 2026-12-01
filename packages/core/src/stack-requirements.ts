@@ -14,6 +14,12 @@ export interface PortRequirement {
   requireScoped?: boolean;
   feature?: RequirementFeature;
   milestone?: "M3" | "M4" | "M7";
+  /**
+   * KV rows only: the row belongs to the durable group (erasure suppression and drain markers,
+   * the project id counter), which is served by the `durableKv` selection when the stack has one
+   * and by `kv` otherwise. Absent means the volatile group (`kv`).
+   */
+  group?: "durable";
 }
 /**
  * Conditions a row can name. `erasure` is a stack with a `subjectIndex` section; `erasure-direct`
@@ -234,12 +240,15 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   // The optional bootstrap role migrates the store and creates the first organization, project,
   // key and token through ordinary repository calls, so it needs the store and KV read and write
   // access the API and ingest roles already use (project ID allocation is a KV counter).
+  // The KV rows are durable: the project id counter (and the DSN vault of the Kubernetes and
+  // Cloudflare bootstrap) must not reset.
   ...(["store", "kv"] as const).flatMap((kind) =>
     (["read", "write"] as const).map((capability) => ({
       kind,
       role: "bootstrap" as const,
       capability,
       purpose: "primary",
+      ...(kind === "kv" ? { group: "durable" as const } : {}),
     })),
   ),
   // Database administration (creating the runtime database user) is delivered by a store's
@@ -299,6 +308,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     capability: "read",
     purpose: "primary",
     feature: "erasure",
+    group: "durable",
   },
   {
     kind: "kv",
@@ -306,6 +316,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     capability: "write",
     purpose: "primary",
     feature: "erasure",
+    group: "durable",
   },
   ...(["consumer", "record"] as const).map((role) => ({
     kind: "kv" as const,
@@ -313,6 +324,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     capability: "read",
     purpose: "primary",
     feature: "erasure" as const,
+    group: "durable" as const,
   })),
   // The consumer appends index entries (and writes the tombstones of a purged delivery); in the
   // direct mode it also deletes the committed event of a suppressed delivery, so it holds the
@@ -342,6 +354,7 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
         capability,
         purpose: "primary",
         feature: feature as RequirementFeature,
+        group: "durable" as const,
       })),
       ...(["read", "write", "delete", "list"] as const).map((capability) => ({
         kind: "blob" as const,

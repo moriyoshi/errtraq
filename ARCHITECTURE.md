@@ -303,8 +303,25 @@ interface ArchiveStore {
     detail and the issue latest-event lookup go through the service.
 
 ### Small ports
-`KV` (rate limits via atomic `increment`, DSN-key cache, erasure suppression list, alert markers;
-`kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-nats`), `Clock`, `IdGen`, `Logger`.
+`KV` (rate limits via atomic `increment`, erasure suppression list and drain markers, the project id counter, alert
+markers; `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-nats`), `Clock`, `IdGen`, `Logger`.
+
+KV uses split into two groups (`kv-groups.ts` classifies every key family; see `.agents-docs/KV_MANAGED_PLAN.md`
+section 16). The **durable** group holds data that must not reset: the erasure suppression list (`erasure-suppress/`)
+and drain markers (`erasure-drain/`), the project id counter and the bootstrap DSN vault. The **volatile** group holds
+throttles and caches (`ingest-rate:`, `rate:`, `alert:`), which a restart merely resets. The stack's optional
+`durableKv` slot (a second KV selection, Terraform module `durable_kv`) serves the durable group; absent, `kv` serves
+both and nothing changes. Each KV selection declares `capabilities.kvPersistence` (`persistent`, `volatile` or
+`unknown`); `stackWarnings` (not `validateStack`, which only returns errors) warns when the durable group lands on a
+non-persistent backend: always when `durableKv` names one, and for the `kv` fallback when the stack has a
+`subjectIndex`. The requirement rows carry `group: "durable"`, which `accessRequirements` maps to `durableKv` when the
+slot exists, so a role holding only durable rows (the archive role, a cron role that only hosts the erasure worker)
+receives no `kv`; platforms resolve the durable instance with `durableKvOf(adapters)` and pass it to the subject
+runtime, the erasure host and the project id allocation. Two selections of one adapter family cannot take both slots
+(their environment bindings collide, rejected in validation). Persistence of each backend: `kv-memory` volatile;
+`kv-dynamodb`, `kv-firestore` and `kv-d1` persistent (D1, not the eventually consistent Workers KV, which would not
+suit erasure); `elasticacheKv` and `memorystoreKv` volatile; `memorydbKv` persistent; plain `redisKv` unknown;
+`kv-nats` persistent with file storage.
 
 KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry, that a counter
 with a bad stored value is refused, that a live counter keeps its expiry and that a `put` without `ttlSec` clears it): `increment` applies `ttlSec` only when it creates the counter, so a
@@ -354,8 +371,8 @@ cluster), the same `requires: ["vpc"]`, token scope `memorydb` with no `Resource
 ACL, through `infra/modules/aws/memorydb` (an `aws_memorydb_cluster` with TLS, a subnet group, an ACL listing the one
 IAM user, and `memorydb:Connect` on the cluster and user ARNs) and the policy-only `memorydb-iam-access`. MemoryDB
 acknowledges writes after a Multi-AZ transaction log, so unlike ElastiCache Serverless it keeps data; it bills per
-node-hour (tens of USD a month for one shard with one replica). The backend's persistence flag for the durable-KV
-group is still `TODO(kv-durable)`. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
+node-hour (tens of USD a month for one shard with one replica). Its `kvPersistence` is `persistent` (ElastiCache and
+Memorystore declare `volatile`), which is what the durable group checks. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
 slice 4) is the GCP counterpart, `gcp-iam` auth on Cloud Run only (it requires `ambient-credentials`, so Lambda,
 Workers and standalone are rejected). Created by the stack on the operator's network (module
 `infra/modules/google/memorystore`: a Private Service Connect service connection policy, omitted when the operator has

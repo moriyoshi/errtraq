@@ -103,6 +103,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
         blob?: BlobStore;
         queue?: Queue;
         kv?: MigratableKv & KV;
+        durableKv?: MigratableKv & KV;
         archive?: ArchiveStore;
         signer?: PublicKeyTokenSigner;
       };
@@ -126,12 +127,16 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
         };
       }
       if (definition.bootstrap) {
-        if (!adapters.store || !adapters.kv)
+        const durable = adapters.durableKv ?? adapters.kv;
+        if (!adapters.store || !durable)
           throw new Error("The bootstrap Worker needs the store and the KV");
         const fetchHandler = createBootstrapFetch({
           stackName: definition.bootstrap.stackName,
           store: adapters.store,
-          kv: adapters.kv,
+          kv: durable,
+          ...(adapters.kv && adapters.kv !== durable
+            ? { volatileKv: adapters.kv }
+            : {}),
           token: strings[BOOTSTRAP_TOKEN_ENV],
           secretName: definition.bootstrap.secretName,
           ...(definition.bootstrap.retentionDays === undefined

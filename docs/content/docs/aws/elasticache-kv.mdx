@@ -5,9 +5,12 @@ description: Keep the KV in an ElastiCache Serverless (Valkey) cache with IAM au
 
 The KV port (rate-limit counters, caches) can live in Amazon ElastiCache Serverless for Valkey instead of DynamoDB.
 The `kv-redis` adapter speaks the Redis protocol over TLS and authenticates with a short-lived IAM token, so no
-password or secret exists. ElastiCache Serverless is a cache: it gives no persistence guarantee. For a durable KV use
-[MemoryDB](/docs/aws/memorydb-kv). The example stacks are `stacks/aws-elasticache.ts` (errtraq creates the cache) and
-`stacks/aws-elasticache-existing.ts` (you already run one).
+password or secret exists. ElastiCache Serverless is a cache: it gives no persistence guarantee, so it declares itself
+volatile and errtraq warns when it serves the durable KV group. Keep the windows and throttles here and put the durable
+group on a persistent backend with `durableKv` (for example `durableKv: dynamoKv()`, see
+`stacks/aws-elasticache-durable.ts`, and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)), or
+use [MemoryDB](/docs/aws/memorydb-kv) for the whole KV. The example stacks are `stacks/aws-elasticache.ts` (errtraq
+creates the cache) and `stacks/aws-elasticache-existing.ts` (you already run one).
 
 <Callout type="warn">
 Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
