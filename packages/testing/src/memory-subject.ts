@@ -1,15 +1,32 @@
-import type {
-  ActiveStore,
-  Cursor,
-  ErasureSubjectIndex,
-  Page,
-  ProjectId,
-  ReducedSubjectKey,
-  SubjectEventRef,
-  SubjectField,
-  SubjectReducer,
-  Timestamp,
+import {
+  type ActiveStore,
+  type Cursor,
+  type ErasureSubjectIndex,
+  HmacSubjectReducer,
+  type Page,
+  type ProjectId,
+  type ReducedSubjectKey,
+  type SubjectEventRef,
+  type SubjectField,
+  type SubjectReducer,
+  type Timestamp,
 } from "@moriyoshi/errtraq-core";
+
+/**
+ * The deployed reducer for tests: HMAC over email and user id with one pepper, so no digest equals
+ * a stored value and a field kept `raw` is found only by its normalized value (the identity reducer
+ * hid exactly that; real account, 2026-12-01).
+ */
+export function hmacTestReducer(): HmacSubjectReducer {
+  return new HmacSubjectReducer({
+    secrets: { read: async () => "pepper-secret" },
+    config: {
+      fields: { email: "hmac", userId: "hmac" },
+      peppers: [{ id: "p1", secretId: "pepper" }],
+      writePepper: "p1",
+    },
+  });
+}
 
 /**
  * Test fake of the M4j subject reducer: the identity. A reduced key's digest is the plain value

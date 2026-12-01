@@ -2,7 +2,6 @@ import {
   createCronHandler,
   ErasureSuppression,
   type EventId,
-  HmacSubjectReducer,
   type ProjectId,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
@@ -10,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { erasureSuite } from "./erasure.js";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryKV } from "./memory-other.js";
-import { IdentitySubjectReducer } from "./memory-subject.js";
+import { hmacTestReducer, IdentitySubjectReducer } from "./memory-subject.js";
 import { FakeClock } from "./shared.js";
 
 erasureSuite(async () => new MemoryActiveStore());
@@ -19,14 +18,7 @@ erasureSuite(async () => new MemoryActiveStore());
 // plaintext and no digest equals it (real account, 2026-12-01: the archive was never masked).
 describe("with an HMAC reducer and raw storage", () => {
   erasureSuite(async () => new MemoryActiveStore(), {
-    reducer: new HmacSubjectReducer({
-      secrets: { read: async () => "pepper-secret" },
-      config: {
-        fields: { email: "hmac", userId: "hmac" },
-        peppers: [{ id: "p1", secretId: "pepper" }],
-        writePepper: "p1",
-      },
-    }),
+    reducer: hmacTestReducer(),
   });
 });
 

@@ -35,6 +35,7 @@ import {
   erasureSuite,
   expectArchivedExactlyOnce,
   FakeClock,
+  hmacTestReducer,
   housekeepingSuite,
   InjectedFault,
   MemoryActiveStore,
@@ -198,11 +199,13 @@ export function registerMatrix(lane: MatrixLane) {
 
   async function erasureRig() {
     let rig!: NativeRig;
+    // The deployed reducer: the archive keeps the subject raw, so only its normalized value finds it.
     const e = await erasureScenario(active, {
       archive: async (clock) => {
         rig = await lane.open({ clock });
         return rig.store;
       },
+      reducer: hmacTestReducer(),
     });
     return { e, rig };
   }
@@ -239,6 +242,12 @@ export function registerMatrix(lane: MatrixLane) {
     archivalSuite(active, { archive: nativeArchive });
     housekeepingSuite(active, { archive: nativeArchive });
     erasureSuite(active, { archive: nativeArchive });
+    describe("with an HMAC reducer and raw storage", () => {
+      erasureSuite(active, {
+        archive: nativeArchive,
+        reducer: hmacTestReducer(),
+      });
+    });
   });
 
   // ---------------------------------- 2a. archival: native injection points

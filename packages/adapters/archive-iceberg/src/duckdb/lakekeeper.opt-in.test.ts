@@ -18,15 +18,12 @@
 // override file, then point ERRTRAQ_LAKEKEEPER_URL and ERRTRAQ_ARCHIVE_S3_ENDPOINT at it.
 
 import { awsRequest } from "@moriyoshi/errtraq-aws-signing";
-import {
-  HmacSubjectReducer,
-  type ProjectId,
-  type StoredEvent,
-} from "@moriyoshi/errtraq-core";
+import type { ProjectId, StoredEvent } from "@moriyoshi/errtraq-core";
 import {
   archiveStoreContract,
   erasureScenario,
   erasureSuite,
+  hmacTestReducer,
   MemoryActiveStore,
 } from "@moriyoshi/errtraq-testing";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -169,14 +166,7 @@ describe.skipIf(!enabled)("DuckDB engine against Lakekeeper", () => {
           await store.ensureTable();
           return store;
         },
-        reducer: new HmacSubjectReducer({
-          secrets: { read: async () => "pepper-secret" },
-          config: {
-            fields: { email: "hmac", userId: "hmac" },
-            peppers: [{ id: "p1", secretId: "pepper" }],
-            writePepper: "p1",
-          },
-        }),
+        reducer: hmacTestReducer(),
       });
     });
   });
