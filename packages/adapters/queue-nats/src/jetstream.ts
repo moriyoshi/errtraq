@@ -18,10 +18,12 @@ import {
   headers as natsHeaders,
 } from "@nats-io/transport-node";
 import type {
+  ConsumerDescription,
   ConsumerSpec,
   FetchedMessage,
   NatsTransport,
   PublishOptions,
+  StreamDescription,
   StreamSpec,
 } from "./transport.js";
 
@@ -81,6 +83,7 @@ class JetStreamTransport implements NatsTransport {
         storage:
           spec.storage === "file" ? StorageType.File : StorageType.Memory,
         num_replicas: spec.replicas,
+        ...(spec.metadata ? { metadata: spec.metadata } : {}),
         max_age: nanos(spec.maxAgeSec * 1000),
         ...(spec.schedules
           ? { allow_msg_schedules: true, allow_msg_ttl: true }
@@ -121,6 +124,60 @@ class JetStreamTransport implements NatsTransport {
         });
       assertAckPending(spec, info.config.max_ack_pending);
     }
+  }
+  async describeStream(name: string): Promise<StreamDescription | undefined> {
+    try {
+      const info = await this.jsm.streams.info(name);
+      return {
+        subjects: info.config.subjects ?? [],
+        metadata: info.config.metadata ?? {},
+        messages: info.state.messages,
+      };
+    } catch (error) {
+      if (isApiError(error, STREAM_NOT_FOUND)) return undefined;
+      throw error;
+    }
+  }
+  async describeConsumer(
+    stream: string,
+    name: string,
+  ): Promise<ConsumerDescription | undefined> {
+    try {
+      const { config } = await this.jsm.consumers.info(stream, name);
+      const filters = config.filter_subjects ?? [];
+      return {
+        filterSubject:
+          config.filter_subject ||
+          (filters.length === 1 ? filters[0] : undefined),
+        maxAckPending: config.max_ack_pending ?? 0,
+      };
+    } catch (error) {
+      if (
+        isApiError(error, CONSUMER_NOT_FOUND) ||
+        isApiError(error, STREAM_NOT_FOUND)
+      )
+        return undefined;
+      throw error;
+    }
+  }
+  async listConsumers(stream: string): Promise<string[]> {
+    const names: string[] = [];
+    try {
+      for await (const info of this.jsm.consumers.list(stream))
+        names.push(info.name);
+    } catch (error) {
+      if (!isApiError(error, STREAM_NOT_FOUND)) throw error;
+    }
+    return names;
+  }
+  async setStreamMetadata(
+    stream: string,
+    metadata: Record<string, string>,
+  ): Promise<void> {
+    await this.jsm.streams.update(stream, { metadata });
+  }
+  async deleteConsumer(stream: string, name: string): Promise<void> {
+    await this.jsm.consumers.delete(stream, name);
   }
   async publish(
     subject: string,

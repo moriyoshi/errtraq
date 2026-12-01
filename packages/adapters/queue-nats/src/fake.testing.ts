@@ -1,8 +1,10 @@
 import type {
+  ConsumerDescription,
   ConsumerSpec,
   FetchedMessage,
   NatsTransport,
   PublishOptions,
+  StreamDescription,
   StreamSpec,
 } from "./transport.js";
 
@@ -54,6 +56,45 @@ export class FakeJetStream implements NatsTransport {
     }
     this.consumers.set(key, { spec });
     this.created.push(`consumer:${key}`);
+  }
+  async describeStream(name: string): Promise<StreamDescription | undefined> {
+    const stream = this.streams.get(name);
+    return stream
+      ? {
+          subjects: [...stream.spec.subjects],
+          metadata: { ...stream.spec.metadata },
+          messages: stream.messages.length,
+        }
+      : undefined;
+  }
+  async describeConsumer(
+    stream: string,
+    name: string,
+  ): Promise<ConsumerDescription | undefined> {
+    const consumer = this.consumers.get(`${stream}/${name}`);
+    return consumer
+      ? {
+          filterSubject: consumer.spec.filterSubject,
+          // The server default when unset.
+          maxAckPending: consumer.spec.maxAckPending ?? 1000,
+        }
+      : undefined;
+  }
+  async listConsumers(stream: string): Promise<string[]> {
+    return [...this.consumers.values()]
+      .filter((consumer) => consumer.spec.stream === stream)
+      .map((consumer) => consumer.spec.name);
+  }
+  async setStreamMetadata(
+    stream: string,
+    metadata: Record<string, string>,
+  ): Promise<void> {
+    const found = this.streams.get(stream);
+    if (!found) throw new Error(`no stream ${stream}`);
+    found.spec = { ...found.spec, metadata };
+  }
+  async deleteConsumer(stream: string, name: string): Promise<void> {
+    this.consumers.delete(`${stream}/${name}`);
   }
   async publish(
     subject: string,

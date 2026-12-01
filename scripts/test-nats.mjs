@@ -2,9 +2,11 @@ import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Opt-in lane (`pnpm test:nats`): the queue contract over TCP against a local JetStream server, and
-// the standalone platform running grouped recording on it.
+// the standalone platform (two OS processes) running grouped recording on it. `--bench` adds the
+// grouped-delivery benchmark.
 // Skips, exit 0, when Docker is unavailable or the image is not present and cannot be pulled.
 // 2.12 is the first release with message scheduling (`Nats-Schedule: @at`), which producer delay uses.
+const bench = process.argv.includes("--bench");
 const docker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
 if (docker("info").status !== 0) {
   console.log("SKIP: Docker is unavailable; NATS JetStream tests not run");
@@ -59,6 +61,9 @@ try {
   if (!ready) throw new Error("NATS did not become ready");
   const port = hostPort(4222);
   if (!port) throw new Error("NATS loopback port missing");
+  // The end-to-end test runs the built CLI.
+  const build = spawnSync("pnpm", ["build"], { stdio: "inherit" });
+  if (build.status !== 0) throw new Error("pnpm build failed");
   const result = spawnSync(
     "pnpm",
     [
@@ -67,10 +72,16 @@ try {
       "run",
       "packages/adapters/queue-nats/src/contract.nats.test.ts",
       "packages/cli/src/standalone-nats.e2e.test.ts",
+      // `--bench` also runs the grouped-delivery benchmark (it prints a table, asserts nothing).
+      ...(bench ? ["packages/adapters/queue-nats/src/bench.nats.test.ts"] : []),
     ],
     {
       stdio: "inherit",
-      env: { ...process.env, ERRTRAQ_TEST_NATS: `nats://127.0.0.1:${port}` },
+      env: {
+        ...process.env,
+        ERRTRAQ_TEST_NATS: `nats://127.0.0.1:${port}`,
+        ...(bench ? { ERRTRAQ_BENCH_NATS: "1" } : {}),
+      },
     },
   );
   if (result.status !== 0) process.exitCode = result.status ?? 1;

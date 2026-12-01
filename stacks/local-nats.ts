@@ -30,7 +30,14 @@ export default defineStack({
     }),
   }),
   recordMode: "grouped",
-  queue: natsQueue({ servers: ["nats://127.0.0.1:4222"] }),
+  // The server and the stream prefix come from the environment so a test (`pnpm test:nats`) can
+  // point two processes at a throwaway server; the defaults are a local server and `errtraq`.
+  queue: natsQueue({
+    servers: [process.env.ERRTRAQ_NATS_URL ?? "nats://127.0.0.1:4222"],
+    ...(process.env.ERRTRAQ_NATS_PREFIX
+      ? { streamPrefix: process.env.ERRTRAQ_NATS_PREFIX }
+      : {}),
+  }),
   blob: fsBlob({
     root: env("ERRTRAQ_DATA_DIR", {
       defaultValue: ".errtraq",

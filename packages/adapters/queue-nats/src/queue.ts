@@ -13,6 +13,8 @@ import type { FetchedMessage, NatsTransport, StreamSpec } from "./transport.js";
 export const TOPIC_HEADER = "Errtraq-Topic";
 export const DEAD_REASON_HEADER = "Errtraq-Dead-Reason";
 export const ATTEMPTS_HEADER = "Errtraq-Attempts";
+/** Stream metadata key: the `groupPartitions` a grouped stream was created with. */
+export const PARTITIONS_METADATA = "errtraq_group_partitions";
 
 export interface Names {
   stream: string;
@@ -51,6 +53,17 @@ export function partitionOf(groupKey: string, partitions: number): number {
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return hash % partitions;
+}
+
+/** Does the subject pattern (`*` one token, `>` the rest) cover the literal subject? */
+function covers(pattern: string, subject: string): boolean {
+  const p = pattern.split("."),
+    s = subject.split(".");
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === ">") return s.length > i;
+    if (i >= s.length || (p[i] !== "*" && p[i] !== s[i])) return false;
+  }
+  return p.length === s.length;
 }
 
 type TopicMap = Record<
@@ -191,20 +204,131 @@ export class NatsQueue implements Queue {
       : ["shared"];
   }
   /** Create what is absent, once per physical queue. Existing streams and consumers are left as the operator has them. */
-  private ensure(physical: string): Promise<void> {
-    if (!this.config.provision) return Promise.resolve();
+  private ensure(physical: string, consuming = false): Promise<void> {
+    // An operator-provisioned grouped queue is checked, read-only, by the processes that consume
+    // it (a producer may lack the permission to inspect consumers).
+    const check =
+      !this.config.provision && consuming && this.describe(physical).grouped;
+    if (!this.config.provision && !check) return Promise.resolve();
     let ready = this.ready.get(physical);
     if (!ready) {
-      ready = this.provision(physical).catch((error) => {
-        this.ready.delete(physical);
-        throw error;
-      });
+      ready = (check ? this.inspect(physical) : this.provision(physical)).catch(
+        (error) => {
+          this.ready.delete(physical);
+          throw error;
+        },
+      );
       this.ready.set(physical, ready);
     }
     return ready;
   }
+
+  /**
+   * The partition count the stream was set up for against `groupPartitions`. Changing the count
+   * re-maps group keys: a stored message sits on the old partition's subject, and a new producer
+   * would send the next message of its group to another one, so order breaks silently. Refuse
+   * unless the queue is empty and the adapter owns it, in which case it is re-recorded.
+   */
+  private async checkPartitions(
+    { names }: Physical,
+    owned: boolean,
+  ): Promise<void> {
+    const wanted = this.config.groupPartitions;
+    const stream = await this.transport.describeStream(names.stream);
+    if (!stream)
+      throw new Error(
+        `NATS stream ${names.stream} does not exist and provision is off: create it first`,
+      );
+    const recorded = stream.metadata[PARTITIONS_METADATA];
+    const indexes = (await this.transport.listConsumers(names.stream)).flatMap(
+      (name) => {
+        const match = name.startsWith(`${names.consumer}_`)
+          ? /^\d+$/.exec(name.slice(names.consumer.length + 1))
+          : null;
+        return match ? [Number(match[0])] : [];
+      },
+    );
+    const extra = indexes.filter((index) => index >= wanted);
+    if (
+      (recorded === undefined || recorded === String(wanted)) &&
+      extra.length === 0
+    )
+      return;
+    const was =
+      recorded ?? `${Math.max(...indexes) + 1} or more (from its consumers)`;
+    const refusal = (why: string) =>
+      new Error(
+        `NATS stream ${names.stream} was set up for ${was} partitions but groupPartitions is ${wanted}: ${why} ` +
+          "Changing the partition count re-maps group keys and would break per-key order for stored messages. " +
+          "Drain first: stop the producers, let the record stage empty the queue, then change groupPartitions and restart.",
+      );
+    if (!owned)
+      throw refusal(
+        "the queue is operator-provisioned, so errtraq will not change it; recreate the partition consumers for the new count.",
+      );
+    if (stream.messages > 0)
+      throw refusal(`${stream.messages} messages are still stored.`);
+    for (const index of extra)
+      await this.transport.deleteConsumer(
+        names.stream,
+        names.partitionConsumer(index),
+      );
+    await this.transport.setStreamMetadata(names.stream, {
+      ...stream.metadata,
+      [PARTITIONS_METADATA]: String(wanted),
+    });
+    this.logger.warn("Re-partitioned an empty grouped NATS queue", {
+      stream: names.stream,
+      from: recorded ?? null,
+      to: wanted,
+      removedConsumers: extra.length,
+    });
+  }
+
+  /** Read-only: every partition has its consumer, filtered on its subject, one message in flight. */
+  private async verifyPartitions({ names }: Physical): Promise<void> {
+    const stream = await this.transport.describeStream(names.stream);
+    if (!stream) throw new Error(`NATS stream ${names.stream} does not exist`);
+    for (
+      let partition = 0;
+      partition < this.config.groupPartitions;
+      partition++
+    ) {
+      const subject = names.partitionSubject(partition);
+      const name = names.partitionConsumer(partition);
+      const where = `NATS consumer ${names.stream}/${name}`;
+      if (!stream.subjects.some((pattern) => covers(pattern, subject)))
+        throw new Error(
+          `NATS stream ${names.stream} does not store ${subject} (its subjects are ${stream.subjects.join(", ") || "none"}): grouped delivery needs ${names.subject}.*`,
+        );
+      const consumer = await this.transport.describeConsumer(
+        names.stream,
+        name,
+      );
+      if (!consumer)
+        throw new Error(
+          `${where} is missing: grouped delivery needs one consumer per partition (groupPartitions ${this.config.groupPartitions})`,
+        );
+      if (consumer.filterSubject !== subject)
+        throw new Error(
+          `${where} filters ${consumer.filterSubject ?? "no single subject"}, expected ${subject}`,
+        );
+      if (consumer.maxAckPending !== 1)
+        throw new Error(
+          `${where} has max_ack_pending ${consumer.maxAckPending}, expected 1: grouped delivery depends on it`,
+        );
+    }
+  }
+
+  /** The checks for a queue the operator provisioned: nothing is created or changed. */
+  private async inspect(physical: string): Promise<void> {
+    const description = this.describe(physical);
+    await this.checkPartitions(description, false);
+    await this.verifyPartitions(description);
+  }
   private async provision(physical: string): Promise<void> {
-    const { names, grouped, dlq } = this.describe(physical);
+    const description = this.describe(physical);
+    const { names, grouped, dlq } = description;
     const base: Omit<StreamSpec, "name" | "subjects" | "maxAgeSec"> = {
       storage: this.config.storage,
       replicas: this.config.replicas,
@@ -218,7 +342,15 @@ export class NatsQueue implements Queue {
         ? [`${names.subject}.*`]
         : [names.subject, names.scheduleSubject("*")],
       maxAgeSec: this.config.retentionSec,
+      ...(grouped
+        ? {
+            metadata: {
+              [PARTITIONS_METADATA]: String(this.config.groupPartitions),
+            },
+          }
+        : {}),
     });
+    if (grouped) await this.checkPartitions(description, true);
     if (dlq)
       await this.transport.ensureStream({
         ...base,
@@ -254,6 +386,7 @@ export class NatsQueue implements Queue {
         name: names.consumer,
         filterSubject: names.subject,
       });
+    if (grouped) await this.verifyPartitions(description);
   }
 
   producer: Queue["producer"] = {
@@ -331,7 +464,9 @@ export class NatsQueue implements Queue {
     run: async (handler, signal) => {
       if (signal.aborted) return;
       const physicals = this.consumes ?? this.physicals();
-      await Promise.all(physicals.map((physical) => this.ensure(physical)));
+      await Promise.all(
+        physicals.map((physical) => this.ensure(physical, true)),
+      );
       await Promise.all(
         physicals.flatMap((physical) => {
           const description = this.describe(physical);

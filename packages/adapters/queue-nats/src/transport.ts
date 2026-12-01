@@ -9,6 +9,21 @@ export interface StreamSpec {
   workQueue: boolean;
   /** Enable message scheduling (`Nats-Schedule`) and per-message TTL on the stream. */
   schedules: boolean;
+  /** Stream metadata written at creation (the grouped queue records its partition count here). */
+  metadata?: Record<string, string>;
+}
+/** What a stream is configured as and holds, read back. */
+export interface StreamDescription {
+  subjects: string[];
+  metadata: Record<string, string>;
+  /** Messages stored: undelivered, unacknowledged and scheduled. */
+  messages: number;
+}
+/** What a consumer is configured as, read back. */
+export interface ConsumerDescription {
+  /** The one filter subject; absent when the consumer has none or several. */
+  filterSubject: string | undefined;
+  maxAckPending: number;
 }
 export interface ConsumerSpec {
   stream: string;
@@ -52,6 +67,22 @@ export interface NatsTransport {
    * whose `max_ack_pending` differs from `spec.maxAckPending` (when given) is rejected.
    */
   ensureConsumer(spec: ConsumerSpec): Promise<void>;
+  /** Read-only: the stream's configuration, or undefined when it does not exist. */
+  describeStream(name: string): Promise<StreamDescription | undefined>;
+  /** Read-only: the consumer's configuration, or undefined when it does not exist. */
+  describeConsumer(
+    stream: string,
+    name: string,
+  ): Promise<ConsumerDescription | undefined>;
+  /** Read-only: the names of the stream's durable consumers. */
+  listConsumers(stream: string): Promise<string[]>;
+  /** Modifies a stream the adapter owns: replaces its metadata. Never used on `provision: false`. */
+  setStreamMetadata(
+    stream: string,
+    metadata: Record<string, string>,
+  ): Promise<void>;
+  /** Removes a consumer the adapter owns (a partition left over from a larger `groupPartitions`). */
+  deleteConsumer(stream: string, name: string): Promise<void>;
   publish(
     subject: string,
     data: Uint8Array,

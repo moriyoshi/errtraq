@@ -348,9 +348,57 @@ Mapping: the `record` topic is its own physical queue `record` (stream `<prefix>
 record queue has no scheduled messages (a producer `delaySec` is a `RangeError`: a delayed message would overtake later ones;
 `capabilities.physicalQueues.record.delay` is false), always has a dead-letter stream (like SQS FIFO and Pub/Sub ordered queues:
 it is what unblocks a key), and a missing `groupKey` is rejected as on the memory queue. An existing consumer whose
-`max_ack_pending` is not 1 is refused, not adopted (an operator-provisioned queue, `provision: false`, must create the
-partition consumers with `max_ack_pending: 1` itself). Other physical queues are unchanged (one work-queue stream, one consumer,
+`max_ack_pending` is not 1 is refused, not adopted. Other physical queues are unchanged (one work-queue stream, one consumer,
 unordered), so `capabilities.grouping` is `per-key-serial` with `physicalQueues` telling which.
+
+Start-up checks (2026-12-01). (1) An operator-provisioned grouped queue (`provision: false`) is verified, read-only, by every
+process that consumes it (producers do not inspect: they may lack the permission): the stream exists and stores every partition
+subject (`<subject>.*`, or any covering wildcard), and each of the `groupPartitions` consumers exists, filters on exactly its
+partition's subject and has `max_ack_pending` 1; a failure names the consumer, the expected and the actual value, and the
+process refuses to consume. The adapter never modifies an object it did not create. (2) The partition count is recorded in the
+stream's metadata (`errtraq_group_partitions`) when the adapter creates the stream. At start (producer and consumer, both
+modes) a stream whose recorded count, or whose partition consumers (an index at or above `groupPartitions`), disagree with the
+configured count is refused with the drain procedure in the message. If the adapter provisions the queue and the stream holds no
+message, the change is adopted instead: consumers beyond the new count are deleted, the metadata is rewritten and a warning is
+logged. Drain procedure: stop the producers, let the record stage empty the partitions, change `groupPartitions`, restart.
+Limits, stated plainly: online re-partitioning (moving stored messages, or draining one partition mapping into another while
+producers run) is out of scope; a stream created before the metadata existed has no recorded count, so only a shrink (extra
+consumers) is detected there, not growth; a rolling update that starts new pods while old ones run with the old count, with the
+queue momentarily empty, is adopted (old pods then fail on their deleted consumers, loudly, and must be stopped before the
+change); two processes that start concurrently with different counts are a configuration error the checks do not arbitrate.
+
+Measurements (2026-12-01, `pnpm test:nats --bench`, `packages/adapters/queue-nats/src/bench.nats.test.ts`): a real nats 2.12.15
+server in Docker on one laptop (memory storage, localhost), 2000 messages over 64 group keys into the `record` queue, one
+message per handler call; the consumers are separate adapter sets (own connection) in one Node process. Handler time 0 ms or 5 ms
+(a stand-in for the store write):
+
+| handler | partitions | consumers | msg/s | cycle p50 / p95 (ms) |
+|---|---|---|---|---|
+| 0 ms | 1 | 1 | 805 | 1.1 / 1.8 |
+| 0 ms | 1 | 2 | 1659 | 0.6 / 0.8 |
+| 0 ms | 4 | 1 | 3065 | 1.2 / 1.5 |
+| 0 ms | 4 | 2 | 4653 | 0.8 / 1.2 |
+| 0 ms | 16 | 1 | 7197 | 1.8 / 2.9 |
+| 0 ms | 16 | 2 | 10244 | 1.2 / 2.2 |
+| 5 ms | 1 | 1 | 139 | 7.2 / 8.0 |
+| 5 ms | 1 | 2 | 142 | 6.8 / 8.9 |
+| 5 ms | 4 | 1 | 304 | 8.7 / 31.5 |
+| 5 ms | 4 | 2 | 514 | 7.1 / 9.6 |
+| 5 ms | 16 | 1 | 1535 | 8.0 / 12.8 |
+| 5 ms | 16 | 2 | 1674 | 7.3 / 11.7 |
+
+"Cycle" is the time between two handler starts on one backlogged partition: handler time plus one fetch and one ack round trip,
+about 1 to 2 ms here, so a partition does about `1000 / (handler + 1.5)` messages a second and the stage `groupPartitions` times
+that. At the default 16 partitions and a 5 ms write that is about 1500 messages a second per stack, well above what a record
+stage is asked for (a record message is one event); throughput grew with partitions, and a second consumer helped when the single
+Node thread was the limit (0 ms) and not when the handler slept (5 ms, one partition: the partition, not the consumers, is the
+bound). The numbers do not show a clear problem, so the one-message-per-call delivery stays. They are an upper bound for
+a network: the round trip rises with latency and, on a replicated `file` stream, with the quorum write, and then
+`groupPartitions` is the knob (raise it; up to 256). Not measured: the real record handler and store (the handler here only
+sleeps), a replicated file store, a real network. If a deployment shows the cycle dominated by the round trip, the options
+remain pinned-client priority groups, lease-owned partitions, or batching within a partition while keeping per-key order
+(a batch of consecutive messages of one partition acknowledged in order, which needs `max_ack_pending` above 1 and the
+partial-failure handling that comparison table calls out).
 
 `Queue.idle`: used by the standalone platform for its bounded graceful shutdown (it refuses a queue without it). Implemented by
 `queue-nats` as "no handler running in this process and no message left in the streams this process consumes" (a stream's
