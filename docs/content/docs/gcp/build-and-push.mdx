@@ -57,6 +57,16 @@ To put the UI and API behind Identity-Aware Proxy without a load balancer, set `
 with `proxyAuth` using the `google-iap` preset. IAP then also blocks DSN clients, JWT API clients such as
 `sentry-cli`, and Pub/Sub and Scheduler calls, so ingest, consumer and cron must be split away from the API service.
 
+Build the UI in proxy mode first, so it sends IAP's session cookie instead of asking for a token:
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+pnpm exec errtraq build --stack stacks/gcp-firestore-ui.ts
+```
+
+Without IAP, leave the variable unset and sign in with a JWT from `issuers`. The UI build and the stack setting must
+match; see [signing in to the web UI](/docs/auth/web-ui).
+
 ## Emulate locally
 
 `pnpm emulate:gcp-ui` builds the generated Cloud Run UI stack and runs it against local emulators. It does not

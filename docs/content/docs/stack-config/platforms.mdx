@@ -15,6 +15,11 @@ Runs everything in one Node.js process.
 | `roles`, `split`, `http` | Role grouping and which roles expose HTTP. For one process use all four roles, `split: []` and `http: ["ingest", "api"]`. |
 | `publicUrl` | Externally reachable origin, used for the printed DSN. |
 | `logLevel` | Minimum log level: `debug`, `info` (default), `warn` or `error`; accepts `env()` for local deployment. An injected logger is used as supplied. |
+| `uiDirectory` | Directory of the built web UI (`packages/ui/dist`), served at `/` by the same server. A relative path resolves against the working directory; `ERRTRAQ_UI_DIR` overrides it. `errtraq build` copies a literal directory into the image at `/app/ui`. See [signing in to the web UI](/docs/auth/web-ui). |
+| `apiCorsOrigins` | Exact origins (1 to 20, no paths, no wildcards) allowed to call the API from a browser. Only for a UI served from another origin; the UI served by `uiDirectory` is same origin and needs none. |
+| `issuers` | Trusted JWT issuers (OIDC providers, CI presets, `supabase`, `errtraq`); see [signing in](/docs/auth). The single `oidc` object is deprecated. |
+| `proxyAuth` | Identity asserted by a proxy in front of the server: a signed assertion preset (`google-iap`, `cloudflare-access`, `aws-alb`, `pomerium`, `generic`) or plain identity headers behind a verified shared secret. Pairs with a UI built in proxy mode. |
+| `devIssuer` | `true` serves a built-in OIDC issuer for local development. Refused unless the server binds to a loopback host with a fixed port; `errtraq dev` turns it on. See [local development](/docs/auth/development). |
 | `tokenIssuer` | The [token issuer](/docs/auth/machine-clients) on its own listener: `host`, `port`, `signer` (`{ keyFile }` or `{ secretId }`, an ES256 private JWK), optional `tls` (`certFile`, `keyFile`, `clientCaFile`) for mTLS clients, plus the policy (`publicUrl`, lifetimes, `clients`). The stack-level `signer` selection is not used here. |
 
 ## awsLambda

@@ -1,0 +1,147 @@
+---
+title: Signing in to the web UI
+description: How the browser UI is hosted, how its sign-in is fixed at build time, and which UI build goes with which stack setting.
+---
+
+The web UI is a static single-page app (`packages/ui/dist`, built with `pnpm --filter @moriyoshi/errtraq-ui build`). On
+every platform the API serves it on its own origin, and the UI calls `/api/0/` with relative URLs, so no CORS is needed.
+`apiCorsOrigins` is only for a UI hosted on another origin, which is built with `VITE_ERRTRAQ_API_BASE` set to the API
+origin (the build then lists that origin in the page's `connect-src`).
+
+## Hosting
+
+Build the UI first, then point the stack at the output. The sections below say how each platform serves it.
+
+| Platform | How the UI is served |
+| --- | --- |
+| AWS Lambda | By the API function, or from S3 behind CloudFront with `cdn: true`. See [web UI hosting](/docs/aws/build-and-generate#web-ui-hosting). |
+| Google Cloud | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
+| Cloudflare | As the static assets of the API Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| Kubernetes | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
+| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`, which wins) is served at `/`. See [platforms](/docs/stack-config/platforms#standalone). |
+
+## Sign-in is fixed at build time
+
+The UI reads its sign-in settings from `VITE_ERRTRAQ_*` variables when it is built. One build has one mode; there is no
+runtime switch.
+
+**Token mode** (the default). The UI sends a Bearer JWT. With `VITE_ERRTRAQ_OIDC_ISSUER` and
+`VITE_ERRTRAQ_OIDC_CLIENT_ID` set, the login page offers single sign-on with Authorization Code and PKCE (S256): the
+app reads `/.well-known/openid-configuration` (which must report the same issuer), redirects to the authorization
+endpoint with `state` and `nonce`, receives the code at `<origin>/auth/callback`, exchanges it, checks `state` and the ID
+token's `nonce`, and keeps only the Bearer token and its expiry in `sessionStorage`. The browser does not check the token
+signature; the API does. The API accepts the token when the stack lists the provider in
+[`issuers`](/docs/auth#issuers). There are no refresh tokens: when the token expires or the API answers 401, the UI
+returns to the login page. Log out clears the session and, when the provider publishes `end_session_endpoint`, goes there
+with `client_id` and `post_logout_redirect_uri=<origin>/login`. Without the OIDC variables the login page takes a pasted
+JWT, for example one from `errtraq token mint` (see [errtraq-signed JWTs](/docs/auth/errtraq-keys)). The token lives in
+`sessionStorage`, so it dies with the tab.
+
+**Proxy mode** (`VITE_ERRTRAQ_AUTH=proxy`). There is no login page and no token. An identity-aware proxy in front of
+the API authenticates the user, and the UI sends the proxy's session cookie to the same origin (`credentials:
+"same-origin"`). Writes carry `X-Errtraq-Csrf: 1`. The API verifies the proxy's signed assertion through the stack's
+`proxyAuth`. On a 401 the page reloads once so the proxy can run its own sign-in; a second 401 within a minute shows an
+error instead of looping. "Sign out" goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when that is unset.
+
+### Build variables
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `VITE_ERRTRAQ_AUTH` | `token` or `proxy`. Any other value fails. | `token` |
+| `VITE_ERRTRAQ_OIDC_ISSUER` | Issuer URL, exactly as the provider reports it. Unset means no single sign-on. Ignored in proxy mode. | unset |
+| `VITE_ERRTRAQ_OIDC_CLIENT_ID` | The SPA (public) client ID. Required when an issuer is set. | unset |
+| `VITE_ERRTRAQ_OIDC_SCOPES` | Scopes to request. | `openid email profile` |
+| `VITE_ERRTRAQ_OIDC_TOKEN` | `access` or `id`: which token is sent as the Bearer token. | `access` |
+| `VITE_ERRTRAQ_OIDC_CONNECT_SRC` | Extra origins for the CSP `connect-src`, space or comma separated (a token endpoint on another host). The issuer origin is added automatically. | none |
+| `VITE_ERRTRAQ_PROXY_LOGOUT_URL` | The proxy's sign-out URL (proxy mode). | none |
+| `VITE_ERRTRAQ_API_BASE` | Origin of an API on another origin; also added to `connect-src`. | same origin |
+
+The CSP is written into `index.html` at build time, so the build has no inline script or style. Register
+`<origin>/auth/callback` as the redirect URI and `<origin>/login` as the post-logout URI, and create a public client (no
+client secret).
+
+## Which UI build goes with which stack
+
+The UI build and the stack's sign-in setting must be a pair.
+
+| UI build | Stack setting |
+| --- | --- |
+| Token mode with the OIDC variables | `issuers` with an entry for that provider (its `issuer`, `audience` and `grants`). |
+| Token mode without them (pasted JWT) | `issuers` with the `errtraq` preset (errtraq-signed JWTs), or any other issuer whose tokens users hold. |
+| Proxy mode | `proxyAuth` with `preset: "google-iap"` (Cloud Run with `iap`) or `preset: "cloudflare-access"` (Cloudflare Access). |
+| Proxy mode behind a proxy you run | `proxyAuth` with `preset: "aws-alb"`, `"pomerium"` or `"generic"` (see below). |
+
+### A proxy you bring
+
+The stacks create only the proxies above: IAP on Cloud Run and the Access-protected API Worker. Other signed-assertion
+proxies are verified by the API but provisioned by you, and no example stack wires one.
+
+- **AWS ALB with `authenticate-oidc`**: `proxyAuth: { preset: "aws-alb", signer: "<ALB ARN>" }`. The API checks the
+  ES256 `x-amzn-oidc-data` assertion against the regional ALB key URL (derived from the ARN; set `keyUrl` outside the
+  commercial regions) and that it was signed by that ALB; an ALB assertion has no audience, and its issuer (your
+  identity provider) is checked only when you set `issuer`. errtraq creates no load balancer, so the ALB, its listener
+  and a target group for the API function are yours; the API's function URL stays reachable beside it, where requests
+  without a valid assertion or JWT get 401. This preset has not been run against a real ALB yet: it reads `exp` from
+  the JWT header when the payload has none, as the AWS documentation describes.
+- **Pomerium**: `proxyAuth: { preset: "pomerium", audience: "<route host>" }`.
+- **Anything else that signs a JWT into a header**: `preset: "generic"` with `header`, the key source (`jwks`,
+  `jwksUri` or `keyUrl`) and the `issuer` and `audience` to check.
+
+A mismatched pair fails to sign in, and nothing checks it at build time: a proxy-mode UI against a stack with only
+`issuers` gets 401 on every call, and a token-mode UI behind a proxy never sends the proxy's assertion as a Bearer token.
+
+Identity-Aware Proxy has a further consequence. It also blocks DSN clients and JWT API clients such as `sentry-cli` on
+the API service, so ingest and the other roles must be split away from it. See
+[web UI hosting on Google Cloud](/docs/gcp/build-and-push#web-ui-hosting).
+
+## Identity providers for token mode
+
+Create a public client, with the redirect URI and post-logout URI above. Each recipe lists the matching `issuers`
+settings for the stack.
+
+### Cognito
+
+- Create a user pool app client without a secret, with "Authorization code grant" and the scopes `openid email profile`.
+- The issuer is `https://cognito-idp.<region>.amazonaws.com/<pool-id>`.
+- The token endpoint is on the pool domain, so set `VITE_ERRTRAQ_OIDC_CONNECT_SRC` to
+  `https://<domain>.auth.<region>.amazoncognito.com`.
+- Access tokens carry `client_id`, no `aud`, and `token_use: "access"`. In the stack, set `audienceClaim: "client_id"`,
+  `audience` to the client ID and `tokenUse: { claim: "token_use", value: "access" }`, and write group grants on
+  `cognito:groups`.
+- Cognito's discovery document may not publish `end_session_endpoint` (its logout endpoint uses different parameter
+  names, and this has not been verified); without one, log out returns to the login page.
+
+### Entra ID
+
+- Register a "Single-page application" platform with the redirect URI.
+- Use the v2.0 issuer `https://login.microsoftonline.com/<tenant-id>/v2.0` and an application ID URI as the API
+  `audience`: expose an API scope and request it in `VITE_ERRTRAQ_OIDC_SCOPES`. Send the `access` token.
+
+### Auth0
+
+Create a "Single Page Application" and an API whose identifier is the stack's `audience`. Group claims need a custom
+namespaced claim or an Action.
+
+### Keycloak
+
+- Create a client with "Client authentication" off and "Standard flow" on, PKCE method S256 (attribute
+  `pkce.code.challenge.method`), the UI's `/auth/callback` as a valid redirect URI, its `/login` as a valid post-logout
+  redirect URI and its origin as a web origin.
+- Keycloak access tokens carry no matching `aud` by default. Add an "Audience" mapper (included custom audience equal
+  to the issuer's `audience`, added to the access token).
+- Add a "Group Membership" mapper with the token claim name `groups` and "Full group path" off, so the claim holds
+  `errtraq-admins` and not `/errtraq-admins`.
+- The access token's `name` (from the `profile` scope) is the display name. Without an `id_token_hint` Keycloak asks the
+  user to confirm the sign-out before redirecting to the login page.
+
+### Google
+
+Single sign-on in the browser is not supported with Google. Google issues opaque access tokens, so the ID token would
+have to be sent (`VITE_ERRTRAQ_OIDC_TOKEN=id`), and its "Web application" clients are normally exchanged with a client
+secret, which a single-page app cannot hold. No public-client path for a plain SPA has been tested. On Google Cloud use
+Identity-Aware Proxy in proxy mode instead.
+
+## Local development
+
+`errtraq dev` serves a built-in development issuer, so single sign-on works with no identity provider. See
+[local development](/docs/auth/development).

@@ -1,8 +1,10 @@
 # @moriyoshi/errtraq-ui
 
 The errtraq web UI: a static SolidJS single-page app (Vite, TanStack Router and Query) that talks
-to the Sentry-compatible `/api/0` with a Bearer token. Slice UI-b: token login, organization and
-project selection, issue list, issue detail with events. Design: `.agents-docs/WEB_UI_DESIGN.md`.
+to the Sentry-compatible `/api/0`, signed in with a Bearer token (pasted, or from an OIDC provider
+with PKCE) or through an identity-aware proxy. How to build it for a deployment and which sign-in
+goes with which stack: [Signing in to the web UI](../../docs/content/docs/auth/web-ui.mdx).
+Design: `.agents-docs/WEB_UI_DESIGN.md`.
 
 ## Run it
 
@@ -133,8 +135,7 @@ single sign-on (below). For a local server:
    identity provider and no password (it signs in as the fixed local user "Local developer").
    This issuer exists on loopback standalone servers only.
    `pnpm e2e:ui` also exercises this flow against a loopback Vite dev server and `errtraq dev`.
-3. A deployed stack: mint one with your errtraq key (`errtraq token mint --key ... --stack ...
-   --org ...`), or sign in through your identity provider. See `ARCHITECTURE.md`.
+3. A deployed stack: see `docs/content/docs/auth/web-ui.mdx`.
 
 The token lives in `sessionStorage` (this tab only). Any 401 clears it and returns to the login
 page. Write actions (resolve, ignore) are hidden without the `event:write` scope, and free-text
@@ -208,89 +209,15 @@ GlitchTip. Event payload fields are untrusted and are only ever rendered as text
 
 ## Sign-in (UI-e)
 
-The API accepts two kinds of credential, always checked in this order: the configured
-identity-aware proxy assertion, then a Bearer JWT. A Bearer JWT is verified by the trusted issuer
-its `iss` names (an OpenID Connect provider, a CI provider, or an errtraq-signed JWT). The UI
-supports both.
+Sign-in is fixed at build time by the `VITE_ERRTRAQ_*` variables (read in `src/auth/config.ts`; the CSP origins in
+`src/auth/csp.ts`; the token store in `src/auth/session.ts`; the 401 handling in `src/auth/app.ts` and `proxy.ts`). The
+variable table, the token and proxy modes, which UI build pairs with which stack setting, and the provider recipes
+(Cognito, Entra ID, Auth0, Keycloak, Google) are in the user docs: `docs/content/docs/auth/web-ui.mdx`
+(`/docs/auth/web-ui` on the docs site).
 
-**Pasted JWT** (the default): paste a JWT, for example one from `errtraq token mint`.
-
-**Single sign-on (Authorization Code + PKCE).** Build with:
-
-| Variable | Meaning |
-|---|---|
-| `VITE_ERRTRAQ_OIDC_ISSUER` | Issuer URL, exactly as the provider reports it. Unset means token login only. |
-| `VITE_ERRTRAQ_OIDC_CLIENT_ID` | The SPA (public) client ID. |
-| `VITE_ERRTRAQ_OIDC_SCOPES` | Default `openid email profile`. |
-| `VITE_ERRTRAQ_OIDC_TOKEN` | `access` (default) or `id`: which token is sent as the Bearer token. |
-| `VITE_ERRTRAQ_OIDC_CONNECT_SRC` | Extra origins for the CSP `connect-src` (a token endpoint on another host, for example a Cognito domain). The issuer origin is added automatically. |
-
-The SPA reads `/.well-known/openid-configuration` (the document must report the same issuer),
-redirects to the authorization endpoint with a PKCE S256 challenge, `state` and `nonce` (kept in
-`sessionStorage` for the round trip only), and receives the code at `${origin}/auth/callback`.
-It checks `state`, exchanges the code, checks the ID token's `nonce` (the signature is not
-checked in the browser; the API verifies the Bearer), stores only the Bearer token and its expiry
-in `sessionStorage`, and removes `code` and `state` from the address bar. There are no refresh
-tokens: when the token expires, or the API answers 401, the app returns to the login page. Log
-out clears the session and, when the provider publishes `end_session_endpoint`, goes there with
-`client_id` and `post_logout_redirect_uri=${origin}/login`.
-
-Register the redirect URI `${origin}/auth/callback` (and the post-logout URI `${origin}/login`)
-and create a **public** client (no client secret):
-
-- **Cognito**: user pool app client without a secret, "Authorization code grant", scopes
-  `openid email profile`. The issuer is `https://cognito-idp.<region>.amazonaws.com/<pool-id>`;
-  the token endpoint is on the pool domain, so set `VITE_ERRTRAQ_OIDC_CONNECT_SRC` to
-  `https://<domain>.auth.<region>.amazoncognito.com`. Access tokens carry `client_id`, no `aud`,
-  and `token_use: "access"`: configure the API with `audienceClaim: "client_id"`,
-  `audience: <client id>`, `tokenUse: { claim: "token_use", value: "access" }`, and group grants on
-  `cognito:groups`. Cognito's discovery document may not publish
-  `end_session_endpoint` (its logout endpoint uses different parameter names; this was not
-  verified in UI-e); without one, log out returns to the login page.
-- **Entra ID**: "Single-page application" platform with the redirect URI. Use the v2.0 issuer
-  `https://login.microsoftonline.com/<tenant>/v2.0` and an application ID URI as the API
-  audience (expose an API scope and request it in `VITE_ERRTRAQ_OIDC_SCOPES`), `access` token.
-- **Auth0**: "Single Page Application", an API with an identifier as the audience; group claims
-  need a custom namespaced claim or an Action.
-- **Keycloak**: client with "Client authentication" off and "Standard flow" on, PKCE method
-  S256 (attribute `pkce.code.challenge.method`), the UI's `/auth/callback` as a valid redirect
-  URI, its `/login` as a valid post-logout redirect URI and its origin as a web origin. Keycloak
-  access tokens carry no matching `aud` by default: add an "Audience" mapper (included custom
-  audience = the issuer's `audience`, add to access token) to the client. Add a "Group Membership"
-  mapper with the token claim name `groups` and "Full group path" off, so the claim holds
-  `errtraq-admins` and not `/errtraq-admins`. The access token's `name` (from the `profile`
-  scope) is the display name. Without an `id_token_hint` Keycloak asks the user to confirm the
-  sign-out before it redirects to the login page. `pnpm e2e:keycloak` proves this against
-  Keycloak 26.2 (`stacks/local-keycloak.ts`, realm generated by `e2e/keycloak/realm.ts`).
-- **Google**: not supported for the SPA flow in this slice. Google issues opaque access tokens,
-  so the ID token would have to be sent (`VITE_ERRTRAQ_OIDC_TOKEN=id`); Google "Web application"
-  clients are normally exchanged with a client secret, which a SPA cannot hold. Google's pages
-  mark `client_secret` as "Optional" for the token request
-  (https://developers.google.com/identity/protocols/oauth2/web-server) and recommend the
-  authorization code flow with PKCE for browser apps
-  (https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow), but no
-  public-client path for a plain SPA is documented there, and this slice did not test one. On
-  Google Cloud use Identity-Aware Proxy (proxy mode below).
-
-**Identity-aware proxy.** Build with `VITE_ERRTRAQ_AUTH=proxy` (and optionally
-`VITE_ERRTRAQ_PROXY_LOGOUT_URL`, the proxy's sign-out URL). There is no login page and no stored
-token. The app calls `whoami` on start and sends the proxy's session cookie with its requests
-(`credentials: "same-origin"` instead of `"omit"`: the cookie is for the same origin the proxy
-serves, so the browser sends it, and it never goes to another origin). Writes carry
-`X-Errtraq-Csrf: 1`. On a 401 the page reloads once so the proxy can run its own sign-in; a
-second 401 within a minute shows an error instead of looping.
-
-**Who is signed in.** The header's identity element (`src/components/Identity.tsx`) reads
-`whoami`: `user.name` (a sanitised `name` / `preferred_username` / `nickname` claim), else
-`user.email`, else `user.id`, else "Signed in"; a badge for the kind (errtraq, SSO, proxy); and
-the organization slug. It is rendered as text, truncated by CSS with the full value in `title`
-and in the accessible name. The "Sign out" button lives in the same element: it clears the token
-(and, with OIDC, follows the provider's end-session endpoint when discovery names one); in proxy
-mode it goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when none is set. For
-oauth2-proxy the API reads `X-Forwarded-Preferred-Username` as the `preferred_username` claim.
-
-The CSP is built into `index.html` at build time; the issuer and extra origins above are added to
-`connect-src`.
+Developer notes: the identity element is `src/components/Identity.tsx` (it reads `whoami`: `user.name`, else
+`user.email`, else `user.id`; rendered as text only). `pnpm e2e:keycloak` proves the Keycloak recipe against Keycloak 26.2
+(`stacks/local-keycloak.ts`, realm generated by `e2e/keycloak/realm.ts`).
 
 ## Emulate locally
 

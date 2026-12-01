@@ -46,6 +46,8 @@ Set `ui: { directory: "../packages/ui/dist" }` on the Lambda platform to bundle 
 
 An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
 
+Sign in to the UI with a JWT from `issuers`, or single sign-on through your identity provider; see [signing in to the web UI](/docs/auth/web-ui).
+
 Builds include Brotli and gzip variants for suitable Lambda-served UI files. CloudFront mode uploads identity files and compresses eligible assets at the edge.
 
 ## Emulate locally

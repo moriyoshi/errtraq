@@ -32,7 +32,7 @@ The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflare
 Unsigned identity headers are refused on Cloudflare because a Worker is reachable without the proxy. Without Access,
 drop `proxyAuth` and sign in with a JWT issuer. List every browser origin in `apiCorsOrigins` if you serve the UI from a
 different origin. Programmatic API clients behind an Access application need an Access service token or a bypass policy.
-See [signing in to the API](/docs/auth).
+See [signing in to the API](/docs/auth). The `VITE_ERRTRAQ_AUTH=proxy` build above must be paired with `proxyAuth`; see [signing in to the web UI](/docs/auth/web-ui).
 
 ## The archive
 
