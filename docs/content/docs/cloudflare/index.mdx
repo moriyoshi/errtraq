@@ -13,8 +13,9 @@ KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled 
 <Callout type="warn">
 The base stack with the bootstrap role has been applied to a real Cloudflare account on `workers.dev` routes: ingest,
 queue delivery, recording in D1, R2 overflow, cron and the API worked end to end, under load and with queue delivery
-paused. The UI behind Cloudflare Access has run there too, on a `workers.dev` hostname. Custom domains and the archive
-have not yet run on a real account, and errtraq is pre-release software. Use a disposable account or zone first.
+paused. The UI behind Cloudflare Access has run there too, on a `workers.dev` hostname, and so have the archive on R2
+Data Catalog and erasure by subject across both tiers. Custom domains have not yet run on a real account, and errtraq is
+pre-release software. Use a disposable account or zone first.
 </Callout>
 
 ## What to expect

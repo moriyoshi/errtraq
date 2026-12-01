@@ -105,6 +105,23 @@ read-only. Unknown (all to be settled by the owner-run probe, section 7.5): endp
 requirement enforcement, delete-file handling in compaction, minimum expiry age, catalog commit rate limits, behavior with large
 `snapshots` lists, whether a binding-written object is treated like a catalog-written one.
 
+**Probe answers (M6k0, run `cf02` on the owner's account, 2026-12-01; bucket `errtraq-probe-1201b`):**
+
+| Question | Answer |
+| --- | --- |
+| Endpoint and URI form (Q1) | Catalog URI `https://catalog.cloudflarestorage.com/<account>/<bucket>`, warehouse `<account>_<bucket>` (the `r2-data-catalog` module's defaults). `GET /v1/config` returns `overrides.prefix` = the catalog id (a UUID) and an `endpoints` list (namespaces, tables, credentials, register, metrics, `transactions/commit`, views). Table location `s3://<bucket>/__r2_data_catalog/<namespace uuid>/<table uuid>`: the `s3://<bucket>/<key>` form, so no `LocationMapper` is needed. |
+| v3 (Q2) | Accepted: `format-version` 3, `next-row-id` 0. Without a `format-version` property the catalog creates v2. |
+| Table properties (new) | **Every `write.metadata.metrics.*` property is refused** (409 `FailedToSetProperties`), at create and through `set-properties`; other `write.*` and custom properties are kept. The R2 archive creates the table without them (5811d2a); its own writer omits the subject bounds anyway. |
+| External files (Q3) | S3-written Parquet and Avro are accepted in a commit; the custom summary (`errtraq.batch-id`) survives; the catalog wrote 2 objects itself (metadata JSON). It does **not** validate that a snapshot's manifest list exists (`commit-validation` differs). |
+| Deletion vectors (Q4) | A Puffin DV is accepted and honored by the native reader; the `hardErase` rewrite (`replace` snapshot) is accepted. |
+| Requirements (Q5) | Enforced: a stale `assert-ref-snapshot-id` gets 409 `CatalogCommitConflicts`; a wrong `assert-table-uuid` is refused as well. |
+| Compaction and DVs (Q6) | Not observed: a new catalog has compaction **enabled** by default (128 MB, 1h interval) but runs it only once a maintenance credential is stored (`credential_status: absent`). errtraq keeps it off (owner's decision, 2026-12-01; ARCHITECTURE "No subject bounds in metadata"). |
+| Expiry (Q7) | `remove-snapshots` through the API is accepted; the native expiry then removed 7 objects; no hit of the subject left. The catalog's own expiry (default disabled, 7d / keep 100) was not exercised. |
+| Commit limits (Q8) | 12 sequential appends all 200, no 429 or `42901`; **median 4.4 s, max 5.2 s per append** (catalog round trips from Japan); a `snapshots=all` load of 13 snapshots took 0.6 s (14 KB metadata). |
+| Vended credentials (Q9) | Offered: S3 access key, secret, endpoint, path-style and `s3.remote-signing-enabled`, one storage credential. |
+| Binding versus S3 provenance (Q10) | Not separable from outside (as expected); the deployed archive Worker writes through the binding. |
+| Missing table | A load of a table that does not exist answers 404 `TableActionForbidden` ("not found or ... forbidden"); a drop answers 403. A purged drop left the table's first `metadata.json` in the bucket. |
+
 ## 2. Writing data files in a Worker
 
 ### 2.1 Workers limits that matter

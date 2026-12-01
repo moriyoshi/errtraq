@@ -1,6 +1,9 @@
 # M6k0: the R2 Data Catalog probe, owner runbook
 
-Status: prepared in M6l3 (2026-11-28), not yet run. Owner decision (`M6_PLAN.md`, "Archive decisions after M6j", item 5): M6
+Status: prepared in M6l3 (2026-11-28). Run on the owner's account on 2026-12-01 at the owner's request (run `cf02`; answers in
+`M6J_WORKERS_ARCHIVE.md` section 1.5); the section 4 maintenance questions were not run, since compaction stays off. Run 1 used
+R2 S3 credentials derived from the account API token (access key = token id, secret = SHA-256 of the token value) and the
+Cloudflare API instead of wrangler (`POST /accounts/<id>/r2-catalog/<bucket>/enable`). Earlier: Owner decision (`M6_PLAN.md`, "Archive decisions after M6j", item 5): M6
 closes on the local proof, and this probe stays an open TODO for the owner. Agents do not run it against any account.
 
 What it answers: the items `M6J_WORKERS_ARCHIVE.md` section 1.5 lists as unknown, by driving the real native committer

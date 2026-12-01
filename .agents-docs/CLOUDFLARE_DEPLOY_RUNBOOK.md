@@ -1,8 +1,8 @@
 # Cloudflare Workers deployment runbook (operator)
 
 Status: prepared in M6i (2026-11-28). Run 1 on 2026-12-01 (stack `cfv1`, `workers.dev` routes, owner's disposable account;
-an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 to 11.3 done, see the JOURNAL entries of that
-date; 11.4 not run. **No agent runs anything in this document without the owner's explicit approval**: it touches
+an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 to 11.3 done, 11.4 partly (probe, apply, end to
+end, erasure), see the JOURNAL entries of that date. **No agent runs anything in this document without the owner's explicit approval**: it touches
 a real Cloudflare account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
 (section 11) that the emulated run (`CLOUDFLARE_EMULATOR_GAPS.md`) cannot give. It is the Cloudflare analogue of
 `M3H_RUN3_PLAN.md` and `G8_RUN1_PLAN.md`. Use a disposable account or zone first.
@@ -173,7 +173,14 @@ bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
    differ from the module's derived defaults, set `catalog_uri`, `warehouse`, `locationBucket` or the `locations` mapper and
    re-apply.
 2. Create two catalog API tokens (write for `archive`, read-only for `api`) and set `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` on each
-   Worker (section 5).
+   Worker (section 5). Run 1 scoped them to `com.cloudflare.edge.r2.bucket.<account>_default_<stack>-archive` with "Workers
+   R2 Data Catalog Write" plus "Workers R2 Storage Bucket Item Write" (archive) and the two "Read" groups (api), the catalog
+   group also on the account; the read token gets 403 on any create. An account token that may create tokens can mint them
+   with `POST /accounts/<id>/tokens`.
+2a. Turn the catalog's compaction off (`POST /accounts/<id>/r2-catalog/<stack>-archive/maintenance-configs` with
+   `{"compaction":{"state":"disabled"}}`): a new catalog has it on, and R2 refuses the `write.metadata.metrics.*` properties
+   that would keep subject values out of manifests another writer produces (ARCHITECTURE, "No subject bounds in metadata").
+   Terraform does not fight it (`maintenance_config` is computed).
 3. Give the project a `retentionDays` shorter than the age of some events (see the retention setting in `ARCHITECTURE.md`),
    so that they move to the archive; confirm a federated read through the API returns an archived event.
 
@@ -274,3 +281,26 @@ Run 1 (2026-12-01; Access application `cfv1-api` on the api `workers.dev` hostna
 | Catalog maintenance | Enabling R2's own compaction and expiry does not break reads, deletes or the sweep (the probe's `stale-requirement` and `commit-validation` answers decide fencing). |
 | Orphan grace | The store's grace (fixed at creation) exceeds the Workers invocation budget plus the lease; nothing in-flight is swept. |
 | Cost | Record Class A and B operations and catalog operations for a day of traffic. |
+
+Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queue):
+- Probe: run `cf02` answered every question but the maintenance ones (M6J 1.5); the location form needs no mapper. It
+  found that R2 refuses every `write.metadata.metrics.*` table property; the R2 archive now creates the table without them
+  (5811d2a) and keeps compaction off (owner's decision). `M6_PLAN.md` is not updated yet.
+- Apply: catalog enabling, `keep_bindings` (the two catalog tokens survived every later apply) and the archive queue's
+  consumer worked. Switching `shared` to `per-topic` failed (11005, a bound queue cannot be deleted; Terraform destroyed
+  the old consumer and DLQ first); fixed for later deployments in dddf472, finished by hand here (`state rm`, apply,
+  delete).
+- End to end: 1,171 events backdated two days moved to the archive at the next `0 * * * *` tick within a minute, as one
+  v3 append (one data file); the API served archived events, the 200 KB overflow event included, and R2 overflow objects
+  were deleted. Reads touching the archive took 5 to 7 s (hot reads about 3 s).
+- Erasure: an `email` erasure purged the hot events through the subject index but masked nothing in the archive and moved
+  on to `archive-erased` (request `e18c0ee2`, left to finish): with the default `raw` storage the archive holds plaintext
+  and the selector held only HMAC digests. Fixed in 1298aed; the retest (`fdf7c59f`, stored `" Subject2@CFV1.invalid "`,
+  erased as `Subject2@cfv1.invalid`) masked 3 rows (`delete` snapshot tagged with the erasure id), rewrote them (`replace`),
+  the API answered 404, a bystander 200. An `eventIds` erasure passed the same way. The decode scan (`scanTableForSubject`
+  over the S3 API) found the subject only in the masked original data file until `expireSnapshots` ran (run by hand with
+  cutoff now: the Workers wiring expires after 7 days, `DEFAULT_SNAPSHOT_EXPIRY_DAYS`), then nowhere in 17 objects.
+  Before erasure the subject was in the data file only, never in a manifest, without the table properties.
+- Proxy-mode clients need `X-Errtraq-Csrf: 1` on writes (a 403 "CSRF check failed" otherwise), and the erasure scopes in
+  the grant: with Access in front, a valid assertion takes precedence over a Bearer token.
+- **Open**: catalog maintenance, orphan grace, cost.
