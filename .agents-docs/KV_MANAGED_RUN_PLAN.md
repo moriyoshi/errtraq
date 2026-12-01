@@ -193,7 +193,7 @@ one with TLS). Copy `aws-nats-kv.ts`, set `nats_url` and the Secrets Manager sec
 plain `nats://` inside the VPC, and a second security group on the functions because run A's function group allows
 only 443 and the cache port out. A read-only inspect function in the VPC reports the bucket's stream settings and
 which keys carry `Nats-TTL`. Checks:
-bootstrap creates the bucket (or finds it); ingest e2e; the rate-limit keys carry `Nats-TTL`; an ingest
+the first function that uses the KV creates the bucket (the bootstrap function holds no NATS KV); ingest e2e; the rate-limit keys carry `Nats-TTL`; an ingest
 burst over the DSN rate limit is throttled (the probe covers `kv-redis` only); a thaw as in A9. The per-message TTL and CAS facts (section 13 items 14 and 15) were already
 confirmed on local servers (JOURNAL, KV slice 8); this run checks reachability and auth only.
 
