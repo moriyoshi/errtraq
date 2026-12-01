@@ -32,7 +32,7 @@ By default each key is read from the Secret `errtraq-k8s-archive-secrets`; overr
 | `ERRTRAQ_DATABASE_URL_CRON` | primary | bootstrap, cron |
 | `ERRTRAQ_DATABASE_URL_INGEST` | primary | bootstrap, ingest |
 | `ERRTRAQ_NATS_CREDENTIALS` | ingest | archive, consumer, cron, ingest |
-| `ERRTRAQ_REDIS_URL` | primary | bootstrap, ingest |
+| `ERRTRAQ_REDIS_URL` | primary | ingest |
 | `ERRTRAQ_S3_ACCESS_KEY_ID` | primary | api, consumer, cron, ingest |
 | `ERRTRAQ_S3_SECRET_ACCESS_KEY` | primary | api, consumer, cron, ingest |
 

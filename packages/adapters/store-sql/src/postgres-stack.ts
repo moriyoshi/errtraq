@@ -105,6 +105,7 @@ export const infra: InfraDescriptor<Config> = {
     write: { primary: null },
     delete: { primary: null },
     "metadata-delete": { primary: null },
+    "kv-delete": { primary: null },
   },
   bindings: [],
 };
@@ -252,6 +253,7 @@ export function postgres(
       write: { primary: out("policies", "write", "primary") },
       delete: { primary: out("policies", "delete", "primary") },
       "metadata-delete": { primary: out("policies", "write", "primary") },
+      "kv-delete": { primary: out("policies", "write", "primary") },
       // Delivered only as the secret binding below, to the bootstrap role: no policy output.
       ...(config.adminSecret ? { admin: { primary: null } } : {}),
     },

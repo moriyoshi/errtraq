@@ -29,6 +29,7 @@ export function capabilityPolicy(grant, resources) {
       read: ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
       write: ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem"],
       "metadata-delete": ["dynamodb:DeleteItem"],
+      "kv-delete": ["dynamodb:DeleteItem"],
       delete:
         selection === "kv"
           ? ["dynamodb:DeleteItem"]
@@ -69,34 +70,43 @@ export function capabilityPolicy(grant, resources) {
                     Null: { "dynamodb:LeadingKeys": "false" },
                   },
                 }
-              : capability === "metadata-delete" && selection === "store"
+              : capability === "kv-delete" && selection === "store"
                 ? {
                     Condition: {
                       "ForAllValues:StringLike": {
-                        "dynamodb:LeadingKeys": [
-                          "ORGSLUG|*",
-                          "PROJECTSLUG|*",
-                          "TOKEN|*",
-                          "RELEASE|*",
-                          "KEY|*",
-                          "KEYID|*",
-                          "DEBUG|*",
-                          "BUNDLE|*",
-                        ],
+                        "dynamodb:LeadingKeys": ["KV|*"],
                       },
                       Null: { "dynamodb:LeadingKeys": "false" },
                     },
                   }
-                : capability === "delete" && selection === "store"
+                : capability === "metadata-delete" && selection === "store"
                   ? {
                       Condition: {
                         "ForAllValues:StringLike": {
-                          "dynamodb:LeadingKeys": ["EV|*"],
+                          "dynamodb:LeadingKeys": [
+                            "ORGSLUG|*",
+                            "PROJECTSLUG|*",
+                            "TOKEN|*",
+                            "RELEASE|*",
+                            "KEY|*",
+                            "KEYID|*",
+                            "DEBUG|*",
+                            "BUNDLE|*",
+                          ],
                         },
                         Null: { "dynamodb:LeadingKeys": "false" },
                       },
                     }
-                  : {},
+                  : capability === "delete" && selection === "store"
+                    ? {
+                        Condition: {
+                          "ForAllValues:StringLike": {
+                            "dynamodb:LeadingKeys": ["EV|*"],
+                          },
+                          Null: { "dynamodb:LeadingKeys": "false" },
+                        },
+                      }
+                    : {},
       ),
     ];
   } else if (selection === "queue") {

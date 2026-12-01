@@ -134,6 +134,23 @@ describe("derived capability policy expectations", () => {
       },
     ]);
   });
+  it("scopes durable KV deletion to the KV namespace alone", () => {
+    const policy = capabilityPolicy(
+      { selection: "store", capability: "kv-delete", purpose: "primary" },
+      resources,
+    );
+    expect(policy.Statement).toEqual([
+      {
+        Effect: "Allow",
+        Action: ["dynamodb:DeleteItem"],
+        Resource: ["table"],
+        Condition: {
+          "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["KV|*"] },
+          Null: { "dynamodb:LeadingKeys": "false" },
+        },
+      },
+    ]);
+  });
   it("normalizes reordered policy fields without hiding missing actions", () => {
     expect(canonicalPolicy({ b: ["b", "a"], a: true })).toEqual({
       a: true,

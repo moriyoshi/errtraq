@@ -228,20 +228,36 @@ function accessRequirements(
     (row) =>
       roles.includes(row.role) &&
       featureEnabled(stack, row.feature, row.milestone),
-  ).map((row) => ({
-    selection:
-      row.kind === "kv" && row.group === "durable" && stack.durableKv
-        ? "durableKv"
-        : row.kind,
-    role: row.role,
-    capability: row.capability,
-    purpose: row.purpose,
-    ...(row.requireScoped ? { requireScoped: true } : {}),
-  }));
+  ).map((row) => {
+    // A durable-group KV row goes to the `durableKv` selection when the stack has one, else to
+    // the active store, whose own KV facet serves the group (`store.kv`). The store capability
+    // names the same access. A durable delete is the store's `kv-delete` capability when it
+    // declares one (a policy scoped to the KV items alone); a store without it falls back to
+    // `metadata-delete`, which is wider (it also covers the other metadata deletes), so a store
+    // adapter that can scope the delete should declare `kv-delete`.
+    const toStore =
+      row.kind === "kv" && row.group === "durable" && !stack.durableKv;
+    return {
+      selection:
+        row.kind === "kv" && row.group === "durable"
+          ? stack.durableKv
+            ? "durableKv"
+            : "store"
+          : row.kind,
+      role: row.role,
+      capability:
+        toStore && row.capability === "delete"
+          ? Object.hasOwn(stack.store.infra.capabilities, "kv-delete")
+            ? "kv-delete"
+            : "metadata-delete"
+          : row.capability,
+      purpose: row.purpose,
+      ...(row.requireScoped ? { requireScoped: true } : {}),
+    };
+  });
   // A volatile KV whose schema only the bootstrap role creates (kv-d1) must stay reachable from
-  // it when the durable group moves to its own selection, which takes over the bootstrap rows.
+  // it: the durable rows that were its bootstrap rows now belong to `durableKv` or the store.
   if (
-    stack.durableKv &&
     roles.includes("bootstrap") &&
     ownValue(stack.kv.manifest.capabilities, "kvMigratedByBootstrap") === true
   )
@@ -2785,30 +2801,24 @@ export function kvPersistenceOf(selection: AdapterSelection): KvPersistence {
 }
 /**
  * Non-fatal findings of a stack, which `validateStack` does not report. Today: the durable KV
- * group (erasure suppression and drain markers, the project id counter) served by a backend that
- * is not persistent. It warns when `durableKv` names such a backend, or when the group falls back
- * to `kv` and the stack has a `subjectIndex` (erasure is on, which a lost suppression list
- * breaks); a stack without erasure only loses a self-healing counter, so it is not warned.
+ * group (erasure suppression and drain markers, the project id counter) served by an explicit
+ * `durableKv` that is volatile or declares no persistence. Without `durableKv` the group is
+ * served by the active store, which is always persistent, so there is nothing to warn about.
  */
 export function stackWarnings(input: StackConfig): StackValidationIssue[] {
   const stack = input;
-  const slot = stack.durableKv ? "durableKv" : "kv";
-  const selection = stack.durableKv ?? stack.kv;
-  const persistence = kvPersistenceOf(selection);
+  if (!stack.durableKv) return [];
+  const persistence = kvPersistenceOf(stack.durableKv);
   if (persistence === "persistent") return [];
-  if (!stack.durableKv && !stack.subjectIndex) return [];
-  const id = selection.manifest.id;
-  const where = stack.durableKv
-    ? "the durable KV group"
-    : "the durable KV group (the stack has no durableKv, so it falls back to kv)";
+  const id = stack.durableKv.manifest.id;
   const why =
     persistence === "volatile"
       ? `${id} does not persist its data`
       : `${id} does not declare whether it persists its data`;
   return [
     {
-      path: slot,
-      message: `${where} holds the erasure suppression list and drain markers and the project id counter, and ${why}: a restart or eviction can lose them. Select a persistent backend as durableKv.`,
+      path: "durableKv",
+      message: `the durable KV group holds the erasure suppression list and drain markers and the project id counter, and ${why}: a restart or eviction can lose them. Select a persistent backend as durableKv, or omit durableKv so the active store serves the group.`,
     },
   ];
 }

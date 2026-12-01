@@ -132,7 +132,7 @@ describe("deployed bootstrap", () => {
     expect(created).not.toBeNull();
     expect(created?.rateLimits).toBeUndefined();
   });
-  it("constructs only the deployed store and KV with delivered bindings", async () => {
+  it("constructs only the deployed store: its KV facet holds the durable group", async () => {
     const f = fixture();
     const seen: string[] = [];
     const result = await bootstrapAwsStack(
@@ -158,17 +158,13 @@ describe("deployed bootstrap", () => {
               expect(context.bindings.ERRTRAQ_STORE_TABLE).toBe("store-table");
               return f.store;
             }
-            expect(context.bindings.ERRTRAQ_KV_TABLE).toBe("kv-table");
-            return f.options.kv;
+            throw new Error(`Unexpected module ${name}`);
           },
         }),
       },
     );
     expect(result).toBe(arn);
-    expect(seen.sort()).toEqual([
-      "@moriyoshi/errtraq-kv-dynamodb/runtime",
-      "@moriyoshi/errtraq-store-dynamodb/runtime",
-    ]);
+    expect(seen).toEqual(["@moriyoshi/errtraq-store-dynamodb/runtime"]);
   });
   it("converges concurrent and repeated calls on one stored DSN", async () => {
     const f = fixture();

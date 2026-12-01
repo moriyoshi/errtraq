@@ -317,6 +317,7 @@ export function cloudSqlInfra(
       write: { primary: out("policies", "write", "primary") },
       delete: { primary: out("policies", "delete", "primary") },
       "metadata-delete": { primary: out("policies", "write", "primary") },
+      "kv-delete": { primary: out("policies", "write", "primary") },
       ...(config.adminSecret ? { admin: { primary: null } } : {}),
     },
     bindings,

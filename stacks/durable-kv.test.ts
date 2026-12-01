@@ -147,7 +147,7 @@ describe("the durable KV group on AWS (ElastiCache plus DynamoDB)", () => {
       ),
     }).toMatchSnapshot();
   });
-  it("leaves a stack without durableKv exactly as before", () => {
+  it("serves the durable group from the store when durableKv is absent", () => {
     const base = copy(single);
     expect(messages(base)).toEqual([]);
     const { json } = root(single);
@@ -155,6 +155,35 @@ describe("the durable KV group on AWS (ElastiCache plus DynamoDB)", () => {
     expect(
       deriveAccess(single).grants.some((g) => g.selection === "durableKv"),
     ).toBe(false);
+    // The explicit example without its durableKv: every durable grant moves to the store.
+    const explicit = deriveAccess(durable).grants.filter(
+      (grant) => grant.selection === "durableKv",
+    );
+    expect(explicit.length).toBeGreaterThan(0);
+    const fallback = resolveStack(without(durable, "durableKv"));
+    expect(messages(fallback)).toEqual([]);
+    const grants = deriveAccess(fallback).grants;
+    expect(grants.some((grant) => grant.selection === "durableKv")).toBe(false);
+    for (const grant of explicit) {
+      const capability =
+        grant.capability === "delete" ? "kv-delete" : grant.capability;
+      expect(
+        grants.some(
+          (item) =>
+            item.selection === "store" &&
+            item.functionId === grant.functionId &&
+            item.capability === capability,
+        ),
+        `${grant.functionId} ${grant.capability}`,
+      ).toBe(true);
+    }
+    // Only the volatile rows are left on kv: the cron role (the erasure worker's host) has none.
+    expect(
+      grants.some(
+        (grant) => grant.selection === "kv" && grant.functionId === "cron",
+      ),
+    ).toBe(false);
+    expect(Object.keys(root(fallback).json.module)).not.toContain("durable_kv");
   });
 });
 
@@ -165,16 +194,13 @@ describe("persistence warnings", () => {
   } as unknown as StackConfig;
   const fallback = (stack: StackConfig) =>
     resolveStack(without(stack, "durableKv"));
-  it("warns when the fallback KV is volatile and erasure is on", () => {
+  it("does not warn for a volatile kv: without durableKv the store serves the durable group", () => {
     const stack = fallback(withErasure);
     expect(validateStack(stack)).toEqual([]);
-    const found = warnings(stack);
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatch(/^kv: /);
-    expect(found[0]).toMatch(/falls back to kv/);
-    expect(found[0]).toMatch(/does not persist/);
+    expect(stack.kv.manifest.capabilities.kvPersistence).toBe("volatile");
+    expect(warnings(stack)).toEqual([]);
   });
-  it("does not warn for a volatile kv when erasure is off", () => {
+  it("does not warn for a volatile kv when erasure is off either", () => {
     expect(warnings(without(durable, "durableKv", "subjectIndex"))).toEqual([]);
   });
   it("warns for an explicit volatile durableKv even without erasure", () => {

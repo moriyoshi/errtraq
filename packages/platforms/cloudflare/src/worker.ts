@@ -127,7 +127,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
         };
       }
       if (definition.bootstrap) {
-        const durable = adapters.durableKv ?? adapters.kv;
+        const durable = adapters.durableKv ?? adapters.store?.kv;
         if (!adapters.store || !durable)
           throw new Error("The bootstrap Worker needs the store and the KV");
         const fetchHandler = createBootstrapFetch({

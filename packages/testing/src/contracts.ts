@@ -177,6 +177,12 @@ export function activeStoreContract(
 ): void {
   describe("ActiveStore contract", () => {
     issueStatsContract(factory);
+    // The durable KV facet (`store.kv`) honours the whole KV contract. The TTL cases need a
+    // controllable clock, so they run only when the caller supplies one.
+    kvContract(async () => (await factory()).kv, {
+      ...options,
+      skip: { ...options.skip, ttl: options.skip?.ttl || !options.advance },
+    });
     it("declares grouped-recording support and supplies the operation", async () => {
       const store = await factory();
       expect(typeof store.capabilities.recordEvents).toBe("boolean");

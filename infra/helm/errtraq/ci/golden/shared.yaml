@@ -815,8 +815,6 @@ spec:
               value: "default"
             - name: ERRTRAQ_BOOTSTRAP_SECRET_NAME
               value: "errtraq-bootstrap"
-            - name: ERRTRAQ_KV_REDIS_SECRET
-              value: "ERRTRAQ_REDIS_URL"
             - name: ERRTRAQ_LOG_LEVEL
               value: "info"
             - name: ERRTRAQ_POSTGRES_SECRET
@@ -828,11 +826,6 @@ spec:
                 secretKeyRef:
                   name: errtraq-k8s-shared-secrets
                   key: ERRTRAQ_DATABASE_URL
-            - name: ERRTRAQ_REDIS_URL
-              valueFrom:
-                secretKeyRef:
-                  name: errtraq-k8s-shared-secrets
-                  key: ERRTRAQ_REDIS_URL
           resources:
             limits:
               memory: 512Mi

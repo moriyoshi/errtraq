@@ -4,8 +4,9 @@ import type { KV } from "./ports.js";
  * The two groups every KV key family belongs to (KV_MANAGED_PLAN section 16). The durable group
  * holds data that must not reset: the erasure suppression list and drain markers and the project id
  * counter. The volatile group holds throttles, window counters, idempotency markers and caches,
- * which are bounded by a window or recomputed. The stack's `durableKv` slot serves the durable
- * group, and `kv` serves the rest (and the durable group too when `durableKv` is absent).
+ * which are bounded by a window or recomputed. The durable group is served by the stack's
+ * `durableKv` slot when it has one, else by the active store's own KV facet (`store.kv`, every
+ * active store is persistent); `kv` serves the volatile group only.
  */
 export type KvGroup = "durable" | "volatile";
 
@@ -78,11 +79,11 @@ export function kvGroupOf(key: string): KvGroup {
 
 /**
  * The KV that serves the durable group of a function: its `durableKv` selection when the stack
- * has one, else `kv`. A role that holds only durable rows (the archive role) receives no `kv`.
+ * has one, else the active store's KV facet (`store.kv`). The volatile `kv` never serves it.
  */
 export function durableKvOf(adapters: {
-  kv?: KV;
   durableKv?: KV;
+  store?: { kv: KV };
 }): KV | undefined {
-  return adapters.durableKv ?? adapters.kv;
+  return adapters.durableKv ?? adapters.store?.kv;
 }

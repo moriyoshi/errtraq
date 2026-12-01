@@ -46,7 +46,7 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
     const version = await binding
       .prepare("SELECT max(version) AS version FROM schema_version")
       .first("version");
-    expect(version).toBe(8);
+    expect(version).toBe(9);
     const tables = await binding
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",

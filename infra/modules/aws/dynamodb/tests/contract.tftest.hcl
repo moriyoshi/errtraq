@@ -44,6 +44,10 @@ run "store_indexes_and_permissions" {
     error_message = "Metadata deletion must be confined to the approved leading-key namespaces."
   }
   assert {
+    condition     = jsonencode(jsondecode(output.policies["kv-delete"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] })
+    error_message = "KV deletion must be confined to the KV| leading-key namespace and must not reach any metadata key."
+  }
+  assert {
     condition     = alltrue(flatten([for resources in values(output.policies) : [for policy in values(resources) : length(policy) <= 2048]]))
     error_message = "Every policy must fit its Lambda inline-policy budget."
   }

@@ -487,6 +487,34 @@
     "replace": "default     = 3"
   },
   {
+    "id": "ddb-kvdelete-no-leadingkey-condition",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"] }, \"Null\" = { \"dynamodb:LeadingKeys\" = \"false\" } } }] }) }",
+    "replace": "\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn] }] }) }"
+  },
+  {
+    "id": "ddb-kvdelete-wildcard-leadingkey",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "\"dynamodb:LeadingKeys\" = [\"KV|*\"]",
+    "replace": "\"dynamodb:LeadingKeys\" = [\"*\"]"
+  },
+  {
+    "id": "ddb-kvdelete-extra-action",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "Action = [\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"]",
+    "replace": "Action = [\"dynamodb:DeleteItem\", \"dynamodb:PutItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"]"
+  },
+  {
+    "id": "ddb-kvdelete-missing-null-guard",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "[\"KV|*\"] }, \"Null\" = { \"dynamodb:LeadingKeys\" = \"false\" }",
+    "replace": "[\"KV|*\"] }"
+  },
+  {
     "id": "ddb-metadata-prevent-destroy",
     "module": "dynamodb",
     "file": "main.tf",

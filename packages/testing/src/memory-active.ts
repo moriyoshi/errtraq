@@ -14,6 +14,7 @@ import {
   type Issue,
   type IssueId,
   type IssueStatsRepo,
+  type KV,
   NotFoundError,
   type Org,
   type Project,
@@ -27,6 +28,7 @@ import {
   VersionConflictError,
   withIdentifierLimits,
 } from "@moriyoshi/errtraq-core";
+import { MemoryKV } from "./memory-other.js";
 import { compareKeys, copy, eventOrder, eventPage, page } from "./shared.js";
 
 const compareUtf8 = (a: string, b: string) => compareKeys([a], [b]);
@@ -38,6 +40,8 @@ export interface MemoryActiveStoreOptions {
 
 export class MemoryActiveStore implements ActiveStore {
   readonly capabilities: ActiveStore["capabilities"];
+  /** The durable KV facet; its TTLs follow the store's clock when it has one. */
+  readonly kv: KV;
   /** project|issue -> UTC hour start -> count. */
   private hourly = new Map<string, Map<string, number>>();
   /** project|issue|key -> value -> count. */
@@ -70,6 +74,7 @@ export class MemoryActiveStore implements ActiveStore {
       tagFacets: statsOn,
     };
     this.stats = this.createStats(statsOn);
+    this.kv = new MemoryKV(ttlClock);
     if (deleteStrategy === "ttl" && !ttlClock)
       throw new Error("TTL store needs a clock");
     this.events.capabilities.deleteStrategy = deleteStrategy;

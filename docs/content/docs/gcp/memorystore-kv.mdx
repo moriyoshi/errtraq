@@ -10,10 +10,12 @@ password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (e
 (you already run an instance). Only Cloud Run is supported: the other platforms are
 rejected when the stack is validated.
 
-Memorystore is created without persistence here, so the selection declares itself volatile and errtraq warns when it
-serves the durable KV group (the erasure suppression list and drain markers, the project id counter). Keep it for the
-windows and throttles and put the durable group on Firestore with `durableKv: firestoreKv(...)` (see
-`stacks/gcp-memorystore-durable.ts` and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)).
+Memorystore is created without persistence here, so the selection declares itself volatile. That is fine for the windows
+and throttles: the durable KV group (the erasure suppression list and drain markers, the project id counter) is served
+by the active store unless you name a `durableKv`, so a Memorystore `kv` never holds it. Name
+`durableKv: firestoreKv(...)` only to keep the durable group in a separate Firestore database (see
+`stacks/gcp-memorystore-durable.ts` and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)); errtraq
+warns if the explicit `durableKv` is itself volatile.
 
 <Callout type="warn">
 errtraq creates **no Cloud NAT** unless you ask for one (`nat: true`): it is billed by the hour. Cloud Run reaches the

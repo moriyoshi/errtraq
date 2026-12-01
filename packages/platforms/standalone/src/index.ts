@@ -102,7 +102,7 @@ export interface Bindings {
   queue: Queue;
   blob: BlobStore;
   kv: KV;
-  /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+  /** The durable KV group (erasure, project id counter); absent means the store's own KV (`store.kv`) serves it. */
   durableKv?: KV;
   clock?: Clock;
   logger?: Logger;
@@ -368,7 +368,7 @@ export function create({
         | undefined;
       await archive?.ensureTable?.();
       const ids = new WebCryptoIdGen();
-      const durableKv = bindings.durableKv ?? bindings.kv;
+      const durableKv = bindings.durableKv ?? bindings.store.kv;
       const project = await bootstrapProject({
         store: bindings.store,
         kv: durableKv,
@@ -447,7 +447,7 @@ export function create({
               secrets: secretSource,
               store: bindings.store,
               blobs: bindings.blob,
-              kv: bindings.durableKv ?? bindings.kv,
+              kv: bindings.durableKv ?? bindings.store.kv,
               clock,
               logger,
             })
@@ -693,7 +693,7 @@ export function create({
               reducer: subjects.reducer,
               index: subjects.index,
               suppression: subjects.suppression,
-              kv: bindings.durableKv ?? bindings.kv,
+              kv: bindings.durableKv ?? bindings.store.kv,
               queue: bindings.queue,
               logger,
               clock,

@@ -8,7 +8,7 @@ The illustrative descriptors below are test fixtures.
 ## Selections and descriptors
 
 A `StackConfig` names a platform, store, queue, blob, KV, an optional second KV (`durableKv`, the durable group of
-KV_MANAGED_PLAN section 16: rows with `group: "durable"` in `PORT_REQUIREMENTS` map to it, else to `kv`; module
+KV_MANAGED_PLAN section 16: rows with `group: "durable"` in `PORT_REQUIREMENTS` map to it, else to the `store` selection, whose own KV facet `store.kv` serves the group; module
 `durable_kv`; `kvPersistence` manifest capability; `stackWarnings`) and optional archive, along with
 providers, variables, backend, optional output references and optional capability requirements.
 `protection` defaults to `production`; `disposable` explicitly permits AWS table / bucket teardown.
@@ -201,7 +201,9 @@ ingest needs store `key-read`, blob write/delete, KV read/write and queue produc
 read/write, store `metadata-delete`, and blob read; consumer needs store read/write and blob
 read/write/delete and queue consume. Planned bundle handlers also require primary blob
 write/delete, which stay inactive until handlers exist. The DynamoDB store descriptor exposes a
-separate metadata-delete policy constrained to the documented metadata key prefixes. Subject erasure is
+separate metadata-delete policy constrained to the documented metadata key prefixes, and a kv-delete policy
+constrained to the `KV|*` prefix alone: a durable KV `delete` row resolves to the store's `kv-delete` when the store
+declares it (optional) and to `metadata-delete` otherwise. Subject erasure is
 unavailable until M4 and grants no active erasure capability. Blob read includes the
 prefix-scoped list access needed to distinguish missing objects.
 Deployed cron also needs primary blob read / list and ingest-queue produce to recover staged

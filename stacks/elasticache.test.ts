@@ -430,7 +430,7 @@ describe("ElastiCache per-role users", () => {
       /roles ingest, consumer, api connection to its own cache user.*ACL, not errtraq/s,
     );
   });
-  it("gives a single-role function its own user and policy, and the bootstrap function the shared user", () => {
+  it("gives a single-role function its own user and policy, and the bootstrap function no cache access", () => {
     const { json, view } = root(roleUsers);
     const functions = json.module.platform?.functions as Record<
       string,
@@ -442,7 +442,9 @@ describe("ElastiCache per-role users", () => {
       "$" + '{module.kv.role_user_names["consumer"]}',
     );
     expect(user("api")).toBe("$" + '{module.kv.role_user_names["api"]}');
-    expect(user("bootstrap")).toBe("$" + "{module.kv.user_name}");
+    // The bootstrap function's KV rows (the project id counter) are durable-group rows, served by
+    // the store's own KV facet: it holds the store alone, no cache user and no cache policy.
+    expect(user("bootstrap")).toBeUndefined();
     // A role without a KV row holds neither the user nor a connect policy.
     expect(user("cron")).toBeUndefined();
     expect(user("record")).toBeUndefined();
@@ -455,9 +457,7 @@ describe("ElastiCache per-role users", () => {
         ),
       ).toBe(false);
     }
-    const bootstrap = functions.bootstrap?.policies.filter(policyOf) ?? [];
-    expect(bootstrap.length).toBeGreaterThan(0);
-    expect(bootstrap.some((reference) => /role-/.test(reference))).toBe(false);
+    expect(functions.bootstrap?.policies.filter(policyOf) ?? []).toEqual([]);
     // Exactly one user binding per function, never the shared one next to a dedicated one.
     for (const fn of view.functions)
       expect(

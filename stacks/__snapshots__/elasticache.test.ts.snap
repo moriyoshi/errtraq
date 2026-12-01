@@ -101,11 +101,8 @@ exports[`ElastiCache per-role users > matches the generated Terraform of the rol
       "user": "\${module.kv.role_user_names["api"]}",
     },
     "bootstrap": {
-      "kvPolicies": [
-        "\${module.kv.policies["read"]["primary"]}",
-        "\${module.kv.policies["write"]["primary"]}",
-      ],
-      "user": "\${module.kv.user_name}",
+      "kvPolicies": [],
+      "user": undefined,
     },
     "consumer": {
       "kvPolicies": [

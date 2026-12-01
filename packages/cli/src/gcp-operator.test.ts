@@ -135,7 +135,7 @@ describe("operator commands on Cloud Run", () => {
     ERRTRAQ_STORE_DATABASE: "(default)",
     ERRTRAQ_KV_DATABASE: "kv",
   };
-  it("hands the operator's token source to the Firestore adapters as accessToken", async () => {
+  it("hands the operator's token source to the Firestore store as accessToken", async () => {
     const { seen, load } = fakeModules();
     const creds = credentials();
     const opened = await openDeployedStack(withBootstrap, environment, {
@@ -143,8 +143,8 @@ describe("operator commands on Cloud Run", () => {
       gcp: creds,
     });
     await opened.close();
-    expect(Object.keys(seen).sort()).toEqual([
-      "@moriyoshi/errtraq-kv-firestore/runtime",
+    // Only the store is opened: its KV facet holds the durable group (the project id counter).
+    expect(Object.keys(seen)).toEqual([
       "@moriyoshi/errtraq-store-firestore/runtime",
     ]);
     for (const bindings of Object.values(seen))

@@ -116,7 +116,6 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BOOTSTRAP_SECRET_NAME": "errtraq-bootstrap-gcp-cloudsql",
-            "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
             "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_POSTGRES_DATABASE": "errtraq",
@@ -130,9 +129,7 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "min_instances": 0,
           "policies": [
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
-            "\${module.kv.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.kv.policies[\\"write\\"][\\"primary\\"]}"
+            "\${module.store.policies[\\"write\\"][\\"primary\\"]}"
           ],
           "public": false,
           "roles": [
@@ -952,6 +949,10 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
         {
           "collection": "statsHours",
           "field": "expiresAt"
+        },
+        {
+          "collection": "kv",
+          "field": "expireAt"
         }
       ]
     }
@@ -1102,7 +1103,6 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "cpu": 1,
           "environment": {
             "ERRTRAQ_BOOTSTRAP_SECRET_NAME": "errtraq-bootstrap-gcp-firestore",
-            "ERRTRAQ_KV_DATABASE": "\${module.kv.database_id}",
             "ERRTRAQ_LOG_LEVEL": "info",
             "ERRTRAQ_OIDC_AUDIENCE": "errtraq-push",
             "ERRTRAQ_STORE_DATABASE": "\${module.store.database_id}"
@@ -1114,9 +1114,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "min_instances": 0,
           "policies": [
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
-            "\${module.kv.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.kv.policies[\\"write\\"][\\"primary\\"]}"
+            "\${module.store.policies[\\"write\\"][\\"primary\\"]}"
           ],
           "public": false,
           "roles": [
@@ -1506,6 +1504,10 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
         {
           "collection": "statsHours",
           "field": "expiresAt"
+        },
+        {
+          "collection": "kv",
+          "field": "expireAt"
         }
       ]
     }
@@ -2082,6 +2084,10 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
         {
           "collection": "statsHours",
           "field": "expiresAt"
+        },
+        {
+          "collection": "kv",
+          "field": "expireAt"
         }
       ]
     }
@@ -2683,6 +2689,10 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
         {
           "collection": "statsHours",
           "field": "expiresAt"
+        },
+        {
+          "collection": "kv",
+          "field": "expireAt"
         }
       ]
     }

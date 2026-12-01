@@ -58,7 +58,7 @@ export interface BootstrapWorkerOptions {
   stackName: string;
   store: ActiveStore;
   kv: MigratableKv;
-  /** A second, volatile-group KV whose schema this Worker also creates (kv-d1 beside a `durableKv`). */
+  /** The volatile-group KV whose schema this Worker also creates (kv-d1), when it is not the durable one. */
   volatileKv?: MigratableKv;
   /** The operator's bearer token (a secret binding set outside Terraform); absent fails closed. */
   token: string | undefined;
@@ -89,7 +89,7 @@ export function createBootstrapFetch(
 ): (request: Request) => Promise<Response> {
   const migrate = async () => {
     await options.store.migrate();
-    // The D1 KV owns a table of its own; it must exist before the project id counter is used.
+    // A D1 KV owns a table of its own; the store's KV facet (`store.kv`) is created by the store's migration.
     await options.kv.migrate?.();
     if (options.volatileKv && options.volatileKv !== options.kv)
       await options.volatileKv.migrate?.();

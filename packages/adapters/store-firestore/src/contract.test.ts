@@ -1,5 +1,9 @@
 import { isServed } from "@moriyoshi/errtraq-firestore-rest";
-import { activeStoreContract } from "@moriyoshi/errtraq-testing";
+import {
+  activeStoreContract,
+  FakeClock,
+  kvContract,
+} from "@moriyoshi/errtraq-testing";
 import { describe, expect, it } from "vitest";
 import { compositeIndexes, fieldExemptions } from "./indexes.js";
 import { makeFakeStore, shapeOfQuery } from "./test-store.js";
@@ -12,6 +16,15 @@ describe("Firestore store over the in-process fake", () => {
     await h.store.migrate();
     return h.store;
   });
+  const kvClock = new FakeClock();
+  kvContract(
+    async () => {
+      const h = makeFakeStore({}, 400, kvClock);
+      await h.store.migrate();
+      return h.store.kv;
+    },
+    { clock: kvClock, advance: (ms) => kvClock.advance(ms) },
+  );
   it("only issued queries served by declared indexes that avoid exempt fields", () => {
     expect(all.length).toBeGreaterThan(20);
     const exempt = new Set(

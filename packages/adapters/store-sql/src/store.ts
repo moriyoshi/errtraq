@@ -6,6 +6,7 @@ import {
   assertFacetLimit,
   assertStatsRange,
   bundleDebugIdsDigest,
+  type Clock,
   ConflictError,
   type Cursor,
   decodeCursor,
@@ -36,11 +37,14 @@ import {
 } from "@moriyoshi/errtraq-core";
 import { sql } from "kysely";
 import type { SqlStoreDialect } from "./dialect.js";
+import { sqlKv } from "./kv.js";
 import { migrate, type SqlDatabase } from "./schema.js";
 
 export interface SqlStoreOptions {
   db: SqlDatabase;
   dialect: SqlStoreDialect;
+  /** Time source of the durable KV facet's expiry (default: the system clock). */
+  clock?: Clock;
 }
 const pk = (...parts: string[]) => JSON.stringify(parts);
 const SUBJECT_COLUMNS = {
@@ -72,7 +76,11 @@ function cursorKeys(
   return keys;
 }
 
-export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
+export function createSqlStore({
+  db,
+  dialect,
+  clock,
+}: SqlStoreOptions): ActiveStore {
   async function byKey<T>(table: string, key: string): Promise<T | null> {
     const row = await db
       .selectFrom(table)
@@ -509,6 +517,13 @@ export function createSqlStore({ db, dialect }: SqlStoreOptions): ActiveStore {
       tagFacets: true,
     },
     stats,
+    kv: sqlKv({
+      db,
+      dialect,
+      ...(clock ? { clock } : {}),
+      retry: retryBusy,
+      transaction,
+    }),
     migrate: async () => retryBusy(() => migrate(db, dialect)),
     recordEvent: async (occurrence, event) => {
       validateGroup([{ occurrence, event }]);

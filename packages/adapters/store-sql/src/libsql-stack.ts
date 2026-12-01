@@ -60,6 +60,7 @@ export const infra: InfraDescriptor<LibsqlConfig> = {
     write: { primary: null },
     delete: { primary: null },
     "metadata-delete": { primary: null },
+    "kv-delete": { primary: null },
   },
   bindings: [],
 };

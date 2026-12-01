@@ -436,15 +436,10 @@ describe("MemoryDB per-role users", () => {
         rolePolicy(role),
       ]);
     }
-    // The bootstrap function keeps the shared user and the capability policies.
-    expect(functions.bootstrap?.environment[userBinding]).toBe(
-      "$" + "{module.kv.user_name}",
-    );
-    expect(
-      functions.bootstrap?.policies
-        .filter(policyOf)
-        .some((reference) => /role-/.test(reference)),
-    ).toBe(false);
+    // The bootstrap function's KV rows are durable-group rows, served by the store's own KV
+    // facet: it holds no cluster user and no cluster policy.
+    expect(functions.bootstrap?.environment[userBinding]).toBeUndefined();
+    expect(functions.bootstrap?.policies.filter(policyOf)).toEqual([]);
     expect(functions.cron?.environment[userBinding]).toBeUndefined();
   });
   it("leaves the stack without roleUsers exactly as it was", () => {

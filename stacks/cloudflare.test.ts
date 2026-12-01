@@ -307,7 +307,13 @@ describe("erasure by subject", () => {
       expect(names(fn(view, id).platformBindings)).not.toContain(
         "ERRTRAQ_BLOB_R2_SUBJECT_INDEX",
       );
-    expect(names(fn(view, "api").platformBindings)).toContain("ERRTRAQ_KV_D1");
+    // The suppression list is a durable-group key, served by the store's own KV facet (D1).
+    expect(names(fn(view, "api").platformBindings)).toContain(
+      "ERRTRAQ_STORE_D1",
+    );
+    expect(names(fn(view, "api").platformBindings)).not.toContain(
+      "ERRTRAQ_KV_D1",
+    );
     expect(
       fn(view, "api")
         .secretReads.map((item) => item.identifier)

@@ -62,6 +62,7 @@ export const infra: InfraDescriptor<D1Config> = {
     write: { primary: null },
     delete: { primary: null },
     "metadata-delete": { primary: null },
+    "kv-delete": { primary: null },
   },
   bindings: [
     {

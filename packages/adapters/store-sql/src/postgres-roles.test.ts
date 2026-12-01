@@ -24,6 +24,7 @@ const TABLES = new Set([
   "issue_tag_counts",
   "issue_tag_totals",
   "subject_manifests",
+  "kv_entries",
 ]);
 
 const NO_ARCHIVE = { archive: false } as const;

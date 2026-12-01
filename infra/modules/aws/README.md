@@ -68,7 +68,10 @@ items, so it must be given only to roles that delete events. The policy cannot d
 put from a delete in a batch. AWS applies `dynamodb:LeadingKeys` to every item in a
 batch: [DynamoDB fine-grained IAM conditions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/specifying-conditions.html).
 Separate metadata-delete grants DeleteItem constrained by
-`dynamodb:LeadingKeys` to the listed metadata namespaces. KV write and delete continue to
+`dynamodb:LeadingKeys` to the listed metadata namespaces. kv-delete grants DeleteItem
+constrained to the `KV|*` namespace alone (the store's durable KV items; it is what a role
+that only deletes durable KV entries, such as the archive role's erasure drain markers,
+holds instead of metadata-delete). KV write and delete continue to
 use their existing PutItem/UpdateItem/GetItem and DeleteItem policies. PITR can retain erased
 bytes after deletion; operators must account for backup retention.
 

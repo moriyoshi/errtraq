@@ -696,9 +696,9 @@ function assertBootstrapScope(name, stack, view) {
     JSON.stringify(grants) !==
     JSON.stringify(
       // A password-secret store has no IAM grant: its credential travels as a secret binding.
-      name === "postgres-secret-roles"
-        ? ["kv:read", "kv:write"]
-        : ["kv:read", "kv:write", "store:read", "store:write"],
+      // The project id counter is durable KV and lives in the store (`ActiveStore.kv`), so the
+      // bootstrap function holds no KV grant.
+      name === "postgres-secret-roles" ? [] : ["store:read", "store:write"],
     )
   )
     throw new Error(`Incorrect bootstrap grants in ${name}: ${grants}`);

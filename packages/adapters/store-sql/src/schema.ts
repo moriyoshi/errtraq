@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-const LATEST_VERSION = 8;
+const LATEST_VERSION = 9;
 
 /** Apply numbered migrations transactionally; reject databases newer than this code. */
 export async function migrate(
@@ -146,6 +146,11 @@ async function migrateLocked(
       version: 8,
       // M4k2: the per-day subject index manifest reference, compare-and-set on `version`.
       run: (db: SqlDatabase) => createSubjectManifestSchema(db, dialect),
+    },
+    {
+      version: 9,
+      // The durable KV facet (`store.kv`): erasure suppression, the project id counter, ...
+      run: (db: SqlDatabase) => createKvSchema(db, dialect),
     },
   ];
   for (const step of steps) {
@@ -430,4 +435,22 @@ export async function createSubjectManifestSchema(
     .addColumn("state", keyType)
     .addColumn("data", jsonType, (c) => c.notNull())
     .execute();
+}
+
+/** Version 9: the durable KV facet's table; `expires_at` is epoch milliseconds, null for no expiry. */
+export async function createKvSchema(
+  db: SqlDatabase,
+  dialect: SqlStoreDialect,
+): Promise<void> {
+  const { keyType, jsonType, integerType } = dialect;
+  await db.schema
+    .createTable("kv_entries")
+    .ifNotExists()
+    .addColumn("pk", keyType, (c) => c.primaryKey())
+    .addColumn("value", jsonType, (c) => c.notNull())
+    .addColumn("expires_at", integerType)
+    .execute();
+  await dialect.createIndex(db, "kv_entries_expiry", "kv_entries", [
+    "expires_at",
+  ]);
 }

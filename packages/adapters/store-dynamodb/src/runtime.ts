@@ -19,6 +19,7 @@ import {
 } from "./errors.js";
 import { eventRepository } from "./events.js";
 import { issueRepository } from "./issues.js";
+import { DynamoStoreKV } from "./kv.js";
 import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { backfillProjectOrgIndexes, projectRepository } from "./projects.js";
@@ -87,6 +88,11 @@ export class DynamoStore implements ActiveStore {
     )
       throw new Error("Invalid DynamoDB store endpoint");
     this.endpoint = url.origin;
+    this.kv = new DynamoStoreKV({
+      table: options.table,
+      request: (action, input) => this.request(action, input),
+      ...(options.clock ? { clock: options.clock } : {}),
+    });
     // Shared identifier limits apply to every write; other members forward bound to this store.
     // biome-ignore lint/correctness/noConstructorReturn: the guard proxy is the store every caller receives
     return withIdentifierLimits(this);
@@ -265,6 +271,8 @@ export class DynamoStore implements ActiveStore {
   releases: ActiveStore["releases"] = releaseRepository(this);
   meta: ActiveStore["meta"] = metaRepository(this);
   stats: IssueStatsRepo = statsRepository(this);
+  /** The durable KV facet: items under the `KV|` partition prefix of the store table. */
+  readonly kv: ActiveStore["kv"];
 }
 export function create({
   config,

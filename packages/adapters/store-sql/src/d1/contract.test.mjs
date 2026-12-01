@@ -6,8 +6,10 @@ import {
 import {
   activeStoreContract,
   archivalSuite,
+  FakeClock,
   federationSuite,
   housekeepingSuite,
+  kvContract,
   MemoryBlobStore,
 } from "@moriyoshi/errtraq-testing";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,6 +33,21 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("D1 proof store", () => {
     return store;
   };
   activeStoreContract(factory);
+  const kvClock = new FakeClock();
+  kvContract(
+    async () => {
+      const binding = createD1Proxy();
+      opened.push(binding);
+      const store = await create({
+        config: { accountId: "0123456789abcdef0123456789abcdef" },
+        bindings: { ERRTRAQ_STORE_D1: binding, clock: kvClock },
+        dependencies: {},
+      });
+      await store.migrate();
+      return store.kv;
+    },
+    { clock: kvClock, advance: (ms) => kvClock.advance(ms) },
+  );
   federationSuite(factory);
   archivalSuite(factory);
   housekeepingSuite(factory);

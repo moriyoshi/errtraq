@@ -28,7 +28,7 @@ By default each key is read from the Secret `errtraq-k8s-issuer-secrets`; overri
 | `ERRTRAQ_DATABASE_URL` | primary | api, bootstrap, consumer, cron, ingest |
 | `ERRTRAQ_ISSUER_SIGNING_KEY` | primary | issuer |
 | `ERRTRAQ_NATS_CREDENTIALS` | shared | consumer, cron, ingest |
-| `ERRTRAQ_REDIS_URL` | primary | bootstrap, ingest |
+| `ERRTRAQ_REDIS_URL` | primary | ingest |
 | `ERRTRAQ_S3_ACCESS_KEY_ID` | primary | api, consumer, cron, ingest |
 | `ERRTRAQ_S3_SECRET_ACCESS_KEY` | primary | api, consumer, cron, ingest |
 

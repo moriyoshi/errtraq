@@ -7,12 +7,13 @@ import { sqsQueue } from "@moriyoshi/errtraq-queue-sqs/stack";
 import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
 
 /**
- * The two KV groups on two backends (KV_MANAGED_PLAN section 16). `kv` (rate-limit windows, alert
+ * An explicit `durableKv` (KV_MANAGED_PLAN section 16). `kv` (rate-limit windows, alert
  * throttles) is an ElastiCache Serverless cache that the stack creates in the operator's VPC; the
  * durable group (the erasure suppression list and drain markers, the project id counter) is a
- * DynamoDB table under `durableKv`, because ElastiCache Serverless does not persist (it would
- * warn). Erasure by subject (`subjectIndex`) is on. The two backends use different adapters, so
- * their bindings do not collide (two `kv-redis` selections would).
+ * separate DynamoDB KV table under `durableKv`. Without `durableKv` the group is served by the
+ * active store (here the DynamoDB store, so the explicit table is optional);
+ * this stack keeps it to show the override. Erasure by subject (`subjectIndex`) is on. The two backends use different
+ * adapters, so their bindings do not collide (two `kv-redis` selections would).
  *
  * Only the functions that hold the cache join the VPC; a role with only durable rows (the cron
  * role hosting the erasure worker) keeps its internet egress. Warning: a function in the VPC loses

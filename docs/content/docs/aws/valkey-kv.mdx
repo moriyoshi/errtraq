@@ -30,12 +30,15 @@ The example stacks are:
 | Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify). Declared volatile. | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify). Declared persistent. |
 | Billing | Stored GB-hours plus ECPUs; no instance floor, so an idle small stack costs a few USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month, plus data-written charges (verify) |
 | Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
-| Use it for | Rate-limit windows and throttles, which tolerate loss | A KV that must keep what it was told, including [the durable group](/docs/stack-config/define-stack#the-two-kv-groups) |
+| Use it for | Rate-limit windows and throttles, which tolerate loss | A KV that must keep what it was told, for example as an explicit `durableKv` for [the durable group](/docs/stack-config/define-stack#the-two-kv-groups) |
 
-The durable KV group (the erasure suppression list and drain markers, the project id counter) must not be lost: a lost
-erasure suppression entry could let erased data be ingested again. Keep it off ElastiCache Serverless; validation warns
-when a volatile backend serves it. Two `kv-redis` selections cannot fill both KV slots in this version, so pair
-ElastiCache with a non-Redis `durableKv` (see `stacks/aws-elasticache-durable.ts`), or use MemoryDB. Prices are orders
+The durable KV group (the erasure suppression list and drain markers, the project id counter) must not be lost, and by
+default it is not on the cache at all: without a `durableKv`, the active store serves it (DynamoDB items, a SQL table
+or a Firestore collection), so ElastiCache Serverless can hold only the rate-limit windows and throttles. Name a
+`durableKv` only to put the group on a different backend (`durableKv: memorydbKv(...)`, or `dynamoKv()` as in
+`stacks/aws-elasticache-durable.ts`); validation warns when that explicit backend is volatile. Two `kv-redis`
+selections cannot fill both KV slots in this version, so ElastiCache with an explicit `durableKv` needs a non-Redis one.
+Prices are orders
 of magnitude only `(verify)`: check the AWS pricing calculator for your region before you choose. MemoryDB nodes bill
 from the moment the cluster exists.
 

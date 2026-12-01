@@ -85,11 +85,10 @@ describe("optional bootstrap role", () => {
     );
     expect(
       fn?.policies.map((p) => `${p.selection}:${p.capability}`).sort(),
-    ).toEqual(["kv:read", "kv:write", "store:read", "store:write"]);
-    expect(names(fn?.envBindings ?? [])).toEqual([
-      "ERRTRAQ_KV_TABLE",
-      "ERRTRAQ_STORE_TABLE",
-    ]);
+    ).toEqual(["store:read", "store:write"]);
+    // The project id counter is a durable-group key, served by the store's own KV facet: the
+    // bootstrap function holds the store alone and receives no KV binding.
+    expect(names(fn?.envBindings ?? [])).toEqual(["ERRTRAQ_STORE_TABLE"]);
     expect(fn?.secretBindings).toEqual([]);
     expect(fn?.secretReads).toEqual([]);
     // Nothing is added to the runtime functions.
@@ -129,7 +128,7 @@ describe("optional bootstrap role", () => {
     // The IAM connect grant is the same one the runtime roles use: no extra database access.
     expect(
       bootstrap?.policies.map((p) => `${p.selection}:${p.capability}`).sort(),
-    ).toEqual(["kv:read", "kv:write", "store:read", "store:write"]);
+    ).toEqual(["store:read", "store:write"]);
   });
   it("leaves runtime roles alone when adminSecret is configured but bootstrap is not", () => {
     const stack = {

@@ -38,6 +38,7 @@ export const infra: InfraDescriptor<z.infer<typeof secretModeSchema>> = {
     write: { primary: null },
     delete: { primary: null },
     "metadata-delete": { primary: null },
+    "kv-delete": { primary: null },
   },
   bindings: [],
 };

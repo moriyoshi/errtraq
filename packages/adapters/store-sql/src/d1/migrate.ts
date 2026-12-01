@@ -3,6 +3,7 @@ import { Kysely, sql } from "kysely";
 import { createIndexIfAbsent, type SqlStoreDialect } from "../dialect.js";
 import {
   createInitialSchema,
+  createKvSchema,
   createStatsSchema,
   createSubjectManifestSchema,
   type SqlDatabase,
@@ -94,7 +95,7 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     .prepare("SELECT coalesce(max(version),0) AS version FROM schema_version")
     .all<{ version: number }>();
   const initial = Number(row.results[0]?.version ?? 0);
-  if (initial > 8)
+  if (initial > 9)
     throw new UnsupportedSchemaVersionError(
       `Unsupported schema version ${initial}`,
     );
@@ -137,6 +138,7 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     () => capture((db) => createStatsSchema(db, d1StoreDialect)),
     async () => [raw("DROP TABLE IF EXISTS tokens")],
     () => capture((db) => createSubjectManifestSchema(db, d1StoreDialect)),
+    () => capture((db) => createKvSchema(db, d1StoreDialect)),
   ];
   for (let version = initial + 1; version <= steps.length; version++) {
     const commands = await steps[version - 1]?.();

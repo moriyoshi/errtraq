@@ -1,4 +1,4 @@
-import type { CreateContext } from "@moriyoshi/errtraq-core";
+import type { Clock, CreateContext } from "@moriyoshi/errtraq-core";
 import type { D1Binding } from "./d1/kysely.js";
 import { createD1Store } from "./d1/store.js";
 import { configSchema, D1_BINDING, type D1Config } from "./d1-stack.js";
@@ -23,5 +23,14 @@ export function create({ config, bindings }: CreateContext<D1Config>) {
   const binding = bindings[D1_BINDING];
   if (!isD1Binding(binding))
     throw new Error(`Missing D1 binding ${D1_BINDING}`);
-  return createD1Store(binding);
+  const clock = bindings.clock;
+  return createD1Store(
+    binding,
+    typeof clock === "object" &&
+      clock !== null &&
+      "now" in clock &&
+      typeof clock.now === "function"
+      ? (clock as Clock)
+      : undefined,
+  );
 }

@@ -1,5 +1,6 @@
 import type {
   ActiveStore,
+  Clock,
   CreateContext,
   Logger,
 } from "@moriyoshi/errtraq-core";
@@ -13,6 +14,7 @@ import { create as createDocument, field } from "./base.js";
 import { FirestoreSchemaError } from "./errors.js";
 import { eventRepository } from "./events.js";
 import { issueRepository } from "./issues.js";
+import { FirestoreStoreKV } from "./kv.js";
 import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { projectRepository } from "./projects.js";
@@ -38,6 +40,8 @@ const SCHEMA_PATH = "meta/schema";
 export interface FirestoreStoreOptions {
   client: FirestoreClient;
   logger?: Logger;
+  /** Time source of the durable KV facet's expiry (default: the system clock). */
+  clock?: Clock;
 }
 /**
  * Firestore active store. The layout, transactions and index requirements are documented in
@@ -59,6 +63,8 @@ export class FirestoreStore implements ActiveStore {
   releases: ActiveStore["releases"];
   meta: ActiveStore["meta"];
   stats: NonNullable<ActiveStore["stats"]>;
+  /** The durable KV facet: documents `kv/{key}` of the store's database. */
+  kv: ActiveStore["kv"];
   constructor(private readonly options: FirestoreStoreOptions) {
     const client = options.client;
     this.recordEvent = recordEvent(client);
@@ -69,6 +75,7 @@ export class FirestoreStore implements ActiveStore {
     this.releases = releaseRepository(client);
     this.meta = metaRepository(client);
     this.stats = statsRepository(client);
+    this.kv = new FirestoreStoreKV(client, options.clock);
     // biome-ignore lint/correctness/noConstructorReturn: the guard proxy is the store every caller receives
     return withIdentifierLimits(this);
   }
@@ -153,5 +160,11 @@ export function create({
         : {}),
     }),
     logger,
+    ...(typeof bindings.clock === "object" &&
+    bindings.clock !== null &&
+    "now" in bindings.clock &&
+    typeof bindings.clock.now === "function"
+      ? { clock: bindings.clock as Clock }
+      : {}),
   });
 }

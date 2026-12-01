@@ -163,7 +163,9 @@ describe("--bootstrap", () => {
   it("migrates, creates the org, project and DSN key once, and logs no DSN", async () => {
     const first = await run(["--bootstrap"], environment, ["bootstrap"]);
     expect(first.codes).toEqual([0]);
-    const stored = await first.instances.kv.get("bootstrap/errtraq-bootstrap");
+    const stored = await first.instances.store.kv.get(
+      "bootstrap/errtraq-bootstrap",
+    );
     expect(stored).toContain("https://");
     const dsn = (JSON.parse(stored ?? "{}") as { dsn: string }).dsn;
     expect(dsn).toMatch(/^https:\/\/[0-9a-f]+@ingest\.example\.com\//);
@@ -207,9 +209,13 @@ describe("--bootstrap", () => {
       return codes;
     };
     expect(await go()).toEqual([0]);
-    const before = await f.instances.kv.get("bootstrap/errtraq-bootstrap");
+    // The vault lives in the durable group, served by the store's KV facet.
+    const before = await f.instances.store.kv.get(
+      "bootstrap/errtraq-bootstrap",
+    );
+    expect(before).not.toBeNull();
     expect(await go()).toEqual([0]);
-    expect(await f.instances.kv.get("bootstrap/errtraq-bootstrap")).toBe(
+    expect(await f.instances.store.kv.get("bootstrap/errtraq-bootstrap")).toBe(
       before,
     );
   });

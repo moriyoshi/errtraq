@@ -37,10 +37,14 @@ describe("KV key families", () => {
 describe("durableKvOf", () => {
   const kv = { id: "kv" } as unknown as KV;
   const durable = { id: "durable" } as unknown as KV;
-  it("prefers the durable instance and falls back to kv", () => {
-    expect(durableKvOf({ kv, durableKv: durable })).toBe(durable);
-    expect(durableKvOf({ kv })).toBe(kv);
+  const facet = { id: "store-facet" } as unknown as KV;
+  it("prefers durableKv and falls back to the store's KV facet, never to kv", () => {
+    expect(durableKvOf({ durableKv: durable, store: { kv: facet } })).toBe(
+      durable,
+    );
+    expect(durableKvOf({ store: { kv: facet } })).toBe(facet);
     expect(durableKvOf({ durableKv: durable })).toBe(durable);
+    expect(durableKvOf({ ...{ kv }, store: { kv: facet } })).toBe(facet);
     expect(durableKvOf({})).toBeUndefined();
   });
 });

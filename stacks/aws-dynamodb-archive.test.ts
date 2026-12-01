@@ -1,6 +1,7 @@
 import { s3TablesArchive } from "@moriyoshi/errtraq-archive-iceberg/stack";
 import {
   deployedPlan,
+  deriveAccess,
   deriveDeployment,
   resolveStack,
   type StackConfig,
@@ -205,5 +206,49 @@ describe("DynamoDB stack with the S3 Tables archive (M4i)", () => {
         threads: 2,
       },
     });
+  });
+
+  it("gives the archive role the KV-scoped delete, not the metadata deletes, for the durable group", () => {
+    // `kv` is not the durable group's home: without `durableKv` the store serves it (16.8), and the
+    // archive role deletes the erasure drain markers there. Before the durable default changed,
+    // the archive role held no store metadata-delete (its KV delete went to the `kv` selection),
+    // and it must not gain one now.
+    const subjectIndex = {
+      suppressionSecretId:
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/erasure-AbCdEf",
+      peppers: [
+        {
+          id: "p1",
+          secretId:
+            "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/pepper-1-AbCdEf",
+        },
+      ],
+      writePepper: "p1",
+    };
+    const stack = resolveStack({ ...raw, subjectIndex });
+    expect(validateStack(stack)).toEqual([]);
+    const held = (resolved: ReturnType<typeof resolveStack>) =>
+      deriveAccess(resolved)
+        .grants.filter(
+          (grant) =>
+            grant.functionId === "archive" && grant.selection === "store",
+        )
+        .map((grant) => grant.capability);
+    const archive = held(stack);
+    expect(archive).toContain("kv-delete");
+    expect(archive).not.toContain("metadata-delete");
+    expect(archive).toContain("delete");
+    // A store that declares no kv-delete falls back to the wider metadata-delete.
+    const { "kv-delete": _kvDelete, ...capabilities } =
+      raw.store.infra.capabilities;
+    const fallback = held(
+      resolveStack({
+        ...raw,
+        subjectIndex,
+        store: { ...raw.store, infra: { ...raw.store.infra, capabilities } },
+      }),
+    );
+    expect(fallback).toContain("metadata-delete");
+    expect(fallback).not.toContain("kv-delete");
   });
 });

@@ -28,8 +28,8 @@ export default defineStack({
 | `store` | yes | Active store adapter: `sqlite`, `postgres`, `mysql`, `libsql`, `d1Store`, `dynamoStore` or `firestoreStore`. See [adapters](/docs/adapters). |
 | `queue` | yes | `memoryQueue`, `sqsQueue`, `pubsubQueue`, `natsQueue` or `cloudflareQueue`; the cloud queues take `{ mode: "shared" or "per-topic" }`. |
 | `blob` | yes | `fsBlob`, `s3Blob`, `gcsBlob` or `r2Blob`. |
-| `kv` | yes | `memoryKv`, `dynamoKv`, `firestoreKv`, `d1Kv`, `redisKv`, `natsKv`, `elasticacheKv`, `memorydbKv` or `memorystoreKv`. Holds the throttles and caches (rate limits, alert markers) and, without `durableKv`, the durable keys too. |
-| `durableKv` | no | A second KV selection for the [durable group](#the-two-kv-groups): the erasure suppression list and drain markers and the project id counter. Absent means `kv` serves them. |
+| `kv` | yes | `memoryKv`, `dynamoKv`, `firestoreKv`, `d1Kv`, `redisKv`, `natsKv`, `elasticacheKv`, `memorydbKv` or `memorystoreKv`. Holds the throttles and caches (rate limits, alert markers). |
+| `durableKv` | no | A second KV selection for the [durable group](#the-two-kv-groups): the erasure suppression list and drain markers and the project id counter. Absent means the active store serves them (it keeps them in a table or collection of its own, so there is nothing to add). |
 | `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone, AWS Lambda and Kubernetes (see [archive on Kubernetes](/docs/kubernetes/archive)); on Cloudflare Workers use `r2CatalogArchive` (the native engine). Cloud Run rejects an archive. |
 | `signer` | with the `issuer` role | The [token issuer](/docs/auth/machine-clients)'s signing key: `awsKmsSigner()` (AWS Lambda), `gcpKmsSigner({ projectId, location })` (Cloud Run), `secretSigner({ secret })` (Cloudflare Workers and Kubernetes; the standalone platform takes its signing key in its own `tokenIssuer` setting) or, on Kubernetes, `existingAwsKmsSigner()` and `existingGcpKmsSigner()` for a key you created. Present exactly when the platform deploys the `issuer` role; only that role receives its grant or secret. |
 | `providers` | for cloud | Terraform providers: `source`, `version`, optional `region` and `tags`. |
@@ -47,20 +47,31 @@ summary of the resolved bindings.
 
 ## The two KV groups
 
-Everything errtraq keeps in the KV port falls into one of two groups, and you can put them on different backends.
+Everything errtraq keeps in the KV port falls into one of two groups. The volatile group goes to `kv`; the durable group goes to the active store unless you name a `durableKv`.
 
 | Group | Keys | Losing it | Slot |
 | --- | --- | --- | --- |
-| Durable | the erasure suppression list (`erasure-suppress/`) and drain markers (`erasure-drain/`), the project id counter (`bootstrap:project-id`) and the bootstrap DSN vault of the Kubernetes and Cloudflare platforms | an erased subject's queued deliveries are indexed again; ids restart (the allocator probes, so it recovers) | `durableKv`, else `kv` |
+| Durable | the erasure suppression list (`erasure-suppress/`) and drain markers (`erasure-drain/`), the project id counter (`bootstrap:project-id`) and the bootstrap DSN vault of the Kubernetes and Cloudflare platforms | an erased subject's queued deliveries are indexed again; ids restart (the allocator probes, so it recovers) | the active store, or `durableKv` when you name one |
 | Volatile | the ingest rate window, the rate-rejection counters and markers, the alert throttle and frequency markers | a rate window restarts, or a duplicate alert is sent inside its throttle window | `kv` |
 
-Each KV selection declares whether it persists (`kvPersistence`): `dynamoKv`, `firestoreKv`, `d1Kv`, `memorydbKv` and
-`natsKv` with file storage are persistent; `memoryKv`, `elasticacheKv`, `memorystoreKv` and `natsKv` with memory storage
-are volatile; a plain `redisKv` is undeclared (your server decides). `errtraq` warns (it never fails validation) when
-the durable group is served by a backend that is not persistent: always when you named it in `durableKv`, and for the
-`kv` fallback when the stack has a `subjectIndex`. The warning prints on stderr as `Warning: <path>: <message>`.
+Every active store (`sqlite`, `postgres`, `mysql`, `libsql`, `d1Store`, `dynamoStore`, `firestoreStore`) is persistent and
+serves the durable group from a `kv_entries` table, DynamoDB items under the `KV|` key prefix, or a Firestore `kv`
+collection, so by default the durable keys survive anything that the store survives and no extra backend is needed. The
+volatile `kv` can then be a cache such as `elasticacheKv` without risk to erasure.
+
+Name a `durableKv` only to move the durable group elsewhere (for example onto MemoryDB). Each KV selection declares
+whether it persists (`kvPersistence`): `dynamoKv`, `firestoreKv`, `d1Kv`, `memorydbKv` and `natsKv` with file storage
+are persistent; `memoryKv`, `elasticacheKv`, `memorystoreKv` and `natsKv` with memory storage are volatile; a plain
+`redisKv` is undeclared (your server decides). `errtraq` warns (it never fails validation) when an explicit `durableKv`
+is not persistent. The warning prints on stderr as `Warning: <path>: <message>`.
+
+<Callout type="warn">
+  A stack deployed before this default existed kept the durable keys in `kv`. They are not migrated: the new code reads
+  and writes them in the store. Nothing is in production yet; if you have such a stack, finish pending erasures first.
+</Callout>
 
 ```ts
+// Optional: an explicit durable backend (the default is the active store).
 // ElastiCache for the windows and throttles, DynamoDB for what must not reset.
 kv: elasticacheKv({ region, vpc }),
 durableKv: dynamoKv(),

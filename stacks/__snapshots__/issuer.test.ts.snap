@@ -1160,6 +1160,10 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
         {
           "collection": "statsHours",
           "field": "expiresAt"
+        },
+        {
+          "collection": "kv",
+          "field": "expireAt"
         }
       ]
     }

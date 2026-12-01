@@ -57,12 +57,11 @@ export async function openDeployedStack(
   if (!fn) throw new Error("Stack has no ingest function");
   const plan = deployedPlan(stack, fn.id);
   plan.selections = plan.selections.filter(
-    (selection) =>
-      !selection.path.includes(".") &&
-      (selection.kind === "store" || selection.path === "kv"),
+    (selection) => !selection.path.includes(".") && selection.kind === "store",
   );
-  // The project id counter is a durable-group key: with a `durableKv` the operator opens that
-  // selection instead (the ingest function does not hold it, so it comes from one that does).
+  // The project id counter is a durable-group key. Without a `durableKv` the store's own KV
+  // facet holds it; with one the operator opens that selection too (the ingest function does not
+  // hold it, so it comes from a function that does).
   if (stack.durableKv) {
     const holder = deriveDeployment(stack)
       .functions.map((item) => deployedPlan(stack, item.id))
@@ -74,24 +73,23 @@ export async function openDeployedStack(
       ?.selections.find((selection) => selection.path === "durableKv");
     if (!holder)
       throw new Error("No function holds the durable KV (durableKv)");
-    plan.selections = [
-      ...plan.selections.filter((selection) => selection.kind === "store"),
-      holder,
-    ];
+    plan.selections = [...plan.selections, holder];
   }
   const storePath = plan.selections.find(
     (selection) => selection.kind === "store",
   )?.path;
-  const kvPath = plan.selections.find(
-    (selection) => selection.kind === "kv",
-  )?.path;
+  const kvPath = stack.durableKv
+    ? plan.selections.find((selection) => selection.kind === "kv")?.path
+    : undefined;
   if (
     !storePath ||
-    !kvPath ||
-    plan.selections.length !== 2 ||
+    (stack.durableKv && !kvPath) ||
+    plan.selections.length !== (stack.durableKv ? 2 : 1) ||
     plan.selections.some((selection) => Object.keys(selection.dependsOn).length)
   )
-    throw new Error("Bootstrap requires independent store and KV selections");
+    throw new Error(
+      "Bootstrap requires independent store and durable KV selections",
+    );
   plan.queueConsumers = [];
   plan.topics = {};
   // The operator's own credentials stand in for the metadata server, in the CLI only.
@@ -119,9 +117,10 @@ export async function openDeployedStack(
         )
       : undefined,
   );
+  const store = built.instances.get(storePath) as ActiveStore;
   return {
-    store: built.instances.get(storePath) as ActiveStore,
-    kv: built.instances.get(kvPath) as KV,
+    store,
+    kv: kvPath ? (built.instances.get(kvPath) as KV) : store.kv,
     close: () => built.close(),
   };
 }

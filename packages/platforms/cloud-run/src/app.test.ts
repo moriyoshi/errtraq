@@ -349,8 +349,9 @@ describe("erasure by subject (M4k3)", () => {
       verifyCron,
       adapters: { store, blob, queue: new MemoryQueue() },
       subjectIndex,
-      secretSource,
     });
+    // Without the secret source the function cannot build the subject runtime, and since every
+    // function holds the store (and its KV facet) the adapters alone no longer tell.
     expect((await without(cron("erasure-worker"))).status).toBe(404);
     // The housekeeping job (`retention`) is hosted on every cron role: the full sweep without an
     // archive, with or without a subject index.

@@ -1858,15 +1858,18 @@ describe("infrastructure model", () => {
       ).toBe(false);
       const v = withSubjectIndex(stack());
       expect(validateStack(v)).toEqual([]);
+      // The durable group (the suppression list) is served by the store's KV facet, so the rows
+      // are store grants and the volatile `kv` gains none of them.
       expect(grantsOf(v, "api")).toEqual(
-        expect.arrayContaining(["kv.read.primary", "kv.write.primary"]),
+        expect.arrayContaining(["store.read.primary", "store.write.primary"]),
       );
+      expect(grantsOf(v, "api")).not.toContain("kv.write.primary");
       expect(grantsOf(v, "api")).not.toContain("blob.write.subject-index");
       // The direct consumer appends index entries, reads the suppression list and deletes the
       // committed event of a suppressed delivery; it never writes the list.
       expect(grantsOf(v, "consumer")).toEqual(
         expect.arrayContaining([
-          "kv.read.primary",
+          "store.read.primary",
           "blob.write.subject-index",
           "store.delete.primary",
         ]),
@@ -1879,7 +1882,7 @@ describe("infrastructure model", () => {
       const v = withSubjectIndex(stack());
       expect(grantsOf(v, "cron")).toEqual(
         expect.arrayContaining([
-          "kv.delete.primary",
+          "store.metadata-delete.primary",
           "store.delete.primary",
           ...["read", "write", "delete", "list"].map(
             (capability) => `blob.${capability}.subject-index`,
@@ -1957,15 +1960,14 @@ describe("infrastructure model", () => {
       ]);
       expect(grantsOf(v, "archive")).toEqual(
         expect.arrayContaining([
-          "kv.read.primary",
-          "kv.write.primary",
-          "kv.delete.primary",
+          "store.read.primary",
+          "store.write.primary",
+          "store.metadata-delete.primary",
           "blob.list.subject-index",
         ]),
       );
       // The cron role no longer hosts it and holds no erasure grants.
       expect(grantsOf(v, "cron")).not.toContain("blob.write.subject-index");
-      expect(grantsOf(v, "cron")).not.toContain("kv.delete.primary");
     });
     it("grants the suppression secret and every pepper to the roles that build the runtime", () => {
       const v = withSubjectIndex(stack());

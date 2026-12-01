@@ -392,6 +392,12 @@ export interface ActiveStore {
   meta: MetaRepo;
   /** Per-issue hourly counts and tag facets; methods reject when unsupported. */
   stats: IssueStatsRepo;
+  /**
+   * The durable KV facet: the same `KV` contract, held in the store's own persistent medium. It
+   * serves the durable key group (erasure suppression and drain markers, the project id counter,
+   * the bootstrap vault; see `kv-groups.ts`) when a stack has no `durableKv` selection.
+   */
+  kv: KV;
   capabilities: {
     lastSeenRangeOnOtherSort: boolean;
     textSearch: boolean;

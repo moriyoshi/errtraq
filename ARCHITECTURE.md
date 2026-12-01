@@ -88,6 +88,7 @@ interface ActiveStore {
   events: EventRepo;
   releases: ReleaseRepo;      // releases (by id and version), artifact bundles, debug-id index
   meta: MetaRepo;             // ArchiveState and ErasureRequest records, compare-and-set on version
+  kv: KV;                     // durable KV facet: the durable key group (see "Small ports"); same contract as the KV adapters
   capabilities: { textSearch: boolean; lastSeenRangeOnOtherSort: boolean };
   migrate(): Promise<void>;
 }
@@ -309,19 +310,23 @@ markers; `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-na
 KV uses split into two groups (`kv-groups.ts` classifies every key family; see `.agents-docs/KV_MANAGED_PLAN.md`
 section 16). The **durable** group holds data that must not reset: the erasure suppression list (`erasure-suppress/`)
 and drain markers (`erasure-drain/`), the project id counter and the bootstrap DSN vault. The **volatile** group holds
-throttles and caches (`ingest-rate:`, `rate:`, `alert:`), which a restart merely resets. The stack's optional
-`durableKv` slot (a second KV selection, Terraform module `durable_kv`) serves the durable group; absent, `kv` serves
-both and nothing changes. Each KV selection declares `capabilities.kvPersistence` (`persistent`, `volatile` or
-`unknown`); `stackWarnings` (not `validateStack`, which only returns errors) warns when the durable group lands on a
-non-persistent backend: always when `durableKv` names one, and for the `kv` fallback when the stack has a
-`subjectIndex`. The requirement rows carry `group: "durable"`, which `accessRequirements` maps to `durableKv` when the
-slot exists, so a role holding only durable rows (the archive role, a cron role that only hosts the erasure worker)
-receives no `kv`; platforms resolve the durable instance with `durableKvOf(adapters)` and pass it to the subject
-runtime, the erasure host and the project id allocation. Two selections of one adapter family cannot take both slots
-(their environment bindings collide, rejected in validation). Persistence of each backend: `kv-memory` volatile;
-`kv-dynamodb`, `kv-firestore` and `kv-d1` persistent (D1, not the eventually consistent Workers KV, which would not
-suit erasure); `elasticacheKv` and `memorystoreKv` volatile; `memorydbKv` persistent; plain `redisKv` unknown;
-`kv-nats` persistent with file storage.
+throttles and caches (`ingest-rate:`, `rate:`, `alert:`), which a restart merely resets. The durable group is served
+by the **active store**: `ActiveStore.kv` is a `KV` held in the store's own persistent medium (a `kv_entries` table on
+SQL and D1, items under the `KV|` partition prefix in the DynamoDB store table, documents `kv/{key}` in Firestore, a
+`MemoryKV` in the in-memory fake), and the `activeStoreContract` runs the KV contract against it. The stack's optional
+`durableKv` slot (a second KV selection, Terraform module `durable_kv`) overrides that default; `kv` serves the volatile
+group only. Each KV selection declares `capabilities.kvPersistence` (`persistent`, `volatile` or `unknown`);
+`stackWarnings` (not `validateStack`, which only returns errors) warns only when an explicit `durableKv` is not
+persistent. The requirement rows carry `group: "durable"`, which `accessRequirements` maps to `durableKv` when the slot
+exists and to the `store` selection otherwise (a durable delete is the store's `kv-delete` when it declares one, a policy scoped to the KV items alone, and falls
+back to the wider `metadata-delete` when it does not), so a function holding
+durable rows gets them from the store module; platforms resolve the durable instance with `durableKvOf(adapters)`
+(`durableKv ?? store.kv`) and pass it to the subject runtime, the erasure host and the project id allocation. Keys the
+durable group wrote to `kv` before this default are not migrated (nothing was in production). Two selections of one
+adapter family cannot take both KV slots (their environment bindings collide, rejected in validation). Persistence of
+each KV backend: `kv-memory` volatile; `kv-dynamodb`, `kv-firestore` and `kv-d1` persistent (D1, not the eventually
+consistent Workers KV, which would not suit erasure); `elasticacheKv` and `memorystoreKv` volatile; `memorydbKv`
+persistent; plain `redisKv` unknown; `kv-nats` persistent with file storage.
 
 KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry, that a counter
 with a bad stored value is refused, that a live counter keeps its expiry and that a `put` without `ttlSec` clears it): `increment` applies `ttlSec` only when it creates the counter, so a

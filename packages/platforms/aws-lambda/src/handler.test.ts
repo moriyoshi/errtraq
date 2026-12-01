@@ -937,15 +937,27 @@ it("runs the erasure worker on the cron role without an archive, and not where t
   });
   const after = await runtime.service.get(boot.project.id, request.id);
   expect(after?.state).not.toBe("received");
-  // A cron function of a stack with an archive gets no subject adapters and just logs.
+  // A cron function without the subject-index secret source hosts no erasure worker: it logs.
+  // (Every function holds the store, so the adapters alone no longer tell.)
   const bare = createHandler({
     roles: ["cron"],
     http: [],
     adapters: { store, blob, queue },
     subjectIndex: SUBJECT_INDEX,
+    logger,
+  });
+  // A cron function of a stack with an archive does not host it either, secrets or not.
+  const archived = createHandler({
+    roles: ["cron"],
+    http: [],
+    stackArchive: true,
+    adapters: { store, blob, queue },
+    subjectIndex: SUBJECT_INDEX,
+    createSubjectIndex: createParquetSubjectIndex,
     secretSource,
     logger,
   });
+  await archived({ job: "erasure-worker" });
   await bare({ job: "erasure-worker" });
   expect(logger.warn).toHaveBeenCalledWith("Cron job not implemented", {
     job: "erasure-worker",

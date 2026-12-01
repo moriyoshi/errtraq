@@ -41,6 +41,9 @@ const ERASURE_HOST = {
   archive_states: WRITE_ROWS,
   erasures: SELECT_UPDATE,
   subject_manifests: WRITE_ROWS,
+  // The durable KV facet (`store.kv`): the worker's host reads, writes and deletes the erasure
+  // suppression and drain markers; every write also sweeps a few expired rows, hence DELETE.
+  kv_entries: FULL,
 } as const satisfies TablePrivileges;
 /** Tables the record transaction (`recordEvent`, `recordEvents`) writes, for both write roles. */
 const RECORD_TABLES = {
@@ -77,10 +80,12 @@ const STATIC_PRIVILEGES: Readonly<
     projects: SELECT,
     bundle_debug_ids: SELECT,
     bundles: SELECT,
+    // The durable KV facet: the consumer only reads the erasure suppression list.
+    kv_entries: SELECT,
   },
   // The grouped-mode record handler: `issues.get`, `recordEvents`, the project (rate limits,
   // readiness).
-  record: { ...RECORD_TABLES, projects: SELECT },
+  record: { ...RECORD_TABLES, projects: SELECT, kv_entries: SELECT },
   // The notifier loads the project, the organization, the issue and the event; it writes nothing.
   notifier: {
     projects: SELECT,
@@ -117,6 +122,8 @@ const API_PRIVILEGES: TablePrivileges = {
   bundles: WRITE_ROWS,
   bundle_debug_ids: SELECT_INSERT,
   erasures: SELECT_INSERT,
+  // The durable KV facet: the API writes the erasure suppression list (and sweeps expired rows).
+  kv_entries: FULL,
 };
 /** Bundle cleanup (`bundle-cleanup.ts`): what the cron role runs on every stack. */
 const CRON_ALWAYS: TablePrivileges = {

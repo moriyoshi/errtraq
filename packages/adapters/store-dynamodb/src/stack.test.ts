@@ -15,6 +15,15 @@ describe("DynamoDB store deployment configuration", () => {
       infra.capabilities.delete?.primary,
     );
   });
+  it("scopes durable KV deletion to its own policy output", () => {
+    expect(infra.capabilities["kv-delete"]?.primary).toEqual(
+      out("policies", "kv-delete", "primary"),
+    );
+    for (const other of ["metadata-delete", "delete", "write"])
+      expect(infra.capabilities["kv-delete"]?.primary).not.toEqual(
+        infra.capabilities[other]?.primary,
+      );
+  });
   it("scopes grouped-consumer project reads to a distinct policy output", () => {
     expect(infra.capabilities["project-read"]?.primary).toEqual(
       out("policies", "project-read", "primary"),

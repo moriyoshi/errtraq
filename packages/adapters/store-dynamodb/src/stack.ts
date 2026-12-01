@@ -56,6 +56,9 @@ export const infra: InfraDescriptor<Config> = {
     "metadata-delete": {
       primary: out("policies", "metadata-delete", "primary"),
     },
+    // The store's durable KV facet (`KV|*` items): a delete scoped to them alone, so a role that
+    // only removes durable KV entries does not hold the metadata deletes.
+    "kv-delete": { primary: out("policies", "kv-delete", "primary") },
   },
   bindings: [
     {

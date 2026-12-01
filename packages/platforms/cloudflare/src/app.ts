@@ -73,7 +73,7 @@ export interface HandlerOptions {
     blob?: BlobStore;
     queue?: Queue;
     kv?: KV;
-    /** The durable KV group (erasure, project id counter); absent means `kv` serves it. */
+    /** The durable KV group (erasure, project id counter); absent means the active store's KV facet (`store.kv`) serves it. */
     durableKv?: KV;
     /**
      * Selected archive (the native one, M6k5). The `archive` role runs the per-project worker, the
@@ -209,6 +209,17 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
   const subjects = (() => {
     const config = options.subjectIndex;
     if (!config) return undefined;
+    // Every function holds the store, and with it the durable KV facet, so the adapters no longer
+    // tell which functions use erasure: the roles do (the cron role hosts the worker only
+    // in a stack without an archive).
+    if (
+      !needsSubjects &&
+      !(
+        roles.includes("cron") &&
+        !(options.stackArchive ?? roles.includes("archive"))
+      )
+    )
+      return undefined;
     const ready =
       options.secretSource &&
       adapters.store &&
@@ -562,7 +573,7 @@ function defaultCron(
       : undefined,
     erasureHost?.worker,
   );
-  // Either KV group may be a kv-d1 (the durable group has its own instance when `durableKv` is set).
+  // The volatile `kv` and an explicit `durableKv` may be a kv-d1; the store's own KV facet needs no sweep.
   const expiring = [adapters.kv, adapters.durableKv].filter(
     (kv, index, all): kv is KV & ExpiringKV =>
       kv !== undefined && isExpiringKV(kv) && all.indexOf(kv) === index,

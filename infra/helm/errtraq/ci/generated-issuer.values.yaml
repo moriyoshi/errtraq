@@ -9,7 +9,6 @@ bootstrap:
     ERRTRAQ_BOOTSTRAP_ORG_SLUG: "default"
     ERRTRAQ_BOOTSTRAP_PROJECT_SLUG: "default"
     ERRTRAQ_BOOTSTRAP_SECRET_NAME: "errtraq-bootstrap"
-    ERRTRAQ_KV_REDIS_SECRET: "ERRTRAQ_REDIS_URL"
     ERRTRAQ_LOG_LEVEL: "info"
     ERRTRAQ_POSTGRES_SECRET: "ERRTRAQ_DATABASE_URL"
     ERRTRAQ_PUBLIC_INGEST_URL: "https://ingest.example.com"
@@ -21,7 +20,6 @@ bootstrap:
       memory: "256Mi"
   secrets:
     - "ERRTRAQ_DATABASE_URL"
-    - "ERRTRAQ_REDIS_URL"
   workload: "bootstrap"
 cronJobs:
   bundle-cleanup:
@@ -84,7 +82,6 @@ secrets:
     - name: "ERRTRAQ_REDIS_URL"
       purpose: "primary"
       workloads:
-        - "bootstrap"
         - "ingest"
     - name: "ERRTRAQ_S3_ACCESS_KEY_ID"
       purpose: "primary"

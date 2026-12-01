@@ -44,6 +44,7 @@ export const infra: InfraDescriptor<SqliteStackConfig> = {
     write: { primary: null },
     delete: { primary: null },
     "metadata-delete": { primary: null },
+    "kv-delete": { primary: null },
   },
   resources: { primary: "local" },
 };

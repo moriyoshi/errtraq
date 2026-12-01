@@ -1,11 +1,13 @@
 import {
   assertStatsRange,
+  type Clock,
   withIdentifierLimits,
 } from "@moriyoshi/errtraq-core";
 import { Kysely } from "kysely";
 import type { SqlDatabase } from "../schema.js";
 import { createSqlStore } from "../store.js";
 import { bundleOperations } from "./bundles.js";
+import { d1Kv } from "./kv.js";
 import { type D1Binding, D1Dialect } from "./kysely.js";
 import { d1StoreDialect, migrateD1 } from "./migrate.js";
 import {
@@ -19,13 +21,14 @@ import { recordD1 } from "./record.js";
 import { migrateRecordSchema } from "./record-schema.js";
 
 /** D1 store over a Workers binding. Migrations are explicit (`migrate()`), never run on construction. */
-export function createD1Store(binding: D1Binding) {
+export function createD1Store(binding: D1Binding, clock?: Clock) {
   const db: SqlDatabase = new Kysely({ dialect: new D1Dialect(binding) });
   const shared = createSqlStore({ db, dialect: d1StoreDialect });
   const sharedStats = shared.stats;
   if (!sharedStats) throw new Error("SQL store statistics are unavailable");
   return withIdentifierLimits({
     ...shared,
+    kv: d1Kv(binding, clock),
     async migrate() {
       await migrateD1(binding);
       await migrateRecordSchema(binding);

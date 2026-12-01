@@ -433,7 +433,7 @@ describe("standalone erasure by subject", () => {
     const queue = Object.assign(new MemoryQueue(), { idle: async () => true });
     const boot = await bootstrapProject({
       store,
-      kv,
+      kv: store.kv,
       ids: new DeterministicIdGen(),
       orgSlug: "default",
       projectSlug: "default",
@@ -461,7 +461,8 @@ describe("standalone erasure by subject", () => {
       secrets: secretSource,
       store,
       blobs: blob,
-      kv,
+      // The durable group is served by the store's own KV facet.
+      kv: store.kv,
       clock: { now: () => toTimestamp(new Date()) },
     });
     try {

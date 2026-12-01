@@ -61,7 +61,10 @@ describe("Firestore statistics layout", () => {
     expect(
       infra.inputs({ projectId: "p", location: "us" }, {} as never),
     ).toMatchObject({
-      ttl_policies: [{ collection: "statsHours", field: "expiresAt" }],
+      ttl_policies: [
+        { collection: "statsHours", field: "expiresAt" },
+        { collection: "kv", field: "expireAt" },
+      ],
     });
   });
 });

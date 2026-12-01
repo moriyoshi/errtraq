@@ -15,11 +15,12 @@ const network = requiredEnv("ERRTRAQ_GCP_NETWORK");
 const subnetwork = requiredEnv("ERRTRAQ_GCP_SUBNETWORK");
 
 /**
- * The two KV groups on two backends (KV_MANAGED_PLAN section 16). `kv` (rate-limit windows, alert
+ * An explicit `durableKv` (KV_MANAGED_PLAN section 16). `kv` (rate-limit windows, alert
  * throttles) is a Memorystore for Valkey instance that the stack creates on the operator's
  * network; the durable group (the erasure suppression list and drain markers, the project id
- * counter) is Firestore under `durableKv`, because Memorystore is created without persistence (it
- * would warn). Erasure by subject (`subjectIndex`) is on.
+ * counter) is a separate Firestore KV database under `durableKv`. Without `durableKv` the active
+ * store (Firestore here) serves the group, so the override is optional; this stack keeps it to
+ * show it. Erasure by subject (`subjectIndex`) is on.
  *
  * Warning: Cloud NAT is off by default and errtraq creates none; see `stacks/gcp-memorystore.ts`.
  */

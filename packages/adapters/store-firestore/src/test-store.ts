@@ -1,3 +1,4 @@
+import type { Clock } from "@moriyoshi/errtraq-core";
 import {
   type FirestoreClient,
   FirestoreRestClient,
@@ -22,6 +23,7 @@ export interface Harness {
 export function makeFakeStore(
   options: FakeFirestoreOptions = {},
   attempts = 400,
+  clock?: Clock,
 ): Harness {
   const fake = new FakeFirestore({ indexes: compositeIndexes, ...options });
   const client = new FirestoreRestClient({
@@ -33,7 +35,12 @@ export function makeFakeStore(
   });
   const queries: Query[] = [];
   client.onQuery = (q) => queries.push(q);
-  return { store: new FirestoreStore({ client }), fake, client, queries };
+  return {
+    store: new FirestoreStore({ client, ...(clock ? { clock } : {}) }),
+    fake,
+    client,
+    queries,
+  };
 }
 export type { FirestoreClient, RawDocument };
 export { shapeOfQuery };
