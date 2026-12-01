@@ -140,9 +140,11 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     return { from: clamp(mid(B), A), to: clamp(mid(A), B) };
   });
 
-  // Fan-out: edges leaving the left or right side of one node share a single port and run as one
-  // trunk that branches, instead of leaving as parallel lines. The trunk keeps one edge straight
-  // when it can (the straight edge nearest the middle of the node). Two-way edges stay separate.
+  // Fan-out: edges leaving the left or right side of one node that would bend share a single port
+  // and run as one trunk that branches, instead of leaving as parallel lines. The trunk carries at
+  // most one edge that can run straight (the one nearest the middle of the node), so it stays
+  // straight to that target; other straight edges keep ports of their own. Two-way edges stay
+  // separate.
   const fans = new Map<string, number[]>();
   spec.edges.forEach((e, i) => {
     const s = sides[i] as { from: Side; to: Side };
@@ -161,8 +163,12 @@ function route(spec: DiagramSpec, boxes: Map<string, Box>): Routed[] {
     const straight = list
       .filter((i) => w(i).from === w(i).to)
       .sort((p, q) => Math.abs(w(p).from - midA) - Math.abs(w(q).from - midA));
+    const bending = list.filter((i) => w(i).from !== w(i).to);
+    const members =
+      straight.length > 0 ? [...bending, straight[0] as number] : bending;
+    if (bending.length === 0 || members.length < 2) continue;
     const y = straight.length > 0 ? w(straight[0] as number).from : midA;
-    for (const i of list) {
+    for (const i of members) {
       w(i).from = y;
       fanOf.set(i, k);
     }
@@ -306,25 +312,61 @@ function junctions(routed: Routed[]): Pt[] {
   return dots;
 }
 
-/** The runs of a fan-out edge that no other edge of the fan shares; its label goes there. */
+/**
+ * The runs of a fan-out edge where its label may go: the parts no other labelled edge of the fan
+ * runs along. Segments are first cut where another edge of the fan branches off, so the straight
+ * edge of a fan gets its own run after the junction.
+ */
 function ownRuns(r: Routed, routed: Routed[]): Pt[][] {
   if (!r.fan) return [r.pts];
-  const others = routed.filter((o) => o !== r && o.fan === r.fan);
+  const fan = routed.filter((o) => o !== r && o.fan === r.fan);
+  const labelled = fan.filter((o) => o.edge.label);
+  const along = (P: Pt, o: Routed) =>
+    o.pts.some((_, k) =>
+      k + 1 < o.pts.length
+        ? onSegment(P, o.pts[k] as Pt, o.pts[k + 1] as Pt)
+        : false,
+    );
   const runs: Pt[][] = [];
   for (let j = 0; j + 1 < r.pts.length; j++) {
     const a = r.pts[j] as Pt;
     const b = r.pts[j + 1] as Pt;
-    const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const shared = others.some((o) =>
-      o.pts.some((_, k) =>
-        k + 1 < o.pts.length
-          ? onSegment(mid, o.pts[k] as Pt, o.pts[k + 1] as Pt)
-          : false,
-      ),
-    );
-    if (!shared) runs.push([a, b]);
+    const horizontal = Math.abs(a[1] - b[1]) < 0.5;
+    const k = horizontal ? 0 : 1;
+    const cuts = fan
+      .flatMap((o) => o.pts)
+      .filter((P) => onSegment(P, a, b))
+      .map((P) => P[k]);
+    const stops = [...new Set([a[k], b[k], ...cuts])].sort((p, q) => p - q);
+    for (let s = 0; s + 1 < stops.length; s++) {
+      const lo = stops[s] as number;
+      const hi = stops[s + 1] as number;
+      if (hi - lo < 0.5) continue;
+      const P: Pt = horizontal ? [lo, a[1]] : [a[0], lo];
+      const Q: Pt = horizontal ? [hi, a[1]] : [a[0], hi];
+      const mid: Pt = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      if (!labelled.some((o) => along(mid, o))) runs.push([P, Q]);
+    }
   }
-  return runs.length > 0 ? runs : [r.pts];
+  // Join pieces that continue one another in a straight line, so a label can span a junction.
+  const joined: Pt[][] = [];
+  for (const run of runs) {
+    const prev = joined[joined.length - 1];
+    const [P, Q] = run as [Pt, Pt];
+    const end = prev?.[1];
+    const start = prev?.[0];
+    if (
+      prev &&
+      end &&
+      start &&
+      Math.abs(end[0] - P[0]) < 0.5 &&
+      Math.abs(end[1] - P[1]) < 0.5 &&
+      (Math.abs(start[0] - Q[0]) < 0.5 || Math.abs(start[1] - Q[1]) < 0.5)
+    )
+      prev[1] = Q;
+    else joined.push([P, Q]);
+  }
+  return joined.length > 0 ? joined : [r.pts];
 }
 
 function pathOf(pts: Pt[]): string {
@@ -346,8 +388,15 @@ function arrow(tip: Pt, from: Pt): string {
   return `M${tip[0].toFixed(1)} ${tip[1].toFixed(1)} L${(bx - uy * W).toFixed(1)} ${(by + ux * W).toFixed(1)} L${(bx + uy * W).toFixed(1)} ${(by - ux * W).toFixed(1)} Z`;
 }
 
-/** The longest run among the given parts of a route, where the label goes. */
-function labelSpot(runs: Pt[][]): { x: number; y: number; vertical: boolean } {
+/**
+ * Where the label goes among the given parts of a route: a horizontal run long enough to hold it
+ * first (the text is estimated at 5.8 units a character at the edge label size), then the longest.
+ */
+function labelSpot(
+  runs: Pt[][],
+  label: string,
+): { x: number; y: number; vertical: boolean } {
+  const need = label.length * 5.8 + 14;
   let best = { len: -1, x: 0, y: 0, vertical: false };
   for (const pts of runs)
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -356,7 +405,8 @@ function labelSpot(runs: Pt[][]): { x: number; y: number; vertical: boolean } {
       const len = Math.hypot(x2 - x1, y2 - y1);
       const vertical = Math.abs(x1 - x2) < 0.5;
       // Horizontal runs read better; a vertical one wins only when it is much longer.
-      const score = vertical ? len * 0.5 : len;
+      const score =
+        (vertical ? len * 0.5 : len) + (!vertical && len >= need ? 1e4 : 0);
       if (score > best.len)
         best = { len: score, x: (x1 + x2) / 2, y: (y1 + y2) / 2, vertical };
     }
@@ -545,15 +595,40 @@ export function Diagram({
           {routed.map((r) => {
             const { edge } = r;
             if (!edge.label) return null;
-            const spot = labelSpot(ownRuns(r, routed));
+            const spot = labelSpot(ownRuns(r, routed), edge.label);
+            // A label sits above its line unless a line runs up through that spot (a branch
+            // leaving the junction upwards, say); then it goes below.
+            const half = (edge.label.length * 5.8) / 2;
+            const crossedAbove =
+              !spot.vertical &&
+              routed.some(({ pts }) =>
+                pts.some((p, k) => {
+                  const q = pts[k + 1];
+                  if (!q || Math.abs(p[0] - q[0]) > 0.5) return false;
+                  return (
+                    p[0] > spot.x - half - 2 &&
+                    p[0] < spot.x + half + 2 &&
+                    Math.min(p[1], q[1]) < spot.y - 2 &&
+                    Math.max(p[1], q[1]) > spot.y - 16
+                  );
+                }),
+              );
             return (
               <text
                 key={`t${edge.from}-${edge.to}`}
                 x={spot.vertical ? spot.x + 5 : spot.x}
-                y={spot.vertical ? spot.y : spot.y - 6}
+                y={
+                  spot.vertical
+                    ? spot.y
+                    : crossedAbove
+                      ? spot.y + 6
+                      : spot.y - 6
+                }
                 className="dg-edge-label"
                 textAnchor={spot.vertical ? "start" : "middle"}
-                dominantBaseline={spot.vertical ? "central" : "auto"}
+                dominantBaseline={
+                  spot.vertical ? "central" : crossedAbove ? "hanging" : "auto"
+                }
               >
                 {edge.label}
               </text>
