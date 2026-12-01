@@ -18,7 +18,11 @@
 // override file, then point ERRTRAQ_LAKEKEEPER_URL and ERRTRAQ_ARCHIVE_S3_ENDPOINT at it.
 
 import { awsRequest } from "@moriyoshi/errtraq-aws-signing";
-import type { ProjectId, StoredEvent } from "@moriyoshi/errtraq-core";
+import {
+  HmacSubjectReducer,
+  type ProjectId,
+  type StoredEvent,
+} from "@moriyoshi/errtraq-core";
 import {
   archiveStoreContract,
   erasureScenario,
@@ -155,6 +159,25 @@ describe.skipIf(!enabled)("DuckDB engine against Lakekeeper", () => {
         await store.ensureTable();
         return store;
       },
+    });
+    // The identity reducer makes every digest equal the stored plaintext, which hid that a raw
+    // field was never matched; with HMAC only the raw values can find the rows.
+    describe("with an HMAC reducer and raw storage", () => {
+      erasureSuite(async () => new MemoryActiveStore(), {
+        archive: async () => {
+          const store = open(unique(), 2);
+          await store.ensureTable();
+          return store;
+        },
+        reducer: new HmacSubjectReducer({
+          secrets: { read: async () => "pepper-secret" },
+          config: {
+            fields: { email: "hmac", userId: "hmac" },
+            peppers: [{ id: "p1", secretId: "pepper" }],
+            writePepper: "p1",
+          },
+        }),
+      });
     });
   });
 
