@@ -3162,3 +3162,24 @@ Built offline. (1) The signed proxy assertion is trusted only on requests throug
 * A unit test parses `role_commands`, `role_housekeeping` and the shared access string out of both AWS modules' `main.tf`, so the probe's expected commands cannot drift from the infra.
 * `pnpm test:redis` passed with the probe against users whose access strings are exactly the modules', in both standalone and cluster mode. Confirmed on Valkey 8.1 (still unconfirmed on the managed services): the `+cluster|slots` and `+client|setinfo` syntax, the node-redis handshake with a `+get`-only user, `EVAL` running `INCRBY` and `PEXPIRE` under a write-only user, and `PEXPIRE ... NX`.
 * Fix: M7g2b (a9f2d6a) added the `archive-iceberg/gcp` export without its `tsconfig.tests.json` path, so `pnpm lint` (check-exports) had failed since then. The path is now added.
+
+## 2026-12-01 — ALB-b run 1: errtraq behind a real Application Load Balancer
+
+Owner-approved run in an AWS sandbox account (ap-northeast-1), plan `.agents-docs/ALB_B_RUN_PLAN.md`, every apply shown and approved, torn down 09:42Z (stop time 10:15Z). Provisional scaffold (`scripts/aws-verify/alb-provisional`: ALB, HTTPS listener with a fixed 404, self-signed certificate in ACM, Cognito pool with two clients), errtraq `aws-dynamodb-alb-ui` run copy (Cognito variant, two rules at 100/101), capture target at 10.
+
+Results:
+* 5.1 PASS: headers arrive lower-case in `multiValueHeaders`; `x-amzn-oidc-data`, `x-amzn-oidc-accesstoken` and `x-amzn-oidc-identity` all arrive, identity equals the assertion's `sub`. The ALB does not forward its own session cookie (`errtraq-<name>`) to the target; only `AWSALBAuthNonce` arrived.
+* 5.3: `exp` is in both the JWT header and the payload, integer, lifetime 119 s (the preset's header fallback is not needed; replay window about two minutes). 5.4 PASS: `signer` equals the load balancer ARN; ES256 with `kid`. 5.5 PASS: the event matches ALB-a's `albEvent` fixture shape.
+* 5.2 PASS: browser sign-in through Cognito and the proxy-mode UI showed the organization and project.
+* 5.6 PASS: an errtraq-signed JWT through the API function URL: 200; no credentials: 401. 5.10 PASS: a forged assertion alone on the function URL: 401; a forged or garbage assertion beside a valid JWT: 200 as the JWT client (ALB-a2's ignore-on-function-URL). A genuine assertion was never extracted (by design), so its replay was not tried; the ignore rule does not depend on the signature.
+* 5.7 PARTIAL: with the ALB session cookie deleted, every `/api/0/` call got 401 from the `deny` rule (ALB-a2 works), but the UI showed "session with the sign-in proxy ended and could not be renewed" instead of recovering; cause not established (TODO).
+* 5.8: 990,000 and 1,010,000 response bytes passed, 1,060,000 gave a bare 502 from the ALB, so the limit is about 2^20, not 10^6; the guard at 1,000,000 is conservative.
+* Not run (owner kept the stop time): variants AWS_IAM (5.9), OIDC (5.12), forward-only (5.13); the guard on a real errtraq route; the 15-minute login window.
+
+Findings and dead ends:
+* `authenticate-cognito` rejects a user pool client without a secret: "InvalidLoadBalancerAction: The user pool client must have a client secret". The run switched to the scaffold's client 2 (with a secret) by owner decision; docs, validation message and the scaffold need it (TODO).
+* The capture root's `reserved_concurrent_executions = 2` failed: the sandbox account's unreserved concurrency minimum is 10, so any reservation is refused; dropped in the run copy (owner-approved). errtraq's five functions share that small limit.
+* The run copy kept the default `protection: "production"`, so the destroy was blocked by `prevent_destroy` on the store's production metadata item and by table deletion protection. Teardown (owner-approved): `protection: "disposable"`, `terraform state rm` of the metadata item, apply (deletion protection off, bucket force_destroy; the disposable metadata item was refused by errtraq's conditional write, a guard against flipping a production table), then destroy. Run plans must set `protection: "disposable"` from the start, as the G8 plans did.
+* `errtraq infra generate` refuses an output directory with files it does not own; keep run logs and plan files outside the generated root.
+* The browser's egress IP differed from the operator machine's; a second /32 was added to the scaffold's security group (owner request).
+* Inventory: nothing left by name across Lambda, ELB, DynamoDB, SQS, S3, logs, IAM, Cognito, ACM, security groups and Secrets Manager; six tagged entries in the tagging index were confirmed deleted (index lag). Captures stayed local and were deleted after this entry (owner decision).
