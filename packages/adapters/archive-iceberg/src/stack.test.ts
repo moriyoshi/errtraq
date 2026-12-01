@@ -4,9 +4,11 @@ import { create, infra, manifest } from "./index.js";
 import {
   ArchiveEngineNotWiredError,
   applyEnvironmentBindings,
+  createCatalog,
 } from "./runtime.js";
 import {
   ARCHIVE_CATALOG_TOKEN_BINDING,
+  configSchema,
   icebergArchive,
   localInfra,
   type NativeConfig,
@@ -282,6 +284,78 @@ describe("create", () => {
         dependencies: {},
       }),
     ).not.toThrow();
+  });
+});
+
+describe("google-id-token catalog auth (M7g2a)", () => {
+  const config = {
+    catalog: {
+      uri: "https://catalog-abc-ew.a.run.app/catalog",
+      auth: { type: "google-id-token" as const },
+    },
+  };
+  it("requires the googleIdToken binding", () => {
+    expect(() => create({ config, bindings: {}, dependencies: {} })).toThrow(
+      /googleIdToken/,
+    );
+    expect(() =>
+      create({
+        config,
+        bindings: { googleIdToken: () => "t" },
+        dependencies: {},
+      }),
+    ).not.toThrow();
+  });
+  it("asks for the catalog origin as the audience unless one is configured", async () => {
+    const audiences: string[] = [];
+    const seen: string[] = [];
+    const fetcher = (async (_url: unknown, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization") ?? "");
+      return new Response(JSON.stringify({ defaults: {}, overrides: {} }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const bindings = {
+      fetch: fetcher,
+      googleIdToken: (audience: string) => {
+        audiences.push(audience);
+        return "id.token";
+      },
+    };
+    await createCatalog(configSchema.parse(config), { bindings }).getConfig();
+    await createCatalog(
+      configSchema.parse({
+        catalog: {
+          ...config.catalog,
+          auth: {
+            type: "google-id-token",
+            audience: "https://catalog.example.com",
+          },
+        },
+      }),
+      { bindings },
+    ).getConfig();
+    expect(audiences).toEqual([
+      "https://catalog-abc-ew.a.run.app",
+      "https://catalog.example.com",
+    ]);
+    expect(seen).toEqual(["Bearer id.token", "Bearer id.token"]);
+  });
+  it("rejects unknown keys and a malformed audience", () => {
+    expect(() =>
+      configSchema.parse({
+        catalog: { ...config.catalog, auth: { type: "google-id-token", x: 1 } },
+      }),
+    ).toThrow();
+    expect(() =>
+      configSchema.parse({
+        catalog: {
+          ...config.catalog,
+          auth: { type: "google-id-token", audience: "not a url" },
+        },
+      }),
+    ).toThrow();
   });
 });
 

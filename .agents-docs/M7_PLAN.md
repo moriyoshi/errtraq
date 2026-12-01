@@ -587,6 +587,140 @@ M7a..M7i -> M7j
   lane, `pnpm test:gcp-emulated` with an archive stack, `infra:validate`. Gate: standard gate. Dependencies: M7g1 result.
   Real GCS behaviour remains a real-account follow-up.
 
+#### M7g2 plan (2026-12-01, against D9: `lakekeeper-firestore` on Cloud Run)
+
+Sources checked: the owner's catalog repo (README, DESIGN, DEPLOY, `deploy/terraform`, `firestore.indexes.json`: 34 composite
+indexes, 16 single-field exemptions, one TTL policy on `idempotency_records.expire_at`), the S3 Tables route
+(`archive-iceberg` stack and runtime, `infra/modules/aws/s3tables`), the native engine (`native/`, `workers.ts`: pure JS, a
+`BlobStore` plus a `LocationMapper`, no DuckDB), `packages/gcp-auth` (`MetadataTokenSource.getIdToken(audience)`, cached) and the
+Kubernetes archive role (K8s-e2). Facts about the catalog that the plan relies on, from its own docs: the allow-all authorizer
+(Cloud Run IAM is the only gate, so the service must be private); the server ignores `Authorization`, so the Cloud Run ID token is
+the only bearer needed; `LAKEKEEPER__BASE_URI` stays unset; `min-instances 1` and CPU always allocated (background task queues and
+the cache change log); storage credentials must name the server's own identity (`gcp-system-identity`; keys are refused); a new
+image needs `search indexes` re-run only when the indexes changed.
+
+**Decisions**
+
+1. **Engine: the native engine, not DuckDB.** The Cloud Run archive role uses `NativeArchiveStore` (the Workers committer and
+   reader, Web APIs only) over a `BlobStore` on the warehouse bucket. Reason: DuckDB `httpfs` reaches `gs://` only through HMAC
+   interoperability keys (a long-lived secret errtraq would have to mint and store), and how the iceberg extension would use a
+   vended GCS OAuth token is undocumented (see 3.6); the native engine needs no extension image, no DuckDB memory tuning, and
+   already serves both the archive and the `api` federated read. It needs `runtimes: ["workers", "node"]` on its manifest in
+   M7g2b (it already runs on Node; the cap is only declared).
+2. **GCS data access: the role's own identity, `sts-enabled: false`.** The archive role's service account gets the bucket's
+   `read`, `write` and `delete` custom roles from the catalog module (the `gcs` module's pattern), and the `api` role gets `read`.
+   The warehouse is created with `"sts-enabled": false` and `"credential-type": "gcp-system-identity"`, so the catalog is only a
+   metadata service and the client reads and writes data with its own access token (metadata server, `devstorage` scope). Reason:
+   vended tokens add the STS API, a per-table refresh endpoint and a token the native engine would have to plumb into a
+   `BlobStore`, for no gain when the role already holds least-privilege bucket grants; the grants stay in Terraform where the
+   security contract checks them. The owner checked STS vending (true) on a real project; `false` (clients use their own
+   credentials, DEPLOY.md step 6) is documented but unchecked there: a `(verify)` item for the owner-run check.
+3. **Catalog deployment: `infra/modules/google/lakekeeper-firestore`**, one module like `s3tables`. Pinned released image
+   (`image`, required: a digest, or a tag that is neither empty nor `latest`; the module builds nothing and the README says to build
+   with the owner's `deploy/cloudbuild.yaml` into the stack's Artifact Registry repository). Private: `roles/run.invoker` only,
+   granted through the module's `invoke` policy document to the archive and api service accounts (bound by `cloud-run-app` like
+   every other grant) and to an operator `invokers` list. `ingress` is a variable, default `INGRESS_TRAFFIC_ALL` (the IAM gate the
+   owner verified: 403 without a token), with `INGRESS_TRAFFIC_INTERNAL_ONLY` available once the callers have VPC egress; internal
+   ingress is not the default because the errtraq services have no VPC egress unless the stack configures one. Its own service
+   account (`roles/datastore.user` conditioned to the catalog database, `roles/storage.objectUser` on the warehouse bucket).
+   `min_instances` default 1, `cpu_idle = false`, 1 CPU, 1 GiB, as DEPLOY.md.
+4. **Firestore: a separate named database `<name>-catalog`**, not a collection prefix in the store database. Reason: indexes and
+   exemptions are per database and the prefix would multiply them in the store's database; the catalog's TTL and exemptions would
+   mix with the store's; deleting or restoring one can not touch the other; the `firestore` module already names databases
+   `<name>-<purpose>`. The module creates the indexes with `google_firestore_index` and `google_firestore_field` from a copy of the
+   owner's `firestore.indexes.json` shipped inside the module (`indexes.json`, tied to the image version by the README and a test
+   that counts 34 indexes and 16 field entries), overridable with `indexes_json` for a different image. Index builds take minutes
+   (`timeouts.create = 60m`), as in the `firestore` module.
+5. **Warehouse bucket** `<name>-<project>-archive` in the module (not the `gcs` module: a different layout, no purpose prefixes):
+   uniform access, public access prevention enforced, no versioning and no soft delete (erasure must remove the only copy, the
+   `gcs` module's rule), `force_destroy` only when disposable. Custom roles `read` (`get`, `list`), `write` (`create`, `delete`,
+   since an overwrite deletes) and `delete` on the bucket, as binding documents `policies.<capability>.primary`.
+6. **Warehouse bootstrap: by the archive role at first use**, as `ensureTable` does on AWS, not by the module. Reason: the
+   management calls (`POST /management/v1/bootstrap`, `POST /management/v1/warehouse`) are HTTP against a private service, so
+   Terraform would need `local-exec` with the operator's gcloud token (impure, not testable with a mock provider, `terraform
+   apply` order problems on a first run); the Cloud Run job variant adds a second image and a second service account. The
+   archive role already holds `run.invoker`. M7g2b adds an idempotent `ensureWarehouse` to the catalog client (bootstrap: ignore
+   "already bootstrapped"; create the warehouse with the bucket, `key-prefix`, `sts-enabled: false`, `gcp-system-identity`; 409 is
+   success), run before `ensureTable`, with the module's `bucket_name`, `warehouse` and `key_prefix` outputs delivered as
+   bindings. The module README carries the equivalent `curl` runbook for an operator (the same text as DEPLOY.md step 6).
+7. **Auth to the catalog: Google ID token, audience = the catalog service URL**, from the metadata server
+   (`.../identity?audience=<url>&format=full`), cached and renewed by `gcp-auth`'s `MetadataTokenSource` (it parses the JWT
+   expiry). The platform (`cloud-run`, which already owns `gcp-auth`) builds the token source and passes it as the archive
+   binding `googleIdToken(audience)`; `archive-iceberg` takes a function, never a cloud SDK, never `gcp-auth`. Config:
+   `catalog.auth = { type: "google-id-token", audience? }`, the audience defaulting to the catalog URI's origin (the Cloud Run
+   service URL; a custom domain needs the explicit audience). M7g2a adds the auth variant and the binding; the metadata-server
+   wiring is M7g2b.
+8. **`gs://` location mapping: `gsLocationMapper({ bucket })`** in `native/blob-io.ts` next to `s3LocationMapper`, same contract:
+   `gs://<bucket>/<key>` in and out, a foreign bucket rejected (a catalog handing out another bucket can never make the writer put
+   an object outside the warehouse), `s3://` and `gcs://` refused. Lakekeeper's GCS profile produces `gs://<bucket>/<key-prefix>/...`,
+   so the keys keep the prefix and the warehouse `BlobStore` is bucket-wide. M7g2a.
+9. **A GCS warehouse `BlobStore`** (`native/gcs-warehouse.ts`, M7g2b): the subset the native store uses (whole-object put, range
+   get, head, ascending list, delete) over the JSON API with `fetch` and an access-token function, in the same shape as
+   `R2WarehouseBlobStore`. `blob-gcs` cannot be imported (adapters never import each other, and its purpose prefixes reject a
+   catalog-owned layout). The token function is a second platform binding (`googleAccessToken(scopes)`).
+10. **The Cloud Run `archive` role (M7g2b)**: the `archive` role name already exists in the platform's enum; the work is the
+    service, the topic, the jobs and the grants (below). `supportsArchive` turns true and the TODO `G-archive` closes.
+11. **Shared handler composition (M7g2b)**: `aws-lambda` `createHandler` (`handler.ts`, 615 lines) and `cloud-run` `createHandler`
+    (`app.ts`) duplicate the role dispatch (api, consumer, record, cron, archive, notifier). Extract the composition that does not
+    touch the transport (the `roles` to workers wiring: archival worker, planner, retention, erasure worker, subject-role checks,
+    `stackArchive` default, `archiveInvocationTimeoutMs`) into `packages/http` as `composeRoleWorkers`, and keep the transport
+    adaptation (`hono/aws-lambda` `handle`, Cloud Run's push envelope) in each platform. Files: new
+    `packages/http/src/role-workers.ts` (+ test, moved from the two handlers' tests), edits to `packages/platforms/aws-lambda/src/
+    handler.ts` and `packages/platforms/cloud-run/src/app.ts`, their `index.ts` exports. This touches the AWS handler, so it
+    waits until the ALB session has committed.
+
+**Infrastructure of the `archive` role (M7g2b)**
+
+- `cloud-run-app`: the `archive` function (own service; `roles: ["archive"]`), the `archive.project` queue as the Pub/Sub topic
+  `<stack>-archive-project` with a push subscription to it (the existing `queue_triggers` shape), the planner and housekeeping as
+  Cloud Scheduler jobs (`cron_triggers` hitting the archive service, authenticated by the scheduler service account), the archive
+  service's invocation timeout (`archiveInvocationTimeoutMs`) set from the Cloud Run request timeout. New policy `resource` form
+  `projects/<p>/locations/<l>/services/<svc>` applied with `google_cloud_run_v2_service_iam_member` (the catalog's `invoke`
+  document); the form table in `infra/modules/google/README.md` gains it.
+- Bindings (env, purpose `primary`): `ERRTRAQ_ARCHIVE_CATALOG_URI`, `ERRTRAQ_ARCHIVE_WAREHOUSE` (warehouse name),
+  `ERRTRAQ_ARCHIVE_BUCKET`, plus the module outputs for `ensureWarehouse` (`key_prefix`, `service_url` as the audience).
+- Grants: archive role gets `read`, `write`, `delete` and `invoke`; api role gets `read` and `invoke`. The archive role's other
+  grants (store, blob, queue produce for `archive.project`) follow the AWS requirement rows.
+- Federated read (`api` role): needs the `read` bucket role (`get`, `list`; trim `list` only after the reader's calls are traced
+  against a real bucket), `run.invoker` on the catalog, the same bindings and the `googleIdToken` and `googleAccessToken` host
+  bindings. No write grant and no `ensureWarehouse` (the api role never bootstraps: a missing table reads as empty, as
+  `WorkersArchiveStore.orEmpty` does).
+
+**Tests**
+
+- M7g2a (offline): `gsLocationMapper` unit tests; the `google-id-token` auth through the catalog client against a fake `fetch`
+  (header carries the token, audience defaults to the origin, a rejecting provider surfaces `CatalogAuthError`, no token in
+  errors); `createCatalog` with and without the binding; module `terraform test` with a mock provider (database, 34 indexes, 16
+  fields, one TTL, service private and pinned, roles, outputs and policy documents, plan-time-known bindings); the shape snapshot;
+  a mutation set (`scripts/infra-mutations-lakekeeper-firestore.json`).
+- M7g2b: the existing `archiveStoreContract`, the archival fault matrix and the erasure matrix run against the native engine over
+  the local Lakekeeper + winterbaume lane with `gsLocationMapper` swapped for `s3LocationMapper` where the lane serves `s3://`
+  (the engine code depends on the REST protocol and a `BlobStore`, not on GCS); a `gs://` round trip against a fake GCS JSON API
+  for the new `BlobStore`. `pnpm test:gcp-emulated` (Firestore, Pub/Sub, fake-gcs-server, Cloud SQL emulation as the lane has them)
+  gets an archive stack for the wiring: the archive role starts, the push envelope reaches `archive.project`, and the archive
+  store runs on the in-memory/winterbaume warehouse bound as `blobs`; the catalog itself (a Rust service on Firestore) is not in
+  that lane unless the owner's emulator route (`tests/e2e`: Firestore emulator + storage-testbench) is added as an opt-in lane,
+  which is out of scope here. `infra:validate` for the module and the example root `stacks/gcp-firestore-archive.ts`.
+- Owner-run on a real project, after M7g2b: apply the module and a stack, build and push the image, then `ensureWarehouse`, an
+  append, a federated query, a row delete (deletion vector), snapshot expiry, `hardErase`, and the catalog's 403 for an
+  uninvited identity. Specific `(verify)` items: Firestore IAM condition on `roles/datastore.user`; `sts-enabled: false`;
+  `write` without `delete` being enough; the `get`/`list` split.
+
+**Slicing**
+
+- **M7g2a** (this change, offline): the `google/lakekeeper-firestore` module (README, `tests/contract.tftest.hcl`), the shape
+  snapshot, the mutation set; in `archive-iceberg`, `gsLocationMapper` and the `google-id-token` catalog auth with its binding.
+  No platform, no `supportsArchive`.
+- **M7g2b**: `GcsWarehouseBlobStore`, `ensureWarehouse`, a `gcsCatalogArchive()` descriptor (`archive-iceberg/gcp` entry: module,
+  bindings, the `googleIdToken` and `googleAccessToken` wiring from `gcp-auth`), `cloud-run-app` changes, the Cloud Run archive
+  role, `supportsArchive: true`, the handler extraction, `stacks/gcp-firestore-archive.ts` and its snapshot test, the emulated
+  lane stack, the docs page and the architecture diagram, registering the module in `infra-security-contract` if wanted.
+- **Owner-run real-project checks** after M7g2b (list above).
+
+**Owner decisions needed:** none blocking. Defaults taken that the owner may overturn: `sts-enabled: false` with the role's own
+identity (decision 2), `ingress` public-but-IAM-gated by default (decision 3), a separate Firestore database (decision 4), and
+bootstrap by the archive role at first use (decision 6).
+
 ### M7h. Supabase recipe (small)
 
 - Scope: `supabase` issuer preset (explicit audience, asymmetric-key note), the pooler guard in the postgres selection (port 6543

@@ -39,6 +39,27 @@ export function s3LocationMapper(options: {
   };
 }
 
+/**
+ * `gs://<bucket>/<key>` locations, the form Lakekeeper's GCS storage profile hands out (the key keeps
+ * the warehouse `key-prefix`, so the `BlobStore` is bucket-wide). A location in another bucket and any
+ * other scheme (`s3://`, `gcs://`, `https://`) is rejected, so a catalog can never make the writer put
+ * an object outside the warehouse bucket.
+ */
+export function gsLocationMapper(options: { bucket: string }): LocationMapper {
+  return {
+    toKey(location) {
+      const match = /^gs:\/\/([^/]+)\/(.+)$/.exec(location);
+      if (!match) throw new Error(`Not a gs location: ${location}`);
+      if (match[1] !== options.bucket)
+        throw new Error(
+          `Location ${location} is outside the warehouse bucket ${options.bucket}`,
+        );
+      return match[2] as string;
+    },
+    toLocation: (key) => `gs://${options.bucket}/${key}`,
+  };
+}
+
 export async function readAllBytes(
   body: ReadableStream<Uint8Array>,
 ): Promise<Uint8Array> {

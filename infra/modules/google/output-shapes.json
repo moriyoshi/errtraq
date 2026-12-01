@@ -91,6 +91,30 @@
     },
     "public_key": "string"
   },
+  "lakekeeper-firestore": {
+    "bucket_name": "string",
+    "catalog_uri": "string",
+    "database_id": "string",
+    "key_prefix": "string",
+    "namespace": "string",
+    "policies": {
+      "delete": {
+        "primary": "json-document"
+      },
+      "invoke": {
+        "primary": "json-document"
+      },
+      "read": {
+        "primary": "json-document"
+      },
+      "write": {
+        "primary": "json-document"
+      }
+    },
+    "service_account_email": "string",
+    "service_url": "string",
+    "warehouse": "string"
+  },
   "memorystore": {
     "ca_pem": "string",
     "endpoint_address": "string",

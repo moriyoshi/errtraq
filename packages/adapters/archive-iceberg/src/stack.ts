@@ -47,6 +47,14 @@ export const catalogAuthSchema = z.discriminatedUnion("type", [
     scope: z.string().min(1).optional(),
   }),
   z.strictObject({
+    /**
+     * A Google ID token for a private Cloud Run catalog, minted by the platform (the `googleIdToken`
+     * binding) for `audience`: the catalog service URL, which is the catalog URI's origin when omitted.
+     */
+    type: z.literal("google-id-token"),
+    audience: z.url().optional(),
+  }),
+  z.strictObject({
     type: z.literal("sigv4"),
     region: z.string().min(1),
     /** `s3tables` (default) for S3 Tables; `glue` for the Glue REST endpoint. */

@@ -5101,5 +5101,197 @@
     "file": "main.tf",
     "find": ":cluster/${local.cluster_name}\", \"${local.arn_prefix}:user/${user}",
     "replace": ":cluster/*\", \"${local.arn_prefix}:user/${user}"
+  },
+  {
+    "id": "lkfs-ingress-forced-all",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "  ingress             = local.ingress[var.ingress]",
+    "replace": "  ingress             = \"INGRESS_TRAFFIC_ALL\""
+  },
+  {
+    "id": "lkfs-invoke-admin-role",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "{ role = \"roles/run.invoker\", resource = local.service_resource }",
+    "replace": "{ role = \"roles/run.admin\", resource = local.service_resource }"
+  },
+  {
+    "id": "lkfs-invoke-resource-wildcard",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "service_resource = \"projects/${var.project_id}/locations/${var.location}/services/${local.service_name}\"",
+    "replace": "service_resource = \"projects/${var.project_id}/locations/${var.location}/services/*\""
+  },
+  {
+    "id": "lkfs-bucket-resource-wildcard",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "bucket_resource  = \"projects/_/buckets/${local.bucket_name}\"",
+    "replace": "bucket_resource  = \"projects/_/buckets/*\""
+  },
+  {
+    "id": "lkfs-read-adds-create",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "read   = [\"storage.objects.get\", \"storage.objects.list\"]",
+    "replace": "read   = [\"storage.objects.get\", \"storage.objects.list\", \"storage.objects.create\"]"
+  },
+  {
+    "id": "lkfs-read-drops-list",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "read   = [\"storage.objects.get\", \"storage.objects.list\"]",
+    "replace": "read   = [\"storage.objects.get\"]"
+  },
+  {
+    "id": "lkfs-write-drops-delete",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "write  = [\"storage.objects.create\", \"storage.objects.delete\"]",
+    "replace": "write  = [\"storage.objects.create\"]"
+  },
+  {
+    "id": "lkfs-delete-adds-get",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "delete = [\"storage.objects.delete\"]",
+    "replace": "delete = [\"storage.objects.delete\", \"storage.objects.get\"]"
+  },
+  {
+    "id": "lkfs-delete-wildcard",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "delete = [\"storage.objects.delete\"]",
+    "replace": "delete = [\"storage.objects.*\"]"
+  },
+  {
+    "id": "lkfs-bucket-public-access",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "public_access_prevention    = \"enforced\"",
+    "replace": "public_access_prevention    = \"inherited\""
+  },
+  {
+    "id": "lkfs-bucket-versioning-on",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "    enabled = false\n  }\n  soft_delete_policy",
+    "replace": "    enabled = true\n  }\n  soft_delete_policy"
+  },
+  {
+    "id": "lkfs-bucket-soft-delete-on",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "retention_duration_seconds = 0",
+    "replace": "retention_duration_seconds = 604800"
+  },
+  {
+    "id": "lkfs-bucket-force-destroy-always",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "force_destroy               = !local.production",
+    "replace": "force_destroy               = true"
+  },
+  {
+    "id": "lkfs-database-unprotected",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "delete_protection_state           = local.production ? \"DELETE_PROTECTION_ENABLED\" : \"DELETE_PROTECTION_DISABLED\"",
+    "replace": "delete_protection_state           = \"DELETE_PROTECTION_DISABLED\""
+  },
+  {
+    "id": "lkfs-database-deleted-with-stack",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "deletion_policy                   = local.production ? \"ABANDON\" : \"DELETE\"",
+    "replace": "deletion_policy                   = \"DELETE\""
+  },
+  {
+    "id": "lkfs-datastore-grant-unconditioned",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "expression  = \"resource.name == \\\"projects/${var.project_id}/databases/${local.database_id}\\\"\"",
+    "replace": "expression  = \"true\""
+  },
+  {
+    "id": "lkfs-catalog-storage-admin",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "role   = \"roles/storage.objectUser\"",
+    "replace": "role   = \"roles/storage.objectAdmin\""
+  },
+  {
+    "id": "lkfs-catalog-storage-viewer",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "role   = \"roles/storage.objectUser\"",
+    "replace": "role   = \"roles/storage.objectViewer\""
+  },
+  {
+    "id": "lkfs-service-throttled-cpu",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "cpu_idle = false",
+    "replace": "cpu_idle = true"
+  },
+  {
+    "id": "lkfs-system-credentials-off",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "ENABLE_GCP_SYSTEM_CREDENTIALS\"\n        value = \"true\"",
+    "replace": "ENABLE_GCP_SYSTEM_CREDENTIALS\"\n        value = \"false\""
+  },
+  {
+    "id": "lkfs-ttl-dropped",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "for_each = try(each.value.ttl, false) ? [1] : []",
+    "replace": "for_each = []"
+  },
+  {
+    "id": "lkfs-index-scope-group",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "main.tf",
+    "find": "query_scope = each.value.queryScope",
+    "replace": "query_scope = \"COLLECTION_GROUP\""
+  },
+  {
+    "id": "lkfs-image-latest-allowed",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "variables.tf",
+    "find": " && !endswith(var.image, \":latest\")",
+    "replace": ""
+  },
+  {
+    "id": "lkfs-invokers-unchecked",
+    "provider": "google",
+    "module": "lakekeeper-firestore",
+    "file": "variables.tf",
+    "find": "condition     = alltrue([for member in var.invokers :",
+    "replace": "condition     = true || alltrue([for member in var.invokers :"
   }
 ]

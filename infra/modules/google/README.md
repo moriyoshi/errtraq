@@ -31,6 +31,10 @@ each grant after its role.
   enforced, no versioning, no soft delete), lifecycle rules that mirror the S3 module, and custom roles
   `read` (`storage.objects.get`), `list` (`storage.objects.list`), `write` (`create` and `delete`, since an
   overwrite deletes) and `delete`, bound on the bucket. No staging prefix.
+* `lakekeeper-firestore`: the GCP archive tier's Iceberg REST catalog (M7g2): the owner's lakekeeper-firestore image as a private Cloud Run
+  service (`run.invoker` only) with a Firestore database of its own (the catalog's composite indexes, exemptions and TTL policy), the
+  warehouse bucket `<stack>-<project>-archive` and custom roles `read`, `write` and `delete` on it, and an `invoke` document for
+  `roles/run.invoker` on the service. See its README.
 * `pubsub`: topics `<stack>-<physical>` and, with a dead-letter queue, `<stack>-<physical>-dlq` plus a
   retaining pull subscription of the same name (14 days, never expires). The push subscription name
   `projects/<project>/subscriptions/<stack>-<physical>` is only reserved here; `cloud-run-app` creates it.

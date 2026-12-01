@@ -63,6 +63,11 @@ export interface ArchiveIcebergBindings {
   /** Required for `sigv4` auth. */
   awsCredentials?: () => AwsCredentials | Promise<AwsCredentials>;
   /**
+   * Required for `google-id-token` auth: mints (and caches) a Google ID token for an audience. The
+   * platform owns the metadata-server call, so this package holds no cloud SDK.
+   */
+  googleIdToken?: (audience: string) => string | Promise<string>;
+  /**
    * The ArchiveStore engine. The main entry never imports DuckDB, so Workers-bound bundles stay
    * clean; Node platforms pass `create` from `@moriyoshi/errtraq-archive-iceberg/duckdb` here.
    */
@@ -105,6 +110,19 @@ export function createCatalog(
         ...(catalog.auth.scope ? { scope: catalog.auth.scope } : {}),
       };
       break;
+    case "google-id-token": {
+      const idToken = bindings.googleIdToken;
+      if (!idToken)
+        throw new Error(
+          "archive-iceberg google-id-token auth requires the googleIdToken binding",
+        );
+      auth = {
+        type: "id-token",
+        audience: catalog.auth.audience ?? new URL(catalog.uri).origin,
+        idToken,
+      };
+      break;
+    }
     case "sigv4": {
       const credentials = bindings.awsCredentials;
       if (!credentials)

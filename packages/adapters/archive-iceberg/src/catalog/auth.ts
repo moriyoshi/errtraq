@@ -23,6 +23,16 @@ export type CatalogAuth =
       scope?: string;
     }
   | {
+      /**
+       * A signed identity token the host mints for an audience (a Google ID token for a private Cloud
+       * Run catalog). The host caches and renews it; the client asks on every request, so a provider
+       * that caches until near expiry costs one call per token lifetime.
+       */
+      type: "id-token";
+      audience: string;
+      idToken: (audience: string) => MaybePromise<string>;
+    }
+  | {
       type: "sigv4";
       region: string;
       credentials: () => MaybePromise<AwsCredentialsValue>;
@@ -86,6 +96,17 @@ export class RequestAuthenticator {
           "authorization",
           `Bearer ${await resolveSecret(auth.token)}`,
         );
+        return { url: request.url, headers: request.headers };
+      }
+      case "id-token": {
+        const token = await auth.idToken(auth.audience);
+        if (!token)
+          throw new CatalogAuthError({
+            operation: "id token",
+            status: 401,
+            rawBody: undefined,
+          });
+        request.headers.set("authorization", `Bearer ${token}`);
         return { url: request.url, headers: request.headers };
       }
       case "oauth2": {

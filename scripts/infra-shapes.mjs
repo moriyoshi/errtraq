@@ -28,6 +28,7 @@ export const captureRuns = {
   "cloudsql-iam-access": "cloudsql_policies",
   memorystore: "instance_policy_and_outputs",
   "memorystore-iam-access": "memorystore_policies",
+  "lakekeeper-firestore": "catalog_database_bucket_and_service",
   "cloud-run-app": "functions_triggers_and_urls",
   "artifact-registry": "repository",
   d1: "disposable_permits_teardown",

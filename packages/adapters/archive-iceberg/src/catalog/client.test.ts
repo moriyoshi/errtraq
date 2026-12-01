@@ -511,6 +511,55 @@ describe("authentication", () => {
     await expect(bad.getConfig()).rejects.toBeInstanceOf(CatalogAuthError);
   });
 
+  it("id-token asks the host for a token of the audience on every request and surfaces a refusal as an auth error", async () => {
+    const { fetch, requests } = fakeFetch(protectedCatalog(() => "idt"));
+    const audiences: string[] = [];
+    const good = new IcebergRestCatalog({
+      uri: BASE,
+      auth: {
+        type: "id-token",
+        audience: "http://catalog.example.test",
+        idToken: async (audience) => {
+          audiences.push(audience);
+          return "idt";
+        },
+      },
+      fetch,
+    });
+    await good.loadTable(["errtraq"], "events");
+    expect(requests.length).toBeGreaterThan(0);
+    expect(
+      requests.every((r) => r.headers.get("authorization") === "Bearer idt"),
+    ).toBe(true);
+    expect(audiences).toHaveLength(requests.length);
+    expect(new Set(audiences)).toEqual(
+      new Set(["http://catalog.example.test"]),
+    );
+    const refused = new IcebergRestCatalog({
+      uri: BASE,
+      auth: {
+        type: "id-token",
+        audience: "http://catalog.example.test",
+        idToken: () => "",
+      },
+      fetch,
+    });
+    await expect(refused.getConfig()).rejects.toBeInstanceOf(CatalogAuthError);
+    const forbidden = new IcebergRestCatalog({
+      uri: BASE,
+      auth: {
+        type: "id-token",
+        audience: "http://catalog.example.test",
+        idToken: () => "stale",
+      },
+      fetch,
+    });
+    // Cloud Run answers an uninvited identity with 403 before the catalog sees the call.
+    await expect(forbidden.getConfig()).rejects.toBeInstanceOf(
+      CatalogAuthError,
+    );
+  });
+
   describe("oauth2 client credentials", () => {
     function oauthFetch(
       options: { token?: () => string; expiresIn?: number } = {},
