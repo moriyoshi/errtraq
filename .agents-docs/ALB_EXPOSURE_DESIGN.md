@@ -1,7 +1,7 @@
 # ALB exposure for the AWS Lambda platform (plan)
 
-Status: plan, 2026-12-01. Owner request: "Plan the ALB exposure mode". Nothing is built. Decisions A-1 to A-5 below
-are open.
+Status: plan, 2026-12-01. Owner request: "Plan the ALB exposure mode". Nothing is built. Decisions A-1 to A-5 were
+taken by the owner on 2026-12-01 (section 4).
 
 ## 1. Goal
 
@@ -53,8 +53,10 @@ awsLambda({
     listenerArn: variable("alb_listener_arn"), // an existing HTTPS listener
     host: "errtraq.example.com",              // host-header condition of the rule
     priority: 100,                            // listener rule priority (unique on the listener)
-    auth: {                                   // omitted: errtraq creates no rule (A-2)
+    auth: {                                   // omitted: errtraq creates no rule (A-1)
       cognito: { userPoolArn: variable("pool_arn"), clientId: variable("pool_client"), domain: "auth.example.com" },
+      // or: oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId,
+      //            clientSecret: variable("alb_oidc_client_secret") }  // sensitive variable only (A-2)
     },
   },
   // Derived from the listener when alb is set: preset "aws-alb", signer = the listener's load balancer ARN.
@@ -73,7 +75,7 @@ envelopes and attachments can exceed 1 MB.
 - `aws_lb_target_group` with `target_type = "lambda"` and multi-value headers on (A-4), named from the stack.
 - `aws_lambda_permission` for `elasticloadbalancing.amazonaws.com`, `source_arn` = the target group.
 - `aws_lb_target_group_attachment` for the API function (its alias or unqualified ARN, as the function URL uses).
-- With `auth`: `aws_lb_listener_rule` with a `host_header` condition, an `authenticate-cognito` action
+- With `auth`: `aws_lb_listener_rule` with a `host_header` condition, an `authenticate-cognito` or `authenticate-oidc` action
   (`on_unauthenticated_request = "authenticate"`, a stack-unique `session_cookie_name`) and a `forward` to the target
   group. Without `auth`: no rule; outputs the target group ARN for the operator's own rule.
 - Outputs: `alb_target_group_arn`, `alb_load_balancer_arn`, `alb_api_url` (`https://<host>`).
@@ -90,30 +92,32 @@ generated `proxyAuth` signer from the data source, so the stack never repeats th
 - The chunk-upload options stay as they are: sentry-cli uses the function URL (A-3).
 - Proxy-mode UI: the 401 reload path already re-enters the ALB's login.
 
-## 4. Decisions for the owner
+## 4. Decisions (owner, 2026-12-01)
 
-- **A-1 Scope of the first slice.** Recommended: Cognito plus "no rule" (operator-owned rule), API role only.
-  Alternative: also `authenticate-oidc`, which needs the client secret in Terraform state (A-2).
-- **A-2 OIDC client secret.** Recommended: errtraq never creates an `authenticate-oidc` rule; the operator creates it
-  (keeping the secret out of state) and points it at the target group errtraq outputs. Alternative: a sensitive
-  Terraform variable, accepting the secret in state, which breaks the AWS rule above.
-- **A-3 The API's function URL.** Recommended: keep it for machine clients (sentry-cli, CI, scripts) signing in with
-  JWTs, since the ALB login cannot serve them and its 1 MB limit breaks chunk uploads; optionally `urlAuth: "AWS_IAM"`
-  for operators who want it closed to the internet. Alternative: drop it when `alb` is set, making the API browser-only.
-- **A-4 Multi-value headers.** Recommended on (repeated `Cookie` and `Accept` headers arrive whole); Hono handles both.
-- **A-5 Large responses through the ALB.** Recommended: the guard above plus documenting which views can exceed 1 MB
-  (raw event JSON of a large event); a later slice can serve them by a presigned S3 redirect. Alternative: build the
-  redirect now.
+- **A-1 Sign-in at the ALB: "Also authenticate-oidc".** Three modes: `auth.cognito` (an `authenticate-cognito` rule, no
+  secret), `auth.oidc` (an `authenticate-oidc` rule) and no `auth` (no rule; the operator's own rule forwards to the
+  target group errtraq outputs). API role only.
+- **A-2 OIDC client secret: in Terraform state, by the owner's choice.** This is an explicit exception to the AWS rule
+  that secrets stay out of state. Limits that keep it narrow: `clientSecret` accepts only a `variable()` of a
+  `sensitive: true` string (a literal in the stack file is a validation error); the docs say the secret is then in
+  state and that the state backend must be protected accordingly, and point to the no-rule mode for operators who want
+  it out of state.
+- **A-3 The API's function URL: kept for JWT clients** (sentry-cli, CI, scripts; no 1 MB limit), optionally closed with
+  `urlAuth: "AWS_IAM"`.
+- **A-4 Multi-value headers: on.**
+- **A-5 Large responses: guard and document.** A logged 502 with a clear body for a response over the ALB envelope; the
+  docs list the views that can hit it; a presigned S3 redirect is a later slice if needed.
 
 ## 5. Slices
 
 1. **ALB-a (offline):** stack schema and validation (`alb` needs `api` in `http` and in its own function; `host`
-   required; priority 1 to 50000; derived `proxyAuth` unless given), the module, generated root wiring, the
+   required; priority 1 to 50000; derived `proxyAuth` unless given; the OIDC secret only as a sensitive variable), the
+   module, generated root wiring, the
    response-size guard and UI-file limit, ALB event fixtures through the real handler (single and multi-value headers,
    base64 bodies, the signed assertion verified by the preset with a test key), `terraform validate`, module mutation
    tests, docs (`aws/` page section, `auth/web-ui` pairing row), the example `stacks/aws-dynamodb-alb-ui.ts`.
 2. **ALB-b (real account, owner-run or with per-step approval):** an existing HTTPS listener, certificate and domain,
-   and a Cognito user pool, all supplied by the owner; apply the example; check sign-in in a browser, the assertion
+   and a Cognito user pool or an OIDC client, all supplied by the owner; apply the example; check sign-in in a browser, the assertion
    (headers reach the Lambda; `exp` in the payload or the header; `signer`), sentry-cli through the function URL, the
    1 MB guard; tear down. Costs the ALB's hourly charge and capacity units while it runs.
 
