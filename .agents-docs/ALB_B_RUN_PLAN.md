@@ -1,0 +1,676 @@
+# ALB-b: real-account run plan
+
+Status: plan only. Nothing here has been run against AWS. The owner reviews and approves every resource-creating
+operation, Terraform plan and apply, change to a shared listener, and destroy. Agents prepare and review; they do not
+touch the cloud, use credentials, or run a plan or apply against a real provider. A successful offline test is not a
+run result: record results (and inconclusive checks) in a later JOURNAL entry.
+
+Source documents: `ALB_EXPOSURE_DESIGN.md` (decisions A-1 to A-5, slice ALB-b), the TODO item "ALB exposure ALB-b",
+the JOURNAL entry "ALB-a", `docs/content/docs/aws/alb.mdx`, `stacks/aws-dynamodb-alb-ui.ts` and the `alb`, `alb-oidc`
+and `alb-no-rule` roots of `scripts/infra-roots.mjs`. Style and lessons follow `M3H_RUN3_PLAN.md` and
+`G8_RUN3_PLAN.md`.
+
+## 1. Scope, time and prerequisites
+
+### 1.1 What the run proves
+
+ALB-a proved event and assertion handling with documentation-shaped fixtures only. ALB-b proves what only a real
+Application Load Balancer can: the headers a Lambda target receives (names, casing, shape), the assertion's `exp` and
+`signer`, the listener rule and permission on a real account, browser sign-in end to end, session expiry with the UI
+open, the 1 MB behaviour, and `sentry-cli` through the function URL. The checks are the seven items of the TODO entry,
+plus the `alb-oidc` and `alb-no-rule` variants if the owner wants them (section 5.12).
+
+### 1.2 What the owner supplies (never created or modified by errtraq or this run)
+
+- An **existing Application Load Balancer** and one **HTTPS listener** on it, with its certificate, and the DNS
+  record for the run host name (`$ALB_HOST`, a name under the owner's own domain; the tracked stack uses
+  `errtraq.example.com` only as a placeholder). The module refuses a non-HTTPS listener. The load balancer is the
+  owner's and already billed.
+- A **Cognito user pool**, an app client and a hosted-UI domain, with `$ALB_HOST`'s callback URL
+  (`https://$ALB_HOST/oauth2/idpresponse`) registered on the client (the ALB supports a client with or without a secret), and one test user the owner can sign in as. Allowed OAuth flow: authorization code,
+  scope `openid`.
+- Optionally, for the `alb-oidc` variant: an OIDC client (issuer, authorization, token and user-info endpoints,
+  client id and a secret) whose redirect URI is the same callback. Use a **disposable client** created for this run
+  and deleted afterwards: the secret will be in Terraform state (decision A-2).
+- The AWS identity the run uses: scoped to the run region, able to create Lambda, IAM roles, SQS, S3, DynamoDB,
+  CloudWatch Logs, and the ELBv2 target group, Lambda permission and listener rule. Use the same profile and
+  reauthentication discipline as the earlier AWS runs (section 1.5).
+
+### 1.3 What errtraq creates
+
+The `aws-dynamodb-alb-ui` stack with the shared-queue DynamoDB, SQS and S3 pieces of the example, and in addition
+(the module `infra/modules/aws/alb-lambda-target`): a Lambda target group (multi-value headers on), the
+`elasticloadbalancing.amazonaws.com` invoke permission scoped to that target group, the attachment, and with `auth`
+**one listener rule** on the owner's listener (host-header condition, `authenticate-cognito` at order 1, forward at
+order 2). Without `auth` (no-rule variant) there is no rule.
+
+The run also creates, outside errtraq, a **capture target** (section 3): one small Lambda, one target group, one
+Lambda permission and one extra listener rule on the same listener. It is a separate Terraform root with its own
+state, created only after the owner approves it, and destroyed before the errtraq stack.
+
+### 1.4 Isolation
+
+Choose and export run values in the operator's shell, never in this tracked plan: `$AWS_PROFILE`, `$AWS_REGION`,
+`$ALB_STACK` (run-specific stack name, lower-case, at most 20 characters, starting with a letter and beginning with a
+prefix the owner recognizes, for example `albb` plus a short random suffix; the target group name derives from it, 32
+characters at most, and the session cookie is named `errtraq-$ALB_STACK`), `$RUN_DIR`
+(`.agents-workspace/tmp/albb/`, git-ignored; sub-directories `stack/`, `root/`, `echo/`, `captures/`, `logs/`),
+`$ALB_LISTENER_ARN`, `$ALB_HOST`, `$ALB_PRIORITY`, `$ECHO_PRIORITY`, `$POOL_ARN`, `$POOL_CLIENT_ID`,
+`$POOL_DOMAIN`, `$GRANT_SUB`, `$INGEST_HOST` (optional custom ingest origin), and for the OIDC variant
+`$OIDC_ISSUER`, `$OIDC_AUTH_ENDPOINT`, `$OIDC_TOKEN_ENDPOINT`, `$OIDC_USERINFO_ENDPOINT`, `$OIDC_CLIENT_ID` and
+`TF_VAR_alb_oidc_client_secret`. Do not echo any of them into the plan, logs or the repository. Protect state, plan
+JSON and cookie files at mode 0600 (use `umask 077`).
+
+- **State**: a separate directory per Terraform root under `$RUN_DIR` (`root/` for errtraq, `echo/` for the capture
+  target), local backend, never `infra/generated/` shared with other runs. Back up state files before any destroy.
+- **Rule priority**: before choosing, the owner lists the listener's rules read-only
+  (`aws elbv2 describe-rules --listener-arn "$ALB_LISTENER_ARN"`) and saves the full output to
+  `$RUN_DIR/listener-rules-before.json` (mode 0600). Choose `$ALB_PRIORITY` and `$ECHO_PRIORITY` (the echo rule must
+  be numerically lower than the errtraq rule so it is evaluated first, and both must be unused). Pick priorities
+  well away from existing ones; priority 1 to 50000 are valid. **errtraq never modifies, reorders or deletes an
+  existing rule**; the run lists them only. Adding a rule with a number of its own never changes another rule's
+  priority, so any rule-set difference at the end other than the run's own two rules is a finding to stop on.
+- **Host and path scope**: the errtraq rule matches only `$ALB_HOST`. The echo rule matches `$ALB_HOST` AND the path
+  `/__capture/*` AND is the only way to reach the capture function. Neither rule affects any other host the listener
+  serves. If the owner prefers, use a host name that is used by nothing else, so the run cannot change what any
+  existing user sees.
+- **Names**: every resource carries the stack tag `app = errtraq` plus a run tag `albb-run = $ALB_STACK`
+  (add it to the run's stack copy), so the inventory in section 8 can list by tag.
+
+### 1.5 Time, cost and stop time
+
+Budget **3 to 4 hours** hands-on, plus buffer for DNS or certificate delays: apply is minutes (no RDS, no NAT,
+no VPC); the browser, capture and sizing checks are the bulk. The 15-minute login window and a deliberate session
+expiry (check 5.7) need waiting time; plan about an hour for those.
+
+What the run adds to the owner's bill (the ALB is already billed, and it keeps billing independent of this run):
+LCUs for the run's requests (negligible), the Lambda target groups and Lambda invocations (negligible), DynamoDB
+on-demand, SQS and S3 requests (cents), CloudWatch Logs for the five or so functions (small), and the Lambda execution
+cost of the 1 MB-response probes. Cognito and the OIDC client are the owner's. Estimate with current regional prices
+at execution time and state the figure in the owner's approval. **A budget alert is not a spending cap**; set it
+anyway.
+
+Before the first apply the owner records an **agreed stop time** (wall clock plus time zone) in `$RUN_DIR/STOP` and
+sets a calendar reminder. After it, stop creating anything and go to section 8. Lessons from earlier runs apply:
+
+- **Keep the operator machine awake** for the whole run (for example `caffeinate -dimsu` in a separate terminal). In
+  G8 run 3 the machine slept twice, the session suspended and both stacks stayed up about 20 hours past the stop time.
+  The ALB is not billed by errtraq, but the rest of the stack is, and the run's two listener rules and the extra
+  Lambda target affect the owner's shared listener for as long as they stay.
+- **Reauthentication**: SSO or scoped credentials expired mid-destroy in M3h run 3 (Terraform failed to refresh while
+  cached CLI credentials still worked) and twice in G8 run 3. Check `aws sts get-caller-identity` (output not
+  printed to logs) before every long wait and before destroy; reauthenticate the same profile rather than
+  falling back to another one.
+- In zsh write `${var}:` before a colon-prefixed word.
+
+### 1.6 Pre-run build (offline, needs the owner's go-ahead; no AWS access)
+
+1. **The capture target** (section 3): `scripts/aws-verify/alb-capture/` with the Lambda source (plain Node, no
+   dependencies), a Terraform root for it, and a unit test that feeds the redactor the ALB-a fixtures
+   (`alb-fixtures.ts`, `aws-event-fixtures.ts`) plus deliberately hostile values (cookies, a JWT, an account id, an
+   email, a private address) and asserts none survives.
+2. **A scrub checker** `scripts/aws-verify/alb-capture/check-clean.mjs`: scans a candidate capture file against the
+   deny patterns of section 3.4 and exits non-zero on any hit.
+3. **Stack copy** `$RUN_DIR/stack/stack.ts` derived from `stacks/aws-dynamodb-alb-ui.ts` (git-ignored), with real
+   values from the shell via variables (never literals), the grant `value` taken from `$GRANT_SUB` after the first
+   sign-in (section 5.2), and `logLevel: "debug"` on the platform so the guard's error and the handler's request
+   lines reach CloudWatch. Confirm the platform accepts `logLevel`; if not, leave the default level and rely on the
+   guard's `error` log.
+4. **The UI**: `VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build` at a recorded clean commit; the
+   same commit for the CLI build (`errtraq build --stack ...`) so the bundles and the UI correspond.
+5. **Probe helper** `$RUN_DIR/probe.sh` for `curl` sizing and repeated-header requests (section 5), reading the
+   session cookie from a file with mode 0600 that is never printed.
+
+Nothing in this list needs the cloud. Code gaps found while preparing this plan are in section 11.
+
+## 2. Approval points
+
+The owner approves each of these separately and in this order. The agent running the commands shows the exact input
+(plan summary, resource list, command) first and waits.
+
+| # | Approval | What the owner reviews |
+| --- | --- | --- |
+| A1 | Prerequisites and run values | Listener, host, pool, priority choices, listener rule list saved, stop time, cost estimate |
+| A2 | Credentials and region | Which profile and region; no production account if the owner has a choice |
+| A3 | `terraform plan` of the errtraq stack | Full plan. See section 4.2: it must contain exactly one `aws_lb_listener_rule` create and no update or delete of any listener-attached resource it does not own |
+| A4 | **Listener rule creation (errtraq)** | Called out on its own: this changes the owner's shared listener. The owner reads the rule's host, priority, actions (authenticate-cognito then forward), session cookie name and cookie timeout, then approves the exact saved plan |
+| A5 | `terraform apply` of the saved errtraq plan | Exactly the reviewed plan file; re-plan and re-approve after any change or drift |
+| A6 | Capture target plan and apply | A second listener rule on the shared listener (path `/__capture/*`), a Lambda, a target group; the Lambda source reviewed by the owner (it must log only redacted data) |
+| A7 | Each manual check that changes anything | Temporary session-cookie handling, session invalidation (5.7), changing `urlAuth` to `AWS_IAM` (no-rule variant), large test uploads |
+| A8 | `alb-oidc` variant: plan and apply | Section 5.12: secret as sensitive variable, state protection, disposable client |
+| A9 | Destroy | Newly generated destroy plans, one for the echo root, one for the errtraq root, in that order; the listener rule list afterwards |
+| A10 | Committing captures to the repository | The redacted files, after the scrub checker passes and the owner has read them (section 3.5) |
+
+If a plan differs from what is described here, stop and report; do not apply.
+
+## 3. Capturing the real ALB event safely
+
+### 3.1 What exists, and the mechanism chosen
+
+The earlier AWS runs captured real events (SQS, function URL, EventBridge) with throwaway probe functions in the run
+workspace, scrubbed them by hand (account id `123456789012`, region `us-east-1`, hosts to example, source IPs
+`203.0.113.10`, user agents and ids to placeholders) and kept them in `packages/platforms/aws-lambda/src/fixtures/captured/`
+(see its `README.md`); `aws-captures.test.ts` compares the builders in `aws-event-fixtures.ts` against them. There is
+**no capture hook in the errtraq handler**: `handler.ts` passes any `requestContext` event to Hono and never logs the
+event (a deliberate property, since a raw ALB event holds the session assertion and cookies).
+
+Chosen mechanism: a **separate capture target**, not a change to the handler. A tiny Lambda (`$ALB_STACK-capture`)
+behind its own target group (multi-value headers **on**, same as errtraq's) and its own listener rule, matching
+`$ALB_HOST` and `/__capture/*` with the **same** `authenticate-cognito` action and session cookie name
+(`errtraq-$ALB_STACK`) as the errtraq rule, forwarding to the capture target group. The same sign-in therefore serves
+both, and the capture Lambda receives exactly the event the ALB would send errtraq's API function. Rules:
+
+- The capture function **redacts inside the function before anything is logged or returned**, so the raw event never
+  reaches CloudWatch Logs, the response, the operator's terminal or disk. It has no environment secrets, no VPC, no
+  IAM beyond log writing, a 10 second timeout and a reserved concurrency of 2.
+- It returns the redacted structure as the response body (`application/json`), and the operator saves that response to
+  `$RUN_DIR/captures/` with `curl`. Nothing else writes to disk.
+- Its log retention is 1 day.
+
+Why not a handler hook: a hook in `core`-adjacent code would be a permanent path to log cookies and assertions, would
+need the same redactor in production code, and the "no silent secret leaks" rule of the repository applies. A
+temporary Lambda in the run workspace carries no such risk, matches how the earlier captures were taken, and can be
+destroyed with the run.
+
+The capture function also provides the size probe of check 5.8 (`/__capture/size?bytes=N`).
+
+### 3.2 What the redactor keeps and what it replaces
+
+The redactor operates on the event as parsed JSON and emits a structure that **keeps all key names exactly as
+received (including casing and key order)**, the array shape of every multi-value field, and the lengths of every
+replaced string, so the shape can be compared with `albEvent` in `aws-event-fixtures.ts`.
+
+| Part of the event | Output |
+| --- | --- |
+| `requestContext.elb.targetGroupArn` | `arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/example/0000000000000000` (shape checked first: it must match the ARN pattern) |
+| `httpMethod`, `path`, `isBase64Encoded` | kept (the path is the operator's own probe path) |
+| `queryStringParameters`, `multiValueQueryStringParameters` | keys kept; values kept only for the keys `probe*` the operator sends (to see URL-encoding as received), else `<redacted:n>` |
+| `headers` and `multiValueHeaders` | key names kept as received. Values kept only for an allowlist: `host` (replaced by `example.com`), `x-forwarded-proto`, `x-forwarded-port`, `content-type`, `content-length`, `accept` and `probe*` test headers sent by the operator. `x-forwarded-for` becomes `203.0.113.10`; `x-amzn-trace-id` becomes `Root=1-00000000-000000000000000000000000`; `user-agent` becomes `example-agent`; every other value becomes `<redacted:n>` (n = length) |
+| `cookie` headers | cookie **names kept** (so the sharded `AWSELBAuthSessionCookie-0`, `-1` form is observable), values `<redacted:n>`; the count and order of the array elements kept |
+| `x-amzn-oidc-data` | never emitted. Instead, a derived record: whether present, the key it arrived under, the segment count (3 expected), the decoded **header** key names with `alg` and `typ` values, `kid` replaced by `<kid:n>`, `signer` replaced by the boolean `matchesLoadBalancerArn` (compared against the environment value `EXPECTED_SIGNER`, set from the load balancer ARN read from the listener, see 5.4), `iss`/`client` replaced by their shape (`https` URL or not); the decoded **payload** claim names and, for `exp`, only: present, an integer, and `lifetimeSeconds` = `exp` minus the event time; for `iat` if present the same; every other claim value replaced by its type and length; the signature segment length |
+| `x-amzn-oidc-accesstoken`, `x-amzn-oidc-identity` | presence, header key as received, length; for identity, a boolean whether it equals the payload `sub` |
+| `body` | `isBase64Encoded`, length only |
+| `requestContext` other fields | kept if they carry no account data (it holds only `elb.targetGroupArn`) |
+| Anything unknown | **default-deny**: an unknown top-level key or header gets its value replaced, the key is kept, so a new field is visible without leaking |
+
+The redactor runs on the parsed event; it fails closed (any exception returns `{"error":"redaction_failed"}` and logs
+the exception **class only**).
+
+### 3.3 Why the assertion is derived, not copied
+
+A real assertion is a signed token naming the user (email, sub) and the load balancer; it is bearer-grade for the
+life of the session within the key's validity, and its payload is personal data. The facts the TODO asks for (name
+and case of the header, presence and numeric type of `exp`, header `signer` equal to the load balancer ARN, header
+key set, `kid`/`iss`/`client` shape) are all observable without storing the token. The one thing a derived record cannot
+show is the signature verifying against the regional key endpoint; check 5.4 does that **on the operator's machine,
+in memory**, using a throwaway script that reads the token from a pipe, never prints or saves it.
+
+### 3.4 Scrub checks before anything enters the repository
+
+Run `scripts/aws-verify/alb-capture/check-clean.mjs` on every candidate file; it must report zero hits for:
+
+- JWT shapes (`eyJ`, or three base64url segments joined by dots);
+- `arn:` strings other than the placeholder target group ARN above, and any 12-digit run;
+- the substrings `amazonaws.com`, `cognito`, `elb.`, the values of `$ALB_HOST`, `$POOL_DOMAIN`, `$AWS_REGION`
+  (the checker reads these from the environment and never prints them), and every `$ALB_*`, `$POOL_*` value;
+- `@` (an email), any IPv4 address other than `203.0.113.10`, any IPv6 address, any `AWSELBAuthSessionCookie*=` with a
+  non-placeholder value, `Bearer `, `x-amzn-oidc-*` values;
+- the run's cookie file content and user sub (substring match against the secret files, hashed comparison not
+  required: the checker reads them locally).
+
+Then the owner (A10) reads the files. Only then are they copied to
+`packages/platforms/aws-lambda/src/fixtures/captured/alb-*.json`, with the README updated to name the new files, the
+date, and the scrub, and `aws-captures.test.ts` extended with an ALB parity case (key sets of `albEvent` against the
+capture). That is a follow-up after the run, not part of it, and the capture function's raw output is never committed.
+
+### 3.5 Anything captured that cannot be redacted
+
+If a check needs a field the redactor does not know how to keep (a new header the ALB adds), keep only its name
+and length; add a rule to the redactor and re-run. Never loosen the checker.
+
+## 4. Setup
+
+### 4.1 Run order summary
+
+| Order | Step | Pass criterion |
+| --- | --- | --- |
+| 1 | Prerequisites, listener rules saved, run values (A1, A2) | Rules saved; priorities free |
+| 2 | Build UI (proxy mode), build stack, generate root, init, **plan** (A3, A4) | Section 4.2 plan review passes |
+| 3 | Apply errtraq stack, repeat plan empty (A5) | Applied; second plan exit 0 |
+| 4 | Capture target plan and apply (A6) | Applied |
+| 5 | First browser sign-in; get `$GRANT_SUB` from the capture record (5.2); regrant | Browser reaches `/__capture/headers` after the Cognito login |
+| 6 | Checks 5.1 to 5.6 | Each pass criterion |
+| 7 | Checks 5.7 to 5.10 | Each pass criterion |
+| 8 | Optional variants 5.11 and 5.12 (A7, A8) | As stated |
+| 9 | Echo destroy, errtraq destroy, inventory (A9) | Section 8 |
+
+### 4.2 Plan review (A3, A4)
+
+Generate and plan from the run copy of the stack:
+
+```sh
+node packages/cli/dist/bin.js infra generate --stack "$RUN_DIR/stack/stack.ts" --out "$RUN_DIR/root"
+cd "$RUN_DIR/root" && terraform init && terraform plan -out=tfplan
+terraform show -json tfplan > ../plan.json
+```
+
+(The `--out` and flags follow the earlier runs' commands; check `errtraq infra generate --help`.) Review privately:
+
+- `aws_lb_listener_rule.api[0]` is the **only** rule created, count 1; no `aws_lb_listener` resource in the plan;
+  no resource of type `aws_lb`, `aws_lb_listener_certificate` or `aws_acm_*` anywhere; the plan reads the listener
+  through `data.aws_lb_listener` only.
+- Its host condition is `$ALB_HOST`, priority `$ALB_PRIORITY`, action 1 `authenticate-cognito` with
+  `on_unauthenticated_request = "authenticate"`, `scope = "openid"`, a session cookie named `errtraq-$ALB_STACK`;
+  action 2 `forward` to the run's target group.
+- The target group has `target_type = "lambda"` and `lambda_multi_value_headers_enabled = true`; the permission's
+  principal is `elasticloadbalancing.amazonaws.com` and its `source_arn` is that target group's ARN (not the load
+  balancer's and not `*`).
+- Only the API function sits behind the target group; ingest keeps its function URL.
+- `ERRTRAQ_AUTH_CONFIG` shows `preset aws-alb` and a `signer` that equals the load balancer ARN (visible only after
+  apply, since it comes from a data source; check 5.4).
+- No plaintext secret in the plan JSON (the Cognito variant has none; grep the JSON for the pool client id value
+  only to confirm it is not a secret, and for `client_secret`, which must be absent).
+- No unrelated resources, wildcard IAM or public invokers beyond the function URLs the stack declares.
+
+Stop on any unexplained difference; do not edit and retry ad hoc: obtain approval for a concrete change and a fresh
+plan.
+
+### 4.3 Apply (A5)
+
+`terraform apply tfplan`, timed; then `terraform plan -detailed-exitcode` must exit 0. Export
+`terraform output -json > $RUN_DIR/outputs.json` (mode 0600). The `alb_api_url`, `alb_target_group_arn` and
+`alb_load_balancer_arn` outputs are used by the checks. Read the listener's rules again and diff against
+`listener-rules-before.json`: the only change is the new rule.
+
+Bootstrap the stack through the CLI as in earlier AWS runs (`errtraq bootstrap --remote`, see the AWS bootstrap
+page), with the organization and project slugs in `$ERRTRAQ_ORG` and `$ERRTRAQ_PROJECT`. Generate the errtraq
+JWT key (`errtraq keys generate`) for the function-URL client of check 5.9; add its issuer to the stack's
+`issuers` in the run copy before the first apply if it is not already there, so it is not a second apply.
+
+### 4.4 Capture target (A6)
+
+Create it from `scripts/aws-verify/alb-capture/` into `$RUN_DIR/echo/`, with its own state. Its rule has priority
+`$ECHO_PRIORITY` (lower than `$ALB_PRIORITY`), conditions `host_header = $ALB_HOST` and `path_pattern = /__capture/*`,
+and the same `authenticate-cognito` block as the errtraq rule. Review as in 4.2: exactly one new rule, a lambda
+target group with multi-value headers on, a permission scoped to the target group, a function with a 1 day log
+retention. After apply, re-read the listener's rules and diff against `listener-rules-before.json`: two new rules.
+
+## 5. Checks
+
+Each check records: what was done, what was observed (redacted structure only), and PASS, FAIL or NOT RUN. Pause and
+report any FAIL or unexpected result; do not claim a pass from an INFO.
+
+### 5.1 Which headers reach the Lambda target, and their shape and casing (TODO item 1)
+
+With a signed-in browser (check 5.2), request `https://$ALB_HOST/__capture/headers?probeA=a%20b%2Bc%26d&probeB=1&probeB=2`
+and save the response to `$RUN_DIR/captures/headers.json`. Also request it with `curl` with the session cookie from
+the browser (stored in `$RUN_DIR/cookie`, mode 0600, never printed) and two repeated test headers
+`-H 'probe-repeat: one' -H 'probe-repeat: two'`.
+
+Observe, from the redacted record:
+
+- the event has `multiValueHeaders` (target group attribute on), not `headers`, or both, and which;
+- the **casing** of every header key (ALB lowercases? keep as received) and whether `x-amzn-oidc-data` is present
+  under that exact key;
+- whether `x-amzn-oidc-identity` and `x-amzn-oidc-accesstoken` arrive (the design doc notes the documentation does
+  not say so in plain words);
+- the `cookie` header shape (one element or several) and the cookie names (the `AWSELBAuthSessionCookie` shard
+  names);
+- `queryStringParameters` values as received (URL-encoded or decoded) and
+  `multiValueQueryStringParameters`;
+- `requestContext` keys (only `elb`?), `httpMethod`, `path`, `isBase64Encoded` for a GET and for a POST of a small
+  body (`curl -d '{"a":1}'`; body length and base64 flag only).
+
+Pass: the header key `x-amzn-oidc-data` is present in the shape and case that `packages/http/src/identity-proxy.ts`
+and `alb-fixtures.ts` assume (compare with the redacted capture and with `albEvent`), and the event's top-level key
+set differs from `albEvent` only in documented ways. **Any difference is a finding**: record it, and file a code
+change (section 11) before the next release. A header that is absent but the preset needs it is a FAIL of
+the exposure design, not of the run.
+
+### 5.2 Sign-in end to end in a browser with a proxy-mode UI (TODO item 5, first part)
+
+1. In a private window open `https://$ALB_HOST/__capture/headers`. Expect the redirect to the Cognito hosted UI
+   (`$POOL_DOMAIN`), sign in as the test user, expect to land on the capture JSON, with `x-amzn-oidc-data` present.
+2. Read `sub` for the test user from the captured record's payload claim summary: the record never has the value, so
+   the owner reads it from the user pool (the owner's own console) into `$GRANT_SUB`. Put it in the run stack copy's
+   grant, re-plan (A3), apply (A5; an update of the API function's environment only) and verify the plan changed
+   only that.
+3. Open `https://$ALB_HOST/` (the UI served by the API function through the ALB). The UI has no login page in proxy
+   mode. Confirm: the page loads, no console error about a missing token, the organization list and an issue list
+   render (seed one event first through the ingest function URL with an SDK or `sentry-cli send-event`), and every
+   API call in the network panel answers 200 with no `Authorization` header from the UI (the browser sends only the
+   ALB's session cookie).
+4. Open the network panel for the UI's JS and CSS: the largest file loads (200, correct content type, base64
+   decoded, no `x-errtraq-internal-ui` header visible) - this proves the ALB-a `finalizeHttpResult` fix of the
+   multi-value header shape on a real target group.
+
+Pass: the UI loads and works after exactly one Cognito login, the API calls are authorized by the assertion alone, the
+internal marker header never reaches the browser. FAIL on a 401 from the API (then read 5.4 first), on a login
+loop (check the callback URL and the cookie name; section 7), or on a UI file served as base64 text.
+
+### 5.3 `exp` in the payload or the JWT header (TODO item 1, and the UI-e follow-up)
+
+From the derived record of 5.1: is `exp` present in the **payload**, in the **header**, in both or in neither? The
+preset (UI-e follow-up in TODO) takes `exp` from the JWT header when the payload has none. Record `lifetimeSeconds`
+(expected about 60 seconds if the documented short lifetime holds; the actual value matters for 5.7). Pass: `exp` is
+present as an integer in at least one place, and the observed place is one the preset reads. If it is in neither, FAIL:
+the preset would reject every real assertion and the design needs a code change (section 11).
+
+### 5.4 `signer` equals the load balancer ARN, and the key endpoint (TODO item 2)
+
+- The derived record's `matchesLoadBalancerArn` must be `true` (the capture function is configured with
+  `EXPECTED_SIGNER` set by the operator to `$(terraform output -raw alb_load_balancer_arn)`, passed through its own
+  Terraform variable; it is the owner's load balancer ARN, in state of the echo root only).
+- That the errtraq API function's own signer value equals it: from the errtraq root `terraform output -raw
+  alb_load_balancer_arn` against `aws lambda get-function-configuration` for the API function's
+  `ERRTRAQ_AUTH_CONFIG` `signer` (read it into a shell variable and compare, never print).
+- The regional key endpoint serves the PEM by `kid`: `curl -s https://public-keys.auth.elb.$AWS_REGION.amazonaws.com/<kid>`
+  (the `kid` in a shell variable, read from the header segment of an assertion on the operator's machine, never
+  printed) returns a `-----BEGIN PUBLIC KEY-----` PEM, the signature of the assertion verifies with it (a short
+  throwaway script on the operator's machine that reads the assertion from a pipe), and the same `kid` is used for the
+  preset's cache key.
+- The real proof is that the API call succeeds with the signed-in session (check 5.2); the negative proof is check 5.10.
+
+Pass: `signer` equals the load balancer ARN, the key URL serves a PEM that verifies the signature, and the API
+accepts the assertion. FAIL if the signer carries a different form (for example a listener ARN or a different
+region) and so the derived `signer` is wrong.
+
+### 5.5 Real event shape against `albEvent`, URL encoding and joined headers (TODO item 3)
+
+From the redacted capture, compare key by key with `albEvent` (and with the `HttpResult` the handler produces for an
+ALB event): add or fix fixtures in a follow-up. Specifically:
+
+- URL-encoded query values: the probe `probeA=a%20b%2Bc%26d` arrives as encoded or decoded? Then the **errtraq** side:
+  call an API route that filters by a query value with a space or plus (for example the issues list with a `query`
+  containing a space and `+`) through the ALB and confirm the same answer as the same call through the function
+  URL (which gives decoded values). A difference is a FAIL (a decoding bug in Hono's ALB path).
+- Hono's `ALBProcessor` joining of repeated headers: the capture shows `probe-repeat` as an array of two elements;
+  Hono joins them with `; ` (ALB-a finding 1). Prove the effect on a real route: send a request with two `Accept`
+  headers, or two `x-forwarded-for`-like probes, to an errtraq API route that echoes or depends on one, and compare
+  with the function URL. If no route reads a repeated header other than `cookie`, record "joined as documented,
+  no errtraq route depends on it" and add a unit test over the captured event instead: replay the redacted capture
+  (after merging the sentinel values back from the `probe-*` headers) through `createHandler` in the follow-up.
+  The one repeated header errtraq depends on is `cookie`, where "; " is correct; confirm the **sharded session
+  cookie** (multiple `cookie` elements or one header) is handled.
+
+Pass: no unexplained difference between the capture and the fixture builders, URL-encoded values give the same
+API answers via the ALB and the function URL, and repeated headers join as ALB-a assumes (or the difference is
+recorded as a finding with a test).
+
+### 5.6 `sentry-cli` and a JWT client through the function URL (TODO item 6; decision A-3)
+
+- Mint an errtraq JWT (`errtraq token mint`) with the key of step 4.3.
+- `sentry-cli --url "$API_FUNCTION_URL" --auth-token "$JWT" info` (or `organizations list`) returns the organization:
+  a request **without** the ALB header falls through to `issuers` (design doc section 2, `auth.ts:257`).
+- Upload source maps or a debug file through the **function URL**: a small file, then a file larger than 1 MB
+  (the chunk upload sends up to about 3 MiB per request); both succeed. Then try the same chunk upload through
+  `https://$ALB_HOST` with a valid assertion cookie is not possible with sentry-cli; instead send a raw 1,100,000
+  byte `POST` to an API route that accepts a body, through the ALB, with the cookie, and record the ALB's
+  answer (a 413? 502?). That is the request-side 1 MB limit (optional, record only).
+- With the signed-in browser session, a `Bearer` JWT is not sent by the UI; confirm a request to the **ALB** host
+  with a valid JWT and without a session is redirected to sign in (the ALB runs first, so JWT clients cannot use the
+  ALB host): record the 302.
+
+Pass: sentry-cli and the JWT client work against the function URL including a body over 1 MB; the ALB host does not
+take a JWT without sign-in (documented in `alb.mdx` as "the function URL stays for JWT clients"). FAIL if the
+function URL rejects an ALB-free request because the proxy source took precedence.
+
+### 5.7 Session expiry or sign-out with the UI open (TODO item 5, second part)
+
+The UI sends no token, so an expired ALB session surfaces as the API returning 401 or the ALB answering a redirect to
+the Cognito hosted UI to an XHR (which the browser cannot follow cross-origin and shows as a CORS or network failure,
+not a 401). **This is what the check discovers.** Procedure, after the browser has signed in and the UI is open on an
+issue list:
+
+1. Invalidate the session without the browser's help: in the browser delete **only** the cookies named
+   `AWSELBAuthSessionCookie*` for `$ALB_HOST` (developer tools, application tab; or wait out the session timeout of
+   the rule, 7 days default, which is too long: choose deletion). Alternatively sign out of Cognito in another tab
+   (the ALB cookie stays valid until its timeout, so this does **not** log the user out of the ALB: record that).
+2. In the open UI click to another list page or trigger a refresh of data. Observe in the network panel:
+   a. what the XHR received (a 302 to the Cognito hosted UI followed cross-origin and failing; a 401; a 200 HTML
+      page from the IdP);
+   b. whether the UI's 401 handler runs (it reloads once) and whether the reload re-enters the ALB login and,
+      after sign-in, returns the user to the UI;
+   c. whether, after a successful reload, a second 401 within a minute shows the UI's error state (see
+      `docs/content/docs/auth/web-ui.mdx`: "a second 401 within a minute shows an error").
+3. Repeat with the rule's `on_unauthenticated_request` as is (`authenticate`): the design doc notes `deny`
+   returns 401 to AJAX without a session while the module sets `authenticate`; record the observed behaviour and
+   decide whether the module should offer `deny` (section 11).
+4. Check the assertion's own validity window: wait longer than `lifetimeSeconds` from 5.3 with the page idle, then
+   use it without reloading: the ALB signs a fresh assertion per request, so a live session should keep working;
+   record whether it does.
+
+Pass: after the session is gone, the open UI recovers by itself to a signed-in UI with no manual URL entry (the
+401-reload path works with a real ALB), or the observed behaviour is recorded precisely and a code or docs change is
+filed. A silent failure (UI stuck, XHR redirect swallowed) is a FAIL of the exposure design for A-1's
+proxy mode and is the main expected finding.
+
+Also confirm the 15-minute login window: start a sign-in, wait more than 15 minutes on the hosted UI, complete it and
+record the error the ALB shows (TODO item 7). Optional if time allows; mark NOT RUN otherwise.
+
+### 5.8 The 1 MB response guard and the ALB's own limit (TODO item 4)
+
+Two separate probes.
+
+**(a) The ALB's own behaviour and the unit of "1 MB", via the capture function.** `/__capture/size?bytes=N&pad=ascii`
+returns a JSON-envelope response whose total serialized size (the whole Lambda response JSON, as the function
+computes it, and logs as `envelopeBytes`) is exactly `N`. Request, through the signed-in session, N = 900,000,
+999,999, 1,000,000, 1,000,001, 1,048,576, 1,048,577 and 1,100,000, recording status and the ALB's body for each.
+The boundary between pass and failure tells whether "1 MB" is 10^6 or 2^20 bytes and whether it is the envelope
+or the body that is measured (repeat with `pad=controlchars`, which makes `\u00XX` escapes so the JSON-escaped size
+is larger than the string, to see which one the ALB counts). Observe also the ALB's answer to the oversized
+response (a 502, status text, `x-amzn-errortype` if any) and, in CloudWatch metrics for the load balancer
+(`HTTPCode_ELB_5XX_Count`, `TargetResponseTime`) and the Lambda's own logs, whether the invocation succeeded. This is
+the only way to learn what the ALB does, since the documentation is silent.
+
+Pass: a table of N against status, a conclusion for 10^6 versus 2^20 (and body versus envelope), and the observed
+oversized-response behaviour recorded for `alb-limits.ts` and `alb.mdx`.
+
+**(b) The errtraq guard (A-5) on a real route.** A deliberately large response from the errtraq API: ingest events
+with large stored JSON through the ingest function URL and list them with a large page size through the ALB so the
+page exceeds 1 MB, or download a release file larger than 1 MB (upload it first through the function URL with
+`sentry-cli`, 5.6; use the file route in the API reference). Expect a 502 with the JSON body
+`{"error":"response_too_large", ...}` at the guard's threshold of 1,000,000 bytes, and one error log
+`Response exceeds the load balancer limit` in the API function's log group with method, path, status, bytes and limit
+(read it with `aws logs filter-log-events`, only the fields named here). The same request through the function URL
+succeeds, showing the response itself is valid.
+
+Pass: the guard answers a 502 with its own body before the ALB does, for any response that the ALB would refuse, as
+found in (a); if (a) shows the ALB's real boundary is larger than 1,000,000 (2^20), the guard is too strict by at
+most 4.8%: record it and decide whether to raise `ALB_RESPONSE_LIMIT_BYTES`. FAIL if there is a response size between
+the guard's accept threshold and the ALB's refusal (the ALB's failure is then what the user sees).
+
+### 5.9 The API function URL with `urlAuth: "AWS_IAM"` (no-rule variant, optional; decision A-3)
+
+Only if the owner wants it (A7). In the run copy add `settings: { api: { urlAuth: "AWS_IAM" } }`, plan, review,
+apply. Observe: an unsigned request to the function URL is 403; a SigV4-signed one with the run's credentials
+reaches the function; a JWT client such as `sentry-cli` (which cannot sign SigV4) is locked out, **by design**; the
+ALB path keeps working because the ALB invokes the function through the permission, not the URL. This documents the
+cost of closing the URL (the JWT clients lose access) and is a pass when exactly that is observed. Revert and
+re-plan to a clean state before the next check.
+
+### 5.10 A forged or replayed header sent directly to the function URL is refused
+
+The function URL is public (`urlAuth: NONE`). The proxy source is tried first when the header is present and a failed
+assertion is final (design doc section 2). With the function URL:
+
+1. **Forged**: `curl -H 'x-amzn-oidc-data: <a token signed with a locally generated ES256 key>' "$API_FUNCTION_URL/api/0/..."`
+   (a throwaway key and token generated in the shell, with the real `signer` placed in the header and a `sub` of the
+   real grant): must answer 401, because the key id is not in the ALB's key endpoint (or the signature fails).
+2. **Replayed**: take a genuine assertion the browser path produced (read in memory on the operator's machine from
+   the capture function's raw path, or a response with `x-amzn-oidc-data` echoed by a **throwaway** variant of the
+   capture function **used only on the operator's request, never logged**) and send it to the function URL
+   directly. Expected: the assertion verifies (it was signed by the ALB), the grant matches, and the API **accepts
+   it** until it expires: an assertion is not bound to the connection. This is a known property of the design (the
+   proxy header is trusted, bound to the load balancer by `signer`, not to a network path), so record the actual
+   outcome and the assertion lifetime (5.3) as the replay window, and the mitigation that exists:
+   `urlAuth: "AWS_IAM"` (5.9) or the no-rule mode with a closed URL. A pass means the window equals `exp` and not more;
+   an accepted assertion after `exp` is a FAIL.
+3. **Wrong signer**: a valid-looking header with `signer` set to another ARN, signed with a throwaway key whose
+   public part the function cannot fetch: 401.
+4. With **both** `Authorization: Bearer <valid errtraq JWT>` and a bad assertion: 401 (a failed assertion is final;
+   alb.mdx states it). Confirms ALB-a's precedence rule against the real function.
+
+Pass: 1, 3 and 4 give 401; 2 is recorded with the window; no response body or log line contains the assertion or key
+material (check the function's log group for the substring `eyJ` using a count only, no output).
+
+### 5.11 The `alb-no-rule` variant (optional)
+
+Only if the owner wants it (A7). A separate stack name, apply the `alb-no-rule` root (no rule is created), then the
+owner creates their own `authenticate-cognito` rule forwarding to the output `alb_target_group_arn` (a **third**
+rule on the shared listener, created by hand or by a small Terraform root of the owner's; record it). Confirm: the
+plan creates no `aws_lb_listener_rule`; the target group exists and has no listener rule until the owner's; after
+the owner's rule exists, check 5.2 works unchanged. Destroy order: the owner's rule first, then the stack.
+
+### 5.12 The `alb-oidc` variant and the client secret (optional; decision A-2)
+
+Only if the owner wants it (A8). Use a disposable OIDC client, never a shared one.
+
+1. Export the secret in the operator's shell only: `export TF_VAR_alb_oidc_client_secret=...`
+   (`read -s`, never written to a file, never on a command line, never in shell history). Use a separate stack name
+   and state directory.
+2. Confirm the variable is declared `sensitive: true` in the generated root (the stack validation refuses otherwise)
+   and that the plan output shows it as `(sensitive value)`.
+3. **Confirm the secret is in state and nowhere else.** After apply:
+   - the state file contains it (expected: `grep -c` the secret value against `terraform.tfstate`, count only);
+   - it is **not** in `plan.json`, the saved `tfplan` (a plan file does contain sensitive values in its binary; so
+     the plan file is treated as secret like state: mode 0600, deleted after apply), the generated root's `.tf` and
+     `.tfvars` files, `outputs.json`, the terminal output of `plan`/`apply`, `terraform show` text output, the Lambda
+     environment (`aws lambda get-function-configuration` for every function), CloudWatch Logs (a count of the
+     secret in the run's log groups through `aws logs filter-log-events` with the pattern, count only), and the
+     tagged resources' tags. Check each by counting matches of the value, never printing.
+   - `aws elbv2 describe-rules` **does** return the OIDC rule's `ClientSecret` field masked? Record what the API shows
+     (the secret is part of the action), so the owner knows who can read it from the listener rule.
+4. Sign in through the OIDC IdP in a browser, as 5.2. Assertion `iss` and `client` in the header describe the
+   IdP: record their shape.
+5. Destroy: after the destroy, delete the state file securely (owner's decision), revoke the disposable client's
+   secret at the IdP.
+
+Pass: the secret is in state only, and every other place has a count of 0; sign-in works. FAIL on any other location.
+
+## 6. Owner approval and isolation of manual checks
+
+Every manual change (cookie handling, session deletion, size probes that invoke the Lambda hundreds of times, a
+URL auth change) is reviewed first. Do not print, persist or log: the session cookie, the assertion, the OIDC secret,
+bearer tokens, account ids, the load balancer or listener ARNs, domains, emails, the user's `sub`, or raw events.
+Cookie files are mode 0600 under `$RUN_DIR`, never copied into the repository, deleted at the end. Use `curl` with
+`-b "$RUN_DIR/cookie"` and `--silent --show-error --output` to files in `$RUN_DIR/captures/`, never `-v` or `-i`
+without piping through the redactor-aware filter (headers of responses carry `set-cookie`).
+
+## 7. Failure handling
+
+Stop on a failed control, an unexpected plan difference, a leaked secret, an unexplained 401 or 5xx, a failed apply or an
+elapsed stop time. Preserve state and the saved listener rule lists. Do not fix listener, certificate, Cognito or
+stack code ad hoc: obtain owner approval for a concrete change and a fresh plan before retrying.
+
+Likely failures and what they mean:
+
+| Symptom | Likely cause | Action |
+| --- | --- | --- |
+| `redirect_mismatch` at the hosted UI | callback URL on the app client lacks `https://$ALB_HOST/oauth2/idpresponse` | owner fixes the client, no errtraq change |
+| Apply fails on the rule: priority in use | collision with an existing rule | pick another priority, re-plan, new approval; do not touch the existing rule |
+| Apply fails `ValidationError` on the rule action | hosted UI domain is a prefix vs a full domain; the module passes `domain` as given | owner confirms `$POOL_DOMAIN` form; record the exact accepted form as a finding for `alb.mdx` |
+| Apply fails on the permission | `source_arn` form (`aws_lb_target_group` ARN) | record the error; part of TODO item 5 |
+| 502 with no body from the ALB at once | the target group has no healthy target or lacks permission, or the function error | check the Lambda log group, the permission and the attachment |
+| `x-amzn-oidc-data` missing at the function | the listener rule has no authenticate action in front of the forward, or the capture rule is evaluated before the sign-in rule | check the rule order and priorities |
+| Login loop | cookie too large (sharding) or `Set-Cookie` blocked; session cookie name collision | record the cookie names, clear cookies, try another browser; note the shard count |
+| Repeated 401 from the API but a good assertion in the capture | signer or key mismatch | compare section 5.4 values |
+| 500 from the ALB after sign-in | claims plus access token over 11 KB | note the claim sizes (lengths from the record) for TODO item 7 |
+| Terraform refresh fails mid-run | expired credentials | reauthenticate the same profile and re-plan; do not use another identity |
+
+Anything inconclusive is recorded as inconclusive, not as a pass.
+
+## 8. Destroy and leftover inventory
+
+Time-box: begin at the stop time at the latest. The owner approves each destroy plan.
+
+1. Remove temporary state: delete the cookie file, restore any `urlAuth` change (5.9) and the temporary variant
+   (5.11, 5.12) before destroying.
+2. **The listener rules first.** Destroy the capture root (`$RUN_DIR/echo`) with a new `terraform plan -destroy`
+   reviewed by the owner: it must show only the capture Lambda, target group, permission, the rule, the log group and
+   the role. Then destroy the errtraq root: the plan must show the errtraq listener rule among its destroys. Verify
+   after each that the **listener's rules are exactly `listener-rules-before.json`**: re-run
+   `aws elbv2 describe-rules`, compare the rule ARNs, priorities, conditions and actions of every pre-existing rule
+   (a diff over a normalized, sorted form) and record the result. Any other difference is an incident for the owner.
+   If the errtraq rule remains after a failed destroy, the owner removes **only that rule** (known ARN from the state)
+   by hand with `aws elbv2 delete-rule`, after approval, and logs it.
+3. Then the rest of the errtraq stack (target group, permission, functions, tables, queues, bucket: non-empty
+   buckets and DynamoDB deletion protection follow the earlier runs' AWS destroy notes; the stack is `disposable`
+   protection). Back up state first.
+4. For the `alb-oidc` variant: delete state and the saved plan securely, and revoke the disposable client secret.
+5. Inventory of leftovers, written to `$RUN_DIR/inventory.md` (private, names only):
+   - Terraform-owned: `terraform state list` of both roots is empty, and the resource-tagging API by tag
+     `albb-run=$ALB_STACK` shows nothing (it may keep **stale entries** for a while for deleted resources: M3h run 3);
+   - the listener's rules equal the pre-run list; the capture and errtraq target groups are gone
+     (`describe-target-groups`), the Lambda permissions are gone with their functions;
+   - CloudWatch log groups of the run's functions (Terraform-owned log groups are deleted; retained ones are not),
+     including the capture function's log group which held only redacted data;
+   - IAM roles and policies of the run, the function URLs, DynamoDB tables, SQS queues and the S3 bucket;
+   - the owner's items that the run needed and the owner removes: the Cognito test user, the app client callback URL
+     for the run host, the DNS record for `$ALB_HOST`, the disposable OIDC client, local files under `$RUN_DIR`;
+   - an unfinished deletion or retention, recorded separately.
+6. Revoke only the run's scoped credentials with the owner's approval.
+
+## 9. Mapping results to open items
+
+| Item | Result goes to |
+| --- | --- |
+| TODO "ALB exposure ALB-b" (1): headers, casing, `x-amzn-oidc-identity` and accesstoken, `exp` | 5.1 and 5.3. Update `alb.mdx` (remove the "only fixtures" callout when confirmed), `docs/.../auth/web-ui.mdx` ("not been run against a real ALB"), and the `alb-fixtures.ts` header comment |
+| UI-e follow-up (TODO line "AWS ALB preset takes `exp` from the JWT header ...") | 5.3: close or file the code change; the Pomerium note stays open (not part of this run) |
+| (2) `signer` and the key URL | 5.4. Update the `aws-alb` preset note in the design doc |
+| (3) event shape, query encoding, joined headers | 5.1 and 5.5: add `fixtures/captured/alb-*.json` and parity tests in `aws-captures.test.ts`; fix `albEvent` |
+| (4) oversized response, 10^6 or 2^20 | 5.8. Update `alb-limits.ts` comment and `ALB_RESPONSE_LIMIT_BYTES`, `uiFileLimitBytes`, `alb.mdx` "The 1 MB limits", design doc facts |
+| (5) permission `source_arn`, rule priority collisions, cookie sharding, session expiry with the UI open | Apply (4.3) and 5.2, 5.7, section 7. Module README and docs |
+| (6) `sentry-cli` through the function URL | 5.6 and 5.9 |
+| (7) the 15-minute login window and the 11 KB claims limit | 5.7 (optional) and section 7 |
+| ALB-a: a presigned S3 redirect for large raw-event responses (A-5, later slice) | 5.8(b): open it as a slice only if the guard fires on a route users need |
+| Decision A-2 (secret in state) | 5.12; keep the docs wording if the secret is in state only, otherwise fix |
+| Decision A-3 (function URL kept) | 5.6, 5.9, 5.10 |
+| Decision A-4 (multi-value headers on) | 5.1, 5.5 |
+| Decision A-1 (three modes) | 5.2, 5.11, 5.12 |
+
+## 10. What to record in the JOURNAL afterwards
+
+Append one dated entry `## YYYY-MM-DD - ALB-b: real-account run (owner)` (use the repository's em dash style) with
+only durable findings: the exact header set, key casing and shape the ALB sent; where `exp` lives and its
+lifetime; the signer form; the query encoding; the repeated-header outcome; the measured response limit and the ALB's
+response to an oversized one; the cookie shard names and sizes; the session-expiry behaviour of the proxy-mode UI;
+the rule/permission apply behaviour and any provider error text; the cost and wall time actually spent; the secret
+locations found in 5.12; what the capture mechanism got right or wrong; the final listener-rule diff result; leftovers.
+Not routine progress. Then update `TODO.md` (mark the ALB-b item done or split what remained), the design doc status
+line, `alb.mdx` and the web-UI doc callouts, and queue the follow-ups listed in section 11.
+
+## 11. Findings from preparing this plan: code that needs a change before the run
+
+Observed by reading ALB-a; none is applied by this plan.
+
+1. **No capture hook exists** (and the chosen design deliberately adds none to the handler): the run needs the
+   capture target of section 3, which is new offline work under `scripts/aws-verify/alb-capture/` with tests.
+   It is part of the pre-run build (1.6), not product code, and must go through the layering rules (it is a script, not
+   a package under `packages`).
+2. **The rule's `on_unauthenticated_request` is fixed at `authenticate`**, and the UI's 401 reload cannot see an
+   ALB redirect to another origin on an XHR. Check 5.7 may need either `deny` for `/api` paths (a second rule or a
+   module option) or a UI fetch wrapper that treats an opaque redirect or a network error on an API call as
+   "reload". Decide after the run; the module and UI are not changed beforehand.
+3. **The capture rule needs a path condition**, which the module does not generate. The module is not extended: the
+   capture root is hand-written, so the run does not depend on an unrequested module feature.
+4. The stack variable defaults in `stacks/aws-dynamodb-alb-ui.ts` hold placeholder ARNs; the run copy must set
+   real values through variables, not by editing the tracked file.
+5. `finalizeHttpResult` logs the guard error with method, path, status and bytes only; the path may carry an
+   identifier from the URL (organization or project slugs). That is acceptable for the owner's own log group; no change
+   is proposed.
+6. `ALB_RESPONSE_LIMIT_BYTES` (1,000,000) is a guess at the ALB's limit; 5.8 replaces it with a measurement.
+
+## 12. Open questions for the owner
+
+1. Which listener, host name and Cognito pool will be used, and is there a listener or host on the load balancer
+   that nothing else serves, so the run's rules cannot change anyone's traffic?
+2. Is a second **temporary** listener rule (the capture rule, path `/__capture/*`) acceptable, in addition to the
+   errtraq rule? The alternative, an errtraq-side capture hook, is rejected in section 3.1; if the owner prefers
+   it, that is a code change and a separate slice.
+3. Which variants to run: `alb-oidc` (secret in state, with a disposable client) and `alb-no-rule` (a third rule by
+   hand)? And `urlAuth: "AWS_IAM"` (5.9)?
+4. Stop time, spending ceiling and the AWS profile and region.
+5. May the redacted captures, once checked and read by the owner, be committed as repository fixtures?
+6. Whether a replayed assertion on the function URL (5.10, step 2) is an accepted exposure of the design, or whether
+   closing the URL with `AWS_IAM` should become the documented default for ALB stacks.
