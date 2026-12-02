@@ -2,22 +2,26 @@
 
 ElastiCache Serverless (Valkey) for the errtraq KV port, in the operator's VPC, authenticated by IAM (KV slice 2).
 Used by `elasticacheKv` from `@moriyoshi/errtraq-kv-redis/elasticache/stack`; an existing cache uses the policy-only
-twin `../elasticache-iam-access`. Facts that no real AWS account has confirmed yet are marked `(verify)`.
+twin `../elasticache-iam-access`. Facts that no real AWS account has confirmed yet are marked `(verify)`. Run A (2026-12-02, ap-northeast-1) confirmed most of the rest.
 
 ## Resources
 
 | Resource | Notes |
 | --- | --- |
-| `aws_elasticache_serverless_cache` | engine `valkey`, `major_engine_version` 7 or 8 (verify which ElastiCache offers), your `subnet_ids`, the server security group, the user group, optional `kms_key_id` and `cache_usage_limits`. No snapshots (the KV is TTL data). |
-| `aws_security_group` and `aws_vpc_security_group_ingress_rule` | One rule per `client_security_group_ids` entry: TCP 6379 from that security group, nothing else. No CIDR, no egress rule. The serverless reader port 6380 is not opened (verify whether it is needed). |
-| `aws_elasticache_user` (IAM) | `user_id == user_name` (verify), `authentication_mode.type = "iam"`, access string below. |
-| `aws_elasticache_user` (default) and `random_password` | A user group must contain a user named `default` (verify); it is created with `off -@all` and a random password that is never used. Valkey refuses `no-password-required` for any user (seen on a real account). |
+| `aws_elasticache_serverless_cache` | engine `valkey`, `major_engine_version` (a real account created the cache as Valkey 8.1), your `subnet_ids`, the server security group, the user group, optional `kms_key_id` and `cache_usage_limits`. No snapshots (the KV is TTL data). |
+| `aws_security_group` and `aws_vpc_security_group_ingress_rule` | One rule per `client_security_group_ids` entry: TCP 6379 from that security group, nothing else. No CIDR, no egress rule. The serverless reader port 6380 is not opened and is not needed: the kv-redis client connects to the primary endpoint and never reads from replicas, and run A passed every check (cluster handshake, all roles) with only 6379 open. |
+| `aws_elasticache_user` (IAM) | `user_id == user_name` (confirmed: IAM authentication worked for every role user), `authentication_mode.type = "iam"`, access string below. |
+| `aws_elasticache_user` (default) and `random_password` | A user group must contain a user named `default` (confirmed); it is created with `off -@all` and a random password that is never used. Valkey refuses `no-password-required` for any user (`InvalidParameterCombination`, seen on a real account). |
 | `aws_elasticache_user_group` | The two users, engine `valkey`. |
 
 Access string: `on ~<key_prefix>* -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards
 +client|setinfo`. `kv.ts` sends `GET`, `SET`, `DEL` and `EVAL`; the counter script runs `GET`, `INCRBY` and `PEXPIRE`
-inside `EVAL`, which the ACL checks per command (verify). The remaining commands are what node-redis and its cluster client
-send on connect (verify each; the `command|subcommand` syntax, and whether ElastiCache accepts every one, are unconfirmed).
+inside `EVAL`; the counter script ran under this access string, but whether the ACL checks each inner command separately was not
+exercised (verify). The remaining commands are what node-redis and its cluster client send on connect. ElastiCache accepts the
+`command|subcommand` entries, and the node-redis cluster client connected and ran every command errtraq uses with this string
+(run A, 2026-12-02). ElastiCache Serverless Valkey 8.1 has no `KEYS` and no `CONFIG GET` ("unknown command"), so a probe
+cannot use them to test the ACL; `EXISTS` is refused with the access string above. A standalone (non-cluster) client also works
+against the serverless endpoint.
 `key_prefix` narrows the key pattern; an empty prefix allows every key.
 
 ## Inputs
@@ -33,7 +37,7 @@ KV holds expiring data and the resource has no deletion-protection argument (ver
 
 `role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
 the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
-`aws_elasticache_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, verify) whose access string is
+`aws_elasticache_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, confirmed) whose access string is
 `on ~<key_prefix>* -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from
 the role's capabilities only: `read` is `+get`, `write` is `+get +set +eval +incrby +pexpire`, `delete` is `+del`. A read-only
 user can therefore not run `SET`, `EVAL` or `DEL`. The users are added to the user group next to the shared user, which stays for the
@@ -50,8 +54,9 @@ precondition when a long role such as `notifier` is listed.
 `user_name`, `server_security_group_id`, `vpc_id`, `subnet_ids` and `client_security_group_ids` (the network of the cache,
 created or the operator's: the platform's `vpcSubnetIds` and `vpcSecurityGroupIds` can take the last two), and `policies`: `read`, `write` and `delete`, each `primary`, one document that
 allows only `elasticache:Connect` on `arn:<partition>:elasticache:<region>:<account>:serverlesscache:<name>` and
-`arn:<partition>:elasticache:<region>:<account>:user:<user>` (verify both ARN forms). IAM cannot tell a read from a
-write: the ACL is the separation.
+`arn:<partition>:elasticache:<region>:<account>:user:<user>` (both ARN forms confirmed: the connect works with them).
+IAM cannot tell a read from a write: the ACL is the separation. On MemoryDB (run B) IAM was checked only at `AUTH`, so an
+open connection kept working after its policy lost the user ARN; ElastiCache was not tested for this (verify).
 
 ## Operator requirements
 
@@ -62,16 +67,23 @@ write: the ACL is the separation.
   own network give the subnets a NAT gateway or those endpoints. Only the functions that hold the KV join the VPC.
 - Connect by the DNS name `endpoint_address` over TLS; the certificate names the host.
 
-## Unconfirmed against a real account (verify)
+## Confirmed against a real account (run A, 2026-12-02)
 
-1. The access string syntax and that every listed command is accepted, and that `+cluster|slots` and `+client|setinfo`
-   suffice for the node-redis cluster client.
-2. The `default` user requirement (the RBAC guide says a Valkey group needs none; the CreateUserGroup API lists `DefaultUserRequired`).
-3. `user_id == user_name` for an IAM user, and the id and name length and character limits.
-4. The ARN forms in the connect policy and that no other resource is needed.
-5. Valkey 7 versus 8 on Serverless, and the minimum `max_ecpu_per_second`.
-6. The serverless endpoint count (`endpoint[0]` is the primary) and whether port 6380 must be open.
-7. The token signing scope `elasticache` and the `ResourceType=ServerlessCache` parameter (in `aws-signing`).
-8. `PEXPIRE ... NX` support (needs Valkey 7.0 or later behaviour) on the serverless proxy.
-9. Per-role users: that several IAM users in one user group can each be connected to with its own token, that the `elasticache:Connect` resource for each is `...:user:<id>`, and the per-account and per-group user limits (100 users in a group).
-10. That a read-only ACL (`+get` and the housekeeping) lets node-redis finish its handshake and run `GET`.
+1. The access string syntax, every listed command accepted, and `+cluster|slots` and `+client|setinfo` sufficing for the
+   node-redis cluster client.
+2. The `default` user requirement: the user group needs one.
+3. `user_id == user_name` for an IAM user, with six users in the group.
+4. The ARN forms in the connect policy, and that no other resource is needed.
+5. Engine: Valkey 8.1 on Serverless.
+6. The primary endpoint `endpoint[0]` connects; port 6380 is not needed.
+7. The token signing scope `elasticache` and `ResourceType=ServerlessCache`.
+8. `PEXPIRE ... NX` and the counter and semantics checks on the serverless proxy.
+9. Per-role users: several IAM users in one user group, each connected with its own token (ingest, api, consumer, record).
+10. A read-only ACL (`+get` and the housekeeping) lets node-redis finish its handshake and run `GET`; `SET` is refused.
+
+## Still unconfirmed (verify)
+
+1. Whether the ACL checks the commands inside `EVAL` one by one.
+2. The id and name length limit (40 characters) and the character limits.
+3. The minimum `max_ecpu_per_second`, and that the resource has no deletion-protection argument.
+4. The 100-user limit of a user group (the run used six).

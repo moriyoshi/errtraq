@@ -27,8 +27,8 @@ The example stacks are:
 
 | | ElastiCache Serverless | MemoryDB |
 | --- | --- | --- |
-| Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify). Declared volatile. | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, verify). Declared persistent. |
-| Billing | Stored GB-hours plus ECPUs; no instance floor, but Valkey meters at least 100 MB, so an idle stack costs about 6 USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes, roughly tens of USD a month; data written is free up to 10 TB a month on Valkey (verify) |
+| Durability | A cache: no persistence guarantee, and keys can be evicted under memory pressure (verify). Declared volatile. | Acknowledged writes are kept in a Multi-AZ transaction log; the default policy keeps keys (`noeviction`, confirmed). Declared persistent. |
+| Billing | Stored GB-hours plus ECPUs; no instance floor, but Valkey meters at least 100 MB, so an idle stack costs about 6 USD a month (verify) | Per node-hour, used or not: one shard with one replica is two `db.t4g.small` nodes at 0.0518 USD per node-hour in ap-northeast-1, about 76 USD a month; data written is free up to 10 TB a month on Valkey (verify) |
 | Sizing | Scales by itself, with optional caps | You pick the node type, shards and replicas |
 | Use it for | Rate-limit windows and throttles, which tolerate loss | A KV that must keep what it was told, for example as an explicit `durableKv` for [the durable group](/docs/stack-config/define-stack#the-two-kv-groups) |
 
@@ -87,7 +87,7 @@ kv: elasticacheKv({ // or memorydbKv
   below).
 - The function's endpoint, cache or cluster name and user arrive as the environment variables `ERRTRAQ_KV_REDIS_HOST`,
   `ERRTRAQ_KV_REDIS_PORT`, `ERRTRAQ_KV_REDIS_CACHE_NAME` and `ERRTRAQ_KV_REDIS_USER`. The runtime signs a token with the
-  function's own role credentials (a SigV4 presign for `elasticache`, or for `memorydb` with no `ResourceType`, verify),
+  function's own role credentials (a SigV4 presign for `elasticache`, or for `memorydb` with no `ResourceType`),
   uses it as the `AUTH` password over TLS with certificate and host name verification, and reconnects before the 12 hour
   connection limit.
 - Options for both: `name` (prefix of the resource and user names, at most 29 characters, default the stack name) and
@@ -186,7 +186,9 @@ group or the cluster's ACL, with an access string that allows the commands above
 
 ## Verify before you rely on it
 
-The access-string syntax, the ARN forms of the policies, the token signing scope, IAM authentication per engine version
-and the prices are marked `(verify)` in `infra/modules/aws/elasticache/README.md` and
-`infra/modules/aws/memorydb/README.md`: they have not been run against a real account. Run `errtraq infra generate`, read
+A real account (ap-northeast-1, 2026-12-02) confirmed the access-string syntax, the ARN forms of the policies, the token
+signing scope and IAM authentication on both engines (ElastiCache Serverless Valkey 8.1, MemoryDB Valkey 7.3). A standalone
+client works on ElastiCache Serverless but gets `MOVED` on MemoryDB, which needs the cluster client. On MemoryDB, IAM is checked
+only at `AUTH`: an open connection keeps working after its policy changes (ElastiCache not tested). What is still unconfirmed is marked `(verify)` in
+`infra/modules/aws/elasticache/README.md` and `infra/modules/aws/memorydb/README.md`. Run `errtraq infra generate`, read
 the plan, and test an ingest request in a non-production account first.

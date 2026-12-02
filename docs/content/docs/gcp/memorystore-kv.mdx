@@ -52,7 +52,7 @@ kv: memorystoreKv({ project: projectId, region, network: "my-vpc", subnetwork: "
 - The module creates a Private Service Connect service connection policy (class `gcp-memorystore`) for the subnetwork and
   an instance with `authorization_mode = IAM_AUTH`, `transit_encryption_mode = SERVER_AUTHENTICATION`, cluster mode, one
   automatically created private endpoint and no public one. If your network already has such a policy (a second one is
-  rejected, verify), pass `createConnectionPolicy: false`.
+  rejected with a 409, a real project showed), pass `createConnectionPolicy: false`.
 - Every service that holds the KV is granted `roles/memorystore.dbConnectionUser` at the project, conditioned on exactly
   this instance. IAM is the only gate: any holder of the role has full access to the instance, and there is no per-role
   ACL or key prefix limit.
@@ -66,9 +66,11 @@ kv: memorystoreKv({ project: projectId, region, network: "my-vpc", subnetwork: "
 - Cost: the instance bills per node-hour from creation, used or not. One `SHARED_CORE_NANO` node is about 0.03 USD per
   hour (roughly 23 USD a month, region-dependent, verify); each replica and each shard adds a node. The private endpoint
   adds a forwarding rule (verify).
+- A new `roles/memorystore.dbConnectionUser` grant took 3 to 5 minutes before `AUTH` succeeded in a real run; until then the
+  connection got `WRONGPASS`. Retry rather than debug.
 - The endpoint is a private IP address and the CA is per instance, so the certificate must carry an IP address entry; if it
-  does not, set `servername` to a name the certificate carries (verify). The connection is never made without verifying the
-  certificate.
+  does not, set `servername` to a name the certificate carries. A real instance's certificate verified against the bare IP, so
+  `servername` was not needed. The connection is never made without verifying the certificate.
 
 ## Create the network too
 
@@ -122,7 +124,8 @@ config) or as `caPath`, a PEM file the service can read.
 
 ## Verify before you rely on it
 
-The resource arguments, the service connection policy, the role name and its condition, the endpoint attribute, the AUTH
-user (`default`), the token scope and the TLS identity check are marked `(verify)` in
-`infra/modules/google/memorystore/README.md`: they have not been run against a real project. Run `errtraq infra generate`,
+A real project (run C, 2026-12-02) confirmed the resource arguments, the service connection policy, the role name and its
+condition, the endpoint attribute, the AUTH user (`default`), the token refresh over 70 minutes and the TLS identity check.
+The remaining unconfirmed facts (address counts, prices) are marked `(verify)` here and in
+`infra/modules/google/memorystore/README.md`. Run `errtraq infra generate`,
 read the plan, and test an ingest request in a non-production project first.

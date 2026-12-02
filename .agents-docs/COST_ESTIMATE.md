@@ -154,9 +154,15 @@ values):
 | Selection | Floor (idle, per month) | Variable | Notes |
 | --- | --- | --- | --- |
 | `elasticacheKv` (Serverless, Valkey) | ~$6 (100 MB minimum at ~$0.084 / GB-hour) | ~$0.0023 per million ECPUs (1 ECPU per KB read or written) | Example-scale rate limiting is about 30 M increments a month; with the script's reads that stays well under $1 of ECPUs. `maxDataGb` and `maxEcpuPerSecond` cap the worst case. |
-| `memorydbKv` (Valkey) | two `db.t4g.small` nodes (one shard, one replica): tens of USD (verify the US rate) | data written is free up to 10 TB a month for Valkey, then $0.04 / GB | Bills per node-hour from creation. A new account's free trial covers 750 `t4g.small` hours a month for two months. |
-| `memorystoreKv` (Valkey) | one `SHARED_CORE_NANO` node: ~$23 (~$0.032 / hour, region-dependent) | none for KV operations; network egress | `replicas` multiplies the node cost; the PSC endpoint adds a forwarding rule (verify). |
+| `memorydbKv` (Valkey) | two `db.t4g.small` nodes (one shard, one replica): ~$76 (measured 2026-12-02 in ap-northeast-1: $0.0518 per node-hour for Valkey, Redis $0.074) | data written is free up to 10 TB a month for Valkey, then $0.04 / GB | Bills per node-hour from creation. A new account's free trial covers 750 `t4g.small` hours a month for two months. Versions on offer: 7.2 and 7.3. |
+| `memorystoreKv` (Valkey) | one `SHARED_CORE_NANO` node: ~$23 (~$0.032 / hour, region-dependent) | none for KV operations; network egress | `replicas` multiplies the node cost; the PSC endpoint adds a forwarding rule (verify). The price is list price, not measured. |
 | `natsKv` | the operator's server | none from errtraq | No managed NATS on AWS or GCP. |
+
+Measured in the real-account runs of 2026-12-02 (AWS ap-northeast-1, GCP asia-northeast1):
+- ElastiCache Serverless offered engine Valkey 8.1.
+- A Memorystore `SHARED_CORE_NANO` instance took 12m38s to create and had one auto-created endpoint (the service connection
+  policy showed two active connections).
+- Lambda cold starts (A10, `Init Duration` median): functions in the VPC 423 to 467 ms, functions outside it 198 to 230 ms.
 
 Network costs that come with the VPC-only selections, when errtraq creates the network:
 - AWS `private-network`: interface endpoints for SQS and Secrets Manager in two zones, about $0.01 per hour each

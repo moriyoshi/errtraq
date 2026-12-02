@@ -3,7 +3,7 @@
 A VPC network for the Cloud Run services that hold the KV (KV slice 5). Used by the `memorystore` module with
 `create_network = true` (`memorystoreKv({ vpc: { created: {} } })`); it can also be used alone. Create-only: to use your
 own network, pass `network` and `subnetwork` to the consumer instead. Facts that no real GCP project has confirmed yet are
-marked `(verify)`.
+marked `(verify)`. Run C (2026-12-02, asia-northeast1) confirmed Private Google Access.
 
 ## Resources
 
@@ -16,6 +16,9 @@ marked `(verify)`.
   more. Nothing here opens the network to the internet.
 - The service connection policy that Memorystore needs is not created here: the `memorystore` module creates it for the
   operator's network too (`create_connection_policy`), so one place owns it.
+
+Destroying the stack can stop on the subnetwork: Cloud Run's `serverless-ipv4-cloudrun-*` address keeps the subnetwork for a
+while after the services are gone. Retry the destroy later.
 
 ## NAT: off by default, and what that means
 
@@ -37,6 +40,6 @@ Outputs: `network` and `subnetwork` (full resource paths, known at plan time), a
 
 `tests/contract.tftest.hcl` (mock provider, offline) covers the defaults without NAT, the NAT variant, the project fallback
 and input validation. `scripts/infra-security-contract.mjs` (`googlePrivateNetworkContract`) checks the source rules, and
-`scripts/infra-mutations.json` holds the `google-private-network-*` mutations. Not confirmed against a real project (verify):
-the subnetwork size Cloud Run accepts and its per-instance address use, and that Private Google Access is enough for the
-Google APIs the services call.
+`scripts/infra-mutations.json` holds the `google-private-network-*` mutations. Run C confirmed that Private Google Access is enough for the Google APIs the services call: with no NAT, Pub/Sub and Firestore
+were reached with both `private-ranges-only` and `all-traffic` egress. Not confirmed against a real project (verify): the
+subnetwork size Cloud Run accepts and its per-instance address use.
