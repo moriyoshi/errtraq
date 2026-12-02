@@ -654,8 +654,17 @@ export async function runProbe(input, dependencies = {}) {
 /**
  * Each listed command once, then the commands no access string lists. A `NOPERM` reply means the
  * ACL refused it; any other reply (success, `MOVED`, a syntax or cluster-mode error) means the ACL
- * let it through, because the ACL is checked before the command runs or is redirected.
+ * let it through, because the ACL is checked before the command runs or is redirected. An unknown
+ * command (ElastiCache Serverless has no `KEYS`, KV run A) says nothing about the ACL: it is shown
+ * as `unsupported` and never fails, and `EXISTS`, which every engine has, keeps one refusal certain.
  */
+/** Commands no access string lists: refused wherever there is an ACL, allowed where there is none. */
+const NEVER_LISTED = new Set([
+  "exists",
+  "keys",
+  "config|get",
+  "get-outside-prefix",
+]);
 async function aclStep(send, prefixed, config, record) {
   const allowed = allowedCommands(config.capabilities);
   const key = prefixed("acl-set");
@@ -678,6 +687,7 @@ async function aclStep(send, prefixed, config, record) {
       ["CLIENT", "SETINFO", "LIB-NAME", "errtraq-kv-probe"],
     ],
     // Never in an access string: expected NOPERM wherever there is an ACL.
+    ["exists", key, ["EXISTS", key]],
     ["keys", undefined, ["KEYS", `${config.keyPrefix}${"kv-probe-none:"}*`]],
     ["config|get", undefined, ["CONFIG", "GET", "maxmemory-policy"]],
     ...(config.keyPrefix
@@ -686,6 +696,7 @@ async function aclStep(send, prefixed, config, record) {
   ];
   const lines = [];
   let failed = false;
+  let refusals = 0;
   for (const [name, routing, args] of checks) {
     let outcome;
     let detail = "ok";
@@ -694,23 +705,36 @@ async function aclStep(send, prefixed, config, record) {
       if (name === "config|get")
         detail = `reply ${scrub(JSON.stringify(reply))}`;
     } catch (error) {
-      outcome = replyCode(error) === "NOPERM" ? "denied" : undefined;
-      if (!outcome) detail = describe(error);
+      outcome =
+        replyCode(error) === "NOPERM"
+          ? "denied"
+          : /unknown command/i.test(String(error?.message))
+            ? "unsupported"
+            : undefined;
+      if (outcome !== "denied") detail = describe(error);
     }
     outcome ??= "allowed";
-    const expected =
-      name === "get-outside-prefix" || name === "keys" || name === "config|get"
-        ? config.acl
-          ? "denied"
-          : "allowed"
-        : !config.acl || allowed.has(name)
-          ? "allowed"
-          : "denied";
+    const expected = NEVER_LISTED.has(name)
+      ? config.acl
+        ? "denied"
+        : "allowed"
+      : !config.acl || allowed.has(name)
+        ? "allowed"
+        : "denied";
+    if (outcome === "unsupported") {
+      lines.push(`${name}: unsupported by the engine (no ACL evidence)`);
+      continue;
+    }
+    if (outcome === "denied" && expected === "denied") refusals += 1;
     const pass = outcome === expected;
     if (!pass) failed = true;
     lines.push(
       `${name}: ${outcome}${pass ? "" : ` (expected ${expected})`}${detail === "ok" ? "" : ` [${detail}]`}`,
     );
+  }
+  if (config.acl && refusals === 0) {
+    failed = true;
+    lines.push("no command was refused (expected at least one NOPERM)");
   }
   record("acl", failed ? "FAIL" : "PASS", lines.join("; "));
 }

@@ -131,7 +131,12 @@ describe("scrub", () => {
 });
 
 /** A minimal in-memory server for GET / SET / DEL / PEXPIRE with an ACL, enough for the steps that do not run EVAL. */
-function fakeServer({ allowed, prefix = "", refuseAuth = () => false }) {
+function fakeServer({
+  allowed,
+  prefix = "",
+  refuseAuth = () => false,
+  unknown = new Set(),
+}) {
   const data = new Map();
   const ttl = new Map();
   const reply = (message) => Object.assign(new Error(message));
@@ -140,6 +145,10 @@ function fakeServer({ allowed, prefix = "", refuseAuth = () => false }) {
     let name = rawName.toLowerCase();
     if (name === "cluster" || name === "client" || name === "config")
       name = `${name}|${rest[0].toLowerCase()}`;
+    if (unknown.has(name))
+      throw reply(
+        `ERR unknown command '${rawName.toLowerCase()}', with args beginning with: `,
+      );
     if (!allowed.has(name))
       throw reply(
         `NOPERM User has no permissions to run the '${name}' command`,
@@ -218,10 +227,44 @@ describe("runProbe (fake server)", () => {
     );
   });
 
+  it("shows a command the engine lacks as unsupported, without failing", async () => {
+    // ElastiCache Serverless answers KEYS with "ERR unknown command" (KV run A); EXISTS is refused.
+    const server = fakeServer({
+      allowed: allowedCommands(["read", "write", "delete"]),
+      unknown: new Set(["keys"]),
+    });
+    const report = await runProbe(
+      { target: "url", steps: ["connect", "acl"] },
+      { environment: env, connect: server.client, raw: server.client },
+    );
+    const acl = report.steps.find((s) => s.step === "acl");
+    expect(acl.status).toBe("PASS");
+    expect(acl.detail).toMatch(/exists: denied/);
+    expect(acl.detail).toMatch(/keys: unsupported by the engine/);
+
+    // With every never-listed command unknown or let through, nothing proves the ACL works.
+    const open = fakeServer({
+      allowed: new Set([
+        ...allowedCommands(["read", "write", "delete"]),
+        "exists",
+        "config|get",
+      ]),
+      unknown: new Set(["keys"]),
+    });
+    const failed = await runProbe(
+      { target: "url", steps: ["connect", "acl"] },
+      { environment: env, connect: open.client, raw: open.client },
+    );
+    const openAcl = failed.steps.find((s) => s.step === "acl");
+    expect(openAcl.status).toBe("FAIL");
+    expect(openAcl.detail).toMatch(/exists: allowed \(expected denied\)/);
+  });
+
   it("expects no refusal without an ACL (Memorystore)", async () => {
     const server = fakeServer({
       allowed: new Set([
         ...allowedCommands(["read", "write", "delete"]),
+        "exists",
         "keys",
         "config|get",
       ]),
