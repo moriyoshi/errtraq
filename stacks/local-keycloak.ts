@@ -30,6 +30,10 @@ export default defineStack({
       {
         issuer: env("ERRTRAQ_OIDC_ISSUER"),
         audience: "errtraq",
+        // Keeps expiry visible to the lane's expired-token case (the default tolerance is 60 s)
+        // while leaving the other cases slack for clock drift between the Keycloak container
+        // and the host (a VM's clock can lag after sleep). The case's wait uses the same 5 s.
+        clockSkewSec: 5,
         grants: [
           {
             claim: "groups",

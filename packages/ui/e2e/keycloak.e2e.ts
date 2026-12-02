@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { CI_SECRET, NO_AUDIENCE_SECRET, PASSWORD } from "./keycloak/realm.ts";
+import {
+  CI_SECRET,
+  NO_AUDIENCE_SECRET,
+  PASSWORD,
+  SHORT_LIVED_LIFESPAN_SEC,
+  SHORT_LIVED_SECRET,
+} from "./keycloak/realm.ts";
 
 // The acceptance lane for a real Keycloak (`pnpm e2e:keycloak`). The global setup starts the
 // container with the imported realm, the standalone server and the built UI.
@@ -168,4 +174,17 @@ test("a token with a changed signature is refused", async () => {
   const [head, body, signature = ""] = token.split(".");
   const flipped = `${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
   expect((await get("/api/0/", `${head}.${body}.${flipped}`)).status).toBe(401);
+});
+
+test("a token is accepted while valid and refused once it has expired", async () => {
+  // The lane's issuer sets `clockSkewSec: 5` (stacks/local-keycloak.ts), so expiry is not
+  // hidden behind the default 60 s of tolerance. The client's tokens live 5 s.
+  const token = await clientCredentials("short-lived", SHORT_LIVED_SECRET);
+  const { iat, exp } = decode(token) as { iat: number; exp: number };
+  expect(exp - iat).toBe(SHORT_LIVED_LIFESPAN_SEC);
+  expect((await get("/api/0/", token)).status).toBe(200);
+  // Wait past `exp` plus the skew (and a margin for the two clocks), by the wall clock.
+  const wait = exp * 1000 + 5000 + 1500 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  expect((await get("/api/0/", token)).status).toBe(401);
 });

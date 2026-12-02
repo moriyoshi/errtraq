@@ -5,6 +5,12 @@ import { isEnvRef, isOutputRef, isVariableRef } from "./stack-model.js";
 export const JWT_ALGORITHMS = ["RS256", "ES256", "PS256"] as const;
 export type JwtAlgorithm = (typeof JWT_ALGORITHMS)[number];
 const MAX_LIFETIME_SEC = 30 * 24 * 3600;
+/**
+ * Upper bound of an issuer's `clockSkewSec`. The same number as `MAX_CLOCK_SKEW_SEC` in
+ * `packages/http/src/jwt.ts`, which cannot be imported here (`core` does not depend on `http`);
+ * the verifier enforces it again.
+ */
+export const MAX_ISSUER_CLOCK_SKEW_SEC = 300;
 const MAX_ISSUERS = 20;
 /** Plain HTTP is accepted for loopback hosts only (local development and tests). */
 function isLoopbackHttp(url: URL): boolean {
@@ -127,6 +133,11 @@ export interface IssuerSettings {
   /** Accepted `typ` header values, e.g. `["at+jwt"]`. */
   typ?: string[];
   maxLifetimeSec?: number;
+  /**
+   * Tolerated clock difference for `exp`, `nbf` and `iat`, in whole seconds from 0 to 300.
+   * Absent means 60. Lower values refuse an expired token sooner and tolerate less drift.
+   */
+  clockSkewSec?: number;
   /** Seconds since the epoch: tokens issued (`iat`) before it are rejected. */
   notBefore?: number;
   /** Claim-to-grant rules. Absent for the errtraq preset, whose grants come from the token. */
@@ -470,6 +481,20 @@ function headerName(value: unknown, at: string): string {
 }
 
 const ERRTRAQ_ISSUER = /^errtraq:[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** `clockSkewSec`: an integer from 0 to `MAX_ISSUER_CLOCK_SKEW_SEC`; 0 is valid (no tolerance). */
+function clockSkewOf(value: unknown, at: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > MAX_ISSUER_CLOCK_SKEW_SEC
+  )
+    fail(
+      `${at} must be an integer number of seconds from 0 to ${MAX_ISSUER_CLOCK_SKEW_SEC}`,
+    );
+  return value;
+}
 /** `notBefore` as seconds since the epoch, from seconds or an ISO 8601 timestamp. */
 function notBeforeOf(value: unknown, at: string): number | undefined {
   if (value === undefined) return undefined;
@@ -505,6 +530,7 @@ export function parseIssuerSettings(
       "tokenUse",
       "typ",
       "maxLifetimeSec",
+      "clockSkewSec",
       "notBefore",
       "grants",
     ],
@@ -582,6 +608,7 @@ export function parseIssuerSettings(
     `${at}.maxLifetimeSec`,
     preset === "errtraq" ? ERRTRAQ_MAX_LIFETIME_SEC : MAX_LIFETIME_SEC,
   );
+  const clockSkewSec = clockSkewOf(raw.clockSkewSec, `${at}.clockSkewSec`);
   const notBefore = notBeforeOf(raw.notBefore, `${at}.notBefore`);
   let audience = optionalStr(raw.audience, `${at}.audience`);
   let grantList: GrantSetting[] | undefined;
@@ -632,6 +659,7 @@ export function parseIssuerSettings(
     ...(use ? { tokenUse: use } : {}),
     ...(typ ? { typ } : {}),
     ...(maxLifetimeSec ? { maxLifetimeSec } : {}),
+    ...(clockSkewSec === undefined ? {} : { clockSkewSec }),
     ...(notBefore ? { notBefore } : {}),
     ...(grantList ? { grants: grantList } : {}),
   };

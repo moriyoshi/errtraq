@@ -1273,6 +1273,7 @@ issuer's keys. Issuers must be distinct. Each entry has the fields below plus an
 | `jwksUri` / `jwks` | key source: discovery from `issuer` by default, an explicit URL, or an inline set |
 | `algorithms`, `tokenUse`, `typ` | accepted `alg`, a required claim value, accepted `typ` |
 | `maxLifetimeSec` | lifetime cap (default 24 h; up to 30 days, 90 days for errtraq) |
+| `clockSkewSec` | tolerated clock difference for `exp`, `nbf`, `iat` (default 60; 0 to 300) |
 | `notBefore` | seconds or ISO 8601: tokens whose `iat` is earlier are rejected (needs `iat`) |
 | `grants` | claim to organization and scopes (absent for the errtraq preset) |
 

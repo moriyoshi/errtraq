@@ -127,6 +127,37 @@ describe("issuer selection", () => {
   });
 });
 
+describe("clockSkewSec", () => {
+  const expired = (iss: string) =>
+    mint(rsaA, base(iss, { iat: NOW - 600, exp: NOW - 10 }));
+  const jwksOf = () => ({ keys: [rsaA.publicJwk] });
+  it("refuses a token expired 10 s ago with 0, accepts it by default (60 s)", async () => {
+    const iss = "https://idp-a.example.test";
+    const token = await expired(iss);
+    const strict = await setup({
+      issuers: [issuer({ jwks: jwksOf(), clockSkewSec: 0 })],
+    });
+    expect(await strict.status(token)).toBe(401);
+    const dflt = await setup({ issuers: [issuer({ jwks: jwksOf() })] });
+    expect(await dflt.status(token)).toBe(200);
+    const wide = await setup({
+      issuers: [issuer({ jwks: jwksOf(), clockSkewSec: 5 })],
+    });
+    expect(await wide.status(token)).toBe(401);
+  });
+  it("validates the bounds and the type", () => {
+    const parse = (clockSkewSec: unknown) =>
+      parseAuthSettings({
+        issuers: [{ ...issuer({ jwks: jwksOf() }), clockSkewSec }],
+      }).issuers[0]?.clockSkewSec;
+    expect(parse(0)).toBe(0);
+    expect(parse(300)).toBe(300);
+    expect(parse(undefined)).toBeUndefined();
+    for (const bad of [-1, 301, 1.5, "10", null, Number.NaN])
+      expect(() => parse(bad)).toThrow(/clockSkewSec/);
+  });
+});
+
 describe("errtraq preset", () => {
   const mintFor = (extra: Record<string, unknown> = {}) =>
     mintErrtraqJwt({

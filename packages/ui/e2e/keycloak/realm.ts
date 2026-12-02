@@ -4,6 +4,9 @@ export const REALM = "errtraq";
 export const PASSWORD = "e2e-password-1";
 export const CI_SECRET = "e2e-ci-secret";
 export const NO_AUDIENCE_SECRET = "e2e-no-audience-secret";
+export const SHORT_LIVED_SECRET = "e2e-short-lived-secret";
+/** Lifespan of the `short-lived` client's access tokens, for the expired-token case. */
+export const SHORT_LIVED_LIFESPAN_SEC = 5;
 
 const audienceMapper = {
   name: "errtraq-audience",
@@ -31,7 +34,12 @@ const groupsMapper = {
   },
 };
 
-function serviceClient(clientId: string, secret: string, mappers: object[]) {
+function serviceClient(
+  clientId: string,
+  secret: string,
+  mappers: object[],
+  attributes?: Record<string, string>,
+) {
   return {
     clientId,
     enabled: true,
@@ -44,6 +52,7 @@ function serviceClient(clientId: string, secret: string, mappers: object[]) {
     serviceAccountsEnabled: true,
     protocol: "openid-connect",
     protocolMappers: mappers,
+    ...(attributes ? { attributes } : {}),
   };
 }
 
@@ -83,6 +92,7 @@ export function realmJson(ui: string): object {
       person("bob", "Bob", []),
       serviceAccount("errtraq-ci", ["/errtraq-admins"]),
       serviceAccount("no-audience", ["/errtraq-admins"]),
+      serviceAccount("short-lived", ["/errtraq-admins"]),
     ],
     clients: [
       {
@@ -104,6 +114,12 @@ export function realmJson(ui: string): object {
       },
       serviceClient("errtraq-ci", CI_SECRET, [audienceMapper, groupsMapper]),
       serviceClient("no-audience", NO_AUDIENCE_SECRET, [groupsMapper]),
+      serviceClient(
+        "short-lived",
+        SHORT_LIVED_SECRET,
+        [audienceMapper, groupsMapper],
+        { "access.token.lifespan": String(SHORT_LIVED_LIFESPAN_SEC) },
+      ),
     ],
   };
 }

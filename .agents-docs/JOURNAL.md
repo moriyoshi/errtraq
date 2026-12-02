@@ -3430,3 +3430,7 @@ Built `settings.<role>.placement: "smart"` for the Cloudflare platform (module i
 * Gate note: `scripts/infra-security-contract.test.mjs` has 6 MemoryDB failures at HEAD, from 80f75de (the module's access strings now include `resetchannels`; the contract still expects the old form); not this batch's.
 * Implemented by a Sonnet subagent; reviewed by Claude.
 
+## 2026-12-02 — Per-issuer clockSkewSec and the Keycloak expired-token case
+
+Issuer settings gained an optional `clockSkewSec` (integer 0 to 300, absent means the verifier's 60), parsed in `auth-settings.ts` and passed to `verifyJwt` in the Bearer OIDC path of `auth.ts`. Core cannot import `MAX_CLOCK_SKEW_SEC` from `http`, so `MAX_ISSUER_CLOCK_SKEW_SEC` is a second copy of 300 in core (the verifier re-checks it). Tests in `packages/testing/src/auth-issuers.test.ts`: a token expired 10 s ago gets 401 with 0 and with 5, 200 by default; bounds and types. The Keycloak lane gained a `short-lived` realm client (`access.token.lifespan` 5 s); the lane's issuer in `stacks/local-keycloak.ts` sets `clockSkewSec: 5`, and the case checks 200 while valid and 401 after `exp` plus the skew plus 1.5 s (7/7 passed, the case about 11 s). The skew applies to the lane's single issuer (one realm, one `iss`), so every lane case runs with that tolerance; the implementer's first choice of 1 s was raised to 5 s in review to leave slack for clock drift between the Keycloak container and a VM host. Implemented by a Sonnet subagent; reviewed by Claude.
+

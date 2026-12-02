@@ -350,6 +350,9 @@ export function createAuthenticator(options: AuthenticatorOptions) {
         ...(issuer.maxLifetimeSec
           ? { maxLifetimeSec: issuer.maxLifetimeSec }
           : {}),
+        ...(issuer.clockSkewSec === undefined
+          ? {}
+          : { clockSkewSec: issuer.clockSkewSec }),
         now,
       });
       // `notBefore` revokes everything issued earlier; errtraq tokens always carry `iat`.
