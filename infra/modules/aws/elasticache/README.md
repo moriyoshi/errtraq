@@ -11,7 +11,7 @@ twin `../elasticache-iam-access`. Facts that no real AWS account has confirmed y
 | `aws_elasticache_serverless_cache` | engine `valkey`, `major_engine_version` 7 or 8 (verify which ElastiCache offers), your `subnet_ids`, the server security group, the user group, optional `kms_key_id` and `cache_usage_limits`. No snapshots (the KV is TTL data). |
 | `aws_security_group` and `aws_vpc_security_group_ingress_rule` | One rule per `client_security_group_ids` entry: TCP 6379 from that security group, nothing else. No CIDR, no egress rule. The serverless reader port 6380 is not opened (verify whether it is needed). |
 | `aws_elasticache_user` (IAM) | `user_id == user_name` (verify), `authentication_mode.type = "iam"`, access string below. |
-| `aws_elasticache_user` (default) | A user group must contain a user named `default` (verify); it is created with `off` and no password. |
+| `aws_elasticache_user` (default) and `random_password` | A user group must contain a user named `default` (verify); it is created with `off -@all` and a random password that is never used. Valkey refuses `no-password-required` for any user (seen on a real account). |
 | `aws_elasticache_user_group` | The two users, engine `valkey`. |
 
 Access string: `on ~<key_prefix>* -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards
@@ -66,7 +66,7 @@ write: the ACL is the separation.
 
 1. The access string syntax and that every listed command is accepted, and that `+cluster|slots` and `+client|setinfo`
    suffice for the node-redis cluster client.
-2. The `default` user requirement and that `no-password-required` with `off` is accepted for it.
+2. The `default` user requirement (the RBAC guide says a Valkey group needs none; the CreateUserGroup API lists `DefaultUserRequired`).
 3. `user_id == user_name` for an IAM user, and the id and name length and character limits.
 4. The ARN forms in the connect policy and that no other resource is needed.
 5. Valkey 7 versus 8 on Serverless, and the minimum `max_ecpu_per_second`.

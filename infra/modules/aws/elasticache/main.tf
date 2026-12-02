@@ -4,7 +4,8 @@ locals {
   cache_name = "${var.name}-kv"
   # IAM-authenticated user: its id equals its name (verify).
   user_name = "${var.name}-kv-iam"
-  # The user group must contain the "default" user; it is created switched off (verify).
+  # The user group must contain the "default" user (the RBAC guide says Valkey groups need none, the
+  # CreateUserGroup API still lists DefaultUserRequired); it is created switched off, with a password (verify).
   default_user_id = "${var.name}-kv-default"
   key_pattern     = "~${var.key_prefix}*"
   # What kv.ts sends (GET, SET, DEL, EVAL) and what its counter script runs inside EVAL (GET,
@@ -82,13 +83,21 @@ resource "aws_vpc_security_group_ingress_rule" "clients" {
   description                  = "Valkey from a function security group"
   tags                         = var.tags
 }
+# Valkey refuses `no-password-required` ("InvalidParameterCombination: No-password-required is not
+# allowed for a user with engine Valkey", KV run A). The user is switched off, so its random password
+# is never used; it sits in the state like any other secret.
+resource "random_password" "default_user" {
+  length  = 32
+  special = false
+}
 resource "aws_elasticache_user" "default" {
   user_id       = local.default_user_id
   user_name     = "default"
   engine        = "valkey"
   access_string = "off -@all"
   authentication_mode {
-    type = "no-password-required"
+    type      = "password"
+    passwords = [random_password.default_user.result]
   }
   tags = var.tags
 }

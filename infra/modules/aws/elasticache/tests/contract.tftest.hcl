@@ -37,8 +37,8 @@ run "cache_user_and_policies" {
     error_message = "The IAM user's id must equal its name (verify) and use IAM authentication."
   }
   assert {
-    condition     = aws_elasticache_user.default.user_name == "default" && startswith(aws_elasticache_user.default.access_string, "off ") && toset(aws_elasticache_user_group.this.user_ids) == toset(["example-kv-default", "example-kv-iam"])
-    error_message = "The required default user must be disabled and the group must hold exactly the two users."
+    condition     = aws_elasticache_user.default.user_name == "default" && startswith(aws_elasticache_user.default.access_string, "off ") && one(aws_elasticache_user.default.authentication_mode).type == "password" && toset(aws_elasticache_user_group.this.user_ids) == toset(["example-kv-default", "example-kv-iam"])
+    error_message = "The required default user must be disabled with a password (Valkey refuses no-password-required) and the group must hold exactly the two users."
   }
   assert {
     condition     = strcontains(aws_elasticache_user.iam.access_string, " ~* ") && startswith(aws_elasticache_user.iam.access_string, "on ") && strcontains(aws_elasticache_user.iam.access_string, "-@all") && alltrue([for command in ["get", "set", "del", "eval", "incrby", "pexpire"] : strcontains(aws_elasticache_user.iam.access_string, "+${command}")]) && !strcontains(aws_elasticache_user.iam.access_string, "+@")
