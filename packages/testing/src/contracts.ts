@@ -1841,6 +1841,8 @@ export function activeStoreContract(
         blobKey: "bundle-key",
         state: "pending" as const,
         pendingExpiresAt: t(20),
+        fileCount: 3,
+        createdAt: t(2),
         manifest: {
           blobKey: "manifest",
           digest: await bundleDebugIdsDigest(["debug"]),

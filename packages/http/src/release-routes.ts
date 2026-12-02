@@ -490,7 +490,8 @@ export function addReleaseRoutes(
   // Active artifact bundles of one release, read-only, in the shape of Sentry's project
   // `artifact-bundles` listing. `query` is required and names the release version: bundles are
   // indexed per release, and listing every bundle of a project would be a scan. `fileCount` and
-  // the dates are null (the bundle record keeps neither); `errtraq.debugIdCount` is what it holds.
+  // the dates are null for bundles registered before the record kept them (an active bundle is
+  // immutable, so `dateModified` equals `date`); `errtraq.debugIdCount` is what it holds.
   app.get(
     "/api/0/projects/:org/:project/artifact-bundles",
     proj(async (c, _org, project) => {
@@ -524,9 +525,9 @@ export function addReleaseRoutes(
           .map((b) => ({
             bundleId: b.id,
             associations: [{ release: release.version, dist: null }],
-            fileCount: null,
-            date: null,
-            dateModified: null,
+            fileCount: b.fileCount ?? null,
+            date: b.createdAt ?? null,
+            dateModified: b.createdAt ?? null,
             errtraq: { debugIdCount: b.manifest.debugIdCount },
           })),
       );

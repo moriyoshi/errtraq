@@ -204,6 +204,8 @@ describe("chunk upload and artifact bundle assembly", () => {
     for (const id of [ID_A, ID_B]) {
       const found = await t.store.releases.findBundleByDebugId(t.a.project, id);
       expect(found?.state).toBe("active");
+      expect(found?.fileCount).toBeGreaterThan(0);
+      expect(typeof found?.createdAt).toBe("string");
     }
     expect(
       await t.store.releases.findBundleByDebugId(t.b.project, ID_A),

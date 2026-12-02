@@ -228,6 +228,10 @@ export interface ArtifactBundle {
   state: "pending" | "active";
   manifest: BundleManifest;
   pendingExpiresAt?: Timestamp;
+  /** Files in the bundle manifest. Absent on records written before it was kept. */
+  fileCount?: number;
+  /** When assembly first registered the bundle; absent on older records. A bundle is immutable once active, so this is also its modification time. */
+  createdAt?: Timestamp;
   /** A cleanup claim blocks activation and marker writes until deletion is finished. */
   cleanupStarted?: boolean;
   cleanupMarkersCleared?: boolean;

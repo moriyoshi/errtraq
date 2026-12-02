@@ -319,7 +319,6 @@ item should be resolved or removed once addressed. Milestone work itself is trac
 - [x] (done in UI-f part 2) UI-f: public API base URL and static-site custom domain.
 - [x] (done in UI-f part 2: `stacks/local-oidc.ts` reads `ERRTRAQ_PUBLIC_URL`, the e2e setup sets it) the e2e server had no `publicUrl`.
 - [ ] The CloudFront Function cannot see which files exist, so a navigation to a missing path under a top-level build directory (`/assets/gone.js` with `Accept: text/html`) is a 404 there but `index.html` on the standalone server. Harmless; align only if the manifest listing every file fits the 10 KB function limit.
-- [ ] Artifact bundles listing (`GET /projects/{org}/{project}/artifact-bundles/?query=<version>`) has no `fileCount` or dates: the bundle record keeps neither. The query is required because bundles are indexed per release.
 - [ ] Release "new issues" is always 0 (`newGroups`): issues are not attributed to releases. The releases list says so.
 - [ ] The raw JSON view and download show the validated event (unknown top-level fields kept, `tags` normalised to strings and including derived context/server tags), not the response bytes.
 - [x] Standalone has no separate public API origin setting (`publicUrl` is the DSN origin only); a standalone server behind a reverse proxy still builds `Link` from the request URL. Done 2026-11-30: one listener serves ingest and the API, so standalone passes `publicUrl` as `publicApiUrl` too; no second setting. The same change fixed `publicRequestUrl` keeping the request's port.

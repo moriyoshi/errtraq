@@ -468,6 +468,8 @@ export class ArtifactBundleService {
         state: "pending",
         manifest,
         pendingExpiresAt,
+        fileCount: parsed.fileCount,
+        createdAt: clock.now(),
       };
       await blobs.put(manifest.blobKey, body, {
         contentType: "application/json",

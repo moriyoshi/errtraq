@@ -3,6 +3,7 @@ import {
   bootstrapProject,
   bundleDebugIdsDigest,
   type ReleaseId,
+  type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
 import { describe, expect, it } from "vitest";
@@ -67,6 +68,8 @@ describe("GET /projects/{org}/{project}/artifact-bundles/", () => {
         state: "pending",
         manifest,
         pendingExpiresAt: c.release.createdAt,
+        fileCount: 4,
+        createdAt: "2026-01-02T03:04:05.000Z" as Timestamp,
       },
       manifest,
     );
@@ -91,6 +94,51 @@ describe("GET /projects/{org}/{project}/artifact-bundles/", () => {
       "/api/0/projects/org/project/artifact-bundles/?query=v1",
     );
     expect(res.headers.get("link")).toContain('rel="next"; results="false"');
+    expect(await res.json()).toEqual([
+      {
+        bundleId: CHECKSUM,
+        associations: [{ release: "v1", dist: null }],
+        fileCount: 4,
+        date: "2026-01-02T03:04:05.000Z",
+        dateModified: "2026-01-02T03:04:05.000Z",
+        errtraq: { debugIdCount: 1 },
+      },
+    ]);
+  });
+
+  it("lists a legacy bundle record without fileCount or dates as null", async () => {
+    const c = await setup();
+    const manifest = {
+      blobKey: "bundles/y",
+      digest: await bundleDebugIdsDigest([DEBUG_ID]),
+      debugIdCount: 1,
+    };
+    await c.store.releases.beginBundle(
+      {
+        id: CHECKSUM,
+        projectId: c.boot.project.id,
+        releaseId: c.release.id,
+        blobKey: "bundles/y",
+        state: "pending",
+        manifest,
+        pendingExpiresAt: c.release.createdAt,
+      },
+      manifest,
+    );
+    await c.store.releases.putBundleDebugIds(
+      c.boot.project.id,
+      CHECKSUM,
+      [DEBUG_ID],
+      [DEBUG_ID],
+    );
+    await c.store.releases.verifyAndActivateBundle(
+      c.boot.project.id,
+      CHECKSUM,
+      [DEBUG_ID],
+    );
+    const res = await c.get(
+      "/api/0/projects/org/project/artifact-bundles/?query=v1",
+    );
     expect(await res.json()).toEqual([
       {
         bundleId: CHECKSUM,
