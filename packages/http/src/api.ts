@@ -29,6 +29,7 @@ import {
   type Logger,
   MAX_FACET_TOP_VALUES,
   NotFoundError,
+  type Org,
   type Project,
   parseAuthSettings,
   parseSubjectSelector,
@@ -360,18 +361,28 @@ export function createApiApp(options: {
       ]),
     );
   }
-  async function renderIssue(issue: Issue, origin: string) {
-    const project = await store.projects.get(issue.projectId);
-    const org = project && (await store.projects.getOrg(project.orgId));
+  /**
+   * `list` carries the page's project and organization, resolved once: a list of N issues costs
+   * no per-issue read (on D1, which runs one query at a time, 100 issues with 3 reads each took
+   * about 35 s). The issue's own first-event fields stand in for its event (each an archive
+   * lookup once the event is archived). An issue recorded before those fields existed reads its
+   * last event from the active store when rendered alone, and shows neither field in a list.
+   */
+  async function renderIssue(
+    issue: Issue,
+    origin: string,
+    list?: { project: Project; org: Org },
+  ) {
+    const project =
+      list?.project ?? (await store.projects.get(issue.projectId));
+    const org =
+      list?.org ?? (project && (await store.projects.getOrg(project.orgId)));
     if (!project || !org)
       throw new Error("Issue project or organization missing");
-    // The issue's own first-event fields: a list of N issues must not cost N event reads (each an
-    // archive lookup once the event is archived). An issue recorded before those fields existed
-    // falls back to its last event in the active store, never the archive.
     let source: Record<string, unknown> = {};
     if (issue.platform !== undefined && issue.logger !== undefined)
       source = { platform: issue.platform, logger: issue.logger };
-    else {
+    else if (!list) {
       const event = await store.events.get(issue.projectId, issue.lastEventId);
       if (event) source = await payloadOf(event);
     }
@@ -620,12 +631,15 @@ export function createApiApp(options: {
           [periodWindow(statsPeriod, Date.parse(clock.now()))],
         )
       : undefined;
+    const org = await store.projects.getOrg(p.orgId);
+    if (!org) throw new Error("Issue project or organization missing");
     return c.json(
       await Promise.all(
         page.items.map(async (issue) => ({
           ...(await renderIssue(
             issue,
             publicRequestUrl(c.req.url, publicOrigin).origin,
+            { project: p, org },
           )),
           ...(stats ? { stats: stats.get(issue.id) ?? {} } : {}),
         })),

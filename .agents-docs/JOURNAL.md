@@ -3378,3 +3378,7 @@ Owner requests, implemented by Sonnet subagents and reviewed by Claude (commits 
 
 The entry headed "2026-12-01 — ALB-b run 2: proxy-mode renewal confirmed on a real ALB" describes a run on 2026-12-02 (UTC); the heading's date is wrong. Left in place per the append-only rule.
 
+
+## 2026-12-02 — Issue list on Workers: per-item reads serialize on D1
+
+Fixing the 61 to 74 s issue list (100 issues, all events archived) by keeping `platform` and `logger` on the issue removed the archive reads but left 35 to 39 s: `renderIssue` still read the project, the organization and (for issues predating the fields) the last event per issue, and D1 executes one query at a time per database, so the 300 parallel reads queued (about 380 ms per issue, linear in the page size). Resolving the project and organization once per page and reading no event in a list brought it to 1.1 to 1.5 s. Rule for Workers on D1: a list endpoint must not issue a query per item, even in parallel; `Promise.all` does not help against one database. The redeploys were in-place updates of the six scripts (plan 0 add, 6 change, 0 destroy).

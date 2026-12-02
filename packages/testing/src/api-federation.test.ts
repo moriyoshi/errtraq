@@ -160,35 +160,65 @@ it("lists issues with their own platform and logger, reading no event from the a
     c.projectId,
     c.rows.map((row) => row.eventId),
   );
+  const second = { ...(c.rows[0] as (typeof c.rows)[number]) };
+  second.issueId = "issue-2" as IssueId;
+  second.eventId = "event-2a" as EventId;
+  await c.store.recordEvent(
+    {
+      projectId: c.projectId,
+      issueId: second.issueId,
+      eventId: second.eventId,
+      receivedAt: second.receivedAt,
+      timestamp: second.timestamp,
+      fingerprint: "fp-2",
+      title: "other",
+      culprit: "test",
+      type: "Error",
+      metadata: {},
+      level: "error",
+      platform: "node",
+      logger: "app",
+    },
+    second,
+  );
   const reads = vi.spyOn(c.archive, "getEvent");
   const queries = vi.spyOn(c.archive, "query");
+  const events = vi.spyOn(c.store.events, "get");
+  const orgs = vi.spyOn(c.store.projects, "getOrg");
   const list = await c.app.request("/api/0/projects/org/project/issues/", {
     headers,
   });
   expect(list.status).toBe(200);
   expect(
-    (await list.json()).map((i: { platform: unknown; logger: unknown }) => [
-      i.platform,
-      i.logger,
-    ]),
-  ).toEqual([["python", null]]);
+    (await list.json())
+      .map((i: { platform: unknown; logger: unknown }) => [
+        i.platform,
+        i.logger,
+      ])
+      .sort(),
+  ).toEqual([
+    ["node", "app"],
+    ["python", null],
+  ]);
+  // the page's organization is read once, not once per issue, and no event is read
+  expect(orgs).toHaveBeenCalledTimes(1);
+  expect(events).not.toHaveBeenCalled();
   const one = await c.app.request("/api/0/issues/issue-1/", { headers });
   expect(await one.json()).toMatchObject({ platform: "python", logger: null });
   expect(reads).not.toHaveBeenCalled();
   expect(queries).not.toHaveBeenCalled();
 });
 
-it("renders an issue recorded without them from its last event in the active store, never the archive", async () => {
+it("renders an issue recorded without them from its last event in the active store alone, and without them in a list", async () => {
   const c = await setup(true);
   const reads = vi.spyOn(c.archive, "getEvent");
+  const listed = await (
+    await c.app.request("/api/0/projects/org/project/issues/", { headers })
+  ).json();
+  expect(listed[0]).toMatchObject({ platform: null, logger: null });
   const platform = async () =>
-    (
-      await (
-        await c.app.request("/api/0/projects/org/project/issues/", {
-          headers,
-        })
-      ).json()
-    )[0]?.platform;
+    (await (await c.app.request("/api/0/issues/issue-1/", { headers })).json())
+      .platform;
   expect(await platform()).toBe("go");
   const newest = c.rows[3];
   if (!newest) throw new Error("rows");
