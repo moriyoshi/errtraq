@@ -246,8 +246,10 @@ function roleUsersContract(text, resource, action) {
     );
   const access =
     text.match(/role_access_strings = \{([\s\S]*?)\n {2}\}/)?.[1] ?? "";
+  // MemoryDB stores access strings with `resetchannels` after the key pattern (80f75de); the token
+  // only takes access away (it clears every pub/sub channel pattern), so it may appear there.
   if (
-    !/"on \$\{local\.key_pattern\} -@all \$\{join\(" ", distinct\(flatten\(\[for capability in capabilities : local\.role_commands\[capability\]\]\)\)\)\} \$\{local\.role_housekeeping\}"/.test(
+    !/"on \$\{local\.key_pattern\} (?:resetchannels )?-@all \$\{join\(" ", distinct\(flatten\(\[for capability in capabilities : local\.role_commands\[capability\]\]\)\)\)\} \$\{local\.role_housekeeping\}"/.test(
       access,
     )
   )
