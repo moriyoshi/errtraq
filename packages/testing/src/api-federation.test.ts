@@ -185,6 +185,7 @@ it("lists issues with their own platform and logger, reading no event from the a
   const queries = vi.spyOn(c.archive, "query");
   const events = vi.spyOn(c.store.events, "get");
   const orgs = vi.spyOn(c.store.projects, "getOrg");
+  const bySlug = vi.spyOn(c.store.projects, "getOrgBySlug");
   const list = await c.app.request("/api/0/projects/org/project/issues/", {
     headers,
   });
@@ -200,8 +201,10 @@ it("lists issues with their own platform and logger, reading no event from the a
     ["node", "app"],
     ["python", null],
   ]);
-  // the page's organization is read once, not once per issue, and no event is read
-  expect(orgs).toHaveBeenCalledTimes(1);
+  // authentication reads the organization once and the route reuses it: no per-issue read
+  // and no event read
+  expect(bySlug).toHaveBeenCalledTimes(1);
+  expect(orgs).not.toHaveBeenCalled();
   expect(events).not.toHaveBeenCalled();
   const one = await c.app.request("/api/0/issues/issue-1/", { headers });
   expect(await one.json()).toMatchObject({ platform: "python", logger: null });

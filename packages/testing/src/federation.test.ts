@@ -5,9 +5,10 @@ import {
   type ProjectId,
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { federationSuite } from "./federation.js";
 import { MemoryActiveStore } from "./memory-active.js";
+import { MemoryArchiveStore } from "./memory-other.js";
 
 federationSuite(async () => new MemoryActiveStore());
 
@@ -46,5 +47,35 @@ describe("EventQueryService without an archive", () => {
       "e1",
     );
     expect(await service.getEvent(projectId, "zz" as EventId)).toBeNull();
+  });
+});
+
+describe("EventQueryService archive-state reads", () => {
+  it("shares one read among concurrent queries, reads again afterwards, and keeps no failed read", async () => {
+    const store = new MemoryActiveStore();
+    const projectId = "1" as ProjectId;
+    const service = new EventQueryService({
+      store,
+      archive: new MemoryArchiveStore(),
+    });
+    const reads = vi.spyOn(store.meta, "getArchiveState");
+    const query = (order: "asc" | "desc") =>
+      service.listByIssue({
+        projectId,
+        issueId: "iss" as IssueId,
+        order,
+        limit: 1,
+      });
+    await Promise.all([query("asc"), query("desc")]);
+    expect(reads).toHaveBeenCalledTimes(1);
+    await query("asc");
+    expect(reads).toHaveBeenCalledTimes(2);
+    reads.mockRejectedValueOnce(new Error("down"));
+    await expect(Promise.all([query("asc"), query("desc")])).rejects.toThrow(
+      "down",
+    );
+    expect(reads).toHaveBeenCalledTimes(3);
+    await query("asc");
+    expect(reads).toHaveBeenCalledTimes(4);
   });
 });

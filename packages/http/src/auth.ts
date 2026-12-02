@@ -6,6 +6,7 @@ import {
   grantMatches,
   type IssuerSettings,
   type Logger,
+  type Org,
   type OrgId,
   type SignedProxySettings,
   type UnsignedProxySettings,
@@ -33,6 +34,12 @@ export interface Principal {
   /** `oidc` for an external or CI issuer, `errtraq` for an errtraq-signed JWT, `proxy` for a proxy. */
   kind: "oidc" | "errtraq" | "proxy";
   orgId: OrgId;
+  /**
+   * The organization `orgId` names, as read while authenticating this request: a route that names
+   * the same organization by slug reuses it instead of reading it again (on D1 every read is a
+   * round trip of its own).
+   */
+  org?: Org;
   scopes: string[];
   /** `sub` (or the forwarded user). */
   subject?: string;
@@ -94,7 +101,7 @@ async function resolveGrants(
   grants: readonly GrantSetting[],
   claims: Claims,
   emailTrusted: boolean,
-): Promise<{ orgId: OrgId; scopes: string[] } | typeof NO_GRANT> {
+): Promise<{ org: Org; scopes: string[] } | typeof NO_GRANT> {
   const matched = grants.filter((grant) =>
     grantMatches(grant, claims, emailTrusted),
   );
@@ -105,7 +112,7 @@ async function resolveGrants(
   const org = await store.projects.getOrgBySlug([...slugs][0] as string);
   if (!org) return NO_GRANT;
   return {
-    orgId: org.id,
+    org,
     scopes: [...new Set(matched.flatMap((grant) => grant.scopes))],
   };
 }
@@ -118,7 +125,7 @@ async function resolveGrants(
 async function resolveErrtraqGrants(
   store: ActiveStore,
   claims: Claims,
-): Promise<{ orgId: OrgId; scopes: string[] } | typeof NO_GRANT> {
+): Promise<{ org: Org; scopes: string[] } | typeof NO_GRANT> {
   const slug = claims.org;
   const scope = claims.scope;
   if (typeof slug !== "string" || typeof scope !== "string") return NO_GRANT;
@@ -130,13 +137,13 @@ async function resolveErrtraqGrants(
     return NO_GRANT;
   const org = await store.projects.getOrgBySlug(slug);
   if (!org) return NO_GRANT;
-  return { orgId: org.id, scopes: [...new Set(scopes)] };
+  return { org, scopes: [...new Set(scopes)] };
 }
 
 function principalFrom(
   kind: Principal["kind"],
   claims: Claims,
-  granted: { orgId: OrgId; scopes: string[] },
+  granted: { org: Org; scopes: string[] },
   issuer?: string,
 ): Principal {
   const subject =
@@ -148,7 +155,8 @@ function principalFrom(
   const displayName = displayNameFrom(claims);
   return {
     kind,
-    orgId: granted.orgId,
+    orgId: granted.org.id,
+    org: granted.org,
     scopes: granted.scopes,
     ...(subject ? { subject } : {}),
     ...(typeof claims.email === "string" ? { email: claims.email } : {}),

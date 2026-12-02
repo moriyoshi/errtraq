@@ -1,5 +1,6 @@
 import { decodeCursor, encodeCursor, pageLimit } from "./cursor.js";
 import type {
+  ArchiveState,
   Cursor,
   EventId,
   EventPage,
@@ -122,7 +123,29 @@ export interface EventQueryServiceOptions {
  * cursor is that key. Per-source cursors never leave this class.
  */
 export class EventQueryService {
+  /** Archive-state reads in flight, by project; an entry leaves as soon as its read settles. */
+  private readonly stateReads = new Map<
+    ProjectId,
+    Promise<ArchiveState | null>
+  >();
   constructor(private readonly options: EventQueryServiceOptions) {}
+
+  /**
+   * One read of a project's archive state for every concurrent caller (an event page's previous
+   * and next queries run together; on D1 each read is a round trip of its own). Nothing is kept
+   * after the read settles, so a later call reads again; a caller that joins a read in flight sees
+   * the state of at most one round trip earlier, the same race any query has between this read
+   * and its reads of the two tiers.
+   */
+  private archiveState(projectId: ProjectId): Promise<ArchiveState | null> {
+    const pending = this.stateReads.get(projectId);
+    if (pending) return pending;
+    const read = this.options.store.meta
+      .getArchiveState(projectId)
+      .finally(() => this.stateReads.delete(projectId));
+    this.stateReads.set(projectId, read);
+    return read;
+  }
 
   async listByIssue(query: EventQuery): Promise<EventPage> {
     const { store, archive } = this.options;
@@ -155,7 +178,7 @@ export class EventQueryService {
       order,
       limit,
     });
-    const state = await store.meta.getArchiveState(query.projectId);
+    const state = await this.archiveState(query.projectId);
     const watermark = state?.archivedThrough;
     // Archive rows are older than the watermark; an ascending resume past it skips the archive.
     const archiveReachable =

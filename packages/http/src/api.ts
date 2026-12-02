@@ -30,6 +30,7 @@ import {
   MAX_FACET_TOP_VALUES,
   NotFoundError,
   type Org,
+  type OrgId,
   type Project,
   parseAuthSettings,
   parseSubjectSelector,
@@ -487,12 +488,24 @@ export function createApiApp(options: {
     await next();
     noStore();
   });
+  /** The organization a route names by slug: the one authentication read when it is that one. */
+  async function orgBySlug(
+    slug: string,
+    token: Principal,
+  ): Promise<Org | null> {
+    return token.org?.slug === slug
+      ? token.org
+      : store.projects.getOrgBySlug(slug);
+  }
+  async function orgById(id: OrgId, token: Principal): Promise<Org | null> {
+    return token.org?.id === id ? token.org : store.projects.getOrg(id);
+  }
   async function project(
     orgSlug: string,
     slug: string,
     token: Principal,
   ): Promise<Project | null> {
-    const org = await store.projects.getOrgBySlug(orgSlug);
+    const org = await orgBySlug(orgSlug, token);
     if (!org || org.id !== token.orgId) return null;
     return store.projects.getProjectBySlug(org.id, slug);
   }
@@ -639,7 +652,7 @@ export function createApiApp(options: {
           [periodWindow(statsPeriod, Date.parse(clock.now()))],
         )
       : undefined;
-    const org = await store.projects.getOrg(p.orgId);
+    const org = await orgById(p.orgId, c.get("token"));
     if (!org) throw new Error("Issue project or organization missing");
     return c.json(
       await Promise.all(
@@ -655,18 +668,19 @@ export function createApiApp(options: {
     );
   }
   app.get("/api/0/organizations", async (c) => {
-    const org = await store.projects.getOrg(c.get("token").orgId);
+    const token = c.get("token");
+    const org = token.org ?? (await store.projects.getOrg(token.orgId));
     return org ? c.json([orgJson(org)]) : c.json({ detail: "Not found" }, 404);
   });
   app.get("/api/0/organizations/:org", async (c) => {
-    const org = await store.projects.getOrgBySlug(c.req.param("org"));
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
     return org && org.id === c.get("token").orgId
       ? c.json(orgJson(org))
       : c.json({ detail: "Not found" }, 404);
   });
   app.get("/api/0/organizations/:org/projects", async (c) => {
     allowed(c, ["cursor", "limit", "per_page"]);
-    const org = await store.projects.getOrgBySlug(c.req.param("org"));
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
     if (!org || org.id !== c.get("token").orgId)
       return c.json({ detail: "Not found" }, 404);
     // A short or empty page may carry a cursor; it is passed through, not looped over.
@@ -684,7 +698,7 @@ export function createApiApp(options: {
       c.req.param("project"),
       c.get("token"),
     );
-    const org = p && (await store.projects.getOrg(p.orgId));
+    const org = p && (await orgById(p.orgId, c.get("token")));
     return p && org
       ? c.json(projectJson(p, org))
       : c.json({ detail: "Not found" }, 404);
@@ -711,7 +725,7 @@ export function createApiApp(options: {
     const ids = c.req.queries("project") ?? [];
     if (ids.length !== 1 || !ids[0])
       return c.json({ detail: "Exactly one project is required" }, 400);
-    const org = await store.projects.getOrgBySlug(c.req.param("org"));
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
     if (!org || org.id !== c.get("token").orgId)
       return c.json({ detail: "Not found" }, 404);
     const p = await store.projects.get(

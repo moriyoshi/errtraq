@@ -62,8 +62,14 @@ export function addReleaseRoutes(
     c.json({ detail }, status);
 
   async function orgOf(c: C): Promise<Org | null> {
-    const org = await store.projects.getOrgBySlug(c.req.param("org") ?? "");
-    return org && org.id === c.get("token").orgId ? org : null;
+    const token = c.get("token");
+    const slug = c.req.param("org") ?? "";
+    // The organization authentication read, when the route names that one.
+    const org =
+      token.org?.slug === slug
+        ? token.org
+        : await store.projects.getOrgBySlug(slug);
+    return org && org.id === token.orgId ? org : null;
   }
   async function projectOf(c: C, org: Org): Promise<Project | null> {
     return store.projects.getProjectBySlug(
