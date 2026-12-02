@@ -292,7 +292,9 @@ Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queu
   delete).
 - End to end: 1,171 events backdated two days moved to the archive at the next `0 * * * *` tick within a minute, as one
   v3 append (one data file); the API served archived events, the 200 KB overflow event included, and R2 overflow objects
-  were deleted. Reads touching the archive took 5 to 7 s (hot reads about 3 s).
+  were deleted. Reads touching the archive took 5 to 7 s (hot reads about 3 s); profiled on 2026-12-02 (`TODO.md`,
+  "Cloudflare run 1 follow-ups"): one archived event costs 8 sequential round trips of about 200 ms, and the issue list
+  (100 issues, all archived) took 61 to 74 s.
 - Erasure: an `email` erasure purged the hot events through the subject index but masked nothing in the archive and moved
   on to `archive-erased` (request `e18c0ee2`, left to finish): with the default `raw` storage the archive holds plaintext
   and the selector held only HMAC digests. Fixed in 1298aed; the retest (`fdf7c59f`, stored `" Subject2@CFV1.invalid "`,

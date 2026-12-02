@@ -3349,3 +3349,12 @@ Findings and dead ends:
 ## 2026-12-02 — Correction: when an erased subject's archive bytes leave on Workers
 
 The 11.4 entry above says the Workers wiring expires snapshots after 7 days, "so that is when an erased subject's bytes actually leave". Wrong: that is only the housekeeping expiry. The erasure request's own `done` step (`complete` in `core/src/erasure.ts`) calls `archive.expireSnapshots(now)` whenever the mask named files (`filesBlobKey`), and `done` comes after the main queue's retention plus `DEFAULT_DRAIN_MARGIN_SEC` (on Cloudflare 4 days + 1 h) or at the next tick after an operator's `confirm-drain`. So the bytes leave about 4 days after the request, earlier than the housekeeping expiry. The runbook, TODO and the Cloudflare archive docs now say so; the live `done` of `fdf7c59f` is due about 2026-12-05 14:00Z.
+
+## 2026-12-02 — Cloudflare run 1: archive read latency profiled
+
+On the live `cfv1` stack (every event archived; the table is one 321 KB data file), with a Node reproduction over the S3 API and a throwaway read-only probe Worker (R2 binding, read-only catalog token, gated by a random key, deleted after the run) that timed every catalog call and object read inside workerd. Findings and fixes are in `TODO.md` ("Archive read latency on Workers"); the non-obvious parts:
+
+* The issue list, not the event read, is the outlier: 61 to 74 s for 100 issues, because `renderIssue` fetches every issue's last event for two fields (`platform`, `logger`). 100 parallel archive lookups in one Worker made 763 calls and read 45 MB; R2 calls that take about 200 ms alone queued to about 3.2 s.
+* `blobAsyncBuffer` plus hyparquet: a size `head`, then hyparquet's 512 KB first fetch reads any smaller file whole, then the column reads fetch the same bytes again; nothing caches.
+* `workers.dev` requests from this network enter Cloudflare in SEA or SJC although cloudflare.com resolves to NRT, so the Worker runs in the US west. R2 calls nevertheless cost about the same (about 200 ms) from there as from Node in Tokyo, so placement is not the lever.
+* Bundling the archive store for a hand-made Worker: hyparquet's `src/node.js` imports `fs`; esbuild `--platform=browser --conditions=workerd,worker --external:fs` drops it.
