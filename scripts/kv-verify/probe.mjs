@@ -725,6 +725,11 @@ async function aclStep(send, prefixed, config, record) {
       lines.push(`${name}: unsupported by the engine (no ACL evidence)`);
       continue;
     }
+    // Memorystore has no per-user ACL but refuses CONFIG itself with NOPERM (KV run C).
+    if (!config.acl && name === "config|get" && outcome === "denied") {
+      lines.push(`${name}: refused by the managed service (not a user ACL)`);
+      continue;
+    }
     if (outcome === "denied" && expected === "denied") refusals += 1;
     const pass = outcome === expected;
     if (!pass) failed = true;

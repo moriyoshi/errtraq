@@ -31,7 +31,7 @@ function moduleCommands(component) {
     .split(" ")
     .map((c) => c.replace(/^\+/, ""));
   const shared =
-    /\n\s*access_string\s*=\s*"on \$\{local\.key_pattern\} -@all ([^"]*)"/
+    /\n\s*access_string\s*=\s*"on \$\{local\.key_pattern\} (?:resetchannels )?-@all ([^"]*)"/
       .exec(source)?.[1]
       .split(" ")
       .map((c) => c.replace(/^\+/, ""));
@@ -274,6 +274,38 @@ describe("runProbe (fake server)", () => {
       { environment: env, connect: server.client, raw: server.client },
     );
     expect(report.steps.find((s) => s.step === "acl").status).toBe("PASS");
+  });
+
+  it("accepts Memorystore refusing CONFIG GET as a service restriction", async () => {
+    // KV run C: IAM_AUTH instances answer CONFIG GET with NOPERM although there is no user ACL.
+    const server = fakeServer({
+      allowed: new Set([
+        ...allowedCommands(["read", "write", "delete"]),
+        "exists",
+        "keys",
+      ]),
+    });
+    const report = await runProbe(
+      { target: "url", acl: false, steps: ["connect", "acl"] },
+      { environment: env, connect: server.client, raw: server.client },
+    );
+    const acl = report.steps.find((s) => s.step === "acl");
+    expect(acl.status).toBe("PASS");
+    expect(acl.detail).toMatch(/config\|get: refused by the managed service/);
+
+    // Any other refusal without an ACL is still a failure.
+    const strict = fakeServer({
+      allowed: new Set([
+        ...allowedCommands(["read", "write", "delete"]),
+        "keys",
+        "config|get",
+      ]),
+    });
+    const failed = await runProbe(
+      { target: "url", acl: false, steps: ["connect", "acl"] },
+      { environment: env, connect: strict.client, raw: strict.client },
+    );
+    expect(failed.steps.find((s) => s.step === "acl").status).toBe("FAIL");
   });
 
   it("stops after a failed connect and marks the rest not reached", async () => {
