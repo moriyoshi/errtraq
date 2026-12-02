@@ -10,7 +10,9 @@ locals {
   # INCRBY, PEXPIRE). The cluster client also asks for the topology (CLUSTER SLOTS, verify) and
   # node-redis announces itself with CLIENT SETINFO, and may send PING and HELLO (verify each
   # against a real cluster; the subcommand syntax of MemoryDB access strings is unconfirmed).
-  access_string = "on ${local.key_pattern} -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards +client|setinfo"
+  # MemoryDB stores every access string with `resetchannels` after the key pattern (KV run B); writing it
+  # the same way keeps the plan free of a perpetual in-place change.
+  access_string = "on ${local.key_pattern} resetchannels -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards +client|setinfo"
   # Per-role users (KV slice 6): the commands a role's capabilities need, and nothing else. A role
   # that reads only gets GET; writing and incrementing (the counter script) is SET and EVAL with
   # its INCRBY and PEXPIRE; deleting is DEL. The connection housekeeping is the same as above.
@@ -22,7 +24,7 @@ locals {
   role_housekeeping = "+ping +hello +cluster|slots +cluster|shards +client|setinfo"
   role_user_names   = { for role, capabilities in var.role_users : role => "${var.name}-kv-${role}" }
   role_access_strings = {
-    for role, capabilities in var.role_users : role => "on ${local.key_pattern} -@all ${join(" ", distinct(flatten([for capability in capabilities : local.role_commands[capability]])))} ${local.role_housekeeping}"
+    for role, capabilities in var.role_users : role => "on ${local.key_pattern} resetchannels -@all ${join(" ", distinct(flatten([for capability in capabilities : local.role_commands[capability]])))} ${local.role_housekeeping}"
   }
   arn_prefix = "arn:${data.aws_partition.current.partition}:memorydb:${var.region}:${data.aws_caller_identity.current.account_id}"
   # The network the cluster and the functions share: created here (create_network) or the operator's.

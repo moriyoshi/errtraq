@@ -53,7 +53,7 @@ run "cluster_user_acl_and_policies" {
     error_message = "The ACL must list exactly the IAM user and never be open-access."
   }
   assert {
-    condition     = strcontains(aws_memorydb_user.iam.access_string, " ~* ") && startswith(aws_memorydb_user.iam.access_string, "on ") && strcontains(aws_memorydb_user.iam.access_string, "-@all") && !strcontains(aws_memorydb_user.iam.access_string, "+@")
+    condition     = startswith(aws_memorydb_user.iam.access_string, "on ~* resetchannels -@all ") && strcontains(aws_memorydb_user.iam.access_string, "-@all") && !strcontains(aws_memorydb_user.iam.access_string, "+@")
     error_message = "The ACL must switch the user on for all keys and grant no command category."
   }
   assert {
@@ -85,7 +85,7 @@ run "key_prefix_narrows_the_acl" {
     key_prefix = "errtraq:"
   }
   assert {
-    condition     = startswith(aws_memorydb_user.iam.access_string, "on ~errtraq:* ") && !strcontains(aws_memorydb_user.iam.access_string, "~* ")
+    condition     = startswith(aws_memorydb_user.iam.access_string, "on ~errtraq:* resetchannels -@all ") && !strcontains(aws_memorydb_user.iam.access_string, "~* ")
     error_message = "A key prefix must restrict the user's key pattern to it."
   }
 }
@@ -278,7 +278,7 @@ run "role_users_get_their_own_acl_and_policy" {
     error_message = "A delete-only role user may run DEL and the housekeeping only."
   }
   assert {
-    condition     = alltrue([for role, user in aws_memorydb_user.role : startswith(user.access_string, "on ~errtraq:* -@all ") && !strcontains(user.access_string, "+@") && one(user.authentication_mode).type == "iam"])
+    condition     = alltrue([for role, user in aws_memorydb_user.role : startswith(user.access_string, "on ~errtraq:* resetchannels -@all ") && !strcontains(user.access_string, "+@") && one(user.authentication_mode).type == "iam"])
     error_message = "Every role user is an IAM user on the key prefix, built from -@all, with its id equal to its name."
   }
   assert {

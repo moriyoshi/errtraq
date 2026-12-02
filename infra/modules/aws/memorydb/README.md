@@ -16,11 +16,11 @@ Facts that no real AWS account has confirmed yet are marked `(verify)`.
 | `aws_memorydb_user` (IAM) | `user_name` equals the user id (verify), `authentication_mode.type = "iam"`, access string below. |
 | `aws_memorydb_acl` | Lists exactly the IAM user. A cluster must have an ACL and the built-in `open-access` ACL is incompatible with IAM users (verify). There is no `default` user to disable, unlike ElastiCache. |
 
-Access string: `on ~<key_prefix>* -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards
+Access string: `on ~<key_prefix>* resetchannels -@all +get +set +del +eval +incrby +pexpire +ping +hello +cluster|slots +cluster|shards
 +client|setinfo`, the same as the ElastiCache module. `kv.ts` sends `GET`, `SET`, `DEL` and `EVAL`; the counter script runs
 `GET`, `INCRBY` and `PEXPIRE` inside `EVAL`, which the ACL checks per command (verify). The remaining commands are what
 node-redis and its cluster client send on connect (verify each; the `command|subcommand` syntax of MemoryDB access strings
-is unconfirmed). `key_prefix` narrows the key pattern; an empty prefix allows every key.
+is unconfirmed). `key_prefix` narrows the key pattern; an empty prefix allows every key. MemoryDB stores every access string with `resetchannels` after the key pattern (seen on a real cluster), so the module writes it that way and the plan stays clean.
 
 ## Inputs
 
@@ -35,7 +35,7 @@ verify), `tags`, `region`, and optional `key_prefix`, `kms_key_arn`, `node_type`
 `role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
 the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
 `aws_memorydb_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, verify) whose access string is
-`on ~<key_prefix>* -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from
+`on ~<key_prefix>* resetchannels -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from
 the role's capabilities only: `read` is `+get`, `write` is `+get +set +eval +incrby +pexpire`, `delete` is `+del`. A read-only
 user can therefore not run `SET`, `EVAL` or `DEL`. The users are added to the ACL next to the shared user, which stays for the
 bootstrap function and any function that hosts several roles (at most 100 users in a ACL, verify).
