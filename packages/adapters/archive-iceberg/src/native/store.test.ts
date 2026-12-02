@@ -26,6 +26,7 @@ import { parquetMetadata, parquetReadObjects } from "hyparquet/src/index.js";
 import { parquetWriteBuffer } from "hyparquet-writer/src/index.js";
 import { describe, expect, it } from "vitest";
 import type { TableMetadata } from "../catalog/types.js";
+import { WORKERS_READ_CACHE } from "../workers.js";
 import { mainSnapshotId, tableLayout } from "./append.js";
 import { s3LocationMapper } from "./blob-io.js";
 import { crc32 } from "./crc32.js";
@@ -89,6 +90,7 @@ async function setup(
     trace?: ReadTrace;
     blobs?: MemoryBlobStore;
     formatVersion?: 2 | 3;
+    readCache?: { maxBytes: number; ttlMs: number };
   } = {},
 ) {
   const fake = fakeCatalog();
@@ -103,6 +105,7 @@ async function setup(
     ...(options.parquet ? { parquet: options.parquet } : {}),
     ...(options.trace ? { trace: options.trace } : {}),
     ...(options.formatVersion ? { formatVersion: options.formatVersion } : {}),
+    ...(options.readCache ? { readCache: options.readCache } : {}),
     retry: { sleep: async () => {}, random: () => 0 },
   });
   expect(await store.ensureTable()).toEqual({ created: true });
@@ -2461,5 +2464,71 @@ describe("native archive store (in memory)", () => {
     rowDelete: "deletion-vector",
     scan: async (store, needle) =>
       (store as NativeArchiveStore).scanForSubject(needle),
+  });
+});
+
+describe("native archive store with the read cache", () => {
+  // The whole contract again: appends, deletes, rewrites and expiry must show at once although
+  // what lookups read is shared (the head is loaded per lookup).
+  archiveStoreContract(
+    async () => (await setup({ readCache: WORKERS_READ_CACHE })).store,
+    {
+      rowDelete: "deletion-vector",
+      scan: async (store, needle) =>
+        (store as NativeArchiveStore).scanForSubject(needle),
+    },
+  );
+
+  it("reads a table's objects once across lookups, loads the head for each, and sees a commit at once", async () => {
+    const blobs = new CountingBlobs();
+    const { store, fake } = await setup({
+      blobs,
+      readCache: WORKERS_READ_CACHE,
+    });
+    const rows = [0, 1, 2].map((n) => event(`c${n}`, iso(T0 + n * 1000)));
+    await store.append({
+      batchId: "c1",
+      dayRange: summarizeBatch(rows).dayRange,
+      rows,
+    });
+    const loads = () => fake.state.loads;
+    blobs.gets.length = 0;
+    const before = loads();
+    expect((await store.getEvent(project, "c0" as EventId))?.eventId).toBe(
+      "c0",
+    );
+    const first = blobs.gets.length;
+    expect(first).toBe(3); // manifest list, manifest, the data file
+    expect(
+      (await store.query({ projectId: project, limit: 10 })).items,
+    ).toHaveLength(3);
+    expect((await store.getEvent(project, "c2" as EventId))?.eventId).toBe(
+      "c2",
+    );
+    expect(blobs.gets.length).toBe(first);
+    expect(loads() - before).toBe(3);
+    // a new commit: the next lookup sees it, reading only the new objects
+    const more = [event("c3", iso(T0 + 3000))];
+    await store.append({
+      batchId: "c2",
+      dayRange: summarizeBatch(more).dayRange,
+      rows: more,
+    });
+    expect(
+      (await store.query({ projectId: project, limit: 10 })).items,
+    ).toHaveLength(4);
+    // a deletion vector: the masked row is gone on the next lookup
+    await store.deleteWhere({
+      erasureId: "m1" as ErasureId,
+      projectId: project,
+      selector: { kind: "eventIds", eventIds: ["c1" as EventId] },
+      before: iso(T0 + 10_000) as Timestamp,
+    });
+    expect(await store.getEvent(project, "c1" as EventId)).toBeNull();
+    expect(
+      (await store.query({ projectId: project, limit: 10 })).items.map(
+        (e) => e.eventId,
+      ),
+    ).not.toContain("c1");
   });
 });

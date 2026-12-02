@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import type { ArchiveStore } from "@moriyoshi/errtraq-core";
 import { FaultInjector, InjectedFault } from "@moriyoshi/errtraq-testing";
 import { afterAll, beforeAll, describe, expect, vi } from "vitest";
+import { WORKERS_READ_CACHE } from "../workers.js";
 import { registerMatrix } from "./test-support/matrix.js";
 import type {
   FaultControl,
@@ -57,6 +58,8 @@ function stateOf(env, namespace) {
     locations: mapper({ bucket: "errtraq-archive" }),
     now: () => st.nowMs,
     retry: { sleep: async () => {}, random: () => 0 },
+    // The production Workers archive shares what lookups read (WORKERS_READ_CACHE).
+    readCache: ${JSON.stringify(WORKERS_READ_CACHE)},
   });
   states.set(namespace, st);
   return st;

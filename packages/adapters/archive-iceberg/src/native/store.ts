@@ -69,6 +69,7 @@ import {
   writeArchiveParquet,
 } from "./parquet.js";
 import { type ReadTrace, readEvent, readPage } from "./read.js";
+import { ReadCache } from "./read-cache.js";
 import { hardEraseFiles } from "./rewrite.js";
 import { type SweepResult, sweepOrphans } from "./sweep.js";
 import { scanTableForSubject } from "./verify.js";
@@ -119,6 +120,12 @@ export interface NativeArchiveStoreOptions {
   now?: () => number;
   /** Told of every object the read path reads (manifests, footers, row groups); for tests. */
   trace?: ReadTrace;
+  /**
+   * Share the immutable objects `query` and `getEvent` read (manifest lists, manifests, data
+   * files, deletion vectors) across lookups, bounded by bytes and age (`read-cache.ts`); the table
+   * head is still loaded for every lookup. Absent: every lookup reads them again.
+   */
+  readCache?: { maxBytes: number; ttlMs: number };
 }
 
 const encoder = new TextEncoder();
@@ -133,11 +140,15 @@ export class NativeArchiveStore implements ArchiveStore {
   readonly batchLimits: BatchLimits;
   private readonly table: string;
   private readonly now: () => number;
+  private readonly cache: ReadCache | undefined;
 
   constructor(private readonly options: NativeArchiveStoreOptions) {
     this.table = options.table ?? "events";
     this.batchLimits = options.batchLimits ?? { ...WORKERS_BATCH_LIMITS };
     this.now = options.now ?? Date.now;
+    this.cache =
+      options.readCache &&
+      new ReadCache({ ...options.readCache, now: this.now });
     this.capabilities = {
       rowDelete:
         options.formatVersion === 2 ? "position-delete" : "deletion-vector",
@@ -401,6 +412,7 @@ export class NativeArchiveStore implements ArchiveStore {
   private async readContext() {
     return {
       metadata: await this.loadHead(),
+      cache: this.cache,
       blobs: this.options.blobs,
       locations: this.options.locations,
       trace: this.options.trace,

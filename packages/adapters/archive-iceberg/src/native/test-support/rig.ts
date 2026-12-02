@@ -93,6 +93,8 @@ export interface RigOptions {
   orphanGraceMs?: number;
   fileRows?: number;
   retry?: CommitRetryOptions;
+  /** The store's read cache (`read-cache.ts`); absent: none. */
+  readCache?: { maxBytes: number; ttlMs: number };
 }
 
 /** A `FaultControl` over a local injector. */
@@ -140,6 +142,7 @@ export async function buildLocalRig(parts: LocalParts): Promise<NativeRig> {
         ? { formatVersion: options.formatVersion }
         : {}),
       ...(options.fileRows ? { fileRows: options.fileRows } : {}),
+      ...(options.readCache ? { readCache: options.readCache } : {}),
       ...(orphanGraceMs === undefined ? {} : { orphanGraceMs }),
     });
   const store = make(

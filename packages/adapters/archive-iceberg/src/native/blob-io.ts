@@ -101,6 +101,8 @@ export async function blobAsyncBuffer(
 ): Promise<{
   byteLength: number;
   slice(start: number, end?: number): Promise<ArrayBuffer>;
+  /** Bytes the fetched spans hold (for a cache that keeps the buffer). */
+  readonly retainedBytes: number;
 }> {
   let byteLength = size;
   if (byteLength === undefined) {
@@ -117,6 +119,9 @@ export async function blobAsyncBuffer(
     ) as ArrayBuffer;
   return {
     byteLength: length,
+    get retainedBytes() {
+      return spans.reduce((total, span) => total + span.bytes.byteLength, 0);
+    },
     async slice(start, end) {
       const stop = Math.min(end ?? length, length);
       if (stop <= start) return new ArrayBuffer(0);

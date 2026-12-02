@@ -30,6 +30,8 @@ export function fakeCatalog(
   const namespaces = new Set<string>();
   const state = {
     commits: 0,
+    /** Table loads answered (GET of a table). */
+    loads: 0,
     /** Runs before the nth commit is applied (to interleave another writer). */
     beforeCommit: undefined as ((n: number) => Promise<void>) | undefined,
     /** The nth commit is applied, then answered with a 503 (the outcome is unknown to the caller). */
@@ -130,7 +132,10 @@ export function fakeCatalog(
       return reply(404, {
         error: { message: "no table", type: "NoSuchTableException", code: 404 },
       });
-    if (method === "GET") return reply(200, { metadata });
+    if (method === "GET") {
+      state.loads++;
+      return reply(200, { metadata });
+    }
     if (method === "DELETE") {
       tables.delete(`${match?.[1]}.${match?.[2]}`);
       return new Response(null, { status: 204 });

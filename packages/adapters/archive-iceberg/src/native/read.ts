@@ -74,6 +74,7 @@ import {
 } from "./manifest.js";
 import { compareUtf8, timestampMicros } from "./parquet.js";
 import { decodeDeletionVector } from "./puffin.js";
+import type { ReadCache } from "./read-cache.js";
 import { RoaringPositionBitmap } from "./roaring.js";
 
 /** One object read of the read path; the kinds are the units a pruning test counts. */
@@ -95,6 +96,8 @@ export interface ReadContext {
   blobs: BlobStore;
   locations: LocationMapper;
   trace?: ReadTrace | undefined;
+  /** Immutable objects shared across lookups (`read-cache.ts`); a hit reads nothing and traces nothing. */
+  cache?: ReadCache | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -269,18 +272,28 @@ export async function planFiles(
   if (dayName === undefined)
     throw new Error("The table is not partitioned by a day field");
   const window = windowOf(filter);
-  const list = await readManifestList(
-    await readTraced(ctx, "manifest-list", head.manifestList),
+  const list = await cached(
+    ctx,
+    `manifest-list:${head.manifestList}`,
+    async () => {
+      const bytes = await readTraced(ctx, "manifest-list", head.manifestList);
+      return {
+        value: await readManifestList(bytes),
+        bytes: () => bytes.byteLength,
+      };
+    },
   );
   const live = (m: ManifestFileMeta) =>
     m.addedFilesCount + m.existingFilesCount > 0 &&
     manifestOverlaps(m, layout, dayIndex, window);
-  const entriesOf = async (manifest: ManifestFileMeta) =>
-    (
-      await readManifest(
-        await readTraced(ctx, "manifest", manifest.manifestPath),
-      )
-    ).entries;
+  const entriesOf = (manifest: ManifestFileMeta) =>
+    cached(ctx, `manifest:${manifest.manifestPath}`, async () => {
+      const bytes = await readTraced(ctx, "manifest", manifest.manifestPath);
+      return {
+        value: (await readManifest(bytes)).entries,
+        bytes: () => bytes.byteLength,
+      };
+    });
   const sequenceOf = (entry: ManifestEntry, manifest: ManifestFileMeta) =>
     entry.sequenceNumber ?? manifest.sequenceNumber;
 
@@ -372,20 +385,41 @@ export async function openFile(
   ctx: ReadContext,
   planned: PlannedFile,
 ): Promise<OpenFile> {
-  ctx.trace?.({ kind: "data-file", path: planned.file.filePath });
-  const buffer = (await blobAsyncBuffer(
-    ctx.blobs,
-    ctx.locations.toKey(planned.file.filePath),
-    recordedSize(planned.file),
-  )) as AsyncBuffer;
-  const metadata = await parquetMetadataAsync(buffer, { parsers: PARSERS });
-  const starts: number[] = [];
-  let at = 0;
-  for (const group of metadata.row_groups) {
-    starts.push(at);
-    at += Number(group.num_rows);
-  }
-  return { planned, buffer, metadata, starts };
+  const opened = await cached(
+    ctx,
+    `file:${planned.file.filePath}`,
+    async () => {
+      ctx.trace?.({ kind: "data-file", path: planned.file.filePath });
+      const buffer = await blobAsyncBuffer(
+        ctx.blobs,
+        ctx.locations.toKey(planned.file.filePath),
+        recordedSize(planned.file),
+      );
+      const metadata = await parquetMetadataAsync(buffer as AsyncBuffer, {
+        parsers: PARSERS,
+      });
+      const starts: number[] = [];
+      let at = 0;
+      for (const group of metadata.row_groups) {
+        starts.push(at);
+        at += Number(group.num_rows);
+      }
+      return {
+        value: { buffer: buffer as AsyncBuffer, metadata, starts },
+        bytes: () => buffer.retainedBytes,
+      };
+    },
+  );
+  return { planned, ...opened };
+}
+
+/** Through the context's cache when it has one, else loaded every time. */
+async function cached<T>(
+  ctx: ReadContext,
+  key: string,
+  load: () => Promise<{ value: T; bytes: () => number }>,
+): Promise<T> {
+  return ctx.cache ? ctx.cache.get(key, load) : (await load()).value;
 }
 
 export async function readGroup(
@@ -426,7 +460,6 @@ export async function loadDeleted(
   const positions = new RoaringPositionBitmap();
   for (const ref of planned.deletes) {
     const file = ref.file;
-    ctx.trace?.({ kind: "delete-file", path: file.filePath });
     if (ref.kind === "vector") {
       if (
         file.contentOffset === null ||
@@ -437,15 +470,25 @@ export async function loadDeleted(
         throw new BlobCorruptError(
           `Deletion vector ${file.filePath} has no blob range`,
         );
-      const body = await ctx.blobs.get(ctx.locations.toKey(file.filePath), {
-        range: {
-          offset: Number(file.contentOffset),
-          length: Number(file.contentSizeInBytes),
+      const offset = Number(file.contentOffset);
+      const length = Number(file.contentSizeInBytes);
+      const bytes = await cached(
+        ctx,
+        `vector:${file.filePath}:${offset}+${length}`,
+        async () => {
+          ctx.trace?.({ kind: "delete-file", path: file.filePath });
+          const body = await ctx.blobs.get(ctx.locations.toKey(file.filePath), {
+            range: { offset, length },
+          });
+          if (!body)
+            throw new BlobCorruptError(`Missing object ${file.filePath}`);
+          const read = await readAllBytes(body);
+          return { value: read, bytes: () => read.byteLength };
         },
-      });
-      if (!body) throw new BlobCorruptError(`Missing object ${file.filePath}`);
-      positions.orWith(decodeDeletionVector(await readAllBytes(body)));
+      );
+      positions.orWith(decodeDeletionVector(bytes));
     } else {
+      ctx.trace?.({ kind: "delete-file", path: file.filePath });
       const buffer = (await blobAsyncBuffer(
         ctx.blobs,
         ctx.locations.toKey(file.filePath),

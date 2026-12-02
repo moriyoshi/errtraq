@@ -61,6 +61,9 @@ function required(
  * operation sees an empty archive instead of failing on the missing table, so housekeeping and
  * federated reads are safe on a fresh stack.
  */
+/** The read cache of the Workers archive (`read-cache.ts`). */
+export const WORKERS_READ_CACHE = { maxBytes: 16 * 1024 * 1024, ttlMs: 60_000 };
+
 export class WorkersArchiveStore extends NativeArchiveStore {
   private ready: Promise<unknown> | undefined;
   /** Runs once before the table is ensured (a catalog that needs its warehouse created, M7g2b); default none. */
@@ -205,6 +208,9 @@ export function create(
     // R2 Data Catalog refuses the metrics properties; keep its compaction off (the runbook).
     metricsProperties: false,
     orphanGraceMs: config.orphanGraceMinutes * 60_000,
+    // One isolate serves many requests: share what lookups read (the table head is still loaded
+    // per lookup). 16 MB of the isolate's 128 MB, and a minute.
+    readCache: WORKERS_READ_CACHE,
     ...(config.batchLimits ? { batchLimits: config.batchLimits } : {}),
     ...(config.retry ? { retry: config.retry } : {}),
     ...(bindings.now ? { now: bindings.now } : {}),
