@@ -85,30 +85,60 @@ export function blobMetadataIO(
   };
 }
 
-/** A range-reading file for `hyparquet`: footer first, then only the pages a read needs. */
+/**
+ * A range-reading file for `hyparquet`: footer first, then only the pages a read needs. Every
+ * span fetched is kept for the life of the buffer and later slices inside it are served from
+ * memory: hyparquet's first fetch (the last 512 KB, so all of a smaller file) otherwise came back
+ * from R2 again for the key columns and once more for the `event` column, each a round trip of
+ * about 200 ms on Workers. `size` is the object's length when the caller knows it (a manifest
+ * entry's `file_size_in_bytes`), which saves the `head`; a read that comes back short of it is
+ * corruption, not end of file.
+ */
 export async function blobAsyncBuffer(
   blobs: BlobStore,
   key: string,
+  size?: number,
 ): Promise<{
   byteLength: number;
   slice(start: number, end?: number): Promise<ArrayBuffer>;
 }> {
-  const head = await blobs.head(key);
-  if (!head) throw new BlobCorruptError(`Missing object ${key}`);
+  let byteLength = size;
+  if (byteLength === undefined) {
+    const head = await blobs.head(key);
+    if (!head) throw new BlobCorruptError(`Missing object ${key}`);
+    byteLength = head.size;
+  }
+  const length = byteLength;
+  const spans: { start: number; bytes: Uint8Array }[] = [];
+  const copy = (bytes: Uint8Array, from: number, to: number) =>
+    bytes.buffer.slice(
+      bytes.byteOffset + from,
+      bytes.byteOffset + to,
+    ) as ArrayBuffer;
   return {
-    byteLength: head.size,
+    byteLength: length,
     async slice(start, end) {
-      const stop = Math.min(end ?? head.size, head.size);
+      const stop = Math.min(end ?? length, length);
       if (stop <= start) return new ArrayBuffer(0);
+      for (const span of spans)
+        if (span.start <= start && stop <= span.start + span.bytes.byteLength)
+          return copy(span.bytes, start - span.start, stop - span.start);
       const body = await blobs.get(key, {
         range: { offset: start, length: stop - start },
       });
-      if (!body) throw new BlobCorruptError(`Object vanished: ${key}`);
+      if (!body)
+        throw new BlobCorruptError(
+          size === undefined
+            ? `Object vanished: ${key}`
+            : `Missing object ${key}`,
+        );
       const bytes = await readAllBytes(body);
-      return bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength,
-      ) as ArrayBuffer;
+      if (bytes.byteLength !== stop - start)
+        throw new BlobCorruptError(
+          `Object ${key} is shorter than its recorded ${length} bytes`,
+        );
+      spans.push({ start, bytes });
+      return copy(bytes, 0, bytes.byteLength);
     },
   };
 }

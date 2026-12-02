@@ -699,9 +699,14 @@ async function pageThrough(
 
 class CountingBlobs extends MemoryBlobStore {
   heads: string[] = [];
+  gets: string[] = [];
   override head(key: string) {
     this.heads.push(key);
     return super.head(key);
+  }
+  override get(key: string, options?: Parameters<MemoryBlobStore["get"]>[1]) {
+    this.gets.push(key);
+    return super.get(key, options);
   }
 }
 
@@ -959,6 +964,7 @@ describe("read path: pruning, by counting reads", () => {
     const reset = () => {
       reads.length = 0;
       blobs.heads.length = 0;
+      blobs.gets.length = 0;
     };
     return { store, reads, blobs, count, files, reset };
   }
@@ -986,7 +992,10 @@ describe("read path: pruning, by counting reads", () => {
     expect(count("data-file")).toBe(1);
     expect(count("row-group")).toBe(2);
     expect(count("event-read")).toBe(2);
-    expect(blobs.heads.filter((k) => k.endsWith(".parquet"))).toHaveLength(1);
+    // The manifest records the size, so no `head`; the file is smaller than hyparquet's first
+    // fetch, so that one read serves the footer, both row groups' keys and their events.
+    expect(blobs.heads.filter((k) => k.endsWith(".parquet"))).toEqual([]);
+    expect(blobs.gets.filter((k) => k.endsWith(".parquet"))).toHaveLength(1);
   });
 
   it("skips the row groups whose statistics cannot match", async () => {

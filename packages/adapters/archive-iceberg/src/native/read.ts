@@ -363,6 +363,11 @@ export interface OpenFile {
   deleted?: Promise<RoaringPositionBitmap | undefined>;
 }
 
+/** The manifest's `file_size_in_bytes`, which spares a `head`; absent when not recorded. */
+function recordedSize(file: DataFile): number | undefined {
+  return file.fileSizeInBytes > 0n ? Number(file.fileSizeInBytes) : undefined;
+}
+
 export async function openFile(
   ctx: ReadContext,
   planned: PlannedFile,
@@ -371,6 +376,7 @@ export async function openFile(
   const buffer = (await blobAsyncBuffer(
     ctx.blobs,
     ctx.locations.toKey(planned.file.filePath),
+    recordedSize(planned.file),
   )) as AsyncBuffer;
   const metadata = await parquetMetadataAsync(buffer, { parsers: PARSERS });
   const starts: number[] = [];
@@ -443,6 +449,7 @@ export async function loadDeleted(
       const buffer = (await blobAsyncBuffer(
         ctx.blobs,
         ctx.locations.toKey(file.filePath),
+        recordedSize(file),
       )) as AsyncBuffer;
       const rows = (await parquetReadObjects({
         file: buffer,
