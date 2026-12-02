@@ -171,6 +171,56 @@ describe("claims", () => {
     await rejects(check({ ...base(), exp: NOW - 61 }), /expired/);
     await expect(check({ ...base(), exp: NOW - 30 })).resolves.toBeDefined();
   });
+  it("takes exp from the header only when the fallback is on and the payload has none", async () => {
+    const header = { exp: NOW + 100 };
+    const noPayloadExp = { ...base(), exp: undefined };
+    const headerOnly = await mint(rsa, noPayloadExp, { header });
+    await rejects(verifyJwt(headerOnly, inline(rsa), rules()), /missing exp/);
+    await expect(
+      verifyJwt(headerOnly, inline(rsa), rules({ headerExpFallback: true })),
+    ).resolves.toBeDefined();
+    // A real ALB carries exp in both places (ALB-b run 1): the payload value is the one checked.
+    const both = await mint(rsa, { ...base(), exp: NOW - 120 }, { header });
+    await rejects(
+      verifyJwt(both, inline(rsa), rules({ headerExpFallback: true })),
+      /expired/,
+    );
+    const bothLive = await mint(rsa, base(), { header: { exp: NOW - 120 } });
+    await expect(
+      verifyJwt(bothLive, inline(rsa), rules({ headerExpFallback: true })),
+    ).resolves.toBeDefined();
+  });
+  it("makes the clock skew injectable within 0 to 300 s", async () => {
+    await rejects(
+      check({ ...base(), exp: NOW - 5 }, { clockSkewSec: 0 }),
+      /expired/,
+    );
+    await expect(
+      check({ ...base(), exp: NOW + 1 }, { clockSkewSec: 0 }),
+    ).resolves.toBeDefined();
+    await expect(
+      check({ ...base(), exp: NOW - 200 }, { clockSkewSec: 300 }),
+    ).resolves.toBeDefined();
+    await rejects(
+      check({ ...base(), exp: NOW - 301 }, { clockSkewSec: 300 }),
+      /expired/,
+    );
+    await rejects(
+      check({ ...base(), nbf: NOW + 5 }, { clockSkewSec: 0 }),
+      /not yet valid/,
+    );
+    await rejects(
+      check({ ...base(), iat: NOW + 5 }, { clockSkewSec: 0 }),
+      /future/,
+    );
+    // The default stays 60 s.
+    await rejects(check({ ...base(), exp: NOW - 60 }), /expired/);
+    await expect(check({ ...base(), exp: NOW - 59 })).resolves.toBeDefined();
+    for (const bad of [-1, 301, Number.NaN])
+      await expect(check(base(), { clockSkewSec: bad })).rejects.toThrow(
+        /clockSkewSec/,
+      );
+  });
   it("honours nbf and iat", async () => {
     await rejects(check({ ...base(), nbf: NOW + 120 }), /not yet valid/);
     await expect(check({ ...base(), nbf: NOW + 30 })).resolves.toBeDefined();

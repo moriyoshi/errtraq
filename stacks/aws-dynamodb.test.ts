@@ -41,6 +41,175 @@ const direct = (stack: typeof groupedShared) =>
 const shared = direct(groupedShared);
 const perTopic = direct(groupedPerTopic);
 
+// Estimate of a function role's inline policy size (characters, no whitespace), the quantity
+// IAM limits to 10240 per role. The real documents come from the module outputs
+// (`infra/modules/aws/{dynamodb,s3,sqs}`) and exist only at plan time, so this mirrors their
+// `jsonencode` shapes with deliberately long names. `templatesMatchModules` below checks the
+// action lists against the HCL so a module change cannot drift silently.
+const ESTIMATE_NAME = "a".repeat(48);
+const ESTIMATE_ARN = (service: string, resource: string) =>
+  `arn:aws:${service}:ap-northeast-1:123456789012:${resource}`;
+const TABLE_ARN = (suffix: string) =>
+  ESTIMATE_ARN("dynamodb", `table/${ESTIMATE_NAME}-${suffix}`);
+const STORE_INDEXES = [
+  "event-project-time",
+  "event-issue-time",
+  "issue-id",
+  "issue-last",
+  "issue-first",
+  "issue-count",
+  "entity-list",
+  "erasure-all",
+  "erasure-project",
+  "erasure-state",
+  "erasure-project-state",
+  "project-org",
+  "facet-count",
+];
+const S3_PREFIXES = [
+  "envelopes/",
+  "payloads/",
+  "artifacts/",
+  "archive-overflow/",
+  "cron/",
+];
+const doc = (...statements: unknown[]) =>
+  JSON.stringify({ Version: "2012-10-17", Statement: statements });
+const leadingKeys = (...prefixes: string[]) => ({
+  "ForAllValues:StringLike": { "dynamodb:LeadingKeys": prefixes },
+  Null: { "dynamodb:LeadingKeys": "false" },
+});
+function estimatePolicy(selection: string, capability: string): string {
+  const store = TABLE_ARN("store-v2");
+  const kv = TABLE_ARN("kv");
+  const bucket = `arn:aws:s3:::${ESTIMATE_NAME}-blob-123456789012`;
+  const objects = S3_PREFIXES.map((prefix) => `${bucket}/${prefix}*`);
+  const listCondition = {
+    StringLike: { "s3:prefix": S3_PREFIXES.map((prefix) => `${prefix}*`) },
+  };
+  const queue = ESTIMATE_ARN("sqs", `${ESTIMATE_NAME}-ingest-record.fifo`);
+  const key = (table: string, actions: string[], ...prefixes: string[]) =>
+    doc({
+      Effect: "Allow",
+      Action: actions,
+      Resource: [table],
+      Condition: leadingKeys(...prefixes),
+    });
+  const templates: Record<string, string> = {
+    "store/read": doc({
+      Effect: "Allow",
+      Action: ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+      Resource: [
+        store,
+        ...STORE_INDEXES.map((name) => `${store}/index/${name}`),
+      ],
+    }),
+    "store/write": doc({
+      Effect: "Allow",
+      Action: ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem"],
+      Resource: [store],
+    }),
+    "store/delete": key(store, ["dynamodb:BatchWriteItem"], "EV|*"),
+    "store/key-read": key(store, ["dynamodb:GetItem"], "KEY|*"),
+    "store/project-read": key(store, ["dynamodb:GetItem"], "PROJECT|*"),
+    "store/release-read": key(
+      store,
+      ["dynamodb:GetItem"],
+      "DEBUG|*",
+      "BUNDLE|*",
+    ),
+    "store/metadata-delete": key(
+      store,
+      ["dynamodb:DeleteItem"],
+      "ORGSLUG|*",
+      "PROJECTSLUG|*",
+      "TOKEN|*",
+      "RELEASE|*",
+      "KEY|*",
+      "KEYID|*",
+      "DEBUG|*",
+      "BUNDLE|*",
+    ),
+    "store/kv-delete": key(store, ["dynamodb:DeleteItem"], "KV|*"),
+    "kv/read": doc({
+      Effect: "Allow",
+      Action: ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+      Resource: [kv],
+    }),
+    "kv/write": doc({
+      Effect: "Allow",
+      Action: ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem"],
+      Resource: [kv],
+    }),
+    "kv/delete": doc({
+      Effect: "Allow",
+      Action: ["dynamodb:DeleteItem"],
+      Resource: [kv],
+    }),
+    "blob/read": doc(
+      { Effect: "Allow", Action: ["s3:GetObject"], Resource: objects },
+      {
+        Effect: "Allow",
+        Action: ["s3:ListBucket"],
+        Resource: bucket,
+        Condition: listCondition,
+      },
+    ),
+    "blob/write": doc({
+      Effect: "Allow",
+      Action: ["s3:PutObject", "s3:AbortMultipartUpload"],
+      Resource: objects,
+    }),
+    "blob/delete": doc({
+      Effect: "Allow",
+      Action: ["s3:DeleteObject"],
+      Resource: objects,
+    }),
+    "blob/list": doc({
+      Effect: "Allow",
+      Action: ["s3:ListBucket"],
+      Resource: bucket,
+      Condition: listCondition,
+    }),
+    "queue/produce": doc({
+      Effect: "Allow",
+      Action: ["sqs:SendMessage"],
+      Resource: queue,
+    }),
+    "queue/consume": doc({
+      Effect: "Allow",
+      Action: [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility",
+        "sqs:GetQueueAttributes",
+      ],
+      Resource: queue,
+    }),
+  };
+  const found = templates[`${selection}/${capability}`];
+  if (found === undefined)
+    throw new Error(`no policy template for ${selection}/${capability}`);
+  return found;
+}
+/** The log policy the lambda-app module adds to every role. */
+const LOG_POLICY = doc({
+  Effect: "Allow",
+  Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+  Resource: `${ESTIMATE_ARN("logs", `log-group:/aws/lambda/${ESTIMATE_NAME}-consumer`)}:*`,
+});
+function roleInlinePolicySize(
+  grants: readonly { selection: string; capability: string }[],
+): number {
+  return (
+    grants.reduce(
+      (total, grant) =>
+        total + estimatePolicy(grant.selection, grant.capability).length,
+      0,
+    ) + LOG_POLICY.length
+  );
+}
+
 const names = (items: { binding: { name: string } }[]) =>
   items.map((item) => item.binding.name).sort();
 describe("AWS descriptor stacks", () => {
@@ -712,16 +881,75 @@ describe("AWS descriptor stacks", () => {
       awsLambda({ settings: { ingest: { reservedConcurrency: -1 } } }),
     ).toThrow();
   });
-  it("keeps per-topic role policy counts safely below the inline guard budget", () => {
+  it("keeps per-topic role policy sizes inside IAM's inline-policy limit with real headroom", () => {
     const view = deriveDeployment(perTopic);
-    for (const fn of view.functions) {
+    const limit = 10240;
+    const sizes = view.functions.map((fn) => {
       expect(fn.secretReads).toHaveLength(0);
-      // Each current generated policy is budgeted at 1024 characters and logging at 1024 (the
-      // module's own check compares the real sizes with 10240, which are far smaller).
-      expect((fn.policies.length + 1) * 1024).toBeLessThanOrEqual(10240);
+      return {
+        id: fn.id,
+        grants: fn.policies.length,
+        size: roleInlinePolicySize(fn.policies),
+      };
+    });
+    for (const item of sizes) {
+      // IAM counts the characters of every inline policy of the role, without whitespace; the
+      // estimate is compact JSON of the module documents plus the log policy, with long names.
+      expect(item.size, `${item.id} inline policy size`).toBeLessThan(limit);
+      // Keep a quarter of the limit free: a new grant or a longer name still fits.
+      expect(item.size, `${item.id} headroom`).toBeLessThan(limit * 0.75);
     }
     // The cron role is the widest: with the retention sweep it holds store delete as well.
-    expect(Math.max(...view.functions.map((fn) => fn.policies.length))).toBe(9);
+    expect(Math.max(...sizes.map((item) => item.grants))).toBe(9);
+    // The mirror covers every grant shape the stack uses; an unknown one throws instead of
+    // being counted as zero.
+    expect(() =>
+      roleInlinePolicySize([{ selection: "nope", capability: "read" }]),
+    ).toThrow(/no policy template/);
+  });
+  it("keeps the policy size mirror in step with the module actions", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const modules = {
+      store: "dynamodb",
+      kv: "dynamodb",
+      blob: "s3",
+      queue: "sqs",
+    } as const;
+    const combos = [
+      "store/read",
+      "store/write",
+      "store/delete",
+      "store/key-read",
+      "store/metadata-delete",
+      "kv/read",
+      "kv/write",
+      "kv/delete",
+      "blob/read",
+      "blob/write",
+      "blob/delete",
+      "blob/list",
+      "queue/produce",
+      "queue/consume",
+    ];
+    for (const combo of combos) {
+      const [selection, capability] = combo.split("/") as [
+        keyof typeof modules,
+        string,
+      ];
+      const hcl = await readFile(
+        new URL(
+          `../infra/modules/aws/${modules[selection]}/main.tf`,
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const parsed = JSON.parse(estimatePolicy(selection, capability)) as {
+        Statement: { Action: string[] }[];
+      };
+      for (const statement of parsed.Statement)
+        for (const action of statement.Action)
+          expect(hcl, `${combo} ${action}`).toContain(`"${action}"`);
+    }
   });
   it("keeps stack helpers free of runtime imports", async () => {
     for (const path of [

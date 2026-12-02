@@ -447,6 +447,42 @@ describe("built stacks", () => {
     }
     expect(bundled).toBeGreaterThan(0);
   }, 60000);
+  it("passes stackArchive from the deployed plan to every Lambda handler entry", async () => {
+    // The Lambda bundles are minified: match the expression, not its spacing.
+    const passes = /stackArchive:\s*(\w+)\.archive\s*===\s*(?:true|!0)/;
+    const archiveLiteral = /\barchive:\s*(?:true|!0)\b/;
+    for (const [name, stack, file, archive] of [
+      ["aws-stack-archive-on", archiveStack, "aws-dynamodb-archive.ts", true],
+      ["aws-stack-archive-off", shared, "aws-dynamodb.ts", false],
+    ] as const) {
+      const output = join(temp, name);
+      const manifest = await buildStack(
+        stack,
+        repo,
+        output,
+        resolve(repo, "stacks", file),
+      );
+      let checked = 0;
+      for (const id of Object.keys(manifest.artifacts)) {
+        const bundle = await readFile(join(output, id, "index.mjs"), "utf8");
+        const match = passes.exec(bundle);
+        expect(match, `${name}/${id} passes stackArchive`).not.toBeNull();
+        // The expression reads the bundled plan, whose `archive` is true only for an archive stack.
+        const plan = new RegExp(`\\b${match?.[1]}=\\{`).exec(bundle);
+        expect(plan, `${name}/${id} defines the plan`).not.toBeNull();
+        const planText = bundle.slice(
+          plan?.index ?? 0,
+          (plan?.index ?? 0) + 4000,
+        );
+        expect(
+          archiveLiteral.test(planText),
+          `${name}/${id} plan.archive`,
+        ).toBe(archive);
+        checked += 1;
+      }
+      expect(checked).toBeGreaterThan(0);
+    }
+  }, 120000);
   it("builds nodejs26.x by default and nodejs22.x on request with matching esbuild targets", async () => {
     const stackFile = resolve(repo, "stacks/aws-dynamodb.ts");
     const defaulted = join(temp, "runtime-default");

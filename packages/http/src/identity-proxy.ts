@@ -71,8 +71,10 @@ export function resolveSignedProxy(
     case "aws-alb": {
       header ??= "x-amzn-oidc-data";
       algorithms ??= ["ES256"];
-      // The ALB token is short-lived and standard-base64 padded; its `exp` is documented in
-      // the JWT header.
+      // The ALB token is short-lived and standard-base64 padded. The AWS documentation lists
+      // `exp` only in the JWT header; a real ALB (ALB-b run 1) carries it in both the header
+      // and the payload (integer, 119 s lifetime). The header value is kept as a fallback for
+      // a payload without one; the payload value wins when both exist.
       maxLifetimeSec ??= 600;
       lenientBase64 = true;
       headerExpFallback = true;

@@ -132,6 +132,41 @@ describe("Cloud Run build", () => {
       expect(other, id).not.toContain("ERRTRAQ_ARCHIVE_KEY_PREFIX");
     }
   }, 60000);
+  it("passes stackArchive from the deployed plan to every Cloud Run handler entry", async () => {
+    const passes = /stackArchive:\s*(\w+)\.archive\s*===\s*(?:true|!0)/;
+    const archiveLiteral = /"?\barchive"?:\s*(?:true|!0)\b/;
+    for (const [name, stack, file, archive] of [
+      ["gcp-stack-archive-on", archiveStack, "gcp-firestore-archive.ts", true],
+      ["gcp-stack-archive-off", loaded, "gcp-firestore.ts", false],
+    ] as const) {
+      const output = resolve(temp, name);
+      const manifest = await buildStack(
+        stack,
+        repo,
+        output,
+        resolve(repo, "stacks", file),
+      );
+      let checked = 0;
+      for (const id of Object.keys(manifest.artifacts)) {
+        const bundle = await readFile(resolve(output, id, "index.mjs"), "utf8");
+        const match = passes.exec(bundle);
+        expect(match, `${name}/${id} passes stackArchive`).not.toBeNull();
+        // The expression reads the bundled plan, whose `archive` is true only for an archive stack.
+        const plan = new RegExp(`\\b${match?.[1]} = \\{`).exec(bundle);
+        expect(plan, `${name}/${id} defines the plan`).not.toBeNull();
+        const planText = bundle.slice(
+          plan?.index ?? 0,
+          (plan?.index ?? 0) + 4000,
+        );
+        expect(
+          archiveLiteral.test(planText),
+          `${name}/${id} plan.archive`,
+        ).toBe(archive);
+        checked += 1;
+      }
+      expect(checked).toBeGreaterThan(0);
+    }
+  }, 120000);
   it("builds the issuer service with the Cloud KMS signer and the token endpoint only", async () => {
     const output = resolve(temp, "gcp-issuer");
     const manifest = await buildStack(

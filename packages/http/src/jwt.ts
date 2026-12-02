@@ -14,6 +14,7 @@ const MAX_TOKEN_BYTES = 16 * 1024;
 const MAX_FETCH_BYTES = 256 * 1024;
 const FETCH_TIMEOUT_MS = 5000;
 export const CLOCK_SKEW_SEC = 60;
+export const MAX_CLOCK_SKEW_SEC = 300;
 export const DEFAULT_MAX_LIFETIME_SEC = 24 * 3600;
 export const MIN_KEY_TTL_SEC = 300;
 export const MAX_KEY_TTL_SEC = 24 * 3600;
@@ -73,6 +74,8 @@ export interface VerifyRules {
   lenientBase64?: boolean;
   /** AWS ALB documents `exp` in the JWT header; use it when the payload carries none. */
   headerExpFallback?: boolean;
+  /** Tolerated clock difference in seconds, 0 to 300; `CLOCK_SKEW_SEC` (60) when absent. */
+  clockSkewSec?: number;
   /** Seconds since the epoch. */
   now: () => number;
 }
@@ -238,22 +241,24 @@ function checkClaims(claims: Claims, rules: VerifyRules): void {
     if (claims[rules.tokenUse.claim] !== rules.tokenUse.value)
       throw new AuthError("token use mismatch");
   }
+  const skew = rules.clockSkewSec ?? CLOCK_SKEW_SEC;
+  if (!Number.isFinite(skew) || skew < 0 || skew > MAX_CLOCK_SKEW_SEC)
+    throw new Error(`clockSkewSec must be between 0 and ${MAX_CLOCK_SKEW_SEC}`);
   const now = rules.now();
   const exp = numericDate(claims, "exp");
   if (exp === undefined) throw new AuthError("missing exp");
-  if (now >= exp + CLOCK_SKEW_SEC) throw new AuthError("expired");
+  if (now >= exp + skew) throw new AuthError("expired");
   const nbf = numericDate(claims, "nbf");
-  if (nbf !== undefined && nbf - CLOCK_SKEW_SEC > now)
+  if (nbf !== undefined && nbf - skew > now)
     throw new AuthError("not yet valid");
   const iat = numericDate(claims, "iat");
-  if (iat !== undefined && iat - CLOCK_SKEW_SEC > now)
+  if (iat !== undefined && iat - skew > now)
     throw new AuthError("issued in the future");
   const maxLifetime = rules.maxLifetimeSec ?? DEFAULT_MAX_LIFETIME_SEC;
   // Measured from `iat` when present; otherwise the remaining life is bounded instead.
   const lifetime = iat !== undefined ? exp - iat : exp - now;
-  if (lifetime > maxLifetime + CLOCK_SKEW_SEC)
-    throw new AuthError("lifetime too long");
-  if (iat !== undefined && now - iat > maxLifetime + CLOCK_SKEW_SEC)
+  if (lifetime > maxLifetime + skew) throw new AuthError("lifetime too long");
+  if (iat !== undefined && now - iat > maxLifetime + skew)
     throw new AuthError("token too old");
 }
 
