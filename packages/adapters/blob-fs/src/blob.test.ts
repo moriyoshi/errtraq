@@ -9,7 +9,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { BlobCorruptError, BlobInvalidKeyError } from "@moriyoshi/errtraq-core";
+import {
+  BlobCorruptError,
+  BlobInvalidKeyError,
+  expireOrphanedBlobs,
+} from "@moriyoshi/errtraq-core";
 import { blobStoreContract } from "@moriyoshi/errtraq-testing";
 import { afterAll, expect, it, vi } from "vitest";
 import { create as createAdapter, FsBlobStore } from "./index.js";
@@ -139,6 +143,34 @@ it("expires only objects under the prefix that are older than the cutoff", async
   await expect(b.expireOlderThan("artifacts/", "nope")).rejects.toThrow(
     RangeError,
   );
+});
+it("expires orphaned envelopes, payloads and claims by the lifecycle ages on disk", async () => {
+  const root = join(directory, "expire-orphans");
+  const b = create({ root });
+  const bytes = new TextEncoder().encode("x");
+  const keys = [
+    "envelopes/1/t/e/u",
+    "payloads/records/1/e/1-u",
+    "payloads/1/e",
+    "artifacts/bundles/1/b",
+  ];
+  for (const key of keys) await b.put(key, bytes);
+  const { readdir } = await import("node:fs/promises");
+  const old = new Date(Date.now() - 400 * 86400000);
+  for (const name of await readdir(root))
+    await utimes(join(root, name), old, old);
+  await b.put("payloads/1/fresh", bytes);
+  const removed = await expireOrphanedBlobs(
+    {
+      projects: { list: async () => ({ items: [], nextCursor: null }) },
+      blobs: b,
+      logger: { info: () => {}, error: () => {} },
+    },
+    new Date().toISOString() as never,
+  );
+  expect(removed).toBe(3);
+  expect(await b.head("payloads/1/fresh")).not.toBeNull();
+  expect(await b.head("artifacts/bundles/1/b")).not.toBeNull();
 });
 it("reaches old objects that sort after many fresh ones across bounded calls", async () => {
   const root = join(directory, "expire-paged");

@@ -55,7 +55,8 @@ content, and no reloader is bundled.
   out to operator-chosen hosts; list its egress peers in `networkPolicy.egress.to`.
 - Unsigned identity-header sign-in (`proxyAuth` plain headers) is not supported here; use a signed assertion preset.
 - The chart cannot check that your Postgres, Redis or bucket are encrypted or kept off the public network, nor set bucket
-  lifecycle rules: apply the retention rules the stack documents to your bucket.
+  lifecycle rules: apply the retention rules the stack documents to your bucket (the prefixes and ages are listed in
+  [Orphaned blobs and expiry](/docs/concepts/orphaned-blobs)).
 
 ## Not built yet
 

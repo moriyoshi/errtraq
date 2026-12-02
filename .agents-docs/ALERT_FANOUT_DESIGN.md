@@ -55,3 +55,7 @@ Choose A now and record the decision, with B as the escalation if an owner sees 
 3. If B: is the "deploy the notifier first" rule enough, or is a temporary compatibility window (emit old-format until a config flag flips) wanted?
 4. Is a queue and invocation multiplier of up to 8 per fired rule acceptable on Cloudflare, where queue operations are billed?
 5. Should a persistently failing channel be able to retry for less than the queue's `maxDeliveryAttempts` (a lower per-channel cap)?
+
+## Decision (owner, 2026-12-03)
+
+Option A: document it. No code changed. The behaviour is stated in the user docs, `docs/content/docs/concepts/alerts.mdx`: a multi-channel rule retries the whole message, so channels that already accepted it can receive it again up to the queue's delivery attempts; generic webhooks can deduplicate on `X-Errtraq-Delivery` (`alert/<ruleId>/<issueId>/<trigger>/<eventId or firedAt>`, stable across retries); Slack, Discord and Teams cannot, so a flaky or rate-limited channel belongs in a rule of its own. Per-channel fan-out (option B) is the escalation if a real report arrives; section 2 B and the section 4 questions 2 to 5 then apply.

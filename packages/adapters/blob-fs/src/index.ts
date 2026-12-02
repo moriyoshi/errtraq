@@ -362,7 +362,8 @@ export class FsBlobStore implements BlobStore {
   /**
    * Delete objects under `prefix` last written before `olderThan` (an ISO timestamp) and return
    * how many were removed. blob-fs has no lifecycle rules, so the standalone `bundle-cleanup` job
-   * uses this to expire abandoned `artifacts/chunks/` uploads. Work per call is bounded: at most
+   * uses this to expire abandoned `artifacts/chunks/` uploads and, with `expireOrphanedBlobs`,
+   * orphaned envelopes, overflow payloads and record claims. Work per call is bounded: at most
    * `scanLimit` keys are examined (default 2000), continuing after the last key of the previous
    * call for the same prefix and wrapping to the start at the end, so fresh keys sorted first
    * never starve older ones. The cursor lives in this process (the standalone platform is one).

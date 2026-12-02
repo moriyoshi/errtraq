@@ -1,3 +1,4 @@
+import { expireOrphanedBlobs } from "./blob-orphan-expiry.js";
 import {
   type ArtifactBundleId,
   type Cursor,
@@ -361,6 +362,12 @@ export async function runBundleCleanup(
         error: redactLogText(String(error)),
       });
     }
+    // Orphaned envelopes, overflow payloads and record claims: the S3 lifecycle rules' job
+    // elsewhere. A store that expires by itself has no such rules.
+    await expireOrphanedBlobs(
+      { projects: deps.projects, blobs: deps.blobs, logger: deps.logger },
+      now,
+    );
   }
   if (cleaned || failed)
     deps.logger.info("Bundle cleanup finished", { cleaned, failed });

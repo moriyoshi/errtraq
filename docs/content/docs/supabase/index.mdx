@@ -59,7 +59,9 @@ The S3 access keys have full access to all S3 operations and bypass row level se
 out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...), plain UTF-8 paths
 with no characters that need escaping. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
 uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
-(R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket.
+(R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because errtraq
+does not manage the bucket, add the lifecycle rules for orphaned objects yourself; the prefixes and ages are in
+[Orphaned blobs and expiry](/docs/concepts/orphaned-blobs).
 
 ## Sign-in with Supabase Auth
 

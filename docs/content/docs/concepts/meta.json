@@ -6,6 +6,8 @@
     "stack-as-source-of-truth",
     "pipeline",
     "record-modes",
-    "rate-rejection"
+    "rate-rejection",
+    "alerts",
+    "orphaned-blobs"
   ]
 }

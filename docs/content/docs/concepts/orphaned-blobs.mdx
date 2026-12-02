@@ -1,0 +1,56 @@
+---
+title: Orphaned blobs and expiry
+description: Objects a crash can leave behind, how long they stay, and the lifecycle rules that remove them.
+---
+
+The ingest pipeline writes a blob before the step that refers to it. A crash (or a dead-lettered message) between two
+steps can leave an object that nothing points at. Three kinds exist:
+
+| Prefix | Object | Left behind when |
+| --- | --- | --- |
+| `envelopes/` | A raw envelope waiting for the consumer | The enqueue or the delete after processing fails. A recovery job re-enqueues them first; expiry is the backstop |
+| `payloads/records/` | The claim check of a grouped record | The record message cannot be published |
+| `payloads/<projectId>/` | The payload of an event over 200,000 bytes | The event row is never committed, or retention deletes the event and then fails to delete the blob |
+
+Only expiry by age is safe: a blob without an event row can still be in flight or waiting for a redrive from the
+dead-letter queue, so errtraq never deletes one for that reason alone.
+
+## How long an orphan stays
+
+- An orphaned envelope stays at most **14 days** (the raw retention).
+- An orphaned record claim stays at most **30 days**.
+- An orphaned overflow payload stays at most **37 days**: the longest project retention (30 days by default) plus a
+  7-day margin. It holds raw event content, but no event row refers to it, so
+  [erasure](/docs/concepts/architecture) cannot find it until it expires. Lifecycle expiry never replaces erasure.
+
+The overflow payloads are small (above 200,000 bytes only, typically a few per incident), so the cost is the exposure
+window, not storage.
+
+## Who expires them
+
+| Blob store | Expiry |
+| --- | --- |
+| `s3Blob`, `gcsBlob` and R2 on Cloudflare | The Terraform module creates the lifecycle rules. Nothing to do |
+| `fsBlob` (standalone, local) | The `bundle-cleanup` job (every 15 minutes in the standalone process) deletes objects older than the ages below, together with abandoned upload chunks |
+| `existingS3Blob` (Supabase, MinIO and any other S3-compatible bucket errtraq did not create) | **You add the rules.** errtraq does not manage the bucket, and without them orphans accumulate |
+
+The `fsBlob` expiry uses each object's modification time and the same prefixes and ages as the lifecycle rules. For
+overflow payloads it first reads the project list and uses the longest project retention (at least 30 days) plus 7
+days, so the payload of a live event is never removed; when the list cannot be read, the overflow prefixes are skipped
+for that run.
+
+## Lifecycle rules for `existingS3Blob`
+
+Add one expiration rule per row to the bucket (with the default retention settings). The ten digit rules exist because
+an S3 prefix filter cannot exclude `payloads/records/`; project IDs are decimal numbers.
+
+| Prefix | Expire after |
+| --- | --- |
+| `envelopes/` | 14 days |
+| `payloads/records/` | 30 days; it must exceed the queue's message retention |
+| `payloads/0`, `payloads/1`, ... `payloads/9` (ten rules) | 37 days: the longest project retention plus 7 |
+| `artifacts/chunks/` | 7 days |
+| the whole bucket | abort incomplete multipart uploads after 7 days |
+
+If you allow projects to keep events longer than 30 days, raise the `payloads/<digit>` age to that retention plus 7 days
+so that a live event's payload is never expired.

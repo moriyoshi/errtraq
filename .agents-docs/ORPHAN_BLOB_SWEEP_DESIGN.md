@@ -57,3 +57,13 @@ A, with C's documentation. The managed stacks (AWS, Google, Cloudflare) are alre
 3. Should the cleanup ever delete a payload that a dead-lettered message could still need on redrive? If not, what is the DLQ retention floor to assume (the age threshold depends on it)?
 4. Is extending `BlobMetadata` with an optional `lastModified` (port and four adapters) acceptable, or must the sweep keep to age-in-the-key (which would require a new overflow key layout with the day encoded, readable alongside the old layout)?
 5. Should the sweep, if built, live in the `retention` cron job (no new job name, but it then runs only where `retention` runs) or as a new cron job (regenerated schedules on every platform)?
+
+## Decision (owner, 2026-12-03)
+
+Option A, "blob-fs expiry + docs", implemented. No port change.
+
+- `packages/core/src/blob-orphan-expiry.ts` (`expireOrphanedBlobs`, `orphanExpiryRules`) is called from the `bundle-cleanup` tick (`runBundleCleanup`) when the blob store has `expireOlderThan`, which only `blob-fs` has. So every platform that wires `fsBlob` gets it through its existing `bundle-cleanup` driver (standalone: its own 15-minute timer; the core cron registry elsewhere). S3, GCS and R2 stores are unaffected (no `expireOlderThan`; their lifecycle rules do the job).
+- Prefixes and ages mirror `infra/modules/aws/s3` defaults: `envelopes/` 14 days, `payloads/records/` 30 days, `payloads/0` to `payloads/9` 37 days (maximum project retention, at least 30, plus a 7-day margin).
+- Deviation from the note's wording: the overflow age is not a constant. `blob-fs` has no stack-wide retention cap (the S3 module's cap is `max_event_retention_days`), so a fixed 37 days would delete the payload of a live event of a project with longer retention. The job reads the project list (no event reads) and uses the longest `retentionDays` plus the margin; if the listing fails the overflow prefixes are skipped for that run.
+- Docs: `docs/content/docs/concepts/orphaned-blobs.mdx` (the 37-day bound and that erasure cannot reach the payload until then; the `fsBlob` behaviour; the exact lifecycle rules for `existingS3Blob`), linked from the Kubernetes operations and Supabase pages.
+- Still true: the 37-day bound stands (B is the answer only if policy requires shorter); unmanaged S3 stays an operator task.

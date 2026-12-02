@@ -8,6 +8,7 @@ export * from "./archive-rows.js";
 export * from "./artifact-bundles.js";
 export * from "./auth-settings.js";
 export * from "./blob-key.js";
+export * from "./blob-orphan-expiry.js";
 export * from "./bootstrap.js";
 export * from "./bundle-cleanup.js";
 export * from "./client-secret.js";

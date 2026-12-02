@@ -1,0 +1,28 @@
+---
+title: Alert delivery
+description: What at-least-once delivery means for rules with several channels.
+---
+
+A stack defines alert channels (`webhook`, `slack`, `discord` and `teams`, see the `alerts` row of
+[Define a stack](/docs/stack-config/define-stack)); rules choose which channels they notify. Delivery is **at least
+once**: an alert can arrive more than once, and is not lost to a crash between a send and its acknowledgement.
+
+## Rules with several channels
+
+A fired rule is one message on the `notifications` queue, whatever the number of channels (up to 8). The notifier sends
+to every channel of the rule. When one channel needs a retry (a 429, a 5xx, a timeout, a network error or an unreadable
+secret), **the whole message is retried**, so the channels that already accepted it can receive it again. This repeats
+until the queue gives up on the message: up to the queue's delivery attempts (5 on AWS SQS by default, the
+`maxDeliveryAttempts` setting on Pub/Sub and Cloudflare). A rule with one channel is not affected, and nothing is repeated
+while every channel answers.
+
+## What a receiver can do
+
+- **Generic webhooks** can deduplicate. Every send carries the header `X-Errtraq-Delivery`, whose value is
+  `alert/<ruleId>/<issueId>/<trigger>/<eventId>` (the `<eventId>` is replaced by the firing time when the alert has no
+  event, for example on a resolved issue). It is the same on every retry of the message, so a receiver that remembers the
+  values it has seen can drop the repeats.
+- **Slack, Discord and Teams** incoming webhooks have no way to deduplicate, so a person sees each repeat. Put a flaky
+  or rate-limited channel in a rule **of its own**: its retries then cannot repeat anything on the others.
+
+The retry only happens on real channel trouble, so it is rare in a healthy setup.
