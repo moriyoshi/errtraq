@@ -28,7 +28,11 @@ const event = (
   payload: {},
 });
 
-type Call = { sql: string; params: readonly unknown[] | undefined };
+type Call = {
+  sql: string;
+  params: readonly unknown[] | undefined;
+  streamed?: boolean;
+};
 function fakeSession(
   handler: (call: Call) => Record<string, unknown>[] | Error,
 ) {
@@ -40,6 +44,13 @@ function fakeSession(
       const result = handler({ sql, params });
       if (result instanceof Error) throw result;
       return result;
+    },
+    // One chunk per row, so a caller that keeps only the last chunk fails.
+    async each(sql, params, onRows) {
+      calls.push({ sql, params, streamed: true });
+      const result = handler({ sql, params });
+      if (result instanceof Error) throw result;
+      for (const row of result) onRows([row]);
     },
     async run(sql, params) {
       await this.all(sql, params);
@@ -420,6 +431,8 @@ function erasureFake(
     current?: string[];
     formatVersion?: number;
     afterRewrite?: string[];
+    /** Rows of the raw-subject candidates query. */
+    candidates?: Record<string, unknown>[];
   } = {},
 ) {
   const state = {
@@ -437,6 +450,7 @@ function erasureFake(
   };
   const make = makeStore(({ sql, params }) => {
     if (sql.includes("duckdb_tables()")) return [{ c: "1" }];
+    if (sql.includes(" AS subject FROM")) return options.candidates ?? [];
     if (sql.startsWith("INSERT INTO") && sql.includes('"erasures"')) {
       state.inserted.push([...(params ?? [])]);
       return [];
@@ -564,6 +578,34 @@ describe("deleteWhere", () => {
       files: [],
     });
     expect(state.inserted.map((row) => row[1])).toEqual(["done"]);
+  });
+  it("streams the candidates of a raw field and deletes the rows whose value normalizes to it", async () => {
+    const { store, fake } = erasureFake({
+      candidates: [
+        { event_id: "r1", subject: " Raw.Subject@Example.ORG " },
+        { event_id: "r2", subject: "raw.subject@example.org" },
+        { event_id: "r3", subject: "not an email" },
+        { event_id: "r4", subject: "Raw.Subject@EXAMPLE.org" },
+      ],
+    });
+    await store.deleteWhere({
+      ...request("raw"),
+      selector: {
+        kind: "reduced",
+        keys: [],
+        raw: [{ field: "email", value: "Raw.Subject@example.org" }],
+      },
+    });
+    const scans = fake.calls.filter((call) =>
+      call.sql.includes(" AS subject FROM"),
+    );
+    expect(scans.map((call) => call.streamed)).toEqual([true]);
+    const deletes = fake.calls.filter((call) =>
+      call.sql.startsWith("DELETE FROM"),
+    );
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.sql).toContain("event_id IN (?, ?)");
+    expect(deletes[0]?.params?.slice(-2)).toEqual(["r1", "r4"]);
   });
   it("retries a lost commit of the DELETE", async () => {
     let deletes = 0;

@@ -12,6 +12,15 @@ export interface EngineSession {
     sql: string,
     params?: readonly unknown[],
   ): Promise<Record<string, unknown>[]>;
+  /**
+   * Run a query and hand its rows to `onRows` chunk by chunk as DuckDB produces them, so a large
+   * result is never held whole (same row shape as `all`). The result is closed when this settles.
+   */
+  each(
+    sql: string,
+    params: readonly unknown[] | undefined,
+    onRows: (rows: Record<string, unknown>[]) => void,
+  ): Promise<void>;
   /** Run a statement and discard its rows. */
   run(sql: string, params?: readonly unknown[]): Promise<void>;
   close(): void;

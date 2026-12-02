@@ -502,6 +502,8 @@ export class DuckDbArchiveStore implements ArchiveStore {
           files: memo.files,
         };
       // Rows of a field kept `raw` hold plaintext: resolve the normalized values to event ids.
+      // The candidates are the project's whole non-null column, so they are streamed and only
+      // the matches kept.
       const rawEventIds = new Set<string>();
       if (request.selector.kind === "reduced")
         for (const { field, value } of request.selector.raw ?? []) {
@@ -511,12 +513,11 @@ export class DuckDbArchiveStore implements ArchiveStore {
             field,
             request.before,
           );
-          for (const row of await session.all(
-            candidates.sql,
-            candidates.params,
-          ))
-            if (rawSubjectMatches(field, row.subject, value))
-              rawEventIds.add(String(row.event_id));
+          await session.each(candidates.sql, candidates.params, (rows) => {
+            for (const row of rows)
+              if (rawSubjectMatches(field, row.subject, value))
+                rawEventIds.add(String(row.event_id));
+          });
         }
       const predicate = erasurePredicate(
         request.projectId,

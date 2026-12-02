@@ -171,6 +171,44 @@ describe.skipIf(!enabled)("DuckDB engine against Lakekeeper", () => {
     });
   });
 
+  it("streams a result chunk by chunk and frees the connection after a callback throws", async () => {
+    const parsed = config(unique());
+    const session = await openDuckDbSession({
+      catalog: parsed.catalog,
+      engine: parsed.engine,
+      credentials: async () => ({
+        accessKeyId: "test",
+        secretAccessKey: "test",
+      }),
+      region: "us-east-1",
+    });
+    try {
+      const sizes: number[] = [];
+      let last: unknown;
+      await session.each(
+        "SELECT CAST(i AS BIGINT) AS i FROM range(100000) t(i)",
+        undefined,
+        (rows) => {
+          sizes.push(rows.length);
+          last = rows.at(-1)?.i;
+        },
+      );
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(2048);
+      expect(sizes.reduce((a, b) => a + b, 0)).toBe(100000);
+      expect(last).toBe("99999");
+      // an unfinished streaming result would block the next statement on this connection
+      await expect(
+        session.each("SELECT i FROM range(100000) t(i)", undefined, () => {
+          throw new Error("stop");
+        }),
+      ).rejects.toThrow("stop");
+      expect(await session.all("SELECT 1 AS one")).toEqual([{ one: 1 }]);
+    } finally {
+      session.close();
+    }
+  });
+
   it("creates the table once with the configured format, partition, sort order and delete mode", async () => {
     const namespace = unique();
     const store = open(namespace);

@@ -36,6 +36,9 @@ function fake(
       if (result instanceof Error) throw result;
       return result;
     },
+    async each(sql, params, onRows) {
+      onRows(await this.all(sql, params));
+    },
     async run(sql) {
       await this.all(sql);
     },

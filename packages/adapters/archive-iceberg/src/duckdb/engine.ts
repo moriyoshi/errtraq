@@ -68,6 +68,21 @@ export async function openDuckDbSession(
   };
   const session: EngineSession = {
     all,
+    async each(sql, params, onRows) {
+      const result = await connection.stream(
+        sql,
+        params && params.length > 0
+          ? ([...params] as Parameters<typeof connection.stream>[1])
+          : undefined,
+      );
+      try {
+        for await (const rows of result.yieldRowObjectJson())
+          onRows(rows as Record<string, unknown>[]);
+      } finally {
+        // An unfinished streaming result blocks the connection until it is closed.
+        result.closeSync();
+      }
+    },
     async run(sql, params) {
       await all(sql, params);
     },
