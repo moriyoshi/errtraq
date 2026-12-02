@@ -163,16 +163,21 @@ Measured in the real-account runs of 2026-12-02 (AWS ap-northeast-1, GCP asia-no
 - A Memorystore `SHARED_CORE_NANO` instance took 12m38s to create and had one auto-created endpoint (the service connection
   policy showed two active connections).
 - Lambda cold starts (A10, `Init Duration` median): functions in the VPC 423 to 467 ms, functions outside it 198 to 230 ms.
+- Billed AWS cost of runs A, B and D together (Cost Explorer, 2026-12-01 and 02 UTC): about $0.33 before tax. Interface
+  endpoints were $0.28 of it (20 endpoint-hours at $0.014), ElastiCache Serverless $0.034 (0.33 GB-hours, the 100 MB
+  floor), the NATS `t4g.nano` $0.004, DynamoDB $0.003. MemoryDB billed $0 (2 node-hours under the free trial), so its
+  node price above is the list price, not a billed one.
 
 Network costs that come with the VPC-only selections, when errtraq creates the network:
-- AWS `private-network`: interface endpoints for SQS and Secrets Manager in two zones, about $0.01 per hour each
-  (~$29 a month for the four); S3 and DynamoDB gateway endpoints are free. This is usually more than the
+- AWS `private-network`: interface endpoints for SQS and Secrets Manager in two zones, $0.01 per hour each in
+  us-east-1 (~$29 a month for the four) and $0.014 in ap-northeast-1 (billed 2026-12-02; ~$41 a month); S3 and
+  DynamoDB gateway endpoints are free. This is usually more than the
   ElastiCache floor. An operator VPC that already has the endpoints or a NAT gateway pays nothing extra.
 - AWS `nat: true`: one NAT gateway, ~$33 a month plus $0.045 / GB processed.
 - GCP `private-network`: no fixed cost without NAT; Cloud NAT with `nat: true` is billed per hour plus per GB.
 
 So the cheapest managed KV on AWS is ElastiCache on an existing VPC (~$6 a month), and a created VPC adds about
-$29. Compared with the default KV, ElastiCache pays off only when DynamoDB's counter writes cost more than that,
+$29 ($41 in Tokyo). Compared with the default KV, ElastiCache pays off only when DynamoDB's counter writes cost more than that,
 or when the hot-key latency matters (G8 run 1 measured p95 2.4 s for one hot Firestore counter).
 
 ## Sources
