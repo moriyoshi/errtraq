@@ -1,5 +1,6 @@
 import {
   facetsOf,
+  firstEventFields,
   hourStart,
   type Issue,
   RecordGroupTooLarge,
@@ -47,6 +48,7 @@ export async function recordD1(
       level: occurrence.level,
       type: occurrence.type,
       metadata: occurrence.metadata,
+      ...firstEventFields(occurrence),
       firstSeen: occurrence.receivedAt,
       lastSeen: occurrence.receivedAt,
       count: 1,

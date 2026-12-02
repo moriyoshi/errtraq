@@ -6,7 +6,7 @@ import {
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import {
   MemoryArchiveStore,
@@ -16,7 +16,10 @@ import {
 import { DeterministicIdGen, FakeClock } from "./shared.js";
 import { createTestAuth } from "./test-auth.js";
 
-async function setup(withArchive: boolean) {
+async function setup(
+  withArchive: boolean,
+  firstEvent: { platform?: string | null; logger?: string | null } = {},
+) {
   const store = new MemoryActiveStore();
   const archive = new MemoryArchiveStore();
   const clock = new FakeClock();
@@ -42,7 +45,7 @@ async function setup(withArchive: boolean) {
       timestamp: receivedAt,
       level: "error" as const,
       tags: {},
-      payload: { message: `event ${n}` },
+      payload: { message: `event ${n}`, platform: "go" },
     };
   });
   for (const row of rows)
@@ -59,6 +62,7 @@ async function setup(withArchive: boolean) {
         type: "Error",
         metadata: {},
         level: "error",
+        ...firstEvent,
       },
       row,
     );
@@ -143,4 +147,57 @@ it("returns not found for archived events when no archive is configured", async 
     headers,
   });
   expect(latest.status).toBe(404);
+});
+
+it("lists issues with their own platform and logger, reading no event from the archive", async () => {
+  const c = await setup(true, { platform: "python", logger: null });
+  await c.archive.append({
+    batchId: "b",
+    dayRange: summarizeBatch(c.rows).dayRange,
+    rows: c.rows,
+  });
+  await c.store.events.deleteBatch(
+    c.projectId,
+    c.rows.map((row) => row.eventId),
+  );
+  const reads = vi.spyOn(c.archive, "getEvent");
+  const queries = vi.spyOn(c.archive, "query");
+  const list = await c.app.request("/api/0/projects/org/project/issues/", {
+    headers,
+  });
+  expect(list.status).toBe(200);
+  expect(
+    (await list.json()).map((i: { platform: unknown; logger: unknown }) => [
+      i.platform,
+      i.logger,
+    ]),
+  ).toEqual([["python", null]]);
+  const one = await c.app.request("/api/0/issues/issue-1/", { headers });
+  expect(await one.json()).toMatchObject({ platform: "python", logger: null });
+  expect(reads).not.toHaveBeenCalled();
+  expect(queries).not.toHaveBeenCalled();
+});
+
+it("renders an issue recorded without them from its last event in the active store, never the archive", async () => {
+  const c = await setup(true);
+  const reads = vi.spyOn(c.archive, "getEvent");
+  const platform = async () =>
+    (
+      await (
+        await c.app.request("/api/0/projects/org/project/issues/", {
+          headers,
+        })
+      ).json()
+    )[0]?.platform;
+  expect(await platform()).toBe("go");
+  const newest = c.rows[3];
+  if (!newest) throw new Error("rows");
+  await c.archive.append({
+    batchId: "b",
+    dayRange: summarizeBatch([newest]).dayRange,
+    rows: [newest],
+  });
+  await c.store.events.deleteBatch(c.projectId, [newest.eventId]);
+  expect(await platform()).toBeNull();
+  expect(reads).not.toHaveBeenCalled();
 });

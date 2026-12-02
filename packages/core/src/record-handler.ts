@@ -18,6 +18,9 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+/** An occurrence's first-event field: absent (an older producer), null or a string. */
+const optionalText = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === "string";
 const FIELDS = ["userId", "email", "username", "ipAddress"];
 /** The optional `subjectKeys` of a record message: reduced keys the consumer derived. */
 function subjectKeys(value: unknown): ReducedSubjectKey[] | undefined {
@@ -149,6 +152,8 @@ export class RecordHandler {
       typeof occurrence.culprit !== "string" ||
       typeof occurrence.type !== "string" ||
       !object(occurrence.metadata) ||
+      !optionalText(occurrence.platform) ||
+      !optionalText(occurrence.logger) ||
       !["fatal", "error", "warning", "info", "debug"].includes(
         String(occurrence.level),
       ) ||

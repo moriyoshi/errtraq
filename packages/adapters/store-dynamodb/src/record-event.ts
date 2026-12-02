@@ -5,6 +5,7 @@ import type {
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
 import {
+  firstEventFields,
   RecordGroupTooLarge,
   statsIncrements,
 } from "@moriyoshi/errtraq-core/store";
@@ -98,6 +99,7 @@ function nextIssue(occ: Occurrence, previous: Issue | null) {
         level: occ.level,
         type: occ.type,
         metadata: occ.metadata,
+        ...firstEventFields(occ),
         firstSeen: occ.receivedAt,
         lastSeen: occ.receivedAt,
         count: 0,

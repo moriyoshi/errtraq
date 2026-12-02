@@ -242,6 +242,8 @@ export async function normalizeEvent(
     level,
     type,
     metadata,
+    platform: truncateOptional(string(event.platform)) ?? null,
+    logger: truncateOptional(string(event.logger)) ?? null,
   };
   const stored: StoredEvent = {
     projectId,

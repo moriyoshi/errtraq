@@ -918,7 +918,9 @@ a redelivered message, or a lease takeover all converge on the same path.
   worker's next CAS fails and it stops. A stale append is still caught by `hasBatch`.
 - *Issues are untouched*: counters and first/last-seen live on the issue row. The issue keeps
   `lastEventId + lastEventReceivedAt` so "latest event" can be fetched from the archive with a
-  day hint instead of a table scan.
+  day hint instead of a table scan. It also keeps its first event's `platform` and `logger`, so
+  rendering an issue (a list of them above all) reads no event: on Workers a list of 100 issues
+  whose events were all archived took over a minute when each fetched its last event.
 
 **How the commit is done per engine** (the only engine-specific step)
 

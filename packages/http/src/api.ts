@@ -365,18 +365,17 @@ export function createApiApp(options: {
     const org = project && (await store.projects.getOrg(project.orgId));
     if (!project || !org)
       throw new Error("Issue project or organization missing");
-    const event = await events.getEvent(
-      issue.projectId,
-      issue.lastEventId,
-      issue.lastEventReceivedAt,
-    );
-    const result = issueJson(
-      issue,
-      project,
-      org,
-      origin,
-      event ? await payloadOf(event) : {},
-    );
+    // The issue's own first-event fields: a list of N issues must not cost N event reads (each an
+    // archive lookup once the event is archived). An issue recorded before those fields existed
+    // falls back to its last event in the active store, never the archive.
+    let source: Record<string, unknown> = {};
+    if (issue.platform !== undefined && issue.logger !== undefined)
+      source = { platform: issue.platform, logger: issue.logger };
+    else {
+      const event = await store.events.get(issue.projectId, issue.lastEventId);
+      if (event) source = await payloadOf(event);
+    }
+    const result = issueJson(issue, project, org, origin, source);
     if (!options.kv || !rateRejectionEnabled(options.rateRejection))
       return result;
     const now = clock.now();

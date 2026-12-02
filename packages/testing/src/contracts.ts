@@ -364,6 +364,41 @@ export function activeStoreContract(
       ).rejects.toBeInstanceOf(NotFoundError);
       expect(regression.issue.lastEventId).toBe("new");
     });
+    it("keeps the creating occurrence's platform and logger, a null among them, and adds none when absent", async () => {
+      const s = await factory();
+      const first = await record(s, {
+        ...occurrence("pl-1", 1, "fp-platform"),
+        platform: "python",
+        logger: null,
+      });
+      expect(first.issue).toMatchObject({ platform: "python", logger: null });
+      await record(s, {
+        ...occurrence("pl-2", 2, "fp-platform"),
+        platform: "node",
+        logger: "app",
+      });
+      const kept = await s.issues.get(project, first.issue.id);
+      expect(kept).toMatchObject({ platform: "python", logger: null });
+      expect(kept?.lastEventId).toBe("pl-2");
+      // An occurrence from a producer that predates the fields: the issue has neither.
+      const legacy = await record(s, occurrence("pl-3", 3, "fp-legacy"));
+      const stored = await s.issues.get(project, legacy.issue.id);
+      expect(stored && "platform" in stored).toBe(false);
+      expect(stored && "logger" in stored).toBe(false);
+      if (!s.capabilities.recordEvents) return;
+      const o = {
+        ...occurrence("pl-4", 4, "fp-grouped"),
+        platform: "javascript",
+        logger: "console",
+      };
+      await s.recordEvents([
+        { occurrence: o, event: event("pl-4", 4, { issueId: o.issueId }) },
+      ]);
+      expect(await s.issues.get(project, o.issueId)).toMatchObject({
+        platform: "javascript",
+        logger: "console",
+      });
+    });
     it("honors expiry for TTL stores", async () => {
       const store = await factory();
       if (

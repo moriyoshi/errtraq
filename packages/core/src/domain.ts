@@ -142,6 +142,24 @@ export interface IssueDetails {
   level: EventLevel;
   type: string;
   metadata: Record<string, unknown>;
+  /**
+   * The creating event's `platform` and `logger` (as in Sentry, an issue keeps its first event's);
+   * null when it had none. Absent on issues recorded before these fields existed.
+   */
+  platform?: string | null;
+  logger?: string | null;
+}
+
+/** The first-event fields an issue takes from its creating occurrence, leaving absent ones out. */
+export function firstEventFields(
+  occurrence: IssueDetails,
+): Pick<IssueDetails, "platform" | "logger"> {
+  return {
+    ...(occurrence.platform !== undefined
+      ? { platform: occurrence.platform }
+      : {}),
+    ...(occurrence.logger !== undefined ? { logger: occurrence.logger } : {}),
+  };
 }
 
 export interface Issue extends IssueDetails {

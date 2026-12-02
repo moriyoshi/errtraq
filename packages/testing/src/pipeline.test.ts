@@ -138,6 +138,63 @@ async function withConsumer(
 }
 
 describe("in-process ingest pipeline", () => {
+  it("refuses a record whose platform or logger is not text, and records one from a producer without them", async () => {
+    const c = await setup({ recordMode: "direct" });
+    const delivery = async (n: number, occurrence: object) => {
+      const value = await normalizeEvent(
+        c.project.project.id,
+        id(n) as EventId,
+        c.clock.now(),
+        { message: "platform", platform: "python" },
+      );
+      expect(value.occurrence).toMatchObject({
+        platform: "python",
+        logger: null,
+      });
+      return {
+        id: String(n),
+        topic: "record",
+        attempt: 1,
+        message: {
+          key: value.event.eventId,
+          groupKey: value.event.issueId,
+          body: JSON.parse(
+            JSON.stringify({
+              version: 1,
+              ...value,
+              occurrence: { ...value.occurrence, ...occurrence },
+            }),
+          ),
+        },
+      };
+    };
+    const errors = vi.spyOn(c.logger, "error");
+    const handler = new RecordHandler({
+      store: c.store,
+      blobs: c.blobs,
+      logger: c.logger,
+    });
+    await handler.handle([await delivery(700, { platform: 5 })]);
+    expect(errors).toHaveBeenCalledWith(
+      "Invalid record delivery",
+      expect.anything(),
+    );
+    expect(
+      await c.store.events.get(c.project.project.id, id(700) as EventId),
+    ).toBeNull();
+    const older = await delivery(701, {
+      platform: undefined,
+      logger: undefined,
+    });
+    expect(await handler.handle([older])).toEqual([
+      { deliveryId: "701", action: "ack" },
+    ]);
+    const issue = await c.store.issues.get(
+      c.project.project.id,
+      older.message.groupKey as never,
+    );
+    expect(issue && "platform" in issue).toBe(false);
+  });
   it("splits oversized groups recursively, applies the cap once, and retries the whole prefix after a later failure", async () => {
     const c = await setup({ recordMode: "grouped" });
     const deliveries: Delivery[] = [];

@@ -7,6 +7,7 @@ import type {
   StoredEvent,
 } from "@moriyoshi/errtraq-core";
 import {
+  firstEventFields,
   RecordGroupTooLarge,
   statsIncrements,
 } from "@moriyoshi/errtraq-core/store";
@@ -54,6 +55,7 @@ function newIssue(o: Occurrence): Issue {
     level: o.level,
     type: o.type,
     metadata: structuredClone(o.metadata),
+    ...firstEventFields(o),
     firstSeen: o.receivedAt,
     lastSeen: o.receivedAt,
     count: 0,
