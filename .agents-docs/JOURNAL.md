@@ -3110,12 +3110,6 @@ Built to `TOKEN_ISSUER_DESIGN.md` 4.4.1 (now "implemented" for Kubernetes). Live
 * Side effect: every function holds the store, so "holds a durable KV" stopped telling which function builds the subject runtime; the platforms now gate it on role (`api`, `consumer`, `record`, `archive`, or `cron` without an archive).
 * Least privilege (owner): a durable `delete` first mapped to the store's `metadata-delete`, which on DynamoDB gave `archive` delete on `ORGSLUG|`, `KEY|` and the other metadata prefixes. A new optional store capability `kv-delete` (DynamoDB: DeleteItem with leading key `KV|*`) now takes it; stores without one fall back to `metadata-delete` (only Firestore, whose IAM cannot scope a collection).
 * Verified beyond the unit gate: Postgres 16 and MySQL 8.4 integration suites (224 tests, throwaway containers; the MySQL schema-version assertion moved to 9; the Postgres IAM-callback test needs a login named `errtraq`), `pnpm e2e`, and the gate plus `infra:validate` in a worktree without the other session's in-flight ALB files. Implemented by Sonnet subagents, reviewed by Claude.
-## 2026-12-01 — M7g2a: the lakekeeper-firestore catalog module and GCS support in archive-iceberg
-
-* Plan written as "M7g2 plan" in `M7_PLAN.md`. Defaults that the owner may overturn: the archive role's own identity for GCS (`sts-enabled: false`, unlike the owner's sandbox check), catalog ingress `all` gated by `run.invoker` (public members are rejected by validation, since the catalog has no access control of its own), a separate `<name>-catalog` Firestore database, and warehouse bootstrap by the archive role at first use.
-* Engine: the native engine, not DuckDB; DuckDB `httpfs` reaches `gs://` only through HMAC keys.
-* `infra/modules/google/lakekeeper-firestore` (pinned image, `:latest` refused; warehouse bucket without versioning or soft delete so an erasure removes the only copy) and, in `archive-iceberg`, `gsLocationMapper` plus a `google-id-token` catalog auth fed by a `googleIdToken(audience)` binding.
-* At HEAD `infra-mutate.mjs` reads only `scripts/infra-mutations.json` (per-file discovery is another session's in-flight change), so the 24 `lkfs-*` mutations live there; all detected. Gate and `infra:validate` ran in a worktree without the other session's files. Implemented by a Sonnet subagent, reviewed by Claude.
 
 ## 2026-12-01 — ALB-a: the API behind an existing Application Load Balancer (offline)
 
@@ -3128,6 +3122,25 @@ Built to `TOKEN_ISSUER_DESIGN.md` 4.4.1 (now "implemented" for Kubernetes). Live
 * Concurrent edits (the managed-KV and Lakekeeper sessions) blocked `handler.ts`, `build.ts`, `infra/modules/aws/README.md`, `infra/modules/aws/output-shapes.json`, `scripts/infra-mutations.json`, `ARCHITECTURE.md` and `packages/core/src/stack-validation.ts` while ALB-a was written; once those sessions committed, the ALB edits were applied to them (as one patch, verified first in a clean worktree of HEAD where typecheck, test and the module, mutation and docs gates passed). The mutations went to `scripts/infra-mutations-alb.json`, which `scripts/infra-mutate.mjs` reads together with the main file (any `infra-mutations*.json`, as the Lakekeeper session did too). `pnpm infra:validate` in the clean worktree passed every module at both provider versions and the generated roots up to `postgres-secret-roles`, which fails at HEAD itself (`assertBootstrapScope` expects no KV grant for the bootstrap function; the adapter change that makes it so was uncommitted then).
 * Not proven (ALB-b, `TODO.md`): the real header set a Lambda target receives, the real event shape, the oversized-response behaviour, the rule and permission on a real account, session expiry in the UI.
 
+## 2026-12-01 — Cloudflare real-account run 1 (runbook section 11, first pass)
+
+First errtraq deploy on a real Cloudflare account (owner's disposable account, Workers Paid, no zone). Stack `cfv1` in `.agents-workspace/tmp/cfv1/stack.ts` (git-ignored): the `cloudflare-bootstrap` shape with `protection: "disposable"`, every exposure on `workers.dev` (subdomain `mozo-820`), an `errtraq` preset issuer from `errtraq keys generate`, later `rateLimit: null`. Terraform state in `infra/generated/cfv1`. **Left running on purpose** for the 11.3 / 11.4 passes (owner's decision); the bootstrap token and the API key are 0600 files beside the stack.
+
+* 11.1 apply: 18 resources; the staged apply then the full apply raised no consumer, DLQ or script ordering error. Bundles about 1.0 MB raw, 250 KB gzipped. An unchanged bundle plans no script change (`content_sha256` accepted); a changed variable re-uploads only that script. `secret_text` set through `PUT .../secrets` survived the later applies (only a subdomain change and the ingest script; a re-upload of the bootstrap script itself is still untested).
+* 11.1 **fails "a second plan is empty"**: three perpetual in-place diffs. (1) `cloudflare_r2_bucket_lifecycle`: the API returns the rules in another order than the module declares them, so every plan reorders `abandoned-artifact-chunks` / `abort-incomplete-uploads` / `expired-record-claims`; fix by declaring them in the API's order (or sorting by id) in `infra/modules/cloudflare/r2`. (2) and (3) `cloudflare_d1_database` (store and kv): provider 5.29 marks `file_size`, `num_tables` and `version` "known after apply" on every plan; needs a provider-side answer or a `lifecycle.ignore_changes` probe (they are computed attributes, so it may not help).
+* `workers.dev`: ingest answered at once, api and bootstrap gave Cloudflare `error code: 1042` (a plain-text 404) for about 9 minutes although `GET .../subdomain` said `enabled: true`; both came up together after one re-POST of the same setting to api alone, so this looks like propagation of a fresh account subdomain, not a fault. Internal Workers (consumer, cron) report `enabled: false` and are unreachable. The bootstrap exposure was removed after the bootstrap (subdomain off, public 404, secret kept).
+* A freshly set secret is not visible to every isolate at once: one `migrate` passed, the following `bootstrap` got 503 "no token" for about a minute. The runbook should say to retry.
+* Runbook errors: `terraform output -json secret_names` does not exist (the root exposes only the stack's `outputs`); section 6's `POST /_errtraq/migrate` answers 404 before the route propagates, then 503 until the secret is live, then 401.
+* 11.2: the default ingest limit (60/min) held exactly under 500 concurrent requests (60 accepted, 440 x 429, all 60 recorded). With the limit off: 500 concurrent accepted, issue count exactly +500 (560 total), drained in about 90 s (roughly 6 events/s: consumer concurrency is the first tuning item); the same event id sent three times counted once; a 200 KB event went to R2 as `payloads/1/<eventId>` and was recorded; a 2 MB envelope got a clean 413.
+* Analytics (Workers GraphQL, per script, 40 minutes): no errors on any Worker; CPU p99 ingest 37 ms, api 70 ms, consumer 64 ms, cron 18 ms, so no startup-CPU problem; ingest wall p99 18.9 s during the burst (D1 contention, to look at); the cron Worker had fired 3 times. Without a `scriptName` filter the dataset reports `__unknown__` for this account-owned token.
+* Still open from 11.1 / 11.2: queue redelivery with a paused consumer, cron punctuality and lease behaviour per schedule, deletion of the R2 overflow object by retention, D1 batch limits, `keep_bindings` across a re-upload of the secret-holding script, the perpetual diffs above. 11.3 (UI, Access) and 11.4 (archive, M6k0 probe) not started.
+## 2026-12-01 — M7g2a: the lakekeeper-firestore catalog module and GCS support in archive-iceberg
+
+* Plan written as "M7g2 plan" in `M7_PLAN.md`. Defaults that the owner may overturn: the archive role's own identity for GCS (`sts-enabled: false`, unlike the owner's sandbox check), catalog ingress `all` gated by `run.invoker` (public members are rejected by validation, since the catalog has no access control of its own), a separate `<name>-catalog` Firestore database, and warehouse bootstrap by the archive role at first use.
+* Engine: the native engine, not DuckDB; DuckDB `httpfs` reaches `gs://` only through HMAC keys.
+* `infra/modules/google/lakekeeper-firestore` (pinned image, `:latest` refused; warehouse bucket without versioning or soft delete so an erasure removes the only copy) and, in `archive-iceberg`, `gsLocationMapper` plus a `google-id-token` catalog auth fed by a `googleIdToken(audience)` binding.
+* At HEAD `infra-mutate.mjs` reads only `scripts/infra-mutations.json` (per-file discovery is another session's in-flight change), so the 24 `lkfs-*` mutations live there; all detected. Gate and `infra:validate` ran in a worktree without the other session's files. Implemented by a Sonnet subagent, reviewed by Claude.
+
 ## 2026-12-01 — queue-nats grouped delivery leftovers
 
 * Start-up checks. A grouped queue with `provision: false` is verified read-only by consuming processes (producers do not inspect: they may lack the permission): the stream stores every partition subject, and each partition consumer exists, filters on its own partition subject and has `max_ack_pending` 1; errors name `stream/consumer`, expected and actual. The partition count is written to stream metadata (`errtraq_group_partitions`) at creation and compared at start; a mismatch (or partition consumers above the new count) is refused with the drain procedure, except that an adapter-provisioned empty stream is re-partitioned (extra consumers deleted, metadata rewritten, a warning logged). Metadata was needed because the consumer set alone cannot tell a grown count from a partially created set (consumers are created in order). Streams created before this have no metadata, so growth is not detected there. Online re-partitioning stays out of scope.
@@ -3135,6 +3148,24 @@ Built to `TOKEN_ISSUER_DESIGN.md` 4.4.1 (now "implemented" for Kubernetes). Live
 * Two OS processes: `standalone-nats.e2e.test.ts` spawns two built `errtraq dev` processes (`stacks/local-nats.ts`, which reads `ERRTRAQ_NATS_URL` and `ERRTRAQ_NATS_PREFIX`) sharing NATS, SQLite and the blob directory; `pnpm test:nats` runs `pnpm build` first. 20 events become two issues of 10, graceful exit 0 for both.
 * Measurement (`pnpm test:nats --bench`, localhost, memory storage, 2000 messages over 64 keys, sleeping handler; table in KUBERNETES_DESIGN 3.5): about 1 to 2 ms queue overhead per message per partition; 16 partitions with a 5 ms handler about 1500 msg/s, 1 partition 139 msg/s; a second consumer helps only when the Node thread is the limit. No clear problem, so one message per handler call stays. Not measured: the real record handler and store, replicated file storage, a real network.
 * Implemented by a Sonnet subagent; committed as 2e5cef7.
+
+## 2026-12-01 — Cloudflare run 1: the perpetual plan diffs fixed
+
+* `cloudflare_d1_database`: the update was planned with no configured attribute changing (only the computed `file_size`, `num_tables`, `version` went unknown). Stating `read_replication = { mode = "disabled" }` (optional and computed, and the API's default) removed it; nothing in errtraq opens a D1 session, so replicas would go unused anyway.
+* `cloudflare_r2_bucket_lifecycle`: the API returns rules sorted by id and the provider compares the list by position. The module now builds the rules as a map and emits them in `sort(keys(...))` order; the contract test looks rules up by id and asserts the sort.
+* On the live `cfv1` stack, after one apply of the sorted rules, a full second plan is "No changes", so runbook 11.1 "a second plan is empty" now passes. New mutations `cf-d1-drop-read-replication` and `cf-r2-rules-unsorted`; three mutation `find` strings updated for the new text. The new assertions fail against the HEAD modules (checked in a scratch copy).
+
+## 2026-12-01 — Cloudflare run 1: the rest of runbook 11.1 and 11.2
+
+Same live `cfv1` stack (still up), after 8577b8c. Results:
+
+* `keep_bindings`: a `logLevel` change re-uploaded all five scripts; `ERRTRAQ_BOOTSTRAP_TOKEN` (`secret_text`) was still bound on the bootstrap script afterwards. The bundle code itself was unchanged (the provider uploads the whole script either way). Pause and resume of queue delivery through the Queues API (`PATCH .../queues/<id>` with `settings.delivery_paused`; the two Terraform-managed settings resent unchanged) left the plan empty.
+* Queue redelivery: with delivery paused, 100 events plus one event id sent three times were all accepted (200) and nothing was recorded for 45 s; after resuming, the issue reached exactly 101 within about 64 s. The DLQ had no message operations at all; the main queue showed about 20 more reads than deletes (batch retries; the queue analytics are sampled and lag).
+* Cron (dataset `workersInvocationsScheduled`; works only without a `scriptName` filter, which reports `__unknown__` for this token): every schedule fired once per tick, 0 to 3 s after its scheduled time, all success, CPU at most 26 ms. Cloudflare spreads schedules sharing a minute to fixed second offsets (`*/15` at :37, `*/5` at :47, `15 * * * *` at :57). The first `*/5` tick after the trigger was created (01:50) did not fire, the same propagation lag as `workers.dev`. This stack has no archive, so no cron job takes a lease (leases are for the archive and erasure hosts); the lease part of 11.2 belongs to 11.4.
+* D1 limits: an event over the 128,000-byte queue message limit (200 KB, and two of about 1 MB, under the 1 MiB envelope cap) is stored in R2 with a 320-byte row in `events`, so a large event never approaches D1's row limit; a 2 MB envelope gets 413. 500 concurrent events with distinct fingerprints (batch size 10, every message a new issue with facet rows) made exactly 500 issues of count 1; the `level` facet total equals every recorded event (1166). The drain ramped 54, 121, 254, 468, 500 at 15 s intervals: automatic consumer concurrency scales up within about a minute.
+* Consumer and cron settings observed: `batch_size` 10, `max_wait_time_ms` 5000, `max_retries` 4, `max_concurrency` unset (automatic); no change needed from these runs. The cron Worker's wall time p99 was 1.5 s (first 40 minutes) against `DEFAULT_CRON_BUDGET_MS` 300000. The ingest p99 wall time of 18.9 s seen in the first burst did not show up as errors; not investigated further.
+* Custom event tags are not aggregated (only `FACET_KEYS`); expected, noted because a load test that counts custom tags finds nothing.
+* Open: R2 overflow deletion by retention needs a project with `retentionDays` 1 (not settable through the API; set the `projects` row in D1) and a retention tick (:15) after the overflow object (written 2026-12-01 02:01Z) is a day old, so 2026-12-02 03:15Z or later. Runbook text fixes from the first entry are not made yet.
 ## 2026-12-01 — M7g2b: the Cloud Run archive role
 
 * Owner decisions: the `read` policy of the lakekeeper-firestore module also carries `roles/run.invoker` on the catalog (core requirement rows have no `invoke` capability, and adding one would touch every archive selection), accepted as the design. The archive service's 100 s timeout (Pub/Sub's 600 s ack-deadline cap over the six-timeouts rule) is fine for now but must be measured on a real project (TODO).
@@ -3162,6 +3193,34 @@ Built offline. (1) The signed proxy assertion is trusted only on requests throug
 * A unit test parses `role_commands`, `role_housekeeping` and the shared access string out of both AWS modules' `main.tf`, so the probe's expected commands cannot drift from the infra.
 * `pnpm test:redis` passed with the probe against users whose access strings are exactly the modules', in both standalone and cluster mode. Confirmed on Valkey 8.1 (still unconfirmed on the managed services): the `+cluster|slots` and `+client|setinfo` syntax, the node-redis handshake with a `+get`-only user, `EVAL` running `INCRBY` and `PEXPIRE` under a write-only user, and `PEXPIRE ... NX`.
 * Fix: M7g2b (a9f2d6a) added the `archive-iceberg/gcp` export without its `tsconfig.tests.json` path, so `pnpm lint` (check-exports) had failed since then. The path is now added.
+
+## 2026-12-01 — Cloudflare run 1: 11.3 UI, Access and CORS on a real account
+
+Stack `cfv1` with `ui` and `proxyAuth` (cloudflare-access, team `throbbing-snowflake-9753`), Access application `cfv1-api`
+on the api `workers.dev` hostname (Access gates `workers.dev` hosts like custom domains), session 15m, a service token
+`cfv1-verify` for scripted checks. Outcomes are in CLOUDFLARE_DEPLOY_RUNBOOK 11.3; the durable points:
+
+* **workerd rejects `fetch(..., { redirect: "error" })`** with a TypeError ("won't be implemented ... use manual"). Every
+  remote key fetch of `packages/http/src/jwt.ts` therefore failed on Workers, so every OIDC issuer and signed proxy with
+  remote keys refused all tokens as `key fetch failed`; run 1's 11.2 never saw it because the errtraq preset has inline
+  keys. Fixed in 76caf41 (also `aws-iam-auth.ts`); the test fakes now throw as workerd does. `aws-signing` and
+  `token-client` still use `"error"`, fine under Node, but they would break if ever bundled for Workers. Diagnosed by
+  bundling the real verifier into a throwaway Worker behind the same Access app; Workers' own error text never reaches
+  logs because `guarded()` logs only the `unavailable` class.
+* **`maxLifetimeSec` checks `exp - iat`, and an Access assertion's `exp - iat` is the session length.** A value below the
+  session duration refuses every request, fresh ones included (30m against 900 s: 401). "A session older than
+  maxLifetimeSec" cannot reach the Worker while the two are equal, since Access expires it first.
+* **Access key rotation ends all sessions at Access** (302 to the sign-in page for the old cookie within 15 s), so the
+  Worker never sees a stale assertion; the UI's proxy-mode `redirect: "manual"` + one reload sends the user to the login
+  page (owner confirmed in a browser). Access also signs with the new key 45 to 60 s before `/cdn-cgi/access/certs` lists
+  it, and the key it switched to was not the second key already in the certs; new sign-ins got 401 for that window, then
+  recovered (the Worker refetches an unknown kid at most once a minute per isolate).
+* **Access answers every CORS preflight with its own 403**, service token or not. `options_preflight_bypass: true` on the
+  application lets the Worker answer (204, allow-origin only for listed origins); documented in the user docs.
+* A service-token assertion has `common_name` = client id, `sub` empty and no `email`; grant on `common_name`.
+* Provider 5.29 computes `assets.asset_manifest_sha256` from the directory, so it detects a changed UI file without the
+  module's `ERRTRAQ_UI_ASSETS_SHA256` variable (kept; harmless). The stack config is baked into every bundle, so any
+  config change redeploys all five scripts.
 
 ## 2026-12-01 — ALB-b run 1: errtraq behind a real Application Load Balancer
 
@@ -3192,6 +3251,36 @@ Offline follow-up slice of ALB-b run 1 (follow-ups 1 to 6).
 * Response limit is about 2^20 (envelope 1,010,000 passed, 1,060,000 gave a bare 502). The guard stays at 1,000,000: it is below the largest size seen to pass, the boundary was not measured, and raising it gains under 5%. Docs now say 1 MiB.
 * The capture root's reserved concurrency is optional (default unreserved). Run plan corrected: `protection: "disposable"` from the start, logs and plans outside the generated root, `name` is the errtraq stack name, browser egress IP check, applies one at a time. The ALB does not forward its session cookie; documented.
 * Implemented by a Sonnet subagent; reviewed by Claude (old-code e2e check).
+
+## 2026-12-01 — Cloudflare run 1: 11.4 archive, the M6k0 probe and erasure on a real account
+
+At the owner's request (the M6k0 runbook had said agents do not run it): the probe in fresh buckets, then the archive added
+to `cfv1`. Outcomes in CLOUDFLARE_DEPLOY_RUNBOOK 11.4 and M6J 1.5; the durable points:
+
+* **R2 Data Catalog refuses every `write.metadata.metrics.*` table property** (409 `FailedToSetProperties`, at create and
+  through `set-properties`; custom and other `write.*` properties are kept). Owner's decision: create the R2 table without
+  them and keep catalog compaction off; ARCHITECTURE reworded (5811d2a). The native writer already leaves subject columns'
+  bounds out of manifests from its code list, confirmed on the real table by the decode scan. A new catalog has compaction
+  **on** by default (runs once a maintenance credential is stored); the runbook disables it through the API.
+* The catalog client read every non-commit 409 as "already exists", so that refusal surfaced as a 404 on the follow-up
+  load; fixed in the same commit. A missing table loads as 404 `TableActionForbidden` but drops as 403.
+* **Erasure by user field never touched the archive under the default `raw` storage**: the archive selector carried HMAC
+  digests only, archive rows hold plaintext, and the request still walked to `archive-erased` (the API kept serving the
+  archived events). Every harness used the identity reducer, whose digest is the plain value, so nothing caught it. Owner's
+  decision: match raw values. 1298aed adds the normalized value to the reduced selector (memory only), `rawSubjectMatches`
+  in core, raw matching in the native, DuckDB and in-memory archives, a contract case and an HMAC-reducer run of the
+  erasure suite (42 cases fail without the fix). Retested live: masked, rewritten, 404, files clean after expiry.
+* **Switching `shared` to `per-topic` on a deployed stack fails**: Terraform destroys a removed queue before updating the
+  Workers that bind it and Cloudflare refuses (11005), after the old consumer and DLQ are already gone. dddf472 adds
+  `create_before_destroy` to the queues; the flag is read from state for a removed instance, so it helps only stacks that
+  applied the module once before switching (cfv1 finished by `terraform state rm`, apply, API delete).
+* The decode scan (`scanTableForSubject`) runs from Node over R2's S3 API with credentials derived from an account API
+  token (access key = token id, secret = SHA-256 of the token); `expireSnapshots` can be run the same way with the catalog
+  write token. Workers wiring expires snapshots after 7 days, so that is when an erased subject's bytes actually leave.
+* Probe numbers (Japan to R2): an append commit takes about 4.4 s; API reads touching the archive 5 to 7 s. A Cloudflare
+  account token that may create tokens can mint bucket-scoped catalog tokens (`POST /accounts/<id>/tokens`, resource
+  `com.cloudflare.edge.r2.bucket.<account>_default_<bucket>`).
+* The safety check blocked a shell loop deleting probe leftovers in R2; they stay for the owner (TODO).
 
 ## 2026-12-02 — KV slice 9: run kits for the four managed-KV runs, and the owner decisions
 
@@ -3224,3 +3313,12 @@ Owner-approved run in the AWS sandbox (ap-northeast-1), same plan and scaffold, 
 * Teardown went past the owner-approved stop time by about 6.5 hours: the operator did not check the clock between steps while waiting for the owner's browser steps. Cost stayed far under the ceiling. Run plans should check the stop time before every step, not only at the start.
 * A destroy command bundling capture, errtraq, the secret and the scaffold was rejected by the owner while it was already running: the capture destroy completed and the errtraq destroy was cut off after 95 of 97 resources ("Plugin did not respond"), the scaffold untouched. Recovery: inspect the logs and resources, re-plan the errtraq destroy (2 SQS queues left, no state lock), then each remaining destroy shown and approved separately. Never bundle destroys of different roots in one command.
 * Not run (owner chose to tear down at the stop time): the `urlAuth: "AWS_IAM"`, `alb-oidc` and forward-only variants; the guard on a real errtraq route.
+
+## 2026-12-02 — Raw-storage erasure: DuckDB on Lakekeeper, the native matrix with HMAC, the raw scan streamed
+
+Follow-ups of the raw-storage erasure fix (1298aed), in 97b3f6c, 863cbc7 and 633972f.
+
+* The identity test reducer hides the `raw` path: its digest equals the stored plaintext, so a reduced key matches a raw row by accident. Erasure tests that should mirror a deployment use `hmacTestReducer()` (testing package). The native matrix's crash, Verification and maintenance erasure cases now do; with the raw match disabled, 45 of its 132 Node-lane tests fail, and 42 of the 48 cases of the DuckDB opt-in HMAC run fail.
+* The DuckDB raw scan cannot be narrowed in SQL: no filter is a safe superset of `normalizeSubjectValue` (JS `trim` strips Unicode whitespace and DuckDB `trim` only spaces, NFC, canonical IP forms), and a filter that misses a form leaves personal data behind. It is streamed instead (`EngineSession.each`); the IO stays a full read of the column, which is the cost of `raw` storage.
+* `@duckdb/node-api` 2.0: a streaming result (`connection.stream`) that is not read to the end blocks its connection ("connection has an open result; drain or destroy it before starting a new query") until `closeSync()`, so `each` closes it in a `finally`. Chunks are DuckDB vectors, at most 2048 rows.
+* Lanes run against the local stack (Lakekeeper 0.15.1, winterbaume 0.2.11): DuckDB 145, native matrix on Lakekeeper 132, native matrix in workerd 123, all passed with nothing skipped.
