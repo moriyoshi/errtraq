@@ -36,6 +36,26 @@ The refined archive slices are in [M6J_WORKERS_ARCHIVE.md](./M6J_WORKERS_ARCHIVE
    contract and crash and erasure matrix in `packages/testing`; M6l then runs the same matrix
    against the Workers archive.
 
+### Real-account results (2026-12-01)
+
+Item 5 above held until 2026-12-01: at the owner's request, the agent ran the M6k0 probe (run `cf02`) and runbook section 11
+of `CLOUDFLARE_DEPLOY_RUNBOOK.md` (run 1, stack `cfv1`) on the owner's account. The full probe answers are in
+[M6J_WORKERS_ARCHIVE.md](./M6J_WORKERS_ARCHIVE.md) section 1.5 and the run 1 results in the runbook's section 11. What
+changed this plan's assumptions:
+
+* The native committer works against R2 Data Catalog as designed: the `s3://<bucket>/...` location form (no location
+  mapper), v3 tables, S3-written Parquet, Avro and Puffin files, enforced commit requirements, the `hardErase` rewrite and
+  API snapshot expiry were all accepted.
+* R2 refuses every `write.metadata.metrics.*` table property, so the R2 archive creates its table without them (5811d2a).
+* A new catalog has compaction enabled by default; it runs once a maintenance credential is stored. errtraq keeps it off
+  (owner's decision, 2026-12-01). The catalog's own snapshot expiry was not exercised.
+* A commit takes about 4 to 5 s from Japan; 12 sequential appends saw no rate limit.
+* Two defects only a real account showed: workerd's `fetch` rejects `redirect: "error"` (76caf41), and erasure by email
+  or user id never matched archived rows kept `raw` under the HMAC reducer (1298aed). Both are fixed and the erasure was
+  verified down to the bytes on R2.
+
+Still open: catalog maintenance, the orphan grace on Workers and a day's cost (`TODO.md`, "Cloudflare run 1 follow-ups").
+
 ### Archive slices (original; superseded by M6J section 8)
 
 | Slice | Scope | Dependencies |
