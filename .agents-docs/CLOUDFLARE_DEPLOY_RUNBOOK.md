@@ -206,6 +206,21 @@ terraform destroy      # buckets must be empty: delete objects first (wrangler r
 
 Then delete the Access application, the catalog tokens and the Terraform API token, and any `wrangler` login.
 
+Run 1 destroyed and recreated `cfv1` (2026-12-02); what happened:
+
+- `terraform destroy` with objects still in the buckets destroyed the other 24 resources, both D1 databases included, and
+  stopped at the two R2 buckets (409, code 10008, "not empty"). Empty the buckets first: by then the data in D1 is gone
+  anyway. After deleting the 22 objects left, a second `terraform destroy` removed the buckets and left an empty state.
+- Survivors outside Terraform: the Access application (bound to the hostname), the Access service token and the catalog API
+  tokens. Nothing else named after the stack remained.
+- Recreate: one apply of 26 resources, no drift afterwards. Then, as on a first deploy: set every secret again (they go
+  with the scripts; list each Worker's `secret_text` names before destroying), expose `bootstrap` for `errtraq migrate`
+  and `errtraq bootstrap --remote`, then remove the exposure. The bootstrap creates a new DSN key (the old one gets 403);
+  with the same organization and project slugs the Access grants and errtraq JWTs (by org slug) keep working.
+- The catalog tokens scoped to the bucket by name worked on the recreated bucket unchanged. The new catalog came up
+  with compaction disabled and no maintenance credential (the M6k0 probe's catalog, enabled by API, had compaction
+  enabled); check `maintenance-configs` after every recreate rather than assume either.
+
 ## 11. Real-account verification list (the M3h / G8 analogue)
 
 Items the emulated run cannot prove (from the M6g, M6h and M6k5 follow-ups in `TODO.md` and `CLOUDFLARE_EMULATOR_GAPS.md`).
