@@ -324,4 +324,13 @@ Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queu
   Before erasure the subject was in the data file only, never in a manifest, without the table properties.
 - Proxy-mode clients need `X-Errtraq-Csrf: 1` on writes (a 403 "CSRF check failed" otherwise), and the erasure scopes in
   the grant: with Access in front, a valid assertion takes precedence over a Bearer token.
-- **Open**: catalog maintenance, orphan grace, cost.
+- Orphan grace (2026-12-03, by the deployed values): the `archive` Worker has `cpu_ms` 300000, so its budget is 300 s,
+  its lease 600 s and the cron sweep's grace 1,200 s (lease plus the 10-minute margin); the store's own expiry grace is
+  `orphanGraceMinutes` (60). A queue consumer or cron invocation stops at 15 minutes of wall time (Workers limits page),
+  so no upload of a live invocation reaches either grace. R2's snapshot expiry never removes orphans ("Files that were
+  not previously referenced by a snapshot will not be cleaned up"), so the store's sweep is the only one.
+- Catalog maintenance (started 2026-12-03 on the recreated stack): catalog credential set to the `archive` write token,
+  snapshot expiry enabled with `min_snapshots_to_keep` 1 and `max_snapshot_age` `1h` (both must hold for a snapshot to
+  go), compaction left off. R2 deletes the data files of the snapshots it expires. Pass when reads, an erasure and the
+  sweep work after R2 has expired snapshots; checked once the archive table exists again.
+- **Open**: catalog maintenance (see above), cost.
