@@ -299,7 +299,8 @@ Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queu
   erased as `Subject2@cfv1.invalid`) masked 3 rows (`delete` snapshot tagged with the erasure id), rewrote them (`replace`),
   the API answered 404, a bystander 200. An `eventIds` erasure passed the same way. The decode scan (`scanTableForSubject`
   over the S3 API) found the subject only in the masked original data file until `expireSnapshots` ran (run by hand with
-  cutoff now: the Workers wiring expires after 7 days, `DEFAULT_SNAPSHOT_EXPIRY_DAYS`), then nowhere in 17 objects.
+  cutoff now, as the request's own `done` step does after the main queue's 4-day retention plus 1 h or a
+  `confirm-drain`), then nowhere in 17 objects.
   Before erasure the subject was in the data file only, never in a manifest, without the table properties.
 - Proxy-mode clients need `X-Errtraq-Csrf: 1` on writes (a 403 "CSRF check failed" otherwise), and the erasure scopes in
   the grant: with Access in front, a valid assertion takes precedence over a Bearer token.
