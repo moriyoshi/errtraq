@@ -3358,3 +3358,23 @@ On the live `cfv1` stack (every event archived; the table is one 321 KB data fil
 * `blobAsyncBuffer` plus hyparquet: a size `head`, then hyparquet's 512 KB first fetch reads any smaller file whole, then the column reads fetch the same bytes again; nothing caches.
 * `workers.dev` requests from this network enter Cloudflare in SEA or SJC although cloudflare.com resolves to NRT, so the Worker runs in the US west. R2 calls nevertheless cost about the same (about 200 ms) from there as from Node in Tokyo, so placement is not the lever.
 * Bundling the archive store for a hand-made Worker: hyparquet's `src/node.js` imports `fs`; esbuild `--platform=browser --conditions=workerd,worker --external:fs` drops it.
+
+## 2026-12-01 — Docs restructuring: README into the docs site, and the web UI pages
+
+Owner requests, implemented by Sonnet subagents and reviewed by Claude (commits 4b31c2d, 26e63e7, 5bca52e, a14fe10).
+* README.md is a front page (status table with verification levels, a local try-out run end to end, links); every operational procedure lives in the docs site (`getting-started/sourcemaps` was new; the rest merged into existing pages). The repo has no LICENSE file and no published docs URL; the README says so rather than inventing either.
+* `auth/web-ui.mdx` documents the UI's build-time sign-in (`VITE_ERRTRAQ_*`, token vs proxy mode) and which UI build pairs with which stack setting: a mismatch fails silently and nothing checks it at build time. The ALB preset section was missing from the subagent's brief and was added by Claude.
+* `getting-started/web-ui.mdx` ("Hosting the web UI") took the UI README's hosting section. Checking it against `packages/http/src/static-ui.ts` and `packages/cli/src/build.ts` found the README wrong in five places: `nosniff` is on every file, not only HTML; `no-cache` covers every file outside `assets/` (with ETags and 304s); the Dockerfile line is `COPY --chown=node:node` and `ERRTRAQ_UI_DIR` joins the existing `ENV` line; any dot-prefixed path segment and direct `.br`/`.gz` requests are refused; Cloud Run also rejects `issuers` on an API sharing a service with ingest. Lesson: a README that predates later slices drifts; check each claim against the code when moving it.
+
+## 2026-12-01 — Stack diagrams: routing rules from the owner's review
+
+`docs/components/diagram.tsx` draws inline SVG from a declarative grid spec (no dependency); `stack-diagrams.tsx` holds the nine named diagrams (commits cb5830e, 74888a2, 635d368, dabdcb6, d69d9b5).
+* Owner request: edges leaving one box are drawn as a trunk that branches (a junction dot where they split), not as parallel lines. First version grouped every edge of a side into one fan; that squeezed labels on Supabase, whose tall process box let all edges run straight. Rule kept: a fan forms only around edges that would bend, carrying at most one straight edge.
+* Owner complaint: the AWS archive's branch point sat next to the target instead of mid-gap. Cause: lanes in a gap were spread over every source sending an edge into it, including edges that run straight through. Rule: only bending edges take a lane, so a lone bending source is centred.
+* Labels: a fan edge's label goes on a run no other labelled fan edge shares, segments are cut at branch points and collinear pieces rejoined (so a short trunk can still carry a label across its junction), a run long enough for the text is preferred (5.8 units a character), and a label drops below its line when a branch rises through it.
+* `diagram.test.ts` checks all nine diagrams without a browser (lines out of boxes, labels off boxes, lines and junctions, lanes 12 units from boxes, no unrelated collinear overlap, centred lone lanes, everything inside the viewBox), against the same geometry the JSX renders (`placeLabel`). It replaced a browser script; seven code mutations were caught, `LANE_STEP` and `PORT_GAP` at 0 were not (no diagram has two lanes in one gap).
+
+## 2026-12-02 — Correction: the date of "ALB-b run 2"
+
+The entry headed "2026-12-01 — ALB-b run 2: proxy-mode renewal confirmed on a real ALB" describes a run on 2026-12-02 (UTC); the heading's date is wrong. Left in place per the append-only rule.
+
