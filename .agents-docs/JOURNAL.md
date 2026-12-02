@@ -3411,3 +3411,7 @@ Findings:
 * A registry login made with an access token expires after an hour; log in again before a later push.
 * `scripts/kv-verify/bundle.mjs` rewrites the probe Dockerfile, dropping the pinned base digest; pin it again after every bundle.
 * Teardown: the stack destroy stops on the subnetwork while Cloud Run's `serverless-ipv4-cloudrun-*` address holds it (as in G8 run 2); the instance, policy and services were already gone, so nothing billed remained. The inventory lists 11 soft-deleted custom roles (the provider undeletes them on the next apply with the same ids).
+
+## 2026-12-02 — Smart Placement cannot be managed with provider 5.29
+
+Built `settings.<role>.placement: "smart"` for the Cloudflare platform (module input `placement`, `placement = { mode }` on `cloudflare_workers_script`), all offline tests green (mock provider tftest, mutations, CLI build test), and it failed on the first real apply: provider 5.29.0 plans the computed-only `placement.target` as unknown and cannot serialize the upload. Setting placement by API instead does not help: the stored placement makes every later script update plan the same unknown `target` and fail, `lifecycle { ignore_changes = [placement] }` included, and an upload whose configuration has no placement resets it to none. The mock provider cannot show this class of bug (it fills computed values); only a real apply did. The option was taken out again; `TODO.md` holds the details and the saved patch.

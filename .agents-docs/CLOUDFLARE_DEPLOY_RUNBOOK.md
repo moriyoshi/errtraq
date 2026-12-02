@@ -189,6 +189,9 @@ bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
 - Re-deploy: `pnpm build`, `errtraq build`, `errtraq infra generate`, `terraform plan`, `terraform apply`. A bundle change updates
   the script (the `content_sha256` changes); a UI change with an unchanged bundle needs the `ERRTRAQ_UI_ASSETS_SHA256`
   variable to change (the module computes it).
+- Do not turn on Smart Placement for an errtraq Worker in the dashboard or by API: with provider 5.29 every later
+  `terraform apply` that updates that script then fails ("failed to serialize multipart http request", the placement
+  `target`), and an apply that does go through resets placement to none (run 1, 2026-12-02; `TODO.md`).
 - Rotating the bootstrap token: `wrangler secret put ERRTRAQ_BOOTSTRAP_TOKEN` again; the CLI's environment variable follows.
 - Logs: `ERRTRAQ_LOG_LEVEL` is a plain variable; use `wrangler tail <script-name>`.
 
