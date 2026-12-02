@@ -5,7 +5,11 @@ import {
   parseDsnKey,
 } from "@moriyoshi/errtraq-core/runtime";
 import { Hono } from "hono";
-import { logUnexpected } from "./errors.js";
+import {
+  isKVUnavailable,
+  KV_UNAVAILABLE_RETRY_AFTER_SEC,
+  logUnexpected,
+} from "./errors.js";
 
 async function readBounded(
   stream: ReadableStream<Uint8Array> | null,
@@ -207,6 +211,10 @@ export function createIngestApp(
 ): Hono {
   const app = new Hono();
   app.onError((error, c) => {
+    if (isKVUnavailable(error)) {
+      c.header("Retry-After", String(KV_UNAVAILABLE_RETRY_AFTER_SEC));
+      return c.json({ detail: "Service unavailable" }, 503);
+    }
     const requestId = logUnexpected(logger, error, c.req.raw);
     return c.json({ detail: "Internal server error", requestId }, 500);
   });
@@ -274,7 +282,13 @@ export function createIngestApp(
       const failure =
         error instanceof IngestError
           ? error
-          : new IngestError(500, "Internal server error");
+          : isKVUnavailable(error)
+            ? new IngestError(
+                503,
+                "Service unavailable",
+                KV_UNAVAILABLE_RETRY_AFTER_SEC,
+              )
+            : new IngestError(500, "Internal server error");
       c.header("X-Sentry-Error", failure.message);
       if (failure.retryAfter !== undefined) {
         c.header("Retry-After", String(failure.retryAfter));

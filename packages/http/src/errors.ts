@@ -1,4 +1,8 @@
-import { type Logger, redactLogText } from "@moriyoshi/errtraq-core/runtime";
+import {
+  KVUnavailableError,
+  type Logger,
+  redactLogText,
+} from "@moriyoshi/errtraq-core/runtime";
 
 /** Log an unexpected failure without request bodies or known authentication credentials. */
 export function logUnexpected(
@@ -28,4 +32,12 @@ export function logUnexpected(
   if (logger) logger.error("HTTP request failed", fields);
   else console.error("HTTP request failed", fields);
   return requestId;
+}
+
+/** Seconds a client should wait before retrying after a transient KV outage. */
+export const KV_UNAVAILABLE_RETRY_AFTER_SEC = 1;
+
+/** True when the request failed because the KV backend is transiently unavailable (retryable). */
+export function isKVUnavailable(error: unknown): boolean {
+  return error instanceof KVUnavailableError;
 }

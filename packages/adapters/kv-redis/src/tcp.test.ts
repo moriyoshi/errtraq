@@ -602,4 +602,59 @@ describe("TCP transport auth failures", () => {
       KVAccessDeniedError,
     );
   });
+  it("treats WRONGPASS after a successful AUTH as unavailable, not access denied", async () => {
+    let fail = false;
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      connect: () =>
+        client(() => {
+          if (fail)
+            throw new ErrorReply("WRONGPASS invalid username-password pair");
+          return "v";
+        }),
+    });
+    const kv = new RedisKV({ transport });
+    expect(await kv.get("a")).toBe("v");
+    fail = true;
+    await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+  });
+  it("treats a refused re-AUTH on a rebuilt connection as unavailable once authenticated before", async () => {
+    let connects = 0;
+    let clock = 0;
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      maxAgeMs: 1,
+      now: () => clock++ * 10,
+      connect: () => {
+        const fake = client(() => "v");
+        const attempt = ++connects;
+        fake.connect = async () => {
+          if (attempt > 1)
+            throw new ReconnectStrategyError(
+              new Error("Redis reconnect gave up"),
+              new ErrorReply("WRONGPASS invalid username-password pair"),
+            );
+        };
+        return fake;
+      },
+    });
+    const kv = new RedisKV({ transport });
+    expect(await kv.get("a")).toBe("v");
+    await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+  });
+  it("keeps NOPERM access denied even after a successful AUTH", async () => {
+    let fail = false;
+    const transport = new TcpTransport({
+      url: async () => "redis://h",
+      connect: () =>
+        client(() => {
+          if (fail) throw new ErrorReply("NOPERM no permissions");
+          return "v";
+        }),
+    });
+    const kv = new RedisKV({ transport });
+    await kv.get("a");
+    fail = true;
+    await expect(kv.get("a")).rejects.toBeInstanceOf(KVAccessDeniedError);
+  });
 });

@@ -55,7 +55,11 @@ import {
   projectJson,
 } from "./api-mappers.js";
 import { createAuthenticator, csrfAllowed, type Principal } from "./auth.js";
-import { logUnexpected } from "./errors.js";
+import {
+  isKVUnavailable,
+  KV_UNAVAILABLE_RETRY_AFTER_SEC,
+  logUnexpected,
+} from "./errors.js";
 import type { FetchLike } from "./jwt.js";
 import { publicApiOrigin, publicRequestUrl } from "./public-url.js";
 import { addReleaseRoutes } from "./release-routes.js";
@@ -427,6 +431,10 @@ export function createApiApp(options: {
       return c.json({ detail: "Conflict, please retry" }, 409);
     if (error instanceof ConflictError)
       return c.json({ detail: "Conflict, please retry" }, 409);
+    if (isKVUnavailable(error)) {
+      c.header("Retry-After", String(KV_UNAVAILABLE_RETRY_AFTER_SEC));
+      return c.json({ detail: "Service unavailable" }, 503);
+    }
     const requestId = logUnexpected(options.logger, error, c.req.raw);
     return c.json({ detail: "Internal server error", requestId }, 500);
   });

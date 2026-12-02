@@ -189,6 +189,8 @@ function endpointSocket(endpoint: TcpEndpoint, root: boolean) {
 export class TcpTransport implements RedisTransport {
   private client: Promise<TcpClientLike> | undefined;
   private openedAt: number | undefined;
+  /** Set once any connection of this transport got through connect (so AUTH succeeded). */
+  private everConnected = false;
   constructor(private readonly options: TcpTransportOptions) {
     if (!options.url === !options.endpoint)
       throw new Error("A TCP transport takes exactly one of url and endpoint");
@@ -230,8 +232,11 @@ export class TcpTransport implements RedisTransport {
         await client.connect();
       } catch (error) {
         client.destroy();
-        throw authFailure(error) ?? authFailure(lastError) ?? error;
+        throw this.transientAuth(
+          authFailure(error) ?? authFailure(lastError) ?? error,
+        );
       }
+      this.everConnected = true;
       this.openedAt = this.now();
       return client;
     })().catch((error) => {
@@ -246,12 +251,13 @@ export class TcpTransport implements RedisTransport {
       const client = await pending;
       return await client.sendCommand(args.map(String));
     } catch (error) {
-      if (error instanceof ErrorReply) throw new RedisReplyError(error.message);
+      if (error instanceof ErrorReply)
+        throw this.transientAuth(new RedisReplyError(error.message));
       if (
         error instanceof RedisReplyError ||
         error instanceof RedisTransportError
       )
-        throw error;
+        throw this.transientAuth(error);
       // A broken connection is dropped, so the next command opens a fresh one.
       void this.discard(pending);
       throw new RedisTransportError(
@@ -261,6 +267,25 @@ export class TcpTransport implements RedisTransport {
         { cause: error },
       );
     }
+  }
+  /**
+   * After a failover the new primary can briefly refuse a re-`AUTH` with the IAM token. Once this
+   * transport has authenticated, WRONGPASS or NOAUTH is transient; a first-AUTH failure and NOPERM
+   * stay access denied (a missing grant must still read as such).
+   */
+  private transientAuth<T>(error: T): T | RedisTransportError {
+    if (
+      this.everConnected &&
+      error instanceof RedisReplyError &&
+      /^(WRONGPASS|NOAUTH)\b/.test(error.message)
+    )
+      return new RedisTransportError(
+        "unavailable",
+        "Redis re-authentication failed",
+        undefined,
+        { cause: error },
+      );
+    return error;
   }
   private async discard(pending: Promise<TcpClientLike>): Promise<void> {
     if (this.client !== pending) return;
