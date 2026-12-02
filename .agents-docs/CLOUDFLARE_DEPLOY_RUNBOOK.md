@@ -220,6 +220,13 @@ Run 1 destroyed and recreated `cfv1` (2026-12-02); what happened:
 - The catalog tokens scoped to the bucket by name worked on the recreated bucket unchanged. The new catalog came up
   with compaction disabled and no maintenance credential (the M6k0 probe's catalog, enabled by API, had compaction
   enabled); check `maintenance-configs` after every recreate rather than assume either.
+- **The catalog outlives the bucket.** Destroying `cloudflare_r2_data_catalog` only disables it: the recreate enabled
+  the same catalog (`81344f84-ed54-...`, same id before and after) with the old `errtraq.events` table, whose metadata
+  points at objects deleted with the bucket. Every operation that reads past the table head then fails
+  (`BlobCorruptError: Missing object .../snap-....avro`): the hourly `retention` job threw from the first `:15` tick,
+  and the first `append` would fail too, because `ensureTable` sees a table and creates none. Before destroying, drop
+  the tables (`DELETE <catalog>/v1/<prefix>/namespaces/<ns>/tables/<table>` with the write token); after a recreate,
+  list `<catalog>/v1/<prefix>/namespaces/<ns>/tables` and drop any table older than the bucket.
 
 ## 11. Real-account verification list (the M3h / G8 analogue)
 
