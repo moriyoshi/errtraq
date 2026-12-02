@@ -47,6 +47,24 @@ describe("R2WarehouseBlobStore", () => {
     await store.delete("data/a.parquet");
   });
 
+  it("reads a satisfiable range with one get, and heads only after R2 refuses one", async () => {
+    const r2 = fakeR2();
+    const store = new R2WarehouseBlobStore(r2.bucket);
+    await store.put("data/b.parquet", bytes("0123456789"), { size: 10 });
+    r2.calls.length = 0;
+    expect(
+      await read(
+        await store.get("data/b.parquet", { range: { offset: 4, length: 2 } }),
+      ),
+    ).toBe("45");
+    expect(r2.calls).toEqual(["get data/b.parquet"]);
+    r2.calls.length = 0;
+    expect(
+      await read(await store.get("data/b.parquet", { range: { offset: 12 } })),
+    ).toBe("");
+    expect(r2.calls).toEqual(["get data/b.parquet", "head data/b.parquet"]);
+  });
+
   it("buffers a stream body and rejects a wrong declared size or an invalid range or key", async () => {
     const r2 = fakeR2();
     const store = new R2WarehouseBlobStore(r2.bucket);

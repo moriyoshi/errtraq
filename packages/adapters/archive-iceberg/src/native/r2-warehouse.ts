@@ -105,16 +105,22 @@ export class R2WarehouseBlobStore implements BlobStore {
     )
       throw new RangeError("Invalid byte range");
     if (range?.length === 0) return (await this.head(key)) ? empty() : null;
-    if (range) {
-      // R2 rejects a range that starts at or past the end; read it as empty, as the other stores do.
+    let object: R2ObjectBodyLike | null;
+    try {
+      object = await this.bucket.get(
+        key,
+        range ? { range: { ...range } } : undefined,
+      );
+    } catch (error) {
+      // R2 rejects a range that starts at or past the end; read it as empty, as the other stores
+      // do. Checked only after a refusal: a head before every ranged read doubled each cold read
+      // of the archive (about 200 ms per call from a Worker far from the bucket).
+      if (!range) throw error;
       const head = await this.head(key);
       if (!head) return null;
       if (range.offset >= head.size) return empty();
+      throw error;
     }
-    const object = await this.bucket.get(
-      key,
-      range ? { range: { ...range } } : undefined,
-    );
     if (!object) return null;
     if (!object.body) throw new BlobCorruptError("R2 object has no body");
     return object.body;
