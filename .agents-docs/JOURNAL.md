@@ -3389,3 +3389,25 @@ Fixing the 61 to 74 s issue list (100 issues, all events archived) by keeping `p
 * In a Worker `Date.now()` advances only on I/O, so an in-Worker total is I/O time; compare with the client's time for CPU plus Access and network (about 0.4 to 0.5 s here, the same on a near-empty request).
 * `cfv1-store` reports `served_by_colo: KIX`, `served_by_region: APAC` (created from Japan without a location hint), while this network's `workers.dev` traffic runs the Worker in SJC or SEA: each D1 query costs about 115 ms, and queries issued in parallel still run one after another. Moving the Worker to the data (Smart Placement) is the larger lever than moving the data, which answers the owner's question about moving storage to the US.
 * `r2-warehouse.ts` heads before every ranged get; found by the binding log, not by tests (the Node lanes use other stores).
+
+## 2026-12-02 — KV real-account run C (Memorystore for Valkey with Cloud Run)
+
+Run C of `.agents-docs/KV_MANAGED_RUN_PLAN.md` in the GCP sandbox (asia-northeast1), kit `.agents-workspace/tmp/kv-run/c/`, run by Claude at the owner's request after the owner reauthenticated gcloud. The Artifact Registry repository and the G8 operator service account no longer existed; both were recreated for the run and deleted afterwards. Stack applied 06:15Z to 06:43Z (103 resources, the instance 12m38s), destroy started about 08:13Z.
+
+Results (C8 not covered, nor the public-webhook half of C9, the erasure half of C10 and the operator-network variant):
+* C1 PASS: apply, then a repeat plan with no changes. Instance `VALKEY_8_0`, `SHARED_CORE_NANO`, `CLUSTER`, 1 shard, 0 replicas, `IAM_AUTH`; one endpoint with a `CONNECTION_TYPE_DISCOVERY` PSC auto connection; the deprecated `discoveryEndpoints` attribute is empty. The service connection policy shows two active connections.
+* C2 PASS: bootstrap; a second `gcp-memorystore` policy on the same network is refused with 409 "already exists".
+* C3 PASS: a job whose `dbConnectionUser` grant names another instance gets WRONGPASS.
+* C4, C6, C11 PASS: connect (TLS verified against the bare IP; no servername needed), cluster handshake, every command errtraq uses allowed, `PEXPIRE NX`, counter, semantics; a standalone (non-cluster) client also works on the 1-shard instance.
+* C5 PASS: one connection held 70 minutes, 71 reads, 0 reconnects, 4 token fetches (3 expected: connect plus a refresh every 30 minutes; open in TODO).
+* C7, C9, C10 PASS: the sdk probe (9 checks, KV rate limits and counters from ingest, consumer, record and api) with `PRIVATE_RANGES_ONLY` egress and no NAT, again with ingest on `ALL_TRAFFIC` (Pub/Sub and Firestore through Private Google Access), and with a Firestore `durableKv` added (only bootstrap holds the durable group); no KV error in the logs.
+
+Fixes made during the run:
+* Probe (`9f51877`): Memorystore has no per-user ACL but refuses `CONFIG GET` with NOPERM; without an ACL that is now reported as a service restriction, any other refusal still fails. The same commit fixes the probe's MemoryDB module test, broken by `80f75de` (`resetchannels` in the access strings).
+* Kit (git-ignored): Cloud Logging stores the job's JSON report line as `jsonPayload`, not `textPayload`, so `kvc-checks.mjs` never found it.
+
+Findings:
+* IAM propagation: a new `memorystore.dbConnectionUser` grant was refused (WRONGPASS) for 3 to 5 minutes after the apply; a new `run.invoker` grant for a freshly created operator account gave the bootstrap 403 for a few minutes. Retry rather than debug.
+* A registry login made with an access token expires after an hour; log in again before a later push.
+* `scripts/kv-verify/bundle.mjs` rewrites the probe Dockerfile, dropping the pinned base digest; pin it again after every bundle.
+* Teardown: the stack destroy stops on the subnetwork while Cloud Run's `serverless-ipv4-cloudrun-*` address holds it (as in G8 run 2); the instance, policy and services were already gone, so nothing billed remained. The inventory lists 11 soft-deleted custom roles (the provider undeletes them on the next apply with the same ids).
