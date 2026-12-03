@@ -358,4 +358,9 @@ Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queu
   `ListObjects` on the blob bucket, mostly the 5-minute `staged-recovery`) and 390 Class B. All inside the free
   allowances; the idle schedule alone costs about 13,000 Class A a month. Catalog operations are not in the GraphQL
   datasets queried (`r2OperationsAdaptiveGroups` shows only bucket actions).
-- **Open**: catalog maintenance (R2's expiry has not run since the erasure).
+- Catalog maintenance passes (2026-12-03, expiry only; compaction stays off by the owner's decision, so R2's compaction
+  is not verified): R2's run at 18:39Z (33 minutes past `next_eligible_at`) expired 5 snapshots and kept the current
+  one, deleted the two data files the erasures had dropped, and left no subject value in the 17 objects (decode scan).
+  The API reads (issue list, event lists, the 200 KB event) and the erasures' 404s held afterwards, and the store's
+  own housekeeping (hard retention, its expiry and the orphan sweep) at 19:15Z succeeded on the table R2 had expired.
+- **Open**: none in 11.4 (compaction not verified, by decision).
