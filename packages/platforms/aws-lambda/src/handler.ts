@@ -528,12 +528,15 @@ export function createHandler(
         results.push({ deliveryId: delivery.id, action: "retry" });
     return results;
   };
+  // A missing or unknown job fails the invocation so the Lambda Errors alarm fires; a default-shaped
+  // EventBridge scheduled event (detail: {}, no job) must not be acknowledged as a success.
+  const rejectCronJob = (job: string | undefined): never => {
+    log.error("Unknown or missing cron job", { job: job ?? null });
+    throw new Error(`Unknown or missing cron job: ${job || "none"}`);
+  };
   return async (event: unknown) => {
     if (!event || typeof event !== "object") {
-      if (hostsCron) {
-        log.error("Unknown or missing cron job");
-        return;
-      }
+      if (hostsCron) return rejectCronJob(undefined);
       throw new Error("Invalid Lambda event");
     }
     if ("Records" in event) {
@@ -545,16 +548,9 @@ export function createHandler(
       return adapters.queue.push.handle(event, dispatch);
     }
     if ("job" in event || (!("requestContext" in event) && hostsCron)) {
-      if (!hostsCron) {
-        log.error("Unknown or missing cron job");
-        return;
-      }
       const name =
         "job" in event && typeof event.job === "string" ? event.job : "";
-      if (!hostedJobs.has(name)) {
-        log.error("Unknown or missing cron job");
-        return;
-      }
+      if (!hostsCron || !hostedJobs.has(name)) return rejectCronJob(name);
       await (
         options.cronHandler ??
         createCronHandler(

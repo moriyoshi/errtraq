@@ -230,7 +230,7 @@ it("does not add ingest CORS to API routes when roles are combined", async () =>
     expect(combined).not.toHaveProperty("headers.access-control-allow-origin");
   }
 });
-it("dispatches known cron jobs and acknowledges unknown or missing jobs", async () => {
+it("dispatches known cron jobs and fails the invocation for unknown or missing jobs", async () => {
   const cronHandler = vi.fn(async () => {});
   const handler = createHandler({
     roles: ["cron"],
@@ -256,11 +256,30 @@ it("dispatches known cron jobs and acknowledges unknown or missing jobs", async 
   expect(logger.warn).toHaveBeenCalledWith("Cron job not implemented", {
     job: "retention",
   });
-  await expect(fallback({ job: "unknown" })).resolves.toBeUndefined();
-  await expect(fallback({})).resolves.toBeUndefined();
-  await expect(fallback(null)).resolves.toBeUndefined();
-  await expect(fallback("invalid")).resolves.toBeUndefined();
-  expect(logger.error).toHaveBeenCalledTimes(4);
+  await expect(fallback({ job: "unknown" })).rejects.toThrow(
+    "Unknown or missing cron job: unknown",
+  );
+  await expect(fallback({})).rejects.toThrow(
+    "Unknown or missing cron job: none",
+  );
+  // The documented default shape of an EventBridge scheduled event carries no job.
+  await expect(
+    fallback({
+      version: "0",
+      id: "e",
+      source: "aws.events",
+      "detail-type": "Scheduled Event",
+      detail: {},
+    }),
+  ).rejects.toThrow("Unknown or missing cron job: none");
+  await expect(fallback(null)).rejects.toThrow("Unknown or missing cron job");
+  await expect(fallback("invalid")).rejects.toThrow(
+    "Unknown or missing cron job",
+  );
+  expect(logger.error).toHaveBeenCalledTimes(5);
+  expect(logger.error).toHaveBeenCalledWith("Unknown or missing cron job", {
+    job: "unknown",
+  });
 });
 
 it("executes staged-envelope recovery through its delivered blob and queue adapters", async () => {
@@ -569,9 +588,15 @@ it("hosts the archive worker, the planner and housekeeping on the archive role (
     job: "retention",
   });
   // Jobs of the cron role are not hosted here.
-  await handler({ job: "staged-recovery" });
-  expect(logger.error).toHaveBeenCalledWith("Unknown or missing cron job");
-  await expect(handler("invalid")).resolves.toBeUndefined();
+  await expect(handler({ job: "staged-recovery" })).rejects.toThrow(
+    "Unknown or missing cron job: staged-recovery",
+  );
+  expect(logger.error).toHaveBeenCalledWith("Unknown or missing cron job", {
+    job: "staged-recovery",
+  });
+  await expect(handler("invalid")).rejects.toThrow(
+    "Unknown or missing cron job",
+  );
 });
 
 it("requires the archive adapters for the archive role and gives the API the archive for federation", () => {
@@ -959,7 +984,9 @@ it("runs the erasure worker on the cron role without an archive, and not where t
     secretSource,
     logger,
   });
-  await archived({ job: "erasure-worker" });
+  await expect(archived({ job: "erasure-worker" })).rejects.toThrow(
+    "Unknown or missing cron job: erasure-worker",
+  );
   await bare({ job: "erasure-worker" });
   expect(logger.warn).toHaveBeenCalledWith("Cron job not implemented", {
     job: "erasure-worker",
@@ -1101,8 +1128,12 @@ it("does not run retention on the cron function of an archive stack", async () =
     adapters: { store: s.store, blob: s.blobs, queue: new MemoryQueue() },
     logger: log,
   });
-  await cron({ job: "retention" });
-  expect(log.error).toHaveBeenCalledWith("Unknown or missing cron job");
+  await expect(cron({ job: "retention" })).rejects.toThrow(
+    "Unknown or missing cron job: retention",
+  );
+  expect(log.error).toHaveBeenCalledWith("Unknown or missing cron job", {
+    job: "retention",
+  });
   expect(await s.activeOldIds()).toHaveLength(5);
 });
 

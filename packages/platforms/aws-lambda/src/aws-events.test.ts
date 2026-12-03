@@ -298,13 +298,17 @@ describe("EventBridge scheduled events", () => {
       CRON_JOBS.map((job) => job.name),
     );
   });
-  it("acknowledges the default scheduled-event shape and the empty Scheduler event without running a job", async () => {
+  it("fails the invocation for the default scheduled-event shape, the empty Scheduler event and an unknown job, without running a job", async () => {
     const { handler, cronHandler, logger } = cron();
-    expect(await handler(eventBridgeScheduledEvent)).toBeUndefined();
-    expect(await handler(eventBridgeSchedulerEmptyEvent)).toBeUndefined();
-    expect(
-      await handler(eventBridgeConstantInput("not-a-job")),
-    ).toBeUndefined();
+    await expect(handler(eventBridgeScheduledEvent)).rejects.toThrow(
+      "Unknown or missing cron job: none",
+    );
+    await expect(handler(eventBridgeSchedulerEmptyEvent)).rejects.toThrow(
+      "Unknown or missing cron job: none",
+    );
+    await expect(
+      handler(eventBridgeConstantInput("not-a-job")),
+    ).rejects.toThrow("Unknown or missing cron job: not-a-job");
     expect(cronHandler).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledTimes(3);
   });

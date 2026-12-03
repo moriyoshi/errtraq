@@ -323,7 +323,7 @@ describe("handler routing of real captures", () => {
     };
     expect(result.statusCode).toBe(404);
   });
-  it("acknowledges the EventBridge scheduled capture as the default shape without running a job", async () => {
+  it("fails the invocation for the EventBridge scheduled capture in the default shape, without running a job", async () => {
     const cronHandler = vi.fn(async () => {});
     const logger = silent();
     const handler = createHandler({
@@ -333,7 +333,9 @@ describe("handler routing of real captures", () => {
       cronHandler,
       logger,
     });
-    expect(await handler(capture("eventbridge-scheduled"))).toBeUndefined();
+    await expect(handler(capture("eventbridge-scheduled"))).rejects.toThrow(
+      "Unknown or missing cron job: none",
+    );
     expect(cronHandler).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledTimes(1);
     expect(CRON_JOBS.length).toBeGreaterThan(0);
