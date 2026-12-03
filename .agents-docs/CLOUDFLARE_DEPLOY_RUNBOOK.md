@@ -232,6 +232,21 @@ Run 1 destroyed and recreated `cfv1` (2026-12-02); what happened:
   the tables (`DELETE <catalog>/v1/<prefix>/namespaces/<ns>/tables/<table>` with the write token); after a recreate,
   list `<catalog>/v1/<prefix>/namespaces/<ns>/tables` and drop any table older than the bucket.
 
+Run 1's final teardown (2026-12-04) in that order, with nothing left but the Terraform API token:
+
+1. Drop the catalog's tables, then the namespace (`DELETE .../namespaces/<ns>`, 204), with the write token.
+2. Empty both buckets (`DELETE /accounts/<id>/r2/buckets/<bucket>/objects/<key>`, keys with `/` unescaped).
+3. `terraform plan -destroy -out=...` (it still needs every required variable), show it, apply it: 26 destroyed, empty
+   state, and the catalog `inactive`.
+4. Delete the catalog tokens, the Access application and the Access service token. The catalog vends the calling
+   token's own R2 key (its access key id is that token's id, with no session token), so deleting a catalog token
+   revokes every key the catalog vended for it.
+
+An account API token with R2 Data Catalog permission reaches any catalog in the account, which is how buckets outside the
+catalog tokens' scope get their tables dropped. Its `GET <catalog>/v1/config` needs
+`?warehouse=<account id>_<bucket>` and answers with the `prefix`. `POST /accounts/<id>/r2-catalog/<bucket>/disable`
+answered with an empty body. The catalog read `inactive` afterwards, and deleting the bucket did not need it.
+
 ## 11. Real-account verification list (the M3h / G8 analogue)
 
 Items the emulated run cannot prove (from the M6g, M6h and M6k5 follow-ups in `TODO.md` and `CLOUDFLARE_EMULATOR_GAPS.md`).

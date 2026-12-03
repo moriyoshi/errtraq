@@ -353,3 +353,18 @@ Cost of the day (160 events plus the idle schedule) fits the free allowances; th
 ## 2026-12-04 — Cloudflare run 1: R2 snapshot expiry verified
 
 R2's maintenance ran at 18:39Z on 2026-12-03, 33 minutes past its `next_eligible_at`, and expired 5 of the 6 snapshots (`min_snapshots_to_keep` 1, `max_snapshot_age` 1h), keeping the current `replace`. It deleted the two data files the erasures had dropped, so the decode scan found neither subject in the 17 objects left; until then the subject values sat in those files for about 80 minutes after `archive-erased`, as with the store's own expiry. Reads through the API and the erasures' 404s held, and the store's 19:15Z housekeeping (hard retention, its own expiry, the orphan sweep) succeeded on the table R2 had expired, so the two expirers coexist. Section 11.4 has no open row left; R2's compaction stays unverified because it stays off (subject bounds in manifests).
+
+## 2026-12-04 — Cloudflare run 1: account cleaned up
+
+Owner-approved teardown of `cfv1` and the run's leftovers. The steps are in the runbook's section 10. Dropping the
+`errtraq.events` table and the namespace came first, so no dangling catalog table survives. The buckets were emptied
+(17 + 5 objects) and the saved destroy plan applied: 26 destroyed, empty state. Also deleted: the probe buckets
+`errtraq-probe-1201` and `-1201b`. Their catalogs were inactive afterwards; the second still had `probe_cf02` with two
+tables, dropped first with the account token. Then the two catalog tokens, the Access application `cfv1-api` and the
+service token `cfv1-verify`. The account now holds no bucket, Worker, D1 database, queue, Access application or service
+token. The only token left is the owner's Terraform token, `smoketesting`, which expires 2026-12-08.
+
+Found: **the catalog vends the calling token's own R2 credentials**. The vended `s3.access-key-id` equals the catalog
+token's id, and no session token comes with it. So the key exposed on 2026-12-03 was the read token's, and deleting that
+token revoked it. There was no separate R2 API token to find. Not verified: the two erasure requests reaching `done`
+(due about 2026-12-07); the stack went first.
