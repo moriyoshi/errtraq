@@ -70,7 +70,8 @@ export async function requestToken(
       ...extraHeaders,
     },
     body,
-    redirect: "error",
+    // Not "error": workerd throws a TypeError for it. A redirect is refused below as not ok.
+    redirect: "manual",
   });
   let payload: Record<string, unknown> = {};
   try {

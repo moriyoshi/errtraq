@@ -126,7 +126,8 @@ async function containerCredentials(
   if (token) headers.authorization = token;
   const response = await (sources.fetch ?? fetch)(url, {
     headers,
-    redirect: "error",
+    // Not "error": workerd throws a TypeError for it. A redirect is refused below as not ok.
+    redirect: "manual",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok)
@@ -180,7 +181,8 @@ async function webIdentityCredentials(
         accept: "application/json",
       },
       body,
-      redirect: "error",
+      // Not "error": workerd throws a TypeError for it. A redirect is refused below as not ok.
+      redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
   );

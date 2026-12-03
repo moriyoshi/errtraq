@@ -38,6 +38,13 @@ function fakeIssuer(
   const forms: URLSearchParams[] = [];
   const requests: { url: string; init: RequestInit }[] = [];
   const fetchFn = (async (url: string, init: RequestInit) => {
+    // As workerd: redirect "error" is a TypeError there (seen on a real account, 2026-12-01).
+    if (
+      init.redirect !== undefined &&
+      init.redirect !== "follow" &&
+      init.redirect !== "manual"
+    )
+      throw new TypeError(`Invalid redirect value ${init.redirect}`);
     const form = new URLSearchParams(String(init.body));
     forms.push(form);
     requests.push({ url, init });
@@ -166,7 +173,26 @@ describe("fetchErrtraqToken", () => {
     expect(form.get("client_id")).toBe("release-bot");
     expect(form.get("scope")).toBe("event:read event:write");
     expect(issuer.requests[0]?.init.method).toBe("POST");
-    expect(issuer.requests[0]?.init.redirect).toBe("error");
+    expect(issuer.requests[0]?.init.redirect).toBe("manual");
+  });
+  it("refuses a redirecting issuer without following it", async () => {
+    const { privateJwk } = await keyPair();
+    const issuer = fakeIssuer(
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example.com/token" },
+        }),
+    );
+    const error = await fetchErrtraqToken({
+      privateJwk,
+      tokenUrl: URL_,
+      clientId: "c",
+      fetch: issuer.fetch,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TokenRequestError);
+    expect(error).toMatchObject({ status: 302 });
+    expect(issuer.requests.map((r) => r.url)).toEqual([URL_]);
   });
   it("omits scope when none is asked for", async () => {
     const { privateJwk } = await keyPair();

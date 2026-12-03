@@ -173,4 +173,55 @@ describe("the credential chain of a pod", () => {
     );
     await expect(remote()).rejects.toThrow(/HTTPS or a local credential agent/);
   });
+
+  it("refuses a redirect from the agent or STS without following it, with a fetch that works on workerd", async () => {
+    const calls: string[] = [];
+    // As workerd: redirect "error" is a TypeError there (seen on a real account, 2026-12-01).
+    const redirecting = async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      if (
+        init?.redirect !== undefined &&
+        init.redirect !== "follow" &&
+        init.redirect !== "manual"
+      )
+        throw new TypeError(`Invalid redirect value ${init.redirect}`);
+      calls.push(String(input));
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://evil.example.com/credentials" },
+      });
+    };
+    const agent = credentialProvider(
+      {
+        environment: {
+          AWS_CONTAINER_CREDENTIALS_FULL_URI:
+            "http://169.254.170.23/v1/credentials",
+        },
+        readFile: files({}),
+        fetch: redirecting,
+      },
+      "eu-west-1",
+    );
+    await expect(agent()).rejects.toThrow(/credential agent answered 302/);
+    const sts = credentialProvider(
+      {
+        environment: {
+          AWS_ROLE_ARN: "arn:aws:iam::000000000000:role/example-issuer",
+          AWS_WEB_IDENTITY_TOKEN_FILE: "/token",
+        },
+        readFile: files({ "/token": "web-identity-token" }),
+        fetch: redirecting,
+      },
+      "eu-west-1",
+    );
+    await expect(sts()).rejects.toThrow(
+      /STS refused the web identity token \(302\)/,
+    );
+    expect(calls).toEqual([
+      "http://169.254.170.23/v1/credentials",
+      "https://sts.eu-west-1.amazonaws.com/",
+    ]);
+  });
 });
