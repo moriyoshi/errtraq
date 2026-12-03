@@ -110,18 +110,18 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
         await legacy
           .prepare("SELECT max(version) AS v FROM schema_version")
           .first("v"),
-      ).toBe(8);
+      ).toBe(9);
     } finally {
       await oldDb.destroy();
       await legacy.dispose();
     }
   });
   it("rejects future shared and D1 record schema versions", async () => {
-    await binding.prepare("INSERT INTO schema_version VALUES(9)").run();
+    await binding.prepare("INSERT INTO schema_version VALUES(10)").run();
     await expect(migrateD1(binding)).rejects.toThrow(
       /Unsupported schema version/,
     );
-    await binding.prepare("DELETE FROM schema_version WHERE version=9").run();
+    await binding.prepare("DELETE FROM schema_version WHERE version=10").run();
     await migrateRecordSchema(binding);
     await binding.prepare("INSERT INTO d1_record_version VALUES(2)").run();
     await expect(migrateRecordSchema(binding)).rejects.toThrow(
@@ -146,7 +146,7 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
         .prepare("SELECT version FROM schema_version ORDER BY version")
         .all();
       expect(rows.results.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8,
+        1, 2, 3, 4, 5, 6, 7, 8, 9,
       ]);
     } finally {
       await race.dispose();
