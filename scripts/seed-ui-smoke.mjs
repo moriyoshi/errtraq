@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Seeds a running errtraq server with enough varied data to smoke-test every UI screen by hand:
-// `pnpm seed:ui -- --dsn <DSN> [--token <JWT>]`, after `errtraq dev` printed both.
+// `pnpm seed:ui` after `pnpm dev:local` (which writes both to .env.local),
+// or `pnpm seed:ui -- --dsn <DSN> [--token <JWT>]` after `errtraq dev` printed both.
 //
 // Plain .mjs on purpose (as packages/ui/e2e/seed.mjs): the SDK reads source context from the file
 // the frames name, so the issue pages show real context lines. Events go through the real Sentry
@@ -12,7 +13,8 @@ import * as Sentry from "@sentry/node";
 
 const USAGE = `Usage: pnpm seed:ui -- --dsn <DSN> [--token <JWT>] [--org default] [--project default] [--api <origin>]
 
-  --dsn      the DSN errtraq dev prints (env ERRTRAQ_DSN)
+  --dsn      the DSN errtraq dev prints (env ERRTRAQ_DSN; pnpm seed:ui reads
+             .env.local, which errtraq dev --write-env writes)
   --token    the JWT errtraq dev prints (env ERRTRAQ_TOKEN); without it only events are sent
   --org      organization slug for the API steps (default: default)
   --project  project slug for the API steps (default: default)

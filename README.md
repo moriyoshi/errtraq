@@ -46,6 +46,17 @@ printf '{"event_id":"00000000000000000000000000000001"}\n{"type":"event"}\n{"mes
 curl -H "Authorization: Bearer <jwt>" http://127.0.0.1:8787/api/0/projects/default/default/issues
 ```
 
+To work on the web UI, start the server with `pnpm dev:local` instead. It runs the same command with
+`--write-env .env.local`, which writes the DSN, the JWT and the development sign-in issuer to `.env.local` in the
+repository root (mode 0600, git-ignored, replaced on every run). The UI dev server and the smoke-data seeder read that
+file, so neither needs flags:
+
+```sh
+pnpm dev:local                            # terminal 1: the server
+pnpm seed:ui                              # terminal 2: about 105 events, releases and issue statuses
+pnpm --filter @moriyoshi/errtraq-ui dev   # http://localhost:5173, "Sign in with single sign-on"
+```
+
 ## Documentation
 
 The user documentation is the docs site in [`docs/`](./docs) (a Fumadocs site; run `pnpm docs:dev` to browse it or

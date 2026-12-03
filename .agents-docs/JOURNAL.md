@@ -368,3 +368,19 @@ Found: **the catalog vends the calling token's own R2 credentials**. The vended 
 token's id, and no session token comes with it. So the key exposed on 2026-12-03 was the read token's, and deleting that
 token revoked it. There was no separate R2 API token to find. Not verified: the two erasure requests reaching `done`
 (due about 2026-12-07); the stack went first.
+
+## 2026-12-04 — `errtraq dev --write-env`: the local dev env file
+
+`pnpm dev:local` runs `errtraq dev --stack stacks/local.ts --write-env .env.local`, which writes the DSN, JWT, API
+target and development issuer to the repository-root `.env.local` (mode 0600, git-ignored). `pnpm seed:ui` reads it
+with `node --env-file-if-exists`, and `packages/ui/vite.config.ts` loads it with `process.loadEnvFile` for `vite
+dev`/`preview` only (shell variables win; its `VITE_*` values beat `.env.development`).
+
+- **The flag cannot be called `--env-file`.** Node 26 took `node bin.js dev ... --env-file .env.local`, after the script
+  name, as its own option and exited with `node: .env.local: not found` (exit 9). Avoid any CLI flag starting with
+  `--env-file`.
+- **Not Vite's own `.env.local`.** Vite loads `.env.local` in every mode, so `vite build` would bake the loopback
+  issuer into a production bundle. Loading the root file from the config, gated on `command === "serve"`, keeps it out:
+  checked with a build that has no trace of the dev port.
+- Verified end to end with `ERRTRAQ_PORT=8797`: a bare `pnpm seed:ui` seeded 37 issues, the Vite proxy reached 8797, and
+  `import.meta.env` carried the 8797 issuer and neither the DSN nor the JWT.

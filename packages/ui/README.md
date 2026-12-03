@@ -17,10 +17,19 @@ pnpm --filter @moriyoshi/errtraq-ui preview
 The dev and preview servers proxy `/api/0` to `http://127.0.0.1:8787`, the default address of
 `errtraq dev --stack stacks/local.ts`. Override it with `ERRTRAQ_API_TARGET=http://host:port`.
 
+`pnpm dev:local` (after `pnpm build`) runs that server with `--write-env .env.local`: it writes the
+DSN, the JWT, the API target and the development issuer to the repository-root `.env.local` (mode
+0600, git-ignored, replaced on every run). `pnpm --filter @moriyoshi/errtraq-ui dev` and
+`pnpm seed:ui` then pick them up, so a non-default `ERRTRAQ_PORT` needs no other change. Variables
+set in the shell still win. Only `vite dev` and `vite preview` read that file, never `vite build`.
+For another local stack, pass the same flag:
+`node packages/cli/dist/bin.js dev --stack stacks/local-oidc.ts --write-env .env.local`.
+
 ### Smoke-test data
 
-`pnpm seed:ui -- --dsn <DSN> --token <JWT>` fills a running server with enough to click through
-every screen. Pass the `DSN:` and `JWT:` lines `errtraq dev` prints. It sends about 105 events
+`pnpm seed:ui` fills a running server with enough to click through every screen. It reads the DSN
+and JWT from the env file above, or pass the `DSN:` and `JWT:` lines `errtraq dev` prints:
+`pnpm seed:ui -- --dsn <DSN> --token <JWT>`. It sends about 105 events
 with the real Sentry SDK, which make 37 issues: more than one page of 25. They cover:
 
 - one hot issue of 40 events and several issues of 8 to 12 events;
@@ -39,8 +48,8 @@ set. Statistics are bucketed by receive time, so sparklines and histograms show 
 only.
 
 ```sh
-ERRTRAQ_DATA_DIR=.agents-workspace/tmp/ui-smoke node packages/cli/dist/bin.js dev --stack stacks/local.ts
-pnpm seed:ui -- --dsn '<DSN line>' --token '<JWT line>'
+ERRTRAQ_DATA_DIR=.agents-workspace/tmp/ui-smoke pnpm dev:local
+pnpm seed:ui
 pnpm --filter @moriyoshi/errtraq-ui dev
 ```
 

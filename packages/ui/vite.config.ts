@@ -1,10 +1,10 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 import { connectSources } from "./src/auth/csp.ts";
 
 const apiBase = process.env.VITE_ERRTRAQ_API_BASE ?? "";
-/** Where the dev and preview servers proxy `/api/0` (same-origin deployments). */
-const apiTarget = process.env.ERRTRAQ_API_TARGET ?? "http://127.0.0.1:8787";
 
 /**
  * The CSP `<meta>` lives in index.html. A build fills in `connect-src` with the API base, the OIDC issuer and extra origins;
@@ -35,13 +35,23 @@ function csp(): Plugin {
   };
 }
 
-const proxy = {
-  "/api/0": { target: apiTarget, changeOrigin: false },
-};
+/** The repository-root file `pnpm dev:local` (`errtraq dev --write-env`) writes. */
+const devEnvFile = resolve(import.meta.dirname, "../../.env.local");
 
-export default defineConfig({
-  plugins: [solid(), csp()],
-  server: { proxy },
-  preview: { proxy },
-  build: { target: "es2022", sourcemap: false },
+export default defineConfig(({ command }) => {
+  // Served only, never built: it names a loopback issuer. Variables already set win, and the
+  // `VITE_*` ones it adds take precedence over `.env.development`.
+  if (command === "serve" && existsSync(devEnvFile))
+    process.loadEnvFile(devEnvFile);
+  /** Where the dev and preview servers proxy `/api/0` (same-origin deployments). */
+  const apiTarget = process.env.ERRTRAQ_API_TARGET ?? "http://127.0.0.1:8787";
+  const proxy = {
+    "/api/0": { target: apiTarget, changeOrigin: false },
+  };
+  return {
+    plugins: [solid(), csp()],
+    server: { proxy },
+    preview: { proxy },
+    build: { target: "es2022", sourcemap: false },
+  };
 });

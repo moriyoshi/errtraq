@@ -14,6 +14,12 @@ Sign-in: http://localhost:5173/login (development issuer http://127.0.0.1:8787/_
 Start the UI with `pnpm --filter @moriyoshi/errtraq-ui dev` (its `.env.development` points at that issuer) and press
 "Sign in with single sign-on": you are signed in as the fixed local user, with no password.
 
+`errtraq dev --write-env <path>` also writes the DSN (`ERRTRAQ_DSN`), the JWT (`ERRTRAQ_TOKEN`), the API origin
+(`ERRTRAQ_API_TARGET`) and, when the issuer is served, `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID` to
+that file as dotenv, mode 0600, replacing it on every run. In this repository `pnpm dev:local` writes the
+root `.env.local`, which the UI dev server and `pnpm seed:ui` read. The file holds a bearer token:
+keep it out of version control.
+
 The issuer implements discovery, the key set, `authorize` and `token` for Authorization Code with PKCE (S256) only. It
 matches the redirect URI exactly against `<ui origin>/auth/callback` for the server's own origin, `apiCorsOrigins` and the
 Vite dev server, issues single-use codes that expire after 60 seconds, and signs with a key kept in the `tokenDirectory`

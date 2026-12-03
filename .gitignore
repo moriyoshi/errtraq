@@ -7,4 +7,8 @@ coverage/
 .errtraq/
 infra/generated/
 
+# dotenv overrides, e.g. the one `errtraq dev --env-file` writes (it holds a JWT)
+.env.local
+.env.*.local
+
 /packages/terraform-modules/*/

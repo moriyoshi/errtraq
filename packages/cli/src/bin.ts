@@ -21,6 +21,7 @@ import {
   bootstrapCloudRunStack,
 } from "./deployed-bootstrap.js";
 import { withDeployedStore } from "./deployed-token.js";
+import { writeDevEnvFile } from "./dev-env-file.js";
 import { resolveOperatorGcpCredentials } from "./gcp-credentials.js";
 import { generateInfra, projectRoot, safeDirectory } from "./infra.js";
 import {
@@ -85,7 +86,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq dev --stack <file> [--write-env <path>] (writes the DSN, JWT and dev issuer as dotenv, mode 0600)\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -382,6 +383,7 @@ export async function main(args: string[]): Promise<void> {
         "--out",
         "--build-dir",
         ...(command === "build" || infra ? ["--root"] : []),
+        ...(command === "dev" ? ["--write-env"] : []),
         ...(infra
           ? [
               "--module-source",
@@ -717,6 +719,21 @@ export async function main(args: string[]): Promise<void> {
         );
     }
     console.log(`Listening: http://${urlHost}:${server.port}`);
+    if (options["--write-env"]) {
+      await writeDevEnvFile(resolve(options["--write-env"]), {
+        dsn: dsn.toString(),
+        apiOrigin: `http://${urlHost}:${server.port}`,
+        ...(project.dev
+          ? {
+              token: project.dev.token,
+              ...(project.dev.signInUrl
+                ? { issuer: project.dev.issuer, clientId: project.dev.clientId }
+                : {}),
+            }
+          : {}),
+      });
+      console.log(`Env file: ${options["--write-env"]}`);
+    }
     await new Promise<void>((done) => {
       let stopping = false;
       const stop = () => {
