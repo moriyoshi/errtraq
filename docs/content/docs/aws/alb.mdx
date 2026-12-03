@@ -12,9 +12,11 @@ about 1 MiB a Lambda target accepts. Ingest keeps its function URL.
 `stacks/aws-dynamodb-alb-ui.ts` is a complete example with the Cognito variant.
 
 <Callout type="warn">
-  The Cognito variant has run once against a real load balancer (headers, the assertion's `exp` and signer, the browser
-  sign-in, the two rules and the response limit were checked). The OIDC, `AWS_IAM` function URL and forward-only
-  variants have not run against a real one yet.
+  All four modes have run against a real load balancer: Cognito and OIDC sign-in (headers, the assertion's `exp` and
+  signer, the browser sign-in, the two rules, session renewal in the UI, the response limit and errtraq's own size
+  guard on a real route), the API function URL with `AWS_IAM`, and the forward-only rule. Not run: a rule you write
+  yourself (the "no rule" mode) and the sign-in time limit of 15 minutes, which the load balancer enforces. errtraq is
+  pre-release software; try your configuration in a non-production account first.
 </Callout>
 
 ## What you bring and what errtraq creates
