@@ -180,7 +180,11 @@ bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
 2a. Turn the catalog's compaction off (`POST /accounts/<id>/r2-catalog/<stack>-archive/maintenance-configs` with
    `{"compaction":{"state":"disabled"}}`): a new catalog has it on, and R2 refuses the `write.metadata.metrics.*` properties
    that would keep subject values out of manifests another writer produces (ARCHITECTURE, "No subject bounds in metadata").
-   Terraform does not fight it (`maintenance_config` is computed).
+   Terraform does not fight it (`maintenance_config` is computed). The catalog setting does not reach a table: the
+   `events` table that the first append creates has compaction **enabled** in its own config (run 1, 2026-12-03, catalog
+   disabled at the time). After the first archive run, turn it off on the table too
+   (`POST .../r2-catalog/<stack>-archive/namespaces/<ns>/tables/events/maintenance-configs`, same body) and check
+   `GET` on that path shows `"next_eligible_reason": "disabled"`.
 3. Give the project a `retentionDays` shorter than the age of some events (see the retention setting in `ARCHITECTURE.md`),
    so that they move to the archive; confirm a federated read through the API returns an archived event.
 
@@ -340,4 +344,18 @@ Run 1 (2026-12-01; the archive added to `cfv1`, which had run with a shared queu
   snapshot expiry enabled with `min_snapshots_to_keep` 1 and `max_snapshot_age` `1h` (both must hold for a snapshot to
   go), compaction left off. R2 deletes the data files of the snapshots it expires. Pass when reads, an erasure and the
   sweep work after R2 has expired snapshots; checked once the archive table exists again.
-- **Open**: catalog maintenance (see above), cost.
+  R2 runs maintenance well behind the `interval` (`GET .../tables/<table>/maintenance-runs` lists the runs): the
+  table's first run came at 10:39Z, an hour and a half after the table was created, and the next was still not run 15
+  minutes past its `next_eligible_at`.
+- Recreated stack (2026-12-03): the 160-event batch moved to the archive at the 17:00Z tick as one append (one data
+  file; the D1 `events` table empty afterwards); the API served the issue list (56 issues, about 2 s), per-issue events
+  (5, 100 and 1, the triple-sent event once) and the 200 KB event. Two `email` erasures (`324f9e50`, and `4d2bcf88`
+  given as `Subject2@cfv1.invalid` for the stored `" Subject2@CFV1.invalid "`) reached `archive-erased` in 9 minutes:
+  a `delete` and a `replace` each (160 to 155 to 152 rows), every subject event 404, bystanders 200. Before snapshot
+  expiry the decode scan found the subjects only in the two data files the rewrites dropped, in no manifest.
+- Cost (2026-12-02 16:40Z to 2026-12-03 16:40Z, 160 events and the idle schedule): Workers about 930 invocations;
+  D1 `store` about 3,000 read and 700 write queries; Queues about 590 operations; R2 about 920 Class A (424 of them
+  `ListObjects` on the blob bucket, mostly the 5-minute `staged-recovery`) and 390 Class B. All inside the free
+  allowances; the idle schedule alone costs about 13,000 Class A a month. Catalog operations are not in the GraphQL
+  datasets queried (`r2OperationsAdaptiveGroups` shows only bucket actions).
+- **Open**: catalog maintenance (R2's expiry has not run since the erasure).
