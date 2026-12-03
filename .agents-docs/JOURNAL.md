@@ -3480,3 +3480,319 @@ Owner-approved run in the AWS sandbox (ap-northeast-1), same scaffold, one Terra
 * 5.13 PASS (forward-only, `alb.auth: "none"`, token-mode UI): a JWT through the ALB gets 200, no credentials 401, a client-sent `x-amzn-oidc-data` alone 401 (no `proxyAuth`), beside a valid JWT 200, the UI page 200; the API function URL is back to `NONE`. Probes in the first seconds after the apply got the ALB's default 404: a listener-rule change is not live instantly, so wait or retry before concluding.
 * Not run: the 15-minute login window and the optional `alb-no-rule` variant. The ALB-b TODO item is closed.
 
+---
+
+## LTM Consolidation Record
+
+The following sections have been consolidated into long-term memory documents under `.agents-docs/LTM/` (good-sleep, 2026-12-03; plan and writers recorded in the commit). Entries stay here unchanged; the documents are the edited, topic-organised form.
+
+| Section | LTM Document |
+|---------|-------------|
+| 2026-11-21 — Project bootstrap decisions | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M0b: contract decisions in core ports and stack config | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — Agent docs live in `.agents-docs/` | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M0c: contract harness and memory semantics | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M0c review: delivery, scan and pagination contracts | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M0d: atomic ingestion and M0 review fixes | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M0 closed: final review, verification and research | [bootstrap-and-m0-contracts.md](LTM/bootstrap-and-m0-contracts.md) |
+| 2026-11-21 — M1a: SQLite store and tooling boundaries | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1b: local queue, blob and KV adapters | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1c ingest pipeline | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1e adapter review fixes | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1f ingest compatibility and recovery | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — Scrubbing SDK capture fixtures | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1d local stack | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — Hands-on spikes: DuckDB on Lambda, deletion vectors on S3 Tables | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-21 — M1g closing review | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M1 closed | [m1-local-adapters-and-ingest.md](LTM/m1-local-adapters-and-ingest.md) |
+| 2026-11-21 — M2a infrastructure model | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 review: partial validation hardening | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 validate-once investigation | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 1 references and providers | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 2 platform contracts | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 3 core-owned access | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 4 keyed outputs | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 5 secret and graph groundwork | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 A12 runtime construction | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 A6 deployment view | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 step 6 validation | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2a2 reference and handoff | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-21 — M2b AWS descriptor contracts | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2b AWS module contracts | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — Second infra review, part 1 | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — Second infra review, part 2 | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2b AWS HCL review fixes | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2b HCL contract and mutation checks | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2b Terraform JSON generator | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2b generated Terraform roots | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-21 — M2c build and CLI | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M2 closed: standalone container | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M2d review fixes, part 1 | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M2d Node release range clarification | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M2d completed: M2 review closed | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M2 closed (orchestrator notes) | [m2-build-cli-and-closure.md](LTM/m2-build-cli-and-closure.md) |
+| 2026-11-21 — M3a AWS emulator harness | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-21 — M3a2 real-provider support probe | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-21 — M3a2 local provider integration | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-21 — M3b S3 runtime and provider minimum | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3c SQS runtime | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3b2 S3 review, items 1 to 5 | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3b2 S3 review, items 6 to 10 | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3d DynamoDB KV runtime | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3c2 shared AWS requests | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3c2 SQS review, items 2 to 8 | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-21 — M3e DynamoDB design for review | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — M3f Postgres SQL store | [postgres-store-and-rds-iam.md](LTM/postgres-store-and-rds-iam.md) |
+| 2026-11-21 — M3e revised DynamoDB and subject-index design | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — M3f2 RDS IAM authentication, part 1 | [postgres-store-and-rds-iam.md](LTM/postgres-store-and-rds-iam.md) |
+| 2026-11-21 — M3f2 RDS IAM policy and Lambda VPC | [postgres-store-and-rds-iam.md](LTM/postgres-store-and-rds-iam.md) |
+| 2026-11-21 — M3e final design revision | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — M3e stage 1 shared contracts | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — M3e stage 1 table infrastructure and emulator | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB stage 1 step C in progress | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB bundle lifecycle | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB stage 1 step D in progress | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB conditional-write fallback | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB stage 1 events and narrow issue guards | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — M3g Lambda secrets and config delivery | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-21 — DynamoDB deployment blockers and bootstrap | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — DynamoDB review: buffered listings and bundle recovery decision | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-21 — Issue-keyed recording design | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-21 — Issue-keyed recording: core and memory contracts | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-21 — Batched active-store writes | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-22 — Issue-keyed SQS FIFO and infrastructure | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-22 — Issue-keyed recording pipeline | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-22 — Grouped pipeline measurement and recovery cron | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-22 — M3h first real AWS deployment (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-22 — Lambda ingest rate configuration | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — CloudWatch alarm emulator probe | [cloudwatch-alarms-and-aws-hygiene.md](LTM/cloudwatch-alarms-and-aws-hygiene.md) |
+| 2026-11-22 — M3 CloudWatch alarms | [cloudwatch-alarms-and-aws-hygiene.md](LTM/cloudwatch-alarms-and-aws-hygiene.md) |
+| 2026-11-22 — M3 stage 3 rate-based rejection | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Rate-rejection stack configuration | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Grouped new-issue admission groundwork | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Guarded consumer rate enforcement | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Rate rejection deployment access | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Approximate drop counts on issue responses | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — M3 remaining-work hygiene | [cloudwatch-alarms-and-aws-hygiene.md](LTM/cloudwatch-alarms-and-aws-hygiene.md) |
+| 2026-11-22 — Explicit grouped-delivery contracts | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-22 — Batch-level rate-rejection failure logging | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-22 — Retention cleanup boundaries | [retention-ttl-and-blob-cleanup.md](LTM/retention-ttl-and-blob-cleanup.md) |
+| 2026-11-22 — Immutable record claim publications | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-22 — DynamoDB bundle index repair | [dynamodb-store-design.md](LTM/dynamodb-store-design.md) |
+| 2026-11-22 — Ingest project-key read policy | [http-api-surface-and-limits.md](LTM/http-api-surface-and-limits.md) |
+| 2026-11-22 — Event TTL arithmetic | [retention-ttl-and-blob-cleanup.md](LTM/retention-ttl-and-blob-cleanup.md) |
+| 2026-11-22 — Event TTL activation deferred | [retention-ttl-and-blob-cleanup.md](LTM/retention-ttl-and-blob-cleanup.md) |
+| 2026-11-23 — Lambda packaging and CORS | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-24 — Shared identifier limits for stores | [http-api-surface-and-limits.md](LTM/http-api-surface-and-limits.md) |
+| 2026-11-24 — Documentation-shaped AWS event fixtures | [aws-s3-sqs-kv-runtime.md](LTM/aws-s3-sqs-kv-runtime.md) |
+| 2026-11-24 — Deployed API token list and revoke | [http-api-surface-and-limits.md](LTM/http-api-surface-and-limits.md) |
+| 2026-11-24 — M3 item 3: blob cleanup by lifecycle rules | [retention-ttl-and-blob-cleanup.md](LTM/retention-ttl-and-blob-cleanup.md) |
+| 2026-11-24 — M3h second real AWS deployment (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-24 — `tsc -b` does not notice stale or missing outputs (Claude) | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-24 — Packaging outside the workspace implemented (Claude) | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-25 — M2 review follow-ups N9, N12-N15 | [aws-terraform-modules-and-generator.md](LTM/aws-terraform-modules-and-generator.md) |
+| 2026-11-25 — Rate-rejection integration coverage | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-25 — Exact rate counting and per-project overrides | [rate-rejection.md](LTM/rate-rejection.md) |
+| 2026-11-25 — Grouped consumer reads project records | [issue-keyed-grouped-recording.md](LTM/issue-keyed-grouped-recording.md) |
+| 2026-11-25 — Package scope renamed for GitHub Packages | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-25 — RDS PostgreSQL test fixture (M3h run 3) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-25 — Deployed bootstrap function (`bootstrap` role, `errtraq bootstrap --remote`) | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-25 — M3h run 3 in progress: fixture and stack findings (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-25 — Operator AWS profile resolution lives in the CLI only | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-25 — M3h run 3, part A results so far (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-25 — M3h run 3: RDS Proxy needs a different CA and no startup timeouts (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-25 — M5a: sentry-cli upload path (Claude) | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — M5a review fixes: retries adopt the stored row (Claude) | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — M3h run 3, part B results and teardown (Claude) | [aws-real-run-lessons.md](LTM/aws-real-run-lessons.md) |
+| 2026-11-25 — M5b: JS symbolication and bundle-cleanup wiring (Claude) | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — M5b review fixes: stable grouping, fair cleanup, bounded memory | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — Emulator pin moved to winterbaume-server v0.2.9 | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-25 — aws-lambda platform defaults to Node.js 26 (nodejs26.x) | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-25 — M4a: archive contracts, Parquet staging codec, fault wrappers | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4b: archival planner and worker, staging dropped | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4c: federated EventQueryService | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4d: Lakekeeper + winterbaume + DuckDB spike (containers only) | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4e: Iceberg REST catalog client and archive-iceberg skeleton | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4e review: rowDelete follows the owner's D3, Long sentinel hardened | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4f: DuckDB engine and the archive-iceberg ArchiveStore | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4f review | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4g: standalone archive wiring and the archive end-to-end | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4g review | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4f follow-ups: credential refresh, session reopen, the table-creation opt-in flake | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4h: archive-side housekeeping | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — Review of M4h and the M4f follow-ups | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M5 follow-ups: bundle-cleanup cursor and DynamoDB project-org index | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — Review of the M5 follow-ups | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-25 — M4i (Terraform): S3 Tables module and the archive-iceberg infra descriptor | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — Review of the M4i Terraform piece | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-25 — M4i: the archive role, the container image and the AWS wiring | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-26 — Review of M4i (archive role, image packaging, AWS wiring) | [iceberg-archive-and-erasure.md](LTM/iceberg-archive-and-erasure.md) |
+| 2026-11-26 — G0/G1: gcp-auth and blob-gcs | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — Review of G0/G1 (gcp-auth, blob-gcs) | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G4: Cloud SQL for PostgreSQL mode in store-sql | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G2: queue-pubsub adapter | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G3: store-firestore, kv-firestore and the shared firestore-rest package | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — Review of G2, G3/G3b and G4; GCP adapters merged | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G5: Cloud Run platform, core manifest fields, GCP stacks | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — Review of G5 (Cloud Run platform) | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — GCP emulator suites: Firestore, Pub/Sub, Cloud SQL socket, GCS harnesses | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — Review of the GCP emulator fixes | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G6: Terraform modules for Google (cloud-run-app, pubsub, gcs, firestore, cloudsql-iam-access, artifact-registry) | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — Review of G6 (Google Terraform modules) | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G7: example stacks, Cloud SQL grants, `operatorMembers` and the GCP emulated suite | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G7 review notes and the infra:mutate provider leak | [gcp-adapters-and-terraform.md](LTM/gcp-adapters-and-terraform.md) |
+| 2026-11-26 — G8a pre-run build for the first real GCP run (Claude) | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-26 — G8 run 1: first real GCP deployment (Claude) | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-26 — Emulator pin moved to winterbaume-server v0.2.10 | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-26 — Web UI slices UI-a and UI-b | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — UI-c: hosting the web UI from the stack config | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — UI-d: per-issue hourly counts and tag facets | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — UI-e: OIDC Bearer, identity-aware proxies and SPA sign-in | [auth-jwt-and-grants.md](LTM/auth-jwt-and-grants.md) |
+| 2026-11-26 — UI-f: finishing the web UI (public API URL and custom domain deferred) | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — UI-f part 2: public API URL and custom domain | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — G8b: offline preparation for the Cloud SQL run (Claude) | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-26 — G-ui: UI hosting and sign-in on Cloud Run | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — UI-g: identity in the header | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-26 — AUTH-a: a JWT-only API (Claude Sonnet, subagent) | [auth-jwt-and-grants.md](LTM/auth-jwt-and-grants.md) |
+| 2026-11-27 — UI-h Lambda hosting | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — UI-h review follow-up | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — UI-i AWS UI emulation | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — UI-i Cloud Run and IAP emulation | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — UI-i loopback binding | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — Firestore status reload follow-up | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-27 — API Gateway front-door evaluation | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-11-27 — CloudFront API origin timeout | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — UI build-time compression | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-27 — bundle-cleanup cursor blocked by the blob prefix allow-list | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-11-27 — G8 Cloud SQL and Cloud Run probe findings | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-27 — Firestore UI status reload race | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-27 — Cloud Logging timestamp ordering | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-27 — Guarding pending UI status writes | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-27 — Firestore issue statistics and facets | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-27 — Size-aware record transactions | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-27 — Aliased IAM policies in deployment views | [infra-model-m2a.md](LTM/infra-model-m2a.md) |
+| 2026-11-27 — Cloud SQL probe DNS names and IAM user retirement | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — Firestore grouped-ingest load probe | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-28 — Context-derived facets | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-28 — Cloud Logging pages and G8 error scans | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — G8 run 2: Cloud SQL on real GCP (Claude, Codex) | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — Pub/Sub field capture and scoped probe credentials | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — Winterbaume policy and object-upload coverage | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
+| 2026-11-28 — Cloud Run log level and Firestore transaction size | [gcp-firestore-lessons.md](LTM/gcp-firestore-lessons.md) |
+| 2026-11-28 — Lambda and standalone log levels | [lambda-packaging-and-config.md](LTM/lambda-packaging-and-config.md) |
+| 2026-11-28 — Ingest deflate framing | [http-api-surface-and-limits.md](LTM/http-api-surface-and-limits.md) |
+| 2026-11-28 — G8 close-out decisions (owner; recorded by Claude) | [real-account-run-discipline.md](LTM/real-account-run-discipline.md) |
+| 2026-11-28 — M6 Cloudflare planning and owner decisions | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — G8c Cloud Run defaults | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — Cloud SQL TCP certificate identity | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — Integrated D1 contract proof | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — G8 run 3 evidence | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-28 — M6 Cloudflare adapters (M6a, M6c, M6d, M6e) and the Workers archive research (M6j) | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — M4j: erasure ledger, suppression, archive-side mask; M6f: blob-r2-binding | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-11-28 — M4k1: reducer, SubjectIndex contract, store erasure operations | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-11-28 — M4l: engine erasure on DuckDB | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-11-28 — M4k2: Parquet subject index, inline append, standalone wiring | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-11-28 — M4k3 and the native Workers archive (M6k1-M6l1) | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — M6l2, M6l3 and M6g: native erasure, the matrix, the Workers platform | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — M6k5: the native archive on the Cloudflare Workers platform | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — M6h: web UI, Cloudflare Access and CORS origins on Workers | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-28 — M6i: the Cloudflare emulated suite, real SDKs on Workers; M6 closed locally | [cloudflare-workers-platform.md](LTM/cloudflare-workers-platform.md) |
+| 2026-11-29 — M7 plan and owner decisions | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — M7e: kv-redis | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-11-29 — M7a: alert model and shared-model changes | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — M7b: alert delivery, notifier, channel senders, standalone | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — M7f: MySQL dialect of store-sql | [sql-dialects-mysql-libsql-supabase.md](LTM/sql-dialects-mysql-libsql-supabase.md) |
+| 2026-11-29 — M7c: rules API and UI | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — M7h: Supabase recipe | [sql-dialects-mysql-libsql-supabase.md](LTM/sql-dialects-mysql-libsql-supabase.md) |
+| 2026-11-29 — G8 run 3 and the TTL check: results (Claude, owner-approved) | [gcp-real-runs-g8.md](LTM/gcp-real-runs-g8.md) |
+| 2026-11-29 — M7i: libSQL store | [sql-dialects-mysql-libsql-supabase.md](LTM/sql-dialects-mysql-libsql-supabase.md) |
+| 2026-11-29 — M7g1: GCP archive probe prepared (not run) | [gcp-archive-lakekeeper-firestore.md](LTM/gcp-archive-lakekeeper-firestore.md) |
+| 2026-11-29 — M7d: alerts on the function platforms | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — M7j: M7 closure and documentation | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-29 — TODO sweep A: alerts and the KV contract | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-11-29 — TODO sweep C: mysql2 bundling and existingS3Blob | [sql-dialects-mysql-libsql-supabase.md](LTM/sql-dialects-mysql-libsql-supabase.md) |
+| 2026-11-29 — TODO sweep B: public API origin for the notifier | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-11-29 — TODO sweep D: housekeeping entrypoint | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-11-29 — UI-events: project Events tab | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-29 — TI-a: signer port and operator custody | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-29 — TI-b: the issuer app, `private_key_jwt`, the client helper | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-29 — K8s-b: queue-nats (JetStream) findings (Sonnet subagent; reviewed by Claude) | [queue-nats-and-kv-nats.md](LTM/queue-nats-and-kv-nats.md) |
+| 2026-11-29 — TODO sweeps E and F: subject-index bundling, secret references, shared SDK assertions, kv-d1 sweep, Cloudflare mutations | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-11-29 — K8s-c: the kubernetes platform and chart | [kubernetes-platform.md](LTM/kubernetes-platform.md) |
+| 2026-11-30 — The URL `host` setter keeps the old port | [http-api-surface-and-limits.md](LTM/http-api-surface-and-limits.md) |
+| 2026-11-30 — K8s-d: the local-cluster lane (`pnpm test:k8s-emulated`) | [kubernetes-platform.md](LTM/kubernetes-platform.md) |
+| 2026-11-30 — TI-c: the issuer role on Lambda, Cloud Run and Workers | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — Keycloak acceptance lane | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — K8s-d live pass: the three real bugs | [kubernetes-platform.md](LTM/kubernetes-platform.md) |
+| 2026-11-30 — Sweep G: alert channel references use the platform's secretReference | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-11-30 — TI-d: the AWS IAM bridge | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — TI-e: workload-identity recipes (GCP, Kubernetes, Azure MI, GitHub, GitLab) | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — K8s-e1: the token issuer on Kubernetes | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — Sweep H: retention on function stacks without an archive | [retention-ttl-and-blob-cleanup.md](LTM/retention-ttl-and-blob-cleanup.md) |
+| 2026-11-30 — TI-f1: the `client_secret` client method (opt-in) | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — Per-role database users (K-D7): ingest, consumer, record, notifier | [per-role-database-users.md](LTM/per-role-database-users.md) |
+| 2026-11-30 — Per-role database users: api, cron, archive, and the PUBLIC-CREATE hardening | [per-role-database-users.md](LTM/per-role-database-users.md) |
+| 2026-11-30 — K8s-e2: the archive role on Kubernetes, workload identity only (K-D6) | [kubernetes-platform.md](LTM/kubernetes-platform.md) |
+| 2026-11-30 — Per-role database users on the cloud platforms: shape-derived cron, Lambda and Cloud Run `secret`, RDS `iam`, Cloud SQL narrowing | [per-role-database-users.md](LTM/per-role-database-users.md) |
+| 2026-11-30 — D9 decided: lakekeeper-firestore on Cloud Run for the GCP archive | [gcp-archive-lakekeeper-firestore.md](LTM/gcp-archive-lakekeeper-firestore.md) |
+| 2026-11-30 — TI-g: opt-in mTLS client authentication for the token issuer (D12) | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — Project events list: statsPeriod and overflow messages | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-30 — Issue events: filters and a virtualized list (owner request) | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-30 — Issue page: filters drive the trend chart; Solid stale reads | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-30 — Event details in a modal on the issue page (owner request) | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-30 — The event pager pages within the list's filter | [web-ui.md](LTM/web-ui.md) |
+| 2026-11-30 — Grants: conjunctions (`all`) and nested claim paths | [auth-jwt-and-grants.md](LTM/auth-jwt-and-grants.md) |
+| 2026-11-30 — K8s-g: opt-in mTLS for the token issuer on Kubernetes (D12, TI-g follow-up) | [token-issuer.md](LTM/token-issuer.md) |
+| 2026-11-30 — K-D8: the kubernetes platform is back on `bindings` with presence | [kubernetes-platform.md](LTM/kubernetes-platform.md) |
+| 2026-11-30 — queue-nats follow-ups: grouped delivery, `Queue.idle`, end-to-end runs, bundling | [queue-nats-and-kv-nats.md](LTM/queue-nats-and-kv-nats.md) |
+| 2026-12-01 — KV slice 1: IAM credential providers and the cluster client in kv-redis | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 8: kv-nats | [queue-nats-and-kv-nats.md](LTM/queue-nats-and-kv-nats.md) |
+| 2026-12-01 — KV slice 2: ElastiCache Serverless behind kv-redis | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 4: Memorystore for Valkey on Cloud Run | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 3: stack-created AWS VPC and per-function attach | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 7: MemoryDB KV | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 5: stack-created GCP network and Cloud Run vpcAttach | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — Durable-KV group split | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — KV slice 6: per-role ElastiCache and MemoryDB users | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — The durable KV group defaults to the active store | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — ALB-a: the API behind an existing Application Load Balancer (offline) | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-01 — Cloudflare real-account run 1 (runbook section 11, first pass) | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-01 — M7g2a: the lakekeeper-firestore catalog module and GCS support in archive-iceberg | [gcp-archive-lakekeeper-firestore.md](LTM/gcp-archive-lakekeeper-firestore.md) |
+| 2026-12-01 — queue-nats grouped delivery leftovers | [queue-nats-and-kv-nats.md](LTM/queue-nats-and-kv-nats.md) |
+| 2026-12-01 — Cloudflare run 1: the perpetual plan diffs fixed | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-01 — Cloudflare run 1: the rest of runbook 11.1 and 11.2 | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-01 — M7g2b: the Cloud Run archive role | [gcp-archive-lakekeeper-firestore.md](LTM/gcp-archive-lakekeeper-firestore.md) |
+| 2026-12-01 — ALB-a2: replay fix, two rules, forward-only mode, capture target | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-01 — KV slice 9: real-account run plan and cost notes | [real-account-run-discipline.md](LTM/real-account-run-discipline.md) |
+| 2026-12-01 — KV probe for the managed-KV runs | [real-account-run-discipline.md](LTM/real-account-run-discipline.md) |
+| 2026-12-01 — Cloudflare run 1: 11.3 UI, Access and CORS on a real account | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-01 — ALB-b run 1: errtraq behind a real Application Load Balancer | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-01 — ALB-a3: proxy-mode renewal, Cognito secret, limit unit | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-01 — Cloudflare run 1: 11.4 archive, the M6k0 probe and erasure on a real account | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-02 — KV slice 9: run kits for the four managed-KV runs, and the owner decisions | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-01 — ALB-b run 2: proxy-mode renewal confirmed on a real ALB | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-02 — Raw-storage erasure: DuckDB on Lakekeeper, the native matrix with HMAC, the raw scan streamed | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-12-02 — KV real-account runs A, B and D (ElastiCache, MemoryDB, kv-nats on Lambda) | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-02 — Correction: when an erased subject's archive bytes leave on Workers | [end-user-erasure.md](LTM/end-user-erasure.md) |
+| 2026-12-02 — Cloudflare run 1: archive read latency profiled | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-01 — Docs restructuring: README into the docs site, and the web UI pages | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-12-01 — Stack diagrams: routing rules from the owner's review | [docs-diagrams-and-todo-sweeps.md](LTM/docs-diagrams-and-todo-sweeps.md) |
+| 2026-12-02 — Correction: the date of "ALB-b run 2" | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-02 — Issue list on Workers: per-item reads serialize on D1 | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-02 — Profiling inside the real api Worker; D1 is in KIX, the Worker in SJC | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-02 — KV real-account run C (Memorystore for Valkey with Cloud Run) | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-02 — Smart Placement cannot be managed with provider 5.29 | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-02 — KV runs A to D follow-ups | [managed-kv-and-runs.md](LTM/managed-kv-and-runs.md) |
+| 2026-12-02 — ALB exp closed, stackArchive and policy-budget tests, injectable JWT clock skew | [alb-exposure.md](LTM/alb-exposure.md) |
+| 2026-12-02 — Per-issuer clockSkewSec and the Keycloak expired-token case | [auth-jwt-and-grants.md](LTM/auth-jwt-and-grants.md) |
+| 2026-12-02 — Artifact bundle listing: fileCount and dates | [sourcemaps-m5.md](LTM/sourcemaps-m5.md) |
+| 2026-12-02 — Cloudflare run 1: destroying and recreating cfv1 | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-02 — KV run C teardown finished | [real-account-run-discipline.md](LTM/real-account-run-discipline.md) |
+| 2026-12-03 — Cloudflare run 1: orphan grace, R2 snapshot expiry on | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-03 — KV runs A, B and D: the billed cost | [real-account-run-discipline.md](LTM/real-account-run-discipline.md) |
+| 2026-12-03 — Owner decisions: alert fan-out documented, blob-fs orphan expiry | [alerts-m7.md](LTM/alerts-m7.md) |
+| 2026-12-03 — Cloudflare run 1: the R2 Data Catalog survives a destroy | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-03 — Cloudflare run 1: leftover table dropped | [cloudflare-real-account-run1.md](LTM/cloudflare-real-account-run1.md) |
+| 2026-12-03 — ALB-b run 3: AWS_IAM, OIDC and forward-only variants, and the guard on a real route | [alb-exposure.md](LTM/alb-exposure.md) |
+
+See `.agents-docs/LTM/INDEX.md` for the full index.

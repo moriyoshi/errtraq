@@ -444,3 +444,36 @@ item should be resolved or removed once addressed. Milestone work itself is trac
   7. **`r2-warehouse.ts` heads before every ranged get:** done 2026-12-02: it reads first and heads only after R2 refuses a range (past the end reads as empty, a missing object as null), as `blob-r2-binding` does; a unit test counts the calls, and the emulated Cloudflare archive run passes on Miniflare R2.
   Placement is not the lever: R2 calls cost about 200 ms from the Worker in Seattle and from Node in Tokyo alike. — *source: Cloudflare run 1*
 - [ ] Run 1 leftovers on the owner's account: buckets `errtraq-probe-1201` (5 catalog `metadata.json` objects the agent could not delete) and `errtraq-probe-1201b` (probe `cf02`, not yet cleaned up), their catalogs, the catalog tokens `cfv1-archive-catalog-{write,read}` and the Access service token `cfv1-verify` (expire with the account token on 2026-12-08). — *source: Cloudflare run 1*
+
+## From the JOURNAL consolidation (good-sleep, 2026-12-03)
+
+Open items found in JOURNAL entries that were not yet tracked here; each names its source entry.
+
+- [ ] Per-resource least-privilege policies: a capability still has one policy output for all purposes (M2a2 review item A2). — *source: 2026-11-21 — M2a2 step 3 core-owned access*
+- [ ] AWS module caveats left as operator or later-slice promises: an EventBridge external DLQ resource policy, and coordinating Lambda URL CORS between the URL and the app handler. — *source: 2026-11-21 — M2b AWS module contracts*
+- [ ] Winterbaume #84: verify the S3 non-aws-chunked `aws_s3_object` upload path once a harness fixture uses a UI static-site or S3 artifact bucket (the loopback harness never exercises it). — *source: 2026-11-28 — Winterbaume policy and object-upload coverage*
+- [ ] Handle legacy digest-keyed grouped-record claim keys safely in any future claim sweep. — *source: 2026-11-22 — Immutable record claim publications*
+- [ ] Decide a port-level treatment for the 255-character indexed key boundary (Postgres). — *source: 2026-11-21 — M3f Postgres SQL store*
+- [ ] Classify every rejected operation in the DynamoDB stress runner (it counts all rejections together; only the first was confirmed as the contention-limit error). — *source: 2026-11-21 — DynamoDB review: buffered listings and bundle recovery decision*
+- [ ] Test Lambda FIFO larger batches with provisioned pollers on real AWS. — *source: 2026-11-21 — Issue-keyed recording design*
+- [ ] A default-shaped EventBridge scheduled event carries no job name and is acknowledged without running anything; consider an alarm or a validation. — *source: 2026-11-24 — Documentation-shaped AWS event fixtures*
+- [ ] Product decision: a project-wide ingest limit beside the per-DSN-key one (KV counters are keyed by project-key id only). — *source: 2026-11-22 — Lambda ingest rate configuration*
+- [ ] Per-project `issueEvents` rate-limit overrides on grouped stacks (the Lambda plus SQS default): the grouped consumer has no store grant, so the CLI rejects the override today. — *source: 2026-11-25 — Exact rate counting and per-project overrides*
+- [ ] Consider a JSON log format on Lambda so the advanced application log-level controls apply (it changes existing logs). — *source: 2026-11-28 — Lambda and standalone log levels*
+- [ ] Replace `redirect: "error"` in `aws-signing` and `token-client` (workerd rejects it with a TypeError) before either is bundled for Workers. — *source: 2026-12-01 — Cloudflare run 1: 11.3 UI, Access and CORS on a real account*
+- [ ] Cloudflare runbook: drop the R2 Data Catalog tables before a destroy or after a recreate (section 10 and the destroy procedure), note that `terraform destroy` with non-empty R2 buckets is not atomic (D1 is gone before the refusal), and apply run 1's text fixes (retries after secret, subdomain or cron propagation; no `secret_names` JSON output; section 6 migrate answers 404, then 503, then 401). — *source: 2026-12-03 — Cloudflare run 1: the R2 Data Catalog survives a destroy*
+- [ ] Look into the ingest p99 wall time of 18.9 s during the first 500-event burst on D1 (no errors). — *source: 2026-12-01 — Cloudflare run 1: the rest of runbook 11.1 and 11.2*
+- [ ] Decide whether DuckDB's own ATTACH needs an escape hatch for a wrong Lakekeeper-advertised `uri` (`catalog.ignoreServerUri` affects only the REST client). — *source: 2026-11-25 — M4f: DuckDB engine and the archive-iceberg ArchiveStore*
+- [ ] Byte-aware grouping for Firestore record groups: a group of near-maximum events can exceed the 10 MiB request limit, more so with statistics. — *source: 2026-11-27 — Firestore issue statistics and facets*
+- [ ] Measure cross-instance Firestore contention on a hot issue under grouped record mode on real Firestore. — *source: 2026-11-26 — Review of the GCP emulator fixes*
+- [ ] Verify the Pub/Sub ordering key size limit (the plan assumes 1024) and the push ack deadline lower bound (the 600 s upper bound was confirmed in G8 run 1). — *source: 2026-11-26 — G2: queue-pubsub adapter*
+- [ ] `blob-gcs` create-only writes (`ifGenerationMatch`): needs a port change first. — *source: 2026-11-26 — G0/G1: gcp-auth and blob-gcs*
+- [ ] API response compression on Lambda (only UI assets are compressed). — *source: 2026-11-27 — UI-h Lambda hosting*
+- [ ] Exact filtered trend charts: today they are budgeted walks reporting `complete: false`; exact counts need per-hour per-facet counters in every store. — *source: 2026-11-30 — Issue page: filters drive the trend chart; Solid stale reads*
+- [ ] Verify against current AWS docs that CloudFront OAC `always` signing replaces the viewer `Authorization` header (written from memory). — *source: 2026-11-26 — UI-c: hosting the web UI from the stack config*
+- [ ] Run the opt-in real-STS lane for the AWS IAM bridge (`ERRTRAQ_TEST_AWS_IAM=1`); it has never run. — *source: 2026-11-30 — TI-d: the AWS IAM bridge*
+- [ ] Confirm Cloudflare `cf.tlsClientAuth` fields (`certVerified` values, date format) on a real edge for the token issuer's opt-in mTLS. — *source: 2026-11-30 — TI-g: opt-in mTLS client authentication for the token issuer (D12)*
+- [ ] Confirm Azure managed-identity v1 JWKS discovery (the recipe sets `jwksUri` to the v2 keys URL). — *source: 2026-11-30 — TI-e: workload-identity recipes (GCP, Kubernetes, Azure MI, GitHub, GitLab)*
+- [ ] Token issuer mTLS on Kubernetes against a real Gateway API controller and `TLSRoute`, and a cloud load balancer; decide on certificate-bound tokens (`cnf` `x5t#S256`) and `ssl-passthrough` Ingress setups. — *source: 2026-11-30 — K8s-g: opt-in mTLS for the token issuer on Kubernetes (D12, TI-g follow-up)*
+- [ ] Exercise an unauthenticated NATS server under the chart (the vendored subchart refuses to render without `auth.existingSecret`; needs a chart change). — *source: 2026-11-30 — K-D8: the kubernetes platform is back on `bindings` with presence*
+- [ ] KV run A: the ElastiCache Serverless reader endpoint on port 6380 is not opened by the server security group; open it or document it. — *source: 2026-12-02 — KV real-account runs A, B and D (ElastiCache, MemoryDB, kv-nats on Lambda)*
