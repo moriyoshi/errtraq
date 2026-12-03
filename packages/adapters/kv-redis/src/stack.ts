@@ -28,6 +28,11 @@ const common = {
   keyPrefix: z.string().max(256).optional(),
   /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
   secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
+  /**
+   * Per-request time limit in milliseconds, default 5000 on both transports. On TCP it bounds one
+   * command; a timeout drops the connection and surfaces as unavailable (a write is not retried).
+   */
+  requestTimeoutMs: z.number().int().min(1).max(60000).optional(),
 };
 export const restConfigSchema = z.strictObject({
   transport: z.literal("rest"),
@@ -35,7 +40,6 @@ export const restConfigSchema = z.strictObject({
   endpoint: z
     .url()
     .refine((value) => /^https?:\/\//.test(value), "Expected an http(s) URL"),
-  requestTimeoutMs: z.number().int().min(1).max(60000).optional(),
   ...common,
 });
 /**
@@ -194,6 +198,8 @@ export const infra: InfraDescriptor<RedisKvConfig> = {
 
 interface Common {
   keyPrefix?: string;
+  /** Per-request time limit in milliseconds (default 5000), on REST and on TCP. */
+  requestTimeoutMs?: number;
   /**
    * The secret: a variable reference delivers a secret-store identifier resolved at first use, a
    * runtime environment reference delivers the value itself (Workers `secret_text`).
@@ -203,7 +209,6 @@ interface Common {
 export type RedisRestOptions = Common & {
   transport: "rest";
   endpoint: string;
-  requestTimeoutMs?: number;
 };
 export type RedisTcpOptions = Common & { transport: "tcp" };
 export type RedisKvOptions = RedisRestOptions | RedisTcpOptions;

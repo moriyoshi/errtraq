@@ -121,6 +121,21 @@ describe("kv-redis tcp config: IAM auth", () => {
       true,
     );
   });
+  it("accepts a per-request timeout on TCP as on REST, and bounds it", () => {
+    expect(configSchema.parse({ transport: "tcp" })).not.toHaveProperty(
+      "requestTimeoutMs",
+    );
+    expect(parse({ requestTimeoutMs: 2500 }).success).toBe(true);
+    for (const bad of [0, -1, 1.5, 60001, "5"])
+      expect(parse({ requestTimeoutMs: bad }).success).toBe(false);
+    expect(
+      configSchema.safeParse({
+        transport: "rest",
+        endpoint: "https://kv.example.test",
+        requestTimeoutMs: 2500,
+      }).success,
+    ).toBe(true);
+  });
   it("accepts IAM auth with a host, TLS options and the cluster flag", () => {
     expect(
       parse({

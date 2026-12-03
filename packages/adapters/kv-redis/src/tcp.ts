@@ -11,6 +11,8 @@ import {
   ReconnectStrategyError,
   type RedisClientOptions,
   type RedisClusterOptions,
+  TimeoutError,
+  TimeoutReadError,
 } from "redis";
 import {
   awsIamCredentials,
@@ -38,9 +40,17 @@ import {
   type RedisKvParsedConfig,
 } from "./stack.js";
 
+/**
+ * node-redis command options the transport sets: `timeout` also rejects a command already sent
+ * (`rejectInFlight`), and the client discards the late reply.
+ */
+export interface TcpCommandOptions {
+  timeout: number;
+  rejectInFlight: true;
+}
 export interface TcpClientLike {
   connect(): Promise<unknown>;
-  sendCommand(args: string[]): Promise<unknown>;
+  sendCommand(args: string[], options?: TcpCommandOptions): Promise<unknown>;
   on(event: "error", listener: (error: Error) => void): unknown;
   close(): Promise<unknown>;
   destroy(): unknown;
@@ -75,9 +85,13 @@ export interface TcpTransportOptions {
    */
   maxAgeMs?: number;
   now?: () => number;
+  /** Time limit of one command in milliseconds (default `DEFAULT_REQUEST_TIMEOUT_MS`). */
+  requestTimeoutMs?: number;
   /** Replaces node-redis in tests. */
   connect?: (target: TcpTarget) => TcpClientLike;
 }
+/** The REST transport's default too. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 5000;
 /**
  * A refused `AUTH` (an expired or wrong token) reaches `connect()` wrapped in a reconnect or
  * root-node error that hides the server's reply; recover the reply so it maps to access denied.
@@ -104,6 +118,7 @@ interface ClusterLike {
     firstKey: string,
     isReadonly: boolean,
     args: string[],
+    options?: TcpCommandOptions,
   ): Promise<unknown>;
   on(event: "error", listener: (error: Error) => void): unknown;
   close(): Promise<unknown>;
@@ -168,7 +183,8 @@ export function nodeRedisClient(target: TcpTarget): TcpClientLike {
   }
   return {
     connect: () => cluster.connect(),
-    sendCommand: (args) => cluster.sendCommand(keyOf(args), false, args),
+    sendCommand: (args, options) =>
+      cluster.sendCommand(keyOf(args), false, args, options),
     on: (event, listener) => cluster.on(event, listener),
     close: () => cluster.close(),
     destroy: () => cluster.destroy(),
@@ -249,7 +265,11 @@ export class TcpTransport implements RedisTransport {
     const pending = this.open();
     try {
       const client = await pending;
-      return await client.sendCommand(args.map(String));
+      // Never retried here: a timed-out write may have been applied, so the caller decides.
+      return await client.sendCommand(args.map(String), {
+        timeout: this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+        rejectInFlight: true,
+      });
     } catch (error) {
       if (error instanceof ErrorReply)
         throw this.transientAuth(new RedisReplyError(error.message));
@@ -258,11 +278,13 @@ export class TcpTransport implements RedisTransport {
         error instanceof RedisTransportError
       )
         throw this.transientAuth(error);
-      // A broken connection is dropped, so the next command opens a fresh one.
+      // A broken or stalled connection is dropped, so the next command opens a fresh one.
       void this.discard(pending);
       throw new RedisTransportError(
         "unavailable",
-        "Redis connection failed",
+        error instanceof TimeoutError || error instanceof TimeoutReadError
+          ? "Redis command timed out"
+          : "Redis connection failed",
         undefined,
         { cause: error },
       );
@@ -498,6 +520,9 @@ export function create(
   const transport = new TcpTransport({
     ...source,
     cluster: config.cluster ?? auth !== undefined,
+    ...(config.requestTimeoutMs === undefined
+      ? {}
+      : { requestTimeoutMs: config.requestTimeoutMs }),
     ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
     ...(options.now ? { now: options.now } : {}),
     ...(options.connect ? { connect: options.connect } : {}),

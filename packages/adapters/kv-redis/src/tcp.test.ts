@@ -1,9 +1,10 @@
+import { createServer, type Server } from "node:net";
 import {
   KVAccessDeniedError,
   KVUnavailableError,
 } from "@moriyoshi/errtraq-core/kv";
-import { ErrorReply, ReconnectStrategyError } from "redis";
-import { describe, expect, it } from "vitest";
+import { ErrorReply, ReconnectStrategyError, TimeoutReadError } from "redis";
+import { afterEach, describe, expect, it } from "vitest";
 import { RedisKV } from "./kv.js";
 import {
   REDIS_CA_BINDING,
@@ -15,6 +16,8 @@ import {
 } from "./stack.js";
 import {
   create,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  nodeRedisClient,
   type TcpClientLike,
   type TcpEndpoint,
   type TcpTarget,
@@ -656,5 +659,125 @@ describe("TCP transport auth failures", () => {
     await kv.get("a");
     fail = true;
     await expect(kv.get("a")).rejects.toBeInstanceOf(KVAccessDeniedError);
+  });
+});
+
+describe("TCP transport: per-command timeout", () => {
+  // The fake client rejects like node-redis does with `rejectInFlight`, once the limit it was given passes.
+  const stalled = () =>
+    client(() => {
+      throw new TimeoutReadError(1);
+    });
+  it("hands every command a time limit that also covers a command already sent, 5000 ms by default", async () => {
+    const options: unknown[] = [];
+    const fake = client(() => "v");
+    const sendCommand = fake.sendCommand.bind(fake);
+    fake.sendCommand = (args, opts) => {
+      options.push(opts);
+      return sendCommand(args, opts);
+    };
+    const transport = new TcpTransport({
+      url: async () => "redis://host",
+      connect: () => fake,
+    });
+    await new RedisKV({ transport }).get("a");
+    expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(5000);
+    expect(options).toEqual([{ timeout: 5000, rejectInFlight: true }]);
+  });
+  it("takes the limit from requestTimeoutMs, through create() too", async () => {
+    const options: unknown[] = [];
+    const fake = client(() => "v");
+    const sendCommand = fake.sendCommand.bind(fake);
+    fake.sendCommand = (args, opts) => {
+      options.push(opts);
+      return sendCommand(args, opts);
+    };
+    const kv = create(
+      {
+        config: {
+          transport: "tcp",
+          secretDelivery: "value",
+          requestTimeoutMs: 250,
+        } as never,
+        bindings: { [REDIS_SECRET_BINDING]: "redis://host" },
+        dependencies: {},
+      },
+      { connect: () => fake },
+    );
+    await kv.get("a");
+    expect(options).toEqual([{ timeout: 250, rejectInFlight: true }]);
+  });
+  it("reports a timed-out command as unavailable, drops the connection and never retries a write", async () => {
+    const first = stalled();
+    const second = client(() => "v");
+    const clients = [first, second];
+    const transport = new TcpTransport({
+      url: async () => "redis://host",
+      connect: () => clients.shift() as TcpClientLike,
+    });
+    const kv = new RedisKV({ transport });
+    const error = await kv.increment("n", 1).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(KVUnavailableError);
+    // One INCR was sent, and the stalled connection is destroyed rather than reused.
+    expect(first.sent).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.destroyed).toBe(1);
+    expect(second.sent).toEqual([]);
+    expect(await kv.get("a")).toBe("v");
+    expect(second.sent).toEqual([["GET", "a"]]);
+  });
+  describe("against a server that stops answering", () => {
+    let server: Server | undefined;
+    afterEach(async () => {
+      await new Promise((resolve) =>
+        server ? server.close(resolve) : resolve(0),
+      );
+    });
+    // Answers the node-redis handshake, then reads GET and EVAL (increment) without ever replying.
+    const listen = async () => {
+      const seen: string[] = [];
+      server = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.on("data", (data) => {
+          for (const match of String(data).matchAll(
+            /HELLO|CLIENT\r\n\$\d+\r\n(\w+)|\$4\r\nEVAL|\$3\r\nGET/g,
+          )) {
+            if (match[0] === "HELLO")
+              socket.write("%1\r\n+server\r\n+redis\r\n");
+            else if (match[0].startsWith("CLIENT"))
+              socket.write(
+                match[1] === "MAINT_NOTIFICATIONS" ? "-ERR no\r\n" : "+OK\r\n",
+              );
+            else seen.push(match[0].slice(-4).trim());
+          }
+        });
+      });
+      await new Promise<void>((resolve) =>
+        (server as Server).listen(0, "127.0.0.1", resolve),
+      );
+      return {
+        seen,
+        url: `redis://127.0.0.1:${((server as Server).address() as { port: number }).port}`,
+      };
+    };
+    it("rejects with the unavailable error after the limit, without retrying the write", async () => {
+      const { url, seen } = await listen();
+      const transport = new TcpTransport({
+        url: async () => url,
+        requestTimeoutMs: 100,
+        connect: nodeRedisClient,
+      });
+      const kv = new RedisKV({ transport });
+      const started = Date.now();
+      await expect(kv.increment("n", 1)).rejects.toBeInstanceOf(
+        KVUnavailableError,
+      );
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(seen).toEqual(["EVAL"]);
+      // The stalled connection was dropped: the next command reconnects, sends once, and times out alone.
+      await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+      expect(seen).toEqual(["EVAL", "GET"]);
+      await transport.close();
+    }, 10000);
   });
 });
