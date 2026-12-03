@@ -14,7 +14,9 @@ reference this directory. Nothing under `infra/fixtures` is generated into or im
   authentication required end to end (`default_auth_scheme = "IAM_AUTH"`: the proxy logs in to the
   instance as the IAM user, so IAM-only users such as the store's work through it), its own IAM role
   that reads only the master secret and may `rds-db:connect` to this instance, default target group
-  targeting the instance.
+  targeting the instance. Its CloudWatch log group `/aws/rds/proxy/<name>` is managed here
+  (`proxy_log_retention_days`, default 7), because RDS Proxy would otherwise create it outside
+  Terraform and leave it behind on destroy.
 - Security groups: the database accepts TCP 5432 from the Lambda security group and the proxy
   security group only; the proxy accepts 5432 from the Lambda security group only.
 - Every taggable resource carries `errtraq:fixture = rds-postgres` plus the `tags` input, so teardown

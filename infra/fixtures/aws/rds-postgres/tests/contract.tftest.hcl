@@ -96,6 +96,10 @@ run "database_hardening" {
     error_message = "proxy requires TLS and IAM auth"
   }
   assert {
+    condition     = aws_cloudwatch_log_group.proxy[0].name == "/aws/rds/proxy/${var.name_prefix}" && aws_cloudwatch_log_group.proxy[0].retention_in_days == 7
+    error_message = "the proxy log group is managed, named after the proxy, and expires"
+  }
+  assert {
     condition     = aws_db_proxy_target.this[0].db_instance_identifier == aws_db_instance.this.identifier
     error_message = "proxy targets the instance"
   }
@@ -145,7 +149,7 @@ run "proxy_off" {
     error_message = "proxy outputs are null"
   }
   assert {
-    condition     = length(aws_db_proxy.this) == 0 && length(aws_security_group.proxy) == 0 && length(aws_iam_role.proxy) == 0 && length(aws_vpc_security_group_ingress_rule.database_from_proxy) == 0
+    condition     = length(aws_db_proxy.this) == 0 && length(aws_cloudwatch_log_group.proxy) == 0 && length(aws_security_group.proxy) == 0 && length(aws_iam_role.proxy) == 0 && length(aws_vpc_security_group_ingress_rule.database_from_proxy) == 0
     error_message = "no proxy resources"
   }
 }

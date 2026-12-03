@@ -14,6 +14,7 @@ locals {
   subnet_ids     = local.create_network ? aws_subnet.private[*].id : var.subnet_ids
   lambda_sg_id   = var.lambda_security_group_id != null ? var.lambda_security_group_id : aws_security_group.lambda[0].id
   family         = "postgres${var.engine_version}"
+  proxy_name     = var.name_prefix
 }
 
 # ---- network (created mode) ----
@@ -271,9 +272,18 @@ resource "aws_iam_role_policy" "proxy_secret" {
   role   = aws_iam_role.proxy[0].id
   policy = data.aws_iam_policy_document.proxy_secret[0].json
 }
+# RDS Proxy writes to /aws/rds/proxy/<proxy name> and creates that group itself when it is absent,
+# outside Terraform, so it survives the proxy's destroy. Owning it here (created first through the
+# proxy's depends_on) makes RDS adopt it and `terraform destroy` remove it.
+resource "aws_cloudwatch_log_group" "proxy" {
+  count             = var.create_proxy ? 1 : 0
+  name              = "/aws/rds/proxy/${local.proxy_name}"
+  retention_in_days = var.proxy_log_retention_days
+  tags              = local.tags
+}
 resource "aws_db_proxy" "this" {
   count                  = var.create_proxy ? 1 : 0
-  name                   = var.name_prefix
+  name                   = local.proxy_name
   engine_family          = "POSTGRESQL"
   require_tls            = true
   default_auth_scheme    = "IAM_AUTH"
@@ -287,7 +297,7 @@ resource "aws_db_proxy" "this" {
     iam_auth    = "REQUIRED"
     secret_arn  = aws_db_instance.this.master_user_secret[0].secret_arn
   }
-  depends_on = [aws_iam_role_policy.proxy_secret]
+  depends_on = [aws_iam_role_policy.proxy_secret, aws_cloudwatch_log_group.proxy]
 }
 resource "aws_db_proxy_default_target_group" "this" {
   count         = var.create_proxy ? 1 : 0

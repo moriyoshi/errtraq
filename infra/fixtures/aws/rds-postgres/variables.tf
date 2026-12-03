@@ -53,6 +53,15 @@ variable "create_proxy" {
   description = "Create an RDS Proxy in front of the instance."
   default     = true
 }
+variable "proxy_log_retention_days" {
+  type        = number
+  description = "Retention in days of the Terraform-managed /aws/rds/proxy/<name> log group (only with create_proxy)."
+  default     = 7
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.proxy_log_retention_days)
+    error_message = "proxy_log_retention_days must be a CloudWatch-supported retention period."
+  }
+}
 variable "vpc_cidr" {
   type        = string
   description = "CIDR of the created VPC (created mode only)."
