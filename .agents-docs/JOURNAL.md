@@ -384,3 +384,28 @@ dev`/`preview` only (shell variables win; its `VITE_*` values beat `.env.develop
   checked with a build that has no trace of the dev port.
 - Verified end to end with `ERRTRAQ_PORT=8797`: a bare `pnpm seed:ui` seeded 37 issues, the Vite proxy reached 8797, and
   `import.meta.env` carried the 8797 issuer and neither the DSN nor the JWT.
+
+## 2026-12-04 — TODO sweep: stale items, archive grace floor, Redis timeout
+
+`tackle-todos` over 136 open items and 15 code comments; the list is in
+`.agents-workspace/tmp/consolidated-todos.md`. About 95 items are owner-run real-account checks or owner decisions and
+were left alone. A read-only check found 7 stale: 4 code comments (the M2b "local module generation" lines, the M0b
+CLI line, an M3 guard comment with no guard left, the M6g queue consumer note) and 3 `TODO.md` items (KV-2/KV-4 done,
+no tracked DynamoDB stress runner, the ElastiCache 6380 port documented as unneeded). Fixed, with four Sonnet agents
+reviewed and committed here:
+
+- Workers archive: the native store's own snapshot expiry used `orphanGraceMinutes` raw, while only the cron sweep was
+  clamped to the lease floor. The platform now computes the floor once and passes it as the `orphanGraceFloorMs`
+  binding. The workers smoke now appends and reads through the native R2 archive in workerd.
+- kv-redis TCP `requestTimeoutMs`. node-redis 6.4.0 has a native `timeout` plus `rejectInFlight`, which rejects a
+  command already sent and discards the late reply, so no race is needed. A stall during the `HELLO` handshake is
+  not covered (tracked).
+- The Lambda cron handler throws on a missing or unknown job, so the Errors alarm fires; EventBridge's two retries
+  of the no-op are accepted.
+- The `rds-postgres` fixture owns the RDS Proxy log group.
+
+Found on the way: `pnpm test:d1` had failed since df3b1a5 (schema version 9 updated one assertion of four); the
+default `pnpm test` does not run it, so nothing caught it (fixed in dc30fc9). Flagged for the owner as design work:
+DuckDB bearer and OAuth2 attach, project-settings retention validation, admin through RDS Proxy, a `hardErase` file
+cap, the orphan sweep's per-tick bound, subject-index removal on archive, `roleUsers` checked against requirements,
+alert last-fired time, and distinct-user counts.
