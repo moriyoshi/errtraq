@@ -11,7 +11,7 @@ The infra model is how a stack config becomes a validated, derived deployment vi
 - Resolved stack data is detached and recursively frozen, except Zod schema instances (freezing a Zod 4 schema blocks lazy method initialization). Adapter schema validation is never repeated on a resolved stack (config schemas can transform input, so re-validation can reject a valid stack); resolved copies carry a marker and are rejected with a clear error.
 - Physical function ids are the split role name or `shared`, ordered by the core role table; settings on shared roles merge only when overlapping values agree.
 - Core owns port requirements and topic routes; adapters name resource purposes, supported capabilities, policy outputs and capability-specific bindings without naming roles.
-- Reserved topics: `ingest` (existing), `archive.project`, `notifications`. The local stack enables no cron jobs (reserved topics and the three core cron jobs do not imply implemented M4 handlers).
+- Reserved topics: `ingest` (existing), `archive.project`, `notifications`; local routing uses one physical in-memory queue. The local stack enables no cron jobs (reserved topics and the three core cron jobs do not imply implemented M4 handlers).
 
 ## Details
 

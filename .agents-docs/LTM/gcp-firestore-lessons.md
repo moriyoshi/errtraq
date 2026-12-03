@@ -11,7 +11,7 @@ Lessons from running `store-firestore` under the UI emulation suites, the issue 
 - Per-issue bucket, facet-value and per-key-total documents are updated inside the event transaction, which makes distinct-value totals exact, including grouped retries.
 - The Firestore REST client measures the encoded commit JSON including the transaction token and the store rejects at 9 MiB before sending; the issue document is also checked.
 - A group that cannot fit, and all later group records, retry until the DLQ (owner decision, matching ARCHITECTURE.md), not acknowledged.
-- The Cloud Run log level is the platform setting `logLevel`, delivered as the reserved `ERRTRAQ_LOG_LEVEL` to every service; the FS-load abort and redelivery counts are logged at `warn`, so load runs must keep `info` or `debug`.
+- The Cloud Run log level is the platform setting `logLevel`, delivered as the reserved `ERRTRAQ_LOG_LEVEL` to every service (an unknown runtime value falls back to `info` with one warning); the FS-load abort and redelivery counts are logged at `warn`, so load runs must keep `info` or `debug`.
 
 ## Details
 
