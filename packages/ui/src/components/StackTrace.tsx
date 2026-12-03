@@ -89,7 +89,7 @@ function Frames(props: { frames: readonly Frame[] }) {
   return (
     <div>
       <Show when={hasLibraryFrames()}>
-        <label class="toggle">
+        <label class="frames-toggle">
           <input
             type="checkbox"
             checked={all()}
