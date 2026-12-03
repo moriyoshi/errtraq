@@ -26,11 +26,11 @@ below are the first implementation round; the Milestones table records what was 
 ## Layering
 
 ```
-L4  Entrypoints      lambda handler | worker fetch/queue/scheduled | node server (standalone) | cloud run
+L4  Entrypoints      lambda handler | worker fetch/queue/scheduled | node server (standalone, kubernetes pods) | cloud run
 L3  Apps (Hono)      ingest app | api app | queue-consumer | cron jobs      (Web-standard Request/Response)
 L2  Core services    Ingest, Normalize, Grouping, Symbolication, IssueQuery, EventQuery(federated), Archival, Retention
 L1  Ports            ActiveStore, Queue, BlobStore, ArchiveStore, KV, Clock/Id/Logger (+ a static cron job table)
-L0  Adapters         sqlite/pg/mysql/d1/libsql/dynamodb/firestore · memory/sqs/cf-queues/pubsub · fs/s3/r2/gcs · iceberg-rest (+ KV: memory/dynamodb/firestore/d1/redis)
+L0  Adapters         sqlite/pg/mysql/d1/libsql/dynamodb/firestore · memory/sqs/cf-queues/pubsub/nats · fs/s3/r2/gcs · iceberg-rest (+ KV: memory/dynamodb/firestore/d1/redis/nats)
 ```
 
 Rules: `core` depends only on ports and Web-standard APIs (fetch, WebCrypto, streams) — no
@@ -65,7 +65,7 @@ stacks/            example stack configs: local*.ts, aws-dynamodb*.ts, cloudflar
 docker/archive/    compose for the archive lane: Postgres, Lakekeeper, winterbaume (AWS emulator: S3, path-style), a DuckDB runner;
                    the other lanes (postgres, mysql, redis, libsql, GCP, Cloudflare) are started by their `scripts/*` runners
 ```
-Planned or dropped, with no package: `queue-redis`, `queue-nats`, `queue-cloudtasks` (dropped), `queue-servicebus`,
+Planned or dropped, with no package: `queue-redis`, `queue-cloudtasks` (dropped), `queue-servicebus`,
 `blob-azure`, and a Vercel platform (M8, on request only; see the Milestones table).
 
 ## Ports (L1) — the key design choices
@@ -976,7 +976,9 @@ record is published, since the record handler commits after the ingest ack). The
 `subjectIndex` names the suppression secret, the peppers and the write pepper, and per field the
 index (`hmac` / `none`) and storage mode (`raw` default, `reduced` stores the digest, `drop`).
 `ErasureSuppression` is keyed by the reducer's keys. Queues declare `retentionSec` for the D8 rule.
-The standalone platform wires erasure end to end, and so do AWS Lambda and Cloud Run (M4k3).
+The standalone platform wires erasure end to end, and so does every function platform and the Kubernetes
+platform (M4k3 for Lambda and Cloud Run; the native-engine erasure of M6l on Workers; the `archive` workload on
+Kubernetes).
 M4k3: a function platform builds the same runtime (`createSubjectRuntime`) in every function whose roles
 use it (`api`, `consumer`, `record`, and the function hosting `erasure-worker`), reading the peppers and
 the suppression secret through the platform's secret source (Secrets Manager, Secret Manager); the stack's
@@ -1141,6 +1143,9 @@ control read, write and delete. Lambda can use operator-provided subnet and secu
 private functions need NAT or suitable service endpoints for their AWS API calls. AWS runtime
 adapters and deployed secret sources are implemented; the first real AWS deployment passed.
 Further AWS verification and remaining M3 work are tracked in the agent documents.
+The generated roots require the `hashicorp/aws` provider `>= 6.32.1, < 7.0` (the first release that no longer
+plans spurious GSI churn on dynamic indexes), except `lambda-app`, which needs `>= 6.73.0` for the `nodejs26.x`
+runtime; `pnpm infra:validate` runs every root at 6.32.1 and 6.73.0.
 
 ### Web UI hosting (UI-c)
 
@@ -1382,8 +1387,8 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   and (unlike `bootstrap`) always HTTP-exposed on its own origin. Its requirement rows are one line: `signer` / `sign`.
   No store, queue, blob, KV or archive row exists for it, so on every platform it holds the signer and nothing else.
   The `signer` selection and the role exist together (validation rejects either alone) and only on platforms whose
-  manifest sets `supportsIssuer` (Lambda, Cloud Run, Workers; standalone serves the issuer from its `tokenIssuer`
-  setting and a key file, Kubernetes does not run it).
+  manifest sets `supportsIssuer` (Lambda, Cloud Run, Workers, Kubernetes; standalone serves the issuer from its
+  `tokenIssuer` setting and a key file).
 * **Settings** (`tokenIssuer`: `publicUrl`, lifetimes, clients) are platform config, validated by the same core
   functions as on standalone, and delivered as one JSON value (`ERRTRAQ_ISSUER_CONFIG`) to the issuer function only.
   `iss` and `aud` come from the stack's `errtraq` issuer entry, so the API and the issuer cannot disagree.
@@ -1444,7 +1449,7 @@ need no further grants and the administrator credentials are used only for role 
 Selecting an archive on a function platform adds a seventh, always-split function role, `archive`
 (validation adds it to the platform's roles the way grouped recording adds `record`; naming it
 without an archive is an error). It runs the per-project archival worker, the archive planner and
-the archive-side housekeeping and erasure (the handler exists since M4j; scheduling and wiring on platforms is `TODO(M4k)`), because the DuckDB engine, the
+the archive-side housekeeping and erasure (scheduled as the `erasure-worker` job when the stack has a `subjectIndex`, M4k3), because the DuckDB engine, the
 per-project lease and every archive write grant belong in one place. Core routes accordingly, only
 on function platforms (the single-process platform keeps hosting everything in one process):
 
@@ -1585,7 +1590,7 @@ Adapters: `store-firestore` (native Firestore, the DynamoDB design transposed: p
 indexes and field exemptions generated from the adapter, optional TTL policies; `recordEvents` supported) and `kv-firestore`
 (a database of its own, counters by transaction), both over `firestore-rest` (REST, fetch only); `store-sql` Postgres in Cloud SQL
 mode (IAM database authentication with the service account as a `CLOUD_IAM_SERVICE_ACCOUNT` user, TCP with a per-instance CA
-or the unix socket); `queue-pubsub`; `blob-gcs` (the JSON API over fetch, no HMAC keys). `gcp-auth` supplies access tokens
+or the unix socket; the TLS `serverName` is operator-supplied, the adapter does not read DNS names from the Admin API); `queue-pubsub`; `blob-gcs` (the JSON API over fetch, no HMAC keys). `gcp-auth` supplies access tokens
 (metadata server, service account key, impersonation), the IAM signer and ID-token verification. Secrets come from Secret
 Manager through the platform's `SecretSource`. Modules are `infra/modules/google/{gcs,pubsub,firestore,cloudsql-iam-access,
 cloud-run-app,artifact-registry}`; project and region are always explicit stack inputs, never defaulted, and the provider
@@ -1609,7 +1614,57 @@ listed in `infra/modules/google/lakekeeper-firestore/README.md` and `docs/conten
 The design record is `.agents-docs/GCP_PLAN.md`; the emulator gaps are `.agents-docs/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
 2026-11) deployed Firestore and Cloud SQL stacks with six split roles and grouped recording to a real project: ingest through
 record, push token and ingress behaviour, Cloud SQL IAM and the per-instance CA, and the Firestore TTL lag (about 14 hours, so TTL
-is a backstop only) were observed; the runs are in `JOURNAL.md`.
+is a backstop only) were observed; the runs are recorded in `.agents-docs/LTM/gcp-real-runs-g8.md`.
+
+### Kubernetes platform (K8s-a to K8s-g)
+
+`packages/platforms/kubernetes` plus the hand-written Helm chart `infra/helm/errtraq` run the roles as long-lived pods.
+`errtraq infra generate` writes the chart's values from the stack; the chart renders
+a Deployment per workload, a CronJob per cron job, and a bootstrap Job. A workload whose only role is `cron` gets no
+Deployment, since CronJobs borrow its command, environment and secrets. Backing services are the operator's: `queue-nats`
+(JetStream), a SQL store (Postgres first), S3-compatible blobs and a KV; the chart also vendors quick-start subcharts for
+Postgres, Valkey, NATS and an S3 store, which are not for production.
+
+* **Authorization.** `authorization: "bindings"` with `bindingAuthorization: "presence"` and `presenceBindingKinds: ["env"]`:
+  an environment or secret binding proves a role's use of a resource, as on Workers, and a queue producer binding may be of
+  that kind. NATS queue names are literals, accepted through the platform's `literalQueueNamePattern`.
+* **Bootstrap.** By default a Helm `pre-install,pre-upgrade` hook, so the store is migrated before pods that need it become
+  ready. A hook runs before any release resource exists, so with the quick-start subcharts `bootstrap.hook: false` renders
+  it as an ordinary resource that retries until the database answers.
+* **Probes** listen on a second port, so no public route exposes them; `/ready` reads the store, KV and blob store (the
+  blob probe key must lie inside a purpose the blob adapter delivers, `cron/ready`). Pods start in parallel, so a first
+  `ENOTFOUND` from a not yet ready headless Service is a start-up race that the Job or kubelet retry absorbs.
+* **Archive.** The platform sets `dedicatedArchiveRole`, so an `archive` workload exists on a long-lived platform too (the
+  archive jobs leave `cron`), and it runs under workload identity only: no static cloud key reaches an archive pod
+  (`Binding.withheldFrom` keeps the blob key pair away from it, and `blob-s3` takes credentials from the
+  `credentialProvider` of `aws-signing`: IRSA, EKS Pod Identity, or a projected audience-bound token exchanged with AWS STS).
+  With an archive the event bucket must be on AWS S3 (a GCS warehouse is refused, and Lakekeeper vended credentials are not
+  wired). The `api` workload of an archive stack uses the archive image too, because federated queries run the engine in
+  the API process; the default ServiceAccount token is mounted on no pod except an opted-in issuer.
+* **Issuer.** The `issuer` role is supported, with its own NetworkPolicy; mTLS client authentication terminates in the pod
+  from Secret-mounted files.
+* **Per-role database users** (next section) apply here, with the chart giving each dedicated workload its own credential.
+* **Verification.** The lane installs the chart with the quick-start subcharts into a run-named namespace of a configured
+  local cluster (context and image delivery are configuration, never the current context). Archive pods are not started
+  there, because a local cluster has no workload identity: the lane renders the archive release and applies it with a
+  server-side dry run. See "Opt-in and emulated lanes".
+
+### Per-role database users (K-D7)
+
+Capabilities cannot tell the roles that share a grant apart (the consumer, API and cron roles all hold store `read`), so
+core carries two binding flags: `Binding.dedicatedTo` delivers a credential only to a function whose roles are exactly
+that role (and to bootstrap, which provisions it), and `withheldWhenDedicated` removes the shared credential from such a
+function. A function hosting several roles keeps the shared one. On Postgres each of the seven roles can then connect as
+its own least-privilege user: bootstrap creates the users and re-grants the matrix on every migration from a static
+table in `store-sql` (`rolePrivileges(role, { archive })`, revoking first so stray grants converge; the stack shape
+matters because, for example, cron keeps only bundle cleanup when an archive exists). Ingest holds `select` on `keys` and
+nothing else, which is why an ingest-only workload probes readiness with a key read rather than a project list. An
+existing role with excess attributes is refused, and bootstrap refuses to continue when `PUBLIC` could still create in
+schema `public`. The forms are `secret` mode (Kubernetes, Lambda, Cloud Run), RDS `iam` (one `rds-db:connect` per user
+through `InfraDescriptor.rolePolicies`, users created through the `rds_iam` role) and Cloud SQL (the shared member's
+blanket grants are narrowed per user). Workers has no per-role users. Only the Kubernetes lane has run the forms against
+a live database; no cloud account has run the Lambda, Cloud Run, RDS or Cloud SQL forms. The matrix and the open items are in
+`.agents-docs/PER_ROLE_DB_USERS.md`.
 
 ## Milestones
 
@@ -1625,7 +1680,8 @@ is a backstop only) were observed; the runs are in `JOURNAL.md`.
 | **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; the archive tier came later (M7g2) | Second cloud |
 | **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
 | **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. M7g2 done locally (2026-12-01; the Cloud Run archive role on lakekeeper-firestore, D9: native engine, GCS `BlobStore`, catalog module, `composeRoleWorkers`; the BigLake probe M7g1 stays prepared and unrun). Open: the real-project checks of M7g2 and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
-| **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented and offline-verified (K8s-b queue-nats, K8s-c platform, chart, values generator, `pnpm helm:check`); the cluster lane (K8s-d, kind or k3d) is pending, then K8s-e (per-role DB users: ingest, consumer, record and notifier done, see `.agents-docs/PER_ROLE_DB_USERS.md`; KEDA values, issuer and archive roles, unsigned `proxyAuth`, `bindings` authorization). See `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
+| **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented, offline-verified (`pnpm helm:check`) and passing the local-cluster lane (K8s-d, `pnpm test:k8s-emulated`, run on a local k3s); K8s-e added per-role database users on every role, the `issuer` role (with opt-in mTLS) and the `archive` role under workload identity, and the platform is on `bindings` authorization with presence (K-D8). No real EKS or GKE cluster has run it, and the archive pods are only dry-run against a local API server. See "Kubernetes platform" and `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
+| **Post-M7** | Done (2026-11 to 12): the token issuer (TI-a to TI-g), managed KV stack forms (ElastiCache Serverless, MemoryDB, Memorystore) with the durable KV group and `kv-nats`, the ALB exposure of the Lambda platform, per-role database users, and the real-account runs KV A to D and ALB-b 1 to 3 | Machine clients, managed KV, existing load balancers, least privilege |
 | **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |
 
 First implementation round = **M0–M2** (plus `git init`).

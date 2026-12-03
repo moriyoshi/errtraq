@@ -7,7 +7,7 @@ M2b delivered the AWS adapter infra descriptors, the hand-written HCL modules un
 ## Key Facts
 
 - Both DynamoDB selections (store and KV) use the same module with distinct purposes. S3 uses one bucket with an `archive-staging/` purpose and separate policy outputs. Per-topic SQS mode declares three queues but only topics enabled by core get triggers.
-- AWS provider: 6.28 added Lambda URL invoke permission support; 6.29 added DynamoDB GSI `key_schema` but crashes validating dynamic GSIs; the practical minimum is 6.30. The opt-in gate pins 6.30.0 and 6.73.0 and fails on deprecation warnings.
+- AWS provider: 6.28 added Lambda URL invoke permission support; 6.29 added DynamoDB GSI `key_schema` but crashes validating dynamic GSIs; 6.30 was the practical minimum at M2b. The current floor is `>= 6.32.1` (`MIN_AWS` in `packages/infra-gen/src/index.ts`, the modules' `versions.tf`), with `lambda-app` at `>= 6.73.0`; `scripts/infra-validate.mjs` validates at 6.32.1 and 6.73.0 and fails on deprecation warnings.
 - Lambda function URLs use public `NONE` authorization for ordinary Sentry clients and rely on errtraq's application authentication. Secret bindings are Secrets Manager ARNs.
 - Mutation catalog: 20 module mutations (the review prose said 21; 20 distinct were listed) plus 5 generated-root mutations, all detected.
 - Inline policy size: the largest sampled per-topic stack was about 2440 characters (with logging, no secrets); a Terraform precondition enforces the real 10240-character limit.
