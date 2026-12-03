@@ -108,7 +108,7 @@ try {
       `Workers smoke failed: HTTP ${response.status}; requests ${seen.join(",")}`,
     );
   console.log(
-    "PASS workerd executes signed S3, SQS producer and delayed push, and DynamoDB requests against local fake services",
+    "PASS workerd executes signed S3, SQS producer and delayed push, and DynamoDB requests against local fake services, and the native R2 archive appends and reads over an in-memory catalog",
   );
 } finally {
   await mf?.dispose();

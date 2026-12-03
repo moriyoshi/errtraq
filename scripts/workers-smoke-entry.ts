@@ -1,3 +1,6 @@
+import { fakeCatalog } from "../packages/adapters/archive-iceberg/src/native/test-support/fake-catalog.js";
+import { fakeR2 } from "../packages/adapters/archive-iceberg/src/native/test-support/fake-r2.js";
+import { create as createArchive } from "../packages/adapters/archive-iceberg/src/workers.js";
 import { S3BlobStore } from "../packages/adapters/blob-s3/src/runtime.js";
 import { DynamoKV } from "../packages/adapters/kv-dynamodb/src/runtime.js";
 import { SqsQueue } from "../packages/adapters/queue-sqs/src/runtime.js";
@@ -75,6 +78,45 @@ export default {
     );
     if (result.batchItemFailures[0]?.itemIdentifier !== "id")
       throw new Error("Unexpected queue failure result");
+    // The native Workers archive (`r2CatalogArchive`): built from its delivered bindings over an
+    // in-memory R2 bucket and Iceberg REST catalog (no network), then a write and a read, which
+    // run the Parquet and Avro writers and readers in workerd.
+    const catalog = fakeCatalog({ refuseMetricsProperties: true });
+    const archive = createArchive({
+      config: { accountId: "0123456789abcdef0123456789abcdef" },
+      environment: {
+        ERRTRAQ_ARCHIVE_BUCKET: "wh",
+        ERRTRAQ_ARCHIVE_CATALOG_URI: "http://fake.test",
+        ERRTRAQ_ARCHIVE_WAREHOUSE: "w",
+      },
+      bindings: {
+        ERRTRAQ_ARCHIVE_R2: fakeR2().bucket,
+        ERRTRAQ_ARCHIVE_CATALOG_TOKEN: "token",
+        fetch: catalog.handler,
+        orphanGraceFloorMs: 1_200_000,
+      },
+      dependencies: {},
+    } as unknown as Parameters<typeof createArchive>[0]);
+    await archive.append({
+      batchId: "b1",
+      dayRange: ["2024-03-01", "2024-03-01"],
+      rows: [
+        {
+          projectId: "p1",
+          eventId: "e1",
+          issueId: "i1",
+          timestamp: "2024-03-01T00:00:01.000Z",
+          receivedAt: "2024-03-01T00:00:01.000Z",
+          level: "error",
+          tags: {},
+          event: { event_id: "e1" },
+        },
+      ],
+    } as unknown as Parameters<typeof archive.append>[0]);
+    if (!(await archive.hasBatch("b1", ["2024-03-01", "2024-03-01"] as never)))
+      throw new Error("The archive lost the batch it appended");
+    if (!(await archive.getEvent("p1" as never, "e1" as never)))
+      throw new Error("The archive cannot read the event it appended");
     return new Response("ok");
   },
 };

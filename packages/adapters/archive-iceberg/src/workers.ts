@@ -43,6 +43,13 @@ export interface NativeArchiveBindings {
   locations?: LocationMapper;
   /** Replaces the R2 binding (tests over other object stores). */
   blobs?: BlobStore;
+  /**
+   * The least orphan grace the platform allows, in milliseconds: the lease an archive run holds
+   * plus a margin (the Cloudflare platform sets it from its invocation budget). A configured
+   * `orphanGraceMinutes` below it is raised to it, so `expireSnapshots` never deletes a file an
+   * in-flight run just uploaded. Absent: the configured grace stands.
+   */
+  orphanGraceFloorMs?: number;
 }
 
 function required(
@@ -207,7 +214,10 @@ export function create(
     formatVersion: config.formatVersion,
     // R2 Data Catalog refuses the metrics properties; keep its compaction off (the runbook).
     metricsProperties: false,
-    orphanGraceMs: config.orphanGraceMinutes * 60_000,
+    orphanGraceMs: Math.max(
+      config.orphanGraceMinutes * 60_000,
+      bindings.orphanGraceFloorMs ?? 0,
+    ),
     // One isolate serves many requests: share what lookups read (the table head is still loaded
     // per lookup). 16 MB of the isolate's 128 MB, and a minute.
     readCache: WORKERS_READ_CACHE,

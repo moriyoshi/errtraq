@@ -165,6 +165,27 @@ export function retryableInitialization<T>(
 export const ORPHAN_GRACE_MARGIN_MS = 10 * 60 * 1000;
 /** The cron budget when the script sets no limit: a scheduled invocation may run for minutes. */
 export const DEFAULT_CRON_BUDGET_MS = 300_000;
+/** The archive role's invocation budget: its own setting, else the function's, else the cron default. */
+export function archiveTimeoutBudgetMs(
+  options: Pick<
+    HandlerOptions,
+    "archiveInvocationTimeoutMs" | "invocationTimeoutMs"
+  >,
+): number {
+  return (
+    options.archiveInvocationTimeoutMs ??
+    options.invocationTimeoutMs ??
+    DEFAULT_CRON_BUDGET_MS
+  );
+}
+/**
+ * The least age of an archive object anything may delete as an orphan: the lease an archive run
+ * holds (twice its budget) plus a margin. Both the cron sweep and the store's own snapshot expiry
+ * clamp their configured grace to it, so a file an in-flight run just uploaded is never deleted.
+ */
+export function archiveOrphanGraceFloorMs(archiveTimeoutMs: number): number {
+  return ARCHIVE_LEASE_FACTOR * archiveTimeoutMs + ORPHAN_GRACE_MARGIN_MS;
+}
 /** Expired KV rows removed per `bundle-cleanup` tick (every 15 minutes). */
 const KV_SWEEP_LIMIT = 500;
 /**
@@ -304,10 +325,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
   // D6: the archive role hosts the per-project worker, which also supplies the lease discipline of
   // the housekeeping and erasure jobs. Its budget is the invocation it runs in (a queue consumer
   // or a scheduled run), never the 30 s of a request.
-  const archiveTimeoutMs =
-    options.archiveInvocationTimeoutMs ??
-    options.invocationTimeoutMs ??
-    DEFAULT_CRON_BUDGET_MS;
+  const archiveTimeoutMs = archiveTimeoutBudgetMs(options);
   const archival =
     roles.includes("archive") &&
     adapters.archive &&
@@ -526,7 +544,7 @@ function defaultCron(
   const sweepOrphans = archive?.sweepOrphans?.bind(archive);
   const graceMs = Math.max(
     options.archiveOrphanGraceMs ?? 0,
-    ARCHIVE_LEASE_FACTOR * archiveTimeoutMs + ORPHAN_GRACE_MARGIN_MS,
+    archiveOrphanGraceFloorMs(archiveTimeoutMs),
   );
   const handler = createCronHandler(
     log,

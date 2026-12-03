@@ -13,6 +13,8 @@ import {
   type SubjectIndexFactory,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
+  archiveOrphanGraceFloorMs,
+  archiveTimeoutBudgetMs,
   createHandler,
   type QueueBatchLike,
   type ScheduledControllerLike,
@@ -80,6 +82,8 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
     const strings = stringEnvironment(env);
     const logger = createLevelLogger(strings[LOG_LEVEL_ENV], console);
     const secretSource = createWorkerSecretSource(env);
+    // One budget for the archive role: the handler's lease and the grace its store may not go under.
+    const archiveTimeoutMs = archiveTimeoutBudgetMs({});
     const built = await constructDeployedPlan(
       definition.plan,
       strings,
@@ -90,7 +94,16 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
       },
       logger,
       secretSource,
-      () => resourceBindings(env),
+      (selection) => ({
+        ...resourceBindings(env),
+        // The archive store's own orphan grace (snapshot expiry) is raised to the same floor the
+        // cron sweep uses (D6), so an upload of an in-flight run is never deleted.
+        ...(selection.kind === "archive"
+          ? {
+              orphanGraceFloorMs: archiveOrphanGraceFloorMs(archiveTimeoutMs),
+            }
+          : {}),
+      }),
     );
     try {
       const adapters = Object.fromEntries(
@@ -168,6 +181,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           rateRejection: definition.plan.rateRejection,
           rateLimit: cloudflareRateLimit(strings[INGEST_RATE_LIMIT_ENV]),
           adapters,
+          archiveInvocationTimeoutMs: archiveTimeoutMs,
           ...(definition.plan.subjectIndex
             ? {
                 subjectIndex: definition.plan.subjectIndex,

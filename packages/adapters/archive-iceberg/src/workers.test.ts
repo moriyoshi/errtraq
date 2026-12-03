@@ -239,6 +239,55 @@ describe("the native archive on Workers", () => {
   });
 });
 
+describe("the orphan grace of the snapshot expiry on Workers", () => {
+  const MINUTE = 60_000;
+  const start = Date.parse("2024-03-01T00:00:00.000Z");
+  /** Is an object of a lost attempt, `ageMs` old, deleted by `expireSnapshots`? */
+  async function orphanDeletedAt(
+    ageMs: number,
+    config: Partial<NativeConfig>,
+    extra: Partial<NativeArchiveBindings> = {},
+  ): Promise<boolean> {
+    let now = start;
+    const { store, r2 } = rig(config, { now: () => now, ...extra });
+    await store.append({
+      batchId: "b1",
+      dayRange: ["2024-03-01", "2024-03-01"] as never,
+      rows: [event("e1")],
+    });
+    const orphan = `errtraq/events/data/received_at_day=2024-03-01/${objectNonce(start)}.parquet`;
+    r2.objects.set(orphan, { bytes: new Uint8Array([1]) });
+    now += ageMs;
+    await store.expireSnapshots(new Date(now).toISOString() as never);
+    return !r2.objects.has(orphan);
+  }
+
+  it("keeps the configured default of 60 minutes when the platform sets no floor", async () => {
+    expect(await orphanDeletedAt(59 * MINUTE, {})).toBe(false);
+    expect(await orphanDeletedAt(61 * MINUTE, {})).toBe(true);
+  });
+
+  it("raises a configured grace below the platform floor to the floor", async () => {
+    const floor = { orphanGraceFloorMs: 20 * MINUTE };
+    // One minute configured, twenty required: a ten-minute-old upload may be in flight.
+    expect(
+      await orphanDeletedAt(10 * MINUTE, { orphanGraceMinutes: 1 }, floor),
+    ).toBe(false);
+    expect(
+      await orphanDeletedAt(21 * MINUTE, { orphanGraceMinutes: 1 }, floor),
+    ).toBe(true);
+  });
+
+  it("keeps a configured grace above the floor, and the default above a lower floor", async () => {
+    const floor = { orphanGraceFloorMs: 20 * MINUTE };
+    expect(await orphanDeletedAt(59 * MINUTE, {}, floor)).toBe(false);
+    expect(await orphanDeletedAt(61 * MINUTE, {}, floor)).toBe(true);
+    expect(
+      await orphanDeletedAt(100 * MINUTE, { orphanGraceMinutes: 120 }, floor),
+    ).toBe(false);
+  });
+});
+
 describe("the native archive on Workers (the whole contract over an R2 binding)", () => {
   archiveStoreContract(async () => rig().store, {
     rowDelete: "deletion-vector",
