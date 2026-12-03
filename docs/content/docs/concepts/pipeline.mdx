@@ -12,7 +12,8 @@ description: How an event travels from an SDK to an issue.
 4. **Cron.** Housekeeping: recovery of staged envelopes, release-bundle cleanup and the hourly `retention` job. On a
    function platform (Lambda, Cloud Run, Workers) without an archive, `retention` runs on the cron function and deletes
    events older than each project's `retentionDays` (a bounded batch per tick, with their overflow payloads) and
-   expired statistics buckets. With an archive it runs on the archive function instead.
+   expired statistics buckets. With an archive it runs on the archive function instead, and the stack's
+[`archiveRetentionDays`](/docs/stack-config/define-stack#archive-retention) bounds how long archived events live.
 
 Staging the payload in the blob store and enqueueing only a reference (a claim-check) keeps queue messages small and
 lets queues with strict size limits work.

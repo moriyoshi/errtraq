@@ -1,0 +1,96 @@
+---
+title: NATS JetStream KV
+description: Keep the KV in a bucket on a NATS server you run, with the options, the credential rules and where it can run.
+---
+
+The KV port can live in a JetStream KV bucket on a NATS server you already operate, instead of memory, Redis or a
+cloud service. It holds the volatile group (rate windows, rate-rejection counters, alert throttles) and, if you name it as
+`durableKv`, the [durable group](/docs/stack-config/define-stack#the-two-kv-groups). errtraq creates no NATS server and
+generates no Terraform for it: there is no managed NATS on AWS or Google Cloud, so the server is yours.
+
+```ts
+import { natsKv } from "@moriyoshi/errtraq-kv-nats/stack";
+```
+
+## Requirements
+
+- A NATS server **2.11 or later** with JetStream enabled.
+- The account the credential belongs to may create and use the stream `KV_<bucket>` (subjects `$KV.<bucket>.>`). With
+  `provision: false` it only needs to use a bucket you created.
+- Network reach from every role that uses the KV. On the standalone and Kubernetes platforms that is your own network.
+  On Lambda and Cloud Run you declare it, see below.
+- Node.js runtime. A Worker cannot open a raw TCP connection to NATS, so
+  [Cloudflare Workers](/docs/cloudflare) rejects the selection (`errtraq validate` reports that the adapter does not
+  support the `workers` runtime, even with `reachableFromFunctions: true`). Use `d1Kv` or a Redis-compatible KV there.
+
+## The helper and its options
+
+```ts
+kv: natsKv({
+  servers: [variable("nats_url")],
+  bucket: "errtraq_kv",
+  auth: "token",
+  secret: variable("nats_credentials"),
+}),
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `servers` | required | One or more `nats://` or `tls://` URLs. Each may be a `variable(...)` or an `env(...)` reference, resolved where the function or process runs. |
+| `bucket` | `errtraq_kv` | Bucket name (letters, digits, `_` and `-`, up to 64). One NATS account can hold several stacks under different names. |
+| `auth` | `none` | `none`, `token` (the secret is the token), `userpass` (the secret is `user:password`) or `creds` (the secret is the content of a NATS `.creds` file). |
+| `secret` | none | The credential, required for every `auth` other than `none` and rejected with `none`. A `variable(...)` delivers a secret-store identifier (a Secrets Manager ARN on Lambda); a runtime `env(...)` reference delivers the value itself. |
+| `provision` | `true` | Create the bucket when it is absent; an existing bucket is never modified. Set `false` when you provision it yourself: errtraq then only checks that it has the settings it needs. |
+| `storage` | `file` | `file` or `memory`. Memory storage loses the bucket, including the erasure suppression list, when the server restarts, and the selection is then declared volatile. |
+| `replicas` | `1` | Stream replicas, 1 to 5. |
+| `overallTimeoutMs` | `10000` | The longest a contended counter update keeps retrying. |
+| `tlsCaPath` | none | PEM file of the CA that signed the servers' certificates, for `tls://` servers. |
+| `reachableFromFunctions` | `false` | Declares that the servers are reachable from function compute; see below. |
+
+With a credential, the server's account permissions, not errtraq, decide what each role may do with the bucket: every
+role that uses the KV receives the same credential.
+
+## Which platforms accept it
+
+| Platform | Accepted |
+| --- | --- |
+| Standalone | Yes. The URL usually comes from `env("ERRTRAQ_NATS_URL")`; the example is `stacks/local-nats-kv.ts`. |
+| Kubernetes | Yes, in place of a Redis or Valkey KV. See [Kubernetes](/docs/kubernetes). |
+| AWS Lambda | Only with `reachableFromFunctions: true`, and then with a credential. The example is `stacks/aws-nats-kv.ts`. |
+| Google Cloud Run | Only with `reachableFromFunctions: true`, and then with a credential. |
+| Cloudflare Workers | Never. |
+
+By default the adapter needs a long-lived process, so `errtraq validate` rejects it on Lambda and Cloud Run with a message
+naming `long-lived-process`. A KV client does not actually need a long-lived process, only a reachable server, so
+`reachableFromFunctions: true` is how you tell errtraq that yours is reachable: a server in the functions' VPC, or a public
+or hosted one. errtraq creates no network for it and does not check it.
+
+On a function platform the credential is also mandatory: a function-platform grant has to be backed by an authorization,
+and for this adapter that is the credential binding. A stack with `reachableFromFunctions: true` and `auth: "none"` fails
+validation (`Role ingest requires kv capability read with an IAM policy`).
+
+Functions in a VPC lose their default internet egress, and errtraq creates no NAT gateway. A server in your VPC is
+reachable; a hosted server on a public address needs a NAT gateway or equivalent. Test the network in a real account first.
+
+## An example on Lambda
+
+```ts
+variables: {
+  nats_url: { type: "string", sensitive: false },
+  nats_credentials: { type: "string", sensitive: false }, // the Secrets Manager secret ARN
+},
+platform: awsLambda(),
+kv: natsKv({
+  servers: [variable("nats_url")],
+  auth: "token",
+  secret: variable("nats_credentials"),
+  reachableFromFunctions: true,
+}),
+```
+
+The credential secret must already exist in Secrets Manager (errtraq reads it, and creates nothing). The full stack is
+`stacks/aws-nats-kv.ts`.
+
+## See also
+
+[Adapters](/docs/adapters) lists every KV adapter and which platforms run it.

@@ -55,9 +55,25 @@ administrator step creates each role user as a plain login without superuser, da
 attributes and grants it `rds_iam`; after the migrations the owner re-grants each user exactly its matrix (so a table a
 later migration adds stays closed to every role user until the matrix names it). Roles: ingest, consumer, record,
 notifier, api, cron, archive. `roleUsers` names must differ from each other and from `user`, and need `adminSecret` (or
-users you created yourself, with `rds_iam`). On PostgreSQL 14 and older the bootstrap refuses until `PUBLIC` loses
-`CREATE` on schema `public` (revoke it once as the schema's owner). The cron role's grants depend on whether the stack
+users you created yourself, with `rds_iam`). The cron role's grants depend on whether the stack
 has an archive. Not yet proven against a real RDS instance.
+
+### Close `CREATE` on schema `public` (PostgreSQL 14 and older)
+
+Every role user inherits what `PUBLIC` holds, and PostgreSQL 14 and older grant `PUBLIC` the `CREATE` privilege on schema
+`public` by default, which would let a compromised ingest function create tables. Bootstrap therefore revokes it, but only
+the schema's owner can, so when the owner is someone else (for example the instance's master user owns `public` on RDS
+14) the revoke changes nothing, and bootstrap **refuses** to continue instead of leaving the role users able to create
+tables. The error is `public-create-open` (the administrator step reports it as `PUBLIC_CREATE_OPEN`). Fix it once,
+connected as the schema owner:
+
+```sql
+grant create on schema public to <owner>;
+revoke create on schema public from public;
+```
+
+Here `<owner>` is the `user` of the store, the one that owns the tables. Granting it first keeps the owner able to
+migrate. Then run bootstrap again. On PostgreSQL 15 and newer `PUBLIC` has no `CREATE` and there is nothing to do.
 
 For the password-secret mode on Lambda, `postgres({ mode: "secret", secret, roleUsers: { ingest: variable("...") } })`
 gives each role its own Secrets Manager connection string: each function's environment holds, and its role may read, only

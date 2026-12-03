@@ -1,0 +1,151 @@
+---
+title: Archive on AWS
+description: Move old events to an Iceberg table in S3 Tables, the Lambda container image the archive and api roles run from, and the order to push and apply.
+---
+
+The archive tier moves events older than a project's retention from the active store to an Iceberg table and serves
+federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On AWS the table lives in an
+[S3 Tables](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables.html) table bucket that errtraq provisions,
+and the engine is DuckDB inside a Lambda container image. The example is `stacks/aws-dynamodb-archive.ts`.
+
+<Callout type="warn">
+The S3 Tables policies and the commit behaviour against a real account are not fully proven (the table bucket TLS policy
+and the per-call IAM actions are marked unverified). Run it in a scratch account and check a federated query, a row
+delete and snapshot expiry before you point it at production data.
+</Callout>
+
+## The stack
+
+```ts
+import { s3TablesArchive } from "@moriyoshi/errtraq-archive-iceberg/stack";
+
+variables: {
+  image_uri: { type: "string", sensitive: false },
+},
+archiveRetentionDays: 730,
+platform: awsLambda({ imageUri: variable("image_uri") }),
+queue: sqsQueue({ mode: "per-topic" }),
+archive: s3TablesArchive({ region: "us-east-1" }),
+```
+
+* `s3TablesArchive({ region })` is the AWS selection of the Iceberg archive (the `archive-iceberg` adapter, the same one
+  `icebergArchive` selects elsewhere). It creates the table bucket and the namespace (default `errtraq`) with Terraform.
+  The `events` table itself is created by the archive function at its first run, not by Terraform. Optional settings are
+  `namespace`, `requestTimeoutMs`, `s3Tables` (a customer-managed `kmsKeyArn`, the `unreferencedDays` and `nonCurrentDays`
+  of the table maintenance, and `compaction` and `snapshots` targets) and `engine`.
+* `icebergArchive(config, { existing })` with `existing` outputs is the alternative when you run the catalog and storage
+  yourself. Without `existing`, Lambda refuses `icebergArchive`, since there is then no module to grant access.
+* `queue: sqsQueue({ mode: "per-topic" })`: the `archive.project` work needs its own queue.
+* `archiveRetentionDays` is optional and bounds the total life of archived events; see
+  [define a stack](/docs/stack-config/define-stack#archive-retention).
+
+Functions get their credentials from their execution roles (SigV4 to the S3 Tables catalog), so no key pair exists. The
+`archive` role holds the table `read`, `write` and `delete` grants and no `DeleteTable`, `DeleteNamespace` or maintenance
+actions; the `api` role holds `read`.
+
+## What runs
+
+| Function | Role | What it does |
+| --- | --- | --- |
+| `archive` | `archive` (always split) | the archive worker (one project per `archive.project` message), the planner and retention |
+| `api` | `api` (split from ingest) | unchanged, but it reads the archive for federated queries |
+| the others | | unchanged; `cron` keeps `staged-recovery` and `bundle-cleanup` |
+
+The `archive` role is added for you when the stack selects an archive. The `api` role must run in a function of its own
+because it, too, loads the DuckDB engine.
+
+## The container image
+
+The `archive` and `api` functions run from a container image, not a ZIP. `errtraq build` writes a `Dockerfile` (and a
+`duckdb-extensions.mjs` helper) next to the bundles in `dist/<stack name>`:
+
+* One image holds the bundle of every image function; each function's image command selects its own.
+* It is based on the Lambda Node.js image, installs the DuckDB native binding and bakes in the `httpfs`, `avro` and
+  `iceberg` extensions. The functions never install an extension at run time.
+* It is built for one architecture, `arm64` by default. Set `imageArchitecture: "x86_64"` on `awsLambda` to change it, and
+  then every image function must use that architecture.
+
+The functions that run from the image get 2048 MB of ephemeral storage and 1024 MB of memory by default
+(`settings.<role>.ephemeralStorageMb` and `memoryMb` change them).
+
+### The timeout
+
+The `archive` function defaults to a **300 second** timeout (`settings: { archive: { timeoutSec } }`, at most 900). The
+`archive.project` queue's visibility timeout is six times that (1800 seconds by default, and validation rejects less than
+six times the timeout), and the worker stops starting new batches after 60 percent of the timeout, so a long project is
+finished by later messages rather than cut off. If you raise the timeout, raise the queue's visibility timeout with it.
+Other image functions (the `api`) keep the usual 30 second default.
+
+### How the image URI is supplied
+
+Set `imageUri` on `awsLambda`: an ECR reference with a tag or a `@sha256:` digest, in your account and region. It is
+required exactly when the stack has an image function, and the stack above takes it from the `image_uri` variable. The ECR
+repository is created by the generated Terraform; its URL is the `image_repository_url` output of the platform module,
+which the example stack exports as an output. Tags in the repository are immutable, so use a new tag, or a digest, for
+each image you push.
+
+## Push, then apply
+
+A Lambda function cannot be created before its image exists, but the repository that holds the image is created by the
+same Terraform root. So:
+
+<Steps>
+<Step>
+### Build and generate
+
+```sh
+pnpm exec errtraq build --stack stacks/aws-dynamodb-archive.ts
+pnpm exec errtraq infra generate --stack stacks/aws-dynamodb-archive.ts --allow-missing-artifacts
+```
+
+`--allow-missing-artifacts` is not needed when the build output is present. See
+[build and generate](/docs/aws/build-and-generate).
+</Step>
+<Step>
+### Create only the repository
+
+```sh
+cd infra/generated/aws-dynamodb-archive
+terraform init
+terraform apply -target=module.platform.aws_ecr_repository.image
+terraform output image_repository_url
+```
+
+If the output is not available from the targeted apply, read the URL from the ECR console or `aws ecr describe-repositories`.
+</Step>
+<Step>
+### Build and push the image
+
+```sh
+REPO=<account>.dkr.ecr.<region>.amazonaws.com/<repository>
+docker build --platform linux/arm64 -t "$REPO:v1" dist/aws-dynamodb-archive
+aws ecr get-login-password --region <region> | docker login --username AWS --password-stdin "${REPO%%/*}"
+docker push "$REPO:v1"
+```
+
+Build for the architecture the stack names (`linux/arm64` by default), even on a machine with another one.
+</Step>
+<Step>
+### Apply everything
+
+```sh
+terraform apply -var image_uri="$REPO:v1"
+```
+
+Now the functions, queues and the table bucket are created. Later releases push a new tag and apply with it.
+</Step>
+</Steps>
+
+The archive function creates the `events` table on its first archival run; there is nothing to create by hand. The
+table bucket is protected in a `production` stack: Terraform refuses to destroy a bucket that still holds tables, and
+`protection: "disposable"` allows teardown with its contents.
+
+## Limits
+
+* The DuckDB engine writes table format v3 with deletion vectors, so a row delete is a metadata commit. Physical cleanup
+  (snapshot expiry and unreferenced file removal) is S3 Tables' own maintenance, with its minimums of one hour and one
+  day; retention on the archive does not erase data by itself.
+* An image function that joins your VPC (the `vpcAttach` setting) needs a route to S3 Tables and S3, through a NAT
+  gateway or endpoints.
+* For the same feature on the other platforms see [archive on Google Cloud](/docs/gcp/archive) and
+  [archive on Kubernetes](/docs/kubernetes/archive).

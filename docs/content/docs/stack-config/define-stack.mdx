@@ -30,13 +30,14 @@ export default defineStack({
 | `blob` | yes | `fsBlob`, `s3Blob`, `gcsBlob` or `r2Blob`. |
 | `kv` | yes | `memoryKv`, `dynamoKv`, `firestoreKv`, `d1Kv`, `redisKv`, `natsKv`, `elasticacheKv`, `memorydbKv` or `memorystoreKv`. Holds the throttles and caches (rate limits, alert markers). |
 | `durableKv` | no | A second KV selection for the [durable group](#the-two-kv-groups): the erasure suppression list and drain markers and the project id counter. Absent means the active store serves them (it keeps them in a table or collection of its own, so there is nothing to add). |
-| `archive` | no | The Iceberg archive (`icebergArchive` from `archive-iceberg/stack`): an Iceberg REST catalog and the DuckDB engine. Standalone, AWS Lambda and Kubernetes (see [archive on Kubernetes](/docs/kubernetes/archive)); on Cloudflare Workers use `r2CatalogArchive` (the native engine). Cloud Run rejects an archive. |
+| `archive` | no | The Iceberg archive, from `archive-iceberg/stack`. `icebergArchive` (an Iceberg REST catalog and the DuckDB engine) on standalone and Kubernetes (see [archive on Kubernetes](/docs/kubernetes/archive)); on AWS Lambda, `s3TablesArchive` (see [archive on AWS](/docs/aws/archive)); on Cloud Run, `gcsCatalogArchive` (see [archive on Google Cloud](/docs/gcp/archive)); on Cloudflare Workers, `r2CatalogArchive` (the native engine). |
 | `signer` | with the `issuer` role | The [token issuer](/docs/auth/machine-clients)'s signing key: `awsKmsSigner()` (AWS Lambda), `gcpKmsSigner({ projectId, location })` (Cloud Run), `secretSigner({ secret })` (Cloudflare Workers and Kubernetes; the standalone platform takes its signing key in its own `tokenIssuer` setting) or, on Kubernetes, `existingAwsKmsSigner()` and `existingGcpKmsSigner()` for a key you created. Present exactly when the platform deploys the `issuer` role; only that role receives its grant or secret. |
 | `providers` | for cloud | Terraform providers: `source`, `version`, optional `region` and `tags`. |
 | `backend` | no | Terraform backend: `{ type, config }`. |
 | `variables` | no | Terraform input variables (see [variables](/docs/stack-config/variables-and-outputs)). |
 | `outputs` | no | Terraform outputs, built with `output(selection, name)`. |
 | `recordMode` | no | `direct` or `grouped`. See [record modes](/docs/concepts/record-modes). |
+| `archiveRetentionDays` | no | The total life of an archived event in days, 1 to 36500; see [archive retention](#archive-retention). Absent keeps archived events indefinitely. Requires an archive. |
 | `rateRejection` | no | Per-issue and new-issue limits. See [rate rejection](/docs/concepts/rate-rejection). |
 | `protection` | no | `production` (default) or `disposable`. |
 | `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. The standalone platform runs the notifier in its one process; AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes run it as a function or workload of its own with a per-topic `notifications` queue (a shared queue is rejected). Only that function reads the channel secrets: Secrets Manager ARNs on Lambda, Secret Manager resource names on Cloud Run, Worker secret names (`secret_text` bindings you set after `terraform apply`, listed by the `secret_names` output) on Cloudflare. The notifier calls out to the channel hosts, so a function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). |
@@ -44,6 +45,22 @@ export default defineStack({
 
 The schema is strict: unknown fields are rejected. Run `errtraq validate --stack <file>` for precise error paths and a
 summary of the resolved bindings.
+
+## Archive retention
+
+With an `archive`, a project's `retentionDays` is how long an event stays in the active store (the hot tier); older events
+move to the archive. `archiveRetentionDays` is the stack-wide bound on the **total** life of an event, counted from the
+moment it was received, after which the archive's housekeeping deletes it from the archive.
+
+* There is no default: leave it out and archived events are kept indefinitely.
+* It must be larger than a project's `retentionDays`. For a project where it is not, the housekeeping logs the warning
+  `archiveRetentionDays must exceed the project retentionDays; skipping hard retention` and skips that project, so its
+  archived events are not deleted. Other projects are unaffected. Raise `archiveRetentionDays` or lower the project's
+  `retentionDays`.
+* On the function platforms (Lambda, Cloud Run, Workers), setting it without an `archive` fails validation.
+
+Deleting a row from the archive is a metadata commit: the data stays in older table snapshots until the snapshot expiry
+and file removal of the table maintenance run.
 
 ## The two KV groups
 

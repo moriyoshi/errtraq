@@ -38,6 +38,11 @@ Create the first organization, project, DSN. See [bootstrap](/docs/aws/bootstrap
 </Step>
 </Steps>
 
+## Archiving old events
+
+To move events older than a project's retention into an Iceberg table in S3 Tables, add an archive to the stack. It runs
+from a Lambda container image that you push before the apply: see [archive on AWS](/docs/aws/archive).
+
 ## Prerequisites
 
 - Terraform and an AWS account you control, with credentials for the Terraform principal.

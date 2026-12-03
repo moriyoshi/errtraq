@@ -46,9 +46,8 @@ content, and no reloader is bundled.
   connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses; the shared connection
   Secret (the schema owner) goes to the bootstrap Job alone. Without `roleUsers` every workload shares one user. The bootstrap
   Job creates the users (the owner needs `CREATEROLE`, or create them with `LOGIN` and no other attribute) and re-grants after
-  every migration; a password is set at creation only, so rotate it with `ALTER ROLE` and then the Secret. On PostgreSQL 14 and
-  older the bootstrap refuses until `PUBLIC` loses `CREATE` on schema `public` (as the schema's owner: `grant create on schema
-  public to <owner>; revoke create on schema public from public;`).
+  every migration; a password is set at creation only, so rotate it with `ALTER ROLE` and then the Secret. See
+  [the `public` schema step](#close-create-on-schema-public-postgresql-14-and-older) for PostgreSQL 14 and older.
 - Pods run as non-root with a read-only root filesystem (writable `/tmp` only), no privilege escalation, all capabilities
   dropped and the `RuntimeDefault` seccomp profile, which fits the `restricted` Pod Security Standard.
 - NetworkPolicy isolates ingress per release and needs a CNI that enforces it. The notifier is the only role that calls
@@ -57,6 +56,42 @@ content, and no reloader is bundled.
 - The chart cannot check that your Postgres, Redis or bucket are encrypted or kept off the public network, nor set bucket
   lifecycle rules: apply the retention rules the stack documents to your bucket (the prefixes and ages are listed in
   [Orphaned blobs and expiry](/docs/concepts/orphaned-blobs)).
+
+### Close `CREATE` on schema `public` (PostgreSQL 14 and older)
+
+With `roleUsers`, every role user inherits what `PUBLIC` holds. PostgreSQL 14 and older grant `PUBLIC` the `CREATE`
+privilege on schema `public`, which would let a compromised pod create tables, so the bootstrap Job revokes it. Only the
+schema's owner can revoke it: when the schema belongs to someone else the revoke changes nothing and the Job **refuses**
+with `public-create-open` rather than leave the role users able to create tables. Run this once, connected as the schema
+owner, and let the Job retry:
+
+```sql
+grant create on schema public to <owner>;
+revoke create on schema public from public;
+```
+
+`<owner>` is the database user of the shared connection Secret (the one that migrates). On PostgreSQL 15 and newer there is
+nothing to do.
+
+## Things you may meet
+
+- **The readiness probe writes under a delivered blob prefix.** `/ready` on the probe port reads the store, the KV and the
+  blob store; for the blob store it does a `head` on the key `cron/ready`, which sits inside the `cron/` purpose the blob
+  adapter delivers. If you restrict the bucket with your own IAM policy or a prefix allow-list, keep `cron/` readable by the
+  pods, or every pod answers 503 and the Deployment never becomes Ready. A failed probe logs `Readiness probe failed` once
+  per state change, naming the backend (`store`, `kv` or `blob`) and the error.
+- **`ENOTFOUND` at first start is usually a race, not a wrong host name.** The subcharts of the quick start publish
+  headless Services, which resolve only once their pod is Ready, while the errtraq pods start in parallel. A pod that
+  connects at start (the bootstrap Job first) can log `ENOTFOUND`, exit, and succeed on the retry a few seconds later
+  (about 20 seconds in the local lane). Wait for the retry before you change a host.
+- **`natsQueue` needs nats-server 2.12 or later for delays.** Producer delays and retry back-off use message scheduling,
+  which servers older than 2.12 lack. If you run your own NATS, use 2.12 or later; check the image of a subchart you pin.
+- **A role that is only `cron` has no Deployment.** Its jobs run as CronJobs that borrow the workload's command,
+  environment and Secrets, and no pod stays up, so `kubectl get deployments` does not list it. That is expected; look
+  at `kubectl get cronjobs`.
+- **Archive pods get no ServiceAccount token.** Like every workload they do not mount the default token (the one opt-in is
+  the token issuer). The archive role reaches S3 through the cloud identity you attach (IRSA, Pod Identity or a projected
+  web-identity token), not through the Kubernetes API, so do not look for a mounted token in an archive pod.
 
 ## Not built yet
 

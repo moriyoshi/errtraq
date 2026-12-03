@@ -38,6 +38,13 @@ retention tables, which belong to the archive role. Only the bootstrap service r
 The platform tells the bootstrap service which roles each function user hosts (`ERRTRAQ_POSTGRES_GRANT_ROLES`); the
 privilege matrix is `PER_ROLE_DB_USERS.md` in the repository. Not yet proven against a real Cloud SQL instance.
 
+Because the function users are separate database users, every one of them inherits what `PUBLIC` holds. On PostgreSQL 14
+and older that includes `CREATE` on schema `public`, so the bootstrap service revokes it, and if the schema belongs to
+another user it **refuses** with `public-create-open` (reported as `PUBLIC_CREATE_OPEN`). Connected as the schema owner,
+run `grant create on schema public to <owner>; revoke create on schema public from public;` once, where `<owner>` is the
+bootstrap user, then bootstrap again. Newer versions need nothing; see
+[private PostgreSQL](/docs/aws/private-database#close-create-on-schema-public-postgresql-14-and-older) for the detail.
+
 With a password connection string per role instead (`postgres({ mode: "secret", secret, roleUsers })`), every service
 holds, and may access in Secret Manager, only its own secret; the owner's reaches the bootstrap service alone.
 
