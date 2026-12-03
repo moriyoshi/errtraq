@@ -70,7 +70,7 @@ Lambda and standalone use the same application-side threshold filter as Cloud Ru
 - `scripts/build.mjs`, `scripts/verify-packaging.mjs` (`pnpm verify:packaging`), `scripts/infra-validate.mjs`, `scripts/infra-mutate.mjs`.
 - `packages/cli/src/aws-credentials.ts`.
 - `packages/platforms/aws-lambda/` (entrypoints, secret source, bootstrap role, `awsBootstrapVault`), `infra/modules/aws/lambda-app`.
-- `packages/adapters/store-postgres/` (`postgres.integration.test.ts`, admin client).
+- `packages/adapters/store-sql/src/` Postgres files (`postgres.integration.test.ts`, `postgres-admin.ts`).
 
 ## Test Coverage
 

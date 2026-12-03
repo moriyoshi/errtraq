@@ -327,3 +327,17 @@ below this record and are consolidated by the next `good-sleep` pass.
 | 2026-11-28 — Winterbaume policy and object-upload coverage | [winterbaume-emulator-harness.md](LTM/winterbaume-emulator-harness.md) |
 
 See `.agents-docs/LTM/INDEX.md` for the full index.
+
+## 2026-12-03 — Deep sleep: five LTM synthesis documents
+
+`deep-sleep`, owner-approved clusters. New synthesis documents under `.agents-docs/LTM/` (sources kept intact):
+* `aws-platform-synthesis.md`: aws-s3-sqs-kv-runtime, dynamodb-store-design, postgres-store-and-rds-iam, lambda-packaging-and-config, cloudwatch-alarms-and-aws-hygiene, aws-terraform-modules-and-generator, winterbaume-emulator-harness.
+* `gcp-platform-synthesis.md`: gcp-adapters-and-terraform, gcp-firestore-lessons, gcp-archive-lakekeeper-firestore.
+* `archive-and-erasure-synthesis.md`: iceberg-archive-and-erasure, end-user-erasure, retention-ttl-and-blob-cleanup.
+* `ingest-pipeline-synthesis.md`: m1-local-adapters-and-ingest, issue-keyed-grouped-recording, rate-rejection, http-api-surface-and-limits.
+* `real-cloud-verification-synthesis.md`: real-account-run-discipline, aws-real-run-lessons, gcp-real-runs-g8, cloudflare-real-account-run1, and the run parts of managed-kv-and-runs and alb-exposure.
+
+Left standalone (cohesive): bootstrap-and-m0-contracts, infra-model-m2a, m2-build-cli-and-closure, web-ui, auth-jwt-and-grants, token-issuer, alb-exposure, alerts-m7, sourcemaps-m5, cloudflare-workers-platform, kubernetes-platform, queue-nats-and-kv-nats, sql-dialects-mysql-libsql-supabase, per-role-database-users, managed-kv-and-runs, docs-diagrams-and-todo-sweeps.
+
+Each synthesis keeps the disagreements between its sources visible. Two were checked against the code and fixed in the sources: per-project `issueEvents` overrides do work on grouped stacks (the consumer has the `project-read` capability, `packages/core/src/stack-requirements.ts`), so `rate-rejection.md` was corrected and the TODO item added in 874f4bb on the stale claim was removed; Postgres lives in `packages/adapters/store-sql` (there is no `store-postgres` package), corrected in three documents. The others (the AWS provider floor, emulator-gap state, Lambda config references, Cloud Run grouped record delivery, Cloud SQL server-name source) are flagged in the synthesis documents for a later check.
+

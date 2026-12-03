@@ -5,6 +5,21 @@ and `deep-sleep` skills. See the `## LTM Consolidation Record` at the end of
 [../JOURNAL.md](../JOURNAL.md) for the section-to-document mapping. `ARCHITECTURE.md` stays
 canonical; these documents keep findings, decisions with their reasons, measurements and pitfalls.
 
+Start with a synthesis document to orient, then drill into its sources. Source documents not
+listed under any synthesis are cohesive on their own.
+
+## Synthesis documents
+
+| Document | Summary | Consolidates |
+|----------|---------|--------------|
+| [aws-platform-synthesis.md](aws-platform-synthesis.md) | errtraq's AWS support is a set of WebCrypto-SigV4 runtime adapters (S3 blob, SQS queue, DynamoDB KV and store, Postgres with RDS IAM), a Lambda platform, hand-written HCL modules under `infra/modules/aws/*` driven by declarative adapter `infra` descriptors and a pure Terraform JSON generator, and an opt-in winterbaume emulator harness. | [aws-s3-sqs-kv-runtime](aws-s3-sqs-kv-runtime.md), [dynamodb-store-design](dynamodb-store-design.md), [postgres-store-and-rds-iam](postgres-store-and-rds-iam.md), [lambda-packaging-and-config](lambda-packaging-and-config.md), [cloudwatch-alarms-and-aws-hygiene](cloudwatch-alarms-and-aws-hygiene.md), [aws-terraform-modules-and-generator](aws-terraform-modules-and-generator.md), [winterbaume-emulator-harness](winterbaume-emulator-harness.md) |
+| [gcp-platform-synthesis.md](gcp-platform-synthesis.md) | errtraq's GCP stack is the shared packages `gcp-auth` and `firestore-rest`, the adapters `blob-gcs`, `queue-pubsub`, `store-firestore`, `kv-firestore` and the Cloud SQL IAM mode of `store-sql`, the `cloud-run` platform, the `infra/modules/google/*` Terraform modules and, since D9, a Lakekeeper-on-Cloud-Run archive with a Firestore catalog. | [gcp-adapters-and-terraform](gcp-adapters-and-terraform.md), [gcp-firestore-lessons](gcp-firestore-lessons.md), [gcp-archive-lakekeeper-firestore](gcp-archive-lakekeeper-firestore.md) |
+| [archive-and-erasure-synthesis.md](archive-and-erasure-synthesis.md) | An event is ingested into the active store, aged out by the explicit `retention` cron sweep (or, on archive stacks, moved first to an Iceberg table by the archival worker and then deleted from the active store), and read back through a federated `EventQueryService` that merges both tiers. | [iceberg-archive-and-erasure](iceberg-archive-and-erasure.md), [end-user-erasure](end-user-erasure.md), [retention-ttl-and-blob-cleanup](retention-ttl-and-blob-cleanup.md) |
+| [ingest-pipeline-synthesis.md](ingest-pipeline-synthesis.md) | An event enters through the Sentry-compatible HTTP ingest (auth, decompression, a per-DSN-key rate limit, identifier and size limits), is staged as a raw envelope in the blob store (claim check), and is published to the queue. | [m1-local-adapters-and-ingest](m1-local-adapters-and-ingest.md), [issue-keyed-grouped-recording](issue-keyed-grouped-recording.md), [rate-rejection](rate-rejection.md), [http-api-surface-and-limits](http-api-surface-and-limits.md) |
+| [real-cloud-verification-synthesis.md](real-cloud-verification-synthesis.md) | errtraq is verified on real accounts through owner-approved, owner-run sessions on disposable sandboxes (AWS M3h runs 1 to 3, GCP G8 runs 1 to 3 plus the Firestore TTL check, Cloudflare run 1, managed-KV runs A to D, ALB-b runs 1 to 3). | [real-account-run-discipline](real-account-run-discipline.md), [aws-real-run-lessons](aws-real-run-lessons.md), [gcp-real-runs-g8](gcp-real-runs-g8.md), [cloudflare-real-account-run1](cloudflare-real-account-run1.md), [managed-kv-and-runs](managed-kv-and-runs.md), [alb-exposure](alb-exposure.md) |
+
+## Source topic documents
+
 | Document | Summary |
 |----------|---------|
 | [alb-exposure.md](alb-exposure.md) | The `alb` option on the AWS Lambda platform puts the API (and UI) behind an operator's existing Application Load Balancer: a Lambda target group, an HTTPS listener rule or two with Cognito or OIDC authentication, and a signed-assertion proxy auth (`aws-alb` preset). |

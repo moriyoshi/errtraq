@@ -49,7 +49,7 @@ The suite (testing package, run on the in-memory and SQLite stores) drives the r
 
 - `Project.rateLimits` is stored in the existing JSON-shaped project rows (memory, SQL `data` column, DynamoDB item); no SQL migration.
 - `RateRejector` resolves effective limits (memoized per delivery batch scope only) with `effectiveRateLimits` (minimum with the stack, clamp invalid, ignore disabled); writes go through `validateProjectRateLimits`. Overrides can only tighten.
-- The grouped-mode consumer has no store and no store grant, so it cannot read overrides. The CLI therefore rejects an `issueEvents` override for grouped stacks (the Lambda plus SQS default) instead of silently ignoring it. The new-issue cap override works in both modes because the record handler has the store.
+- Per-project overrides work in both record modes. The grouped-mode consumer reads project records through a narrow `project-read` store capability (feature `rate-project` in `packages/core/src/stack-requirements.ts`) to resolve per-project `issueEvents` limits; the direct-mode consumer already has store read. The new-issue cap override is applied by the record handler, which has the store.
 - `errtraq bootstrap` applies limits to a new project only and fails with a conflict when the project exists with different ones. `errtraq project rate-limits` reads the deployed store directly and needs `ERRTRAQ_STORE_TABLE` and `ERRTRAQ_KV_TABLE` in the operator environment.
 
 ### Approximate drop counts on issue responses
@@ -76,6 +76,6 @@ See [aws-real-run-lessons.md](aws-real-run-lessons.md): hot issues of 200 and 50
 - Windows use `receivedAt`: delayed events land in past buckets and are absent from the current dropped count by design (see TODO on exact delayed-event attribution).
 - A retry can be charged again by design (non-idempotent counters); do not "fix" this without redesigning the marker protocol.
 - Do not accept a limit in config on a path that cannot enforce it.
-- Grouped stacks cannot honour a per-project `issueEvents` override (no store in the consumer).
+- Superseded belief: grouped stacks once could not honour a per-project `issueEvents` override because the consumer had no store, and the CLI rejected it. The consumer later gained the `project-read` capability ("Grouped consumer reads project records"), so the override now works on grouped stacks too.
 
 Sources: Lambda ingest rate configuration; M3 stage 3 rate-based rejection; Rate-rejection stack configuration; Grouped new-issue admission groundwork; Guarded consumer rate enforcement; Rate rejection deployment access; Approximate drop counts on issue responses; Batch-level rate-rejection failure logging; Rate-rejection integration coverage; Exact rate counting and per-project overrides.

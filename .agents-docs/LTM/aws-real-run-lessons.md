@@ -82,7 +82,7 @@ The SSO session expired mid-destroy: Terraform failed to refresh it while the AW
 
 - `infra/fixtures/aws/rds-postgres/`, `scripts/infra-validate.mjs` (fixture loop), `scripts/infra-roots.mjs`.
 - `infra/modules/aws/lambda-app` (CORS casing, bootstrap), `infra/modules/aws/rds-iam-access` (RDS and proxy `rds-db:connect` grants); the proxy itself is created by the fixture.
-- `packages/adapters/store-postgres/` (`postgres-admin.ts`, CA defaults, `ERRTRAQ_POSTGRES_VIA_PROXY`), Lambda secret reader, esbuild banner in the Lambda build.
+- `packages/adapters/store-sql/src/postgres*.ts` (`postgres-admin.ts`, CA defaults, `ERRTRAQ_POSTGRES_VIA_PROXY`), Lambda secret reader, esbuild banner in the Lambda build.
 - `packages/platforms/aws-lambda/src/aws-events.test.ts` (real-shaped event fixtures).
 
 ## Test Coverage
