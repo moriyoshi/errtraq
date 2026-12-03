@@ -1,2 +1,2 @@
-// TODO(M0b): Add this package's initial abstractions.
+// The CLI is `bin.ts` (and `./standalone-entry`); the package root exports nothing on purpose.
 export {};

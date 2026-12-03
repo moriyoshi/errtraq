@@ -311,7 +311,6 @@ export const manifest: PlatformManifest = {
   // The one process runs the notifier too (M7b); validation adds the role for a stack with alerts.
   supportsAlerts: true,
 };
-// TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<StandaloneStackConfig> = {
   module: { provider: "local", component: "standalone", outputs: {} },
   inputs: () => ({}),

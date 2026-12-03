@@ -31,7 +31,6 @@ export const manifest: AdapterManifest = {
     grouping: "per-key-serial",
   },
 };
-// TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<QueueConfig> = {
   module: { provider: "local", component: "queue-memory", outputs: {} },
   inputs: () => ({}),

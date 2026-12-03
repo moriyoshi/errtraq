@@ -31,7 +31,6 @@ export const manifest: AdapterManifest = {
     tagFacets: true,
   },
 };
-// TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<SqliteStackConfig> = {
   module: { provider: "local", component: "sqlite", outputs: {} },
   inputs: () => ({}),

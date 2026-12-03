@@ -24,7 +24,6 @@ export const manifest: AdapterManifest = {
   ],
   capabilities: {},
 };
-// TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<BlobStackConfig> = {
   module: { provider: "local", component: "blob-fs", outputs: {} },
   inputs: () => ({}),

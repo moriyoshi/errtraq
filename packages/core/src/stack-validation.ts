@@ -1126,7 +1126,6 @@ function inspect(input: unknown): {
   const issues: StackValidationIssue[] = [];
   const fail = (path: string, message: string) =>
     issues.push({ path, message });
-  // TODO(M3): remove this guard when both record modes enforce the limits and have KV grants.
   const platformParsed = platformSchema.safeParse(stack.platform.manifest);
   if (!platformParsed.success) {
     fail("platform.manifest", "Invalid platform manifest");

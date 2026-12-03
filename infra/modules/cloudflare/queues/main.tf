@@ -30,8 +30,8 @@ resource "cloudflare_queue" "main" {
     create_before_destroy = true
   }
 }
-# TODO(M6g): the Workers platform supplies the consumer script (consumer_script_name) once its
-# worker exists; until then queues are created without consumers.
+# Generated stacks leave consumer_script_name unset: the worker-app module attaches the consumers
+# beside the script (see the README). Setting it here is an opt-in for hand-written roots.
 resource "cloudflare_queue_consumer" "main" {
   for_each          = local.consumers
   account_id        = var.account_id

@@ -567,6 +567,12 @@ export interface ArchiveStore {
     erasureId: ErasureId;
     files: string[];
   }): Promise<{ snapshotId: string }>;
+  /**
+   * Housekeeping: remove the snapshots committed at or before `olderThan` (the current snapshot and
+   * any ref excepted) and the objects only they reference. A snapshot's commit time is the writer's
+   * clock at commit and the orphan grace runs on the store's own clock, not the caller's, so a
+   * skewed caller shifts the cutoff by its skew.
+   */
   expireSnapshots(olderThan: Timestamp): Promise<void>;
   /**
    * Housekeeping: delete one project's rows with `receivedAt < cutoff` (exclusive, so a row at the

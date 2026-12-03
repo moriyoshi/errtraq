@@ -15,7 +15,6 @@ export const manifest: AdapterManifest<KvConfig> = {
   // Process memory: gone on a restart (KV_MANAGED_PLAN section 16).
   capabilities: { kvPersistence: "volatile" },
 };
-// TODO(M2b): provide local module generation semantics.
 export const infra: InfraDescriptor<KvConfig> = {
   module: { provider: "local", component: "kv-memory", outputs: {} },
   inputs: () => ({}),
