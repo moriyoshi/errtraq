@@ -1,31 +1,62 @@
 import type { Frame } from "../api/entries";
 
+/** A frame and its position in the SDK's list; `repeat` counts identical calls folded into it. */
+export interface FrameEntry {
+  frame: Frame;
+  index: number;
+  repeat: number;
+}
+
 export type FrameItem =
-  | { kind: "frame"; frame: Frame; index: number }
-  | { kind: "collapsed"; frames: { frame: Frame; index: number }[] };
+  | ({ kind: "frame" } & FrameEntry)
+  | { kind: "collapsed"; frames: FrameEntry[] };
+
+/** Fields that identify a call site; context lines and vars may differ between recursion levels. */
+const CALL_SITE = [
+  "filename",
+  "abs_path",
+  "module",
+  "function",
+  "lineno",
+  "colno",
+  "in_app",
+] as const;
+
+const sameCallSite = (a: Frame, b: Frame) =>
+  CALL_SITE.every((key) => (a[key] ?? null) === (b[key] ?? null));
 
 /**
- * Order frames most recent call first (SDKs send them oldest first) and, unless `expandAll`,
- * fold every run of consecutive non-in-app frames into one collapsed item. Nothing is folded
- * when no frame is in-app (a trace without in-app information is shown whole), and a lone
- * non-in-app frame is kept as is because folding it would hide as much as it shows.
+ * Order frames most recent call first (SDKs send them oldest first) and, unless `expandAll`:
+ * fold each run of consecutive identical call sites (recursion) into its most recent frame with a
+ * `repeat` count, then fold every run of consecutive non-in-app frames into one collapsed item.
+ * Library folding is skipped when no frame is in-app (a trace without in-app information is
+ * shown whole), and a lone non-in-app frame is kept as is because folding it would hide as much
+ * as it shows.
  */
 export function prepareFrames(
   frames: readonly Frame[],
   expandAll = false,
 ): FrameItem[] {
-  const ordered = frames.map((frame, index) => ({ frame, index })).reverse();
-  const anyInApp = ordered.some((f) => f.frame.in_app === true);
-  if (expandAll || !anyInApp)
-    return ordered.map((f) => ({ kind: "frame", ...f }));
+  const ordered: FrameEntry[] = frames
+    .map((frame, index) => ({ frame, index, repeat: 1 }))
+    .reverse();
+  if (expandAll) return ordered.map((f) => ({ kind: "frame", ...f }));
+  const entries: FrameEntry[] = [];
+  for (const entry of ordered) {
+    const last = entries.at(-1);
+    if (last && sameCallSite(last.frame, entry.frame)) last.repeat++;
+    else entries.push(entry);
+  }
+  const anyInApp = entries.some((f) => f.frame.in_app === true);
+  if (!anyInApp) return entries.map((f) => ({ kind: "frame", ...f }));
   const items: FrameItem[] = [];
-  let run: { frame: Frame; index: number }[] = [];
+  let run: FrameEntry[] = [];
   const flush = () => {
     if (run.length === 1 && run[0]) items.push({ kind: "frame", ...run[0] });
     else if (run.length > 1) items.push({ kind: "collapsed", frames: run });
     run = [];
   };
-  for (const entry of ordered) {
+  for (const entry of entries) {
     if (entry.frame.in_app === true) {
       flush();
       items.push({ kind: "frame", ...entry });
@@ -33,6 +64,13 @@ export function prepareFrames(
   }
   flush();
   return items;
+}
+
+/** Whether `prepareFrames` would fold anything, so the "Show all frames" toggle has a use. */
+export function hasFoldableFrames(frames: readonly Frame[]): boolean {
+  return prepareFrames(frames).some(
+    (item) => item.kind === "collapsed" || item.repeat > 1,
+  );
 }
 
 export interface ContextLine {

@@ -3,13 +3,20 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { display, type ExceptionValue, type Frame } from "../api/entries";
 import {
   contextLines,
+  type FrameEntry,
   type FrameItem,
   frameLocation,
+  hasFoldableFrames,
   prepareFrames,
 } from "../lib/frames";
 import { highlightLines, languageFor, loadHighlighter } from "../lib/highlight";
 
-function FrameRow(props: { frame: Frame; platform?: string | null }) {
+function FrameRow(props: {
+  frame: Frame;
+  /** Identical calls folded into this one (recursion); drawn as a stack of cards. */
+  repeat?: number;
+  platform?: string | null;
+}) {
   const [open, setOpen] = createSignal(props.frame.in_app === true);
   const lines = () => contextLines(props.frame);
   // The grammar loads the first time a frame in its language is opened; until then (and when
@@ -38,62 +45,79 @@ function FrameRow(props: { frame: Frame; platform?: string | null }) {
   });
   const hasDetails = () =>
     lines().length > 0 || Object.keys(props.frame.vars ?? {}).length > 0;
+  const repeat = () => props.repeat ?? 1;
   return (
-    <li class="frame" classList={{ "in-app": props.frame.in_app === true }}>
-      <button
-        type="button"
-        class="frame-head"
-        aria-expanded={open()}
-        disabled={!hasDetails()}
-        onClick={() => setOpen(!open())}
+    <li
+      class="frame"
+      classList={{
+        "in-app": props.frame.in_app === true,
+        repeated: repeat() > 1,
+      }}
+    >
+      {/* The card the stack's back layers are drawn behind: one layer for two calls, two for more. */}
+      <div
+        class="frame-card"
+        classList={{ "stack-1": repeat() === 2, "stack-2": repeat() > 2 }}
       >
-        <span class="frame-file">{frameLocation(props.frame)}</span>
-        <Show when={props.frame.function}>
-          <span class="frame-fn"> in {props.frame.function}</span>
-        </Show>
-        <Show when={props.frame.in_app === true}>
-          <span class="chip">in app</span>
-        </Show>
-      </button>
-      <Show when={open() && lines().length > 0}>
-        <ol class="code">
-          <For each={lines()}>
-            {(line, i) => (
-              <li classList={{ current: line.current }}>
-                <span class="lineno">{line.lineno ?? ""}</span>
-                <Show when={html()?.[i()]} fallback={<code>{line.text}</code>}>
-                  {/* Safe: highlight.js escapes the source text and emits only its own
+        <button
+          type="button"
+          class="frame-head"
+          aria-expanded={open()}
+          disabled={!hasDetails()}
+          onClick={() => setOpen(!open())}
+        >
+          <span class="frame-file">{frameLocation(props.frame)}</span>
+          <Show when={props.frame.function}>
+            <span class="frame-fn"> in {props.frame.function}</span>
+          </Show>
+          <Show when={props.frame.in_app === true}>
+            <span class="chip">in app</span>
+          </Show>
+          <Show when={repeat() > 1}>
+            <span class="chip">repeated {repeat()} times</span>
+          </Show>
+        </button>
+        <Show when={open() && lines().length > 0}>
+          <ol class="code">
+            <For each={lines()}>
+              {(line, i) => (
+                <li classList={{ current: line.current }}>
+                  <span class="lineno">{line.lineno ?? ""}</span>
+                  <Show
+                    when={html()?.[i()]}
+                    fallback={<code>{line.text}</code>}
+                  >
+                    {/* Safe: highlight.js escapes the source text and emits only its own
                       <span class="hljs-*"> tags; no frame text reaches here unescaped. */}
-                  {(h) => <code innerHTML={h()} />}
-                </Show>
-              </li>
-            )}
-          </For>
-        </ol>
-      </Show>
-      <Show when={open() && Object.keys(props.frame.vars ?? {}).length > 0}>
-        <table class="kv vars">
-          <tbody>
-            <For each={Object.entries(props.frame.vars ?? {})}>
-              {([k, v]) => (
-                <tr>
-                  <th scope="row">{k}</th>
-                  <td>{display(v)}</td>
-                </tr>
+                    {(h) => <code innerHTML={h()} />}
+                  </Show>
+                </li>
               )}
             </For>
-          </tbody>
-        </table>
-      </Show>
+          </ol>
+        </Show>
+        <Show when={open() && Object.keys(props.frame.vars ?? {}).length > 0}>
+          <table class="kv vars">
+            <tbody>
+              <For each={Object.entries(props.frame.vars ?? {})}>
+                {([k, v]) => (
+                  <tr>
+                    <th scope="row">{k}</th>
+                    <td>{display(v)}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
+      </div>
     </li>
   );
 }
 
-function Collapsed(props: {
-  frames: { frame: Frame }[];
-  platform?: string | null;
-}) {
+function Collapsed(props: { frames: FrameEntry[]; platform?: string | null }) {
   const [open, setOpen] = createSignal(false);
+  const count = () => props.frames.reduce((n, f) => n + f.repeat, 0);
   return (
     <li class="frame collapsed">
       <button
@@ -102,12 +126,18 @@ function Collapsed(props: {
         aria-expanded={open()}
         onClick={() => setOpen(!open())}
       >
-        {open() ? "Hide" : "Show"} {props.frames.length} frames from libraries
+        {open() ? "Hide" : "Show"} {count()} frames from libraries
       </button>
       <Show when={open()}>
         <ul class="frames nested">
           <For each={props.frames}>
-            {(f) => <FrameRow frame={f.frame} platform={props.platform} />}
+            {(f) => (
+              <FrameRow
+                frame={f.frame}
+                repeat={f.repeat}
+                platform={props.platform}
+              />
+            )}
           </For>
         </ul>
       </Show>
@@ -118,12 +148,9 @@ function Collapsed(props: {
 function Frames(props: { frames: readonly Frame[]; platform?: string | null }) {
   const [all, setAll] = createSignal(false);
   const items = (): FrameItem[] => prepareFrames(props.frames, all());
-  const hasLibraryFrames = () =>
-    props.frames.some((f) => f.in_app !== true) &&
-    props.frames.some((f) => f.in_app === true);
   return (
     <div>
-      <Show when={hasLibraryFrames()}>
+      <Show when={hasFoldableFrames(props.frames)}>
         <label class="frames-toggle">
           <input
             type="checkbox"
@@ -137,7 +164,11 @@ function Frames(props: { frames: readonly Frame[]; platform?: string | null }) {
         <For each={items()}>
           {(item) =>
             item.kind === "frame" ? (
-              <FrameRow frame={item.frame} platform={props.platform} />
+              <FrameRow
+                frame={item.frame}
+                repeat={item.repeat}
+                platform={props.platform}
+              />
             ) : (
               <Collapsed frames={item.frames} platform={props.platform} />
             )

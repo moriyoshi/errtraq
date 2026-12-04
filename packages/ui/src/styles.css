@@ -538,6 +538,34 @@ select {
   padding: 0.4rem 0.75rem;
 }
 
+/* Folded recursion: the frame is a card with one or two cards stacked behind it, their edges
+   showing above and to the left. Each back card is a fill shadow over a 1px line shadow. */
+.frame.repeated {
+  padding: calc(0.5rem + 8px) 0.5rem 0.5rem calc(0.5rem + 8px);
+}
+
+.frame-card.stack-1,
+.frame-card.stack-2 {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.frame-card.stack-1 {
+  box-shadow:
+    -4px -4px 0 -1px var(--surface),
+    -4px -4px 0 0 var(--line);
+}
+
+.frame-card.stack-2 {
+  box-shadow:
+    -4px -4px 0 -1px var(--surface),
+    -4px -4px 0 0 var(--line),
+    -8px -8px 0 -1px var(--surface),
+    -8px -8px 0 0 var(--line);
+}
+
 .frame-fn {
   color: var(--muted);
 }

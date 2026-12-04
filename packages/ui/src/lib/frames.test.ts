@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../api/entries";
-import { contextLines, frameLocation, prepareFrames } from "./frames";
+import {
+  contextLines,
+  frameLocation,
+  hasFoldableFrames,
+  prepareFrames,
+} from "./frames";
 
 const f = (name: string, in_app?: boolean): Frame => ({
   filename: name,
@@ -57,6 +62,76 @@ describe("prepareFrames", () => {
 
   it("handles empty input", () => {
     expect(prepareFrames([])).toEqual([]);
+  });
+
+  it("folds consecutive identical call sites into the most recent, with a count", () => {
+    const rec = (lineno: number, vars?: Record<string, unknown>): Frame => ({
+      filename: "w.js",
+      function: "render",
+      lineno,
+      in_app: true,
+      vars,
+    });
+    // oldest first: main, render:9 (the first call), render:8 x3 (recursion), render:10 (throw)
+    const items = prepareFrames([
+      f("main", true),
+      rec(9),
+      rec(8, { depth: 3 }),
+      rec(8, { depth: 2 }),
+      rec(8, { depth: 1 }),
+      rec(10),
+    ]);
+    expect(
+      items.map((i) =>
+        i.kind === "frame"
+          ? [i.frame.lineno ?? i.frame.filename, i.repeat]
+          : [],
+      ),
+    ).toEqual([
+      [10, 1],
+      [8, 3],
+      [9, 1],
+      ["main", 1],
+    ]);
+    // The kept frame is the most recent of the run, so its vars are the innermost level's.
+    const run = items[1];
+    expect(run?.kind === "frame" && run.frame.vars).toEqual({ depth: 1 });
+    expect(run?.kind === "frame" && run.index).toBe(4);
+  });
+
+  it("folds repeats inside a library run and when nothing is in-app; expandAll keeps all", () => {
+    const lib = (): Frame => ({ filename: "l.js", lineno: 1, in_app: false });
+    const items = prepareFrames([f("a", true), lib(), lib(), f("x", false)]);
+    expect(items.map((i) => i.kind)).toEqual(["collapsed", "frame"]);
+    const run = items[0];
+    expect(
+      run?.kind === "collapsed" && run.frames.map((x) => x.repeat),
+    ).toEqual([1, 2]);
+    expect(
+      prepareFrames([lib(), lib(), lib()]).map((i) =>
+        i.kind === "frame" ? i.repeat : 0,
+      ),
+    ).toEqual([3]);
+    expect(prepareFrames([lib(), lib()], true)).toHaveLength(2);
+  });
+
+  it("does not fold frames that differ in any call-site field", () => {
+    const a: Frame = { filename: "w.js", function: "g", lineno: 1, colno: 2 };
+    expect(prepareFrames([a, { ...a, colno: 3 }])).toHaveLength(2);
+    expect(prepareFrames([a, { ...a, function: "h" }])).toHaveLength(2);
+    expect(prepareFrames([a, { ...a, colno: undefined }])).toHaveLength(2);
+    expect(
+      prepareFrames([{ filename: "w.js" }, { filename: "w.js", lineno: null }]),
+    ).toHaveLength(1);
+  });
+
+  it("offers the toggle only when something folds", () => {
+    expect(hasFoldableFrames([f("a", true), f("b", true)])).toBe(false);
+    expect(hasFoldableFrames([f("a", true), f("l", false)])).toBe(false);
+    expect(
+      hasFoldableFrames([f("a", true), f("l1", false), f("l2", false)]),
+    ).toBe(true);
+    expect(hasFoldableFrames([f("a", true), f("a", true)])).toBe(true);
   });
 
   it("keeps original indexes", () => {
