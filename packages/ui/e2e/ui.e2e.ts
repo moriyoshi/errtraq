@@ -969,7 +969,7 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
       { timeout: 60_000 },
     )
     .toBe(String(total / 2 + 1));
-  await expect(rows.last().locator("td").nth(2)).toHaveText("bulk-a");
+  await expect(rows.last().locator(".event-tag").first()).toHaveText("bulk-a");
   // The pager in the modal stays inside the filter: every event it reaches is a bulk-a one, and
   // Older goes to the next row of the filtered list, not the next event of the issue.
   await scroller.evaluate((el) => {

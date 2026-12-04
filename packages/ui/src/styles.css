@@ -1215,7 +1215,7 @@ button.link.tag-value.active {
  */
 .issue-events-table {
   table-layout: fixed;
-  min-width: 42rem;
+  min-width: 30rem;
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
@@ -1267,16 +1267,12 @@ button.link.tag-value.active {
   line-height: 1.4;
 }
 
+/* Event, Message (the rest, with the environment and release as tags), Received. */
 .issue-events-table th:nth-child(1) {
-  width: 10rem;
+  width: 8.5rem;
 }
 
-.issue-events-table th:nth-child(3),
-.issue-events-table th:nth-child(4) {
-  width: 8rem;
-}
-
-.issue-events-table th:nth-child(5) {
+.issue-events-table th:nth-child(3) {
   width: 8rem;
 }
 

@@ -708,15 +708,13 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
             <tr aria-rowindex={1}>
               <th>Event</th>
               <th>Message</th>
-              <th>Environment</th>
-              <th>Release</th>
               <th>Received</th>
             </tr>
           </thead>
           <tbody>
             <Show when={win().before > 0}>
               <tr class="spacer" style={{ height: `${win().before}px` }}>
-                <td colSpan={5} aria-hidden="true" />
+                <td colSpan={3} aria-hidden="true" />
               </tr>
             </Show>
             <For each={shown()}>
@@ -752,11 +750,30 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
                       {event.eventID.slice(0, 12)}
                     </Link>
                   </td>
-                  <td title={event.title ?? event.message ?? ""}>
-                    {event.title ?? event.message ?? ""}
+                  <td>
+                    <div class="event-title-cell">
+                      <span
+                        class="event-title"
+                        title={event.title ?? event.message ?? ""}
+                      >
+                        {event.title ?? event.message ?? ""}
+                      </span>
+                      <Show when={event.environment}>
+                        {(env) => (
+                          <span class="event-tag" title="Environment">
+                            {env()}
+                          </span>
+                        )}
+                      </Show>
+                      <Show when={event.release}>
+                        {(release) => (
+                          <span class="event-tag" title="Release">
+                            {release()}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
                   </td>
-                  <td>{event.environment ?? ""}</td>
-                  <td>{event.release ?? ""}</td>
                   <td>
                     <Time value={event.dateCreated} />
                   </td>
@@ -765,7 +782,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
             </For>
             <Show when={win().after > 0}>
               <tr class="spacer" style={{ height: `${win().after}px` }}>
-                <td colSpan={5} aria-hidden="true" />
+                <td colSpan={3} aria-hidden="true" />
               </tr>
             </Show>
           </tbody>
