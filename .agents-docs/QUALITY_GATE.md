@@ -302,7 +302,7 @@ credentials:
 | `workers` | `pnpm build`, `pnpm test:workers-smoke`, `pnpm test:d1` |
 | `infra` | `pnpm infra:validate` (Terraform 1.15.8, provider cache kept between runs), `pnpm helm:check` |
 | `e2e-ui` | `pnpm e2e:ui` with the Playwright Chromium |
-| `services` | one job each for `pnpm test:postgres`, `test:mysql`, `test:redis`, `test:nats`, `test:nats-kv`, `test:libsql` against their pinned Docker images |
+| `services` | one job each for `pnpm test:postgres`, `test:mysql`, `test:redis`, `test:nats`, `test:nats-kv`, `test:libsql`, `test:libsql-workers` against their pinned Docker images |
 
 The opt-in lanes print `SKIP` and exit 0 when Docker, an image, `helm` or the browser is
 missing. In CI, `.github/scripts/run-lane.sh` turns a `SKIP` line into a failure, so a broken
