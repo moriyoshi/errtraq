@@ -56,6 +56,26 @@ The settings travel to the function as `ERRTRAQ_AUTH_CONFIG`. Lambda limits all 
 fit fails stack validation with a message naming the limit, not at deploy time. Keep key sets small and prefer
 discovery for external issuers.
 
+## Scopes
+
+A grant, a client ceiling and an errtraq token's `scope` claim name scopes from this list. Anything else is refused.
+
+| Scope | Reaches |
+| --- | --- |
+| `org:read` | The organization list and detail (`/api/0/organizations`, `/api/0/organizations/{org}`), and `GET /api/0/`. |
+| `project:read` | The project list and detail of the organization (`/api/0/organizations/{org}/projects`, `/api/0/projects/{org}/{project}`), and `GET /api/0/`. |
+| `event:read` | Every other read: issues, events, tags, DSN keys, releases and artifact bundles. It also grants `org:read` and `project:read`. |
+| `event:write` | Writes: issue updates, release and sourcemap uploads. Nothing is read with it alone. |
+| `erasure:read`, `erasure:write` | The erasure requests API, on top of `event:read` / `event:write`. Never implied by another scope. |
+| `alerts:read`, `alerts:write` | The alert rules API, on top of `event:read` / `event:write`. Never implied by another scope. |
+
+`event:read` implies `org:read` and `project:read`, so every existing grant and token keeps working unchanged. A token
+that carries only `org:read` and/or `project:read` reaches just those metadata reads and gets 403 on everything else:
+use it for a client that only needs to discover its organization and projects. A token issuer client may request a
+scope its ceiling implies: a client whose `scopes` list `event:read` can ask for `scope=project:read` and get a token
+with only that. Update every deployment that verifies the tokens before you mint tokens with the new scopes, because an
+older deployment refuses a token that names a scope it does not know.
+
 ## Where next
 
 - [The web UI](/docs/auth/web-ui): how the browser UI is hosted and signs in, and which UI build pairs with which stack setting.

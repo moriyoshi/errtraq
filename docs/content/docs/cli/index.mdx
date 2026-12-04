@@ -78,7 +78,7 @@ home directory scrubbed from paths.
 | `--keep-user` | `cloudsql retire-user` | Do not delete the Cloud SQL user at the end; leave it to Terraform. |
 | `--execute` | `cloudsql retire-user` | Apply the plan. Without it the command prints the inventory and the plan and changes nothing. |
 | `--scope <scope>` | `token fetch` | Scopes to request (a subset of the client's); repeatable; default the client's whole ceiling. |
-| `--scope <scope>` | `token mint` | `event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. The erasure and alerts scopes are never implied. |
+| `--scope <scope>` | `token mint` | `event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. Only `event:read` implies another scope (`org:read` and `project:read`); the erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
 | `--subject <name>` | `token mint` | The `sub` claim (default `errtraq`). |
 

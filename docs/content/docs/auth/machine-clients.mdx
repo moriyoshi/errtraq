@@ -65,7 +65,7 @@ backend can hold one for a working session).
          {
            id: "release-bot",
            org: "my-org",
-           scopes: ["event:read", "event:write"], // the ceiling; nothing is implied
+           scopes: ["event:read", "event:write"], // the ceiling; list every scope the client may obtain
            // lifetimeSec: 900,      // this client's default lifetime
            // maxLifetimeSec: 3600,  // this client's cap, at most the issuer's
            auth: {
@@ -81,7 +81,9 @@ backend can hold one for a working session).
 Rules, all checked when the stack is validated (and again at start):
 
 - Every client has exactly one `org` and an explicit, non-empty `scopes` list. `erasure:*` and `alerts:*` are granted
-  only when named, because erasure is destructive and alert rules decide what leaves the server.
+  only when named, because erasure is destructive and alert rules decide what leaves the server. A requested scope is
+  never widened: `event:read` in the ceiling does not let the client request `org:read`, though the API treats an
+  `event:read` token as holding `org:read` and `project:read` (see [scopes](/docs/auth#scopes)).
 - Client ids are unique, use letters, digits, `.`, `_` and `-`, and never start with `errtraq:`.
 - Register public keys only (for `private_key_jwt`); a JWK that carries a private part (`d`) is refused. With several keys (rotation) each
   needs a distinct `kid`.
@@ -235,8 +237,9 @@ Success is `200` with `Cache-Control: no-store`:
 { "access_token": "<jwt>", "token_type": "Bearer", "expires_in": 43200, "scope": "event:read event:write" }
 ```
 
-Without `scope` the token carries the client's whole ceiling. A `scope` naming anything outside it is refused
-(`invalid_scope`, not silently narrowed). Errors follow RFC 6749: `invalid_client` (401: unknown client, bad
+Without `scope` the token carries the client's whole ceiling. A `scope` may name a scope the ceiling implies (for
+example `project:read` from a ceiling with `event:read`, see [Scopes](/docs/auth#scopes)); anything else outside it is
+refused (`invalid_scope`, not silently narrowed). Errors follow RFC 6749: `invalid_client` (401: unknown client, bad
 signature, wrong audience, expired or over-long assertion, missing `jti`; the answer never says which),
 `invalid_scope`, `unsupported_grant_type`, `invalid_request`. No CORS headers are sent: browsers are not clients.
 

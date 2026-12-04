@@ -13,6 +13,7 @@ import {
   ERRTRAQ_ISSUER_PREFIX,
   ERRTRAQ_MAX_LIFETIME_SEC,
   type IssuerSettings,
+  scopeSatisfied,
   withoutReferences,
 } from "./auth-settings.js";
 import { CLIENT_SECRET_HASH_PATTERN } from "./client-secret.js";
@@ -577,8 +578,9 @@ export type TokenGrant =
 
 /**
  * From a verified client to what the token carries. The ceiling comes from the client's
- * configuration only; a request naming anything outside it is refused (no silent narrowing), and
- * an absent `scope` means the whole ceiling. The lifetime is the client's (or the issuer's)
+ * configuration only; a request naming anything outside it is refused (no silent narrowing), a
+ * scope the ceiling implies (`SCOPE_IMPLICATIONS`) is inside it, and an absent `scope` means the
+ * whole ceiling. The lifetime is the client's (or the issuer's)
  * default, held under the client's cap and the issuer's.
  */
 export function resolveTokenGrant(
@@ -594,16 +596,23 @@ export function resolveTokenGrant(
         error: "invalid_scope",
         description: "The scope parameter is empty",
       };
-    const outside = requested.filter(
-      (scope) => !(client.scopes as readonly string[]).includes(scope),
-    );
-    if (outside.length > 0)
+    // A scope the ceiling implies (`event:read` covers `org:read`) is inside it: asking for it
+    // alone narrows the token.
+    const inside = (scope: string): scope is ApiScope =>
+      (API_SCOPES as readonly string[]).includes(scope) &&
+      scopeSatisfied(client.scopes, scope as ApiScope);
+    if (!requested.every(inside))
       return {
         ok: false,
         error: "invalid_scope",
         description: "A requested scope is outside what the client may obtain",
       };
-    scopes = client.scopes.filter((scope) => requested.includes(scope));
+    scopes = [
+      ...client.scopes.filter((scope) => requested.includes(scope)),
+      ...API_SCOPES.filter(
+        (scope) => requested.includes(scope) && !client.scopes.includes(scope),
+      ),
+    ];
   }
   const cap = Math.min(
     settings.maxLifetimeSec,

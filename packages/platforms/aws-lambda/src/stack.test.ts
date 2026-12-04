@@ -694,7 +694,7 @@ it("rejects invalid sign-in settings at stack validation", () => {
     { ...ok, issuer: "idp.example.test" },
     { ...ok, grants: [] },
     { ...ok, grants: [{ ...grant, value: "team-*" }] },
-    { ...ok, grants: [{ ...grant, scopes: ["org:read"] }] },
+    { ...ok, grants: [{ ...grant, scopes: ["org:write"] }] },
     { ...ok, grants: [{ ...grant, scopes: [] }] },
     { ...ok, algorithms: ["HS256"] },
     { ...ok, extra: 1 },

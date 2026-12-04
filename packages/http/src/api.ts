@@ -1,6 +1,7 @@
 import {
   type ActiveStore,
   type AlertChannelType,
+  type ApiScope,
   type ArchiveStore,
   ArtifactBundleService,
   type AuthSettings,
@@ -39,6 +40,7 @@ import {
   rateRejectionEnabled,
   readDropped,
   type StoredEvent,
+  scopeSatisfied,
   type Timestamp,
   UnsupportedQueryError,
   VersionConflictError,
@@ -118,6 +120,33 @@ const EVENTS_PERIOD_UNIT_MS: Record<string, number> = {
   d: 86_400_000,
   w: 604_800_000,
 };
+
+/**
+ * The read routes that reveal organization or project metadata only (no events, issues, keys or
+ * release data). Each needs its own scope, which `event:read` also satisfies through
+ * `SCOPE_IMPLICATIONS` (core), so an existing token loses nothing. Every other GET needs
+ * `event:read` and every write `event:write`, so a route that is not listed here fails closed.
+ * Matched against the path without a trailing slash, as the routes themselves are.
+ */
+const METADATA_READ_SCOPES: readonly (readonly [
+  RegExp,
+  readonly ApiScope[],
+])[] = [
+  // The caller's own identity and the store's capabilities (`whoami`): either metadata read.
+  [/^\/api\/0\/?$/, ["org:read", "project:read"]],
+  [/^\/api\/0\/organizations$/, ["org:read"]],
+  [/^\/api\/0\/organizations\/[^/]+$/, ["org:read"]],
+  [/^\/api\/0\/organizations\/[^/]+\/projects$/, ["project:read"]],
+  [/^\/api\/0\/projects\/[^/]+\/[^/]+$/, ["project:read"]],
+];
+/** The scopes of which a GET on `path` needs one; `event:read` unless the route is listed. */
+function readScopesFor(path: string): readonly ApiScope[] {
+  return (
+    METADATA_READ_SCOPES.find(([pattern]) => pattern.test(path))?.[1] ?? [
+      "event:read",
+    ]
+  );
+}
 
 /** Minimal Sentry-compatible project and issue API; every resource is scoped to the token organization. */
 export function createApiApp(options: {
@@ -402,10 +431,10 @@ export function createApiApp(options: {
     if (!result.ok) return c.json({ detail: result.detail }, result.status);
     const principal = result.principal;
     const write = ["PUT", "POST", "PATCH", "DELETE"].includes(c.req.method);
-    const required = write ? "event:write" : "event:read";
-    // TODO(UI-f): finer `org:read` / `project:read` requirements. Every caller is a JWT now, so
-    // they can be introduced with the grants that carry them.
-    if (!principal.scopes.includes(required))
+    const required: readonly ApiScope[] = write
+      ? ["event:write"]
+      : readScopesFor(c.req.path);
+    if (!required.some((scope) => scopeSatisfied(principal.scopes, scope)))
       return c.json({ detail: "Insufficient scope" }, 403);
     // A proxy principal rides a session cookie, so writes need the CSRF header.
     if (principal.kind === "proxy" && !csrfAllowed(c.req.raw))

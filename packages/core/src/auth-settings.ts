@@ -24,12 +24,37 @@ function isLoopbackHttp(url: URL): boolean {
 export const API_SCOPES = [
   "event:read",
   "event:write",
+  "org:read",
+  "project:read",
   "erasure:read",
   "erasure:write",
   "alerts:read",
   "alerts:write",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
+/**
+ * The one implication table: a scope on the left also satisfies each scope on the right.
+ * `event:read` keeps granting the organization and project metadata reads it always did, so
+ * every existing grant and token works unchanged; a token may carry `org:read` and/or
+ * `project:read` alone and then reaches only those endpoints. The erasure and alerts scopes are
+ * never implied (they appear on neither side), and no new write scope exists.
+ */
+export const SCOPE_IMPLICATIONS: Readonly<
+  Partial<Record<ApiScope, readonly ApiScope[]>>
+> = {
+  "event:read": ["org:read", "project:read"],
+};
+/** True when `held` contains `needed` itself or a scope that implies it. */
+export function scopeSatisfied(
+  held: readonly string[],
+  needed: ApiScope,
+): boolean {
+  return held.some(
+    (scope) =>
+      scope === needed ||
+      (SCOPE_IMPLICATIONS[scope as ApiScope] ?? []).includes(needed),
+  );
+}
 /**
  * What a minted token carries unless it asks for more. The erasure and alerts scopes are never
  * implied: a request erases data for good, and its ledger names subjects until it is done; an

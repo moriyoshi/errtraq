@@ -152,7 +152,9 @@ export async function mintToken(options: MintOptions): Promise<{
   const scopes = options.scopes ?? [...DEFAULT_API_SCOPES];
   for (const scope of scopes)
     if (!(API_SCOPES as readonly string[]).includes(scope))
-      throw new Error(`Unknown scope ${scope}; use ${API_SCOPES.join(" or ")}`);
+      throw new Error(
+        `Unknown scope ${scope}; use one of ${API_SCOPES.join(", ")}`,
+      );
   const ttlSec = options.ttl
     ? parseDuration(options.ttl)
     : DEFAULT_TOKEN_TTL_SEC;

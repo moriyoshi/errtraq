@@ -1309,7 +1309,7 @@ an `errtraq` issuer with an inline `jwks` (a file or a stack variable), a fixed 
 `errtraq:<stack name>` that is never fetched, and the audience `errtraq` unless set. The private key
 stays with the operator or the CI secret store: no cloud resource ever holds it. Grants come from the
 token: an `org` claim and a space separated `scope` claim limited to the API's scope vocabulary
-(`event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`; anything else is a 403); there is no claim-to-grant configuration for this preset, and `iat` is
+(`event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`; anything else is a 403); there is no claim-to-grant configuration for this preset, and `iat` is
 required. The lifetime is capped by `maxLifetimeSec` (default 24 h, at most 90 days; a long-lived JWT
 is a static secret without revocation). Revocation is key rotation (the JWKS may hold several public
 keys, `kid` required then: add the new public key, mint with the new key, remove the old one) and the
@@ -1347,7 +1347,13 @@ is an optional list (at most 10) of further `{ claim, value }` conditions: a gra
 (as a one-segment path too) also needs `email_verified` and compares case-insensitively. Matching is the pure
 `grantMatches` in `core` (`auth-settings.ts`), used by the http verifier;
 two organizations at once, no match, or an unknown slug is a 403. Scopes are limited to the ones
-the API checks (`event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`). The erasure
+the API checks (`event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`).
+One implication table (`SCOPE_IMPLICATIONS` in core) says `event:read` also satisfies `org:read` and `project:read`, so existing grants
+and tokens are unchanged; the api's authentication middleware maps the organization and project metadata reads
+(organization list and detail, project list and detail, `GET /api/0/`) to those two scopes and every other read to `event:read`
+(a route not listed fails closed), so a token carrying only `org:read` / `project:read` reaches just those. A token issuer client
+may request a scope its ceiling implies, which only narrows the token (a client listing `event:read` can obtain a
+`project:read`-only token); it never reaches a scope the ceiling does not cover. The erasure
 and alerts scopes are never implied by the event scopes and come on top of them: a rules or erasure route needs
 `event:read` / `event:write` (the generic middleware) and its own scope.
 

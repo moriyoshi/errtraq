@@ -62,7 +62,7 @@ describe("standalone sign-in settings", () => {
     const ok = { issuer: "https://idp.example.test", audience: "a" };
     for (const oidc of [
       { ...ok, grants: [{ ...grant, value: "*" }] },
-      { ...ok, grants: [{ ...grant, scopes: ["org:read"] }] },
+      { ...ok, grants: [{ ...grant, scopes: ["org:write"] }] },
       { ...ok, grants: [] },
       { ...ok, issuer: "http://idp.example.test", grants: [grant] },
       {
@@ -73,6 +73,15 @@ describe("standalone sign-in settings", () => {
       },
     ])
       expect(stackSchema.safeParse({ oidc }).success).toBe(false);
+    // The metadata read scopes are part of the vocabulary.
+    expect(
+      stackSchema.safeParse({
+        oidc: {
+          ...ok,
+          grants: [{ ...grant, scopes: ["org:read", "project:read"] }],
+        },
+      }).success,
+    ).toBe(true);
     // Plain HTTP is for loopback development only.
     expect(
       stackSchema.safeParse({
