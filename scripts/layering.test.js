@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { findLayeringViolations, workersReachable } from "./layering.mjs";
+import {
+  findLayeringViolations,
+  rootSources,
+  workersReachable,
+} from "./layering.mjs";
 import { checkWorkerBundle } from "./worker-bundle.mjs";
 
 function check(code) {
@@ -275,3 +279,92 @@ describe("declared Workers runtime graph", () => {
     }
   });
 });
+
+describe("checked files", () => {
+  it("checks a root file that another root imports first", () => {
+    mkdirSync(".agents-workspace/tmp", { recursive: true });
+    const dir = mkdtempSync(".agents-workspace/tmp/layering-");
+    try {
+      const entry = join(dir, "entry.ts"),
+        inner = join(dir, "inner.ts");
+      writeFileSync(entry, 'import "./inner.js";');
+      writeFileSync(inner, 'import "node:fs";');
+      const program = ts.createProgram([entry, inner], {
+        module: ts.ModuleKind.NodeNext,
+        moduleResolution: ts.ModuleResolutionKind.NodeNext,
+        types: [],
+      });
+      const names = rootSources(program, [entry, inner]).map((source) =>
+        resolve(source.fileName),
+      );
+      expect(names.sort()).toEqual([resolve(entry), resolve(inner)].sort());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("dependency allow-list", () => {
+  it("lets core use its declared pure-JS packages and its own entries, and nothing else", () => {
+    for (const specifier of [
+      "fflate",
+      "hyparquet/src/index.js",
+      "hyparquet-writer/src/index.js",
+      "@jridgewell/trace-mapping",
+    ])
+      expect(
+        checkAt("packages/core/src/x.ts", `import "${specifier}";`),
+      ).toEqual([]);
+    expect(
+      checkAt(
+        "packages/http/src/x.ts",
+        'import "@moriyoshi/errtraq-core/runtime";',
+      ),
+    ).toEqual([]);
+    expect(checkAt("packages/core/src/x.ts", 'import "kysely";')).toHaveLength(
+      1,
+    );
+    expect(
+      checkAt("packages/core/src/x.ts", 'import "fflate-extra";'),
+    ).toHaveLength(1);
+  });
+  it("lets Workers-reachable adapter code import kysely and the libSQL HTTP client only", () => {
+    const check = (code) =>
+      findWorkers("packages/adapters/store-sql/src/x.ts", code);
+    expect(check('import "kysely";')).toEqual([]);
+    expect(check('import "@libsql/client/http";')).toEqual([]);
+    expect(check('import "@libsql/client";')).toHaveLength(1);
+    expect(check('import "mysql2";')).toHaveLength(1);
+  });
+  it("lets the CLI import platforms, and nothing else", () => {
+    const packages = {
+      "@moriyoshi/errtraq-platform-cloudflare": "packages/platforms/cloudflare",
+    };
+    const at = (name) =>
+      program(name, 'import "@moriyoshi/errtraq-platform-cloudflare/stack";');
+    expect(
+      findLayeringViolations(...at("packages/cli/src/x.ts"), packages),
+    ).toEqual([]);
+    expect(
+      findLayeringViolations(
+        ...at("packages/adapters/blob-s3/src/x.ts"),
+        packages,
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+function program(name, code) {
+  const options = { noLib: true };
+  const host = ts.createCompilerHost(options);
+  const original = host.getSourceFile;
+  host.getSourceFile = (file, ...args) =>
+    file === name
+      ? ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
+      : original(file, ...args);
+  const built = ts.createProgram([name], options, host);
+  return [built, built.getSourceFile(name)];
+}
+function findWorkers(name, code) {
+  return findLayeringViolations(...program(name, code), {}, { workers: true });
+}

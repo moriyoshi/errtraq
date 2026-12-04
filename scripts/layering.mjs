@@ -14,6 +14,28 @@ const forbidden = new Set([
   "require",
   "createRequire",
 ]);
+/** Pure-JS packages core declares and Workers bundles; adding one to core means adding it here. */
+const coreDependencies = [
+  "fflate",
+  "hyparquet",
+  "hyparquet-writer",
+  "@jridgewell/trace-mapping",
+];
+/** Third-party packages that Workers-reachable adapter code may import (the bundle check reads inside them). */
+const workersDependencies = ["kysely"];
+const isPackage = (specifier, name) =>
+  specifier === name || specifier.startsWith(`${name}/`);
+
+/**
+ * The source files for the given root paths. TypeScript names a file by the path it was first
+ * reached through, so a root that another root imports comes back absolute: compare resolved paths.
+ */
+export function rootSources(program, files) {
+  const roots = new Set(files.map((file) => resolve(file)));
+  return program
+    .getSourceFiles()
+    .filter((source) => roots.has(resolve(source.fileName)));
+}
 
 function isGuarded(node) {
   if (ts.isTypeOfExpression(node.parent)) return true;
@@ -45,6 +67,7 @@ export function findLayeringViolations(
   const adapter = path.match(/(?:^|\/)packages\/adapters\/([^/]+)\//)?.[1];
   const platform = path.match(/(?:^|\/)packages\/platforms\/([^/]+)\//)?.[1];
   const ui = /(?:^|\/)packages\/ui\//.test(path);
+  const cli = /(?:^|\/)packages\/cli\//.test(path);
   const aliases = new Set();
   function report(node) {
     const { line, character } = source.getLineAndCharacterOfPosition(
@@ -70,9 +93,12 @@ export function findLayeringViolations(
           specifier === "hono" ||
           specifier.startsWith("hono/") ||
           specifier === "@moriyoshi/errtraq-core" ||
+          specifier.startsWith("@moriyoshi/errtraq-core/") ||
+          coreDependencies.some((name) => isPackage(specifier, name)) ||
           (!coreRestricted &&
             options.workers &&
-            (specifier.startsWith("@moriyoshi/errtraq-core/") ||
+            (workersDependencies.some((name) => isPackage(specifier, name)) ||
+              specifier === "@libsql/client/http" ||
               specifier === "@moriyoshi/errtraq-http" ||
               specifier === "@moriyoshi/errtraq-aws-signing" ||
               specifier === "@moriyoshi/errtraq-gcp-auth" ||
@@ -91,7 +117,8 @@ export function findLayeringViolations(
     const platformTarget = target?.match(
       /(?:^|\/)packages\/platforms\/([^/]+)(?:\/|$)/,
     )?.[1];
-    if (platformTarget && platformTarget !== platform) report(node);
+    // The CLI is the one consumer of platforms: it builds, generates and bootstraps them.
+    if (platformTarget && platformTarget !== platform && !cli) report(node);
     // The browser SPA talks to the API over HTTP and shares no runtime code with the server
     // packages: no workspace package imports and no relative imports into another package's src.
     if (

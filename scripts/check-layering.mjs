@@ -1,7 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import ts from "typescript";
-import { findLayeringViolations, workersReachable } from "./layering.mjs";
+import {
+  findLayeringViolations,
+  rootSources,
+  workersReachable,
+} from "./layering.mjs";
 import { checkWorkerBundle } from "./worker-bundle.mjs";
 
 const files = [];
@@ -34,14 +38,11 @@ const program = ts.createProgram(files, {
   lib: ["lib.es2022.d.ts", "lib.webworker.d.ts"],
 });
 const workers = workersReachable(program, workerEntries);
-const violations = program
-  .getSourceFiles()
-  .filter((source) => files.includes(source.fileName))
-  .flatMap((source) =>
-    findLayeringViolations(program, source, packageNames, {
-      workers: workers.has(resolve(source.fileName)),
-    }),
-  );
+const violations = rootSources(program, files).flatMap((source) =>
+  findLayeringViolations(program, source, packageNames, {
+    workers: workers.has(resolve(source.fileName)),
+  }),
+);
 for (const entry of workerEntries) {
   try {
     violations.push(...(await checkWorkerBundle(entry)));
