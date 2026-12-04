@@ -53,6 +53,37 @@ function contentType(path: string): string {
   );
 }
 /**
+ * Parse an `Accept-Encoding` header: `quality(coding)` is the q-value of a content coding (its
+ * explicit entry, else `*`, else 0; an absent header accepts nothing, so a response stays
+ * identity), and `identityQuality` that of the identity coding (acceptable unless `identity;q=0`
+ * or `*;q=0` without an explicit identity). Shared by the UI handler and the Lambda platform's
+ * response compression.
+ */
+export function parseAcceptEncoding(header: string | null | undefined): {
+  quality(coding: string): number;
+  identityQuality: number;
+} {
+  const accepted = new Map<string, number>();
+  for (const item of (header ?? "").split(",")) {
+    const [rawCoding, ...parameters] = item.trim().toLowerCase().split(";");
+    const coding = rawCoding?.trim();
+    if (!coding) continue;
+    let q = 1;
+    for (const parameter of parameters) {
+      const match = /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/.exec(
+        parameter,
+      );
+      if (/^\s*q\s*=/.test(parameter)) q = match ? Number(match[1]) : 0;
+    }
+    accepted.set(coding, q);
+  }
+  return {
+    quality: (coding) => accepted.get(coding) ?? accepted.get("*") ?? 0,
+    identityQuality:
+      accepted.get("identity") ?? (accepted.get("*") === 0 ? 0 : 1),
+  };
+}
+/**
  * Serve built UI assets: real files as they are, and any other `GET` that is not an API path and
  * accepts `text/html` as `index.html` (single-page-app routes). `/api/**` never falls back, so an
  * unknown API route keeps its own 404. Dot segments, NUL and backslashes are refused here; the
@@ -78,24 +109,9 @@ export function createUiHandler(reader: UiFileReader): UiHandler {
       ...(type.startsWith("text/html") ? HTML_HEADERS : {}),
       ...(compressible ? { Vary: "Accept-Encoding" } : {}),
     });
-    const accepted = new Map<string, number>();
-    for (const item of (request.headers.get("accept-encoding") ?? "").split(
-      ",",
-    )) {
-      const [rawCoding, ...parameters] = item.trim().toLowerCase().split(";");
-      const coding = rawCoding?.trim();
-      if (!coding) continue;
-      let q = 1;
-      for (const parameter of parameters) {
-        const match = /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/.exec(
-          parameter,
-        );
-        if (/^\s*q\s*=/.test(parameter)) q = match ? Number(match[1]) : 0;
-      }
-      accepted.set(coding, q);
-    }
-    const quality = (coding: string) =>
-      accepted.get(coding) ?? accepted.get("*") ?? 0;
+    const { quality, identityQuality } = parseAcceptEncoding(
+      request.headers.get("accept-encoding"),
+    );
     let file = identity;
     let selected: "br" | "gzip" | undefined;
     if (compressible) {
@@ -109,8 +125,6 @@ export function createUiHandler(reader: UiFileReader): UiHandler {
         }
       }
     }
-    const identityQuality =
-      accepted.get("identity") ?? (accepted.get("*") === 0 ? 0 : 1);
     if (!selected && identityQuality === 0)
       return new Response(null, { status: 406, headers });
     if (selected) headers.set("Content-Encoding", selected);

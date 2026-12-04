@@ -52,6 +52,8 @@ To reach the API and the UI through an Application Load Balancer you already run
 
 Builds include Brotli and gzip variants for suitable Lambda-served UI files. CloudFront mode uploads identity files and compresses eligible assets at the edge.
 
+The API function also compresses its own responses, on a function URL and behind a load balancer alike. A request that sends `Accept-Encoding` gets Brotli or gzip (Brotli when it is accepted at least as well) for a JSON or other text response of 1 KiB or more; smaller bodies, responses that already carry a `Content-Encoding`, and `Cache-Control: no-transform` responses go out as they are. Compressed responses carry `Vary: Accept-Encoding` and the compressed `Content-Length`. The compressed size is what counts against the response limits.
+
 ## Emulate locally
 
 Run `pnpm emulate:aws-ui` to build and run the generated Lambda UI stack against local winterbaume and exercise five UI browser tests. Add `--cdn` for the CloudFront rewrite stand-in, or `--serve` to keep it running and print local URLs, a JWT and a DSN. The emulator does not prove IAM, TLS, cold starts, Lambda limits, CloudFront compression or other CloudFront behaviour.

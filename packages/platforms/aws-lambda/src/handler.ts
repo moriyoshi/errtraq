@@ -60,6 +60,7 @@ import {
 import { Hono } from "hono";
 import { handle, type LambdaEvent } from "hono/aws-lambda";
 import { finalizeHttpResult, type HttpResult, isAlbEvent } from "./alb.js";
+import { responseCompression } from "./compress.js";
 
 export interface HandlerOptions {
   ui?: UiHandler;
@@ -198,6 +199,8 @@ export function createHandler(
   const clock = options.clock ?? { now: () => toTimestamp(new Date()) };
   const log = options.logger ?? logger;
   const app = new Hono({ strict: false });
+  // Registered first so it wraps every route; the UI's own precompressed files are exempt.
+  app.use("*", responseCompression());
   if (options.http.includes("ingest")) {
     if (!adapters.store || !adapters.blob || !adapters.queue || !adapters.kv)
       throw new Error("Ingest adapters are missing");

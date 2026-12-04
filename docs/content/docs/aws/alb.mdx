@@ -186,6 +186,8 @@ bytes passed and one of 1,060,000 bytes got a bare `502` from the load balancer.
   The guard stays below the measured limit on purpose: 1,010,000 is the largest size seen to pass, and raising it would
   gain under 5%. Views that can reach the limit are those that carry whole events: an event whose stored JSON is near
   the limit, long pages of events, and release file downloads. Ask for smaller pages, or use the function URL for those.
+  The API function compresses a response of 1 KiB or more for a client that sends `Accept-Encoding`, and the guard
+  measures the compressed envelope, so a browser or `curl --compressed` stays under the limit with several times more JSON.
 - **The web UI.** The files of the UI are base64-encoded in the response, so the largest file must be under about 737 KB
   (today's largest is about 330 KB). `errtraq build` fails with the file's name when one is larger, instead of the
   browser failing to load it.
