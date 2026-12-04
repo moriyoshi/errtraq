@@ -76,7 +76,9 @@ use their existing PutItem/UpdateItem/GetItem and DeleteItem policies. PITR can 
 bytes after deletion; operators must account for backup retention.
 
 SQS physical queues are keyed maps, each with independent visibility and DLQ settings. The
-DLQ retains messages for 14 days and the source queue retains them for four. S3 blocks public
+DLQ retains messages for 14 days and the source queue retains them for four. Each DLQ, the notifier's `notifications` one
+included, has a CloudWatch alarm `<name>-<key>-dlq-messages` (any visible message); `errtraq queue replay-dlq` moves its
+messages back. S3 blocks public
 access, denies non-TLS requests, enforces bucket ownership, uses SSE-S3, and leaves versioning
 disabled so ordinary object deletion does not retain old object versions. Primary permissions
 cover the current `envelopes/`, `payloads/`, and reserved `artifacts/` namespaces; staging

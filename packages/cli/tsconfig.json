@@ -52,6 +52,9 @@
     },
     {
       "path": "../adapters/kv-dynamodb"
+    },
+    {
+      "path": "../adapters/queue-nats"
     }
   ]
 }

@@ -40,7 +40,11 @@ each grant after its role.
 * `pubsub`: topics `<stack>-<physical>` and, with a dead-letter queue, `<stack>-<physical>-dlq` plus a
   retaining pull subscription of the same name (14 days, never expires). The push subscription name
   `projects/<project>/subscriptions/<stack>-<physical>` is only reserved here; `cloud-run-app` creates it.
-  `produce` binds `roles/pubsub.publisher` on the topic; `consume` is empty because push uses `run.invoker`.
+  `produce` binds `roles/pubsub.publisher` on the topic; `consume` is empty because push uses `run.invoker`. Each dead-letter
+  subscription (the `notifications` one included) has a Cloud Monitoring alert policy `<stack>-<physical>-dlq-messages` on
+  `num_undelivered_messages > 0` (`dlq_alert_enabled`, default on; it needs `monitoring.googleapis.com` and
+  `roles/monitoring.alertPolicyEditor` for the applying identity) that notifies `alert_notification_channels` (existing channels,
+  none by default, in which case it opens an incident in the console). `errtraq queue replay-dlq` pulls the subscription.
 * `firestore`: one native Standard database per purpose (`<stack>-store`, `<stack>-kv`), with composite
   indexes, field exemptions and TTL policies from the adapters. The location is required and immutable.
   Custom roles `read`, `write` and `delete` (`datastore.databases.get` for transactions) are bound at the project

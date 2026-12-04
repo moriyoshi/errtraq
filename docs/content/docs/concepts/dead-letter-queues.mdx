@@ -1,0 +1,72 @@
+---
+title: Dead-letter queues
+description: Where a message that keeps failing ends up, how you are told, and how to move it back.
+---
+
+A queue handler that fails a message again and again does not block the queue forever: after the configured number of
+attempts the platform moves the message to the queue's dead-letter queue (DLQ). Nothing reads a DLQ by itself. A message
+sits there until it expires (14 days by default on AWS, Google Cloud and NATS; `dlqRetentionSec` on Cloudflare) or you
+move it back.
+
+Two things make a DLQ useful: something that tells you it is not empty, and a way to send its messages back once the cause
+is fixed. errtraq provides both on every platform that has a DLQ.
+
+## Which queues have one
+
+A queue has a DLQ when the queue adapter's `dlq` option is on (the default) and the platform can express it. The `record`
+queue of a grouped stack always has one: it is what releases the keys queued behind a poison message.
+
+| Platform | Queue adapter | DLQ of the event queue (`ingest`, or `shared`) | DLQ of `notifications` | DLQ of `record` |
+| --- | --- | --- | --- | --- |
+| AWS Lambda | `queue-sqs` | SQS queue `<stack>-<queue>-dlq`, 14 days | same, `notifications` is its own queue | FIFO `<stack>-record-dlq.fifo` |
+| Cloud Run | `queue-pubsub` | Pub/Sub topic `<stack>-<queue>-dlq` and a pull subscription of the same name, 14 days | same | same |
+| Cloudflare Workers | `queue-cf` | queue `<stack>-<queue>-dlq` (retention `dlqRetentionSec`) | same | none: Cloudflare Queues cannot serialize per key |
+| Kubernetes, standalone with NATS | `queue-nats` | JetStream stream `<prefix>_<queue>_dlq` (`dlqRetentionSec`, 14 days) | same | same, always on |
+| Standalone, in process | `queue-memory` | none: the queue lives in the process | none | none |
+
+`<queue>` is the physical queue: `shared` in the default shared mode, otherwise `ingest`, `archive_project`,
+`notifications` (and `record`). On a function platform the notifier always has a queue of its own.
+
+## How you are told
+
+| Platform | What fires | What you need |
+| --- | --- | --- |
+| AWS | A CloudWatch alarm `<stack>-<queue>-dlq-messages` on `ApproximateNumberOfMessagesVisible > 0`, one per DLQ, the `notifications` DLQ included. | `alarmTopicArn` on the queue to notify an SNS topic; without it the alarm only changes state. |
+| Google Cloud | A Cloud Monitoring alert policy `<stack>-<queue>-dlq-messages` on the dead-letter subscription's `num_undelivered_messages > 0`. | The `monitoring.googleapis.com` API and `roles/monitoring.alertPolicyEditor` for the identity that applies Terraform. `alertNotificationChannels` on the queue names existing channels to notify; without one the policy opens an incident in the console. `dlqAlert: false` turns it off. |
+| Cloudflare | The cron Worker reads each DLQ's depth every 15 minutes (the `bundle-cleanup` tick) and logs an error `Dead-letter queue is not empty` with the queue name, backlog and oldest message, until the DLQ is empty. | Nothing to set up. The log line is the signal: alert on it in Workers Logs or a log sink. |
+| Kubernetes, standalone with NATS | The consumer logs an error `Dead-lettered queue message` with the stream and sequence each time it moves a message. | There is no depth alarm; alert on that log line, or on the stream's message count in your NATS monitoring. |
+
+The Cloudflare check uses the `metrics()` call of a Queues producer binding. It reads no message, so it cannot disturb a
+replay. The cron Worker is the only Worker with a binding to a DLQ.
+
+## Moving messages back
+
+```text
+errtraq queue replay-dlq --stack stack.ts --queue notifications              # dry run: how many, from where to where
+errtraq queue replay-dlq --stack stack.ts --queue notifications --execute    # move them
+errtraq queue replay-dlq --stack stack.ts --queue ingest --max 50 --execute  # move at most 50
+```
+
+`--queue` is a topic (`ingest`, `archive.project`, `notifications`, `record`) or a physical queue of the stack; the command
+prints which physical queue it resolved. Without `--execute` it only counts and changes nothing. `--max` defaults to 1000.
+
+Fix the cause first. A message that fails again returns to the DLQ after the same number of attempts, so replaying before
+the fix just waits out the retries. The rules the command keeps:
+
+- A message leaves the DLQ only after the source queue accepted it. If the send fails, the message stays (or is released
+  back to the DLQ) and the command stops with a non-zero exit code.
+- A crash between the send and the removal leaves a duplicate. That is harmless: handlers are idempotent on the event id.
+- The command never prints a message body or a credential; it prints counts and queue names.
+
+How it moves messages per platform, and the access the operator needs (these are your own credentials, not the generated
+IAM of the deployment):
+
+| Platform | Mechanism | Credentials and permissions |
+| --- | --- | --- |
+| AWS | `ReceiveMessage` from the DLQ, `SendMessageBatch` to the source queue, then `DeleteMessageBatch`. A FIFO message keeps its group and gets a fresh deduplication id. `StartMessageMoveTask` is not used: it cannot stop after `--max` and a dry run could not tell what it would move. | The operator's AWS credentials (`AWS_PROFILE`, SSO, environment) and region, with `sqs:GetQueueUrl` on both queues, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility` and `sqs:GetQueueAttributes` on the DLQ and `sqs:SendMessage` on the source queue. The dry run reads an approximate count. |
+| Google Cloud | Pull from the dead-letter subscription, publish to the source topic (ordering key kept), acknowledge after the publish. A dry run pulls and returns the messages unacknowledged. | Application default credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`) with `roles/pubsub.subscriber` on the subscription and `roles/pubsub.publisher` on the source topic. |
+| Cloudflare | The Queues HTTP API: pull from the DLQ, send to the source queue, acknowledge. A dry run pulls and returns the messages and uses one of a message's attempts. The `queues` module attaches the HTTP pull consumer this needs (`dlqPull`, on by default). | `CLOUDFLARE_API_TOKEN` in the environment with Queues Write (the Terraform token works). The command never prints it. |
+| NATS (Kubernetes, standalone) | A durable pull consumer `<prefix>_<queue>_dlq_replay` on the DLQ stream; each message is published back to the queue's subject (a `record` message to its group's partition) and then acknowledged. The stream keeps replayed messages until `dlqRetentionSec`; the consumer's position says which were replayed. A dry run before the first replay reports the stream's size (which includes messages already inspected), because counting through the consumer would create it. | The server URLs come from the stack. Put the credential for a stack with `auth` in `ERRTRAQ_NATS_CREDENTIALS` (the token, `user:password`, or the `.creds` content). Reach the servers from the machine (a port-forward is enough). |
+
+Replay moves messages one platform queue at a time. The notifications DLQ holds notifications the channels refused or
+timed out on: replaying it sends them again, so an alert may arrive twice if the first attempt got through.

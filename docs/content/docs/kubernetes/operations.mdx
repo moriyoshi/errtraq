@@ -29,6 +29,13 @@ Each job is a CronJob running `node /app/cron/index.mjs --job <name>` (the sched
 mutual exclusion without leader election; jobs are idempotent, so an overlap after a clock fault is harmless. A failed job
 exits non-zero, so `backoffLimit` retries it and `failedJobsHistoryLimit` keeps the evidence.
 
+## Dead-letter queues
+
+With the NATS queue, a message that exhausts its attempts moves to the `<prefix>_<queue>_dlq` stream and the consumer logs
+`Dead-lettered queue message`. Alert on that line. After fixing the cause, move the messages back from a machine that can reach
+the NATS servers (a port-forward is enough) with `errtraq queue replay-dlq --stack <file> --queue <name> --execute`. See
+[dead-letter queues](/docs/concepts/dead-letter-queues).
+
 ## Rotating a secret
 
 Pods read secrets when they start. After you change a Secret, run

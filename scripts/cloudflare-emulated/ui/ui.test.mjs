@@ -176,6 +176,7 @@ it("maps the generated module input to Miniflare Workers and the assets of the A
       "${module.kv.database_id}": "kv-db",
       "${module.blob.bucket_name}": "blob",
       '${module.queue.queues["shared"]["name"]}': "shared-queue",
+      '${module.queue.queues["shared"]["dlq_name"]}': "shared-queue-dlq",
     };
     const source = resolve(temp, "workers");
     mkdirSync(resolve(source, "assets"), { recursive: true });

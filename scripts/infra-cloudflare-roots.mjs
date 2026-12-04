@@ -162,6 +162,19 @@ export function prepareCloudflareRoot(parent, name, version) {
           bindingType[b.binding.platformType],
           render(b.binding.value, b.selection),
         ]),
+        // The cron Worker alone holds a producer binding to each dead-letter queue.
+        ...(fn.roles.includes("cron")
+          ? view.triggers
+              .filter((t) => t.kind === "queue" && t.settings.dlq?.enabled)
+              .map((t) => [
+                `ERRTRAQ_DLQ_${t.physical.toUpperCase()}`,
+                "queue",
+                render(
+                  { ...t.resource, path: [t.physical, "dlq_name"] },
+                  "queue",
+                ),
+              ])
+          : []),
         [
           "ERRTRAQ_LOG_LEVEL",
           "plain_text",

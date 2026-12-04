@@ -36,6 +36,27 @@ export const configSchema = z
     minBackoffSec: z.number().int().min(0).max(600).default(10),
     maxBackoffSec: z.number().int().min(0).max(600).default(600),
     dlq: z.boolean().default(true),
+    /**
+     * A Cloud Monitoring alert policy per dead-letter subscription that opens on any undelivered
+     * message (needs `monitoring.googleapis.com`). Turn it off to run without the Monitoring API.
+     */
+    dlqAlert: z.boolean().default(true),
+    /**
+     * Existing Cloud Monitoring notification channels (`projects/<project>/notificationChannels/<id>`)
+     * the dead-letter alert notifies; never created here. Without one the policy still opens an
+     * incident in the console.
+     */
+    alertNotificationChannels: z
+      .array(
+        z
+          .string()
+          .regex(
+            /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/notificationChannels\/[0-9]+$/,
+            "Invalid notification channel name",
+          ),
+      )
+      .max(16)
+      .default([]),
     /** Approximate; Pub/Sub accepts 5 to 100. */
     maxDeliveryAttempts: z.number().int().min(5).max(100).default(5),
     /**
@@ -172,6 +193,8 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
       name: stackValue("name"),
       project_id: config.projectId,
       region: config.region,
+      dlq_alert_enabled: config.dlqAlert,
+      alert_notification_channels: config.alertNotificationChannels,
       physical_queues: Object.fromEntries(
         [
           ...new Set(

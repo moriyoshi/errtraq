@@ -167,6 +167,7 @@ try {
     "${module.kv.database_id}": "e2e-kv",
     "${module.blob.bucket_name}": "e2e-blob",
     '${module.queue.queues["shared"]["name"]}': "e2e-shared",
+    '${module.queue.queues["shared"]["dlq_name"]}': "e2e-shared-dlq",
   };
   const scripts = Object.fromEntries(
     Object.entries(platform.functions).map(([id]) => [

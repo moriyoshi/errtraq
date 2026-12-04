@@ -114,3 +114,20 @@ run "invalid_alarm_topic" {
   }
   expect_failures = [var.alarm_topic_arn]
 }
+# The notifier's queue is a per-topic queue like any other: when it has a DLQ it gets its own depth alarm.
+run "notifications_dlq_alarm" {
+  command = apply
+  variables {
+    name            = "example"
+    tags            = {}
+    alarm_topic_arn = "arn:aws:sns:us-east-1:000000000000:operators"
+    physical_queues = {
+      ingest        = { visibility_timeout_sec = 180, dlq_enabled = true, max_receive_count = 5 }
+      notifications = { visibility_timeout_sec = 270, dlq_enabled = true, max_receive_count = 5 }
+    }
+  }
+  assert {
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.dlq_messages)) == toset(["ingest", "notifications"]) && aws_cloudwatch_metric_alarm.dlq_messages["notifications"].alarm_name == "example-notifications-dlq-messages" && jsonencode(aws_cloudwatch_metric_alarm.dlq_messages["notifications"].dimensions) == jsonencode({ QueueName = "example-notifications-dlq" }) && aws_cloudwatch_metric_alarm.dlq_messages["notifications"].alarm_actions == toset(["arn:aws:sns:us-east-1:000000000000:operators"])
+    error_message = "The notifications DLQ must have a visible-messages alarm that notifies the operator topic."
+  }
+}

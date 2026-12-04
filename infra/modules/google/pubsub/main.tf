@@ -38,6 +38,41 @@ resource "google_pubsub_subscription" "dlq" {
     ttl = ""
   }
 }
+# A message on a dead-letter subscription means a message exhausted its delivery attempts and needs an operator
+# (replay it with `errtraq queue replay-dlq`). `num_undelivered_messages` is sampled every minute and reported with a delay of up
+# to a few minutes. The policy needs the Cloud Monitoring API and notifies the given channels only: with none, it opens an incident
+# in the console, which is visible but pages nobody.
+resource "google_monitoring_alert_policy" "dlq_messages" {
+  for_each     = var.dlq_alert_enabled ? local.queues_with_dlq : {}
+  project      = var.project_id
+  display_name = "${var.name}-${each.key}-dlq-messages"
+  combiner     = "OR"
+  user_labels  = var.labels
+  conditions {
+    display_name = "Messages are waiting on the ${google_pubsub_subscription.dlq[each.key].name} dead-letter subscription"
+    condition_threshold {
+      filter          = "metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\" AND resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"${google_pubsub_subscription.dlq[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+      trigger {
+        count = 1
+      }
+    }
+  }
+  notification_channels = var.alert_notification_channels
+  alert_strategy {
+    auto_close = "86400s"
+  }
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Messages sit on the dead-letter subscription `${google_pubsub_subscription.dlq[each.key].name}` of the `${var.name}` stack. Inspect the count with `errtraq queue replay-dlq --stack <file> --queue ${each.key}` and move them back with `--execute` once the cause is fixed."
+  }
+}
 locals {
   queues = {
     for key, topic in google_pubsub_topic.queue : key => {

@@ -347,6 +347,8 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-cloudsql",
       "physical_queues": {
         "record": {
@@ -708,6 +710,8 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-firestore",
       "physical_queues": {
         "record": {
@@ -1374,6 +1378,8 @@ exports[`gcp-firestore-archive > generates Terraform for the google provider > m
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-fs-archive",
       "physical_queues": {
         "archive_project": {
@@ -1945,6 +1951,8 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-fs-bootstrap",
       "physical_queues": {
         "shared": {
@@ -2517,6 +2525,8 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-fs-per-topic",
       "physical_queues": {
         "ingest": {
@@ -3122,6 +3132,8 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-firestore-ui",
       "physical_queues": {
         "record": {

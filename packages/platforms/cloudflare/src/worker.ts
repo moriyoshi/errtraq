@@ -21,6 +21,7 @@ import {
   type WorkerHandler,
 } from "./app.js";
 import { createBootstrapFetch, type MigratableKv } from "./bootstrap.js";
+import { deadLetterBindings } from "./dead-letters.js";
 import {
   cloudflareApiOptions,
   cloudflareRateLimit,
@@ -181,6 +182,7 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
           rateRejection: definition.plan.rateRejection,
           rateLimit: cloudflareRateLimit(strings[INGEST_RATE_LIMIT_ENV]),
           adapters,
+          deadLetters: deadLetterBindings(env),
           archiveInvocationTimeoutMs: archiveTimeoutMs,
           ...(definition.plan.subjectIndex
             ? {

@@ -95,3 +95,42 @@ run "rejects_unmappable_queue_key" {
   }
   expect_failures = [var.physical_queues]
 }
+run "dead_letter_queues_can_be_pulled" {
+  command = apply
+  variables {
+    physical_queues = {
+      shared        = {}
+      notifications = {}
+      ingest        = { dlq_enabled = false }
+    }
+  }
+  assert {
+    condition     = toset(keys(cloudflare_queue_consumer.dlq_pull)) == toset(["shared", "notifications"])
+    error_message = "Each dead-letter queue, the notifications one included, and no other queue gets a pull consumer."
+  }
+  assert {
+    condition = alltrue([for consumer in values(cloudflare_queue_consumer.dlq_pull) :
+      consumer.type == "http_pull" && consumer.settings.max_retries == 100 && consumer.settings.visibility_timeout_ms == 120000
+    ])
+    error_message = "The consumer is an HTTP pull consumer with the maximum retries."
+  }
+  assert {
+    condition     = cloudflare_queue_consumer.dlq_pull["notifications"].queue_id == cloudflare_queue.dlq["notifications"].queue_id
+    error_message = "The pull consumer is attached to the dead-letter queue, not to the source queue."
+  }
+  assert {
+    condition     = length(cloudflare_queue_consumer.main) == 0
+    error_message = "Worker consumers are still attached by the worker-app module, not here."
+  }
+}
+run "dead_letter_pull_can_be_turned_off" {
+  command = apply
+  variables {
+    dlq_pull        = false
+    physical_queues = { shared = {} }
+  }
+  assert {
+    condition     = length(cloudflare_queue_consumer.dlq_pull) == 0 && length(cloudflare_queue.dlq) == 1
+    error_message = "dlq_pull = false keeps the dead-letter queue and attaches nothing."
+  }
+}

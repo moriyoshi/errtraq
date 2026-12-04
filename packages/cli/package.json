@@ -54,6 +54,7 @@
     "@moriyoshi/errtraq-platform-kubernetes": "workspace:*",
     "@moriyoshi/errtraq-platform-standalone": "workspace:*",
     "@moriyoshi/errtraq-queue-memory": "workspace:*",
+    "@moriyoshi/errtraq-queue-nats": "workspace:*",
     "@moriyoshi/errtraq-signer-aws-kms": "workspace:*",
     "@moriyoshi/errtraq-signer-gcp-kms": "workspace:*",
     "@moriyoshi/errtraq-store-dynamodb": "workspace:*",

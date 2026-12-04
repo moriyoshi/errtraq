@@ -744,6 +744,9 @@ importers:
       '@moriyoshi/errtraq-queue-memory':
         specifier: workspace:*
         version: link:../adapters/queue-memory
+      '@moriyoshi/errtraq-queue-nats':
+        specifier: workspace:*
+        version: link:../adapters/queue-nats
       '@moriyoshi/errtraq-signer-aws-kms':
         specifier: workspace:*
         version: link:../adapters/signer-aws-kms

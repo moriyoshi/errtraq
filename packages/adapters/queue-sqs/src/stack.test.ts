@@ -1,4 +1,10 @@
+import {
+  deriveDeployment,
+  resolveStack,
+  type StackConfig,
+} from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
+import alerts from "../../../../stacks/aws-dynamodb-alerts.js";
 import { sqsQueue } from "./stack.js";
 
 describe("sqsQueue archive.project settings", () => {
@@ -33,5 +39,32 @@ describe("sqsQueue archive.project settings", () => {
       visibilityTimeoutSec: 180,
       batchSize: 10,
     });
+  });
+});
+
+describe("sqsQueue notifications dead-letter queue", () => {
+  const notificationsQueue = (queue: ReturnType<typeof sqsQueue>) => {
+    const stack = resolveStack({
+      ...Object.fromEntries(Object.entries(alerts)),
+      queue,
+    } as StackConfig);
+    const view = deriveDeployment(stack);
+    const inputs = stack.queue.infra.inputs(stack.queue.config, view) as {
+      physical_queues: Record<string, { dlq_enabled: boolean }>;
+    };
+    return inputs.physical_queues;
+  };
+  it("has a dead-letter queue by default, which the module alarms on", () => {
+    // The module raises one `dlq-messages` alarm per dlq_enabled queue (the tftest checks that),
+    // so a queue with `dlq_enabled` here has its depth alarm too.
+    expect(
+      notificationsQueue(sqsQueue({ mode: "per-topic" })).notifications,
+    ).toMatchObject({ dlq_enabled: true });
+  });
+  it("has none when the stack turns dead-lettering off, and then there is no alarm to miss", () => {
+    expect(
+      notificationsQueue(sqsQueue({ mode: "per-topic", dlq: false }))
+        .notifications,
+    ).toMatchObject({ dlq_enabled: false });
   });
 });

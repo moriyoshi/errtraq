@@ -84,6 +84,15 @@ export const UI_ASSET_HEADERS = `/*
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 `;
+/**
+ * Binding of a queue's dead-letter queue, given only to the Worker that hosts the `cron` role. The
+ * binding is the producer side of the dead-letter queue: the Worker reads its `metrics()` (backlog
+ * count, bytes and oldest message) on the `bundle-cleanup` tick and logs an error naming the queue
+ * when it is not empty. `<KEY>` is the physical queue key upper-cased (`ERRTRAQ_DLQ_NOTIFICATIONS`).
+ */
+export const DEAD_LETTER_BINDING_PREFIX = "ERRTRAQ_DLQ_";
+export const deadLetterBindingName = (physical: string) =>
+  `${DEAD_LETTER_BINDING_PREFIX}${physical.toUpperCase()}`;
 /** Internal routes; the bootstrap Worker serves the last two behind its bearer token. */
 export const HEALTH_ROUTE = "/_errtraq/health";
 export const BOOTSTRAP_ROUTE = "/_errtraq/bootstrap";
@@ -564,9 +573,23 @@ function exposureInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
     zone_id: chosen.zoneId,
   };
 }
-function functionInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
+function functionInput(
+  fn: Fn,
+  config: Resolved,
+  deadLetters: readonly string[],
+): Record<string, InfraValue> {
   const settings = fn.settings;
   const groups = bindingGroups(fn);
+  // The cron Worker watches the dead-letter queues (see DEAD_LETTER_BINDING_PREFIX); no other
+  // Worker holds a binding to one.
+  if (fn.roles.includes("cron"))
+    for (const physical of deadLetters)
+      groups.queues[deadLetterBindingName(physical)] = output(
+        "queue",
+        "queues",
+        physical,
+        "dlq_name",
+      );
   const vars: Record<string, InfraValue> = Object.fromEntries(
     fn.envBindings.map((item) => [item.binding.name, item.binding.value]),
   );
@@ -654,6 +677,16 @@ export const infra: InfraDescriptor<Config, Settings> = {
       throw new Error("ui needs the api role exposed over HTTP");
     if (config.apiCorsOrigins !== undefined)
       assertVariableReferencesOnly(config.apiCorsOrigins, "apiCorsOrigins");
+    // The physical queues that dead-letter (one binding each on the cron Worker).
+    const deadLetterQueues = [
+      ...new Set(
+        deployment.triggers.flatMap((trigger) =>
+          trigger.kind === "queue" && trigger.settings.dlq?.enabled === true
+            ? [trigger.physical]
+            : [],
+        ),
+      ),
+    ].sort();
     return {
       name: stackValue("name"),
       account_id: config.accountId,
@@ -670,7 +703,10 @@ export const infra: InfraDescriptor<Config, Settings> = {
         : {}),
       compatibility_date: config.compatibilityDate,
       functions: Object.fromEntries(
-        deployment.functions.map((fn) => [fn.id, functionInput(fn, config)]),
+        deployment.functions.map((fn) => [
+          fn.id,
+          functionInput(fn, config, deadLetterQueues),
+        ]),
       ),
       // The module attaches each consumer beside the script: a consumer needs an existing script,
       // and the queue module cannot depend on this one without a module cycle.

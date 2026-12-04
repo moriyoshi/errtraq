@@ -425,6 +425,7 @@ exports[`the issuer role on cloudflare > renders the issuer settings and the sig
           },
           "http": [],
           "queues": {
+            "ERRTRAQ_DLQ_SHARED": "\${module.queue.queues[\\"shared\\"][\\"dlq_name\\"]}",
             "ERRTRAQ_QUEUE_SHARED": "\${module.queue.queues[\\"shared\\"][\\"name\\"]}"
           },
           "r2": {
@@ -547,6 +548,7 @@ exports[`the issuer role on cloudflare > renders the issuer settings and the sig
     },
     "queue": {
       "account_id": "0123456789abcdef0123456789abcdef",
+      "dlq_pull": true,
       "dlq_retention_sec": null,
       "jurisdiction": null,
       "name": "cloudflare-issuer",
@@ -924,6 +926,8 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
       "source": "../../modules/google/cloud-run-app"
     },
     "queue": {
+      "alert_notification_channels": [],
+      "dlq_alert_enabled": true,
       "name": "gcp-fs-issuer",
       "physical_queues": {
         "shared": {

@@ -53,6 +53,15 @@ builds, make a new plan and apply with `terraform apply -parallelism=1`. Index b
 key in it. Stacks with the bootstrap role also output `bootstrap_url`, which [bootstrap](/docs/gcp/bootstrap)
 needs.
 
+## Dead-letter queues
+
+Each dead-letter subscription has a Cloud Monitoring alert policy `<stack>-<queue>-dlq-messages` that opens on any
+undelivered message, the `notifications` queue included. The applying identity needs `roles/monitoring.alertPolicyEditor`.
+Name existing notification channels in `alertNotificationChannels` on the `pubsubQueue` selection (without one the policy
+opens an incident in the console), or turn it off with `dlqAlert: false`. After fixing the cause, move the messages back with
+`errtraq queue replay-dlq --stack <file> --queue <name> --execute` (a dry run without `--execute`), using the application
+default credentials above. See [dead-letter queues](/docs/concepts/dead-letter-queues).
+
 ## Destroy
 
 `terraform destroy` removes what the root manages. Things created outside it stay: the Artifact Registry repository

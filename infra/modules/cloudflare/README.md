@@ -41,6 +41,10 @@ credential.
   wait 0-60 s, 0-100 retries, delays up to 24 h) and
   [batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/).
   `dlq_retention_sec` sets the retention of dead-letter queues (above one day needs a paid plan).
+  With `dlq_pull` (default on) every dead-letter queue also gets an `http_pull` consumer (batch 100, visibility 120 s, 100 retries,
+  no script), the only way to read a Cloudflare queue from outside a Worker: `errtraq queue replay-dlq` pulls through it. It reads
+  nothing by itself. A pulled message that is returned uses one attempt and there is no further dead-letter queue, hence the
+  maximum 100 retries.
   Output `queues`: per key `name`, `id` and, with a DLQ, `dlq_name` and `dlq_id`. No `policies`
   output: a Worker either has the queue binding or not, so every capability is whole-binding access.
 * `r2`: one R2 bucket named `<stack>-blob` and its lifecycle rules, for the `blob-r2-binding` adapter.
@@ -107,4 +111,6 @@ credential.
   (the sign-in settings) is delivered as the JSON variable `ERRTRAQ_AUTH_CONFIG` to the Workers that serve the API
   only. Outputs: `ingest_url`, `api_url`, `bootstrap_url` (a custom domain or `https://<script>.<subdomain>.workers.dev`;
   empty when unrouted), `script_names` and `secret_names`. There is no `policies` output: a Worker either has a
-  binding or not, so every capability is whole-resource access.
+  binding or not, so every capability is whole-resource access. The Worker that hosts the `cron` role alone also gets a queue
+  binding `ERRTRAQ_DLQ_<KEY>` to each dead-letter queue (named by `dlq_name`): it reads the queue's `metrics()` on the
+  `bundle-cleanup` tick and logs an error when the dead-letter queue is not empty. No other Worker holds one.

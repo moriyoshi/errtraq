@@ -49,6 +49,78 @@ run "queues_and_policies" {
     error_message = "Policy output shape must follow the descriptor."
   }
 }
+run "dead_letter_alert_policies" {
+  command = apply
+  variables {
+    name       = "example"
+    project_id = "example-project"
+    region     = "europe-west1"
+    physical_queues = {
+      ingest        = { ack_deadline_sec = 180, dlq_enabled = true }
+      notifications = { ack_deadline_sec = 180, dlq_enabled = true }
+      plain         = { ack_deadline_sec = 60, dlq_enabled = false }
+    }
+  }
+  assert {
+    condition     = toset(keys(google_monitoring_alert_policy.dlq_messages)) == toset(["ingest", "notifications"])
+    error_message = "Exactly the queues with a dead-letter subscription, the notifications queue included, get an alert policy."
+  }
+  assert {
+    condition = alltrue([for key, policy in google_monitoring_alert_policy.dlq_messages :
+      policy.display_name == "example-${key}-dlq-messages" &&
+      policy.conditions[0].condition_threshold[0].filter == "metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\" AND resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"example-${key}-dlq\"" &&
+      policy.conditions[0].condition_threshold[0].comparison == "COMPARISON_GT" &&
+      policy.conditions[0].condition_threshold[0].threshold_value == 0 &&
+      policy.conditions[0].condition_threshold[0].duration == "0s" &&
+      policy.conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_MAX" &&
+      length(policy.notification_channels) == 0
+    ])
+    error_message = "Each policy must fire on any undelivered message of its own dead-letter subscription and, without channels, notify nobody."
+  }
+}
+run "dead_letter_alert_channels_and_opt_out" {
+  command = apply
+  variables {
+    name                        = "example"
+    project_id                  = "example-project"
+    region                      = "europe-west1"
+    alert_notification_channels = ["projects/example-project/notificationChannels/1234567890"]
+    physical_queues = {
+      ingest = { ack_deadline_sec = 180, dlq_enabled = true }
+    }
+  }
+  assert {
+    condition     = length(google_monitoring_alert_policy.dlq_messages["ingest"].notification_channels) == 1 && tolist(google_monitoring_alert_policy.dlq_messages["ingest"].notification_channels)[0] == "projects/example-project/notificationChannels/1234567890"
+    error_message = "The operator's channels must be notified."
+  }
+}
+run "dead_letter_alert_opt_out" {
+  command = apply
+  variables {
+    name              = "example"
+    project_id        = "example-project"
+    region            = "europe-west1"
+    dlq_alert_enabled = false
+    physical_queues = {
+      ingest = { ack_deadline_sec = 180, dlq_enabled = true }
+    }
+  }
+  assert {
+    condition     = length(google_monitoring_alert_policy.dlq_messages) == 0
+    error_message = "dlq_alert_enabled = false creates no policy."
+  }
+}
+run "reject_malformed_notification_channel" {
+  command = plan
+  variables {
+    name                        = "example"
+    project_id                  = "example-project"
+    region                      = "europe-west1"
+    alert_notification_channels = ["not-a-channel"]
+    physical_queues             = { shared = { ack_deadline_sec = 180, dlq_enabled = false } }
+  }
+  expect_failures = [var.alert_notification_channels]
+}
 run "reject_low_delivery_attempts" {
   command = plan
   variables {

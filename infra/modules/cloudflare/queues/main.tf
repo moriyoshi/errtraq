@@ -47,3 +47,18 @@ resource "cloudflare_queue_consumer" "main" {
     retry_delay      = each.value.retry_delay_sec
   }
 }
+# An operator pulls dead-lettered messages through the Queues HTTP API (`errtraq queue replay-dlq`), and only a queue with an
+# HTTP pull consumer can be pulled. Nothing pulls on its own. A queue has one consumer and the dead-letter queue has no Worker
+# consumer, so this adds no competing reader. A message that is pulled and returned (a dry run counts that way) uses one
+# attempt, and the consumer has no dead-letter queue of its own: the 100 retries below are the most Cloudflare allows.
+resource "cloudflare_queue_consumer" "dlq_pull" {
+  for_each   = var.dlq_pull ? local.dlq_keys : toset([])
+  account_id = var.account_id
+  queue_id   = cloudflare_queue.dlq[each.key].queue_id
+  type       = "http_pull"
+  settings = {
+    batch_size            = 100
+    visibility_timeout_ms = 120000
+    max_retries           = 100
+  }
+}

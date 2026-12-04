@@ -53,3 +53,17 @@ variable "physical_queues" {
     error_message = "Queues need identifier keys, an ack deadline of 10-600 seconds, backoffs of 0-600 seconds (minimum not above maximum) and 5-100 delivery attempts."
   }
 }
+variable "dlq_alert_enabled" {
+  type        = bool
+  description = "Create a Cloud Monitoring alert policy per dead-letter subscription that opens when it holds any message. Needs the monitoring.googleapis.com API and, for the applying identity, roles/monitoring.alertPolicyEditor."
+  default     = true
+}
+variable "alert_notification_channels" {
+  type        = list(string)
+  description = "Existing Cloud Monitoring notification channels (projects/<project>/notificationChannels/<id>) the dead-letter alert policies notify. Never created here. With none the policy still opens an incident in the console."
+  default     = []
+  validation {
+    condition     = alltrue([for channel in var.alert_notification_channels : can(regex("^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/notificationChannels/[0-9]+$", channel))])
+    error_message = "alert_notification_channels must be notification channel resource names (projects/<project>/notificationChannels/<id>)."
+  }
+}

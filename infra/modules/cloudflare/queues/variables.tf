@@ -41,6 +41,11 @@ variable "dlq_retention_sec" {
     error_message = "dlq_retention_sec must be null or an integer from 60 to 1209600."
   }
 }
+variable "dlq_pull" {
+  type        = bool
+  description = "Attach an HTTP pull consumer to every dead-letter queue so `errtraq queue replay-dlq` can read it through the Queues API. It reads nothing by itself."
+  default     = true
+}
 variable "physical_queues" {
   type = map(object({
     batch_size            = optional(number, 10)

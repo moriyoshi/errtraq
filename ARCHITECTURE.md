@@ -83,7 +83,7 @@ interface ActiveStore {
   // and creates or bumps its issue; a duplicate eventId changes nothing. SQL: transaction; D1: batch;
   // DynamoDB: TransactWriteItems with a condition on the event item; Firestore: transaction.
   recordEvent(o: Occurrence, e: StoredEvent): Promise<{ inserted: boolean; issue: Issue; isNew: boolean; isRegression: boolean }>;
-  projects: ProjectRepo;      // orgs, projects (listByOrg), DSN keys; lookups by id and by slug
+  projects: ProjectRepo;      // orgs, projects (listByOrg), DSN keys; lookups by id and by slug; put(project, { expectedVersion }) is a compare-and-set on alertRulesVersion
   issues: IssueRepo;
   events: EventRepo;
   releases: ReleaseRepo;      // releases (by id and version), artifact bundles, debug-id index
@@ -210,6 +210,17 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   + 1); after that a message goes to the dead-letter queue `<queue>-dlq` or is deleted when none is
   configured. The queue and consumer come from `infra/modules/cloudflare/queues`; the consumer
   script is supplied by the Workers platform (M6g).
+- **Dead letters.** Every queue adapter with a `dlq` capability keeps dead-lettered messages replayable and visible. The
+  operator command `errtraq queue replay-dlq --stack <file> --queue <name> [--max n] [--execute]` (dry run by default; the
+  engine is `packages/cli/src/dlq-replay.ts`) moves them back to their source queue, deleting from the dead-letter queue
+  only after the source accepted the re-send (duplicates are fine: consumers are idempotent on `eventId`). SQS receives,
+  sends and deletes (not `StartMessageMoveTask`, which cannot honour `--max`); Pub/Sub pulls the `-dlq` subscription and
+  publishes to the source topic; Cloudflare pulls the DLQ over the Queues HTTP API through an `http_pull` consumer the
+  `queues` module attaches (`dlq_pull`); NATS replays through a durable consumer on the `_dlq` stream
+  (`queue-nats/src/replay.ts`). Depth is surfaced natively where a metric alarm exists: a CloudWatch alarm per DLQ (AWS) and
+  a Cloud Monitoring alert policy per dead-letter subscription (GCP). On Workers the cron Worker alone holds a producer
+  binding `ERRTRAQ_DLQ_<KEY>` to each DLQ and logs an error when `metrics()` shows a backlog, carried by the
+  `bundle-cleanup` tick like the KV sweep. NATS has no depth alarm (the consumer logs each dead-lettering).
 - `queue-nats` (JetStream, pull, long-lived compute) serializes only its `record` physical queue: the stream's subjects are
   split into `groupPartitions` partitions (`fnv1a(groupKey) mod N`) and each partition has one durable consumer with
   `max_ack_pending: 1`, so the server allows one unacknowledged message per partition across every connection and a redelivery
@@ -716,7 +727,8 @@ Cloudflare Workers (M7d), set it.
 
 - **Rules** are `Project.alertRules?: AlertRule[]` (like `rateLimits`, plain project data in every store; no new
   repository method), with `alertRulesVersion?: number` for the optimistic-concurrency check the rules API
-  (M7c) makes at the application level (`ProjectRepo.put` stays last write wins). A rule is
+  (M7c) checks. `ProjectRepo.put` is last write wins unless given `{ expectedVersion }`, a conditional put that compares
+  the stored `alertRulesVersion` (absent reads as 0) and rejects with `VersionConflictError` writing nothing. A rule is
   `{ id, name, enabled, trigger, frequency?, filters, channels, throttleSec }`. Triggers: `new-issue`,
   `regression`, `resolved` (the API's one status-change hook, `updateStatus`) and `frequency` (`events` in
   `windowSec`). Filters, all-of: `levels`, `environments`, `releases`, `tags`, `minIssueAgeSec` (a `resolved`
@@ -793,8 +805,10 @@ Cloudflare Workers (M7d), set it.
   header is 428, a stale one 409, and a write bumps the version and returns the new tag. The standard validator keeps
   Sentry's body unmodified, covers the list and an item alike (a write replaces the whole array, so the version belongs
   to the set), and passes through CloudFront's all-viewer origin policy and CORS (`If-Match` allowed, `ETag` exposed).
-  `ProjectRepo.put` has no compare-and-set, so the check is read-compare-write and two writers inside the same few
-  milliseconds can both pass it (rare, and a lost rule edit, not corruption). The rule validator
+  The API re-reads the project, compares the tag for the 409 detail, then writes with
+  `put(project, { expectedVersion })`, so two writers from the same base cannot both win: the loser gets the same 409.
+  The version is plain project data (SQL stores also keep it in the row's `version` column, backfilled by a migration).
+  The rule validator
   (`packages/core/src/alert-rules.ts`) has no zod, so the deployed API bundle stays free of it. The UI shows the rules
   under the project settings (`AlertRules`): list, create, edit, an enable toggle and delete, offering the stack's
   channels; filters the form cannot show are carried through unchanged.

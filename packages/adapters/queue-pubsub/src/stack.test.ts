@@ -58,6 +58,8 @@ describe("manifest and descriptor", () => {
       selection.infra.inputs(selection.config as never, view),
     ).toMatchInlineSnapshot(`
       {
+        "alert_notification_channels": [],
+        "dlq_alert_enabled": true,
         "name": {
           "name": "name",
           Symbol(@moriyoshi/errtraq-infra-reference): "stack",
@@ -254,5 +256,35 @@ describe("create", () => {
         }).success,
       ).toBe(false);
     });
+  });
+});
+
+describe("dead-letter alert policy inputs", () => {
+  const inputs = (config: object) => {
+    const selection = pubsubQueue({ ...valid, ...config });
+    return selection.infra.inputs(selection.config as never, view);
+  };
+  it("is on by default and notifies no channel", () => {
+    expect(inputs({})).toMatchObject({
+      dlq_alert_enabled: true,
+      alert_notification_channels: [],
+    });
+  });
+  it("passes the operator's channels and opt-out to the module", () => {
+    const channel = "projects/my-project-1/notificationChannels/42";
+    expect(
+      inputs({ alertNotificationChannels: [channel], dlqAlert: false }),
+    ).toMatchObject({
+      dlq_alert_enabled: false,
+      alert_notification_channels: [channel],
+    });
+  });
+  it("rejects a malformed channel name", () => {
+    expect(
+      configSchema.safeParse({
+        ...valid,
+        alertNotificationChannels: ["email:ops@example.com"],
+      }).success,
+    ).toBe(false);
   });
 });

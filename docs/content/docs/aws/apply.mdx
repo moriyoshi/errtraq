@@ -41,3 +41,11 @@ functions, which use their execution roles.
 export AWS_PROFILE=<your-profile>
 aws sso login   # if the profile uses SSO
 ```
+
+## Dead-letter queues
+
+Every queue with a dead-letter queue has a CloudWatch alarm `<stack>-<queue>-dlq-messages` that fires on any visible
+message, the `notifications` queue included. Set `alarmTopicArn` on the `sqsQueue` selection to notify an SNS topic you
+own. After fixing the cause, move the messages back with `errtraq queue replay-dlq --stack <file> --queue <name>
+--execute` (a dry run without `--execute`), using the same operator credentials as above. See
+[dead-letter queues](/docs/concepts/dead-letter-queues).

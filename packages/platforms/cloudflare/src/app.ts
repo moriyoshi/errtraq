@@ -44,6 +44,7 @@ import {
   type FetchLike,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
+import { checkDeadLetters, type DeadLetterBinding } from "./dead-letters.js";
 import { HEALTH_ROUTE } from "./stack.js";
 import { type AssetsBinding, uiShell } from "./ui-assets.js";
 
@@ -101,6 +102,12 @@ export interface HandlerOptions {
   alerts?: AlertsStackConfig;
   /** Reads the peppers, the suppression secret and the channel secrets (the Worker's own secrets). */
   secretSource?: Pick<SecretSource, "read">;
+  /**
+   * The dead-letter queues of the stack's queues, keyed by physical queue (only the cron Worker
+   * is given them). The `bundle-cleanup` tick reads each one's depth and logs an error naming
+   * every queue whose dead-letter queue is not empty.
+   */
+  deadLetters?: Readonly<Record<string, DeadLetterBinding>>;
   /** Wall-clock budget of a scheduled invocation; the erasure worker stops starting work at 60% of it. */
   invocationTimeoutMs?: number;
   /** Stack-wide bound on the life of an archived event, in days (D12); housekeeping only. */
@@ -596,10 +603,11 @@ function defaultCron(
     (kv, index, all): kv is KV & ExpiringKV =>
       kv !== undefined && isExpiringKV(kv) && all.indexOf(kv) === index,
   );
-  if (!expiring.length) return handler;
-  // A KV that removes expired rows only on writes (kv-d1) is swept here, bounded per run. The
-  // `bundle-cleanup` job is the carrier because every Workers stack schedules it on the cron role;
-  // `retention` exists only with an archive or a subject index.
+  const deadLetters = options.deadLetters ?? {};
+  if (!expiring.length && !Object.keys(deadLetters).length) return handler;
+  // A KV that removes expired rows only on writes (kv-d1) is swept here, bounded per run, and the
+  // dead-letter queues' depth is read. The `bundle-cleanup` job is the carrier because every Workers
+  // stack schedules it on the cron role; `retention` exists only with an archive or a subject index.
   return async (name, firedAt) => {
     if (name !== "bundle-cleanup") return handler(name, firedAt);
     let failure: unknown;
@@ -620,6 +628,8 @@ function defaultCron(
         log.error("KV expiry sweep failed", { job: name });
         failure ??= new Error("KV expiry sweep failed");
       }
+    // Every tick (15 minutes) a non-empty dead-letter queue is logged again, until it is replayed.
+    await checkDeadLetters(deadLetters, log);
     if (failure) throw failure;
   };
 }

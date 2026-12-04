@@ -51,6 +51,13 @@ tick after the trigger was created did not fire. Wait before treating either as 
 
 A second `terraform plan` right after the apply should report no changes.
 
+### Dead-letter queues
+
+Each queue's dead-letter queue has an HTTP pull consumer (`dlqPull`, on by default) so that `errtraq queue replay-dlq` can
+read it with `CLOUDFLARE_API_TOKEN`, and the cron Worker logs an error naming every queue whose dead-letter queue is not
+empty, every 15 minutes. Alert on `Dead-letter queue is not empty` in Workers Logs. See
+[dead-letter queues](/docs/concepts/dead-letter-queues).
+
 ### Outputs
 
 The root has the outputs the stack declares in `outputs`. `ingest_url` and `api_url` are the public URLs, and

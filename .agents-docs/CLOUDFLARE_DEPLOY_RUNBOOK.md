@@ -143,6 +143,17 @@ curl -H "authorization: Bearer $TOKEN" https://<api host>/api/0/projects/<org>/<
 Expect the issue within a few seconds (queue batch wait plus consumer). If none appears, check in order: the ingest Worker's
 logs (`wrangler tail`), the queue's backlog and DLQ in the dashboard, the consumer Worker's logs, then D1.
 
+### Dead-letter queues
+
+Each queue's dead-letter queue has an HTTP pull consumer (`dlqPull`, default true), so no deploy step changes: the next apply
+creates it. The cron Worker holds a producer binding `ERRTRAQ_DLQ_<KEY>` to each dead-letter queue and, on the `*/15` tick,
+logs the error `Dead-letter queue is not empty` (fields `queue`, `backlog`, `oldestMessageTimestamp`) while one holds messages;
+alert on it in Workers Logs. The check relies on the Queues binding's `metrics()` call, which has only been exercised against
+Miniflare: confirm it on the first real deploy by sending a message to a DLQ (or `retry()` a message past `max_retries` on a
+disposable stack) and watching the cron Worker's logs at the next tick. To move messages back, with the same
+`CLOUDFLARE_API_TOKEN` as Terraform: `errtraq queue replay-dlq --stack <file> --queue notifications` (dry run), then `--execute`.
+A dry run pulls and returns the messages, which uses one of each message's attempts (the pull consumer allows 100).
+
 ### Enabling the UI and Access
 
 With a stack that sets `ui` (see `cloudflare-ui.ts`): the UI is served as static assets of the API Worker. Create a Cloudflare

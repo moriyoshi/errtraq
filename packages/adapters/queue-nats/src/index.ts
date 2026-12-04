@@ -3,7 +3,14 @@ import { connectJetStream } from "./jetstream.js";
 import { NatsQueue } from "./queue.js";
 import { type Config, configSchema } from "./stack.js";
 
+export { connectJetStream } from "./jetstream.js";
 export { NatsQueue } from "./queue.js";
+export {
+  createNatsDeadLetterReplay,
+  type NatsDeadLetterReplay,
+  type NatsDeadLetterReplayOptions,
+  replayConsumerName,
+} from "./replay.js";
 export { infra, manifest, natsQueue } from "./stack.js";
 export type { NatsTransport } from "./transport.js";
 

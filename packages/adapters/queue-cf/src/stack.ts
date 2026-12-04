@@ -35,6 +35,11 @@ export const configSchema = z.strictObject({
   retryDelaySec: z.number().int().min(0).max(CF_MAX_DELAY_SEC).optional(),
   /** Create a dead-letter queue per queue. Without one, an exhausted message is deleted. */
   dlq: z.boolean().default(true),
+  /**
+   * Attach an HTTP pull consumer to each dead-letter queue, which is what lets
+   * `errtraq queue replay-dlq` read it through the Queues API (it reads nothing by itself).
+   */
+  dlqPull: z.boolean().default(true),
   /** Retention of dead-lettered messages (60 to 1209600 s; above a day needs a paid plan). */
   dlqRetentionSec: z.number().int().min(60).max(1_209_600).optional(),
 });
@@ -129,6 +134,7 @@ function descriptor(config: ResolvedConfig): InfraDescriptor<Config> {
       account_id: config.accountId,
       jurisdiction: config.jurisdiction ?? null,
       dlq_retention_sec: config.dlqRetentionSec ?? null,
+      dlq_pull: config.dlqPull,
       // No consumer_script_name: the Workers platform attaches the consumers in its worker-app
       // module, beside the script (a consumer needs an existing script, and this module cannot
       // depend on the platform without a module cycle).

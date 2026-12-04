@@ -438,3 +438,34 @@ run "rejects_run_worker_first_with_only_negative_rules" {
   }
   expect_failures = [var.functions]
 }
+# The cron Worker watches the dead-letter queues through a producer binding named ERRTRAQ_DLQ_<KEY>; it is an
+# ordinary queue binding to the dead-letter queue, so no other Worker (here, the consumer) gets it.
+run "cron_holds_dead_letter_queue_bindings" {
+  command = apply
+  variables {
+    functions = {
+      consumer = {
+        roles    = ["consumer"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+        queues   = {}
+      }
+      cron = {
+        roles    = ["cron"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+        queues   = { ERRTRAQ_QUEUE_SHARED = "example-shared", ERRTRAQ_DLQ_SHARED = "example-shared-dlq", ERRTRAQ_DLQ_NOTIFICATIONS = "example-notifications-dlq" }
+      }
+    }
+  }
+  assert {
+    condition     = one([for binding in cloudflare_workers_script.function["cron"].bindings : binding if binding.name == "ERRTRAQ_DLQ_NOTIFICATIONS"]).type == "queue" && one([for binding in cloudflare_workers_script.function["cron"].bindings : binding if binding.name == "ERRTRAQ_DLQ_NOTIFICATIONS"]).queue_name == "example-notifications-dlq" && one([for binding in cloudflare_workers_script.function["cron"].bindings : binding if binding.name == "ERRTRAQ_DLQ_SHARED"]).queue_name == "example-shared-dlq"
+    error_message = "The cron Worker's dead-letter bindings are queue bindings to the dead-letter queues."
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["consumer"].bindings : binding if startswith(binding.name, "ERRTRAQ_DLQ_")]) == 0
+    error_message = "A Worker without the binding in its input has no dead-letter binding."
+  }
+}
