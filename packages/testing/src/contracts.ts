@@ -1326,6 +1326,87 @@ export function activeStoreContract(
       ).toBeUndefined();
       expect(await store.projects.get(plain.id)).toEqual(plain);
     });
+    it("puts a project conditionally on its alert rules version", async () => {
+      const store = await factory();
+      const org = { id: "org" as OrgId, slug: "org", name: "Organization" };
+      await store.projects.putOrg(org);
+      const base: Project = {
+        id: "30" as ProjectId,
+        orgId: org.id,
+        slug: "cas",
+        name: "Cas",
+        retentionDays: 30,
+      };
+      // A conditional put needs the record: absent is a conflict and writes nothing.
+      await expect(
+        store.projects.put(base, { expectedVersion: 0 }),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+      expect(await store.projects.get(base.id)).toBeNull();
+      expect(await store.projects.getProjectBySlug(org.id, "cas")).toBeNull();
+      // An absent version reads as 0, so records written before the field existed work.
+      await store.projects.put(base);
+      await store.projects.put(
+        { ...base, name: "One", alertRulesVersion: 1 },
+        { expectedVersion: 0 },
+      );
+      expect((await store.projects.get(base.id))?.alertRulesVersion).toBe(1);
+      // A matching precondition writes the whole record.
+      await store.projects.put(
+        { ...base, name: "Two", alertRulesVersion: 2 },
+        { expectedVersion: 1 },
+      );
+      const current = await store.projects.get(base.id);
+      expect(current).toEqual({ ...base, name: "Two", alertRulesVersion: 2 });
+      // A stale one (behind or ahead) throws and leaves the record unchanged.
+      for (const expectedVersion of [0, 1, 3])
+        await expect(
+          store.projects.put(
+            { ...base, name: "Stale", alertRulesVersion: 9 },
+            { expectedVersion },
+          ),
+        ).rejects.toBeInstanceOf(VersionConflictError);
+      expect(await store.projects.get(base.id)).toEqual(current);
+      expect((await store.projects.getProjectBySlug(org.id, "cas"))?.name).toBe(
+        "Two",
+      );
+      // An unconditional put stays last write wins and keeps the next precondition in step.
+      await store.projects.put({
+        ...base,
+        name: "Three",
+        alertRulesVersion: 5,
+      });
+      await expect(
+        store.projects.put(
+          { ...base, name: "Four", alertRulesVersion: 6 },
+          { expectedVersion: 2 },
+        ),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+      await store.projects.put(
+        { ...base, name: "Four", alertRulesVersion: 6 },
+        { expectedVersion: 5 },
+      );
+      expect((await store.projects.get(base.id))?.name).toBe("Four");
+      // Two writers from the same base version: exactly one wins, the other changes nothing.
+      const results = await Promise.allSettled(
+        ["a", "b"].map((name) =>
+          store.projects.put(
+            { ...base, name, alertRulesVersion: 7 },
+            { expectedVersion: 6 },
+          ),
+        ),
+      );
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const lost = results.find((r) => r.status === "rejected");
+      expect(
+        lost?.status === "rejected" ? lost.reason : undefined,
+      ).toBeInstanceOf(VersionConflictError);
+      const winner = results[0]?.status === "fulfilled" ? "a" : "b";
+      expect(await store.projects.get(base.id)).toEqual({
+        ...base,
+        name: winner,
+        alertRulesVersion: 7,
+      });
+    });
     it("pages releases without crossing projects", async () => {
       const store = await factory();
       const releases: Release[] = Array.from({ length: 4 }, (_, i) => ({

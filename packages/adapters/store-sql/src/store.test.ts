@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   bootstrapProject,
+  type Project,
   type Timestamp,
+  VersionConflictError,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -168,7 +170,7 @@ describe("SQLite migrations and indexes", () => {
     await migrate(db, sqliteStoreDialect);
     await migrate(db, sqliteStoreDialect);
     const rows = await db.selectFrom("schema_version").selectAll().execute();
-    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
   it("adds the statistics tables at version 6 and serves top-N and ranges from indexes", async () => {
     const db = database(":memory:");
@@ -193,6 +195,45 @@ describe("SQLite migrations and indexes", () => {
     );
     expect(sweep).toContain("issue_stats_hour");
   });
+  it("backfills the project version column from the stored alert rules version at version 10", async () => {
+    const db = database(":memory:");
+    await migrate(db, sqliteStoreDialect);
+    const row = (pk: string, extra: Record<string, unknown>) => ({
+      pk,
+      scope: "org",
+      lookup: pk,
+      version: null,
+      data: JSON.stringify({ id: pk, orgId: "org", slug: pk, ...extra }),
+    });
+    await db
+      .insertInto("projects")
+      .values([row("1", { alertRulesVersion: 4 }), row("2", {})])
+      .execute();
+    await db.deleteFrom("schema_version").where("version", "=", 10).execute();
+    const store = createSqlStore({ db, dialect: sqliteStoreDialect });
+    await store.migrate();
+    const versions = await db
+      .selectFrom("projects")
+      .select(["pk", "version"])
+      .orderBy("pk")
+      .execute();
+    expect(versions).toEqual([
+      { pk: "1", version: 4 },
+      { pk: "2", version: 0 },
+    ]);
+    // A project written before the column was kept is writable on its real version.
+    const project = (await store.projects.get("1" as never)) as Project;
+    await expect(
+      store.projects.put(
+        { ...project, alertRulesVersion: 5 },
+        { expectedVersion: 0 },
+      ),
+    ).rejects.toBeInstanceOf(VersionConflictError);
+    await store.projects.put(
+      { ...project, alertRulesVersion: 5 },
+      { expectedVersion: 4 },
+    );
+  });
   it("upgrades a version five database with counters starting at zero", async () => {
     const db = database(":memory:");
     await migrate(db, sqliteStoreDialect);
@@ -201,7 +242,7 @@ describe("SQLite migrations and indexes", () => {
     await sql`drop table issue_tag_totals`.execute(db);
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [6, 7, 8, 9])
+      .where("version", "in", [6, 7, 8, 9, 10])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -255,8 +296,8 @@ describe("SQLite migrations and indexes", () => {
           .orderBy("version")
           .execute()
       ).map((r) => r.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    await db.insertInto("schema_version").values({ version: 10 }).execute();
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    await db.insertInto("schema_version").values({ version: 11 }).execute();
     await expect(migrate(db, sqliteStoreDialect)).rejects.toMatchObject({
       name: "UnsupportedSchemaVersionError",
     });

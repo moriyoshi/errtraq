@@ -1,4 +1,8 @@
-import { bootstrapProject, validateAlertRules } from "@moriyoshi/errtraq-core";
+import {
+  bootstrapProject,
+  type Project,
+  validateAlertRules,
+} from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
 import { describe, expect, it } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
@@ -412,6 +416,47 @@ describe("the alert rules API", () => {
           })
         ).status,
       ).toBe(200);
+    });
+  });
+
+  describe("the version race", () => {
+    it("writes through a conditional put and answers 409 when a writer slips in after the read", async () => {
+      const c = await setup();
+      const tag = await c.etag();
+      const projects = c.store.projects;
+      const put = projects.put.bind(projects);
+      const expected: Array<number | undefined> = [];
+      let slipped = false;
+      projects.put = async (project, options) => {
+        expected.push(options?.expectedVersion);
+        if (!slipped) {
+          // A concurrent writer commits between this request's read and its write.
+          slipped = true;
+          const current = await projects.get(project.id);
+          await put(
+            {
+              ...(current as Project),
+              name: "Other writer",
+              alertRulesVersion: 1,
+            },
+            { expectedVersion: 0 },
+          );
+        }
+        return put(project, options);
+      };
+      const lost = await c.call("POST", base, { body: rule(), etag: tag });
+      expect(lost.status).toBe(409);
+      expect(expected).toEqual([0]);
+      // Nothing of the lost write is stored: the other writer's record stands.
+      const stored = await projects.get(c.boot.project.id);
+      expect(stored?.name).toBe("Other writer");
+      expect(stored?.alertRules ?? []).toEqual([]);
+      expect(stored?.alertRulesVersion).toBe(1);
+      // Retrying from the new tag succeeds, conditioned on the version it read.
+      const retried = await c.create();
+      expect(retried.status).toBe(201);
+      expect(retried.headers.get("etag")).toBe('"2"');
+      expect(expected).toEqual([0, 1]);
     });
   });
 

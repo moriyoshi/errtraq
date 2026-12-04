@@ -58,6 +58,12 @@ export interface EventQuery {
   limit?: number;
 }
 
+/** Precondition of a conditional `ProjectRepo.put`. */
+export interface ProjectPutOptions {
+  /** The stored record's `alertRulesVersion` (absent counts as 0) the write is based on. */
+  expectedVersion?: number;
+}
+
 /** Puts update the same ID; a natural key owned by another ID raises ConflictError. */
 export interface ProjectRepo {
   getOrg(id: OrgId): Promise<Org | null>;
@@ -67,7 +73,13 @@ export interface ProjectRepo {
   get(id: ProjectId): Promise<Project | null>;
   /** Lookup within the given organization. */
   getProjectBySlug(orgId: OrgId, slug: string): Promise<Project | null>;
-  put(project: Project): Promise<void>;
+  /**
+   * Create or replace a project. With `options.expectedVersion` the write is conditional: it
+   * succeeds only when the stored record exists and its `alertRulesVersion` (absent counts as 0)
+   * equals it, as one atomic step in the store. Otherwise it writes nothing and rejects with
+   * `VersionConflictError`. Without options the write is unconditional (last write wins).
+   */
+  put(project: Project, options?: ProjectPutOptions): Promise<void>;
   list(cursor?: Cursor, limit?: number): Promise<Page<Project>>;
   /** Projects of one organization, ascending by project ID. Cursors advance over examined index
    * keys, so an adapter that filters a shared index may return a short page (even an empty one)

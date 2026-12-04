@@ -176,8 +176,8 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `select count(*) as n, max(version) as latest from \`${name}\`.schema_version`,
     );
     expect((rows as Array<{ n: number; latest: number }>)[0]).toMatchObject({
-      n: 9,
-      latest: 9,
+      n: 10,
+      latest: 10,
     });
     const [locks] = await admin.query(
       `select count(*) as n from \`${name}\`.errtraq_locks`,

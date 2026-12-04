@@ -110,7 +110,15 @@ export class MemoryActiveStore implements ActiveStore {
           (p) => p.orgId === orgId && p.slug === slug,
         ) ?? null,
       ),
-    put: async (project) => {
+    put: async (project, options) => {
+      if (options?.expectedVersion !== undefined) {
+        const stored = this.projectRows.get(project.id);
+        if (
+          !stored ||
+          (stored.alertRulesVersion ?? 0) !== options.expectedVersion
+        )
+          throw new VersionConflictError("Project changed concurrently");
+      }
       if (
         [...this.projectRows.values()].some(
           (row) =>

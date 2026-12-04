@@ -8,6 +8,7 @@ import {
   type EventLevel,
   type IdGen,
   type Project,
+  VersionConflictError,
   validateAlertRules,
 } from "@moriyoshi/errtraq-core/runtime";
 import type { Context, Hono } from "hono";
@@ -28,8 +29,8 @@ import type { ApiEnv } from "./api-env.js";
  * client presents it as the `ETag` of every rules response and sends it back as `If-Match` on
  * every write: it is the standard HTTP mechanism, leaves Sentry's body shape untouched, and
  * covers the list and the item alike (the version belongs to the project's whole rule set, since
- * a write replaces the whole array). `ProjectRepo.put` has no compare-and-set, so the check is a
- * read-compare-write: two writers inside the same few milliseconds can both pass it.
+ * a write replaces the whole array). The write is `ProjectRepo.put(project, { expectedVersion })`,
+ * a compare-and-set in the store: of two writers from the same version one gets the 409.
  */
 
 const COND_NEW =
@@ -543,7 +544,8 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
           428,
         ),
       };
-    // Re-read: the version check and the write are as close as the port allows.
+    // The early compare gives the common stale edit its 409 without a write; the conditional put
+    // below is what closes the race between this read and the write.
     const fresh = await store.projects.get(project.id);
     if (!fresh) return { response: c.json({ detail: "Not found" }, 404) };
     if (!ifMatchOk(header, fresh))
@@ -569,7 +571,22 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
       alertRules: rules,
       alertRulesVersion: (fresh.alertRulesVersion ?? 0) + 1,
     };
-    await store.projects.put(written);
+    try {
+      await store.projects.put(written, {
+        expectedVersion: fresh.alertRulesVersion ?? 0,
+      });
+    } catch (error) {
+      if (error instanceof VersionConflictError)
+        return {
+          response: c.json(
+            {
+              detail: "The rules changed since you read them; reload and retry",
+            },
+            409,
+          ),
+        };
+      throw error;
+    }
     return { project: written };
   }
   async function readBody(c: Context<ApiEnv>): Promise<unknown | Response> {

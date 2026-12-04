@@ -5,7 +5,10 @@ import type {
   ProjectKey,
   ProjectRepo,
 } from "@moriyoshi/errtraq-core";
-import { ConflictError } from "@moriyoshi/errtraq-core/store";
+import {
+  ConflictError,
+  VersionConflictError,
+} from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError } from "./errors.js";
 import { partition, sortKey } from "./keys.js";
 import {
@@ -50,10 +53,15 @@ async function writeUnique<T>(
   oldMarker: (old: T) => string,
   index?: { partition: string; sort: string },
   extra?: Item,
+  /** Raises VersionConflictError when the stored record (as read this attempt) fails the check. */
+  precondition?: (old: T | null) => void,
 ): Promise<void> {
   for (let attempt = 0; attempt < 12; attempt++) {
     const previous = await get(driver, PK);
     const old = itemData<T>(previous);
+    // The transaction below conditions on the revision of this very read, so a write that
+    // slipped in between cancels it and the next attempt checks the new record again.
+    precondition?.(old);
     const before = old === null ? undefined : oldMarker(old);
     const writes: Record<string, unknown>[] = [
       {
@@ -178,7 +186,7 @@ export function projectRepository(driver: Driver): ProjectRepo {
     get: async (id) => itemData<Project>(await get(driver, projectPk(id))),
     getProjectBySlug: (orgId, slug) =>
       markerLookup<Project>(driver, projectSlug(orgId, slug)),
-    put: (project) =>
+    put: (project, options) =>
       writeUnique(
         driver,
         projectPk(project.id),
@@ -187,6 +195,15 @@ export function projectRepository(driver: Driver): ProjectRepo {
         (old) => projectSlug(old.orgId, old.slug),
         { partition: indexPartition("projects"), sort: sortKey(project.id) },
         projectOrgIndex(project),
+        options?.expectedVersion === undefined
+          ? undefined
+          : (old) => {
+              if (
+                !old ||
+                (old.alertRulesVersion ?? 0) !== options.expectedVersion
+              )
+                throw new VersionConflictError("Project changed concurrently");
+            },
       ),
     list: (cursor, limit) =>
       pageIndex<Project>(

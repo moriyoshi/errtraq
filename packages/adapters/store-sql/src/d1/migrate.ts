@@ -95,7 +95,7 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     .prepare("SELECT coalesce(max(version),0) AS version FROM schema_version")
     .all<{ version: number }>();
   const initial = Number(row.results[0]?.version ?? 0);
-  if (initial > 9)
+  if (initial > 10)
     throw new UnsupportedSchemaVersionError(
       `Unsupported schema version ${initial}`,
     );
@@ -139,6 +139,12 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     async () => [raw("DROP TABLE IF EXISTS tokens")],
     () => capture((db) => createSubjectManifestSchema(db, d1StoreDialect)),
     () => capture((db) => createKvSchema(db, d1StoreDialect)),
+    // The project row's `version` column mirrors `alertRulesVersion` (see schema.ts step 10).
+    async () => [
+      raw(
+        "UPDATE projects SET version=coalesce(json_extract(data,'$.alertRulesVersion'),0)",
+      ),
+    ],
   ];
   for (let version = initial + 1; version <= steps.length; version++) {
     const commands = await steps[version - 1]?.();

@@ -118,9 +118,10 @@ export interface Project {
   /** Alert rules, at most `ALERT_LIMITS.maxRules` and `ALERT_LIMITS.maxRulesBytes` serialized. */
   alertRules?: AlertRule[];
   /**
-   * Optimistic-concurrency counter of `alertRules` (0 or absent when never written). Stores keep
-   * it as plain project data: writes are last write wins through `ProjectRepo.put`, so the rules
-   * API (M7c) compares it before writing and answers 409 on a stale edit.
+   * Optimistic-concurrency counter of `alertRules` (0 or absent when never written; old records
+   * without the field read as 0). `ProjectRepo.put(project, { expectedVersion })` is a
+   * compare-and-set on it, which the rules API (M7c) uses to answer 409 on a stale edit; a put
+   * without the option stays last write wins.
    */
   alertRulesVersion?: number;
 }

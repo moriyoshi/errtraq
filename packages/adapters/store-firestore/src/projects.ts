@@ -4,7 +4,10 @@ import type {
   ProjectKey,
   ProjectRepo,
 } from "@moriyoshi/errtraq-core";
-import { ConflictError } from "@moriyoshi/errtraq-core/store";
+import {
+  ConflictError,
+  VersionConflictError,
+} from "@moriyoshi/errtraq-core/store";
 import {
   encodeFields,
   type FirestoreClient,
@@ -48,10 +51,13 @@ async function putUnique(
     /** The marker path the stored document currently holds, when it differs. */
     oldMarker: (existing: RawDocument) => Promise<string>;
     conflict: string;
+    /** Raises VersionConflictError when the stored document (read in the transaction) fails it. */
+    precondition?: (existing: RawDocument | null) => void;
   },
 ): Promise<void> {
   await client.runTransaction(async (tx) => {
     const [existing, marker] = await tx.batchGet([o.path, o.newMarker]);
+    o.precondition?.(existing ?? null);
     if (marker && owner(marker) !== o.id) throw new ConflictError(o.conflict);
     const writes: Write[] = [];
     if (existing) {
@@ -107,7 +113,7 @@ export function projectRepository(client: FirestoreClient): ProjectRepo {
     },
     getProjectBySlug: async (orgId, slug) =>
       viaMarker<Project>(client, await projectSlug(orgId, slug), projectPath),
-    put: async (project) =>
+    put: async (project, options) =>
       putUnique(client, {
         path: projectPath(project.id),
         fields: entityFields({ id: project.id, orgId: project.orgId }, project),
@@ -118,6 +124,19 @@ export function projectRepository(client: FirestoreClient): ProjectRepo {
           return projectSlug(old.orgId, old.slug);
         },
         conflict: "Project slug exists",
+        precondition:
+          options?.expectedVersion === undefined
+            ? undefined
+            : (existing) => {
+                if (
+                  !existing ||
+                  (entityData<Project>(existing).alertRulesVersion ?? 0) !==
+                    options.expectedVersion
+                )
+                  throw new VersionConflictError(
+                    "Project changed concurrently",
+                  );
+              },
       }),
     list: (cursor, limit) =>
       pageQuery(client, {

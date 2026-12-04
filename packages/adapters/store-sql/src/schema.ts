@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-const LATEST_VERSION = 9;
+const LATEST_VERSION = 10;
 
 /** Apply numbered migrations transactionally; reject databases newer than this code. */
 export async function migrate(
@@ -151,6 +151,28 @@ async function migrateLocked(
       version: 9,
       // The durable KV facet (`store.kv`): erasure suppression, the project id counter, ...
       run: (db: SqlDatabase) => createKvSchema(db, dialect),
+    },
+    {
+      version: 10,
+      // `ProjectRepo.put(project, { expectedVersion })` compares the project row's `version` column,
+      // which now mirrors `alertRulesVersion`: backfill it from each stored project (rows written
+      // before this read as 0 even when the rules were edited).
+      run: async (db: SqlDatabase) => {
+        const rows = await db
+          .selectFrom("projects")
+          .select(["pk", "data"])
+          .execute();
+        for (const row of rows) {
+          const project = JSON.parse(String(row.data)) as {
+            alertRulesVersion?: number;
+          };
+          await db
+            .updateTable("projects")
+            .set({ version: project.alertRulesVersion ?? 0 })
+            .where("pk", "=", row.pk)
+            .execute();
+        }
+      },
     },
   ];
   for (const step of steps) {

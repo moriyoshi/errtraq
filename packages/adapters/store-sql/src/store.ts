@@ -97,16 +97,46 @@ export function createSqlStore({
     try {
       await retryBusy(() => dialect.upsert(db, table, values));
     } catch (error) {
-      const e = error as { errcode?: number; message?: string };
-      if (
-        e.errcode === 2067 ||
-        (error as { code?: string }).code === "23505" ||
-        (error as { code?: string }).code === "ER_DUP_ENTRY" ||
-        /unique constraint failed/i.test(e.message ?? "")
-      )
-        throw new ConflictError("Natural key already exists");
-      throw error;
+      throw naturalKeyError(error);
     }
+  }
+  /** A unique-index violation is a natural-key ConflictError; anything else is passed on. */
+  function naturalKeyError(error: unknown): unknown {
+    const e = error as { errcode?: number; message?: string };
+    if (
+      e.errcode === 2067 ||
+      (error as { code?: string }).code === "23505" ||
+      (error as { code?: string }).code === "ER_DUP_ENTRY" ||
+      /unique constraint failed/i.test(e.message ?? "")
+    )
+      return new ConflictError("Natural key already exists");
+    return error;
+  }
+  /**
+   * Replace one project row only if its stored version is `expected` (a NULL column, from rows
+   * written before it was kept, reads as 0): a single conditional UPDATE, whose matched-row
+   * count tells a lost race apart from a win. A missing row matches nothing.
+   */
+  async function putProjectIf(
+    values: Record<string, string | number | null>,
+    expected: number,
+  ) {
+    const { pk, ...rest } = values;
+    let result: { numUpdatedRows: bigint };
+    try {
+      result = await retryBusy(() =>
+        db
+          .updateTable("projects")
+          .set(rest)
+          .where("pk", "=", pk as string)
+          .where(sql`coalesce(version, 0)`, "=", expected)
+          .executeTakeFirst(),
+      );
+    } catch (error) {
+      throw naturalKeyError(error);
+    }
+    if (!dialect.didUpdate(result.numUpdatedRows))
+      throw new VersionConflictError("Project changed concurrently");
   }
   async function list<T>(
     table: string,
@@ -598,13 +628,19 @@ export function createSqlStore({
           .executeTakeFirst();
         return r ? decode(r.data) : null;
       },
-      put: async (p) =>
-        put("projects", {
+      put: async (p, options) => {
+        // The column mirrors `alertRulesVersion` so the conditional put can compare it in SQL.
+        const values = {
           pk: p.id,
           scope: p.orgId,
           lookup: p.slug,
+          version: p.alertRulesVersion ?? 0,
           data: JSON.stringify(p),
-        }),
+        };
+        if (options?.expectedVersion === undefined)
+          return put("projects", values);
+        return putProjectIf(values, options.expectedVersion);
+      },
       list: (cursor, limit) => list("projects", { cursor, limit }),
       listByOrg: (orgId, cursor, limit) =>
         list("projects", { scope: orgId, cursor, limit }),
