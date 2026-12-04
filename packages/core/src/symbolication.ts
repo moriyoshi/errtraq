@@ -3,11 +3,13 @@ import {
   sourceContentFor,
   TraceMap,
 } from "@jridgewell/trace-mapping";
+import { BundleRejectedError, readBounded } from "./artifact-bundles.js";
 import {
-  BundleRejectedError,
-  openBundleZip,
-  readBounded,
-} from "./artifact-bundles.js";
+  type BundleArchive,
+  openBundleArchive,
+  type RangedSource,
+  ZipFormatError,
+} from "./bundle-zip.js";
 import type { ProjectId } from "./domain.js";
 import { BlobCorruptError } from "./errors.js";
 import type { BlobStore, Logger, ReleaseRepo } from "./ports.js";
@@ -16,7 +18,7 @@ type Obj = Record<string, unknown>;
 
 /** Work bounds for one event and for the parsed-map cache of one invocation. */
 export interface SymbolicationLimits {
-  /** Largest stored bundle that is loaded into memory. */
+  /** Largest stored bundle that is opened; only its directory and two members are read. */
   maxBundleBytes: number;
   /** Largest inflated source map. */
   maxMapBytes: number;
@@ -65,6 +67,9 @@ type Loaded =
     }
   | { kind: "missing"; reason: string }
   | { kind: "invalid"; reason: string };
+
+/** The bundle object disappeared between the `head` and a ranged read. */
+class MissingBundleBlob extends Error {}
 
 const DEBUG_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -183,11 +188,15 @@ export class SymbolicationSession {
       if (!head) return { kind: "missing", reason: "bundle blob is missing" };
       if (head.size > limits.maxBundleBytes)
         return { kind: "invalid", reason: "bundle is too large" };
-      const body = await this.deps.blobs.get(bundle.blobKey);
-      if (!body) return { kind: "missing", reason: "bundle blob is missing" };
-      const bytes = await readBounded(body, limits.maxBundleBytes);
-      return this.parse(bytes, debugId);
+      const archive = await openBundleArchive(
+        this.rangedSource(bundle.blobKey, head.size),
+      );
+      if (!archive)
+        return { kind: "invalid", reason: "manifest is unreadable" };
+      return await this.parse(archive, debugId);
     } catch (error) {
+      if (error instanceof MissingBundleBlob)
+        return { kind: "missing", reason: "bundle blob is missing" };
       if (
         error instanceof BlobCorruptError ||
         error instanceof BundleRejectedError ||
@@ -198,32 +207,51 @@ export class SymbolicationSession {
     }
   }
 
-  private parse(bytes: Uint8Array, debugId: string): Loaded {
+  /**
+   * Ranged reads of one stored bundle. The port promises byte ranges on every adapter, so there
+   * is no whole-object fallback: an adapter that ignored the range would hand back more than was
+   * asked and `readBounded` rejects that as unreadable.
+   */
+  private rangedSource(key: string, size: number): RangedSource {
+    const { blobs } = this.deps;
+    return {
+      size,
+      read: async (offset, length) => {
+        const body = await blobs.get(key, { range: { offset, length } });
+        if (!body) throw new MissingBundleBlob();
+        return readBounded(body, length);
+      },
+    };
+  }
+
+  private async parse(
+    archive: BundleArchive,
+    debugId: string,
+  ): Promise<Loaded> {
     const { limits } = this;
-    const capped =
-      (name: string) => (file: { name: string; originalSize: number }) => {
-        if (file.name !== name) return false;
-        if (
-          file.originalSize >
-          (name === "manifest.json"
-            ? limits.maxManifestBytes
-            : limits.maxMapBytes)
-        )
-          throw new BundleRejectedError("Bundle member is too large");
-        return true;
-      };
     const decode = (data: Uint8Array) =>
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
-    let manifest: unknown;
+    if (!archive.has("manifest.json"))
+      return { kind: "invalid", reason: "bundle has no manifest" };
+    // Only the bytes make a member unreadable; I/O failures are not caught here, so they reach
+    // the retry.
+    let rawManifest: Uint8Array | undefined;
     try {
-      const raw = openBundleZip(bytes, capped("manifest.json")).files[
-        "manifest.json"
-      ];
-      if (!raw) return { kind: "invalid", reason: "bundle has no manifest" };
-      manifest = decode(raw);
+      rawManifest = await archive.extract(
+        "manifest.json",
+        limits.maxManifestBytes,
+      );
     } catch (error) {
       if (error instanceof BundleRejectedError)
         return { kind: "invalid", reason: "manifest is too large" };
+      if (error instanceof ZipFormatError)
+        return { kind: "invalid", reason: "manifest is unreadable" };
+      throw error;
+    }
+    let manifest: unknown;
+    try {
+      manifest = decode(rawManifest as Uint8Array);
+    } catch {
       return { kind: "invalid", reason: "manifest is unreadable" };
     }
     const files = entries(object(manifest)?.files);
@@ -254,22 +282,25 @@ export class SymbolicationSession {
       return { kind: "missing", reason: "bundle has no source map for it" };
     let map: TraceMap;
     let weight = 0;
+    let raw: Uint8Array | undefined;
     try {
-      // The manifest stays selected: it is how openBundleZip recognizes the right ZIP offset.
-      const raw = openBundleZip(
-        bytes,
-        (file) => capped("manifest.json")(file) || capped(path)(file),
-      ).files[path];
-      if (!raw)
-        return { kind: "missing", reason: "source map is not in the bundle" };
+      raw = await archive.extract(path, limits.maxMapBytes);
+    } catch (error) {
+      if (error instanceof BundleRejectedError)
+        return { kind: "invalid", reason: "source map is too large" };
+      if (error instanceof ZipFormatError)
+        return { kind: "invalid", reason: "source map is unreadable" };
+      throw error;
+    }
+    if (!raw)
+      return { kind: "missing", reason: "source map is not in the bundle" };
+    try {
       const parsed = object(decode(raw));
       if (!parsed || typeof parsed.mappings !== "string")
         return { kind: "invalid", reason: "source map has no mappings" };
       map = new TraceMap(parsed as never);
       weight = mapWeight(raw.byteLength, parsed);
-    } catch (error) {
-      if (error instanceof BundleRejectedError)
-        return { kind: "invalid", reason: "source map is too large" };
+    } catch {
       return { kind: "invalid", reason: "source map is unreadable" };
     }
     return { kind: "ok", map, lines: new Map(), weight };

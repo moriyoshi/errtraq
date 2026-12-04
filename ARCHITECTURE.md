@@ -541,9 +541,13 @@ The consumer symbolicates before it normalizes, so grouping sees the original fr
   and is dropped), sized for 512 MB functions that also hold one bundle (32 MiB) while parsing.
   Debug IDs in events are public (public DSN), so anyone can make the consumer fetch the bundles of
   a project that has uploaded them; the per-event caps, the per-invocation cache bound and the
-  bundle and map size limits are the mitigation, not authentication. The whole bundle is read (range
-  reads of the ZIP central directory are a possible later optimization); the overflowed payload
-  blob stores the rewritten payload.
+  bundle and map size limits are the mitigation, not authentication. A bundle is read by ranges, not
+  whole: the object's tail (64 KiB, holding the end record and usually the central directory;
+  ZIP64 is followed), a second read when the directory is larger, then one read each for the
+  manifest and the source map. A bundle under 64 KiB is one read. The port's byte range is part
+  of the contract on every adapter, so there is no whole-object fallback; an adapter that
+  ignored the range would answer with more bytes than asked and the read is refused. The
+  overflowed payload blob stores the rewritten payload.
 - **Grants.** The `release-read` store capability (DynamoDB: `GetItem` on `DEBUG|*` and `BUNDLE|*`
   only) is derived for the grouped consumer; the direct consumer already holds `read`. The
   consumer already holds blob `read`.

@@ -97,6 +97,8 @@ function bundle(
     map?: string | null;
     mapDebugId?: boolean;
     sourcemapHeader?: boolean;
+    /** Bytes of incompressible, stored filler member: the part a symbolicator must not read. */
+    filler?: number;
   } = {},
 ): Uint8Array {
   const id = options.debugId ?? DEBUG_ID;
@@ -128,7 +130,23 @@ function bundle(
   return zipSync({
     "manifest.json": strToU8(JSON.stringify({ files })),
     ...members,
+    ...(options.filler
+      ? {
+          "files/_/_/vendor.js": [noise(options.filler), { level: 0 }] as const,
+        }
+      : {}),
   });
+}
+
+/** Deterministic bytes that do not compress. */
+function noise(length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = 7;
+  for (let i = 0; i < length; i++) {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    out[i] = x >>> 24;
+  }
+  return out;
 }
 
 const frame = (colno: number, extra: Record<string, unknown> = {}) => ({
@@ -520,6 +538,124 @@ describe("JavaScript symbolication in the consumer", () => {
       ]);
       expect(framesOf(event.payload)[1]).not.toHaveProperty("data");
     }
+  });
+
+  describe("bundle reads", () => {
+    const BUNDLES = "artifacts/bundles/";
+    const bundleKey = async (t: Awaited<ReturnType<typeof setup>>) => {
+      const key = (await t.blobs.list(BUNDLES)).items[0];
+      if (!key) throw new Error("no bundle stored");
+      return key;
+    };
+    const symbolicated = async (
+      t: Awaited<ReturnType<typeof setup>>,
+      id: string,
+      projectId: ProjectId,
+    ) => (await t.stored(projectId, id)).payload as Record<string, unknown>;
+
+    it("reads the directory and the two members it needs by ranges, never the whole bundle", async () => {
+      const t = await setup();
+      // Close to the 1 MiB chunk a single upload may carry; 90% of it is the filler member.
+      const data = bundle({ filler: 900 * 1024 });
+      await t.upload(data);
+      const key = await bundleKey(t);
+      const head = await t.blobs.head(key);
+      expect(head?.size).toBe(data.length);
+      const get = vi.spyOn(t.blobs, "get");
+      const id = nextId();
+      const { projectId } = await t.process(errorEvent(id));
+      const reads = get.mock.calls.filter(([k]) => k === key);
+      // No call asks for the whole object, and every range is bounded.
+      expect(reads.length).toBeGreaterThan(0);
+      for (const [, options] of reads)
+        expect(options?.range?.length).toBeGreaterThan(0);
+      const bytes = reads.reduce(
+        (sum, [, options]) => sum + (options?.range?.length ?? 0),
+        0,
+      );
+      expect(bytes).toBeLessThan(data.length / 8);
+      // The directory is in the tail read; the manifest and the map are one read each.
+      expect(reads.length).toBeLessThanOrEqual(3);
+      const [, inner] = framesOf(await symbolicated(t, id, projectId));
+      expect(inner).toMatchObject({
+        filename: "src/app.ts",
+        lineno: 2,
+        context_line: "  return user.name.length;",
+      });
+    });
+
+    it("makes the same changes to the event as a bundle without filler", async () => {
+      const small = await setup();
+      await small.upload(bundle());
+      const big = await setup();
+      await big.upload(bundle({ filler: 500 * 1024 }));
+      const a = nextId();
+      const b = nextId();
+      const left = await small.process(errorEvent(a));
+      const right = await big.process(errorEvent(b));
+      expect(framesOf(await symbolicated(small, a, left.projectId))).toEqual(
+        framesOf(await symbolicated(big, b, right.projectId)),
+      );
+    });
+
+    it("retries when a ranged read fails instead of recording the frames raw", async () => {
+      const t = await setup();
+      await t.upload(bundle());
+      const key = await bundleKey(t);
+      const original = t.blobs.get.bind(t.blobs);
+      vi.spyOn(t.blobs, "get").mockImplementation(async (k, options) => {
+        if (k === key) throw new Error("blob down");
+        return original(k, options);
+      });
+      const id = nextId();
+      const { result, projectId } = await t.process(errorEvent(id));
+      expect(result).toEqual([{ deliveryId: "d", action: "retry" }]);
+      expect(await t.store.events.get(projectId, id as EventId)).toBeNull();
+    });
+
+    it("records a bundle that vanishes between the size check and the read", async () => {
+      const t = await setup();
+      await t.upload(bundle());
+      const key = await bundleKey(t);
+      const original = t.blobs.get.bind(t.blobs);
+      vi.spyOn(t.blobs, "get").mockImplementation(async (k, options) =>
+        k === key ? null : original(k, options),
+      );
+      const id = nextId();
+      const { projectId } = await t.process(errorEvent(id));
+      expect((await symbolicated(t, id, projectId)).errors).toEqual([
+        expect.objectContaining({
+          type: "js_no_source",
+          reason: "bundle blob is missing",
+        }),
+      ]);
+    });
+
+    it("records a stored object that is not a ZIP as invalid", async () => {
+      const t = await setup();
+      await t.upload(bundle());
+      await t.blobs.put(await bundleKey(t), noise(4096));
+      const id = nextId();
+      const { projectId } = await t.process(errorEvent(id));
+      expect((await symbolicated(t, id, projectId)).errors).toEqual([
+        expect.objectContaining({ type: "js_invalid_source" }),
+      ]);
+    });
+
+    it("rejects, rather than reads whole, an adapter that ignores the range", async () => {
+      const t = await setup();
+      await t.upload(bundle({ filler: 400 * 1024 }));
+      const key = await bundleKey(t);
+      const original = t.blobs.get.bind(t.blobs);
+      vi.spyOn(t.blobs, "get").mockImplementation(async (k, options) =>
+        original(k, k === key ? undefined : options),
+      );
+      const id = nextId();
+      const { projectId } = await t.process(errorEvent(id));
+      expect((await symbolicated(t, id, projectId)).errors).toEqual([
+        expect.objectContaining({ type: "js_invalid_source" }),
+      ]);
+    });
   });
 
   it("parses each map once per invocation and caches negative results", async () => {

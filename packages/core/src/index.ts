@@ -11,6 +11,7 @@ export * from "./blob-key.js";
 export * from "./blob-orphan-expiry.js";
 export * from "./bootstrap.js";
 export * from "./bundle-cleanup.js";
+export * from "./bundle-zip.js";
 export * from "./client-secret.js";
 export * from "./consumer.js";
 export * from "./consumer-policy.js";
