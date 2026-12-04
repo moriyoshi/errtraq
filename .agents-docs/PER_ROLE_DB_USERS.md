@@ -93,7 +93,10 @@ Where each cell comes from:
   (a join of `bundle_debug_ids` and `bundles`). `consumer.ts`, `erasure.ts` (`deleteBatch`, `repairAfterErasure`).
 - **record** (grouped mode): `issues.get`, `recordEvents` (same tables as the consumer's record path), `projects.get` for the
   per-project limits and the readiness probe. `record-handler.ts`. It never deletes.
-- **notifier**: `events.get`, `issues.get`, `projects.get`, `projects.getOrg` (`notifier.ts`). Read only.
+- **notifier**: `events.get`, `issues.get`, `projects.get`, `projects.getOrg` (`notifier.ts`), read only on those
+  tables; since 2026-12-04 (6add673) it also writes the rule's last-fired time (`alert:last:<ruleId>`) to the durable KV,
+  which on a SQL store is `store.kv`, so it holds `kv_entries` FULL (a put sweeps expired rows, so it deletes too; on
+  MySQL that brings the lock-table rows).
 - **bootstrap**: the schema owner (shared credential), DDL, `schema_version`, creates org, project and key through the ordinary
   repositories. Not a role user.
 - **issuer**: no store access at all (`ISSUER_ROWS` in `core/src/stack-requirements.ts`); it never receives a database binding.

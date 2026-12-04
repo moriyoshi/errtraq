@@ -529,3 +529,47 @@ two touched the same files; Claude reviewed and committed each.
 - Not done: the real Supabase project and Turso database runs (owner-run, TODO.md). `pnpm test` showed one failure
   unrelated to this work, `scripts/helm-check.test.mjs` (golden "split" differs because another session has `infra/`
   and chart edits in the tree).
+
+## 2026-12-04 — Second sweep: layering, CI, MySQL secret roles, KV slots, cron and notifier least privilege, Access hostname gate
+
+- Layering: TypeScript names a source file by the path it was first reached through, so a root that another root
+  imports comes back as an absolute path. Comparing it with the collected relative paths skipped 388 of 843 files
+  under `packages/`. `rootSources` (`scripts/layering.mjs`) compares resolved paths; checking everything surfaced 41
+  intended imports that are now allow-listed (core's declared pure-JS packages, core subpath entries for core and
+  http, `kysely` and `@libsql/client/http` in Workers-reachable adapter code). The CLI is exempt from the
+  platform-import rule because it is the one package that builds and bootstraps platforms; CLAUDE.md still says
+  nothing imports from a platform (TODO.md).
+- MySQL `secret`-mode role users (44ec7d0): the password goes into a string literal in `create user ... identified
+  by`, because client-side escaping is not safe under `NO_BACKSLASH_ESCAPES`, so a role password must be printable
+  ASCII without `'` or `\` (checked after percent-decoding the URI). Error 1227 (no `CREATE USER`) is tolerated, as
+  the operator may have created the users; a `GRANT` to a missing user is 1410 and reports `user-missing`. `SHOW
+  GRANTS FOR` another user needs `SELECT` on the `mysql` schema, so existing users are not inspected. `keys` is a
+  reserved word in MySQL: the IAM integration test had it unquoted since 4c56c53. `mysql.integration.test.ts` takes
+  minutes against mysql:8.4; that is not a hang.
+- kv-redis binding names are chosen by the adapter and read by its `create()`, so scoping the durable slot's
+  bindings keeps the adapter-facing name in `Binding.adapterName` and changes only the delivered name. A binding is
+  renamed (`ERRTRAQ_DURABLE_<name>`) only on a collision and only if it is `slotScoped`; any other collision is still
+  a validation error. `roleUsers` validation is generic (`InfraDescriptor.roleCapabilities` against
+  `accessRequirements`) and applies only to roles that have a function of their own. Memorystore
+  `persistence_config.mode` is one of RDB or AOF; the block must precede `desired_auto_created_endpoints` because
+  `scripts/infra-security-contract.test.mjs` pins the text `}\n  depends_on`.
+- Cron least privilege (6add673): a blob purpose is an IAM and descriptor concept only (the blob runtimes apply one
+  prefix list to every purpose), so the earlier note that a separate purpose needs a second binding in the blob-s3
+  runtime was wrong. Requirement rows can be conditional on what the adapters declare (`cron-store-scoped`,
+  `cron-blob-purpose` and their complements). What cron needs per task: staged-recovery read and list on
+  `envelopes/`; `bundle-cleanup` deletes under `artifacts/` and keeps its cursor under `cron/`; retention needs store
+  read and delete only; only the erasure worker needs the generic store write. `LeadingKeys` conditions exist on
+  table statements only; an index `Query` is confined by the index ARNs, because `LeadingKeys` on an index query is
+  unverified.
+- Alert last-fired time: owner decision 2026-12-04: the key `alert:last:<ruleId>` is durable, and
+  `alerts.lastTriggered` supports both ways. `when-reachable` (default) leaves the notifier outside the VPC when the
+  durable KV requires it, `always` joins it and warns about a NAT. The runtime plan's derived `lastFired: false` stops
+  the runtime falling back to `store.kv`. DynamoDB `kv-write` is PutItem and UpdateItem on `KV|*`: a KV `put` is one
+  PutItem, and `increment` is GetItem then UpdateItem (the GetItem falls under the durable read). A role that holds
+  the store `write` does not also get `kv-write`.
+- Cloudflare Access gate (f20ed3c): the Cloudflare app hands the routed host to Hono as the bindings
+  (`app.fetch(request, { hostname })`), which `proxyTrusted(c.env)` receives; `proxyTrusted` returning false ignores
+  the proxy source (the request falls through to the Bearer JWT), it does not refuse. errtraq does not provision the
+  Access application, so the covered hostname is taken to be `exposure.api.hostname`.
+- Pitfall: `pnpm exec vitest run -u <file>` treats the file as the value of `-u` and rewrites every snapshot in the
+  repo; put `-u` after the file list. Two agents hit this; the snapshots were checked before commit.

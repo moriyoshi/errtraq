@@ -36,7 +36,11 @@ L0  Adapters         sqlite/pg/mysql/d1/libsql/dynamodb/firestore · memory/sqs/
 Rules: `core` depends only on ports and Web-standard APIs (fetch, WebCrypto, streams) — no
 `node:*` imports — so it bundles for Workers. Adapters depend on core, never on each other.
 Entrypoints are generated per stack and statically import only the selected adapters
-(bundle size on Workers/Lambda, no dynamic `require`).
+(bundle size on Workers/Lambda, no dynamic `require`). The layering check (`scripts/check-layering.mjs`) walks every
+source file and allows `core` only its declared pure-JS packages (`fflate`, `hyparquet`, `hyparquet-writer`,
+`@jridgewell/trace-mapping`) and its own subpath entries (`core` and `http` may import `@moriyoshi/errtraq-core/*`), and Workers-reachable adapter code may import `kysely` and
+`@libsql/client/http`; the CLI is the one package that imports platforms (build, `infra generate`, deployed bootstrap), so it is exempt from
+the platform-import rule.
 
 ## Repository layout (pnpm workspace)
 
@@ -244,6 +248,10 @@ adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume
 and the key pair as secret bindings (all by identifier or all by value);
 Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded; older keys still decode;
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
+Besides `primary`, `blob-s3` and `blob-gcs` declare the `subject-index` purpose (`subject-index/`, `erasure/`) and the
+`cron` purpose (`cron/`, the cron jobs' own state: the `bundle-cleanup` cursor), each with prefix-scoped policies. A
+purpose is an IAM and descriptor concept only: the blob runtimes apply one prefix list to every purpose, so a purpose
+needs no second binding.
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
   binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
   (binding presence, no scoped policy), so the adapter enforces the port itself: the key rules, the
@@ -325,7 +333,8 @@ markers; `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-na
 KV uses split into two groups (`kv-groups.ts` classifies every key family; see `.agents-docs/KV_MANAGED_PLAN.md`
 section 16). The **durable** group holds data that must not reset: the erasure suppression list (`erasure-suppress/`)
 and drain markers (`erasure-drain/`), the project id counter and the bootstrap DSN vault. The **volatile** group holds
-throttles and caches (`ingest-rate:`, `rate:`, `alert:`), which a restart merely resets. The durable group is served
+throttles and caches (`ingest-rate:`, `rate:`, and the alert markers `alert:sent:` and `alert:freq:`), which a restart
+merely resets; the one `alert:` family in the durable group is `alert:last:` (the last-fired time of a rule, see Alerts). The durable group is served
 by the **active store**: `ActiveStore.kv` is a `KV` held in the store's own persistent medium (a `kv_entries` table on
 SQL and D1, items under the `KV|` partition prefix in the DynamoDB store table, documents `kv/{key}` in Firestore, a
 `MemoryKV` in the in-memory fake), and the `activeStoreContract` runs the KV contract against it. The stack's optional
@@ -334,13 +343,19 @@ group only. Each KV selection declares `capabilities.kvPersistence` (`persistent
 `stackWarnings` (not `validateStack`, which only returns errors) warns only when an explicit `durableKv` is not
 persistent. The requirement rows carry `group: "durable"`, which `accessRequirements` maps to `durableKv` when the slot
 exists and to the `store` selection otherwise (a durable delete is the store's `kv-delete` when it declares one, a policy scoped to the KV items alone, and falls
-back to the wider `metadata-delete` when it does not), so a function holding
+back to the wider `metadata-delete` when it does not; a durable write is likewise the store's optional `kv-write`, `PutItem`
+and `UpdateItem` on the `KV|*` items, which DynamoDB declares and Firestore and SQL do not, and is left out for a role that holds
+the store `write` anyway), so a function holding
 durable rows gets them from the store module; platforms resolve the durable instance with `durableKvOf(adapters)`
 (`durableKv ?? store.kv`) and pass it to the subject runtime, the erasure host and the project id allocation. Keys the
-durable group wrote to `kv` before this default are not migrated (nothing was in production). Two selections of one
-adapter family cannot take both KV slots (their environment bindings collide, rejected in validation). Persistence of
+durable group wrote to `kv` before this default are not migrated (nothing was in production). Two selections that
+deliver the same binding names (one adapter family) can take both KV slots only when the adapter marks the bindings
+`slotScoped` (`kv-redis` does): the `durableKv` ones are then delivered as `ERRTRAQ_DURABLE_<name>` and the adapter
+reads them through `Binding.adapterName`, so its `create()` is unchanged; the rename happens only on a collision (a
+single-KV stack and its Terraform are unchanged), and any other collision is rejected in validation. Persistence of
 each KV backend: `kv-memory` volatile; `kv-dynamodb`, `kv-firestore` and `kv-d1` persistent (D1, not the eventually
-consistent Workers KV, which would not suit erasure); `elasticacheKv` and `memorystoreKv` volatile; `memorydbKv`
+consistent Workers KV, which would not suit erasure); `elasticacheKv` volatile; `memorystoreKv` volatile unless
+`persistence` (RDB or AOF, the created form only) is set, which makes it persistent; `memorydbKv`
 persistent; plain `redisKv` unknown; `kv-nats` persistent with file storage.
 
 KV TTL semantics (as `kv-memory`, the reference, implements them; the contract suite checks expiry, that a counter
@@ -370,7 +385,11 @@ node-redis cluster client, which needs the key of each command: every command `k
 (`GET`, `SET`, `DEL`, and `EVAL ... 1 key`), pinned by a unit test so a later multi-key command cannot cause
 `CROSSSLOT`. With no `signToken` injected the AWS token is signed by `@moriyoshi/errtraq-aws-signing`
 (`signElastiCacheAuthToken`, `signMemoryDbAuthToken`) from the function's environment credentials, as the RDS IAM
-runtime does. The `elasticacheKv` selection (`kv-redis/elasticache/stack`, KV slice 2) exists in two forms: created by
+runtime does. The created ElastiCache and MemoryDB selections take `roleUsers` (an IAM-authenticated cache user per role with a
+command ACL limited to the listed capabilities); validation checks them against the requirement rows of each role that
+has a function of its own (`InfraDescriptor.roleCapabilities` against `accessRequirements`, durable rows against the
+`durableKv` slot when the stack has one), so a capability the role needs but was not given fails at validation instead
+of with `NOPERM` at runtime (`write` implies `read`: the write ACL includes `+get`). The `elasticacheKv` selection (`kv-redis/elasticache/stack`, KV slice 2) exists in two forms: created by
 the stack in the operator's VPC (module `infra/modules/aws/elasticache`: an ElastiCache Serverless Valkey cache, a
 security group that admits port 6379 from the function security groups only, an IAM-authenticated user with a
 `-@all` plus listed commands ACL, the required disabled `default` user, and one `elasticache:Connect` policy on the
@@ -380,12 +399,13 @@ bindings, read at runtime through `endpointFrom: "bindings"`), or over an existi
 validation requires the Lambda platform's `vpcSubnetIds` and `vpcSecurityGroupIds` (variables, literals or, since KV
 slice 3, `output()` references to the cache module). Every function joins the VPC by default (`vpcAttach: "all"`);
 `vpcAttach: "required"` attaches only the functions that hold the KV (`DeploymentFunction.requiredFeatures`), so the
-notifier keeps internet egress. That is opt-in because the platform cannot tell whether another backend (a SQL
+notifier keeps internet egress (unless a VPC-only durable KV and `alerts.lastTriggered: "always"` give it the last-fired
+write, see Alerts). That is opt-in because the platform cannot tell whether another backend (a SQL
 database, a Redis or NATS URL) is reachable only inside the VPC, and a function left outside would lose it silently. `vpc: { created: {} }` makes
 the cache module call `infra/modules/aws/private-network` (two private subnets, S3 and DynamoDB gateway endpoints, SQS
 and Secrets Manager interface endpoints, an ingress-free function security group). No NAT gateway exists unless
 `nat: true`: functions in the VPC lose internet egress (OIDC JWKS, external hosts), while the notifier, which holds no
-KV, stays outside and keeps it. The `memorydbKv` selection (`kv-redis/memorydb/stack`, KV slice 7) is the durable
+volatile KV and, by default, no VPC-only durable KV (`alerts.lastTriggered: "when-reachable"`), stays outside and keeps it. The `memorydbKv` selection (`kv-redis/memorydb/stack`, KV slice 7) is the durable
 sibling: the same shapes (created in the operator's VPC or in a `vpc: { created: {} }` network, or over an existing
 cluster), the same `requires: ["vpc"]`, token scope `memorydb` with no `ResourceType`, and the same command-limited
 ACL, through `infra/modules/aws/memorydb` (an `aws_memorydb_cluster` with TLS, a subnet group, an ACL listing the one
@@ -408,7 +428,7 @@ traffic leaves directly, and errtraq creates no Cloud NAT unless asked (needed o
 selections it declares `requires: ["vpc"]` (Cloud Run `provides` it, and validation requires the platform's `vpc`, which
 may be literals, variables or, since KV slice 5, `output("kv", "network")` and `output("kv", "subnetwork")`).
 `vpcAttach: "required"` attaches only the services that hold the KV (`requiredFeatures`), so the notifier keeps internet
-egress; `cloud-run-app` takes a per-service `vpc` flag. `vpc: { created: {} }` makes the instance module call
+egress (except with `alerts.lastTriggered: "always"` and this KV as the durable KV); `cloud-run-app` takes a per-service `vpc` flag. `vpc: { created: {} }` makes the instance module call
 `infra/modules/google/private-network` (a custom-mode VPC and one subnetwork with Private Google Access, no firewall
 rule); no Cloud NAT exists unless `nat: true`, and a service with `all-traffic` egress then has no internet.
 
@@ -569,13 +589,19 @@ platform; standalone drives it from an in-process timer and on start). Per run i
 `ProjectRepo.list`, lists each project's expired pending bundles and runs the existing claim /
 clear markers / delete blobs / finish protocol on at most 25 bundles (10 per project), logging
 failures per bundle; remaining work waits for a later tick. With more projects than the per-run
-limit (1000), no cursor is persisted (the cron role holds no KV or blob write); each run examines
-a circular window of the project order starting at a hash of the run time, and the per-project cap
-keeps a busy project from taking the budget, so every project is reached by some run (with
-probability 1) whatever the early projects hold.
-The cron role therefore holds store `read` (project and pending-bundle listing), `write`
-(claim and marker transitions) and `metadata-delete` (`DEBUG|*`, `BUNDLE|*` items; the other
-namespaces of that policy are unused here) plus blob `delete`. Abandoned `artifacts/chunks/`
+limit (1000), the project position persists as one small blob (`cron/bundle-cleanup-cursor`, so the run resumes where
+the last one stopped); the per-project cap keeps a busy project from taking the budget.
+The cron role's access is derived from what the adapters declare, per task. `bundle-cleanup` needs the project and
+pending-bundle listing, the claim and marker transitions, and the bundle row removal: a store that declares the
+`bundle-cleanup` capability (DynamoDB: queries on the `entity-list` and `issue-id` index ARNs, reads under `BUNDLE|*`,
+`DEBUG|*` and `PROJECT|*`, `PutItem` and `DeleteItem` under `BUNDLE|*` and `DEBUG|*` only) grants exactly that, and
+the generic rows then follow the other jobs: store `read` for the retention sweep (without an archive), store `write`
+only with the erasure worker, and no `metadata-delete`. Any other store (SQL, Firestore, an existing DynamoDB table
+until its policy set names `bundle-cleanup`) keeps the generic `read`, `write` and `metadata-delete`. Blob: primary
+`read` and `list` on `envelopes/` (staged-envelope recovery) and `delete` on `artifacts/` and `payloads/`, and the
+cursor under a `cron` purpose (`cron/`, `read`, `write`, `delete`) on S3 and GCS, so cron holds no primary blob
+`write` there; where the adapter declares no such purpose (R2, Kubernetes, an existing bucket) the cursor shares the
+primary purpose and cron keeps the primary `write`. Abandoned `artifacts/chunks/`
 expire through the S3 lifecycle rule; blob-fs has none, so it exposes `expireOlderThan(prefix,
 cutoff)` (file modification time; at most 2000 keys examined per call, resuming after the
 previous call's last key and wrapping at the end, so fresh keys never starve old ones) and the cleanup job removes chunks older
@@ -783,7 +809,10 @@ Cloudflare Workers (M7d), set it.
   several channels retries the whole message when one channel must be retried, so channels that already
   accepted it see a duplicate with the same delivery key. Logs carry rule, project and channel name and the
   failure class, never a URL, a secret or a response body. Secrets are read per send through `SecretSource`,
-  cached for one invocation. Standalone passes one `AlertEmitter` into the consumer (direct mode), the record
+  cached for one invocation. After a 2xx the notifier records the rule's last-fired time (`alert:last:<ruleId>` in the
+  durable KV group, the notification's `firedAt`, TTL 90 days renewed by every delivery, so a redelivery writes the same
+  value); it is best effort: a KV failure is logged and neither fails nor retries the delivery. Without a durable KV
+  grant (see Topology) nothing is recorded. Standalone passes one `AlertEmitter` into the consumer (direct mode), the record
   handler (grouped mode) and `createApiApp`, and runs the notifier in its single process (a long-lived
   platform's `physicalFunctions` no longer forces the `notifier` role out into its own function).
 - **Rules API and UI (M7c).** `GET|POST /api/0/projects/{org}/{project}/rules/`, `GET|PUT|DELETE .../rules/{id}/` and
@@ -812,12 +841,22 @@ Cloudflare Workers (M7d), set it.
   The rule validator
   (`packages/core/src/alert-rules.ts`) has no zod, so the deployed API bundle stays free of it. The UI shows the rules
   under the project settings (`AlertRules`): list, create, edit, an enable toggle and delete, offering the stack's
-  channels; filters the form cannot show are carried through unchanged.
+  channels; filters the form cannot show are carried through unchanged. Every rule in the API's responses carries
+  `lastTriggered` (Sentry's name), the ISO time of the last recorded delivery or `null` when none was recorded or the
+  stack leaves the durable KV out of the notifier and API (`alerts.lastTriggered`); the UI does not show it yet.
 - **Topology.** `notifications` is produced by `consumer` (direct mode), `record` (grouped mode) and `api`, and
   consumed by the new, always-split `notifier` role (egress and the channel secrets are granted to it alone; on a
   function platform validation adds it like `archive`, with a 30 s default timeout). It therefore needs its own
   physical queue on a function platform (a shared queue is rejected). Requirement rows: the producers hold KV
-  `read` and `write`; the notifier holds store `read` (project, issue, event) and no KV. The channel secret
+  `read` and `write` (the volatile `alert:sent:` and `alert:freq:` markers); the notifier holds store `read` (project,
+  issue, event) and no volatile KV. Its one KV row is the durable group's `write`, for `alert:last:<ruleId>`, and the
+  API holds the matching durable `read` for `lastTriggered`; both rows carry the feature `alerts-last-fired`.
+  `alerts.lastTriggered` decides what happens where the durable KV is reachable only from a VPC the platform attaches
+  selectively (the selection requires `vpc` and `vpcAttach` is `"required"`): `when-reachable` (the default) leaves
+  both rows out, so the notifier stays outside the VPC with its internet egress and `lastTriggered` reads `null`, and
+  the runtime plan carries `lastFired: false` so the runtime does not fall back to `store.kv`; `always` keeps them,
+  the notifier joins the VPC, and `stackWarnings` says its webhooks then need a NAT. On DynamoDB the notifier's write
+  is the store's `kv-write`, not the table-wide `write`. The channel secret
   references are read by the notifier's function only (`secretReads`, selection `alerts`). The feature flag is
   derived from `alerts`; `features.notifications` alone is rejected, as is a `notifier` role without `alerts`.
 - **Function platforms (M7d).** Each wires the always-split `notifier` role the way `archive` was wired, and adds
@@ -835,12 +874,15 @@ Cloudflare Workers (M7d), set it.
     produce grant and KV `read`/`write`. The function URL CORS block of the API gains `DELETE`, `if-match` and
     `etag` (the rules API's version protocol). The notifier calls out to the channel hosts: a function attached to
     a VPC (`vpcSubnetIds`) needs a NAT gateway for that egress, which the module does not create. With an ElastiCache or MemoryDB KV only the KV-holding
-    functions are attached, so the notifier is unaffected.
+    functions are attached, so the notifier is unaffected, unless that KV is the durable KV and
+    `alerts.lastTriggered` is `"always"` (the notifier then joins the VPC and needs the NAT).
   - **Cloud Run:** a `notifier` service (not public, no HTTP role), a `notifications` Pub/Sub topic with a push
     subscription whose OIDC identity is the one the other consumers use, and `secretAccessor` bindings on the
     channel secrets for that service's account alone. A service on a VPC with `vpcEgress: "all-traffic"` needs
     Cloud NAT. With a Memorystore KV and `vpcAttach: "required"` only the KV-holding services are attached, so the
-    notifier is unaffected.
+    notifier is unaffected, unless that KV is the durable KV and `alerts.lastTriggered` is `"always"`. Firestore
+    cannot scope a KV write (its IAM is database-wide), so with a Firestore store (and no `durableKv`) the notifier holds the
+    database write.
   - **Cloudflare Workers:** a `notifier` Worker (queue consumer for `notifications`, no routes, no CPU setting),
     the `notifications` queue and consumer, and the channel references as Worker secret names: a `secret_text`
     binding the operator sets outside Terraform on that Worker only (the `secret_names` output lists them). Stack validation requires each reference to be a plain secret name
@@ -1120,7 +1162,10 @@ pending before the DELETE and done after it), so the same resume-from-state work
 A stack selects a platform and adapters once for runtime wiring and infrastructure
 provisioning. Adapter descriptors declare resources, capability policies, purpose-scoped
 bindings and typed module outputs, including keyed maps. Core owns the role requirements and
-topic routes; validation derives per-function grants and bindings from them. Platform manifests
+topic routes; validation derives per-function grants and bindings from them. A requirement row can be conditional on
+what the adapters declare (`cron-store-scoped` and `cron-store-generic`, `cron-blob-purpose` and `cron-blob-shared`,
+`alerts-last-fired`), so a store or blob adapter that can scope a grant gets the narrower rows and one that cannot keeps
+the generic ones. Platform manifests
 state their authorization style, binding kinds and runtime environment guarantees. Platform
 config defines role grouping, HTTP exposure and settings; the derived deployment view supplies
 functions, bindings, policies, triggers and build artifact references to descriptor inputs. Child
@@ -1394,14 +1439,22 @@ never by `ctx.access` (which has static-asset and service-binding caveats) and n
 `Cf-Access-Jwt-Assertion`, RS256, issuer `https://<team>.cloudflareaccess.com`, keys from the team's
 `/cdn-cgi/access/certs` (rotation by the verifier's `kid` refetch and cache rules; an unreachable endpoint fails
 closed), and the application's audience tag (`aud` is an array in Access tokens; the verifier accepts containment).
-A request without the header or with a forged or wrong-audience one is a 401 and never falls back to a Bearer token;
-the Worker is also reachable on `workers.dev` or from a client that bypasses the edge, where only a signature from
+On the API hostname a request without the header or with a forged or wrong-audience one is a 401 and never falls back
+to a Bearer token; the Worker is also reachable from a client that bypasses the edge, where only a signature from
 the team's keys passes. Access issues tokens for the application's session duration, which can reach a month: the
 default lifetime cap of 24 h refuses such a token, so set `proxyAuth.maxLifetimeSec` to the session duration. EdDSA
 is not implemented and fails closed. Only the API Worker is behind the Access application (ingest and bootstrap
 hostnames stay outside it). The development issuer exists on the standalone platform only (`errtraq dev`): Cloudflare
 rejects `devIssuer` like the other platforms, because it needs a key directory and its source lives in the standalone
 platform; a local Workers run signs in with the errtraq preset or the Access stand-in of `pnpm emulate:cf-ui`.
+The Worker honours the assertion only on the API's own hostname: the platform delivers `exposure.api.hostname` as
+`ERRTRAQ_PROXY_HOSTNAMES`, and the API Worker passes `createApiApp` a `proxyTrusted` hook that compares the request URL's
+host (the host the edge routed, never a header) with it. On any other host (a hand-enabled `workers.dev` route, a second
+hostname) the assertion is ignored, not refused, and only a Bearer JWT authenticates, so a genuine Access token replayed
+there gets 401; a Worker given no hostnames trusts none. A `workersDevSubdomain` API with this preset is refused at
+validation, since a `workers.dev` host cannot be the Access hostname (errtraq does not provision the Access application,
+so the covered hostname is taken to be `exposure.api.hostname`). A stack deployed before the gate refuses Access sign-in
+until it is regenerated and applied.
 
 ### Token issuer (TI-a to TI-c)
 
@@ -1692,7 +1745,13 @@ nothing else, which is why an ingest-only workload probes readiness with a key r
 existing role with excess attributes is refused, and bootstrap refuses to continue when `PUBLIC` could still create in
 schema `public`. The forms are `secret` mode (Kubernetes, Lambda, Cloud Run), RDS `iam` (one `rds-db:connect` per user
 through `InfraDescriptor.rolePolicies`, users created through the `rds_iam` role) and Cloud SQL (the shared member's
-blanket grants are narrowed per user). Workers has no per-role users. Only the Kubernetes lane has run the forms against
+blanket grants are narrowed per user). MySQL has the same forms with the same matrix (`mysql-roles.ts`): `secret` mode
+takes one `mysql://` URI per role (`roleUsers`; bootstrap creates each user with `create user if not exists ...
+identified by` and runs the converging grants), RDS IAM and Cloud SQL IAM. The password goes into a string literal,
+because client-side escaping is unsafe under `NO_BACKSLASH_ESCAPES`, so a role password must be printable ASCII without a
+quote or backslash; error 1227 (the owner cannot `CREATE USER`) is tolerated for users the operator created, and a
+`GRANT` to a missing user reports `user-missing`. The notifier holds `FULL` on `kv_entries`, because it writes the
+last-fired time of a rule to the durable KV facet and a KV write also sweeps expired rows. Workers has no per-role users. Only the Kubernetes lane has run the forms against
 a live database; no cloud account has run the Lambda, Cloud Run, RDS or Cloud SQL forms. The matrix and the open items are in
 `.agents-docs/PER_ROLE_DB_USERS.md`.
 
