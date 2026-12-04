@@ -12,8 +12,9 @@ import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
  * durable group (the erasure suppression list and drain markers, the project id counter) is a
  * separate DynamoDB KV table under `durableKv`. Without `durableKv` the group is served by the
  * active store (here the DynamoDB store, so the explicit table is optional);
- * this stack keeps it to show the override. Erasure by subject (`subjectIndex`) is on. The two backends use different
- * adapters, so their bindings do not collide (two `kv-redis` selections would).
+ * this stack keeps it to show the override. Erasure by subject (`subjectIndex`) is on. The two backends are different
+ * adapters here; two `kv-redis` selections (ElastiCache plus MemoryDB) also work, the stack
+ * delivers the `durableKv` bindings under `ERRTRAQ_DURABLE_KV_REDIS_*`.
  *
  * Only the functions that hold the cache join the VPC; a role with only durable rows (the cron
  * role hosting the erasure worker) keeps its internet egress. Warning: a function in the VPC loses

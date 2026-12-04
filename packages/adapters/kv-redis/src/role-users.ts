@@ -84,7 +84,19 @@ export function roleUsersInput(
       };
 }
 
-/** `rolePolicies` and bindings for the descriptor, applied over the shared-user ones. */
+/**
+ * What a user with these capabilities can do: the `write` ACL includes GET (the counter script
+ * reads), so a role that lists `write` also holds `read` for validation.
+ */
+export function effectiveCapabilities(
+  capabilities: readonly KvRoleCapability[],
+): KvRoleCapability[] {
+  return capabilities.includes("write") && !capabilities.includes("read")
+    ? ["read", ...capabilities]
+    : [...capabilities];
+}
+
+/** `rolePolicies`, `roleCapabilities` and bindings for the descriptor, applied over the shared-user ones. */
 export function withRoleUsers<C>(
   infra: InfraDescriptor<C>,
   roleUsers: readonly NormalisedRoleUser[],
@@ -104,6 +116,7 @@ export function withRoleUsers<C>(
         name: REDIS_USER_BINDING,
         kind: "env",
         purpose: "primary",
+        slotScoped: true,
         value: out("role_user_names", role),
         dedicatedTo: role,
         // The bootstrap function holds every dedicated binding otherwise, and they share one name.
@@ -111,5 +124,15 @@ export function withRoleUsers<C>(
       }),
     ),
   ];
-  return { ...infra, rolePolicies: policies, bindings };
+  return {
+    ...infra,
+    rolePolicies: policies,
+    roleCapabilities: Object.fromEntries(
+      roleUsers.map(({ role, capabilities }) => [
+        role,
+        effectiveCapabilities(capabilities),
+      ]),
+    ),
+    bindings,
+  };
 }

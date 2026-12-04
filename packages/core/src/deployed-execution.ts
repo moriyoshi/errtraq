@@ -110,6 +110,8 @@ export interface DeployedPlan {
     dependsOn: Record<string, string>;
     bindings: {
       name: string;
+      /** The key the adapter reads when the delivered `name` was scoped to a KV slot. */
+      adapterName?: string;
       kind: "env" | "secret" | "platform";
       allowEmpty?: boolean;
     }[];
@@ -187,7 +189,7 @@ export async function constructDeployedPlan(
           selection.bindings
             .filter((binding) => binding.kind !== "platform")
             .map((binding) => [
-              binding.name,
+              binding.adapterName ?? binding.name,
               delivered(binding.name, binding.allowEmpty),
             ]),
         ),

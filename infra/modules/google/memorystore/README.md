@@ -22,9 +22,34 @@ custom-mode VPC, one subnetwork with Private Google Access, no firewall rule, an
 `name` (prefix; the instance id is `<name>-kv`), `labels`, `region`, either `network` and `subnetwork` or `create_network = true`
 (never a mix; `network_cidr`, default `10.43.0.0/24`, and `network_nat`, default false, apply to the created network), and optional `project` (null
 uses the provider's), `create_connection_policy` (true), `shard_count` (1), `replica_count` (0), `node_type`
-(`SHARED_CORE_NANO`, the cheapest), `engine_version` (`VALKEY_8_0`); both were accepted by a real project, and creating the instance took 12m38s. `network` and `subnetwork` are
+(`SHARED_CORE_NANO`, the cheapest), `engine_version` (`VALKEY_8_0`), and persistence (below); both were accepted by a real project, and creating the instance took 12m38s. `network` and `subnetwork` are
 names or full resource paths (a shared VPC host project); use the same network and subnetwork as
 `cloudRun({ vpc: { network, subnetwork } })`.
+
+## Persistence
+
+Off by default: no `persistence_config` block exists, the instance is a cache, and the selection declares
+`kvPersistence: "volatile"`. `persistence_mode = "RDB"` or `"AOF"` adds a `persistence_config` block (the two modes are
+exclusive in the provider; checked against `google_memorystore_instance` in provider 8.12.0 and 8.0.0 with
+`terraform providers schema` and `terraform test`, both offline):
+
+| Input | Value | Provider argument |
+| --- | --- | --- |
+| `persistence_mode` | `DISABLED` (default), `RDB`, `AOF` | `persistence_config.mode`; the block is omitted for `DISABLED` |
+| `rdb_snapshot_period` | `ONE_HOUR`, `SIX_HOURS`, `TWELVE_HOURS`, `TWENTY_FOUR_HOURS`, or null; `RDB` only | `rdb_config.rdb_snapshot_period` |
+| `aof_append_fsync` | `NEVER`, `EVERY_SEC`, `ALWAYS`, or null; `AOF` only | `aof_config.append_fsync` |
+
+A null period or fsync leaves the provider's default, and a value for the other mode is rejected. The provider also has
+`rdb_snapshot_start_time` (not exposed). `memorystoreKv({ persistence })` sets these inputs and then declares the
+selection persistent, so it can be the `durableKv`. Not confirmed by a real project, so `(verify)`:
+
+- what the provider's default snapshot period and fsync policy are, and that changing `persistence_config` on a live
+  instance is an in-place update rather than a replacement (a replacement would lose the data);
+- how much data a single-node (`replica_count = 0`) instance with AOF `EVERY_SEC` loses on a zone failure or a node
+  repair (the log lives on the node's persistent disk), and whether a replica is needed to avoid that;
+- the `maxmemory-policy` default of the instance (`engine_configs` is not set here): a policy that evicts keys without a
+  TTL could drop durable keys even with persistence on;
+- the storage and node-type effects on price.
 
 ## Outputs
 

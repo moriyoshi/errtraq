@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { kvPersistenceOf, moduleName, slotKind } from "./stack.js";
+import {
+  durableBindingName,
+  kvPersistenceOf,
+  moduleName,
+  slotKind,
+} from "./stack.js";
 import type { AdapterSelection } from "./stack-model.js";
 
 describe("durableKv slot naming", () => {
@@ -13,6 +18,15 @@ describe("durableKv slot naming", () => {
     expect(slotKind("durableKv")).toBe("kv");
     expect(slotKind("kv")).toBe("kv");
     expect(slotKind("nope")).toBeUndefined();
+  });
+});
+
+describe("durableBindingName", () => {
+  it("scopes an ERRTRAQ_ binding to the durable slot and prefixes any other", () => {
+    expect(durableBindingName("ERRTRAQ_KV_REDIS_HOST")).toBe(
+      "ERRTRAQ_DURABLE_KV_REDIS_HOST",
+    );
+    expect(durableBindingName("OTHER")).toBe("DURABLE_OTHER");
   });
 });
 

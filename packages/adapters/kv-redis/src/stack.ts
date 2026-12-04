@@ -265,6 +265,7 @@ export function redisKv(options: RedisKvOptions): AdapterSelection {
     kind: "secret",
     purpose: "primary",
     value: secret,
+    slotScoped: true,
     ...(delivery === "value" ? { secretDelivery: "value" as const } : {}),
   };
   const tcp = config.transport === "tcp";

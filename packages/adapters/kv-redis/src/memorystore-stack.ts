@@ -66,6 +66,26 @@ const pem = z
   )
   .refine((value) => !value.includes("PRIVATE KEY"));
 
+/**
+ * Persistence of a created instance (provider `persistence_config`, one mode at a time). Absent is
+ * the default: no persistence, the selection declares itself volatile. With a mode the instance
+ * keeps its data across a restart, and the selection declares `kvPersistence: "persistent"`, so it
+ * can be the `durableKv`.
+ */
+const persistenceSchema = z.discriminatedUnion("mode", [
+  z.strictObject({
+    mode: z.literal("rdb"),
+    /** Period between snapshots; writes since the last one are lost on a failure. */
+    snapshotPeriod: z
+      .enum(["ONE_HOUR", "SIX_HOURS", "TWELVE_HOURS", "TWENTY_FOUR_HOURS"])
+      .optional(),
+  }),
+  z.strictObject({
+    mode: z.literal("aof"),
+    /** When appended writes reach disk: `ALWAYS` loses none, `EVERY_SEC` about a second. */
+    appendFsync: z.enum(["NEVER", "EVERY_SEC", "ALWAYS"]).optional(),
+  }),
+]);
 const createdSchema = z
   .strictObject({
     /** Prefix of the instance id, `<name>-kv` (default: the stack name; at most 40 characters). */
@@ -117,6 +137,8 @@ const createdSchema = z
         "HIGHMEM_XLARGE",
       ])
       .optional(),
+    /** RDB snapshots or an AOF log (off by default); makes the selection persistent (a durable KV). */
+    persistence: persistenceSchema.optional(),
     keyPrefix: keyPrefix.optional(),
     ...tcpTimeoutFields,
     /** The name the certificate carries when it does not carry the endpoint's IP address (verify). */
@@ -171,7 +193,8 @@ const manifest: AdapterManifest = {
   requires: ["ambient-credentials", "vpc"],
   capabilities: {
     authorizationScope: scope,
-    // Created without RDB or AOF persistence (the instance settings are not configurable here).
+    // Without `persistence` the instance has no RDB or AOF: a cache. A created selection with
+    // persistence, and nothing else, declares `persistent` (see `memorystoreKv`).
     kvPersistence: "volatile",
   },
 };
@@ -225,6 +248,7 @@ export function memorystoreKv(
     kind: "env" as const,
     purpose: "primary",
     value: value as ReturnType<typeof out>,
+    slotScoped: true,
   }));
   const infra: InfraDescriptor<RedisKvConfig> = {
     module: {
@@ -263,17 +287,46 @@ export function memorystoreKv(
       shard_count: created.shards ?? 1,
       replica_count: created.replicas ?? 0,
       node_type: created.nodeType ?? "SHARED_CORE_NANO",
+      // Only when asked for, so a root without persistence is generated exactly as before.
+      ...persistenceInputs(created.persistence),
     }),
     resources: { primary: out("instance_name") },
     capabilities: policyCapabilities,
     bindings,
   };
   return {
-    manifest,
+    manifest: created.persistence
+      ? {
+          ...manifest,
+          capabilities: {
+            ...manifest.capabilities,
+            kvPersistence: "persistent",
+          },
+        }
+      : manifest,
     infra,
     runtimeModule: "@moriyoshi/errtraq-kv-redis/tcp",
     config,
   };
+}
+
+function persistenceInputs(
+  persistence: z.output<typeof persistenceSchema> | undefined,
+): Record<string, string> {
+  if (!persistence) return {};
+  return persistence.mode === "rdb"
+    ? {
+        persistence_mode: "RDB",
+        ...(persistence.snapshotPeriod === undefined
+          ? {}
+          : { rdb_snapshot_period: persistence.snapshotPeriod }),
+      }
+    : {
+        persistence_mode: "AOF",
+        ...(persistence.appendFsync === undefined
+          ? {}
+          : { aof_append_fsync: persistence.appendFsync }),
+      };
 }
 
 function existingSelection(

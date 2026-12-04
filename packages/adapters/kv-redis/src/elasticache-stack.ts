@@ -190,6 +190,7 @@ export function elasticacheKv(
     kind: "env" as const,
     purpose: "primary",
     value: value as ReturnType<typeof out>,
+    slotScoped: true,
   }));
   const infra: InfraDescriptor<RedisKvConfig> = {
     module: {

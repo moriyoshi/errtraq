@@ -156,4 +156,100 @@ describe("memorystoreKv", () => {
     ])
       expect(() => memorystoreKv({ ...base, ...bad } as never)).toThrow();
   });
+  describe("persistence", () => {
+    const inputs = (options: object) =>
+      memorystoreKv({ ...created, ...options } as never).infra.inputs(
+        {} as never,
+        {} as never,
+      );
+    it("is off by default: volatile, and no persistence input reaches the module", () => {
+      const selection = memorystoreKv(created);
+      expect(selection.manifest.capabilities.kvPersistence).toBe("volatile");
+      const keys = Object.keys(inputs({}));
+      expect(keys.filter((key) => /persistence|rdb|aof/.test(key))).toEqual([]);
+    });
+    it("declares RDB snapshots persistent and passes the period", () => {
+      const options = {
+        persistence: { mode: "rdb", snapshotPeriod: "SIX_HOURS" },
+      };
+      expect(
+        memorystoreKv({ ...created, ...options } as never).manifest.capabilities
+          .kvPersistence,
+      ).toBe("persistent");
+      const given = inputs(options);
+      expect(given).toMatchObject({
+        persistence_mode: "RDB",
+        rdb_snapshot_period: "SIX_HOURS",
+      });
+      expect(given).not.toHaveProperty("aof_append_fsync");
+      expect(inputs({ persistence: { mode: "rdb" } })).toEqual(
+        expect.objectContaining({ persistence_mode: "RDB" }),
+      );
+      expect(inputs({ persistence: { mode: "rdb" } })).not.toHaveProperty(
+        "rdb_snapshot_period",
+      );
+    });
+    it("declares an AOF log persistent and passes the fsync policy", () => {
+      const options = { persistence: { mode: "aof", appendFsync: "ALWAYS" } };
+      expect(
+        memorystoreKv({ ...created, ...options } as never).manifest.capabilities
+          .kvPersistence,
+      ).toBe("persistent");
+      const given = inputs(options);
+      expect(given).toMatchObject({
+        persistence_mode: "AOF",
+        aof_append_fsync: "ALWAYS",
+      });
+      expect(given).not.toHaveProperty("rdb_snapshot_period");
+    });
+    it("keeps the rest of the manifest and rejects settings of the other mode", () => {
+      const persistent = memorystoreKv({
+        ...created,
+        persistence: { mode: "aof" },
+      });
+      expect(persistent.manifest).toMatchObject({
+        requires: ["ambient-credentials", "vpc"],
+        runtimes: ["node"],
+      });
+      expect(persistent.manifest.capabilities.authorizationScope).toMatch(
+        /only gate/,
+      );
+      for (const persistence of [
+        { mode: "rdb", appendFsync: "ALWAYS" },
+        { mode: "aof", snapshotPeriod: "ONE_HOUR" },
+        { mode: "rdb", snapshotPeriod: "ONE_MINUTE" },
+        { mode: "aof", appendFsync: "SOMETIMES" },
+        { mode: "off" },
+        {},
+      ])
+        expect(() =>
+          memorystoreKv({ ...created, persistence } as never),
+        ).toThrow();
+    });
+    it("does not apply to an existing instance, whose settings errtraq does not manage", () => {
+      expect(() =>
+        memorystoreKv({
+          existing: {
+            host: "10.0.0.5",
+            project: "example-project",
+            region: "europe-west1",
+            instanceId: "kv-existing",
+            caPem: PEM,
+            persistence: { mode: "aof" },
+          },
+        } as never),
+      ).toThrow();
+      expect(
+        memorystoreKv({
+          existing: {
+            host: "10.0.0.5",
+            project: "example-project",
+            region: "europe-west1",
+            instanceId: "kv-existing",
+            caPem: PEM,
+          },
+        }).manifest.capabilities.kvPersistence,
+      ).toBe("volatile");
+    });
+  });
 });

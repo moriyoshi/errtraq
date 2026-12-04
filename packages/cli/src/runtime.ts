@@ -22,7 +22,7 @@ export function resolveRoleBindings(
     bindingsForRoles(stack, roles)
       .filter((item) => item.selection === selection)
       .map(({ binding }) => [
-        binding.name,
+        binding.adapterName ?? binding.name,
         resolveRuntimeValue(binding.value, selection, stack, environment),
       ]),
   );

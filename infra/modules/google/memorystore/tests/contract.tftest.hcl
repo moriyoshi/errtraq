@@ -203,3 +203,47 @@ run "reject_bad_network_cidr" {
   }
   expect_failures = [var.network_cidr]
 }
+run "persistence_is_off_by_default" {
+  command = apply
+  assert {
+    condition     = length(google_memorystore_instance.this.persistence_config) == 0
+    error_message = "A default instance must carry no persistence_config block."
+  }
+}
+run "rdb_persistence" {
+  command = apply
+  variables {
+    persistence_mode    = "RDB"
+    rdb_snapshot_period = "SIX_HOURS"
+  }
+  assert {
+    condition     = length(google_memorystore_instance.this.persistence_config) == 1 && one(google_memorystore_instance.this.persistence_config).mode == "RDB" && one(one(google_memorystore_instance.this.persistence_config).rdb_config).rdb_snapshot_period == "SIX_HOURS" && length(one(google_memorystore_instance.this.persistence_config).aof_config) == 0
+    error_message = "RDB persistence must set the mode and the snapshot period, and no AOF block."
+  }
+}
+run "aof_persistence" {
+  command = apply
+  variables {
+    persistence_mode = "AOF"
+    aof_append_fsync = "EVERY_SEC"
+  }
+  assert {
+    condition     = length(google_memorystore_instance.this.persistence_config) == 1 && one(google_memorystore_instance.this.persistence_config).mode == "AOF" && one(one(google_memorystore_instance.this.persistence_config).aof_config).append_fsync == "EVERY_SEC" && length(one(google_memorystore_instance.this.persistence_config).rdb_config) == 0
+    error_message = "AOF persistence must set the mode and the fsync policy, and no RDB block."
+  }
+}
+run "persistence_settings_match_the_mode" {
+  command = plan
+  variables {
+    persistence_mode    = "AOF"
+    rdb_snapshot_period = "ONE_HOUR"
+  }
+  expect_failures = [var.rdb_snapshot_period]
+}
+run "persistence_mode_is_checked" {
+  command = plan
+  variables {
+    persistence_mode = "SNAPSHOT"
+  }
+  expect_failures = [var.persistence_mode]
+}

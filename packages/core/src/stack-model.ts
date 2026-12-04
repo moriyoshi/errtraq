@@ -523,6 +523,19 @@ export interface Binding {
    * roles never receives it; the host supplies the replacement at construction.
    */
   withheldFrom?: FunctionRole[];
+  /**
+   * The adapter reads this binding under `name` from the bindings it is created with. When a stack
+   * fills both KV slots with adapters that deliver the same `name`, the stack delivers the
+   * `durableKv` selection's slot-scoped bindings under a scoped name (`ERRTRAQ_KV_REDIS_HOST`
+   * becomes `ERRTRAQ_DURABLE_KV_REDIS_HOST`) and records the name the adapter reads in
+   * `adapterName`. A binding that is not slot-scoped makes that collision a validation error.
+   */
+  slotScoped?: boolean;
+  /**
+   * Set by the stack, never by an adapter: the key the adapter reads this binding under when the
+   * delivered `name` was scoped to the slot.
+   */
+  adapterName?: string;
 }
 export interface DerivedGrant {
   functionId: string;
@@ -626,6 +639,13 @@ export interface InfraDescriptor<
    * user). Only a non-null capability policy is replaced.
    */
   rolePolicies?: Partial<Record<FunctionRole, OutputRef>>;
+  /**
+   * The capabilities a per-role identity (the `rolePolicies` one) holds on this selection, with
+   * what each implies already expanded (a KV `write` user can also read). Validation rejects a
+   * stack whose requirement rows give a function that hosts exactly that role a capability the
+   * list lacks, instead of letting the server refuse the command at runtime.
+   */
+  roleCapabilities?: Partial<Record<FunctionRole, string[]>>;
   resources: Record<string, InfraValue>;
   topics?: TopicMapping;
 }

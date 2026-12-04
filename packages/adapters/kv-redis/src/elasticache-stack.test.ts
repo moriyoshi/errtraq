@@ -150,6 +150,22 @@ describe("elasticacheKv", () => {
       expect(binding.withheldFrom).toEqual(["bootstrap"]);
       expect(binding.value).toMatchObject({ name: "role_user_names" });
     }
+    // What each user can do, for validation against the requirement rows: write includes read.
+    expect(selection.infra.roleCapabilities).toEqual({
+      api: ["read"],
+      ingest: ["read", "write"],
+    });
+    expect(
+      elasticacheKv({ region: "us-east-1", vpc, roleUsers: { api: ["write"] } })
+        .infra.roleCapabilities,
+    ).toEqual({ api: ["read", "write"] });
+    expect(
+      elasticacheKv({ region: "us-east-1", vpc }).infra.roleCapabilities,
+    ).toBeUndefined();
+    // Every kv-redis binding may be delivered under a scoped name when both KV slots collide.
+    expect(selection.infra.bindings.every((b) => b.slotScoped === true)).toBe(
+      true,
+    );
     expect(selection.infra.module.outputs.role_user_names).toEqual({
       map: "string",
     });

@@ -118,3 +118,30 @@ variable "engine_version" {
     error_message = "engine_version must be VALKEY_7_2 or VALKEY_8_0 (verify)."
   }
 }
+variable "persistence_mode" {
+  type        = string
+  description = "Persistence of the instance: DISABLED (the default, a cache: a restart or failover loses the data), RDB (periodic snapshots; writes since the last snapshot are lost on a failure) or AOF (an append-only log; with append_fsync EVERY_SEC at most about a second of writes is lost, with ALWAYS none). RDB and AOF are exclusive in the provider's persistence_config. Turn it on only to use the instance as the durable KV group (verify the behaviour on a failover with no replica)."
+  default     = "DISABLED"
+  validation {
+    condition     = contains(["DISABLED", "RDB", "AOF"], var.persistence_mode)
+    error_message = "persistence_mode must be DISABLED, RDB or AOF."
+  }
+}
+variable "rdb_snapshot_period" {
+  type        = string
+  description = "Period between RDB snapshots (persistence_mode RDB only): ONE_HOUR, SIX_HOURS, TWELVE_HOURS or TWENTY_FOUR_HOURS. Null leaves the provider's default (verify what it is)."
+  default     = null
+  validation {
+    condition     = var.rdb_snapshot_period == null ? true : (var.persistence_mode == "RDB" && contains(["ONE_HOUR", "SIX_HOURS", "TWELVE_HOURS", "TWENTY_FOUR_HOURS"], var.rdb_snapshot_period))
+    error_message = "rdb_snapshot_period applies to persistence_mode RDB only and must be ONE_HOUR, SIX_HOURS, TWELVE_HOURS or TWENTY_FOUR_HOURS."
+  }
+}
+variable "aof_append_fsync" {
+  type        = string
+  description = "When AOF writes reach disk (persistence_mode AOF only): NEVER, EVERY_SEC or ALWAYS. Null leaves the provider's default (verify what it is)."
+  default     = null
+  validation {
+    condition     = var.aof_append_fsync == null ? true : (var.persistence_mode == "AOF" && contains(["NEVER", "EVERY_SEC", "ALWAYS"], var.aof_append_fsync))
+    error_message = "aof_append_fsync applies to persistence_mode AOF only and must be NEVER, EVERY_SEC or ALWAYS."
+  }
+}

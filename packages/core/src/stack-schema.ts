@@ -178,6 +178,8 @@ const descriptorSchema = z.strictObject({
       dedicatedTo: role.optional(),
       withheldWhenDedicated: z.boolean().optional(),
       withheldFrom: z.array(role).min(1).optional(),
+      slotScoped: z.boolean().optional(),
+      adapterName: refName.optional(),
     }),
   ),
   capabilities: z.record(
@@ -185,6 +187,7 @@ const descriptorSchema = z.strictObject({
     z.record(name, z.union([z.custom(isOutputRef), z.null()])),
   ),
   rolePolicies: z.partialRecord(role, z.custom(isOutputRef)).optional(),
+  roleCapabilities: z.partialRecord(role, z.array(name).min(1)).optional(),
   resources: z.record(name, infraValue),
   topics: z
     .strictObject({

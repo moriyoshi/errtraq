@@ -66,6 +66,26 @@ resource "google_memorystore_instance" "this" {
   engine_version              = var.engine_version
   deletion_protection_enabled = false
   labels                      = var.labels
+  # Off unless persistence_mode is RDB or AOF: the block is then omitted, so the instance keeps the
+  # provider's default (no persistence) and an existing root's plan does not change.
+  dynamic "persistence_config" {
+    for_each = var.persistence_mode == "DISABLED" ? [] : [1]
+    content {
+      mode = var.persistence_mode
+      dynamic "rdb_config" {
+        for_each = var.persistence_mode == "RDB" ? [1] : []
+        content {
+          rdb_snapshot_period = var.rdb_snapshot_period
+        }
+      }
+      dynamic "aof_config" {
+        for_each = var.persistence_mode == "AOF" ? [1] : []
+        content {
+          append_fsync = var.aof_append_fsync
+        }
+      }
+    }
+  }
   desired_auto_created_endpoints {
     network    = local.network
     project_id = local.project

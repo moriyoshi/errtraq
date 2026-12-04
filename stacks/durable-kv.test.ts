@@ -238,12 +238,6 @@ describe("persistence warnings", () => {
 });
 
 describe("slot validation", () => {
-  it("rejects the same adapter family in both slots (binding collision)", () => {
-    const stack = { ...copy(durable), durableKv: durable.kv } as StackConfig;
-    expect(messages(stack).join("\n")).toMatch(
-      /durableKv: kv and durableKv both deliver binding ERRTRAQ_KV_REDIS_HOST/,
-    );
-  });
   it("rejects a durableKv that is not a KV adapter", () => {
     const stack = { ...copy(durable), durableKv: durable.store } as StackConfig;
     expect(messages(stack).join("\n")).toMatch(
@@ -292,5 +286,73 @@ describe("the GCP example (Memorystore plus Firestore)", () => {
       expect.arrayContaining(["kv", "durable_kv"]),
     );
     expect(json.module.durable_kv?.source).toMatch(/google\/firestore$/);
+  });
+  it("fills both slots with Memorystore when the durable one persists", async () => {
+    vi.stubEnv("ERRTRAQ_GCP_PROJECT", "example-project");
+    vi.stubEnv("ERRTRAQ_GCP_REGION", "europe-west1");
+    vi.stubEnv("ERRTRAQ_GCP_NETWORK", "errtraq-vpc");
+    vi.stubEnv("ERRTRAQ_GCP_SUBNETWORK", "errtraq-run");
+    vi.resetModules();
+    const core = await import("@moriyoshi/errtraq-core");
+    const { memorystoreKv } = await import(
+      "@moriyoshi/errtraq-kv-redis/memorystore/stack"
+    );
+    const base = (await import("./gcp-memorystore-durable.js"))
+      .default as ResolvedStack;
+    const memorystore = (options: object) =>
+      memorystoreKv({
+        project: "example-project",
+        region: "europe-west1",
+        network: "errtraq-vpc",
+        subnetwork: "errtraq-run",
+        ...options,
+      } as never);
+    const stack = {
+      ...Object.fromEntries(Object.entries(base)),
+      // The policy exists once per network, so the second instance does not create it again.
+      durableKv: memorystore({
+        name: "gcp-mstore-durable-d",
+        createConnectionPolicy: false,
+        persistence: { mode: "aof", appendFsync: "EVERY_SEC" },
+      }),
+    } as StackConfig;
+    expect(
+      core.validateStack(stack).map((i) => `${i.path}: ${i.message}`),
+    ).toEqual([]);
+    expect(core.stackWarnings(stack)).toEqual([]);
+    // Without persistence the same selection is a volatile durable KV, which warns.
+    const volatile = {
+      ...stack,
+      durableKv: memorystore({
+        name: "gcp-mstore-durable-d",
+        createConnectionPolicy: false,
+      }),
+    } as StackConfig;
+    expect(core.stackWarnings(volatile).map((i) => i.path)).toEqual([
+      "durableKv",
+    ]);
+    const { generate: generateFresh } = await import(
+      "../packages/infra-gen/src/index.js"
+    );
+    const result = generateFresh(core.resolveStack(stack), {
+      outputDirectory: "infra/generated/example",
+      modulesDirectory: "infra/modules",
+      generationEnv: {},
+      artifactPaths: {},
+    });
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const text = result.files["main.tf.json"] ?? "";
+    const json = JSON.parse(text) as {
+      module: Record<string, Record<string, unknown>>;
+    };
+    expect(json.module.durable_kv).toMatchObject({
+      source: expect.stringMatching(/google\/memorystore$/),
+      persistence_mode: "AOF",
+      aof_append_fsync: "EVERY_SEC",
+    });
+    expect(json.module.kv).not.toHaveProperty("persistence_mode");
+    expect(text).toContain("ERRTRAQ_DURABLE_KV_REDIS_HOST");
+    expect(text).toContain("ERRTRAQ_KV_REDIS_HOST");
+    expect(text).toContain("$" + "{module.durable_kv.endpoint_address}");
   });
 });
