@@ -179,7 +179,7 @@ export function EventView(props: { event: ErrtraqEvent }) {
         if (values.length)
           main.push(
             <Section title="Exception">
-              <ExceptionChain values={values} />
+              <ExceptionChain values={values} platform={props.event.platform} />
             </Section>,
           );
       } else if (entry.type === "message") {

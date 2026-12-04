@@ -24,6 +24,11 @@
   --code-bg: #f1f3f7;
   --chip-bg: #e0e9ff;
   --hl: #fff4ce;
+  --syn-keyword: #7c3aed;
+  --syn-string: #0b6e4f;
+  --syn-number: #a2400a;
+  --syn-title: #1d4ed8;
+  --syn-type: #0f6b7a;
   --radius: 8px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -48,6 +53,11 @@
     --code-bg: #1e2631;
     --chip-bg: #223056;
     --hl: #3a3418;
+    --syn-keyword: #c4a7ff;
+    --syn-string: #7fd8a8;
+    --syn-number: #f5a65b;
+    --syn-title: #8fb0ff;
+    --syn-type: #5fd4e0;
   }
 }
 
@@ -70,6 +80,11 @@
   --code-bg: #1e2631;
   --chip-bg: #223056;
   --hl: #3a3418;
+  --syn-keyword: #c4a7ff;
+  --syn-string: #7fd8a8;
+  --syn-number: #f5a65b;
+  --syn-title: #8fb0ff;
+  --syn-type: #5fd4e0;
 }
 
 * {
@@ -552,6 +567,46 @@ select {
 
 .code li.current {
   background: var(--hl);
+}
+
+/* Token colours for highlight.js output; comments use the muted ink. */
+.code .hljs-keyword,
+.code .hljs-built_in,
+.code .hljs-literal,
+.code .hljs-meta,
+.code .hljs-selector-tag {
+  color: var(--syn-keyword);
+}
+
+.code .hljs-string,
+.code .hljs-regexp,
+.code .hljs-symbol,
+.code .hljs-subst {
+  color: var(--syn-string);
+}
+
+.code .hljs-number {
+  color: var(--syn-number);
+}
+
+.code .hljs-title,
+.code .hljs-function,
+.code .hljs-attr,
+.code .hljs-attribute {
+  color: var(--syn-title);
+}
+
+.code .hljs-type,
+.code .hljs-class .hljs-title,
+.code .hljs-variable,
+.code .hljs-params {
+  color: var(--syn-type);
+}
+
+.code .hljs-comment,
+.code .hljs-doctag {
+  color: var(--muted);
+  font-style: italic;
 }
 
 .lineno {

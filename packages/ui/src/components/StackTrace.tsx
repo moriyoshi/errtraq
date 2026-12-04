@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { display, type ExceptionValue, type Frame } from "../api/entries";
 import {
   contextLines,
@@ -6,10 +6,29 @@ import {
   frameLocation,
   prepareFrames,
 } from "../lib/frames";
+import { highlightLines, languageFor, loadHighlighter } from "../lib/highlight";
 
-function FrameRow(props: { frame: Frame }) {
+function FrameRow(props: { frame: Frame; platform?: string | null }) {
   const [open, setOpen] = createSignal(props.frame.in_app === true);
   const lines = () => contextLines(props.frame);
+  // The grammar loads the first time a frame in its language is opened; until then (and when
+  // there is none, or loading fails) the lines render as plain text.
+  const language = () =>
+    open() && lines().length > 0
+      ? languageFor(props.frame, props.platform)
+      : null;
+  const [highlighter] = createResource(language, loadHighlighter);
+  const html = createMemo(() => {
+    const hljs = highlighter();
+    const lang = language();
+    return hljs && lang
+      ? highlightLines(
+          hljs,
+          lang,
+          lines().map((l) => l.text),
+        )
+      : null;
+  });
   const hasDetails = () =>
     lines().length > 0 || Object.keys(props.frame.vars ?? {}).length > 0;
   return (
@@ -32,10 +51,14 @@ function FrameRow(props: { frame: Frame }) {
       <Show when={open() && lines().length > 0}>
         <ol class="code">
           <For each={lines()}>
-            {(line) => (
+            {(line, i) => (
               <li classList={{ current: line.current }}>
                 <span class="lineno">{line.lineno ?? ""}</span>
-                <code>{line.text}</code>
+                <Show when={html()?.[i()]} fallback={<code>{line.text}</code>}>
+                  {/* Safe: highlight.js escapes the source text and emits only its own
+                      <span class="hljs-*"> tags; no frame text reaches here unescaped. */}
+                  {(h) => <code innerHTML={h()} />}
+                </Show>
               </li>
             )}
           </For>
@@ -59,7 +82,10 @@ function FrameRow(props: { frame: Frame }) {
   );
 }
 
-function Collapsed(props: { frames: { frame: Frame }[] }) {
+function Collapsed(props: {
+  frames: { frame: Frame }[];
+  platform?: string | null;
+}) {
   const [open, setOpen] = createSignal(false);
   return (
     <li class="frame collapsed">
@@ -73,14 +99,16 @@ function Collapsed(props: { frames: { frame: Frame }[] }) {
       </button>
       <Show when={open()}>
         <ul class="frames nested">
-          <For each={props.frames}>{(f) => <FrameRow frame={f.frame} />}</For>
+          <For each={props.frames}>
+            {(f) => <FrameRow frame={f.frame} platform={props.platform} />}
+          </For>
         </ul>
       </Show>
     </li>
   );
 }
 
-function Frames(props: { frames: readonly Frame[] }) {
+function Frames(props: { frames: readonly Frame[]; platform?: string | null }) {
   const [all, setAll] = createSignal(false);
   const items = (): FrameItem[] => prepareFrames(props.frames, all());
   const hasLibraryFrames = () =>
@@ -102,9 +130,9 @@ function Frames(props: { frames: readonly Frame[] }) {
         <For each={items()}>
           {(item) =>
             item.kind === "frame" ? (
-              <FrameRow frame={item.frame} />
+              <FrameRow frame={item.frame} platform={props.platform} />
             ) : (
-              <Collapsed frames={item.frames} />
+              <Collapsed frames={item.frames} platform={props.platform} />
             )
           }
         </For>
@@ -114,7 +142,10 @@ function Frames(props: { frames: readonly Frame[] }) {
 }
 
 /** The exception chain, most recently raised exception first. */
-export function ExceptionChain(props: { values: readonly ExceptionValue[] }) {
+export function ExceptionChain(props: {
+  values: readonly ExceptionValue[];
+  platform?: string | null;
+}) {
   const ordered = () => [...props.values].reverse();
   return (
     <For each={ordered()}>
@@ -146,7 +177,10 @@ export function ExceptionChain(props: { values: readonly ExceptionValue[] }) {
             when={(value.stacktrace?.frames ?? []).length > 0}
             fallback={<p class="muted small">No stack trace.</p>}
           >
-            <Frames frames={value.stacktrace?.frames ?? []} />
+            <Frames
+              frames={value.stacktrace?.frames ?? []}
+              platform={props.platform}
+            />
           </Show>
         </div>
       )}

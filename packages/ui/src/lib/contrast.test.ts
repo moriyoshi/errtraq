@@ -69,6 +69,17 @@ const TEXT: [string, string][] = [
   ["warn", "surface"],
   ["ok", "surface"],
   ["ok", "bg"],
+  ["syn-keyword", "surface"],
+  ["syn-keyword", "hl"],
+  ["syn-string", "surface"],
+  ["syn-string", "hl"],
+  ["syn-number", "surface"],
+  ["syn-number", "hl"],
+  ["syn-title", "surface"],
+  ["syn-title", "hl"],
+  ["syn-type", "surface"],
+  ["syn-type", "hl"],
+  ["muted", "hl"],
 ];
 /** Focus rings, sparkline, bars and axis: 3:1 against the surfaces they are drawn on. */
 const GRAPHICS: [string, string][] = [
