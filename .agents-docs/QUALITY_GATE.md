@@ -290,3 +290,22 @@ against its local in-memory server.
 | Ingest, consumer, grouping, symbolication, API | 1, 3 |
 | `infra-gen`, adapter `infra` descriptors, HCL modules, CLI build / generate | 1, 4 |
 | Archival or erasure | 1, 2, plus the crash-safety and erasure tests described under "Verification" in ARCHITECTURE.md |
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, with no cloud
+credentials:
+
+| Job | Runs |
+|-----|------|
+| `check` | section 1: `pnpm typecheck`, `pnpm lint`, `pnpm test` |
+| `workers` | `pnpm build`, `pnpm test:workers-smoke`, `pnpm test:d1` |
+| `infra` | `pnpm infra:validate` (Terraform 1.15.8, provider cache kept between runs), `pnpm helm:check` |
+| `e2e-ui` | `pnpm e2e:ui` with the Playwright Chromium |
+| `services` | one job each for `pnpm test:postgres`, `test:mysql`, `test:redis`, `test:nats`, `test:nats-kv`, `test:libsql` against their pinned Docker images |
+
+The opt-in lanes print `SKIP` and exit 0 when Docker, an image, `helm` or the browser is
+missing. In CI, `.github/scripts/run-lane.sh` turns a `SKIP` line into a failure, so a broken
+runner cannot pass silently. CI does not run the emulator lanes (`test:aws-emulated`,
+`test:gcp-emulated`, `test:cloudflare-emulated`, `test:k8s-emulated`, `infra:apply-emulated`),
+`infra:mutate`, the Keycloak and alerts end-to-end lanes, or anything against a real account.
