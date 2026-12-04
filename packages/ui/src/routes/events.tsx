@@ -5,8 +5,16 @@ import {
   useParams,
   useSearch,
 } from "@tanstack/solid-router";
-import { For, Show } from "solid-js";
-import { createSentinel, flatten, useProjectEvents } from "../api/queries";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
+import { flatten, useProjectEvents } from "../api/queries";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
 import { ProjectTabs } from "../components/ProjectTabs";
 import {
@@ -14,9 +22,17 @@ import {
   type EventRange,
   validateEventsSearch,
 } from "../lib/search";
+import { nearEnd, virtualWindow } from "../lib/virtual";
 import { authedRoute } from "./root";
 
-/** Every event of the project across issues, newest received first. */
+/** Height of one row, in px; the windowing relies on it being fixed (as on the issue page). */
+const EVENT_ROW_HEIGHT = 36;
+
+/**
+ * Every event of the project across issues, newest received first. The page scrolls as a whole,
+ * so the list is windowed against the browser viewport: only the rows near it are in the DOM,
+ * spacer rows stand in for the rest, and the next page loads as the window nears the end.
+ */
 function ProjectEvents() {
   const params = useParams({ from: "/authed/$org/$project/events" });
   const search = useSearch({ from: "/authed/$org/$project/events" });
@@ -28,7 +44,44 @@ function ProjectEvents() {
     () => (range() === "all" ? undefined : range()),
   );
   const rows = () => flatten(events.data);
-  const sentinel = createSentinel(events);
+
+  let body: HTMLTableSectionElement | undefined;
+  // How far the viewport's top is past the first row, and the viewport's height.
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewport, setViewport] = createSignal(800);
+  const measure = () => {
+    if (!body) return;
+    setScrollTop(-body.getBoundingClientRect().top);
+    setViewport(window.innerHeight);
+  };
+  onMount(() => {
+    measure();
+    window.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    onCleanup(() => {
+      window.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    });
+  });
+  // The table body appears once the first page arrives, and moves when the content above it does.
+  createEffect(() => {
+    void rows().length;
+    queueMicrotask(measure);
+  });
+  const win = createMemo(() =>
+    virtualWindow({
+      count: rows().length,
+      rowHeight: EVENT_ROW_HEIGHT,
+      scrollTop: scrollTop(),
+      viewport: viewport(),
+    }),
+  );
+  const shown = createMemo(() => rows().slice(win().start, win().end));
+  createEffect(() => {
+    void events.data;
+    if (!events.hasNextPage || events.isFetching || events.isError) return;
+    if (nearEnd(win(), rows().length)) void events.fetchNextPage();
+  });
   return (
     <>
       <nav class="crumbs">
@@ -79,9 +132,12 @@ function ProjectEvents() {
       </Show>
       <Show when={rows().length > 0}>
         <div class="scroll-x">
-          <table class="table events-table project-events-table">
+          <table
+            class="table events-table project-events-table"
+            aria-rowcount={events.hasNextPage ? -1 : rows().length + 1}
+          >
             <thead>
-              <tr>
+              <tr aria-rowindex={1}>
                 <th scope="col">Received</th>
                 <th scope="col">Level</th>
                 <th scope="col">Event</th>
@@ -90,10 +146,15 @@ function ProjectEvents() {
                 <th scope="col">Release</th>
               </tr>
             </thead>
-            <tbody>
-              <For each={rows()}>
-                {(event) => (
-                  <tr>
+            <tbody ref={body}>
+              <Show when={win().before > 0}>
+                <tr class="spacer" style={{ height: `${win().before}px` }}>
+                  <td colSpan={6} aria-hidden="true" />
+                </tr>
+              </Show>
+              <For each={shown()}>
+                {(event, index) => (
+                  <tr aria-rowindex={win().start + index() + 2}>
                     <td>
                       <Time value={event.dateReceived ?? event.dateCreated} />
                     </td>
@@ -116,7 +177,7 @@ function ProjectEvents() {
                         )}
                       </Show>
                     </td>
-                    <td class="wrap">
+                    <td title={event.title || event.message || ""}>
                       <Show
                         when={event.groupID}
                         fallback={event.title ?? event.message ?? ""}
@@ -136,11 +197,15 @@ function ProjectEvents() {
                   </tr>
                 )}
               </For>
+              <Show when={win().after > 0}>
+                <tr class="spacer" style={{ height: `${win().after}px` }}>
+                  <td colSpan={6} aria-hidden="true" />
+                </tr>
+              </Show>
             </tbody>
           </table>
         </div>
       </Show>
-      <div ref={sentinel} class="sentinel" aria-hidden="true" />
       <Show when={events.isFetchingNextPage}>
         <Loading label="Loading more…" />
       </Show>

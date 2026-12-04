@@ -989,4 +989,42 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   await dialog.getByRole("link", { name: "Latest" }).click();
   await expect(shownId).toContainText(ids[0] ?? "");
   await expect(dialog.getByRole("link", { name: "Newer" })).toHaveCount(0);
+
+  // The project's Events page windows the same way, against the page scroll.
+  await page.goto(`${base()}/default/default/events`);
+  const projectTable = page.locator(".project-events-table");
+  const projectRows = projectTable.locator("tbody tr:not(.spacer)");
+  await expect(projectRows.first()).toBeVisible();
+  expect(await projectRows.count()).toBeLessThan(40);
+  const projectHeights = await projectRows.evaluateAll((trs) =>
+    trs.map((tr) => tr.getBoundingClientRect().height),
+  );
+  expect(new Set(projectHeights.map((h) => Math.round(h)))).toEqual(
+    new Set([36]),
+  );
+  // Scrolling the window to the end loads every page; the DOM keeps a window of rows.
+  await expect
+    .poll(
+      async () => {
+        await page.evaluate(() =>
+          window.scrollTo(0, document.documentElement.scrollHeight),
+        );
+        return projectTable.getAttribute("aria-rowcount");
+      },
+      { timeout: 60_000 },
+    )
+    .not.toBe("-1");
+  const rowCount = await projectTable.getAttribute("aria-rowcount");
+  expect(Number(rowCount)).toBeGreaterThan(total);
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await expect(projectRows.last()).toHaveAttribute(
+    "aria-rowindex",
+    rowCount ?? "",
+  );
+  expect(await projectRows.count()).toBeLessThan(40);
+  // Back at the top, the first rows are rendered again.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(projectRows.first()).toHaveAttribute("aria-rowindex", "2");
 });

@@ -1218,9 +1218,28 @@ button.link.tag-value.active {
   min-width: 42rem;
 }
 
-/* Wide enough that the issue titles do not wrap a few letters to a line; `.scroll-x` scrolls it. */
+/* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
+   sideways on narrow screens. Received, Level, Event, Issue (the rest), Environment, Release. */
 .project-events-table {
+  table-layout: fixed;
   min-width: 42rem;
+}
+
+.project-events-table th:nth-child(1) {
+  width: 9rem;
+}
+
+.project-events-table th:nth-child(2) {
+  width: 5.5rem;
+}
+
+.project-events-table th:nth-child(3) {
+  width: 9rem;
+}
+
+.project-events-table th:nth-child(5),
+.project-events-table th:nth-child(6) {
+  width: 8rem;
 }
 
 .issue-events-table th:nth-child(1) {
@@ -1237,7 +1256,9 @@ button.link.tag-value.active {
 }
 
 .issue-events-table thead th,
-.issue-events-table tbody tr:not(.spacer) td {
+.issue-events-table tbody tr:not(.spacer) td,
+.project-events-table thead th,
+.project-events-table tbody tr:not(.spacer) td {
   box-sizing: border-box;
   height: 36px;
   padding-top: 0;
@@ -1248,7 +1269,8 @@ button.link.tag-value.active {
   vertical-align: middle;
 }
 
-.issue-events-table tbody tr.spacer td {
+.issue-events-table tbody tr.spacer td,
+.project-events-table tbody tr.spacer td {
   padding: 0;
   border: 0;
 }
