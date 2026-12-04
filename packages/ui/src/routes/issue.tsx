@@ -47,6 +47,7 @@ import {
   formatEventTerms,
   type IssueEventsSearch,
   parseEventTerms,
+  sameEventTerm,
   validateIssueEventsSearch,
   withEventTerm,
   withoutEventTerm,
@@ -198,9 +199,7 @@ function IssueFacets(props: { issue: Issue; org: string; project: string }) {
             active={activeTerms()}
             onFilter={(term) =>
               go(
-                activeTerms().some(
-                  (t) => t.key === term.key && t.value === term.value,
-                )
+                activeTerms().some((t) => sameEventTerm(t, term))
                   ? withoutEventTerm(search(), term)
                   : withEventTerm(search(), term),
               )

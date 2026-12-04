@@ -7,6 +7,7 @@ import {
   type IssueId,
   matchesEventFilter,
   type ProjectId,
+  parseEventFilter,
   type StoredEvent,
   summarizeBatch,
   type Timestamp,
@@ -259,6 +260,38 @@ describe.each([
     // Unbounded by the defaults for this small issue: the walk reaches the end.
     const done = await service.listByIssueFiltered(q, none);
     expect(done).toEqual({ items: [], hasMore: false, nextCursor: null });
+  });
+
+  it("pages negated, wildcard and list filters exactly", async () => {
+    const { service, all } = await world(100, cold);
+    for (const query of [
+      "!environment:prod",
+      "release:r* !browser:Firefox",
+      "browser:[Firefox,Safari] environment:[prod,dev]",
+      "!release:[r1,r3] browser:Chr*",
+      "!environment:prod !release:r2 !browser:Chrome",
+    ]) {
+      const f = parseEventFilter(query);
+      const want = expected(all, f);
+      expect(want.length, query).toBeGreaterThan(0);
+      for (const limit of [1, 4, 100]) {
+        const { pages: p } = await pages(service, f, limit, {
+          examineRows: 7,
+        });
+        const ids = p.flat().map((e) => e.eventId);
+        expect(ids, query).toEqual(want);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    }
+    // The examine budget still applies to a wildcard filter that matches nothing.
+    const none = parseEventFilter("release:zz*");
+    const page = await service.listByIssueFiltered(
+      { projectId, issueId, order: "desc", limit: 10 },
+      none,
+      { examineRows: 25 },
+    );
+    expect(page.items).toEqual([]);
+    expect(page.nextCursor).not.toBeNull();
   });
 
   it("an empty filter is listByIssue", async () => {

@@ -4,6 +4,7 @@ import {
   EVENT_RANGES,
   type EventRange,
   type EventTerm,
+  escapeEventValue,
   formatEventTerms,
   MAX_EVENT_TERMS,
   parseEventTerms,
@@ -29,6 +30,7 @@ export function EventFilterBar(props: {
 }) {
   const [key, setKey] = createSignal("");
   const [value, setValue] = createSignal("");
+  const [exclude, setExclude] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
   const keys = createMemo(() => {
     const fromTags = (props.tags ?? []).map((t) => t.key);
@@ -40,14 +42,19 @@ export function EventFilterBar(props: {
   const full = () => props.terms.length >= MAX_EVENT_TERMS;
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
-    const term = { key: key(), value: value().trim() };
-    if (!term.key || !term.value) {
+    const text = value().trim();
+    if (!key() || !text) {
       setProblem("Pick a key and give a value.");
       return;
     }
-    // The server rejects wildcards, negation, lists and stray quotes: say so before asking.
-    const parsed = parseEventTerms(formatEventTerms([term]));
-    if (parsed?.length !== 1 || parsed[0]?.value !== term.value) {
+    // The value is read as the query grammar does: `*` wildcards, `[a,b]` lists, quotes. Plain text
+    // with spaces is quoted for the user. Say here what the server would reject.
+    const written = /^[["]/.test(text) || !/\s/.test(text) ? text : `"${text}"`;
+    const parsed = parseEventTerms(
+      `${exclude() ? "!" : ""}${key()}:${written}`,
+    );
+    const term = parsed?.length === 1 ? parsed[0] : undefined;
+    if (!term) {
       setProblem("That value cannot be used in a filter.");
       return;
     }
@@ -80,16 +87,28 @@ export function EventFilterBar(props: {
             {(k) => <option value={k}>{label(k)}</option>}
           </For>
         </select>
+        <label class="small">
+          <input
+            type="checkbox"
+            aria-label="Exclude matching events"
+            checked={exclude()}
+            onChange={(e) => setExclude(e.currentTarget.checked)}
+          />{" "}
+          Not
+        </label>
         <input
           aria-label="Filter value"
-          placeholder="value"
+          placeholder="value, 1.*, or [a,b]"
+          title="Use * as a wildcard and [a,b] for any of; \* is a literal star."
           list="event-filter-values"
           autocomplete="off"
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
         />
         <datalist id="event-filter-values">
-          <For each={suggestions()}>{(v) => <option value={v.value} />}</For>
+          <For each={suggestions()}>
+            {(v) => <option value={escapeEventValue(v.value)} />}
+          </For>
         </datalist>
         <button type="submit" disabled={full()}>
           Add filter

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  type EventTerm,
+  escapeEventValue,
   formatEventTerms,
   parseEventTerms,
   parseSearch,
@@ -65,29 +67,70 @@ describe("issue events filter search", () => {
     expect(parseEventTerms("")).toEqual([]);
   });
 
-  it("accepts a bare * as the whole value, and nothing else with *", () => {
-    expect(parseEventTerms("browser.name:* environment:prod")).toEqual([
+  it("reads negation, wildcards and lists as the server does", () => {
+    expect(
+      parseEventTerms(
+        'browser.name:* !environment:prod release:1.* !ua:"a *" level:[error, fatal] !k:["a b",c]',
+      ),
+    ).toEqual([
       { key: "browser.name", value: "*" },
-      { key: "environment", value: "prod" },
+      { key: "environment", value: "prod", negate: true },
+      { key: "release", value: "1.*" },
+      { key: "ua", value: "a *", negate: true },
+      { key: "level", value: ["error", "fatal"] },
+      { key: "k", value: ["a b", "c"], negate: true },
     ]);
-    expect(formatEventTerms([{ key: "release", value: "*" }])).toBe(
-      "release:*",
+  });
+
+  it("round-trips negation, wildcards, lists, quotes and escapes", () => {
+    const terms: EventTerm[] = [
+      { key: "a", value: "*" },
+      { key: "b", value: "1.*", negate: true },
+      { key: "c", value: "x y*" },
+      { key: "d", value: ["p", "q r", "s,t", "u]v", 'w"x'] },
+      { key: "e", value: ["m"], negate: true },
+      { key: "f", value: 'say "hi"' },
+      { key: "g", value: "a\\*b\\\\c" },
+      { key: "h", value: "!bang" },
+      { key: "i", value: "[x" },
+    ];
+    const text = formatEventTerms(terms);
+    expect(parseEventTerms(text)).toEqual(terms);
+    expect(formatEventTerms([{ key: "b", value: "1.*", negate: true }])).toBe(
+      "!b:1.*",
     );
-    for (const text of ['a:"*"', "a:**", "a:*b", "*:b"])
-      expect(parseEventTerms(text), text).toBeUndefined();
+    expect(formatEventTerms([{ key: "d", value: ["p", "q r"] }])).toBe(
+      'd:[p,"q r"]',
+    );
+  });
+
+  it("escapes a literal facet value so it reads back as itself", () => {
+    expect(escapeEventValue("a*b\\c")).toBe("a\\*b\\\\c");
+    const [term] = parseEventTerms(
+      formatEventTerms([{ key: "k", value: escapeEventValue("a*b") }]),
+    ) ?? [{ key: "", value: "" }];
+    expect(term?.value).toBe("a\\*b");
   });
 
   it("rejects what the server would reject", () => {
     for (const text of [
       "boom",
-      "!a:b",
+      "!a",
       "a:!b",
-      "a:b*",
-      "a:[b,c]",
+      "!!a:b",
+      "*:b",
+      "a:[b,c",
+      "a:[]",
+      "a:[b,,c]",
+      "a:[b]c",
       ":b",
       "a:",
+      "!a:",
       'a:"b',
       'a:"b"c',
+      'a:b"c',
+      `a:${"x".repeat(257)}`,
+      `a:[${Array.from({ length: 51 }, (_, i) => `v${i}`).join(",")}]`,
       Array.from({ length: 11 }, (_, i) => `k${i}:v`).join(" "),
     ])
       expect(parseEventTerms(text), text).toBeUndefined();
@@ -143,5 +186,44 @@ describe("withEventTerm", () => {
     expect(withEventTerm(first, { key: "environment", value: "dev" }).q).toBe(
       "environment:dev",
     );
+  });
+});
+
+describe("negated and list terms in the search state", () => {
+  it("keeps a negated and a positive term on one key apart", () => {
+    const base = { q: "!environment:staging" };
+    expect(withEventTerm(base, { key: "environment", value: "prod" }).q).toBe(
+      "!environment:staging environment:prod",
+    );
+    expect(
+      withEventTerm(
+        { q: "!environment:staging environment:prod" },
+        { key: "environment", value: "dev", negate: true },
+      ).q,
+    ).toBe("environment:prod !environment:dev");
+    expect(
+      withoutEventTerm(
+        { q: "!environment:staging environment:staging" },
+        { key: "environment", value: "staging", negate: true },
+      ).q,
+    ).toBe("environment:staging");
+    expect(
+      withoutEventTerm(
+        { q: "level:[error,fatal]" },
+        { key: "level", value: ["error", "fatal"] },
+      ).q,
+    ).toBeUndefined();
+    expect(
+      withoutEventTerm(
+        { q: "level:[error,fatal]" },
+        { key: "level", value: ["error"] },
+      ).q,
+    ).toBe("level:[error,fatal]");
+  });
+
+  it("keeps wildcard and list q through validation", () => {
+    expect(
+      validateIssueEventsSearch({ q: "  !release:1.*   level:[a, b]" }),
+    ).toEqual({ q: "!release:1.* level:[a,b]" });
   });
 });

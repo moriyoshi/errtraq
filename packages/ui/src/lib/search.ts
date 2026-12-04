@@ -48,51 +48,179 @@ export function validateEventsSearch(
   return range && range !== "all" ? { range } : {};
 }
 
-/** One active filter on an issue's events: `key:value`, matched exactly by the server. */
+/**
+ * One active filter on an issue's events, in the server's `query=` grammar. A value is a pattern:
+ * `*` matches any run of characters, `\*` and `\\` are a literal star and backslash, and a lone `*`
+ * means the key is present with any value. An array is a list (any of). `negate` excludes what
+ * matches (`!key:value`); events without the key are then kept.
+ */
 export interface EventTerm {
   key: string;
-  value: string;
+  value: string | readonly string[];
+  negate?: boolean;
 }
 
-/** The server's cap on terms in one query. */
+/** The server's caps on terms, list items and characters of one pattern. */
 export const MAX_EVENT_TERMS = 10;
-
-/**
- * Writes terms in the `query=` grammar of the issue events route: a value with whitespace is
- * double-quoted. Keys never hold whitespace, quotes, `!` or `*`, so a term always round-trips.
- */
-export function formatEventTerms(terms: readonly EventTerm[]): string {
-  return terms
-    .map(
-      ({ key, value }) => `${key}:${/\s/.test(value) ? `"${value}"` : value}`,
-    )
-    .join(" ");
-}
+export const MAX_EVENT_LIST_ITEMS = 50;
+export const MAX_EVENT_PATTERN_LENGTH = 256;
 
 /** A term value meaning "the key is present with any value" (`browser.name:*`). */
 export const ANY_VALUE = "*";
 
+/** A value read literally (a facet value, say) as a pattern: stars and backslashes are escaped. */
+export function escapeEventValue(literal: string): string {
+  return literal.replace(/[\\*]/g, "\\$&");
+}
+
+/** Whether two terms filter alike (arrays by item). */
+export function sameEventTerm(a: EventTerm, b: EventTerm): boolean {
+  const same =
+    typeof a.value === "string" || typeof b.value === "string"
+      ? a.value === b.value
+      : a.value.length === b.value.length &&
+        a.value.every((v, i) => v === b.value[i]);
+  return a.key === b.key && !a.negate === !b.negate && same;
+}
+
+/** A pattern as a double-quoted string: `"` is escaped and a lone backslash doubled. */
+function quote(pattern: string): string {
+  let out = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i] as string;
+    const next = pattern[i + 1];
+    if (c === "\\" && (next === "*" || next === "\\")) {
+      out += c + next;
+      i++;
+    } else if (c === "\\") out += "\\\\";
+    else out += c === '"' ? '\\"' : c;
+  }
+  return `"${out}"`;
+}
+
+/** Writes one pattern, quoted when a bare word would not read back as it is. */
+function formatPattern(pattern: string, inList: boolean): string {
+  const bare = inList
+    ? !/[\s,\]"]/.test(pattern)
+    : !/[\s"]/.test(pattern) && !/^[![]/.test(pattern);
+  return bare && pattern ? pattern : quote(pattern);
+}
+
 /**
- * Reads what `formatEventTerms` writes. Anything the server would reject (free text, negation,
- * partial wildcards, lists, empties, quotes inside a quoted value, more than ten terms) gives
- * `undefined`, so a hand-edited URL falls back to no filter instead of a 400. A bare unquoted `*`
- * as the whole value is the one wildcard both sides accept.
+ * Writes terms in the `query=` grammar of the issue events route: `!` for a negated term, a
+ * value with whitespace or a quote double-quoted, a list as `[a,b]`. Keys never hold whitespace,
+ * quotes, `!` or `*`, so a term always round-trips through `parseEventTerms`.
+ */
+export function formatEventTerms(terms: readonly EventTerm[]): string {
+  return terms
+    .map(({ key, value, negate }) => {
+      const text =
+        typeof value === "string"
+          ? formatPattern(value, false)
+          : `[${value.map((v) => formatPattern(v, true)).join(",")}]`;
+      return `${negate ? "!" : ""}${key}:${text}`;
+    })
+    .join(" ");
+}
+
+class Unsupported extends Error {}
+
+/**
+ * Reads what `formatEventTerms` writes, with the same grammar and limits as the server
+ * (`parseEventFilter` in core). Anything the server would reject (free text, a bad key, empties,
+ * malformed lists or quotes, limits exceeded) gives `undefined`, so a hand-edited URL falls back
+ * to no filter instead of a 400.
  */
 export function parseEventTerms(text: string): EventTerm[] | undefined {
+  try {
+    return readTerms(text);
+  } catch (error) {
+    if (error instanceof Unsupported) return undefined;
+    throw error;
+  }
+}
+
+function readTerms(text: string): EventTerm[] {
+  const fail = (): never => {
+    throw new Unsupported();
+  };
+  const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
   const terms: EventTerm[] = [];
-  const re =
-    /\s*([^\s:"!*[]+):(?:"([^"*]*)"|(\*)|([^\s"!*[][^\s"*]*))(?=\s|$)/y;
-  let at = 0;
-  while (at < text.length) {
-    if (/^\s*$/.test(text.slice(at))) break;
-    re.lastIndex = at;
-    const m = re.exec(text);
-    if (!m) return undefined;
-    const value = m[2] ?? m[3] ?? m[4] ?? "";
-    if (!value) return undefined;
-    terms.push({ key: m[1] ?? "", value });
-    if (terms.length > MAX_EVENT_TERMS) return undefined;
-    at = re.lastIndex;
+  let i = 0;
+  const quoted = (): string => {
+    let out = "";
+    for (i++; i < text.length; i++) {
+      const c = text[i] as string;
+      if (c === '"') {
+        i++;
+        return out;
+      }
+      if (c === "\\" && i + 1 < text.length) {
+        i++;
+        out += text[i] === '"' ? '"' : `\\${text[i]}`;
+      } else out += c;
+    }
+    return fail();
+  };
+  const bare = (stop: string): string => {
+    let out = "";
+    while (i < text.length) {
+      const c = text[i] as string;
+      if (space(c) || stop.includes(c)) break;
+      if (c === "\\" && i + 1 < text.length) {
+        out += c + text[i + 1];
+        i += 2;
+      } else {
+        out += c;
+        i++;
+      }
+    }
+    return out;
+  };
+  const pattern = (value: string): string =>
+    !value || value.length > MAX_EVENT_PATTERN_LENGTH ? fail() : value;
+  while (i < text.length) {
+    if (space(text[i])) {
+      i++;
+      continue;
+    }
+    const negate = text[i] === "!";
+    if (negate) i++;
+    let keyEnd = i;
+    while (keyEnd < text.length && !space(text[keyEnd])) keyEnd++;
+    const colon = text.indexOf(":", i);
+    if (colon < 0 || colon > keyEnd) fail();
+    const key = text.slice(i, colon);
+    if (!key || /^!|[*"]/.test(key)) fail();
+    i = colon + 1;
+    let value: string | string[];
+    if (text[i] === "[") {
+      const items: string[] = [];
+      i++;
+      for (;;) {
+        while (space(text[i])) i++;
+        if (i >= text.length) fail();
+        items.push(pattern(text[i] === '"' ? quoted() : bare(",]")));
+        if (items.length > MAX_EVENT_LIST_ITEMS) fail();
+        while (space(text[i])) i++;
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        if (text[i] !== "]") fail();
+        i++;
+        break;
+      }
+      value = [...new Set(items)];
+    } else if (text[i] === '"') {
+      value = pattern(quoted());
+    } else {
+      value = pattern(bare(""));
+      if (value.startsWith("!") || value.includes('"')) fail();
+    }
+    if (i < text.length && !space(text[i])) fail();
+    terms.push({ key, value, ...(negate ? { negate } : {}) });
+    if (terms.length > MAX_EVENT_TERMS) fail();
   }
   return terms;
 }
@@ -123,13 +251,16 @@ export function validateIssueEventsSearch(
   };
 }
 
-/** `search` with `term` added; a term on the same key is replaced (two values would match nothing). */
+/** `search` with `term` added; a term on the same key and sign is replaced (two values would match nothing). */
 export function withEventTerm(
   search: IssueEventsSearch,
   term: EventTerm,
 ): IssueEventsSearch {
   const current = (search.q ? parseEventTerms(search.q) : undefined) ?? [];
-  const next = [...current.filter((t) => t.key !== term.key), term];
+  const next = [
+    ...current.filter((t) => t.key !== term.key || !t.negate !== !term.negate),
+    term,
+  ];
   const q = formatEventTerms(next);
   // A term the server would reject (a wildcard, say) leaves the filters as they were.
   return validateIssueEventsSearch({
@@ -144,9 +275,7 @@ export function withoutEventTerm(
   term: EventTerm,
 ): IssueEventsSearch {
   const current = (search.q ? parseEventTerms(search.q) : undefined) ?? [];
-  const next = current.filter(
-    (t) => t.key !== term.key || t.value !== term.value,
-  );
+  const next = current.filter((t) => !sameEventTerm(t, term));
   return validateIssueEventsSearch({
     ...search,
     q: next.length ? formatEventTerms(next) : undefined,

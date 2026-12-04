@@ -9,7 +9,7 @@ import type {
   StoredEvent,
   Timestamp,
 } from "./domain.js";
-import { InvalidCursorError } from "./errors.js";
+import { InvalidCursorError, UnsupportedQueryError } from "./errors.js";
 import type { ActiveStore, ArchiveStore, EventQuery } from "./ports.js";
 
 const encoder = new TextEncoder();
@@ -65,11 +65,16 @@ async function drain(
 
 /**
  * One filter term: `level`, `environment` and `release` match those fields, any other key a tag.
- * The value `*` (`ANY_VALUE`) means the field or tag is present with any non-empty value.
+ *
+ * A value is a pattern: `*` matches any run of characters (a glob), `\*` and `\\` are a literal
+ * star and backslash, and a lone `*` means the field or tag is present with any non-empty value
+ * (`ANY_VALUE`). An array is a list: the term holds when any item matches. `negate` inverts the
+ * term, so an absent field or tag satisfies it. Matching is case-sensitive.
  */
 export interface EventFilterTerm {
   key: string;
-  value: string;
+  value: string | readonly string[];
+  negate?: boolean;
 }
 
 /** Rows one filtered listing may examine, and the underlying requests it may issue. */
@@ -82,30 +87,224 @@ export const COUNT_EXAMINE_REQUESTS = 50;
 /** The whole-value wildcard of a filter term: the field or tag is present at all. */
 export const ANY_VALUE = "*";
 
-/** Exact, case-sensitive match of every term (AND); `*` matches any non-empty value. */
+/** Most terms, items of one list and characters of one pattern an `EventFilterTerm` query may carry. */
+export const EVENT_QUERY_MAX_TERMS = 10;
+export const EVENT_QUERY_MAX_LIST_ITEMS = 50;
+export const EVENT_QUERY_MAX_PATTERN_LENGTH = 256;
+
+/** A compiled pattern: presence of any non-empty value, or the literal pieces around the stars. */
+type Pattern = { any: true } | { any: false; parts: string[] };
+
+/**
+ * Splits a pattern at its unescaped stars into literal pieces (`\*` and `\\` decoded; any other
+ * backslash is itself). One piece is an exact value; none but empty pieces is `ANY_VALUE`.
+ */
+function compilePattern(text: string): Pattern {
+  const parts = [""];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    const next = text[i + 1];
+    if (c === "\\" && (next === "*" || next === "\\")) {
+      parts[parts.length - 1] += next;
+      i++;
+    } else if (c === "*") parts.push("");
+    else parts[parts.length - 1] += c;
+  }
+  return parts.length > 1 && parts.every((p) => p === "")
+    ? { any: true }
+    : { any: false, parts };
+}
+
+/**
+ * Glob match without a regular expression: the first piece is a prefix, the last a suffix, and
+ * the pieces between are found left to right with `indexOf`. Each piece is searched once from
+ * where the previous one ended, so the cost is bounded by the value length times the pattern
+ * length, never exponential.
+ */
+function matchPattern(pattern: Pattern, value: string): boolean {
+  if (pattern.any) return value !== "";
+  const { parts } = pattern;
+  const first = parts[0] as string;
+  if (parts.length === 1) return value === first;
+  const last = parts[parts.length - 1] as string;
+  if (
+    value.length < first.length + last.length ||
+    !value.startsWith(first) ||
+    !value.endsWith(last)
+  )
+    return false;
+  const end = value.length - last.length;
+  let at = first.length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const piece = parts[i] as string;
+    if (!piece) continue;
+    const found = value.indexOf(piece, at);
+    if (found < 0 || found + piece.length > end) return false;
+    at = found + piece.length;
+  }
+  return true;
+}
+
+const compiledTerms = new WeakMap<EventFilterTerm, Pattern[]>();
+function patternsOf(term: EventFilterTerm): Pattern[] {
+  let patterns = compiledTerms.get(term);
+  if (!patterns) {
+    patterns = (typeof term.value === "string" ? [term.value] : term.value).map(
+      compilePattern,
+    );
+    compiledTerms.set(term, patterns);
+  }
+  return patterns;
+}
+
+function fieldOf(event: StoredEvent, key: string): string | undefined {
+  if (key === "level") return event.level;
+  if (key === "environment") return event.environment;
+  if (key === "release") return event.release;
+  return Object.hasOwn(event.tags, key) ? event.tags[key] : undefined;
+}
+
+/**
+ * Case-sensitive match of every term (AND). A positive term needs the field or tag to be present
+ * and to match a pattern; a negated term holds when it does not, absent included.
+ */
 export function matchesEventFilter(
   event: StoredEvent,
   filter: readonly EventFilterTerm[],
 ): boolean {
-  return filter.every(({ key, value }) => {
-    if (value === ANY_VALUE) {
-      const present =
-        key === "level"
-          ? event.level
-          : key === "environment"
-            ? event.environment
-            : key === "release"
-              ? event.release
-              : Object.hasOwn(event.tags, key)
-                ? event.tags[key]
-                : undefined;
-      return present !== undefined && present !== "";
-    }
-    if (key === "level") return event.level === value;
-    if (key === "environment") return event.environment === value;
-    if (key === "release") return event.release === value;
-    return Object.hasOwn(event.tags, key) && event.tags[key] === value;
+  return filter.every((term) => {
+    const actual = fieldOf(event, term.key);
+    const hit =
+      actual !== undefined &&
+      patternsOf(term).some((p) => matchPattern(p, actual));
+    return term.negate ? !hit : hit;
   });
+}
+
+const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c);
+
+/**
+ * The issue events `query=`, after Sentry's search syntax: space-separated terms (ANDed), each
+ * `key:value` with an optional leading `!` (negation), where the value is
+ * - a bare word or a double-quoted string (so it can hold spaces), either with `*` wildcards;
+ * - or a list `[a,b,"c d"]`, any of (none of when negated).
+ * Inside a value `\*` is a literal star, `\\` a backslash and, in quotes, `\"` a quote. Free text,
+ * empty keys, values or list items, malformed lists and quotes, and limits exceeded (terms, list
+ * items, pattern length) throw `UnsupportedQueryError`; nothing is ignored.
+ */
+export function parseEventFilter(text: string): EventFilterTerm[] {
+  const fail = (why: string): never => {
+    throw new UnsupportedQueryError(`Unsupported query: ${why}`);
+  };
+  const terms: EventFilterTerm[] = [];
+  let i = 0;
+  /** A double-quoted string from the opening quote; `\"` is a quote, other escapes stay for the pattern. */
+  const quoted = (): string => {
+    let out = "";
+    const open = i;
+    for (i++; i < text.length; i++) {
+      const c = text[i] as string;
+      if (c === '"') {
+        i++;
+        return out;
+      }
+      if (c === "\\" && i + 1 < text.length) {
+        i++;
+        out += text[i] === '"' ? '"' : `\\${text[i]}`;
+      } else out += c;
+    }
+    return fail(`unterminated quote in ${text.slice(open)}`);
+  };
+  /** A bare word up to `stop` or whitespace; an escaped character never stops it. */
+  const bare = (stop: string): string => {
+    let out = "";
+    while (i < text.length) {
+      const c = text[i] as string;
+      if (isSpace(c) || stop.includes(c)) break;
+      if (c === "\\" && i + 1 < text.length) {
+        out += c + text[i + 1];
+        i += 2;
+      } else {
+        out += c;
+        i++;
+      }
+    }
+    return out;
+  };
+  const pattern = (value: string, term: string): string => {
+    if (!value) return fail(`empty key or value in ${term}`);
+    if (value.length > EVENT_QUERY_MAX_PATTERN_LENGTH)
+      return fail(
+        `a value is longer than ${EVENT_QUERY_MAX_PATTERN_LENGTH} characters in ${term.slice(0, 40)}...`,
+      );
+    return value;
+  };
+  while (i < text.length) {
+    if (isSpace(text[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    const negate = text[i] === "!";
+    if (negate) i++;
+    const colon = text.indexOf(":", i);
+    const keyEnd = (() => {
+      let j = i;
+      while (j < text.length && !isSpace(text[j])) j++;
+      return j;
+    })();
+    if (colon < 0 || colon > keyEnd)
+      return fail(`free text ${text.slice(start, keyEnd)} (use key:value)`);
+    const key = text.slice(i, colon);
+    if (!key) return fail(`empty key in ${text.slice(start, keyEnd)}`);
+    if (key.startsWith("!") || key.includes("*") || key.includes('"'))
+      return fail(`malformed key in ${text.slice(start, colon + 1)}`);
+    i = colon + 1;
+    let value: string | string[];
+    if (text[i] === "[") {
+      const items: string[] = [];
+      i++;
+      for (;;) {
+        while (isSpace(text[i])) i++;
+        if (i >= text.length)
+          return fail(`unterminated list in ${text.slice(start)}`);
+        const item = text[i] === '"' ? quoted() : bare(",]");
+        const shown = text.slice(start, Math.min(i, start + 60));
+        items.push(pattern(item, shown));
+        if (items.length > EVENT_QUERY_MAX_LIST_ITEMS)
+          return fail(
+            `more than ${EVENT_QUERY_MAX_LIST_ITEMS} list items in ${text.slice(start, start + 40)}...`,
+          );
+        while (isSpace(text[i])) i++;
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        if (text[i] === "]") {
+          i++;
+          break;
+        }
+        return fail(`malformed list in ${text.slice(start, i + 1)}`);
+      }
+      value = [...new Set(items)];
+    } else if (text[i] === '"') {
+      value = quoted();
+    } else {
+      value = bare("");
+      if (value.startsWith("!"))
+        return fail(`negation in ${text.slice(start, i)} (write !key:value)`);
+      if (value.includes('"'))
+        return fail(`malformed term ${text.slice(start, i)}`);
+    }
+    if (i < text.length && !isSpace(text[i]))
+      return fail(`malformed term ${text.slice(start, i + 1)}`);
+    const term = text.slice(start, i);
+    if (typeof value === "string") value = pattern(value, term);
+    terms.push({ key, value, ...(negate ? { negate } : {}) });
+    if (terms.length > EVENT_QUERY_MAX_TERMS)
+      return fail(`more than ${EVENT_QUERY_MAX_TERMS} terms`);
+  }
+  return terms;
 }
 
 export interface EventQueryServiceOptions {

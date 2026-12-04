@@ -33,6 +33,7 @@ import {
   type OrgId,
   type Project,
   parseAuthSettings,
+  parseEventFilter,
   parseSubjectSelector,
   type RateRejectionConfig,
   rateRejectionEnabled,
@@ -117,81 +118,6 @@ const EVENTS_PERIOD_UNIT_MS: Record<string, number> = {
   d: 86_400_000,
   w: 604_800_000,
 };
-
-/** Most terms one `query=` of the issue events route may carry. */
-const EVENTS_QUERY_MAX_TERMS = 10;
-
-/**
- * The issue events `query=`: space-separated `key:value` terms (ANDed), a value optionally in
- * double quotes so it can hold spaces. Free text, `!` negation, `*` wildcards, `[a,b]` lists,
- * empty keys or values and more than ten terms are rejected, never ignored.
- */
-function parseEventsQuery(text: string): EventFilterTerm[] {
-  const terms: EventFilterTerm[] = [];
-  let i = 0;
-  while (i < text.length) {
-    if (/\s/.test(text[i] ?? "")) {
-      i++;
-      continue;
-    }
-    const start = i;
-    const colon = text.indexOf(":", i);
-    const space = text.slice(i).search(/\s/);
-    const spaceAt = space < 0 ? text.length : i + space;
-    if (colon < 0 || colon > spaceAt) {
-      const word = text.slice(start, spaceAt);
-      throw new UnsupportedQueryError(
-        word.startsWith("!")
-          ? `Unsupported query: negation in ${word}`
-          : `Unsupported query: free text ${word} (use key:value)`,
-      );
-    }
-    const key = text.slice(i, colon);
-    i = colon + 1;
-    let value: string;
-    const quoted = text[i] === '"';
-    if (quoted) {
-      const close = text.indexOf('"', i + 1);
-      if (close < 0)
-        throw new UnsupportedQueryError(
-          `Unsupported query: unterminated quote in ${text.slice(start)}`,
-        );
-      value = text.slice(i + 1, close);
-      i = close + 1;
-      if (i < text.length && !/\s/.test(text[i] ?? ""))
-        throw new UnsupportedQueryError(
-          `Unsupported query: ${text.slice(start, spaceAt)}`,
-        );
-    } else {
-      const end = (() => {
-        const s = text.slice(i).search(/\s/);
-        return s < 0 ? text.length : i + s;
-      })();
-      value = text.slice(i, end);
-      i = end;
-    }
-    const term = text.slice(start, i);
-    if (!key || !value)
-      throw new UnsupportedQueryError(
-        `Unsupported query: empty key or value in ${term}`,
-      );
-    if (key.startsWith("!") || value.startsWith("!"))
-      throw new UnsupportedQueryError(`Unsupported query: negation in ${term}`);
-    // Only a bare `*` as the whole value (the key is present) is supported, not partial wildcards.
-    if (key.includes("*") || (value.includes("*") && (quoted || value !== "*")))
-      throw new UnsupportedQueryError(`Unsupported query: wildcard in ${term}`);
-    if (value.startsWith("[") || key.includes('"'))
-      throw new UnsupportedQueryError(
-        `Unsupported query: list or malformed term ${term}`,
-      );
-    terms.push({ key, value });
-    if (terms.length > EVENTS_QUERY_MAX_TERMS)
-      throw new UnsupportedQueryError(
-        `Unsupported query: more than ${EVENTS_QUERY_MAX_TERMS} terms`,
-      );
-  }
-  return terms;
-}
 
 /** Minimal Sentry-compatible project and issue API; every resource is scoped to the token organization. */
 export function createApiApp(options: {
@@ -556,7 +482,7 @@ export function createApiApp(options: {
   function eventScope(c: import("hono").Context<Env>): EventScope {
     const { from, to } = eventsPeriod(c);
     return {
-      filter: parseEventsQuery(c.req.query("query") ?? ""),
+      filter: parseEventFilter(c.req.query("query") ?? ""),
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
     };
@@ -1040,7 +966,7 @@ export function createApiApp(options: {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
     const { from, to } = eventsPeriod(c);
-    const filter = parseEventsQuery(c.req.query("query") ?? "");
+    const filter = parseEventFilter(c.req.query("query") ?? "");
     const request = {
       projectId: issue.projectId,
       issueId: issue.id,
@@ -1071,7 +997,7 @@ export function createApiApp(options: {
       throw new UnsupportedQueryError(
         `Invalid statsPeriod: ${period} (use 24h, 7d, 14d or 30d)`,
       );
-    const filter = parseEventsQuery(c.req.query("query") ?? "");
+    const filter = parseEventFilter(c.req.query("query") ?? "");
     const current =
       Math.floor(Date.parse(clock.now()) / 1000 / shape.step) * shape.step;
     const start = current - (shape.points - 1) * shape.step;

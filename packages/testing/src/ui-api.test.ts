@@ -823,23 +823,30 @@ describe("issue events filter", () => {
     expect((await get(c, "/api/0/issues/nope/event-counts/")).status).toBe(404);
   });
 
-  it("rejects free text, negation, wildcards, lists, empties and more than ten terms", async () => {
+  it("rejects free text, malformed terms and lists, empties and limits", async () => {
     const c = await filtered();
     const many = Array.from({ length: 11 }, (_, i) => `k${i}:v`).join(" ");
+    const items = Array.from({ length: 51 }, (_, i) => `v${i}`).join(",");
     for (const text of [
       "boom",
       "environment:prod boom",
-      "!environment:prod",
+      "!boom",
       "environment:!prod",
-      "browser:Fire*",
-      "browser:**",
-      'browser:"*"',
+      "!!environment:prod",
       "*:x",
-      "browser:[Firefox,Chrome]",
+      "!*:x",
+      "browser:[Firefox,Chrome",
+      "browser:[]",
+      "browser:[Firefox,,Chrome]",
+      "browser:[Firefox]x",
       ":prod",
+      "!:prod",
       "environment:",
+      "!environment:",
       'environment:"',
       'environment:"prod"x',
+      `browser:${"x".repeat(257)}`,
+      `browser:[${items}]`,
       many,
     ]) {
       const response = await get(
@@ -847,9 +854,11 @@ describe("issue events filter", () => {
         `/api/0/issues/issue-1/events/?query=${encodeURIComponent(text)}`,
       );
       expect(response.status, text).toBe(400);
-      expect(await response.json()).toHaveProperty("detail");
+      expect(await response.json()).toEqual({
+        detail: expect.stringMatching(/^Unsupported query: /),
+      });
     }
-    // A bare `*` is the one wildcard: the key is present with any value.
+    // A bare `*` is the key present with any value.
     const count = async (text: string) => {
       const response = await get(
         c,
@@ -862,6 +871,10 @@ describe("issue events filter", () => {
     expect(await count("release:*")).toBe(3);
     expect(await count("release:* environment:prod")).toBe(3);
     expect(await count("missing:*")).toBe(0);
+    // Negation, wildcards and lists (see also "filters by negation, wildcards and lists").
+    expect(await count("!environment:prod")).toBe(6);
+    expect(await count("browser:Fire*")).toBe(4);
+    expect(await count("browser:[Firefox,Chrome]")).toBe(12);
     const ten = Array.from({ length: 10 }, (_, i) => `k${i}:v`).join(" ");
     expect(
       (
@@ -874,6 +887,72 @@ describe("issue events filter", () => {
     expect((await get(c, "/api/0/issues/issue-1/events/?bogus=1")).status).toBe(
       400,
     );
+  });
+
+  it("filters by negation, wildcards and lists", async () => {
+    const c = await filtered();
+    const q = (text: string) => `query=${encodeURIComponent(text)}`;
+    const only = async (text: string) => (await ids(c, q(text))).ids;
+    expect(await only("!environment:prod")).toEqual([
+      "11",
+      "9",
+      "7",
+      "5",
+      "3",
+      "1",
+    ]);
+    // A missing release satisfies a negation; `!key:*` is "has no value".
+    expect(await only("!release:r1")).toHaveLength(9);
+    expect(await only("!release:*")).toEqual([
+      "11",
+      "10",
+      "9",
+      "7",
+      "6",
+      "5",
+      "3",
+      "2",
+      "1",
+    ]);
+    expect(await only("release:r*")).toEqual(["12", "8", "4"]);
+    expect(await only("browser:*refox environment:*")).toEqual([
+      "12",
+      "9",
+      "6",
+      "3",
+    ]);
+    expect(await only("browser:Fire* !environment:prod")).toEqual(["9", "3"]);
+    expect(await only("browser:firefox*")).toEqual([]);
+    expect(await only('ua:"a *"')).toHaveLength(12);
+    expect(await only('ua:"a \\*"')).toHaveLength(0);
+    expect(await only("browser:[Firefox,Safari]")).toEqual([
+      "12",
+      "9",
+      "6",
+      "3",
+    ]);
+    expect(await only("level:[fatal,warning] environment:[prod, dev]")).toEqual(
+      ["12"],
+    );
+    expect(await only("!browser:[Firefox,Chrome]")).toEqual([]);
+    expect(await only("!level:[fatal,warning] release:[r1,r2]")).toEqual([
+      "8",
+      "4",
+    ]);
+    expect(await only('!ua:["a b","c"]')).toEqual([]);
+    // The single-event routes and the trend share the grammar.
+    const base = "/api/0/issues/issue-1/events";
+    const latest = await get(c, `${base}/latest/?${q("!environment:prod")}`);
+    expect(await latest.json()).toMatchObject({ eventID: "event-11" });
+    const oldest = await get(c, `${base}/oldest/?${q("browser:Fire*")}`);
+    expect(await oldest.json()).toMatchObject({ eventID: "event-3" });
+    const trend = await get(
+      c,
+      `/api/0/issues/issue-1/event-counts/?${q("!environment:prod browser:[Chrome]")}`,
+    );
+    expect(trend.status).toBe(200);
+    const body = (await trend.json()) as { points: [number, number][] };
+    expect(body.points.reduce((sum, [, n]) => sum + n, 0)).toBe(4);
   });
 
   it("says results=true on a short page whose cursor continues", async () => {
