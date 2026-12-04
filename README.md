@@ -1,11 +1,11 @@
-# errtraq
+# Errtraq
 
-A Sentry-compatible, serverless-first issue tracker. Existing Sentry SDKs point at an errtraq DSN unchanged. Every
+A Sentry-compatible, serverless-first issue tracker. Existing Sentry SDKs point at an Errtraq DSN unchanged. Every
 backing service (active store, queue, blob store, archive, compute platform) is a pluggable adapter behind a port, and
 one stack config both wires the adapters at runtime and generates what provisions them: the function bundles and the
 Terraform root on the cloud platforms, the Helm values on Kubernetes.
 
-errtraq is pre-release software. Node.js `^22.18.0 || >=23.6.0` is required for the tooling and the local stack.
+Errtraq is pre-release software. Node.js `^22.18.0 || >=23.6.0` is required for the tooling and the local stack.
 
 ## Status
 

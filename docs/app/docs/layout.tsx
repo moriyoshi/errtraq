@@ -6,7 +6,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <DocsLayout
       tree={source.getPageTree()}
-      nav={{ title: "errtraq" }}
+      nav={{ title: "Errtraq" }}
       githubUrl="https://github.com/moriyoshi/errtraq"
     >
       {children}

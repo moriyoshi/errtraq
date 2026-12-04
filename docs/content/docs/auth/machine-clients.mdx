@@ -5,7 +5,7 @@ description: Let applications fetch fresh, short-lived API tokens with a private
 
 The token issuer is a small companion endpoint of your stack for application code: a backend, a release script, a
 CI job. The application proves who it is with a key (OAuth 2.0 client credentials with `private_key_jwt`, RFC 7523)
-and gets back an errtraq JWT, short-lived and limited to one organization and a set of scopes you registered for that
+and gets back an Errtraq JWT, short-lived and limited to one organization and a set of scopes you registered for that
 client. It is for machines only: no login page, no cookies, no refresh tokens.
 
 Nobody has to distribute a long-lived token. The API never calls the issuer; it verifies the token it gets against the
@@ -169,7 +169,7 @@ metadata says `tls_client_certificate_bound_access_tokens: false`):
 ```
 
 The thumbprint is `openssl x509 -in client.pem -noout -fingerprint -sha256`, lowercased and without the colons.
-RFC 8705 registers the public key of a self-signed certificate; errtraq pins the certificate instead (what Cloudflare
+RFC 8705 registers the public key of a self-signed certificate; Errtraq pins the certificate instead (what Cloudflare
 exposes), so a renewed certificate needs its thumbprint added.
 
 The client sends `client_id` in the form body and presents its certificate in the TLS handshake:
@@ -190,7 +190,7 @@ fingerprint, never the certificate.
   `request.cf.tlsClientAuth`, which the edge fills in and a client cannot set. `tls_client_auth` needs
   `certVerified` of `SUCCESS` and a certificate that is not revoked. The edge reports no SANs, so use `subjectDn`
   there; a WAF rule can additionally block certificate-less requests, but the issuer refuses them either way.
-- Revocation is removing the entry and redeploying (and, on Cloudflare, the edge's revocation status). errtraq does
+- Revocation is removing the entry and redeploying (and, on Cloudflare, the edge's revocation status). Errtraq does
   not consult CRLs or OCSP.
 
 ## On the cloud platforms
@@ -253,7 +253,7 @@ any OAuth library that supports `private_key_jwt`.
 ## From AWS, without a key
 
 An AWS workload (a Lambda function, an ECS task, an EC2 instance, a CI job with an AWS role) already holds credentials
-for an IAM role. The `aws-iam` method turns them into an errtraq token without any key file or secret.
+for an IAM role. The `aws-iam` method turns them into an Errtraq token without any key file or secret.
 
 Register the role as a client. The match is on the account and the role name, never on a wildcard, and you list the STS
 regions the issuer may call (an explicit list: the issuer never calls any other URL):
@@ -361,7 +361,7 @@ unless `maxLifetimeSec` says otherwise. Then `grants` decide the organization an
 
 Four rules hold for all of them:
 
-- **The audience must be specific to errtraq** (your API's origin, for example). Never use a shared audience such as
+- **The audience must be specific to Errtraq** (your API's origin, for example). Never use a shared audience such as
   `sts.amazonaws.com`, `https://kubernetes.default.svc` or `authenticated`: any other service that accepts it could
   replay the token here.
 - **Never grant on a claim the workload can choose** (a pod label, a session name, a branch name without the repository,
@@ -492,23 +492,23 @@ tokens signed by it have expired) and redeploy. The issuer string must equal the
 Do not use this form for two clusters that share an issuer string: tokens from either would be accepted, so give each
 cluster its own `--service-account-issuer`.
 
-The errtraq Kubernetes platform: an in-cluster client of the stack (a job, a sidecar, another application) reads the
-projected token and sends it as the Bearer token to the errtraq API service. Put the entry above (inline `jwks`, since
-the in-cluster issuer is not public) into the stack's `auth.issuers` and project a token whose audience is the errtraq
-API's own URL. The cluster hosting errtraq and the cluster hosting the client are usually the same, so the API can also
+The Errtraq Kubernetes platform: an in-cluster client of the stack (a job, a sidecar, another application) reads the
+projected token and sends it as the Bearer token to the Errtraq API service. Put the entry above (inline `jwks`, since
+the in-cluster issuer is not public) into the stack's `auth.issuers` and project a token whose audience is the Errtraq
+API's own URL. The cluster hosting Errtraq and the cluster hosting the client are usually the same, so the API can also
 read the keys by discovery if you point the issuer at a reachable URL; inline is the simpler and offline option.
 
 Security: the namespace and service account name are the identity, and anyone who can create pods in that namespace
 with that service account can obtain tokens for it; restrict who may use the service account (RBAC on `pods/create`,
-admission policy), and dedicate a service account to errtraq access. A pod can ask for any audience for its own
-service account, so the audience protects errtraq from tokens meant for other services, not from the workload itself.
+admission policy), and dedicate a service account to Errtraq access. A pod can ask for any audience for its own
+service account, so the audience protects Errtraq from tokens meant for other services, not from the workload itself.
 
 ### Azure managed identity
 
 An Azure resource with a managed identity requests a token for a resource: `az account get-access-token --resource api://errtraq-example`,
 or the instance metadata (`http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=api://errtraq-example`)
 or the App Service identity endpoint. The resource must be an application ID URI or client id of an app registration
-that you create for errtraq (in Microsoft Entra ID, Expose an API); it is the token's `aud`.
+that you create for Errtraq (in Microsoft Entra ID, Expose an API); it is the token's `aud`.
 
 ```ts
 issuers: [
@@ -536,7 +536,7 @@ without `jwksUri`; the client application is then in `azp`.
 Two things differ from the other sources. The issuer string ends with a slash and must match exactly (the test
 rejects a token without it), and the key URL is given explicitly because the v1 issuer's discovery endpoint was not
 confirmed. Managed identity tokens are also cached by Azure and reused until close to expiry, so a token can
-outlive a change to the identity's permissions; there is no way to shorten it from errtraq.
+outlive a change to the identity's permissions; there is no way to shorten it from Errtraq.
 
 ### GitHub Actions and GitLab CI
 
@@ -576,7 +576,7 @@ decode a real token first. The tests use the documented default formats.
 ### What was not verified against a real provider
 
 There is no cloud account behind these tests. The tokens are synthetic, built from the providers' published claim
-names and signed with a local key, so the tests prove errtraq's side (the exact configuration parses, and the verifier
+names and signed with a local key, so the tests prove Errtraq's side (the exact configuration parses, and the verifier
 and grants behave as written), not the providers'. Not checked against the real thing: the exact claims of a real
 GCP ID token for your account (`email_verified` and `email` are as Google documents for service account tokens), that
 GKE's and EKS's discovery documents and key sets are served as the recipe expects, that Azure's v1 issuer discovery

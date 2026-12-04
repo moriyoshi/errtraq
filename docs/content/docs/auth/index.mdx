@@ -1,6 +1,6 @@
 ---
 title: Signing in to the API
-description: The API accepts JWTs only, from external issuers, CI providers or your own errtraq key.
+description: The API accepts JWTs only, from external issuers, CI providers or your own Errtraq key.
 ---
 
 The API accepts no opaque tokens. Every `/api/0/*` caller (the web UI, `sentry-cli`, CI jobs, scripts) sends
@@ -38,11 +38,11 @@ awsLambda({
 
 | Field | Meaning |
 | --- | --- |
-| `issuer` | Exact `iss`. HTTPS (plain HTTP only for loopback); `errtraq:<stack name>` for the errtraq preset. |
+| `issuer` | Exact `iss`. HTTPS (plain HTTP only for loopback); `errtraq:<stack name>` for the Errtraq preset. |
 | `audience`, `audienceClaim` | Required audience, and the claim that holds it (`aud` by default, `client_id` for Cognito access tokens). |
 | `jwksUri`, `jwks` | Key source: OpenID discovery from `issuer` by default, an explicit key set URL, or an inline key set. |
 | `algorithms`, `tokenUse`, `typ` | Accepted `alg` values, a required claim value such as `token_use: access`, accepted `typ` headers. |
-| `maxLifetimeSec` | Cap on a token's lifetime from `iat` (default 24 hours; up to 30 days, 90 days for the errtraq preset). |
+| `maxLifetimeSec` | Cap on a token's lifetime from `iat` (default 24 hours; up to 30 days, 90 days for the Errtraq preset). |
 | `clockSkewSec` | Clock difference tolerated for `exp`, `nbf` and `iat`, in whole seconds (default 60, 0 to 300). Lowering it refuses an expired token sooner but tolerates less drift between the IdP's clock and the API's; 0 means none. |
 | `notBefore` | Seconds since the epoch or an ISO 8601 time: tokens whose `iat` is earlier are rejected. |
 | `grants` | `{ claim, value, all, org, scopes }` rules. `claim` is a top-level claim name, or an array path into nested objects (`["kubernetes.io", "namespace"]`); it matches when equal to (or an array containing) `value`, a string, number or boolean, type-strict, no wildcards. `all` is an optional list of further `{ claim, value }` conditions that must all hold. See [machine clients](/docs/auth/machine-clients#grants-conjunctions-and-nested-claims). |
@@ -58,7 +58,7 @@ discovery for external issuers.
 
 ## Scopes
 
-A grant, a client ceiling and an errtraq token's `scope` claim name scopes from this list. Anything else is refused.
+A grant, a client ceiling and an Errtraq token's `scope` claim name scopes from this list. Anything else is refused.
 
 | Scope | Reaches |
 | --- | --- |

@@ -73,7 +73,7 @@ same database with `mysql(variable(...))`, then run:
 errtraq migrate --stack <direct-mysql-stack.ts>
 ```
 
-Run it again after every upgrade of errtraq that changes the schema, before you deploy the Workers. The bootstrap Worker
+Run it again after every upgrade of Errtraq that changes the schema, before you deploy the Workers. The bootstrap Worker
 (`errtraq bootstrap --remote`) then finds the schema current and creates the first organization, project and DSN as usual.
 Migration 11 adds the issue search index and rebuilds the `issues` table once: see [issue search](/docs/adapters#issue-search).
 

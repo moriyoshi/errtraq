@@ -4,7 +4,7 @@ description: Run the machine-client token issuer as its own service, signing wit
 ---
 
 The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Cloud Run service of its own, on its own URL, that
-signs short-lived errtraq JWTs for the clients you register. The signing key is a Cloud KMS key the stack creates
+signs short-lived Errtraq JWTs for the clients you register. The signing key is a Cloud KMS key the stack creates
 (`EC_SIGN_P256_SHA256`, `ASYMMETRIC_SIGN`). Its private half never leaves Cloud KMS.
 
 ## Add it to a stack

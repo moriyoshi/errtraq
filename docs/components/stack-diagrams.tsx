@@ -287,14 +287,14 @@ const kubernetes: DiagramProps = {
 const supabase: DiagramProps = {
   title: "Errtraq on Supabase",
   description:
-    "The Sentry SDK and browsers talk to one long-lived errtraq process that runs the ingest, API, consumer and cron roles with an in-memory queue and KV. The process stores events in Supabase Postgres through the session pooler, raw envelopes in Supabase Storage through its S3 endpoint, and verifies sign-in tokens against Supabase Auth.",
+    "The Sentry SDK and browsers talk to one long-lived Errtraq process that runs the ingest, API, consumer and cron roles with an in-memory queue and KV. The process stores events in Supabase Postgres through the session pooler, raw envelopes in Supabase Storage through its S3 endpoint, and verifies sign-in tokens against Supabase Auth.",
   stack: "stacks/supabase.ts",
-  note: "Supabase is not a compute target: errtraq runs as a process on a VM, Fly.io or an always-on Cloud Run instance. The in-memory queue and KV cannot be shared by replicas, so run one instance.",
+  note: "Supabase is not a compute target: Errtraq runs as a process on a VM, Fly.io or an always-on Cloud Run instance. The in-memory queue and KV cannot be shared by replicas, so run one instance.",
   spec: {
     gap: 96,
     columns: [
       { title: "Clients", width: 100 },
-      { title: "errtraq process", width: 170 },
+      { title: "Errtraq process", width: 170 },
       { title: "Supabase project", width: 130 },
     ],
     nodes: [

@@ -13,22 +13,22 @@ about 1 MiB a Lambda target accepts. Ingest keeps its function URL.
 
 <Callout type="warn">
   All four modes have run against a real load balancer: Cognito and OIDC sign-in (headers, the assertion's `exp` and
-  signer, the browser sign-in, the two rules, session renewal in the UI, the response limit and errtraq's own size
+  signer, the browser sign-in, the two rules, session renewal in the UI, the response limit and Errtraq's own size
   guard on a real route), the API function URL with `AWS_IAM`, and the forward-only rule. Not run: a rule you write
-  yourself (the "no rule" mode) and the sign-in time limit of 15 minutes, which the load balancer enforces. errtraq is
+  yourself (the "no rule" mode) and the sign-in time limit of 15 minutes, which the load balancer enforces. Errtraq is
   pre-release software; try your configuration in a non-production account first.
 </Callout>
 
-## What you bring and what errtraq creates
+## What you bring and what Errtraq creates
 
 You bring the load balancer, an **HTTPS** listener on it, its certificate, the DNS record for the host name, and (for
-sign-in) a Cognito user pool with an app client **that has a client secret** and a domain, or an OIDC client. errtraq
+sign-in) a Cognito user pool with an app client **that has a client secret** and a domain, or an OIDC client. Errtraq
 creates nothing of these. The ALB refuses `authenticate-cognito` for a client without a secret (the apply fails with
-`InvalidLoadBalancerAction: The user pool client must have a client secret`); errtraq cannot check this offline, since
+`InvalidLoadBalancerAction: The user pool client must have a client secret`); Errtraq cannot check this offline, since
 the client is yours, so create the client with "Generate client secret" on. The secret itself stays with Cognito and the
-load balancer: errtraq never sees it.
+load balancer: Errtraq never sees it.
 
-errtraq creates, in the generated Terraform:
+Errtraq creates, in the generated Terraform:
 
 - a Lambda target group for the API function, with multi-value headers on, so repeated headers and cookies are kept;
 - the permission that lets the load balancer service invoke that function, scoped to that target group;
@@ -42,16 +42,16 @@ The module refuses a listener that is not HTTPS, because the sign-in actions wor
 
 ## The four modes
 
-| Mode | `alb.auth` | Rules errtraq adds | Secret | UI build |
+| Mode | `alb.auth` | Rules Errtraq adds | Secret | UI build |
 | --- | --- | --- | --- | --- |
-| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | two, with `authenticate-cognito` | none in errtraq (the app client still needs its own secret) | `VITE_ERRTRAQ_AUTH=proxy` |
+| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | two, with `authenticate-cognito` | none in Errtraq (the app client still needs its own secret) | `VITE_ERRTRAQ_AUTH=proxy` |
 | OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | two, with `authenticate-oidc` | the client secret, in Terraform state (see below) | `VITE_ERRTRAQ_AUTH=proxy` |
 | Forward only | `"none"` | one, a forward and nothing else | none | the token build (the default) |
 | Your own rule | omitted | none; you forward to the `alb_target_group_arn` output | none in Terraform | whichever your rule implies |
 
 **When to pick forward only.** The load balancer is the front door but does not sign anyone in: users and CLIs sign in
 with a JWT (`issuers` or `oidc`, see [signing in to the API](/docs/auth)), or authentication happens somewhere else in
-front of the listener, such as a WAF. There is no assertion, so errtraq does not derive `proxyAuth`, and the stack
+front of the listener, such as a WAF. There is no assertion, so Errtraq does not derive `proxyAuth`, and the stack
 refuses an explicit `proxyAuth` (nothing at the load balancer signs the header, so trusting it would let any client
 claim any identity). `issuers` or `oidc` is required, and the web UI is built in token mode, the default. The one rule
 matches the host, at `priority`, and forwards to the target group; the listener must still be HTTPS, because the JWTs
@@ -98,7 +98,7 @@ The rules of the option:
 
 ### The two rules
 
-With `cognito` or `oidc`, errtraq creates two rules for the host, both forwarding to the same target group and both
+With `cognito` or `oidc`, Errtraq creates two rules for the host, both forwarding to the same target group and both
 using the same session cookie, so a sign-in on a page also covers that page's API calls:
 
 | Rule | Priority | Matches | `on_unauthenticated_request` |
@@ -144,7 +144,7 @@ that case is on the to-do list.)
 ## OIDC and the client secret
 
 The OIDC client secret is part of the listener rule's action, so a rule Terraform creates puts the secret **in the
-Terraform state**. This is a deliberate exception to the rule that errtraq keeps secrets out of state (the DSN secret
+Terraform state**. This is a deliberate exception to the rule that Errtraq keeps secrets out of state (the DSN secret
 is created by the CLI for that reason). To keep it narrow:
 
 - `clientSecret` must be `variable("name")` of a variable declared `sensitive: true`. A literal in the stack file, or a
@@ -164,7 +164,7 @@ action {
 }
 ```
 
-Cognito needs no secret in errtraq's configuration (the app client has one, which the load balancer reads from Cognito), so it is the simplest mode when it fits.
+Cognito needs no secret in Errtraq's configuration (the app client has one, which the load balancer reads from Cognito), so it is the simplest mode when it fits.
 
 ## The function URL stays for JWT clients
 
@@ -196,7 +196,7 @@ bytes passed and one of 1,060,000 bytes got a bare `502` from the load balancer.
 
 The load balancer keeps its session in its own cookie (`AWSELBAuthSessionCookie-*`, named by the rule's session cookie
 setting) and does **not** forward it to the target: a real run showed only `AWSALBAuthNonce` arriving in the `cookie`
-header. Nothing in errtraq depends on that cookie, and nothing should: the API reads the signed `x-amzn-oidc-data`
+header. Nothing in Errtraq depends on that cookie, and nothing should: the API reads the signed `x-amzn-oidc-data`
 header, not a cookie. The two rules share one cookie, so a session that works for a page also works for the API rule.
 
 ## Building the UI in proxy mode

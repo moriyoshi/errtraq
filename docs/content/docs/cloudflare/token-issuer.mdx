@@ -4,7 +4,7 @@ description: Run the machine-client token issuer as its own Worker, signing with
 ---
 
 The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Worker of its own, on its own hostname, that signs
-short-lived errtraq JWTs for the clients you register. Workers have no KMS, so the signing key is the ES256 private JWK
+short-lived Errtraq JWTs for the clients you register. Workers have no KMS, so the signing key is the ES256 private JWK
 held as a Worker secret (`secret_text`). That is weaker custody than KMS: the issuer's code can read the key, and a
 leaked key stays valid until you rotate it. Keep the key out of every other Worker (the stack guarantees that) and out of
 Terraform (you set it with the Workers API after the apply, like the other secrets).

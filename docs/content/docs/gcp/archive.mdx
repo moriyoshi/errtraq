@@ -6,7 +6,7 @@ description: Move old events to Iceberg tables on Cloud Storage through a privat
 The archive tier moves events older than a project's retention from the active store to an Iceberg table and serves
 federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On Google Cloud the table lives in a
 Cloud Storage bucket and its catalog is the [lakekeeper-firestore](https://github.com/moriyoshi/lakekeeper-firestore)
-image (Lakekeeper with a Firestore catalog store), which errtraq deploys as a **private** Cloud Run service next to your
+image (Lakekeeper with a Firestore catalog store), which Errtraq deploys as a **private** Cloud Run service next to your
 stack. The example is `stacks/gcp-firestore-archive.ts`.
 
 <Callout type="warn">
@@ -43,7 +43,7 @@ archive: gcsCatalogArchive({
 ```
 
 The example reads the catalog image from `ERRTRAQ_GCP_CATALOG_IMAGE` (a digest, or a tag that is not `latest`; the module
-refuses `latest`). errtraq builds and pushes no catalog image: build it with the catalog repository's `deploy/cloudbuild.yaml`
+refuses `latest`). Errtraq builds and pushes no catalog image: build it with the catalog repository's `deploy/cloudbuild.yaml`
 into your Artifact Registry repository. The settings you may change are `warehouse` (`errtraq`), `keyPrefix`
 (`warehouse`), `namespace` (`errtraq`), `table` (`events`), `ingress` (`all`, gated by `run.invoker`, or `internal`, which
 needs Direct VPC egress on the callers), `invokers` (extra operators that may call the catalog), `minInstances` (1),
@@ -58,7 +58,7 @@ service timeout cannot exceed 100 seconds.
 
 * The catalog trusts Cloud Run IAM only (its authorizer allows everything). The archive and api services call it with a
   Google ID token whose audience is the catalog's service URL, minted from the metadata server and renewed ahead of expiry.
-* The data files are read and written with the service's own access token, so the bucket grants are errtraq's: the warehouse is
+* The data files are read and written with the service's own access token, so the bucket grants are Errtraq's: the warehouse is
   created with `sts-enabled: false` and the `gcp-system-identity` credential, and the catalog hands out no credentials.
 * The `archive` service holds the bucket roles `read`, `write` and `delete` and `roles/run.invoker` on the catalog; the `api`
   service holds `read` and `roles/run.invoker`. No other service holds either. The module binds them to each service

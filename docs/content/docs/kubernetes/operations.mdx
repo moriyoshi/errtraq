@@ -90,7 +90,7 @@ nothing to do.
   pods, or every pod answers 503 and the Deployment never becomes Ready. A failed probe logs `Readiness probe failed` once
   per state change, naming the backend (`store`, `kv` or `blob`) and the error.
 - **`ENOTFOUND` at first start is usually a race, not a wrong host name.** The subcharts of the quick start publish
-  headless Services, which resolve only once their pod is Ready, while the errtraq pods start in parallel. A pod that
+  headless Services, which resolve only once their pod is Ready, while the Errtraq pods start in parallel. A pod that
   connects at start (the bootstrap Job first) can log `ENOTFOUND`, exit, and succeed on the retry a few seconds later
   (about 20 seconds in the local lane). Wait for the retry before you change a host.
 - **`natsQueue` needs nats-server 2.12 or later for delays.** Producer delays and retry back-off use message scheduling,

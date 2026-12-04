@@ -143,7 +143,7 @@ The stack fails validation, naming K-D6, for each of these:
   event bucket with the same identity, so that bucket must be on AWS S3 as well.
 - **Vended credentials**: Lakekeeper can issue short-lived storage credentials from its own workload identity, but the engine
   attaches with `ACCESS_DELEGATION_MODE 'none'` and uses its own S3 secret, because the orphan sweep (list, read, delete) needs
-  credentials of its own anyway. Giving Lakekeeper's own storage access an identity is Lakekeeper's setup, not errtraq's.
+  credentials of its own anyway. Giving Lakekeeper's own storage access an identity is Lakekeeper's setup, not Errtraq's.
 
 ## What is not proven
 

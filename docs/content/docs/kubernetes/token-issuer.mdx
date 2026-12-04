@@ -4,7 +4,7 @@ description: Run the machine-client token issuer as its own Deployment on its ow
 ---
 
 The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a Deployment of its own with its own Service and its
-own host, that signs short-lived errtraq JWTs for the clients you register. The API never calls it; it trusts the key the
+own host, that signs short-lived Errtraq JWTs for the clients you register. The API never calls it; it trusts the key the
 issuer signs with, through the `errtraq` entry of `issuers`.
 
 ## Add it to a stack

@@ -4,7 +4,7 @@ description: Run the machine-client token issuer as its own function, signing wi
 ---
 
 The [token issuer](/docs/auth/machine-clients) is the `issuer` role: a function of its own, on its own function URL,
-that signs short-lived errtraq JWTs for the clients you register. On Lambda the signing key is an AWS KMS key the stack
+that signs short-lived Errtraq JWTs for the clients you register. On Lambda the signing key is an AWS KMS key the stack
 creates (`ECC_NIST_P256`, sign and verify only). Its private half never leaves KMS, so even a compromised issuer
 function can only ask KMS to sign while it is compromised; it cannot take the key away.
 

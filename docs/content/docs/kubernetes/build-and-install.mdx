@@ -13,7 +13,7 @@ docker buildx build --platform linux/amd64,linux/arm64 --push \
 
 One image carries every function's bundle at `/app/<function id>/index.mjs` and the UI at `/app/ui`. It runs as the
 non-root `node` user, has no volume and no health check (Kubernetes probes replace it) and works with a read-only root
-filesystem. Each workload sets its command; a cron job adds `--job <name>` and the hook Job adds `--bootstrap`. errtraq
+filesystem. Each workload sets its command; a cron job adds `--job <name>` and the hook Job adds `--bootstrap`. Errtraq
 does not push images: you do. The chart requires the image by digest, so a chart upgrade never changes the image by
 itself.
 
@@ -28,7 +28,7 @@ the image reference, one block per workload (command, replicas, autoscaling, res
 names of the secret keys it receives), the cron schedules, the bootstrap settings and the exposure. The README lists
 every Secret key, the workloads that receive it, and the install and rollback commands.
 
-In the errtraq repository, `pnpm helm:check` runs the offline chart checks (lint and template rendering) without a
+In the Errtraq repository, `pnpm helm:check` runs the offline chart checks (lint and template rendering) without a
 cluster.
 
 ## Secrets

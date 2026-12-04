@@ -13,7 +13,7 @@ The `recordMode` field of the stack controls how normalized events become issues
 Grouped mode needs a queue that delivers one key at a time: the memory queue, SQS (FIFO), Pub/Sub (ordering keys) and
 NATS JetStream (partitioned subjects) do; Cloudflare Queues do not and are rejected.
 
-If you omit `recordMode`, errtraq chooses `grouped` for an AWS Lambda platform with an SQS queue, and `direct`
+If you omit `recordMode`, Errtraq chooses `grouped` for an AWS Lambda platform with an SQS queue, and `direct`
 otherwise.
 
 In grouped mode the consumer has no store grants except a read-only project-read capability, derived only when the

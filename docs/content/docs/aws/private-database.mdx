@@ -91,13 +91,13 @@ steps idempotently. The administrator must be allowed to create roles (the RDS m
 
 ## Networking
 
-Set `vpcSubnetIds` and `vpcSecurityGroupIds` together on `awsLambda`. errtraq creates no VPC, subnets, security groups,
+Set `vpcSubnetIds` and `vpcSecurityGroupIds` together on `awsLambda`. Errtraq creates no VPC, subnets, security groups,
 NAT gateway or endpoints. Functions attached to a VPC need a NAT or suitable VPC endpoints, DNS, routes and
 security-group rules for their HTTPS calls to SQS, S3, DynamoDB and Secrets Manager. Gateway endpoints (S3, DynamoDB)
 and interface endpoints (SQS, Secrets Manager) have different routing and DNS requirements. Execution roles receive EC2
 network-interface permissions on `*`, as Lambda requires. See the AWS documentation on Lambda VPC configuration.
 
-A function in a VPC has no internet egress without a NAT gateway, and errtraq creates none by default (a NAT gateway is
+A function in a VPC has no internet egress without a NAT gateway, and Errtraq creates none by default (a NAT gateway is
 billed by the hour). Plan the route before you attach the functions.
 
 Test the actual IAM, TLS and network behavior in a real account before relying on it.

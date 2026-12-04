@@ -25,14 +25,14 @@ directories, lock files, state, plans and crash logs.
 | `--out <dir>` | Output directory. |
 | `--build-dir <dir>` | Where to find a build written elsewhere. |
 | `--root <dir>` | Project root. Defaults to the nearest directory above the stack file with a `pnpm-workspace.yaml`, then a `package.json`. Outputs stay inside it. |
-| `--module-source vendor` | Copy the Terraform modules the stack uses into `<out>/modules`. The default outside the errtraq repository. |
-| `--module-source relative` | Point at `infra/modules` in the errtraq repository. |
+| `--module-source vendor` | Copy the Terraform modules the stack uses into `<out>/modules`. The default outside the Errtraq repository. |
+| `--module-source relative` | Point at `infra/modules` in the Errtraq repository. |
 | `--module-source remote` | Point at a tagged repository. Requires `--module-base`. |
 | `--module-base <prefix>` | Git source prefix for `remote`, for example `git::https://github.com/moriyoshi/errtraq.git//infra/modules`. |
 | `--allow-missing-artifacts` | Generate without a build. |
 
 Builds default to `dist/<stack name>` and generated Terraform to `infra/generated/<stack name>`; both are ignored by Git.
-Terraform state and provider credentials remain your responsibility. In the errtraq repository, `pnpm infra:validate`
+Terraform state and provider credentials remain your responsibility. In the Errtraq repository, `pnpm infra:validate`
 validates generated roots without applying them.
 
 ## Existing resources

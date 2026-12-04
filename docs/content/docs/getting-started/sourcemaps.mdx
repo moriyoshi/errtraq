@@ -3,7 +3,7 @@ title: Upload sourcemaps
 description: Upload JavaScript sourcemaps and create releases with sentry-cli.
 ---
 
-errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the `event:write` scope:
+Errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the `event:write` scope:
 `errtraq dev` prints one, a deployed stack uses `errtraq token mint` (see [signing in](/docs/auth)), and CI can use its
 provider's OIDC token (see [CI](/docs/auth/ci)).
 

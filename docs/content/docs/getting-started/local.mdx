@@ -1,6 +1,6 @@
 ---
 title: Run locally
-description: Start a standalone errtraq with SQLite on your machine.
+description: Start a standalone Errtraq with SQLite on your machine.
 ---
 
 The local stack runs ingest, the queue consumer, the API and a cron timer in one Node.js process. It uses SQLite for
@@ -88,7 +88,7 @@ The in-memory queue and key-value store do not survive a restart. The local stac
 
 ## Check it end to end (repository checkout)
 
-In a checkout of the errtraq repository, these scripts run the SDK end-to-end test against the local stack:
+In a checkout of the Errtraq repository, these scripts run the SDK end-to-end test against the local stack:
 
 ```sh
 pnpm install --frozen-lockfile

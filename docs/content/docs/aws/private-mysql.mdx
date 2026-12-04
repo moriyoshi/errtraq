@@ -22,7 +22,7 @@ store: mysql({
 ```
 
 - Use the real RDS or Aurora endpoint as `host`, and the resource ID (`DbiResourceId`, or the Aurora cluster resource
-  ID), not the display name. The database must have IAM database authentication turned on, and it must exist: errtraq
+  ID), not the display name. The database must have IAM database authentication turned on, and it must exist: Errtraq
   never creates a database.
 - The database user is limited to 1-32 characters of `A-Z a-z 0-9 _ . -` (a MySQL user name is at most 32 characters),
   which also keeps IAM wildcard and path characters out. The same `rds-iam-access` module as PostgreSQL grants
@@ -102,7 +102,7 @@ converging after every migration as in IAM mode. Details that differ from IAM mo
   `invalid-connection-string` before any statement runs, and error messages never repeat the user or password.
 - An existing user is not inspected for global (`*.*`) privileges or roles: create role users without any. A role user
   that equals the owner is refused (`same-as-owner`).
-- errtraq does not force TLS on a password URI; put the connection options your server needs in the URI query, as the
+- Errtraq does not force TLS on a password URI; put the connection options your server needs in the URI query, as the
   `mysql2` driver reads them.
 
 ## adminSecret

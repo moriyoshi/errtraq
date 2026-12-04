@@ -15,7 +15,7 @@ store: mysql({
 }),
 ```
 
-This is the MySQL counterpart of [Cloud SQL for PostgreSQL](/docs/gcp/cloud-sql); read that page for the model. errtraq
+This is the MySQL counterpart of [Cloud SQL for PostgreSQL](/docs/gcp/cloud-sql); read that page for the model. Errtraq
 does not create the instance: it must exist, MySQL 8.4 or later, with the `cloudsql_iam_authentication` flag on, in the
 project you deploy to. `stacks/gcp-cloudsql-mysql.ts` is the example.
 
@@ -34,7 +34,7 @@ Terraform creates the users; SQL privileges are the bootstrap service's job. Wit
 secret holding `{ "username": ..., "password": ... }` of a built-in user such as `root`), the bootstrap service, as that
 administrator, checks that every function user exists (it never creates one) and grants the bootstrap user
 `ALL PRIVILEGES ON <database>.* ... WITH GRANT OPTION`; it runs the migrations as that user, then grants each function
-user the table privileges of the errtraq roles that function hosts, and nothing else, as on
+user the table privileges of the Errtraq roles that function hosts, and nothing else, as on
 [RDS and Aurora](/docs/aws/private-mysql#one-database-user-per-role-roleusers): every grant of the user is revoked first
 and the matrix granted again after each migration. The platform tells the bootstrap service which users to grant and what
 roles they host (`ERRTRAQ_MYSQL_GRANT_USERS`, `ERRTRAQ_MYSQL_GRANT_ROLES`). Only the bootstrap service receives the

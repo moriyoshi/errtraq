@@ -13,7 +13,7 @@ steps can leave an object that nothing points at. Three kinds exist:
 | `payloads/<projectId>/` | The payload of an event over 200,000 bytes | The event row is never committed, or retention deletes the event and then fails to delete the blob |
 
 Only expiry by age is safe: a blob without an event row can still be in flight or waiting for a redrive from the
-dead-letter queue, so errtraq never deletes one for that reason alone.
+dead-letter queue, so Errtraq never deletes one for that reason alone.
 
 ## How long an orphan stays
 
@@ -32,7 +32,7 @@ window, not storage.
 | --- | --- |
 | `s3Blob`, `gcsBlob` and R2 on Cloudflare | The Terraform module creates the lifecycle rules. Nothing to do |
 | `fsBlob` (standalone, local) | The `bundle-cleanup` job (every 15 minutes in the standalone process) deletes objects older than the ages below, together with abandoned upload chunks |
-| `existingS3Blob` (Supabase, MinIO and any other S3-compatible bucket errtraq did not create) | **You add the rules.** errtraq does not manage the bucket, and without them orphans accumulate |
+| `existingS3Blob` (Supabase, MinIO and any other S3-compatible bucket Errtraq did not create) | **You add the rules.** Errtraq does not manage the bucket, and without them orphans accumulate |
 
 The `fsBlob` expiry uses each object's modification time and the same prefixes and ages as the lifecycle rules. For
 overflow payloads it first reads the project list and uses the longest project retention (at least 30 days) plus 7

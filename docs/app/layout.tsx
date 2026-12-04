@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: { default: "errtraq", template: "%s | errtraq" },
+  title: { default: "Errtraq", template: "%s | Errtraq" },
   description:
     "A Sentry-compatible, serverless-first issue tracker with pluggable storage, queues and compute.",
 };

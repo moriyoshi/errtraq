@@ -15,7 +15,7 @@ store: postgres({
 }),
 ```
 
-errtraq does not create the instance: it must exist, with the `cloudsql.iam_authentication` flag on, in the
+Errtraq does not create the instance: it must exist, with the `cloudsql.iam_authentication` flag on, in the
 project you deploy to. `stacks/gcp-cloudsql.ts` is the example.
 
 ## Identity and privileges
@@ -28,7 +28,7 @@ for the unix socket). A configured shared user is not accepted, because a functi
 Terraform creates the users; SQL privileges are the bootstrap service's job. With `adminSecret` (a Secret Manager
 secret holding `{ "username": ..., "password": ... }` of a built-in user in `cloudsqlsuperuser`), the bootstrap
 service grants the bootstrap user what migrations need, runs the migrations as that user, which therefore owns the
-tables, and grants each function user the table privileges of the errtraq roles that function hosts, and nothing else
+tables, and grants each function user the table privileges of the Errtraq roles that function hosts, and nothing else
 (an ingest service can read the keys table and no other; the union for a service that hosts several roles; a service
 that hosts no store role has login and schema usage only). The grants are re-applied after every migration, so a table
 a later migration adds stays closed to every function user until the privilege matrix names it, and the default
@@ -63,12 +63,12 @@ verifies the certificate chain against it, and checks the hostname against `serv
   CA would be trusted.
 - With a per-instance CA, `serverName` may be left unset. The leaf certificate's subject CN must then equal
   `<project>:<instance>` (including the domain for a domain-scoped project). This follows the Cloud SQL connector;
-  errtraq has not yet observed the per-instance leaf CN on a real instance.
+  Errtraq has not yet observed the per-instance leaf CN on a real instance.
 
 A trailing dot in `serverName` is removed. A wrong `serverName` fails the connection with
 `ERR_TLS_CERT_ALTNAME_INVALID`, even if the CN matches the instance.
 
-errtraq creates no VPC, subnet or private services access range. The services need Direct VPC egress into a subnet
+Errtraq creates no VPC, subnet or private services access range. The services need Direct VPC egress into a subnet
 that can reach the instance. Cloud Run keeps a serverless address in that subnet for a while after its services are
 deleted, which delays deleting the subnet.
 

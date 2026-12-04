@@ -1,9 +1,9 @@
 ---
 title: Installing packages
-description: Install errtraq from GitHub Packages.
+description: Install Errtraq from GitHub Packages.
 ---
 
-errtraq is published to GitHub Packages under the `@moriyoshi` scope. Map the scope to that registry in your project's
+Errtraq is published to GitHub Packages under the `@moriyoshi` scope. Map the scope to that registry in your project's
 `.npmrc`:
 
 ```ini
@@ -13,7 +13,7 @@ errtraq is published to GitHub Packages under the `@moriyoshi` scope. Map the sc
 GitHub Packages also requires a token with the `read:packages` scope to install. Provide it through your usual
 mechanism, for example an `_authToken` entry for `npm.pkg.github.com` supplied from an environment variable.
 
-Install the CLI, `@moriyoshi/errtraq-core` (a peer dependency of every other errtraq package) and the adapters your
+Install the CLI, `@moriyoshi/errtraq-core` (a peer dependency of every other Errtraq package) and the adapters your
 stack uses:
 
 ```sh
@@ -32,7 +32,7 @@ The [adapter table](/docs/adapters) lists the package for each adapter.
 
 ## Verify the packaging
 
-In the errtraq repository, `pnpm verify:packaging` packs every public package and exercises them from a throwaway
+In the Errtraq repository, `pnpm verify:packaging` packs every public package and exercises them from a throwaway
 project. It is opt-in and needs npm, the npm registry and Terraform.
 
 ## Terraform modules
