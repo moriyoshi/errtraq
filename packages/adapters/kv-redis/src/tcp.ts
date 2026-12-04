@@ -551,6 +551,9 @@ export function create(
     ...(config.requestTimeoutMs === undefined
       ? {}
       : { requestTimeoutMs: config.requestTimeoutMs }),
+    ...(config.openTimeoutMs === undefined
+      ? {}
+      : { openTimeoutMs: config.openTimeoutMs }),
     ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
     ...(options.now ? { now: options.now } : {}),
     ...(options.connect ? { connect: options.connect } : {}),

@@ -24,6 +24,8 @@ import {
   REDIS_USER_BINDING,
   type RedisKvConfig,
   manifest as redisManifest,
+  tcpTimeoutFields,
+  tcpTimeouts,
 } from "./stack.js";
 
 const variableRef = z.custom<VariableRef>(isVariableRef);
@@ -87,6 +89,7 @@ const createdSchema = z.strictObject({
   vpc: vpcSchema,
   /** Prepended to every key; it also narrows the IAM user's key pattern to `<prefix>*`. */
   keyPrefix: keyPrefix.optional(),
+  ...tcpTimeoutFields,
   /**
    * An IAM user of its own per role, with an ACL limited to the commands of the capabilities listed
    * for the role (`api: ["read"]` gets GET only). A function that hosts exactly that role connects
@@ -117,6 +120,7 @@ const existingSchema = z.strictObject({
   user: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
   region,
   keyPrefix: keyPrefix.optional(),
+  ...tcpTimeoutFields,
 });
 export type MemorydbKvOptions = z.input<typeof createdSchema>;
 export type MemorydbExistingOptions = z.input<typeof existingSchema>;
@@ -180,6 +184,7 @@ export function memorydbKv(
     ...(created.keyPrefix === undefined
       ? {}
       : { keyPrefix: created.keyPrefix }),
+    ...tcpTimeouts(created),
   }) as RedisKvConfig;
   const bindings: Binding[] = [
     [REDIS_HOST_BINDING, out("endpoint_address")],
@@ -281,6 +286,7 @@ function existingSelection(
     ...(existing.keyPrefix === undefined
       ? {}
       : { keyPrefix: existing.keyPrefix }),
+    ...tcpTimeouts(existing),
   }) as RedisKvConfig;
   // The cluster already exists: only the connect policy is generated, and it must come from the
   // module (the policy text is never taken from `existing`), so least privilege survives.

@@ -136,6 +136,19 @@ describe("kv-redis tcp config: IAM auth", () => {
       }).success,
     ).toBe(true);
   });
+  it("accepts an open timeout on TCP only, and bounds it", () => {
+    expect(parse({ openTimeoutMs: 8000 }).success).toBe(true);
+    for (const bad of [0, 1.5, 120001, "5"])
+      expect(parse({ openTimeoutMs: bad }).success).toBe(false);
+    // REST opens no connection of its own.
+    expect(
+      configSchema.safeParse({
+        transport: "rest",
+        endpoint: "https://kv.example.test",
+        openTimeoutMs: 8000,
+      }).success,
+    ).toBe(false);
+  });
   it("accepts IAM auth with a host, TLS options and the cluster flag", () => {
     expect(
       parse({

@@ -16,6 +16,8 @@ import {
   REDIS_PORT_BINDING,
   type RedisKvConfig,
   manifest as redisManifest,
+  tcpTimeoutFields,
+  tcpTimeouts,
 } from "./stack.js";
 
 const variableRef = z.custom<VariableRef>(isVariableRef);
@@ -116,6 +118,7 @@ const createdSchema = z
       ])
       .optional(),
     keyPrefix: keyPrefix.optional(),
+    ...tcpTimeoutFields,
     /** The name the certificate carries when it does not carry the endpoint's IP address (verify). */
     servername: servername.optional(),
   })
@@ -144,6 +147,7 @@ const existingSchema = z
     caPath: z.string().min(1).optional(),
     servername: servername.optional(),
     keyPrefix: keyPrefix.optional(),
+    ...tcpTimeoutFields,
   })
   .refine(
     (value) => (value.caPem === undefined) !== (value.caPath === undefined),
@@ -210,6 +214,7 @@ export function memorystoreKv(
     ...(created.keyPrefix === undefined
       ? {}
       : { keyPrefix: created.keyPrefix }),
+    ...tcpTimeouts(created),
   }) as RedisKvConfig;
   const bindings: Binding[] = [
     [REDIS_HOST_BINDING, out("endpoint_address")],
@@ -290,6 +295,7 @@ function existingSelection(
     ...(existing.keyPrefix === undefined
       ? {}
       : { keyPrefix: existing.keyPrefix }),
+    ...tcpTimeouts(existing),
   }) as RedisKvConfig;
   // The instance already exists: only the grant is generated, and it must come from the module
   // (the role and condition are never taken from `existing`), so the grant stays on one instance.

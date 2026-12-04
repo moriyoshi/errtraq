@@ -94,6 +94,34 @@ describe("memorystoreKv", () => {
     expect(Object.keys(existing.infra.module.outputs)).toEqual(["policies"]);
     expect(existing.infra.resources.primary).toBe("external");
   });
+  it("passes the request and open time limits to the runtime config, created or existing, and bounds them", () => {
+    const timeouts = { requestTimeoutMs: 2500, openTimeoutMs: 8000 };
+    expect(memorystoreKv({ ...created, ...timeouts }).config).toMatchObject(
+      timeouts,
+    );
+    expect(
+      memorystoreKv({
+        existing: {
+          host: "10.0.0.5",
+          project: "example-project",
+          region: "europe-west1",
+          instanceId: "kv-existing",
+          caPem: PEM,
+          ...timeouts,
+        },
+      }).config,
+    ).toMatchObject(timeouts);
+    const plain = memorystoreKv(created).config;
+    expect(plain).not.toHaveProperty("requestTimeoutMs");
+    expect(plain).not.toHaveProperty("openTimeoutMs");
+    expect(() => memorystoreKv({ ...created, openTimeoutMs: 0 })).toThrow();
+    expect(() =>
+      memorystoreKv({ ...created, openTimeoutMs: 120001 }),
+    ).toThrow();
+    expect(() =>
+      memorystoreKv({ ...created, requestTimeoutMs: 60001 }),
+    ).toThrow();
+  });
   it("creates a network through the instance module, never together with the operator's", () => {
     const base = { region: "europe-west1" };
     const inputs = (options: object) =>

@@ -86,6 +86,35 @@ describe("elasticacheKv", () => {
     expect(existing.infra.bindings).toEqual([]);
     expect(Object.keys(existing.infra.module.outputs)).toEqual(["policies"]);
   });
+  it("passes the request and open time limits to the runtime config, created or existing, and bounds them", () => {
+    const timeouts = { requestTimeoutMs: 2500, openTimeoutMs: 8000 };
+    expect(
+      elasticacheKv({ region: "us-east-1", vpc, ...timeouts }).config,
+    ).toMatchObject(timeouts);
+    expect(
+      elasticacheKv({
+        existing: {
+          host: "c.serverless.use1.cache.amazonaws.com",
+          cacheName: "c",
+          user: "u",
+          region: "us-east-1",
+          ...timeouts,
+        },
+      }).config,
+    ).toMatchObject(timeouts);
+    const plain = elasticacheKv({ region: "us-east-1", vpc }).config;
+    expect(plain).not.toHaveProperty("requestTimeoutMs");
+    expect(plain).not.toHaveProperty("openTimeoutMs");
+    expect(() =>
+      elasticacheKv({ region: "us-east-1", vpc, openTimeoutMs: 0 }),
+    ).toThrow();
+    expect(() =>
+      elasticacheKv({ region: "us-east-1", vpc, openTimeoutMs: 120001 }),
+    ).toThrow();
+    expect(() =>
+      elasticacheKv({ region: "us-east-1", vpc, requestTimeoutMs: 60001 }),
+    ).toThrow();
+  });
   it("gives named roles their own user, policy and binding, and withholds the shared user from them", () => {
     const selection = elasticacheKv({
       region: "us-east-1",

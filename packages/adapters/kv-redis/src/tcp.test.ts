@@ -842,6 +842,24 @@ describe("TCP transport: open timeout", () => {
     expect(await kv.get("a")).toBe("v");
     expect(fresh.sent).toEqual([["GET", "a"]]);
   });
+  it("takes the limit from openTimeoutMs through create()", async () => {
+    const stuck = client(() => "v");
+    stuck.connect = () => new Promise(() => {});
+    const kv = create(
+      {
+        config: {
+          transport: "tcp",
+          secretDelivery: "value",
+          openTimeoutMs: 20,
+        } as never,
+        bindings: { [REDIS_SECRET_BINDING]: "redis://host" },
+        dependencies: {},
+      },
+      { connect: () => stuck },
+    );
+    await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+    expect(stuck.destroyed).toBe(1);
+  });
   it("keeps a refused AUTH access denied rather than a timeout", async () => {
     const transport = new TcpTransport({
       url: async () => "redis://host",

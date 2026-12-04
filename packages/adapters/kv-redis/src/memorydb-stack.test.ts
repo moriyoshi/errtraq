@@ -86,6 +86,35 @@ describe("memorydbKv", () => {
     expect(existing.infra.bindings).toEqual([]);
     expect(Object.keys(existing.infra.module.outputs)).toEqual(["policies"]);
   });
+  it("passes the request and open time limits to the runtime config, created or existing, and bounds them", () => {
+    const timeouts = { requestTimeoutMs: 2500, openTimeoutMs: 8000 };
+    expect(
+      memorydbKv({ region: "us-east-1", vpc, ...timeouts }).config,
+    ).toMatchObject(timeouts);
+    expect(
+      memorydbKv({
+        existing: {
+          host: "clustercfg.c.abc.memorydb.us-east-1.amazonaws.com",
+          clusterName: "c",
+          user: "u",
+          region: "us-east-1",
+          ...timeouts,
+        },
+      }).config,
+    ).toMatchObject(timeouts);
+    const plain = memorydbKv({ region: "us-east-1", vpc }).config;
+    expect(plain).not.toHaveProperty("requestTimeoutMs");
+    expect(plain).not.toHaveProperty("openTimeoutMs");
+    expect(() =>
+      memorydbKv({ region: "us-east-1", vpc, openTimeoutMs: 0 }),
+    ).toThrow();
+    expect(() =>
+      memorydbKv({ region: "us-east-1", vpc, openTimeoutMs: 120001 }),
+    ).toThrow();
+    expect(() =>
+      memorydbKv({ region: "us-east-1", vpc, requestTimeoutMs: 60001 }),
+    ).toThrow();
+  });
   it("configures the MemoryDB token service without ResourceType inputs", () => {
     const created = memorydbKv({ region: "us-east-1", vpc });
     expect(created.config).toMatchObject({

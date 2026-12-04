@@ -90,8 +90,11 @@ kv: elasticacheKv({ // or memorydbKv
   function's own role credentials (a SigV4 presign for `elasticache`, or for `memorydb` with no `ResourceType`),
   uses it as the `AUTH` password over TLS with certificate and host name verification, and reconnects before the 12 hour
   connection limit.
-- Options for both: `name` (prefix of the resource and user names, at most 29 characters, default the stack name) and
-  `keyPrefix`.
+- Options for both: `name` (prefix of the resource and user names, at most 29 characters, default the stack name),
+  `keyPrefix`, and the time limits `requestTimeoutMs` (one command, 1 to 60000, default 5000) and `openTimeoutMs`
+  (opening a connection, the `AUTH` and `HELLO` handshake and cluster discovery included, 1 to 120000, default 10000).
+  The `existing` form takes the time limits too. A command or an open that runs out reports the KV unavailable, and a
+  timed-out write is not retried.
   - ElastiCache: `kmsKeyId` (a customer-managed key for encryption at rest), `maxDataGb` and `maxEcpuPerSecond` (cost
     caps).
   - MemoryDB: `kmsKeyArn`, `nodeType`, `numShards`, `numReplicasPerShard` and `snapshotRetentionLimit`. With zero

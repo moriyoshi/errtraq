@@ -34,6 +34,32 @@ const common = {
    */
   requestTimeoutMs: z.number().int().min(1).max(60000).optional(),
 };
+/**
+ * The TCP time limits, which the managed-server selections (`elasticacheKv`, `memorydbKv`,
+ * `memorystoreKv`) also take and pass through to the runtime config.
+ */
+export const tcpTimeoutFields = {
+  requestTimeoutMs: common.requestTimeoutMs,
+  /**
+   * Time limit in milliseconds of opening a connection: the socket, AUTH, `HELLO` and cluster
+   * discovery together (default 10000). A timeout surfaces as unavailable.
+   */
+  openTimeoutMs: z.number().int().min(1).max(120000).optional(),
+};
+/** The time limits that are set, to spread into a TCP config. */
+export function tcpTimeouts(options: {
+  requestTimeoutMs?: number | undefined;
+  openTimeoutMs?: number | undefined;
+}): { requestTimeoutMs?: number; openTimeoutMs?: number } {
+  return {
+    ...(options.requestTimeoutMs === undefined
+      ? {}
+      : { requestTimeoutMs: options.requestTimeoutMs }),
+    ...(options.openTimeoutMs === undefined
+      ? {}
+      : { openTimeoutMs: options.openTimeoutMs }),
+  };
+}
 export const restConfigSchema = z.strictObject({
   transport: z.literal("rest"),
   /** Base URL of the Upstash-compatible REST endpoint (not a secret). */
@@ -110,6 +136,7 @@ export const tcpConfigSchema = z
     /** Recycle the connection after this long, ahead of the server's 12 h cap; 11 h with `auth`. */
     connectionMaxAgeMs: z.number().int().min(1000).optional(),
     ...common,
+    openTimeoutMs: tcpTimeoutFields.openTimeoutMs,
   })
   .superRefine((value, context) => {
     const issue = (path: string, message: string) =>
@@ -210,7 +237,11 @@ export type RedisRestOptions = Common & {
   transport: "rest";
   endpoint: string;
 };
-export type RedisTcpOptions = Common & { transport: "tcp" };
+export type RedisTcpOptions = Common & {
+  transport: "tcp";
+  /** Time limit of opening a connection in milliseconds (default 10000). */
+  openTimeoutMs?: number;
+};
 export type RedisKvOptions = RedisRestOptions | RedisTcpOptions;
 
 /**
