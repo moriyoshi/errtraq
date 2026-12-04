@@ -288,6 +288,15 @@ test("shows the stack trace and navigates between events", async ({ page }) => {
   await expect(dialog.locator(".code li.current").first()).toContainText(
     "checkout failed",
   );
+  // The context lines are highlighted once their grammar loads.
+  await expect(dialog.locator(".code .hljs-keyword").first()).toBeVisible();
+  // Showing all frames keeps the dialog modal: re-rendering the frames must not detach it
+  // (a detached <dialog> leaves the top layer and drops below the page).
+  await dialog.getByText("Show all frames").click();
+  await expect(dialog.locator(".frames-toggle input")).toBeChecked();
+  await page.waitForTimeout(300);
+  expect(await dialog.evaluate((d) => d.matches(":modal"))).toBe(true);
+  await dialog.getByText("Show all frames").click();
   await expect(
     dialog.getByRole("heading", { name: /Breadcrumbs/ }),
   ).toBeVisible();

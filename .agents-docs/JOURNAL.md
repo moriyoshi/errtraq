@@ -421,3 +421,19 @@ The next command opens a new connection. A refused AUTH still maps to access den
 pending handshake does close the socket. A loopback test proves it, but the test server must `resume()` its sockets:
 a paused socket never reads the FIN, so `server.close()` hangs. `openTimeoutMs` is a transport option only, not in the
 stack config schema.
+
+## 2026-12-04 — UI: stack-trace syntax highlighting, and a resource that unseated the event modal
+
+Context lines are highlighted with highlight.js 11.12.0 (core plus eleven grammars, each a dynamic-import chunk;
+nothing in the main bundle). Shiki was ruled out by the CSP: `style-src 'self'` blocks inline `style` attributes,
+and even Shiki's CSS-variables theme emits them. highlight.js emits classes, coloured by `--syn-*` tokens.
+
+Found: **never read a `createResource` below the issue route's modal.** `FrameRow` first loaded its grammar with
+`createResource`. Clicking "Show all frames" rebuilt the rows, each new resource started pending (even with the
+grammar cached), and the router's Suspense boundary re-rendered `main.page`; Solid's `reconcileArrays` then moved the
+`<dialog>` (remove + insertBefore) to the same place. A moved modal dialog keeps `open` but leaves the top layer, so
+it became `position: absolute` below the page. A plain signal set from the promise fixed it; the stack-trace e2e test
+now clicks the label and asserts `:modal` (fails on the resource version, passes on the signal one).
+
+Also: the long-running `vite dev` on 5173 stopped noticing file edits partway through, so a browser A/B against it
+served stale modules. A fresh build plus the e2e runner was the reliable check.

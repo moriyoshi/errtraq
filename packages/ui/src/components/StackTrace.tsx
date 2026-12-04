@@ -1,4 +1,5 @@
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import type { HLJSApi } from "highlight.js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { display, type ExceptionValue, type Frame } from "../api/entries";
 import {
   contextLines,
@@ -17,7 +18,13 @@ function FrameRow(props: { frame: Frame; platform?: string | null }) {
     open() && lines().length > 0
       ? languageFor(props.frame, props.platform)
       : null;
-  const [highlighter] = createResource(language, loadHighlighter);
+  // A plain signal, not createResource: a pending resource suspends the route's Suspense
+  // boundary, which detaches the event modal's <dialog> and drops it out of the top layer.
+  const [highlighter, setHighlighter] = createSignal<HLJSApi | null>(null);
+  createEffect(() => {
+    const lang = language();
+    if (lang) void loadHighlighter(lang).then((h) => setHighlighter(() => h));
+  });
   const html = createMemo(() => {
     const hljs = highlighter();
     const lang = language();
