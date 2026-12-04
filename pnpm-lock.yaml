@@ -771,6 +771,9 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
+      pg:
+        specifier: 8.16.3
+        version: 8.16.3
     devDependencies:
       '@moriyoshi/errtraq-core':
         specifier: workspace:*
@@ -778,6 +781,9 @@ importers:
       '@moriyoshi/errtraq-testing':
         specifier: workspace:*
         version: link:../testing
+      '@types/pg':
+        specifier: 8.15.6
+        version: 8.15.6
 
   packages/core:
     dependencies:

@@ -62,14 +62,16 @@
     "@moriyoshi/errtraq-token-client": "workspace:*",
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "esbuild": "0.28.2",
-    "fflate": "0.8.2"
+    "fflate": "0.8.2",
+    "pg": "8.16.3"
   },
   "peerDependencies": {
     "@moriyoshi/errtraq-core": "workspace:^"
   },
   "devDependencies": {
     "@moriyoshi/errtraq-core": "workspace:*",
-    "@moriyoshi/errtraq-testing": "workspace:*"
+    "@moriyoshi/errtraq-testing": "workspace:*",
+    "@types/pg": "8.15.6"
   },
   "repository": {
     "type": "git",

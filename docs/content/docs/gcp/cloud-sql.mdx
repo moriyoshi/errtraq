@@ -90,10 +90,49 @@ tier. The default is unchanged.
 ## Removing a stack
 
 Cloud SQL refuses to delete an IAM database user that still owns objects or holds privileges, so `terraform destroy`
-fails on the bootstrap user, which owns the migrated tables. Before removing a stack or a function from an instance
-you keep, retire those users first: reassign or drop what they own and revoke their grants and default privileges in
-every database, then apply the Terraform change. Do not run `DROP OWNED` or `REASSIGN OWNED` without checking
-exactly what they affect.
+fails on the bootstrap user, which owns the migrated tables. Before changing the instance, removing a function or
+destroying a stack on an instance you keep, retire each affected user with `errtraq cloudsql retire-user`, then apply
+the Terraform change. Stop the functions and migrations that use the user first: the command refuses while the user has
+an open session.
 
-For a disposable instance whose data you do not need, delete the instance first, remove the `google_sql_user`
-resources of that instance from the Terraform state (`terraform state rm`), and then destroy.
+```text
+export ERRTRAQ_CLOUDSQL_ADMIN_USER=<built-in administrator>
+export ERRTRAQ_CLOUDSQL_ADMIN_PASSWORD=<its password>
+errtraq cloudsql retire-user --instance proj:europe-west1:db \
+  --user errtraq-bootstrap@proj.iam --owner <stable owner role> \
+  --host 127.0.0.1                       # the Cloud SQL Auth Proxy on your machine
+errtraq cloudsql retire-user ... --execute
+```
+
+Without `--execute` the command is a dry run: it reads the instance and the users through the Cloud SQL Admin API
+(with your Google application default credentials) and the catalogs of every database that holds a dependency on the
+user, prints what it found and the plan, and changes nothing. With `--execute` it runs, in this order and database by
+database, in one transaction each:
+
+1. `REASSIGN OWNED BY "<user>" TO "<owner>"`, so the data survives under the owner you chose;
+2. a check that the user owns nothing there any more (otherwise it rolls back and stops);
+3. `DROP OWNED BY "<user>"`, which, because of the check, only revokes the remaining grants and default privileges
+   (including those other owners granted, and the `CONNECT` on the database) and drops no object.
+
+It then checks that no database holds any dependency on the user and that it has no open session, and only then
+deletes the Cloud SQL user through the Admin API (use `--keep-user` to leave that to Terraform). Every step is
+idempotent, so a run that stopped part-way can be repeated. The command never uses `CASCADE`.
+
+It refuses, and changes nothing, when it cannot prove the run safe: the instance is missing, not runnable or not
+PostgreSQL; `--host` is neither a loopback address (an Auth Proxy) nor the instance's own address or DNS name (any
+other host also needs `--ca-file`, the server CA in PEM, and `--server-name`, because the connection is always
+verified); the Cloud SQL user is missing or is a built-in user; the role is absent on the connected server, or present
+there but not among the Cloud SQL users; the role is a superuser; the new owner does not exist, equals the user, or
+lacks `CREATE` on a schema that holds the user's tables; the administrator holds neither superuser rights nor the
+privileges of both roles (`GRANT` the membership yourself first: Cloud SQL's administrator is not a superuser); the user
+has open sessions; the server is a read replica; or a database that holds a dependency cannot be connected to.
+
+The administrator login (a built-in user in `cloudsqlsuperuser`) comes from the two environment variables only, never
+from a flag, and neither it nor a driver message is printed: a failed database step reports its name and SQLSTATE.
+The command has not yet been run against a real Cloud SQL instance. In particular, whether the Cloud SQL
+administrator may hold the privileges of an IAM user on your PostgreSQL version is for you to confirm on a disposable
+instance first; the command only checks and refuses.
+
+Future migrations and grants must run as the new owner (or with enough ownership privileges), so choose a stable owner
+role first. For a disposable instance whose data you do not need, delete the instance first, remove the
+`google_sql_user` resources of that instance from the Terraform state (`terraform state rm`), and then destroy.

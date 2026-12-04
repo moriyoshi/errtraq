@@ -13,9 +13,10 @@ errtraq token fetch --method aws-iam --token-url <url> [--region <region>] [--sc
 errtraq token fetch --method client-secret --token-url <url> --client-id <id> --secret-env <NAME> [--scope <scope>]...
 errtraq token secret generate
 errtraq token purge-legacy --stack <file> --org <slug> [--execute]
+errtraq cloudsql retire-user --instance <project:region:instance> --user <name>@<project>.iam --owner <role> --host <host> [--port <n>] [--maintenance-database <name>] [--ca-file <pem> --server-name <name>] [--keep-user] [--execute]
 ```
 
-`<spec>` is `aws-kms:<key ARN>` or `gcp-kms:<key version name>`: the key stays in the KMS and the CLI signs through it. `--stack <file>` is required for every command except `keys` and `token fetch`. Each flag may be given once. Errors print with the project root and
+`<spec>` is `aws-kms:<key ARN>` or `gcp-kms:<key version name>`: the key stays in the KMS and the CLI signs through it. `--stack <file>` is required for every command except `keys`, `token fetch` and `cloudsql`. Each flag may be given once. Errors print with the project root and
 home directory scrubbed from paths.
 
 ## Commands
@@ -35,6 +36,7 @@ home directory scrubbed from paths.
 | `token secret generate` | Print a new random client secret (once) and the `secretHash` for `tokenIssuer.clients[].auth` (`client_secret` method). Nothing is written to disk. |
 | `token purge-legacy` | List, or with `--execute` delete, the inert API-token records that DynamoDB and Firestore stores kept from before the JWT-only API. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
+| `cloudsql retire-user` | Retire a Cloud SQL IAM database user before Terraform deletes it: reassign what it owns, revoke its grants, then delete it. A dry run unless `--execute`. See [Cloud SQL](/docs/gcp/cloud-sql#removing-a-stack). |
 
 ## Flags
 
@@ -67,6 +69,14 @@ home directory scrubbed from paths.
 | `--secret-env <NAME>` | `token fetch --method client-secret` | The environment variable that holds the client secret; there is deliberately no flag for the secret itself. |
 | `--region <region>` | `token fetch --method aws-iam` | The STS region to sign for; one the issuer lists in `awsIam.stsRegions`. Default `AWS_REGION`, then the profile's region. |
 | `--execute` | `token purge-legacy` | Delete the listed records. Without it the command only lists (counts and token ids, never hashes). |
+| `--instance <project:region:instance>` | `cloudsql retire-user` | The Cloud SQL instance (its connection name). |
+| `--user <name>@<project>.iam` | `cloudsql retire-user` | The IAM database user to retire. |
+| `--owner <role>` | `cloudsql retire-user` | The existing role that takes over the user's objects. There is no default. |
+| `--host <host>`, `--port <n>` | `cloudsql retire-user` | Where the administrator connects: `127.0.0.1` for the Cloud SQL Auth Proxy, else the instance's address or DNS name (port default 5432). |
+| `--ca-file <pem>`, `--server-name <name>` | `cloudsql retire-user` | The instance's server CA and the name to verify; required unless the host is loopback. |
+| `--maintenance-database <name>` | `cloudsql retire-user` | The database for the instance-wide inventory (default `postgres`). |
+| `--keep-user` | `cloudsql retire-user` | Do not delete the Cloud SQL user at the end; leave it to Terraform. |
+| `--execute` | `cloudsql retire-user` | Apply the plan. Without it the command prints the inventory and the plan and changes nothing. |
 | `--scope <scope>` | `token fetch` | Scopes to request (a subset of the client's); repeatable; default the client's whole ceiling. |
 | `--scope <scope>` | `token mint` | `event:read`, `event:write`, `erasure:read`, `erasure:write`, `alerts:read` or `alerts:write`; repeatable, default `event:read` and `event:write`. The erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `token mint` | `30m`, `12h`, `7d` or seconds; default 1 hour, capped by the issuer's `maxLifetimeSec`. |
@@ -102,6 +112,7 @@ purge". It is idempotent: a second run finds nothing.
 | --- | --- | --- |
 | `ERRTRAQ_HOST`, `ERRTRAQ_PORT`, `ERRTRAQ_DATA_DIR` | `dev` | Listen address and data location of the local stack. |
 | `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS operator commands | Operator credentials. See [plan and apply](/docs/aws/apply). |
+| `ERRTRAQ_CLOUDSQL_ADMIN_USER`, `ERRTRAQ_CLOUDSQL_ADMIN_PASSWORD` | `cloudsql retire-user` | A built-in Cloud SQL administrator (a member of `cloudsqlsuperuser`). There is deliberately no flag for the password. The Admin API calls use Google application default credentials. |
 | `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | direct operator commands | Deployed binding names. `validate` lists the ones a stack needs. |
 
 The CLI requires Node.js `^22.18.0` or `>=23.6.0`.
