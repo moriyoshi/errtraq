@@ -1,0 +1,447 @@
+---
+# Source: errtraq/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+automountServiceAccountToken: false
+
+---
+# Source: errtraq/charts/nats/templates/nats.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-nats
+  labels:
+    app.kubernetes.io/name: nats
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: nats
+    app.kubernetes.io/instance: errtraq-ci
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+---
+# Source: errtraq/charts/postgresql/templates/postgresql.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-postgresql
+  labels:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/instance: errtraq-ci
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+---
+# Source: errtraq/charts/valkey/templates/valkey.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-valkey
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: errtraq-ci
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: valkey
+---
+# Source: errtraq/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+
+---
+# Source: errtraq/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errtraq-ci-ingest
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: ingest
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: errtraq
+      app.kubernetes.io/instance: errtraq-ci
+      app.kubernetes.io/component: ingest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: errtraq
+        app.kubernetes.io/instance: errtraq-ci
+        app.kubernetes.io/component: ingest
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/version: "0.0.0"
+        helm.sh/chart: errtraq-0.1.0
+    spec:
+      serviceAccountName: errtraq-ci-ingest
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: errtraq
+              app.kubernetes.io/instance: errtraq-ci
+              app.kubernetes.io/component: ingest
+      containers:
+        - name: ingest
+          image: "registry.example.com/errtraq/errtraq:dev"
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/ingest/index.mjs
+          env:
+            - name: ERRTRAQ_HOST
+              value: "0.0.0.0"
+            - name: ERRTRAQ_PORT
+              value: "8080"
+            - name: ERRTRAQ_HEALTH_PORT
+              value: "8081"
+            - name: ERRTRAQ_LOG_LEVEL
+              value: "debug"
+            - name: ERRTRAQ_QUEUE_SHARED_NATS_STREAM
+              value: "shared"
+            - name: ERRTRAQ_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: errtraq-ci-inline
+                  key: ERRTRAQ_DATABASE_URL
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+
+---
+# Source: errtraq/charts/nats/templates/nats.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: errtraq-ci-nats
+  labels:
+    app.kubernetes.io/name: nats
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  serviceName: errtraq-ci-nats
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nats
+      app.kubernetes.io/instance: errtraq-ci
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nats
+        app.kubernetes.io/instance: errtraq-ci
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nats
+          image: "nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6"
+          # auth.enabled=false: any client that reaches the port has full access. Development only.
+          command: ["sh", "-c", "exec nats-server -js -sd /data -a 0.0.0.0 -p 4222"]
+          ports:
+            - name: client
+              containerPort: 4222
+          readinessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 5
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+
+---
+# Source: errtraq/charts/postgresql/templates/postgresql.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: errtraq-ci-postgresql
+  labels:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  serviceName: errtraq-ci-postgresql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgresql
+      app.kubernetes.io/instance: errtraq-ci
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgresql
+        app.kubernetes.io/instance: errtraq-ci
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          image: "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94"
+          env:
+            - name: POSTGRES_DB
+              value: "errtraq"
+            - name: POSTGRES_USER
+              value: "errtraq"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: quickstart-postgresql
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+
+---
+# Source: errtraq/charts/valkey/templates/valkey.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: errtraq-ci-valkey
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: errtraq-ci
+spec:
+  serviceName: errtraq-ci-valkey
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+      app.kubernetes.io/instance: errtraq-ci
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valkey
+        app.kubernetes.io/instance: errtraq-ci
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: "valkey/valkey:8.1-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc"
+          command: ["sh", "-c", "exec valkey-server --requirepass \"$VALKEY_PASSWORD\" --dir /data --appendonly no"]
+          env:
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: quickstart-valkey
+                  key: password
+          ports:
+            - name: valkey
+              containerPort: 6379
+          readinessProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 5
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+# Source: errtraq/templates/secret-inline.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: errtraq-ci-inline
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+type: Opaque
+stringData:
+  ERRTRAQ_DATABASE_URL: "inline-canary-not-a-secret"
+

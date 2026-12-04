@@ -66,3 +66,10 @@ The chart vendors small Postgres, Valkey and NATS charts as dependencies for try
 default and they are not for production: one replica, no backups, no TLS. Each reads its password or token from a Secret
 you create first, so no credential is ever in a values file. See `infra/helm/errtraq/ci/quickstart.values.yaml` and the
 chart README.
+
+For a throwaway development cluster the vendored NATS can also run with no authentication at all: set
+`nats.auth.enabled: false` (and no `nats.auth.existingSecret`), and use `auth: "none"` on `natsQueue` and `natsKv`, so no pod
+holds a NATS credential. This is for development only: anything that can reach the NATS port has full access. The chart
+renders it only with `global.environment: development`, refuses it together with `nats.auth.existingSecret`, and the
+`production` environment refuses the vendored NATS altogether. Leaving authentication on (the default) without the Secret is
+still refused. See `infra/helm/errtraq/ci/quickstart-nats-noauth.values.yaml`.

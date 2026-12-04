@@ -75,6 +75,12 @@ backups, no TLS, no upgrade path. Each takes its password or token from a Secret
 (`<name>.auth.existingSecret`), so no credential is ever a value. Use a managed or operated service for anything that
 matters. `ci/quickstart.values.yaml` shows them together; they need `global.environment: development`.
 
+The NATS subchart can also run with no authentication: `nats.auth.enabled: false` with no `nats.auth.existingSecret`
+(`ci/quickstart-nats-noauth.values.yaml`). **Development only**: any client that reaches the port has full access. It
+renders only with `global.environment: development`; with `enabled: false` plus an `existingSecret`, a non-boolean
+`enabled`, or authentication left on without a Secret, the render fails. The stack then uses `auth: "none"` on `natsQueue`
+and `natsKv`, so the generated values name no NATS Secret key and no pod holds a NATS credential.
+
 A `pre-install` hook runs before the subcharts exist, so with them set `bootstrap.hook: false`: the bootstrap Job
 is then an ordinary release resource (named per revision, garbage-collected after `bootstrap.ttlSecondsAfterFinished`)
 that retries until the database answers. Once the services exist, `bootstrap.hook: true` (the default) is the form

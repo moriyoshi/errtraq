@@ -3,7 +3,11 @@
 enabled: false
 image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
 # The Secret you create first: kubectl create secret generic <name> --from-literal=<key>=<token>
+# `enabled: false` is the explicit opt-out: a server with no authentication at all, so anything that
+# can reach the port has full access. DEVELOPMENT ONLY: it needs global.environment=development, takes
+# no existingSecret, and the errtraq stack must then use `auth: "none"` on queue-nats / kv-nats.
 auth:
+  enabled: true
   existingSecret: ""
   secretKey: token
 persistence:

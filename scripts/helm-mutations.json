@@ -237,5 +237,12 @@
     "find": "{{- if eq .Values.issuer.tls.expose \"tls-route\" }}",
     "replace": "{{- if eq .Values.issuer.tls.expose \"never\" }}",
     "fixture": "issuer-mtls-gateway"
+  },
+  {
+    "name": "nats-noauth-keeps-a-credential",
+    "file": "charts/nats/templates/nats.yaml",
+    "find": "-a 0.0.0.0 -p 4222\"]",
+    "replace": "-a 0.0.0.0 -p 4222 --auth secret\"]",
+    "fixture": "quickstart-nats-noauth"
   }
 ]

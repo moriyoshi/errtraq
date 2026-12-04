@@ -1,0 +1,13 @@
+# Layered on quickstart.values.yaml: the quick-start NATS server with no authentication at all
+# (`nats.auth.enabled: false`, development only), and an errtraq pod that holds no NATS credential,
+# as the generated values are for a stack with `auth: "none"` on queue-nats and kv-nats: the env
+# stream binding is there, no `ERRTRAQ_NATS_CREDENTIALS` key is in `secrets`.
+nats:
+  auth:
+    enabled: false
+    existingSecret: ""
+workloads:
+  ingest:
+    env:
+      ERRTRAQ_LOG_LEVEL: debug
+      ERRTRAQ_QUEUE_SHARED_NATS_STREAM: shared

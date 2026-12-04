@@ -54,6 +54,13 @@ const fixtures = [
     production: true,
   },
   { name: "quickstart", files: ["quickstart"], production: false },
+  // The same quick start with an unauthenticated NATS server (nats.auth.enabled=false, development
+  // only) and no NATS credential on any errtraq pod.
+  {
+    name: "quickstart-nats-noauth",
+    files: ["quickstart", "quickstart-nats-noauth"],
+    production: false,
+  },
   // The token issuer as its own Deployment, Service and host; nothing cloud specific.
   {
     name: "issuer",
@@ -196,6 +203,26 @@ const negatives = [
     expect: "secretName or configMapName, not both",
   },
   {
+    name: "nats-auth-without-secret",
+    files: ["quickstart", "negative/nats-auth-without-secret"],
+    expect: "nats.auth.existingSecret is required",
+  },
+  {
+    name: "nats-noauth-with-secret",
+    files: ["quickstart", "negative/nats-noauth-with-secret"],
+    expect: "takes no nats.auth.existingSecret",
+  },
+  {
+    name: "nats-noauth-outside-development",
+    files: ["quickstart", "negative/nats-noauth-staging"],
+    expect: "needs global.environment=development",
+  },
+  {
+    name: "nats-auth-not-a-bool",
+    files: ["quickstart", "negative/nats-auth-not-bool"],
+    expect: "nats.auth.enabled must be true or false",
+  },
+  {
     name: "empty-config-reference",
     files: ["generated-split", "overlay-production", "negative/empty-env"],
     expect: "is empty",
@@ -320,6 +347,7 @@ export function assertRendered(text, valuesFiles, { production }) {
     }
   }
   failures.push(...assertRoleUsers({ pods, podOf, values }));
+  failures.push(...assertNatsAuth({ objects, values, byKind, pods, podOf }));
   const sharedAnnotations = values.serviceAccount?.annotations ?? {};
   const issuerAnnotations = values.issuer?.serviceAccount?.annotations ?? {};
   for (const account of byKind("ServiceAccount")) {
@@ -695,6 +723,57 @@ export function assertArchive({ objects, values, byKind, pods, podOf }) {
  * identifier nor as the Secret key. Only the bootstrap workload may hold both (it provisions the
  * users) and it must then hold every role credential.
  */
+/**
+ * The quick-start NATS server and the credential it implies (nats.auth.enabled). Authenticated
+ * (the default): the server is started with --auth from a Secret reference. Opted out
+ * (`enabled: false`, development only): no --auth, no credential env, no Secret reference on the
+ * server, and no errtraq pod and no Secret object carries a NATS credential. The server takes its
+ * settings from flags (there is no config file), so "no authorization block" is "no --auth flag".
+ */
+export function assertNatsAuth({ values, byKind, pods, podOf }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const server = byKind("StatefulSet").find(
+    (item) => item.metadata.labels?.["app.kubernetes.io/name"] === "nats",
+  );
+  if (!values.nats?.enabled) {
+    if (server) fail("the NATS server is rendered while nats.enabled is off");
+    return failures;
+  }
+  if (!server) return ["nats.enabled is on and no NATS StatefulSet rendered"];
+  const containers = server.spec.template.spec.containers;
+  const command = containers.flatMap((c) => c.command ?? []).join(" ");
+  const env = containers.flatMap((c) => c.env ?? []);
+  const secretRefs = JSON.stringify(containers).includes("secretKeyRef");
+  if (values.nats.auth?.enabled === false) {
+    if (/--auth|--user|--pass|authorization|--config/.test(command))
+      fail(`the unauthenticated NATS server has an auth flag: ${command}`);
+    if (env.length || secretRefs)
+      fail("the unauthenticated NATS server has env or a Secret reference");
+    // The errtraq side: no pod holds a NATS credential, whatever the source.
+    for (const item of pods)
+      for (const container of podOf(item).spec.containers)
+        for (const entry of container.env ?? [])
+          if (/NATS.*(CREDENTIALS|TOKEN|PASSWORD|USER)/i.test(entry.name))
+            fail(
+              `${item.kind}/${item.metadata.name}: ${entry.name} on a NATS server without authentication`,
+            );
+    for (const secret of byKind("Secret"))
+      for (const key of Object.keys({
+        ...secret.data,
+        ...secret.stringData,
+      }))
+        if (/NATS/i.test(key))
+          fail(`Secret/${secret.metadata.name} carries ${key}`);
+  } else {
+    if (!/--auth "\$NATS_TOKEN"/.test(command))
+      fail("the NATS server does not start with --auth from its token");
+    if (!env.some((e) => e.name === "NATS_TOKEN" && e.valueFrom?.secretKeyRef))
+      fail("the NATS token does not come from a Secret reference");
+  }
+  return failures;
+}
+
 export function assertRoleUsers({ pods, podOf, values }) {
   const failures = [];
   const bootstrap = values.bootstrap?.workload;

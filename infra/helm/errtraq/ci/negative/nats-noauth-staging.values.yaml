@@ -1,0 +1,7 @@
+# The unauthenticated server is for development only.
+global:
+  environment: staging
+nats:
+  auth:
+    enabled: false
+    existingSecret: ""

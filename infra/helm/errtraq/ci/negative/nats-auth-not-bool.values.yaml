@@ -1,0 +1,5 @@
+# A string is neither on nor off: it must not read as "off".
+nats:
+  auth:
+    enabled: "false"
+    existingSecret: ""
