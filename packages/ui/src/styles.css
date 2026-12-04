@@ -127,6 +127,8 @@ h4 {
 
 .topbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   align-items: center;
   justify-content: space-between;
   padding: 0.6rem 1.25rem;
@@ -902,20 +904,6 @@ select {
   }
 }
 
-@media (max-width: 640px) {
-  .issue-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .issue-row.has-select {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
-  .issue-row .when {
-    grid-column: 1 / -1;
-  }
-}
-
 /* Issue list: selection, focused row, bulk actions. */
 .issue-row.has-select {
   grid-template-columns: auto minmax(0, 1fr) 7.5rem 5rem 4rem 9rem;
@@ -1230,6 +1218,11 @@ button.link.tag-value.active {
   min-width: 42rem;
 }
 
+/* Wide enough that the issue titles do not wrap a few letters to a line; `.scroll-x` scrolls it. */
+.project-events-table {
+  min-width: 42rem;
+}
+
 .issue-events-table th:nth-child(1) {
   width: 10rem;
 }
@@ -1445,5 +1438,104 @@ dialog.event-modal[open] {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     gap: 1rem;
     align-items: start;
+  }
+}
+
+/* Phones. Last in the file so these win over the wide-screen rules of the same specificity. */
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0.5rem 1rem;
+  }
+
+  .header-tools {
+    margin-right: 0;
+  }
+
+  /* The signed-in identity takes its own row under the brand and tools. */
+  .identity {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .identity > .link {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+
+  .page {
+    padding: 1rem;
+  }
+
+  /* Two lines per issue: the title and count, then the times, sparkline and level. */
+  .issue-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "main main num"
+      "when spark level";
+    gap: 0.4rem 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .issue-row.has-select {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "check main main num"
+      ". when spark level";
+  }
+
+  .issue-row > .row-check {
+    grid-area: check;
+  }
+
+  .issue-row > .issue-main {
+    grid-area: main;
+  }
+
+  .issue-row > .num {
+    grid-area: num;
+  }
+
+  .issue-row > .when {
+    grid-area: when;
+  }
+
+  .issue-row > .spark-cell {
+    grid-area: spark;
+  }
+
+  .issue-row > .level {
+    grid-area: level;
+  }
+
+  .event-filter-add {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .event-filter-add input:not([type="checkbox"]) {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+
+  .kv th {
+    width: 7rem;
+  }
+
+  /* The event sheet spans the screen; its header wraps the navigation under the title. */
+  dialog.event-modal {
+    width: 100vw;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+
+  .event-modal-head {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .event-modal-content {
+    padding: 0.75rem;
   }
 }

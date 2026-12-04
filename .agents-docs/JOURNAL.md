@@ -469,3 +469,17 @@ two touched the same files; Claude reviewed and committed each.
   worktree).
 - Found: `scripts/check-layering.mjs` checks only TypeScript's root files, so imports reached through another file are
   never checked (tracked).
+
+## 2026-12-04 — UI: phone layout, and a breakpoint the cascade overrode
+
+- At 390px every page scrolled sideways: the header did not wrap (the identity row ran ~120px past the edge), and the
+  issue list put titles one letter to a line. The old `@media (max-width: 640px)` block for `.issue-row.has-select`
+  came *before* the desktop `.issue-row.has-select` rule of equal specificity, so the desktop six-column grid won on
+  phones whenever the user could write. Phone rules now live in one `@media (max-width: 640px)` block at the very end
+  of `styles.css`; keep new narrow-screen overrides there rather than next to the rule they override.
+- Phone issue rows use named grid areas (title and count, then times, sparkline and level). The project events table
+  got the same `min-width: 42rem` as the issue's events table, so it scrolls inside `.scroll-x` instead of squeezing
+  the Issue column. The event modal spans the screen below 640px.
+- How it was checked: a throwaway Playwright spec under `.agents-workspace/tmp` that reuses `e2e/global-setup.ts`,
+  screenshots each route, and reports `scrollWidth` against the viewport; 390 and 720 wide both report no page
+  overflow. The keyboard-neighbour e2e flake showed up once more in a full run and passed on the rerun.
