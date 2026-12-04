@@ -25,7 +25,7 @@ describe("identityLabel", () => {
     );
   });
   it("labels the principal kind", () => {
-    expect(identityLabel({ kind: "errtraq" }).badge).toBe("errtraq");
+    expect(identityLabel({ kind: "errtraq" }).badge).toBe("Errtraq");
     expect(identityLabel({ kind: "oidc" }).badge).toBe("SSO");
     expect(identityLabel({ kind: "proxy" }).badge).toBe("proxy");
     expect(identityLabel({ kind: "other" }).badge).toBe("other");

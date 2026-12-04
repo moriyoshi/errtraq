@@ -15,7 +15,7 @@ export interface IdentityLabel {
 }
 
 const BADGES: Record<string, string> = {
-  errtraq: "errtraq",
+  errtraq: "Errtraq",
   oidc: "SSO",
   proxy: "proxy",
 };

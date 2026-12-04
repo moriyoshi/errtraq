@@ -759,7 +759,7 @@ test("a 401 returns to the login page and logout clears the session", async ({
   await login(page);
   const who = page.locator(".identity");
   await expect(who).toContainText("errtraq-dev-cli");
-  await expect(who.locator(".identity-kind")).toHaveText("errtraq");
+  await expect(who.locator(".identity-kind")).toHaveText("Errtraq");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect(
