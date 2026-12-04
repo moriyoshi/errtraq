@@ -25,6 +25,7 @@ describe("grouping and event normalization", () => {
     };
     const result = await normalizeEvent(project, eventId, now, payload);
     expect(result.event.tags).toEqual({
+      browser: "Chrome 1",
       "browser.name": "Chrome",
       "os.name": "Linux",
       "runtime.name": "Node",
@@ -34,6 +35,60 @@ describe("grouping and event normalization", () => {
     expect(
       (await normalizeEvent(project, eventId, now, payload)).event.tags,
     ).toEqual(result.event.tags);
+  });
+  it("derives Sentry's version, rooted, build and device tags outside the facet allow-list", async () => {
+    const result = await normalizeEvent(project, eventId, now, {
+      tags: { browser: "old", "os.rooted": "old", device: "old" },
+      contexts: {
+        browser: { name: "Chrome", version: " 120.0.0 " },
+        os: {
+          name: "Windows",
+          version: "10",
+          rooted: false,
+          build: "19045",
+          kernel_version: "ignored",
+        },
+        runtime: { name: "node", version: "v22.1.0" },
+        device: { name: "Alice's phone", model: "Pixel 8", family: "Pixel" },
+      },
+    });
+    expect(result.event.tags).toEqual({
+      browser: "Chrome 120.0.0",
+      "browser.name": "Chrome",
+      os: "Windows 10",
+      "os.name": "Windows",
+      "os.rooted": "no",
+      "os.build": "19045",
+      runtime: "node v22.1.0",
+      "runtime.name": "node",
+      device: "Pixel 8",
+      "device.family": "Pixel",
+    });
+    expect(facetsOf(result.event).map((f) => f.key)).toEqual([
+      "level",
+      "browser.name",
+      "os.name",
+      "runtime.name",
+    ]);
+    const rooted = await normalizeEvent(project, eventId, now, {
+      contexts: { os: { rooted: true } },
+    });
+    expect(rooted.event.tags).toEqual({ "os.rooted": "yes" });
+  });
+  it("omits the combined tags when a part is missing or not a string", async () => {
+    const result = await normalizeEvent(project, eventId, now, {
+      contexts: {
+        browser: { name: "Firefox" },
+        os: { version: "14", build: 5, rooted: "yes" },
+        runtime: { name: "  ", version: "1" },
+        device: { model: " ", family: 3 },
+      },
+    });
+    expect(result.event.tags).toEqual({ "browser.name": "Firefox" });
+    const alias = await normalizeEvent(project, eventId, now, {
+      contexts: { d: { type: "device", model: "iPhone14,2" } },
+    });
+    expect(alias.event.tags).toEqual({ device: "iPhone14,2" });
   });
   it("selects typed aliases only when unambiguous and honours standard context types", async () => {
     const result = await normalizeEvent(project, eventId, now, {

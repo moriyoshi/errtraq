@@ -19,6 +19,40 @@ function object(value: unknown): Obj {
 function string(value: unknown): string | undefined {
   return typeof value === "string" && value.length ? value : undefined;
 }
+function text(value: unknown): string | undefined {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return trimmed || undefined;
+}
+/**
+ * The tags Sentry derives from a context (its `iter_tags`). `name version`
+ * needs both parts, so a missing version drops `browser` but keeps
+ * `browser.name`. `device` is the model, never the device's own name, which can
+ * be personal data. `os.rooted` renders a boolean as yes or no.
+ */
+function contextTags(
+  kind: "browser" | "os" | "runtime" | "device",
+  context: Obj,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (kind === "device") {
+    const model = text(context.model);
+    if (model) out.device = model;
+    const family = text(context.family);
+    if (family) out["device.family"] = family;
+    return out;
+  }
+  const name = text(context.name);
+  const version = text(context.version);
+  if (name) out[`${kind}.name`] = name;
+  if (name && version) out[kind] = `${name} ${version}`;
+  if (kind === "os") {
+    if (typeof context.rooted === "boolean")
+      out["os.rooted"] = context.rooted ? "yes" : "no";
+    const build = text(context.build);
+    if (build) out["os.build"] = build;
+  }
+  return out;
+}
 function truncateOptional(value: string | undefined): string | undefined {
   return value === undefined ? undefined : truncateIndexedText(value);
 }
@@ -199,8 +233,10 @@ export async function normalizeEvent(
         tags[key] = String(value);
   // Prefer the standard context; an unambiguous typed alias is a fallback.
   // Context-derived values, like Sentry's interface tags, replace SDK tags.
+  // Only the `*.name` tags of browser, os and runtime are facets; the others
+  // (see `contextTags`) stay on the event and are never counted.
   const contexts = object(event.contexts);
-  for (const kind of ["browser", "os", "runtime"] as const) {
+  for (const kind of ["browser", "os", "runtime", "device"] as const) {
     const standard = object(contexts[kind]);
     const matches = Object.entries(contexts)
       .filter(([key, value]) => key !== kind && object(value).type === kind)
@@ -212,8 +248,7 @@ export async function normalizeEvent(
         : matches.length === 1
           ? matches[0]
           : undefined;
-    const name = string(selected?.name)?.trim();
-    if (name) tags[`${kind}.name`] = name;
+    if (selected) Object.assign(tags, contextTags(kind, selected));
   }
   const serverName = string(event.server_name);
   if (serverName) tags.server_name = serverName;
