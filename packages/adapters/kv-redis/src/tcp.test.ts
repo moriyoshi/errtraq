@@ -16,6 +16,7 @@ import {
 } from "./stack.js";
 import {
   create,
+  DEFAULT_OPEN_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   nodeRedisClient,
   type TcpClientLike,
@@ -779,5 +780,82 @@ describe("TCP transport: per-command timeout", () => {
       expect(seen).toEqual(["EVAL", "GET"]);
       await transport.close();
     }, 10000);
+    it("bounds a handshake the server never answers, and reconnects on the next command", async () => {
+      let accepted = 0;
+      let closed = 0;
+      // Reads (and drops) the handshake so the client's FIN arrives, but never answers it.
+      server = createServer((socket) => {
+        accepted++;
+        socket.on("error", () => {});
+        socket.on("close", () => closed++);
+        socket.resume();
+      });
+      await new Promise<void>((resolve) =>
+        (server as Server).listen(0, "127.0.0.1", resolve),
+      );
+      const url = `redis://127.0.0.1:${((server as Server).address() as { port: number }).port}`;
+      const transport = new TcpTransport({
+        url: async () => url,
+        openTimeoutMs: 200,
+        connect: nodeRedisClient,
+      });
+      const kv = new RedisKV({ transport });
+      const started = Date.now();
+      const error = await kv.get("a").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(KVUnavailableError);
+      expect(String((error as Error).cause)).toMatch(/connect timed out/);
+      expect(Date.now() - started).toBeLessThan(2000);
+      await expect(kv.get("a")).rejects.toBeInstanceOf(KVUnavailableError);
+      expect(accepted).toBe(2);
+      // Each timed-out connection was torn down, not left open on the server.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(closed).toBe(2);
+      await transport.close();
+    }, 10000);
+  });
+});
+
+describe("TCP transport: open timeout", () => {
+  it("is the socket's limit plus one command's by default", () => {
+    expect(DEFAULT_OPEN_TIMEOUT_MS).toBe(5000 + DEFAULT_REQUEST_TIMEOUT_MS);
+  });
+  it("destroys a connection whose connect never settles, and every waiting command fails", async () => {
+    const stuck = client(() => "v");
+    stuck.connect = () => new Promise(() => {});
+    const fresh = client(() => "v");
+    const clients = [stuck, fresh];
+    const transport = new TcpTransport({
+      url: async () => "redis://host",
+      openTimeoutMs: 20,
+      connect: () => clients.shift() as TcpClientLike,
+    });
+    const kv = new RedisKV({ transport });
+    const results = await Promise.allSettled([kv.get("a"), kv.get("b")]);
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      expect((result as PromiseRejectedResult).reason).toBeInstanceOf(
+        KVUnavailableError,
+      );
+    }
+    expect(stuck.destroyed).toBe(1);
+    expect(stuck.sent).toEqual([]);
+    expect(await kv.get("a")).toBe("v");
+    expect(fresh.sent).toEqual([["GET", "a"]]);
+  });
+  it("keeps a refused AUTH access denied rather than a timeout", async () => {
+    const transport = new TcpTransport({
+      url: async () => "redis://host",
+      openTimeoutMs: 1000,
+      connect: () => {
+        const fake = client(() => "v");
+        fake.connect = async () => {
+          throw new ErrorReply("WRONGPASS invalid username-password pair");
+        };
+        return fake;
+      },
+    });
+    await expect(new RedisKV({ transport }).get("a")).rejects.toBeInstanceOf(
+      KVAccessDeniedError,
+    );
   });
 });

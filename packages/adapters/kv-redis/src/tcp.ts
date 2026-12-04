@@ -87,6 +87,11 @@ export interface TcpTransportOptions {
   now?: () => number;
   /** Time limit of one command in milliseconds (default `DEFAULT_REQUEST_TIMEOUT_MS`). */
   requestTimeoutMs?: number;
+  /**
+   * Time limit of opening a connection in milliseconds: the socket, AUTH, `HELLO` and cluster
+   * discovery together (default `DEFAULT_OPEN_TIMEOUT_MS`).
+   */
+  openTimeoutMs?: number;
   /** Replaces node-redis in tests. */
   connect?: (target: TcpTarget) => TcpClientLike;
 }
@@ -108,6 +113,13 @@ function authFailure(error: unknown): RedisReplyError | undefined {
   return undefined;
 }
 const CONNECT_TIMEOUT_MS = 5000;
+/**
+ * node-redis's `connectTimeout` ends once the socket is up, so a server that accepts it and never
+ * answers the handshake would hang `connect()`; this bounds the whole open: the socket's own limit
+ * plus one command's worth for the handshake.
+ */
+export const DEFAULT_OPEN_TIMEOUT_MS =
+  CONNECT_TIMEOUT_MS + DEFAULT_REQUEST_TIMEOUT_MS;
 // Fail the command instead of retrying forever; the next command reconnects.
 const reconnectStrategy = (retries: number) =>
   retries >= 2 ? new Error("Redis reconnect gave up") : 100;
@@ -244,13 +256,29 @@ export class TcpTransport implements RedisTransport {
       client.on("error", (error) => {
         lastError = error;
       });
+      const connecting = client.connect();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new RedisTransportError("unavailable", "Redis connect timed out"),
+            ),
+          this.options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
+        );
+      });
       try {
-        await client.connect();
+        await Promise.race([connecting, timedOut]);
       } catch (error) {
+        // An abandoned connect can still reject once destroyed.
+        connecting.catch(() => {});
         client.destroy();
+        if (error instanceof RedisTransportError) throw error;
         throw this.transientAuth(
           authFailure(error) ?? authFailure(lastError) ?? error,
         );
+      } finally {
+        clearTimeout(timer);
       }
       this.everConnected = true;
       this.openedAt = this.now();

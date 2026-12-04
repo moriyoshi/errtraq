@@ -409,3 +409,15 @@ default `pnpm test` does not run it, so nothing caught it (fixed in dc30fc9). Fl
 DuckDB bearer and OAuth2 attach, project-settings retention validation, admin through RDS Proxy, a `hardErase` file
 cap, the orphan sweep's per-tick bound, subject-index removal on archive, `roleUsers` checked against requirements,
 alert last-fired time, and distinct-user counts.
+
+## 2026-12-04 — kv-redis TCP: the open is bounded
+
+node-redis 6.4.0's `connectTimeout` only covers the socket: once it connects, the timeout listener is removed and
+the initiator (AUTH, `HELLO`, `CLIENT SETINFO`, and slot discovery on a cluster) has no limit, so a server that
+accepts the socket and never answers left `connect()` and every command waiting on it hanging. `TcpTransport.open()`
+now races `connect()` against `openTimeoutMs` (default `DEFAULT_OPEN_TIMEOUT_MS`, 10 s: the socket's 5 s plus one
+command's 5 s), then destroys the client and reports `RedisTransportError("unavailable", "Redis connect timed out")`.
+The next command opens a new connection. A refused AUTH still maps to access denied. `client.destroy()` during a
+pending handshake does close the socket. A loopback test proves it, but the test server must `resume()` its sockets:
+a paused socket never reads the FIN, so `server.close()` hangs. `openTimeoutMs` is a transport option only, not in the
+stack config schema.
