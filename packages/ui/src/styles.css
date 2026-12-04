@@ -1441,6 +1441,14 @@ dialog.event-modal[open] {
   }
 }
 
+/* Touch-only devices (no mouse or trackpad) rarely have a keyboard: no shortcut help button. `?`
+   still opens it when a keyboard is attached. */
+@media not (any-pointer: fine) {
+  .shortcuts-open {
+    display: none;
+  }
+}
+
 /* Phones. Last in the file so these win over the wide-screen rules of the same specificity. */
 @media (max-width: 640px) {
   .topbar {

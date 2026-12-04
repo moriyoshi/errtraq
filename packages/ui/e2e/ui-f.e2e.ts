@@ -134,6 +134,25 @@ test("keyboard: j and k move, x selects, r resolves, ? opens the help", async ({
   await expect(page.getByText("No ignored issues.")).toBeVisible();
 });
 
+test("the Shortcuts button shows with a mouse and hides on a touch-only device", async ({
+  page,
+  browser,
+}) => {
+  await login(page);
+  await expect(page.getByRole("button", { name: "Shortcuts" })).toBeVisible();
+  // isMobile + hasTouch make the primary pointer coarse, so no pointer is fine.
+  const touch = await browser.newContext({
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  const phone = await touch.newPage();
+  await login(phone);
+  await expect(phone.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(phone.getByRole("button", { name: "Shortcuts" })).toBeHidden();
+  await touch.close();
+});
+
 test("keyboard: Enter opens the issue, [ and ] move between events, r resolves it", async ({
   page,
 }) => {

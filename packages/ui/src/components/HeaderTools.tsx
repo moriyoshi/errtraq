@@ -58,7 +58,12 @@ export function ShortcutHelp() {
   });
   return (
     <>
-      <button type="button" class="link" onClick={open} aria-haspopup="dialog">
+      <button
+        type="button"
+        class="link shortcuts-open"
+        onClick={open}
+        aria-haspopup="dialog"
+      >
         Shortcuts
       </button>
       <dialog ref={dialog} class="help" aria-labelledby="shortcut-help-title">
