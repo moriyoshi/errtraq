@@ -1219,27 +1219,52 @@ button.link.tag-value.active {
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
-   sideways on narrow screens. Received, Level, Event, Issue (the rest), Environment, Release. */
+   sideways on narrow screens. Received, Level and Event are sized to their content; the Issue
+   column takes the rest, with the environment and release as tags after the title. */
 .project-events-table {
   table-layout: fixed;
-  min-width: 42rem;
+  min-width: 36rem;
 }
 
 .project-events-table th:nth-child(1) {
-  width: 9rem;
+  width: 8rem;
 }
 
 .project-events-table th:nth-child(2) {
-  width: 5.5rem;
+  width: 4.75rem;
 }
 
 .project-events-table th:nth-child(3) {
-  width: 9rem;
+  width: 8rem;
 }
 
-.project-events-table th:nth-child(5),
-.project-events-table th:nth-child(6) {
-  width: 8rem;
+.event-title-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+/* A long title keeps some room; the tags shrink (with an ellipsis) before it does. */
+.event-title {
+  min-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event-tag {
+  flex: 0 1 auto;
+  min-width: 2.5rem;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
 }
 
 .issue-events-table th:nth-child(1) {

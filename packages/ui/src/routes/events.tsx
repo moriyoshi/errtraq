@@ -142,14 +142,12 @@ function ProjectEvents() {
                 <th scope="col">Level</th>
                 <th scope="col">Event</th>
                 <th scope="col">Issue</th>
-                <th scope="col">Environment</th>
-                <th scope="col">Release</th>
               </tr>
             </thead>
             <tbody ref={body}>
               <Show when={win().before > 0}>
                 <tr class="spacer" style={{ height: `${win().before}px` }}>
-                  <td colSpan={6} aria-hidden="true" />
+                  <td colSpan={4} aria-hidden="true" />
                 </tr>
               </Show>
               <For each={shown()}>
@@ -177,29 +175,48 @@ function ProjectEvents() {
                         )}
                       </Show>
                     </td>
-                    <td title={event.title || event.message || ""}>
-                      <Show
-                        when={event.groupID}
-                        fallback={event.title ?? event.message ?? ""}
-                      >
-                        {(id) => (
-                          <Link
-                            to="/$org/$project/issues/$id"
-                            params={{ ...params(), id: id() }}
+                    <td>
+                      <div class="event-title-cell">
+                        <span
+                          class="event-title"
+                          title={event.title || event.message || ""}
+                        >
+                          <Show
+                            when={event.groupID}
+                            fallback={event.title ?? event.message ?? ""}
                           >
-                            {event.title || event.message || id()}
-                          </Link>
-                        )}
-                      </Show>
+                            {(id) => (
+                              <Link
+                                to="/$org/$project/issues/$id"
+                                params={{ ...params(), id: id() }}
+                              >
+                                {event.title || event.message || id()}
+                              </Link>
+                            )}
+                          </Show>
+                        </span>
+                        <Show when={event.environment}>
+                          {(env) => (
+                            <span class="event-tag" title="Environment">
+                              {env()}
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={event.release}>
+                          {(release) => (
+                            <span class="event-tag" title="Release">
+                              {release()}
+                            </span>
+                          )}
+                        </Show>
+                      </div>
                     </td>
-                    <td>{event.environment ?? ""}</td>
-                    <td>{event.release ?? ""}</td>
                   </tr>
                 )}
               </For>
               <Show when={win().after > 0}>
                 <tr class="spacer" style={{ height: `${win().after}px` }}>
-                  <td colSpan={6} aria-hidden="true" />
+                  <td colSpan={4} aria-hidden="true" />
                 </tr>
               </Show>
             </tbody>

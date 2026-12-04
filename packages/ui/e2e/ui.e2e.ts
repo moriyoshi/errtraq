@@ -588,8 +588,17 @@ test("lists the project's events newest first and links into the issue", async (
   // Three checkout events and one inventory event, all in the one project.
   await expect(rows).toHaveCount(4);
   await expect(rows.first().locator(".level")).toHaveText("error");
-  await expect(rows.first()).toContainText("e2e");
-  await expect(rows.first()).toContainText("ui-e2e@1.0.0");
+  // The environment and release are tags after the title, not columns of their own.
+  await expect(page.locator(".project-events-table thead th")).toHaveText([
+    "Received",
+    "Level",
+    "Event",
+    "Issue",
+  ]);
+  await expect(rows.first().locator(".event-tag")).toHaveText([
+    "e2e",
+    "ui-e2e@1.0.0",
+  ]);
   await expect(
     page.locator(".project-events-table tbody", { hasText: "inventory" }),
   ).toBeVisible();
