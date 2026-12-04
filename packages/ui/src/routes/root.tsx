@@ -18,7 +18,7 @@ function RootLayout() {
     <>
       <header class="topbar">
         <Link to="/organizations" class="brand">
-          errtraq
+          Errtraq
         </Link>
         <HeaderTools />
         <Identity />

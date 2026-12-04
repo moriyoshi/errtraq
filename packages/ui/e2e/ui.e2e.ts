@@ -31,6 +31,9 @@ test("rejects a bad JWT and accepts the local one", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   // One organization and one project: both are selected automatically.
   await expect(page).toHaveURL(issuesUrl);
+  // The product name is capitalized in the page title and the header.
+  await expect(page).toHaveTitle("Errtraq");
+  await expect(page.locator(".topbar .brand")).toHaveText("Errtraq");
 });
 
 test("lists issues, filters by status and sorts via the URL", async ({
