@@ -6,6 +6,7 @@
     "apply",
     "bootstrap",
     "cloud-sql",
+    "cloud-sql-mysql",
     "memorystore-kv",
     "archive",
     "token-issuer"

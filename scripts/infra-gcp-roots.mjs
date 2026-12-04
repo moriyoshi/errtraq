@@ -44,6 +44,8 @@ export const gcpFixtures = {
     },
   }),
   "gcp-cloudsql": await load("gcp-cloudsql.ts"),
+  // The same instance login for Cloud SQL for MySQL: users truncated at the @, the socket file itself.
+  "gcp-cloudsql-mysql": await load("gcp-cloudsql-mysql.ts"),
   // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secret Manager connection
   // string per role, each service reading only its own; the owner's for bootstrap alone.
   "gcp-postgres-roles": await load("gcp-postgres-roles.ts"),
@@ -97,6 +99,8 @@ const delivered = [
   "ERRTRAQ_BOOTSTRAP_SECRET_NAME",
   "ERRTRAQ_POSTGRES_GRANT_USERS",
   "ERRTRAQ_POSTGRES_GRANT_ROLES",
+  "ERRTRAQ_MYSQL_GRANT_USERS",
+  "ERRTRAQ_MYSQL_GRANT_ROLES",
   "ERRTRAQ_PUBLIC_API_URL",
   "ERRTRAQ_PUBLIC_INGEST_URL",
   "ERRTRAQ_AUTH_CONFIG",
@@ -449,7 +453,7 @@ ${view.functions
   )
     throw new Error("The role secret assertion has no place in the root test");
   const fixtureTest =
-    name === "gcp-cloudsql"
+    name === "gcp-cloudsql" || name === "gcp-cloudsql-mysql"
       ? withRoleAssertion.replace(
           "  CLOUD_RUN_IMAGE = ",
           '  SQL_ADMIN_SECRET = "projects/example-project/secrets/example-sql-admin"\n  CLOUD_RUN_IMAGE = ',

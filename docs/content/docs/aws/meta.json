@@ -6,6 +6,7 @@
     "apply",
     "bootstrap",
     "private-database",
+    "private-mysql",
     "valkey-kv",
     "archive",
     "alb",

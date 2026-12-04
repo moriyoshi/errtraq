@@ -8,10 +8,10 @@ variable "resource_id" {
 }
 variable "database_user" {
   type        = string
-  description = "Exact PostgreSQL database user authorized to connect."
+  description = "Exact database user (PostgreSQL or MySQL; the dbuser ARN does not depend on the engine) authorized to connect."
   validation {
     condition     = can(regex("^[A-Za-z_][A-Za-z0-9_.@-]{0,62}$", var.database_user))
-    error_message = "database_user must be a safe PostgreSQL user name without IAM wildcards."
+    error_message = "database_user must be a safe PostgreSQL or MySQL user name without IAM wildcards."
   }
 }
 variable "region" {
@@ -28,7 +28,7 @@ variable "role_users" {
   default     = {}
   validation {
     condition     = alltrue([for role, user in var.role_users : can(regex("^[a-z][a-z0-9-]{0,31}$", role)) && can(regex("^[A-Za-z_][A-Za-z0-9_.@-]{0,62}$", user))])
-    error_message = "role_users must map role names to safe PostgreSQL user names without IAM wildcards."
+    error_message = "role_users must map role names to safe PostgreSQL or MySQL user names without IAM wildcards."
   }
   validation {
     condition     = length(distinct(concat([var.database_user], values(var.role_users)))) == length(var.role_users) + 1

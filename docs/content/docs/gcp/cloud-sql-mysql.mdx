@@ -1,0 +1,64 @@
+---
+title: Cloud SQL for MySQL
+description: Use an existing Cloud SQL for MySQL instance as the store, with IAM database authentication.
+---
+
+```ts
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
+
+store: mysql({
+  mode: "cloudsql-iam",
+  instanceConnectionName: "<project>:<region>:<instance>",
+  region: "<region>",
+  database: "errtraq",
+  adminSecret: variable("SQL_ADMIN_SECRET"), // optional
+}),
+```
+
+This is the MySQL counterpart of [Cloud SQL for PostgreSQL](/docs/gcp/cloud-sql); read that page for the model. errtraq
+does not create the instance: it must exist, MySQL 8.4 or later, with the `cloudsql_iam_authentication` flag on, in the
+project you deploy to. `stacks/gcp-cloudsql-mysql.ts` is the example.
+
+## Identity and privileges
+
+Every function runs as its own service account and logs in as that account's IAM database user, with a short-lived
+access token as the password, sent with the `mysql_clear_password` plugin and fetched for each new connection. A token that cannot be fetched fails the connection.
+
+The generated root creates one `CLOUD_IAM_SERVICE_ACCOUNT` database user per function and grants
+`roles/cloudsql.instanceUser`, conditioned on the instance (plus `roles/cloudsql.client` for the unix socket). **The
+MySQL user name is the service account's email truncated at the `@`** (`errtraq-api@project.iam.gserviceaccount.com`
+becomes `errtraq-api`); on PostgreSQL it is the email without `.gserviceaccount.com`. A MySQL user name is at most 32
+characters, which a service account ID (at most 30) always fits. A configured shared user is not accepted.
+
+Terraform creates the users; SQL privileges are the bootstrap service's job. With `adminSecret` (a Secret Manager
+secret holding `{ "username": ..., "password": ... }` of a built-in user such as `root`), the bootstrap service, as that
+administrator, checks that every function user exists (it never creates one) and grants the bootstrap user
+`ALL PRIVILEGES ON <database>.* ... WITH GRANT OPTION`; it runs the migrations as that user, then grants each function
+user the table privileges of the errtraq roles that function hosts, and nothing else, as on
+[RDS and Aurora](/docs/aws/private-mysql#one-database-user-per-role-roleusers): every grant of the user is revoked first
+and the matrix granted again after each migration. The platform tells the bootstrap service which users to grant and what
+roles they host (`ERRTRAQ_MYSQL_GRANT_USERS`, `ERRTRAQ_MYSQL_GRANT_ROLES`). Only the bootstrap service receives the
+secret. Use [remote bootstrap](/docs/gcp/bootstrap#remote-bootstrap---remote): your machine usually has no route to the
+instance.
+
+Not yet proven against a real Cloud SQL instance: the user naming rule, that the server accepts the clear-password plugin
+on the Cloud Run socket, and that the built-in administrator can grant on the database with `GRANT OPTION`.
+
+## Connection
+
+The default connection is the Cloud SQL unix socket that Cloud Run mounts into each service. For MySQL the mounted path
+`/cloudsql/<project>:<region>:<instance>` is the socket file itself (PostgreSQL has a directory with a socket inside),
+and the platform encrypts it, so the login uses no client TLS there.
+
+A private IP connection is TCP through Direct VPC egress (`vpc` and `vpcEgress` on `cloudRun`) with
+`connection: { kind: "tcp", host, port, serverCa }`. `serverCa` is the PEM of the instance's server CA, inline or from a
+stack variable. The driver verifies the certificate chain against it **and the host name it connects to**, so unlike
+PostgreSQL `host` must be a DNS name that the server certificate carries (the `dnsName` the Admin API reports for the
+instance, without the trailing dot), never a bare IP address; an IP address is rejected when the stack is read. There is
+no `serverName` and no check of the legacy per-instance CN, because the driver does not allow a custom identity check.
+`port` defaults to 3306.
+
+## Connection limits
+
+As for PostgreSQL, Cloud SQL stacks default to two instances per function, and the MySQL adapter's pool allows four
+connections per instance. Compare functions times max instances times pool size with the tier's `max_connections`.

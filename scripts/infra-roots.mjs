@@ -36,6 +36,7 @@ import memorydb from "../stacks/aws-memorydb.ts";
 import memorydbCreatedVpc from "../stacks/aws-memorydb-created-vpc.ts";
 import memorydbExisting from "../stacks/aws-memorydb-existing.ts";
 import memorydbRoleUsers from "../stacks/aws-memorydb-role-users.ts";
+import mysqlIamRoles from "../stacks/aws-mysql-iam-roles.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
@@ -375,6 +376,8 @@ export const fixtures = {
   "postgres-secret-roles": postgresRoles,
   // RDS IAM, one database user per role: each function's connect policy names its own user only.
   "postgres-iam-roles": postgresIamRoles,
+  // The same per-role IAM users on RDS or Aurora MySQL (the rds-iam-access module is shared).
+  "mysql-iam-roles": mysqlIamRoles,
   // KV slice 2: ElastiCache Serverless (Valkey) with IAM, created in the operator's VPC, and over an
   // existing cache (only the connect policy). The Postgres VPC fixtures cover the VPC attachment.
   elasticache,
@@ -747,7 +750,10 @@ run "generated_root" {
 
 /** Independent access matrix for the bootstrap role; the root test compares the module to it. */
 function assertBootstrapScope(name, stack, view) {
-  const ADMIN = "ERRTRAQ_POSTGRES_ADMIN_SECRET";
+  const ADMIN =
+    stack.store.manifest.id === "mysql"
+      ? "ERRTRAQ_MYSQL_ADMIN_SECRET"
+      : "ERRTRAQ_POSTGRES_ADMIN_SECRET";
   const withBootstrap = stack.platform.config.roles.includes("bootstrap");
   const bootstrap = view.functions.filter((fn) =>
     fn.roles.includes("bootstrap"),
@@ -792,7 +798,11 @@ function assertBootstrapScope(name, stack, view) {
   )
     throw new Error(`Incorrect bootstrap grants in ${name}: ${grants}`);
   const admin = fn.secretBindings.filter((b) => b.binding.name === ADMIN);
-  const wantAdmin = ["bootstrap-postgres", "postgres-iam-roles"].includes(name);
+  const wantAdmin = [
+    "bootstrap-postgres",
+    "postgres-iam-roles",
+    "mysql-iam-roles",
+  ].includes(name);
   if (
     admin.length !== (wantAdmin ? 1 : 0) ||
     fn.secretReads.some((item) => item.bindingName === ADMIN) !== wantAdmin
@@ -1456,13 +1466,12 @@ override_resource {
       : "";
   // One rds-db:connect policy per function, naming exactly its own database user: the role user
   // for a single-role function, the schema owner for the bootstrap function.
-  const roleUsers =
-    name === "postgres-iam-roles"
-      ? stack.store.infra.inputs(stack.store.config, view).role_users
-      : {};
-  const rdsRoleAssertions =
-    name === "postgres-iam-roles"
-      ? `
+  const rdsRoleRoot = ["postgres-iam-roles", "mysql-iam-roles"].includes(name);
+  const roleUsers = rdsRoleRoot
+    ? stack.store.infra.inputs(stack.store.config, view).role_users
+    : {};
+  const rdsRoleAssertions = rdsRoleRoot
+    ? `
   assert {
     condition = alltrue([${view.functions
       .map((fn) => {
@@ -1476,7 +1485,7 @@ override_resource {
     error_message = "Every function must be allowed to connect as its own database user alone."
   }
 `
-      : "";
+    : "";
   const queueAlarmAssertion = stack.queue.existing
     ? ""
     : `

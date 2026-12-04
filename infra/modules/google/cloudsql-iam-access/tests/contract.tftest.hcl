@@ -26,6 +26,51 @@ run "cloudsql_policies" {
     error_message = "Policy output shape must follow the descriptor."
   }
 }
+run "mysql_engine_marks_the_database_user_request" {
+  command = apply
+  variables {
+    instance_connection_name = "example-project:europe-west1:example-sql"
+    region                   = "europe-west1"
+    engine                   = "mysql"
+  }
+  assert {
+    condition = alltrue([for capability in ["read", "write", "delete"] : jsonencode(jsondecode(output.policies[capability].primary)) == jsonencode([
+      {
+        role              = "roles/cloudsql.instanceUser"
+        resource          = "projects/example-project"
+        condition         = { title = "errtraq Cloud SQL instance", description = "Limits the grant to the example-sql instance.", expression = "resource.name == 'projects/example-project/instances/example-sql' && resource.type == 'sqladmin.googleapis.com/Instance'" }
+        iam_database_user = { project = "example-project", instance = "example-sql", engine = "mysql" }
+      },
+      {
+        role      = "roles/cloudsql.client"
+        resource  = "projects/example-project"
+        condition = { title = "errtraq Cloud SQL instance", description = "Limits the grant to the example-sql instance.", expression = "resource.name == 'projects/example-project/instances/example-sql' && resource.type == 'sqladmin.googleapis.com/Instance'" }
+      },
+    ])])
+    error_message = "MySQL has the same grants, and only the database user request names the engine."
+  }
+}
+run "postgres_documents_do_not_name_the_engine" {
+  command = apply
+  variables {
+    instance_connection_name = "example-project:europe-west1:example-sql"
+    region                   = "europe-west1"
+    engine                   = "postgres"
+  }
+  assert {
+    condition     = !can(jsondecode(output.policies.read.primary)[0].iam_database_user.engine)
+    error_message = "PostgreSQL documents stay exactly as before."
+  }
+}
+run "reject_unknown_engine" {
+  command = plan
+  variables {
+    instance_connection_name = "example-project:europe-west1:example-sql"
+    region                   = "europe-west1"
+    engine                   = "sqlserver"
+  }
+  expect_failures = [var.engine]
+}
 run "tcp_has_no_client_role" {
   command = apply
   variables {

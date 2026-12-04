@@ -789,7 +789,9 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       throw new Error("The issuer role needs a service of its own");
     const cloudSql = deployment.functions.some((fn) =>
       fn.envBindings.some(
-        (item) => item.binding.name === "ERRTRAQ_POSTGRES_INSTANCE",
+        (item) =>
+          item.binding.name === "ERRTRAQ_POSTGRES_INSTANCE" ||
+          item.binding.name === "ERRTRAQ_MYSQL_INSTANCE",
       ),
     );
     return {

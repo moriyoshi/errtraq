@@ -20,7 +20,7 @@ import type { SqlDatabase } from "./schema.js";
 
 /** Rows of the lock table; a key hashes to one of them. */
 export const LOCK_BUCKETS = 1024;
-const LOCK_TABLE = "errtraq_locks";
+export const LOCK_TABLE = "errtraq_locks";
 const MIGRATION_LOCK = sql`sha2(concat('errtraq:schema:', database()), 256)`;
 const MIGRATION_LOCK_SECONDS = 60;
 

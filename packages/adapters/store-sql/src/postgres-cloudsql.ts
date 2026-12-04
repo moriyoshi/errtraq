@@ -39,10 +39,10 @@ const stringRef = z.custom<VariableRef | EnvRef>(
     isVariableRef(v) ||
     (isEnvRef(v) && v.phase === "runtime" && v.valueType === undefined),
 );
-const instanceConnectionName = z
+export const instanceConnectionName = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*(:[A-Za-z0-9][A-Za-z0-9-]*){2,3}$/);
-const serviceAccountEmail = z
+export const serviceAccountEmail = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9.-]+\.gserviceaccount\.com$/);
 
@@ -51,13 +51,13 @@ const iamUserName = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9.-]+\.iam$/);
 /** Parse a comma separated list of IAM database user names (at most 32), as the bootstrap role receives it. */
-export function parseGrantUsers(raw: string | undefined): string[] {
+export function parseGrantUsers(
+  raw: string | undefined,
+  validUser: z.ZodType<string> = iamUserName,
+): string[] {
   if (!raw) return [];
   const users = raw.split(",").map((item) => item.trim());
-  if (
-    users.length > 32 ||
-    !users.every((u) => iamUserName.safeParse(u).success)
-  )
+  if (users.length > 32 || !users.every((u) => validUser.safeParse(u).success))
     throw new Error("Invalid Cloud SQL IAM user list");
   return [...new Set(users)];
 }
@@ -69,6 +69,7 @@ export function parseGrantUsers(raw: string | undefined): string[] {
  */
 export function parseGrantRoles(
   raw: string | undefined,
+  validUser: z.ZodType<string> = iamUserName,
 ): Map<string, RoleUserName[]> {
   const result = new Map<string, RoleUserName[]>();
   if (!raw) return result;
@@ -77,11 +78,7 @@ export function parseGrantRoles(
   for (const entry of entries) {
     const separator = entry.indexOf("=");
     const user = entry.slice(0, separator);
-    if (
-      separator < 1 ||
-      !iamUserName.safeParse(user).success ||
-      result.has(user)
-    )
+    if (separator < 1 || !validUser.safeParse(user).success || result.has(user))
       throw new Error("Invalid Cloud SQL IAM role list");
     const roles = entry
       .slice(separator + 1)

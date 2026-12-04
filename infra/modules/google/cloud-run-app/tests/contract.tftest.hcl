@@ -369,6 +369,83 @@ run "functions_triggers_and_urls" {
   }
 }
 
+# MySQL: the same Cloud SQL login documents with engine = "mysql" in the database user request.
+run "cloudsql_mysql_users_and_socket" {
+  command = apply
+  variables {
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = []
+        public        = false
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 8
+        min_instances = 0
+        max_instances = 2
+        ingress       = "internal"
+        vpc_egress    = "private-ranges-only"
+        environment   = { ERRTRAQ_MYSQL_INSTANCE = "example-project:europe-west1:example-sql", ERRTRAQ_MYSQL_SOCKET_DIR = "/cloudsql", ERRTRAQ_MYSQL_DATABASE = "errtraq" }
+        secrets       = {}
+        policies = [jsonencode([
+          { role = "roles/cloudsql.instanceUser", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" }, iam_database_user = { project = "example-project", instance = "example-sql", engine = "mysql" } },
+          { role = "roles/cloudsql.client", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" } },
+        ])]
+        secret_reads = []
+      }
+      bootstrap = {
+        roles         = ["bootstrap"]
+        http          = []
+        public        = false
+        command       = ["node", "/app/bootstrap/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 8
+        min_instances = 0
+        max_instances = 2
+        ingress       = "internal"
+        vpc_egress    = "private-ranges-only"
+        environment   = { ERRTRAQ_MYSQL_INSTANCE = "example-project:europe-west1:example-sql", ERRTRAQ_MYSQL_SOCKET_DIR = "/cloudsql", ERRTRAQ_MYSQL_DATABASE = "errtraq" }
+        secrets       = {}
+        policies = [jsonencode([
+          { role = "roles/cloudsql.instanceUser", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" }, iam_database_user = { project = "example-project", instance = "example-sql", engine = "mysql" } },
+          { role = "roles/cloudsql.client", resource = "projects/example-project", condition = { title = "t", description = "d", expression = "resource.name == 'projects/example-project/instances/example-sql'" } },
+        ])]
+        secret_reads = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition = alltrue([
+      toset(keys(google_sql_user.iam)) == toset(["api|example-project|example-sql", "bootstrap|example-project|example-sql"]),
+      alltrue([for user in values(google_sql_user.iam) : user.type == "CLOUD_IAM_SERVICE_ACCOUNT" && user.instance == "example-sql"]),
+      toset([for user in values(google_sql_user.iam) : user.name]) == toset(["api-sa", "bootstrap-sa"]),
+    ])
+    error_message = "A MySQL IAM database user is the service account email truncated at the @, one per function."
+  }
+  assert {
+    condition = alltrue([
+      length(google_cloud_run_v2_service.function["api"].template[0].volumes) == 1,
+      toset(one(google_cloud_run_v2_service.function["api"].template[0].volumes).cloud_sql_instance[0].instances) == toset(["example-project:europe-west1:example-sql"]),
+      one(google_cloud_run_v2_service.function["api"].template[0].containers[0].volume_mounts).mount_path == "/cloudsql",
+    ])
+    error_message = "The MySQL adapter's bindings mount the Cloud SQL socket volume as the PostgreSQL adapter's do."
+  }
+  assert {
+    condition = alltrue([
+      [for env in google_cloud_run_v2_service.function["bootstrap"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_MYSQL_GRANT_USERS"] == ["api-sa,bootstrap-sa"],
+      [for env in google_cloud_run_v2_service.function["bootstrap"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_MYSQL_GRANT_ROLES"] == ["api-sa=api,bootstrap-sa=bootstrap"],
+      length([for env in google_cloud_run_v2_service.function["bootstrap"].template[0].containers[0].env : env.name if startswith(env.name, "ERRTRAQ_POSTGRES_")]) == 0,
+      length([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.name if endswith(env.name, "_GRANT_USERS") || endswith(env.name, "_GRANT_ROLES")]) == 0,
+    ])
+    error_message = "Only the bootstrap role learns the MySQL users to grant, under the MySQL setting names, with each user paired with its own function's roles."
+  }
+}
 run "derived_invoker_account_ids" {
   command = apply
   variables {

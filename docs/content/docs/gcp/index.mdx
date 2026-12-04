@@ -5,8 +5,9 @@ description: Overview of the Google Cloud stack and the deployment flow.
 
 The Google Cloud stack runs every function as a Cloud Run service from one container image. Pub/Sub push
 subscriptions deliver the queue, Cloud Scheduler triggers the cron jobs, Cloud Storage holds raw envelopes, and the
-store is either Firestore or an existing Cloud SQL for PostgreSQL instance. Firestore also serves the KV (rate
-counters). The shipped examples are `stacks/gcp-firestore.ts` and `stacks/gcp-cloudsql.ts`. With an archive
+store is either Firestore or an existing Cloud SQL for PostgreSQL or MySQL instance (see
+[Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql)). Firestore also serves the KV (rate
+counters). The shipped examples are `stacks/gcp-firestore.ts`, `stacks/gcp-cloudsql.ts` and `stacks/gcp-cloudsql-mysql.ts`. With an archive
 (`stacks/gcp-firestore-archive.ts`), an `archive` service moves old events into Iceberg tables in a Cloud Storage
 bucket through a private Lakekeeper catalog on Cloud Run; see [the archive](/docs/gcp/archive).
 

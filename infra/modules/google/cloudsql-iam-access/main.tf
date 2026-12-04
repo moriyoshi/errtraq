@@ -15,7 +15,7 @@ locals {
       resource  = "projects/${local.project}"
       condition = local.condition
     },
-    var.database_user == null ? { iam_database_user = { project = local.project, instance = local.instance } } : {},
+    var.database_user == null ? { iam_database_user = merge({ project = local.project, instance = local.instance }, var.engine == "mysql" ? { engine = "mysql" } : {}) } : {},
   )
   # The proxy socket and the Admin API need the client role as well.
   client = {

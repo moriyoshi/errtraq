@@ -26,10 +26,22 @@ locals {
     jsonencode(var.auth_config),
   ))
   # Functions that mount the Cloud SQL socket: the Cloud SQL adapter's bindings say which instance.
-  cloudsql = {
-    for id, fn in var.functions : id => fn.environment["ERRTRAQ_POSTGRES_INSTANCE"]
-    if contains(keys(fn.environment), "ERRTRAQ_POSTGRES_INSTANCE") && contains(keys(fn.environment), "ERRTRAQ_POSTGRES_SOCKET_DIR")
+  # PostgreSQL and MySQL adapters name the same two settings after their engine.
+  cloudsql_env = {
+    for id, fn in var.functions : id => (
+      contains(keys(fn.environment), "ERRTRAQ_POSTGRES_INSTANCE") && contains(keys(fn.environment), "ERRTRAQ_POSTGRES_SOCKET_DIR") ? {
+        instance   = fn.environment["ERRTRAQ_POSTGRES_INSTANCE"]
+        socket_dir = fn.environment["ERRTRAQ_POSTGRES_SOCKET_DIR"]
+        } : (
+        contains(keys(fn.environment), "ERRTRAQ_MYSQL_INSTANCE") && contains(keys(fn.environment), "ERRTRAQ_MYSQL_SOCKET_DIR") ? {
+          instance   = fn.environment["ERRTRAQ_MYSQL_INSTANCE"]
+          socket_dir = fn.environment["ERRTRAQ_MYSQL_SOCKET_DIR"]
+        } : null
+      )
+    )
   }
+  cloudsql     = { for id, item in local.cloudsql_env : id => item.instance if item != null }
+  cloudsql_dir = { for id, item in local.cloudsql_env : id => item.socket_dir if item != null }
   # The bootstrap role creates one secret, and only that name may be created or read by it.
   bootstrap_secrets = {
     for id, fn in var.functions : id => fn.environment["ERRTRAQ_BOOTSTRAP_SECRET_NAME"]
@@ -126,7 +138,7 @@ resource "google_cloud_run_v2_service" "function" {
         for_each = contains(keys(local.cloudsql), each.key) ? [1] : []
         content {
           name       = "cloudsql"
-          mount_path = each.value.environment["ERRTRAQ_POSTGRES_SOCKET_DIR"]
+          mount_path = local.cloudsql_dir[each.key]
         }
       }
     }
@@ -153,7 +165,7 @@ resource "google_cloud_run_v2_service" "function" {
   }
   lifecycle {
     precondition {
-      condition     = !contains(keys(local.cloudsql), each.key) || can(regex("^/cloudsql$", each.value.environment["ERRTRAQ_POSTGRES_SOCKET_DIR"]))
+      condition     = !contains(keys(local.cloudsql), each.key) || can(regex("^/cloudsql$", lookup(local.cloudsql_dir, each.key, "")))
       error_message = "Cloud Run mounts Cloud SQL instances at /cloudsql only."
     }
   }
@@ -357,10 +369,11 @@ locals {
   key_bindings     = { for b in local.bindings : b.key => b if b.kind == "crypto_key" }
   service_bindings = { for b in local.bindings : b.key => b if b.kind == "service" }
   unsupported      = [for b in local.bindings : b.resource if b.kind == "unsupported"]
-  # Cloud SQL IAM database users: one per function service account and instance.
+  # Cloud SQL IAM database users: one per function service account and instance. The engine
+  # (PostgreSQL unless the document says mysql) decides how the user is named.
   sql_users = {
     for pair in distinct(flatten([
-      for b in local.bindings : [{ function = b.function, project = b.iam_database_user.project, instance = b.iam_database_user.instance }]
+      for b in local.bindings : [{ function = b.function, project = b.iam_database_user.project, instance = b.iam_database_user.instance, engine = try(b.iam_database_user.engine, "postgres") }]
       if can(b.iam_database_user)
     ])) : "${pair.function}|${pair.project}|${pair.instance}" => pair
   }
@@ -369,14 +382,21 @@ locals {
 # tables). Derived from the service account emails, not from google_sql_user, so the services stay
 # independent of the user resources.
 locals {
-  sql_user_names = sort(distinct([for key, user in local.sql_users : trimsuffix(google_service_account.function[user.function].email, ".gserviceaccount.com")]))
+  # PostgreSQL: the email without .gserviceaccount.com. MySQL: the email truncated at the @ (a MySQL
+  # user name is at most 32 characters, which a service account id of at most 30 always fits).
+  sql_user_name = {
+    for key, user in local.sql_users : key => user.engine == "mysql" ? split("@", google_service_account.function[user.function].email)[0] : trimsuffix(google_service_account.function[user.function].email, ".gserviceaccount.com")
+  }
+  sql_user_names = sort(distinct(values(local.sql_user_name)))
   # The store roles each of those functions hosts, as user=role+role: the bootstrap role grants every
   # user the privilege matrix of exactly those roles instead of blanket data access.
-  sql_user_roles = sort(distinct([for key, user in local.sql_users : "${trimsuffix(google_service_account.function[user.function].email, ".gserviceaccount.com")}=${join("+", var.functions[user.function].roles)}"]))
+  sql_user_roles = sort(distinct([for key, user in local.sql_users : "${local.sql_user_name[key]}=${join("+", var.functions[user.function].roles)}"]))
+  # One store engine per stack, so the grant settings carry that engine's name.
+  sql_engine_env = anytrue([for key, user in local.sql_users : user.engine == "mysql"]) ? "MYSQL" : "POSTGRES"
   grant_users_env = {
     for id, fn in var.functions : id => contains(fn.roles, "bootstrap") && length(local.sql_user_names) > 0 ? {
-      ERRTRAQ_POSTGRES_GRANT_USERS = join(",", local.sql_user_names)
-      ERRTRAQ_POSTGRES_GRANT_ROLES = join(",", local.sql_user_roles)
+      "ERRTRAQ_${local.sql_engine_env}_GRANT_USERS" = join(",", local.sql_user_names)
+      "ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES" = join(",", local.sql_user_roles)
     } : {}
   }
 }
@@ -462,11 +482,18 @@ resource "google_kms_crypto_key_iam_member" "binding" {
   }
   depends_on = [terraform_data.binding_forms]
 }
-# IAM database users are named after the service account email without the .gserviceaccount.com suffix.
+# IAM database users are named after the service account email: without the .gserviceaccount.com
+# suffix on PostgreSQL, truncated at the @ on MySQL.
 resource "google_sql_user" "iam" {
   for_each = local.sql_users
   project  = each.value.project
   instance = each.value.instance
-  name     = trimsuffix(google_service_account.function[each.value.function].email, ".gserviceaccount.com")
+  name     = local.sql_user_name[each.key]
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+  lifecycle {
+    precondition {
+      condition     = each.value.engine != "mysql" || length(local.sql_user_name[each.key]) <= 32
+      error_message = "A MySQL user name is at most 32 characters."
+    }
+  }
 }

@@ -1,0 +1,93 @@
+---
+title: Private MySQL
+description: Bring your own RDS or Aurora MySQL with IAM authentication inside a VPC.
+---
+
+The MySQL helper supports RDS and Aurora IAM authentication, the same way the [PostgreSQL one](/docs/aws/private-database)
+does:
+
+```ts
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
+
+store: mysql({
+  mode: "iam",
+  host: "<rds-or-aurora-endpoint>",
+  port: 3306,
+  database: "<database>",
+  user: "<iam-database-user>",
+  region: "<region>",
+  resourceId: "<db-, cluster- or prx- resource id>",
+  adminSecret: variable("ADMIN_SECRET_ARN"), // optional
+}),
+```
+
+- Use the real RDS or Aurora endpoint as `host`, and the resource ID (`DbiResourceId`, or the Aurora cluster resource
+  ID), not the display name. The database must have IAM database authentication turned on, and it must exist: errtraq
+  never creates a database.
+- The database user is limited to 1-32 characters of `A-Z a-z 0-9 _ . -` (a MySQL user name is at most 32 characters),
+  which also keeps IAM wildcard and path characters out. The same `rds-iam-access` module as PostgreSQL grants
+  `rds-db:connect` for exactly that user's `dbuser` ARN.
+- A fresh 15-minute token is signed for each new connection. It is the password, sent with the `mysql_clear_password`
+  plugin, which is why the connection always uses TLS: the certificate chain is verified against the RDS CA bundle (the
+  Lambda runtime bundle by default, `sslRootCert` for another) and the host name against the endpoint. If the token
+  cannot be signed the connection fails; the adapter never falls back to a stored password.
+- By default IAM mode uses **one database user** for all store capabilities, so SQL privileges, not IAM, control what
+  each function can do. `errtraq validate` prints this scope. Set `roleUsers` (below) to give each role a user of its own.
+- `prx-` resource IDs select an RDS Proxy endpoint (and the system CA bundle, since a proxy certificate chains to the
+  public Amazon roots). The adapter sets session variables on every pooled connection, and a proxy pins a connection
+  that does; MySQL is direct or session-pooled only, so a proxy gives no multiplexing here. Not yet proven.
+
+## One database user per role (`roleUsers`)
+
+```ts
+store: mysql({
+  mode: "iam",
+  // ... as above; `user` stays the schema owner
+  adminSecret: variable("ADMIN_SECRET_ARN"),
+  roleUsers: {
+    ingest: "errtraq_ingest",
+    api: "errtraq_api",
+    consumer: "errtraq_consumer",
+    cron: "errtraq_cron",
+  },
+}),
+```
+
+Each role's function connects as its own database user, and its IAM policy allows `rds-db:connect` for that user's ARN
+only. The privilege matrix is the PostgreSQL one (`PER_ROLE_DB_USERS.md` in the repository), expressed as MySQL table
+grants on the one database: a role user holds only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables its code
+uses, plus `SELECT` and `UPDATE` on the `errtraq_locks` table when it writes anything (the per-record row lock is a
+`SELECT ... FOR UPDATE`). `user` remains the schema owner: only the bootstrap function connects as it. A function that
+hosts several roles keeps the owner. Roles: ingest, consumer, record, notifier, api, cron, archive. `roleUsers` names
+must differ from each other and from `user`, and need `adminSecret` (or users you created yourself, with
+`AWSAuthenticationPlugin`).
+
+## adminSecret
+
+The database user must exist with the `AWSAuthenticationPlugin` plugin before IAM logins work. Pass `adminSecret` (the
+ARN of a secret holding `username` and `password`, such as the RDS-managed master secret) and the bootstrap function
+runs, as that administrator over verified TLS and idempotently:
+
+1. `CREATE USER IF NOT EXISTS 'user'@'%' IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS' REQUIRE SSL` for the owner and
+   each role user. An existing user on any other plugin is **refused** (`WRONG_PLUGIN`), so an account that logs in with
+   a stored password never becomes a runtime identity by accident.
+2. `GRANT ALL PRIVILEGES ON <database>.* TO <owner> WITH GRANT OPTION`: the owner runs the migrations and may pass on
+   table privileges, in that database only.
+
+It then runs the migrations as the IAM owner. After them, as the owner, it brings every role user to exactly its matrix:
+it revokes every table-level and database-level grant of the user, then grants the matrix on the tables that exist. The
+grants are re-applied after every migration, so a table a later migration adds stays closed to every role user until the
+matrix names it. A grant the user does not hold is not an error while revoking. The user's global (`*.*`) privileges, and
+roles granted to it, are not inspected: create role users without any.
+
+Only the bootstrap function receives the secret (`secretsmanager:GetSecretValue` on that ARN and the binding
+`ERRTRAQ_MYSQL_ADMIN_SECRET`); runtime functions never do.
+
+## Networking
+
+Set `vpcSubnetIds` and `vpcSecurityGroupIds` together on `awsLambda`, as for
+[PostgreSQL](/docs/aws/private-database#networking).
+
+Not yet proven against a real RDS or Aurora instance: the `AWSAuthenticationPlugin` DDL, the owner's `GRANT OPTION`
+flow with the RDS master user, and `mysql_clear_password` through `mysql2` against the real server. The driver side
+(the token as the clear-password answer, over verified TLS) is covered by tests against a stand-in server.

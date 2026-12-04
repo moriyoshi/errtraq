@@ -11,7 +11,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | --- | --- | --- | --- |
 | Active store | SQLite | `store-sql` | `sqlite` |
 | Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM; also Supabase, see [Using Supabase](/docs/supabase)) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
-| Active store | MySQL 8.4 or later (password in a secret; direct or session-pooled connections only) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
+| Active store | MySQL 8.4 or later (password in a secret, RDS or Aurora IAM, or Cloud SQL IAM; direct or session-pooled connections only; see [private MySQL](/docs/aws/private-mysql) and [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql)) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
 | Active store | Cloudflare D1 (binding) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
 | Active store | libSQL (Turso or sqld, over HTTP; external database) | `store-sql` | `libsql` from `store-sql/libsql/stack` |
 | Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |

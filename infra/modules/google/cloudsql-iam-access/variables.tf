@@ -36,3 +36,12 @@ variable "database_user" {
     error_message = "database_user must be a safe PostgreSQL user name."
   }
 }
+variable "engine" {
+  type        = string
+  description = "Database engine of the instance. The grants are the same; the platform module names the per-function IAM database users differently (PostgreSQL: the email without .gserviceaccount.com; MySQL: the email truncated at the @). Only mysql adds a marker to the login document, so PostgreSQL documents are unchanged."
+  default     = "postgres"
+  validation {
+    condition     = contains(["postgres", "mysql"], var.engine)
+    error_message = "engine must be postgres or mysql."
+  }
+}

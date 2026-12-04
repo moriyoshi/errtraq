@@ -1143,7 +1143,9 @@ use relative paths and marked directories. The standalone build includes a non-r
 container with a persistent data volume; its explicit container host setting exposes the server
 to the container network while ordinary local runs default to loopback. Postgres can use a bring-your-own RDS IAM identity, with an exact database-user connect policy;
 one database user is shared by the store capabilities, and SQL privileges, rather than IAM,
-control read, write and delete. Lambda can use operator-provided subnet and security-group IDs;
+control read, write and delete. MySQL has the same two IAM modes (RDS or Aurora, and Cloud SQL), sharing the
+`rds-iam-access` and `cloudsql-iam-access` modules; the IAM token is the password, sent with `mysql_clear_password` over verified TLS,
+and the driver is never given a stored password. Lambda can use operator-provided subnet and security-group IDs;
 private functions need NAT or suitable service endpoints for their AWS API calls. AWS runtime
 adapters and deployed secret sources are implemented; the first real AWS deployment passed.
 Further AWS verification and remaining M3 work are tracked in the agent documents.

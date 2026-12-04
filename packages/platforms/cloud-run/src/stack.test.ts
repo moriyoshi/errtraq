@@ -323,6 +323,38 @@ describe("cloud-run manifest", () => {
       ingress: "all",
     });
   });
+  it("treats a MySQL instance binding as Cloud SQL too", () => {
+    const selection = cloudRun(base);
+    const functions = ["ingest", "cron"].map((id) => ({
+      id,
+      roles: [id],
+      http: id === "ingest" ? ["ingest"] : [],
+      settings: {},
+      envBindings:
+        id === "ingest"
+          ? [
+              {
+                binding: {
+                  name: "ERRTRAQ_MYSQL_INSTANCE",
+                  value: "project:region:instance",
+                },
+              },
+            ]
+          : [],
+      secretBindings: [],
+      platformBindings: [],
+      policies: [],
+      secretReads: [],
+    }));
+    const inputs = selection.infra.inputs(selection.config, {
+      functions,
+      triggers: [],
+    } as never) as { functions: Record<string, Record<string, unknown>> };
+    expect(inputs.functions.ingest).toMatchObject({ max_instances: 2 });
+    expect(inputs.functions.ingest?.environment).toMatchObject({
+      ERRTRAQ_MYSQL_INSTANCE: "project:region:instance",
+    });
+  });
   it("allows remote bootstrap by default and honors an internal ingress override", () => {
     const selection = cloudRun({
       ...base,

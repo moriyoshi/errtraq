@@ -226,7 +226,37 @@ narrowed, and re-running bootstrap never re-grants a user that left the function
 - Lambda and Cloud Run `secret` mode: the real IAM and Secret Manager evaluation of the per-function secret grants.
 - A hostile-user probe per function on a real cloud (each role's function trying the others' tables).
 
+## MySQL: RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`
+
+`mysql({ mode: "iam" | "cloudsql-iam", ... })` mirrors the two Postgres IAM modes with the same matrix (`rolePrivileges` is reused;
+`mysql-roles.ts` is its MySQL form). Differences that shaped the code:
+
+- No schema inside a database and no table owner. The owner holds `ALL PRIVILEGES ON db.* WITH GRANT OPTION` (granted by the
+  administrator in `ensureMysqlIamUsers`, `mysql-admin.ts`); a role user holds table grants only, on `db.table`.
+- `REVOKE` fails when the grant is absent (1141 database level, 1147 table level), so the converging revoke tolerates exactly those
+  two errors. Convergence is "revoke every table and database grant, then grant the matrix on tables that exist", after every migration.
+  Global (`*.*`) grants and roles are not inspected; role users must be created without any.
+- `store.lock` is `select ... for update` on `errtraq_locks`, which needs `SELECT` plus `UPDATE`, so a role that writes anything gets
+  `S U` on `errtraq_locks` (`mysqlMatrix`); a read-only role never locks and gets nothing on it.
+- RDS: `CREATE USER ... IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS' REQUIRE SSL`; an existing user on another plugin is refused
+  (`WRONG_PLUGIN`). Cloud SQL: the user is the service account email truncated at the `@` (Terraform creates it, `engine = "mysql"` in the
+  `iam_database_user` request), and must exist (`USER_MISSING`). Bindings are `ERRTRAQ_MYSQL_*` (`ERRTRAQ_MYSQL_USER_<ROLE>`,
+  `ERRTRAQ_MYSQL_GRANT_USERS`, `ERRTRAQ_MYSQL_GRANT_ROLES`, `ERRTRAQ_MYSQL_ADMIN_SECRET`).
+- Login: the token is the password sent with `mysql_clear_password` (a custom `authPlugins` entry, minted per connection, never a
+  `password` option); TLS verifies the chain and host name (`verifyIdentity`) on RDS and on Cloud SQL TCP, the Cloud SQL socket has none.
+  `mysql2` cannot take a custom identity check, so Cloud SQL TCP needs a DNS name the certificate carries, not an IP address.
+- Tests: `mysql-roles.test.ts`, `mysql-admin.test.ts` (statements, tolerated errors, refusals), `mysql-iam-handshake.test.ts` (the real driver
+  against a stand-in server: the token and a NUL as the clear-password answer, nothing sent when no token), and the opt-in
+  `mysql-iam-roles.integration.test.ts` (`pnpm test:mysql`; the matrix read back from `information_schema.table_privileges`, convergence, a
+  later table closed, the consumer's store running on its matrix). The integration file was written without a server to run it on.
+- Unproven (no cloud account): `AWSAuthenticationPlugin` DDL and the master user's `GRANT OPTION` flow on RDS and Aurora; the Cloud SQL naming
+  rule (email truncated at `@`, 32 characters), the `cloudsql_iam_authentication` flag, the clear-password plugin on the Cloud Run socket,
+  and the built-in administrator granting with `GRANT OPTION`; RDS Proxy with MySQL (the session `SET` pins connections).
+- Not done: per-role users in MySQL `secret` mode (the Postgres `roleUsers` of secrets) and a `PUBLIC`-like hardening step (MySQL has no
+  `PUBLIC` privilege); TODO(M7f).
+
 ## Other modes
 
-- **Standalone, libSQL, D1, MySQL**: one process hosts every role (or the store has no users); nothing to split.
+- **Standalone, libSQL, D1**: one process hosts every role (or the store has no users); nothing to split.
+- **MySQL `secret` mode**: one shared user; per-role secrets are not implemented (see above).
 - Still open: a function that hosts several roles keeps the owner in `secret` and RDS modes by design (Cloud SQL gives it the union).

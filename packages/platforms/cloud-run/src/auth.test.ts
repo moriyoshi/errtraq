@@ -228,4 +228,28 @@ describe("metadata-backed runtime auth", () => {
       })({ path: "kv", id: "kv-firestore", kind: "kv" }),
     ).not.toHaveProperty("ERRTRAQ_POSTGRES_GRANT_ROLES");
   });
+  it("gives the MySQL adapter the same token source, identity and grant lists under its own names", async () => {
+    const auth = createGcpRuntimeAuth({}, fetchFake().fetcher);
+    const verifyPush = vi.fn(async () => true);
+    const selection = { path: "store", id: "mysql", kind: "store" };
+    const bindings = gcpHostBindings(auth, verifyPush, {
+      ERRTRAQ_MYSQL_GRANT_USERS: "errtraq-api,errtraq-boot",
+      ERRTRAQ_MYSQL_GRANT_ROLES: "errtraq-api=api,errtraq-boot=bootstrap",
+      // Another engine's names and unrelated settings are not delivered to this adapter.
+      ERRTRAQ_POSTGRES_GRANT_USERS: "a@p.iam",
+      ERRTRAQ_UNRELATED: "x",
+    })(selection);
+    expect(Object.keys(bindings).sort()).toEqual([
+      "ERRTRAQ_MYSQL_GRANT_ROLES",
+      "ERRTRAQ_MYSQL_GRANT_USERS",
+      "accessToken",
+      "serviceAccountEmail",
+    ]);
+    expect(bindings.ERRTRAQ_MYSQL_GRANT_USERS).toBe("errtraq-api,errtraq-boot");
+    expect(typeof bindings.accessToken).toBe("function");
+    // Functions other than bootstrap have no list.
+    expect(
+      Object.keys(gcpHostBindings(auth, verifyPush, {})(selection)).sort(),
+    ).toEqual(["accessToken", "serviceAccountEmail"]);
+  });
 });

@@ -126,3 +126,25 @@ run "reject_shared_role_user" {
   }
   expect_failures = [var.role_users]
 }
+# The same module serves RDS and Aurora MySQL: the dbuser ARN is the same, a MySQL user name (at most
+# 32 characters, hyphens allowed) is a valid database user, and the role users get one policy each.
+run "mysql_user_names" {
+  command = apply
+  variables {
+    resource_id   = "cluster-ABCDEFGHI"
+    database_user = "errtraq-owner"
+    region        = "eu-west-1"
+    role_users = {
+      ingest = "errtraq-ingest"
+      api    = "abcdefghijklmnopqrstuvwxyz012345"
+    }
+  }
+  assert {
+    condition = alltrue([
+      jsondecode(output.policies.read.primary).Statement[0].Resource[0] == "arn:aws:rds-db:eu-west-1:123456789012:dbuser:cluster-ABCDEFGHI/errtraq-owner",
+      jsondecode(output.policies["role-ingest"].primary).Statement[0].Resource == ["arn:aws:rds-db:eu-west-1:123456789012:dbuser:cluster-ABCDEFGHI/errtraq-ingest"],
+      jsondecode(output.policies["role-api"].primary).Statement[0].Resource == ["arn:aws:rds-db:eu-west-1:123456789012:dbuser:cluster-ABCDEFGHI/abcdefghijklmnopqrstuvwxyz012345"],
+    ])
+    error_message = "A MySQL database user is authorised by the same exact dbuser ARN, per user."
+  }
+}
