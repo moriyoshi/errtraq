@@ -8,5 +8,5 @@ output "bucket_id" {
 }
 output "policies" {
   value       = local.policies
-  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,read.subject-index,write.primary,write.subject-index,delete.primary,delete.subject-index,list.primary,list.subject-index; JSON binding documents ({ role, resource, condition? } lists) keyed by capability and resource purpose"
+  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,read.subject-index,read.cron,write.primary,write.subject-index,write.cron,delete.primary,delete.subject-index,delete.cron,list.primary,list.subject-index,list.cron; JSON binding documents ({ role, resource, condition? } lists) keyed by capability and resource purpose"
 }

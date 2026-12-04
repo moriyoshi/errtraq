@@ -130,11 +130,12 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
           "policies": [
             "\${module.blob.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"list\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
-            "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
-            "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
+            "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
+            "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
             "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
@@ -780,7 +781,9 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
-            "\${module.blob.policies[\\"write\\"][\\"primary\\"]}",
+            "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
+            "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
+            "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
             "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],

@@ -20,6 +20,7 @@ import {
   type ArchiveStore,
   ArchiveWorker,
   type AuthSettings,
+  alertLastKvOf,
   type BatchHandler,
   type BlobStore,
   type Clock,
@@ -300,6 +301,7 @@ export function createHandler(
         store: adapters.store,
         blobs: adapters.blob,
         kv: adapters.kv,
+        alertLastKv: alertLastKvOf(adapters, options.alerts),
         rateRejection: options.rateRejection,
         clock,
         logger: log,
@@ -448,6 +450,9 @@ export function createHandler(
           secrets: alertSecretSource as SecretSource,
           channels: options.alerts.channels,
           logger: log,
+          ...(alertLastKvOf(adapters, options.alerts)
+            ? { kv: alertLastKvOf(adapters, options.alerts) as KV }
+            : {}),
           ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
           retryDelay: adapters.queue.capabilities.delay,
         })

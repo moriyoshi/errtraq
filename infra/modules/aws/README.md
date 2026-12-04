@@ -71,8 +71,15 @@ Separate metadata-delete grants DeleteItem constrained by
 `dynamodb:LeadingKeys` to the listed metadata namespaces. kv-delete grants DeleteItem
 constrained to the `KV|*` namespace alone (the store's durable KV items; it is what a role
 that only deletes durable KV entries, such as the archive role's erasure drain markers,
-holds instead of metadata-delete). KV write and delete continue to
-use their existing PutItem/UpdateItem/GetItem and DeleteItem policies. PITR can retain erased
+holds instead of metadata-delete). bundle-cleanup is the whole access of the cron
+`bundle-cleanup` job on a function platform, in place of the generic read, write and
+metadata-delete: GetItem, BatchGetItem and Query on the table under `BUNDLE|*`, `DEBUG|*`
+and `PROJECT|*`, Query on the `entity-list` and `issue-id` indexes (no leading-key
+condition on an index query), and PutItem and DeleteItem under `BUNDLE|*` and `DEBUG|*`
+alone. kv-write grants PutItem and UpdateItem (what a durable KV `put` and `increment` issue)
+constrained to the `KV|*` namespace alone: the notifier, whose only write is the last-fired
+time of an alert rule, holds it instead of the table-wide write. The KV adapter's own table
+keeps its PutItem/UpdateItem/GetItem and DeleteItem policies. PITR can retain erased
 bytes after deletion; operators must account for backup retention.
 
 SQS physical queues are keyed maps, each with independent visibility and DLQ settings. The
@@ -82,8 +89,10 @@ messages back. S3 blocks public
 access, denies non-TLS requests, enforces bucket ownership, uses SSE-S3, and leaves versioning
 disabled so ordinary object deletion does not retain old object versions. Primary permissions
 cover the current `envelopes/`, `payloads/`, and reserved `artifacts/` namespaces; staging
-permissions cover only the configured staging prefix. New primary namespaces require policy
-updates. Abandoned envelopes expire after 14 days by default and archive staging after seven;
+permissions cover only the configured staging prefix. The `cron` purpose covers `cron/` alone (the
+`bundle-cleanup` cursor), so a role holding it needs no write on the primary prefixes; until the
+`blob-s3` descriptor declares it, `cron/` also stays in the primary prefixes. New primary
+namespaces require policy updates. Abandoned envelopes expire after 14 days by default and archive staging after seven;
 operators must choose retention periods longer than their recovery windows. Incomplete multipart
 uploads are aborted after seven days. Grouped-record claim checks under `payloads/records/`
 expire after `record_claim_retention_days` (default 30, validated at least 15 because SQS retains

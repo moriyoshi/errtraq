@@ -154,6 +154,11 @@ export function createApiApp(options: {
   clock: Clock;
   blobs?: BlobStore;
   kv?: KV;
+  /**
+   * The durable KV the notifier records `alert:last:<ruleId>` in (read only here, for the rules
+   * API's `lastTriggered`). Absent, `lastTriggered` is always `null`.
+   */
+  alertLastKv?: Pick<KV, "get">;
   rateRejection?: RateRejectionConfig;
   logger?: Pick<Logger, "error"> & Partial<Pick<Logger, "warn">>;
   /**
@@ -1214,6 +1219,8 @@ export function createApiApp(options: {
     store,
     ids,
     ...(options.alertChannels ? { channels: options.alertChannels } : {}),
+    ...(options.alertLastKv ? { kv: options.alertLastKv } : {}),
+    ...(options.logger ? { logger: options.logger } : {}),
     project: (c) =>
       project(
         c.req.param("org") ?? "",

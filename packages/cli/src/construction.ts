@@ -5,6 +5,7 @@ import {
   constructionOrder,
   deriveTriggers,
   type FunctionRole,
+  planAlerts,
   type StackConfig,
   selections,
 } from "@moriyoshi/errtraq-core";
@@ -120,7 +121,9 @@ export async function constructStack(
               ...(stack.subjectIndex
                 ? { subjectIndex: stack.subjectIndex }
                 : {}),
-              ...(stack.alerts ? { alerts: stack.alerts } : {}),
+              ...(stack.alerts
+                ? { alerts: planAlerts(stack.alerts, stack) }
+                : {}),
               ...(stack.archiveRetentionDays === undefined
                 ? {}
                 : { archiveRetentionDays: stack.archiveRetentionDays }),

@@ -66,6 +66,7 @@ describe.each([shared, perTopic])("deployed runtime: $name", (stack) => {
     expect(built instanceof Error ? built.message : "").not.toMatch(
       /implemented consumer handler|Invalid stack/,
     );
+    // The last-fired time goes to the durable KV group, the store's KV facet here: no KV adapter.
     expect(loaded.every((name) => !/blob|kv/.test(name))).toBe(true);
   });
   it("constructs the DynamoDB KV adapter from its delivered table binding", async () => {

@@ -44,8 +44,24 @@ export interface AlertChannelConfig {
   /** Webhook channels only: signs the body (`Sentry-Hook-Signature`, HMAC-SHA256). */
   signingSecretRef?: string;
 }
+/**
+ * Where the last-fired time of a rule (`alert:last:<ruleId>`, durable KV group) is kept when the
+ * durable KV is reachable only from inside a VPC. `when-reachable` (the default) leaves the
+ * notifier out of the VPC, so it holds no KV grant and the rules API shows `lastTriggered: null`;
+ * `always` grants it, and the notifier then joins the VPC, so its webhooks need a NAT gateway.
+ */
+export const ALERT_LAST_TRIGGERED_MODES = ["when-reachable", "always"] as const;
+export type AlertLastTriggeredMode =
+  (typeof ALERT_LAST_TRIGGERED_MODES)[number];
 export interface AlertsStackConfig {
   channels: Record<string, AlertChannelConfig>;
+  lastTriggered?: AlertLastTriggeredMode;
+  /**
+   * Derived, never written in a stack: whether the roles of this stack hold the durable KV grants
+   * for `alert:last:<ruleId>` (the plan carries it to the runtime). `false` means the notifier
+   * writes nothing and the API reads nothing; absent means yes.
+   */
+  lastFired?: boolean;
 }
 
 /** C0 control characters and DEL. */

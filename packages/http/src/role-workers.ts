@@ -32,6 +32,7 @@ import {
   AlertEmitter,
   ARCHIVE_PROJECT_TOPIC,
   ArchiveWorker,
+  alertLastKvOf,
   ConsumerService,
   CRON_JOBS,
   createCronHandler,
@@ -260,6 +261,9 @@ export function composeRoleWorkers(options: RoleWorkerOptions): RoleWorkers {
           secrets: options.secretSource as SecretSource,
           channels: options.alerts.channels,
           logger: log,
+          ...(alertLastKvOf(adapters, options.alerts)
+            ? { kv: alertLastKvOf(adapters, options.alerts) as KV }
+            : {}),
           ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
           retryDelay: adapters.queue.capabilities.delay,
         })

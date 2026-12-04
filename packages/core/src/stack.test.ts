@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   type AdapterSelection,
+  alertsStackSchema,
   artifact,
   bindingsForRoles,
   configReference,
@@ -24,12 +25,14 @@ import {
   output,
   type PortKind,
   physicalFunctions,
+  planAlerts,
   REF,
   resolveStack,
   type StackConfig,
   type SubjectIndexStackConfig,
   selections,
   stackValue,
+  stackWarnings,
   terraformLiteral,
   terraformVariableType,
   validateStack,
@@ -1249,6 +1252,62 @@ describe("infrastructure model", () => {
             JSON.stringify(["delete", "primary"]),
       ),
     ).toBe(true);
+  });
+  it("moves the cron cursor to a declared cron blob purpose and drops the primary blob write", () => {
+    const v = keyedQueue("shared", false);
+    for (const policies of Object.values(v.blob.infra.capabilities)) {
+      policies.primary = out("policy");
+      policies.cron = out("policy");
+      delete policies.staging;
+    }
+    v.blob.infra.resources.cron = out("arn");
+    expect(validateStack(v)).toEqual([]);
+    const cron = deriveAccess(v)
+      .grants.filter((g) => g.selection === "blob" && g.functionId === "cron")
+      .map((g) => `${g.capability}.${g.purpose}`)
+      .sort();
+    expect(cron).toEqual([
+      "delete.cron",
+      "delete.primary",
+      "list.primary",
+      "read.cron",
+      "read.primary",
+      "write.cron",
+    ]);
+    // Only the cron role holds the purpose; the other roles' primary grants are untouched.
+    const others = deriveAccess(v).grants.filter(
+      (g) => g.selection === "blob" && g.functionId !== "cron",
+    );
+    expect(others.some((g) => g.purpose === "cron")).toBe(false);
+    expect(
+      others.some((g) => g.capability === "write" && g.purpose === "primary"),
+    ).toBe(true);
+  });
+  it("gives cron a declared bundle-cleanup store capability instead of the generic write and metadata-delete", () => {
+    const v = keyedQueue("shared", false);
+    const cronStore = (stack: StackConfig) =>
+      deriveAccess(stack)
+        .grants.filter(
+          (g) => g.selection === "store" && g.functionId === "cron",
+        )
+        .map((g) => g.capability)
+        .sort();
+    // Without the capability every generic row stays (the read, write and metadata-delete the job
+    // needs), plus the retention sweep's delete.
+    expect(cronStore(v)).toEqual(
+      ["delete", "metadata-delete", "read", "write"].sort(),
+    );
+    v.store.infra.capabilities["bundle-cleanup"] = { primary: out("policy") };
+    expect(validateStack(v)).toEqual([]);
+    // Read and delete serve the retention sweep; the write is the erasure worker's, and there is
+    // none here; metadata-delete belongs to nothing but bundle cleanup.
+    expect(cronStore(v)).toEqual(["bundle-cleanup", "delete", "read"]);
+    // The other roles are unaffected.
+    const api = deriveAccess(v)
+      .grants.filter((g) => g.selection === "store" && g.functionId === "api")
+      .map((g) => g.capability);
+    expect(api).toEqual(expect.arrayContaining(["write", "metadata-delete"]));
+    expect(api).not.toContain("bundle-cleanup");
   });
   it("requires only reachable existing outputs and map keys, naming the requesting role", () => {
     const v = keyedQueue("per-topic");
@@ -2939,7 +2998,7 @@ describe("alerts stack section (M7a)", () => {
     v.platform.manifest.supportsAlerts = false;
     expect(validateStack(v).map((issue) => issue.path)).toEqual(["alerts"]);
   });
-  it("adds the always-split notifier role, its secret reads and no KV to a function platform", () => {
+  it("adds the always-split notifier role, its secret reads and a write-only KV grant to a function platform", () => {
     const v = keyedQueue("per-topic", false, true);
     v.alerts = {
       channels: {
@@ -2987,8 +3046,13 @@ describe("alerts stack section (M7a)", () => {
         [],
       );
     expect(notifier?.settings).toMatchObject({ timeoutSec: 30 });
-    expect(grants(v, "notifier", "store")).toEqual(["read:primary"]);
+    // No volatile KV (the throttle markers are the producers'). The last-fired time of a rule
+    // (`alert:last:<ruleId>`) is a durable-group write: the active store's KV without `durableKv`.
     expect(grants(v, "notifier", "kv")).toEqual([]);
+    expect(grants(v, "notifier", "store")).toEqual([
+      "read:primary",
+      "write:primary",
+    ]);
     expect(grants(v, "notifier", "queue")).toEqual(["consume:notifications"]);
   });
   it("gives the producing roles KV and a produce grant by record mode, and nothing without alerts", () => {
@@ -3009,6 +3073,7 @@ describe("alerts stack section (M7a)", () => {
     const none = keyedQueue("per-topic", false, false);
     kvAndStoreBindings(none);
     expect(grants(none, "consumer", "kv")).toEqual([]);
+    expect(grants(none, "notifier", "store")).toEqual([]);
     expect(grants(none, "notifier", "queue")).toEqual([]);
 
     const groupedStack = keyedQueue("per-topic", false, true);
@@ -3027,6 +3092,135 @@ describe("alerts stack section (M7a)", () => {
     expect(grants(groupedStack, "consumer", "queue")).not.toContain(
       "produce:notifications",
     );
+  });
+  describe("the last-fired time of a rule (alerts-last-fired)", () => {
+    /** A durable KV that needs the VPC, on a platform that attaches only the functions holding it. */
+    const vpcDurable = (
+      lastTriggered?: "when-reachable" | "always",
+      vpcAttach: "all" | "required" = "required",
+    ) => {
+      const v = keyedQueue("per-topic", false, true);
+      kvAndStoreBindings(v);
+      const durable = selection("kv");
+      durable.manifest = {
+        ...durable.manifest,
+        id: "durable",
+        requires: [],
+        capabilities: { kvPersistence: "persistent" },
+      };
+      durable.infra.module = { ...durable.infra.module, component: "durable" };
+      durable.infra.bindings = [
+        {
+          name: "DURABLE_TABLE",
+          kind: "env",
+          purpose: "primary",
+          value: out("arn"),
+        },
+      ];
+      v.durableKv = durable;
+      // `requires` is read from the manifest alone here: what matters is the access derivation.
+      durable.manifest.requires = ["vpc"];
+      v.platform.manifest.provides = ["vpc"];
+      v.platform.manifest.infrastructureConfigReferences = {
+        subnets: "string[]",
+        vpcAttach: "string",
+      };
+      v.platform.manifest.featureConfig = { vpc: ["subnets"] };
+      v.platform.config = {
+        ...(v.platform.config as object),
+        subnets: ["subnet-12345678"],
+        vpcAttach,
+      };
+      if (lastTriggered)
+        v.alerts = {
+          channels: v.alerts?.channels ?? {},
+          lastTriggered,
+        };
+      return v;
+    };
+    it("is a durable-group row: the store's KV by default, and not the volatile KV", () => {
+      const v = keyedQueue("per-topic", false, true);
+      kvAndStoreBindings(v);
+      expect(grants(v, "notifier", "store")).toEqual([
+        "read:primary",
+        "write:primary",
+      ]);
+      expect(grants(v, "notifier", "kv")).toEqual([]);
+      // The rules API reads it back through the store's KV facet it already reads from.
+      expect(grants(v, "api", "store")).toContain("read:primary");
+    });
+    it("prefers a `kv-write` capability of the store when it declares one", () => {
+      const v = keyedQueue("per-topic", false, true);
+      kvAndStoreBindings(v);
+      v.store.infra.capabilities["kv-write"] = { primary: out("policy") };
+      expect(grants(v, "notifier", "store")).toEqual([
+        "kv-write:primary",
+        "read:primary",
+      ]);
+    });
+    it("when-reachable leaves the notifier without KV where the durable KV needs a selectively attached VPC", () => {
+      for (const mode of [undefined, "when-reachable"] as const) {
+        const v = vpcDurable(mode);
+        expect(grants(v, "notifier", "durableKv")).toEqual([]);
+        expect(grants(v, "notifier", "store")).toEqual(["read:primary"]);
+        expect(grants(v, "api", "durableKv")).toEqual([]);
+        expect(
+          deriveDeployment(v).functions.find((fn) =>
+            fn.roles.includes("notifier"),
+          )?.requiredFeatures,
+        ).not.toContain("vpc");
+        expect(stackWarnings(v)).toEqual([]);
+      }
+    });
+    it("always grants it, the notifier joins the VPC and a warning says webhooks need a NAT", () => {
+      const v = vpcDurable("always");
+      expect(grants(v, "notifier", "durableKv")).toEqual(["write:primary"]);
+      expect(grants(v, "api", "durableKv")).toEqual(["read:primary"]);
+      expect(
+        deriveDeployment(v).functions.find((fn) =>
+          fn.roles.includes("notifier"),
+        )?.requiredFeatures,
+      ).toContain("vpc");
+      const warnings = stackWarnings(v).filter(
+        (w) => w.path === "alerts.lastTriggered",
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.message).toContain("NAT");
+    });
+    it("grants it in the default mode when every function joins the VPC anyway, or the durable KV needs none", () => {
+      expect(
+        grants(vpcDurable(undefined, "all"), "notifier", "durableKv"),
+      ).toEqual(["write:primary"]);
+      const v = vpcDurable("when-reachable");
+      if (v.durableKv) v.durableKv.manifest.requires = [];
+      expect(grants(v, "notifier", "durableKv")).toEqual(["write:primary"]);
+      // `always` over a durable KV that needs no VPC warns of nothing.
+      v.alerts = {
+        channels: v.alerts?.channels ?? {},
+        lastTriggered: "always",
+      };
+      expect(stackWarnings(v)).toEqual([]);
+    });
+    it("tells the runtime plan when the grants are left out, and only then", () => {
+      const plan = (v: StackConfig) =>
+        planAlerts(v.alerts ?? { channels: {} }, v);
+      expect(plan(vpcDurable())).toMatchObject({ lastFired: false });
+      expect(plan(vpcDurable("always"))).not.toHaveProperty("lastFired");
+      expect(plan(keyedQueue("per-topic", false, true))).not.toHaveProperty(
+        "lastFired",
+      );
+    });
+    it("accepts only the two modes in the stack schema", () => {
+      const schema = alertsStackSchema;
+      const channels = { ops: { type: "slack", urlRef: "ops-url" } };
+      expect(schema.safeParse({ channels }).success).toBe(true);
+      expect(
+        schema.safeParse({ channels, lastTriggered: "always" }).success,
+      ).toBe(true);
+      expect(
+        schema.safeParse({ channels, lastTriggered: "never" }).success,
+      ).toBe(false);
+    });
   });
   it("rejects a shared queue, the notifier role without alerts and the bare notifications flag", () => {
     const shared = keyedQueue("shared", false, true);

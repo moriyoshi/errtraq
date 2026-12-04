@@ -4,7 +4,7 @@ import {
   validateAlertRules,
 } from "@moriyoshi/errtraq-core";
 import { createApiApp } from "@moriyoshi/errtraq-http";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryActiveStore } from "./memory-active.js";
 import { MemoryKV } from "./memory-other.js";
 import { DeterministicIdGen, FakeClock } from "./shared.js";
@@ -43,6 +43,8 @@ async function setup(options: { channels?: boolean } = {}) {
     store,
     clock,
     kv,
+    // The durable KV group, where the notifier records the last-fired time of a rule.
+    alertLastKv: kv,
     auth: ta.settings,
     ids: new DeterministicIdGen(),
     ...(options.channels === false
@@ -87,7 +89,7 @@ async function setup(options: { channels?: boolean } = {}) {
     (await call("GET", base)).headers.get("etag") as string;
   const create = async (body: unknown = rule()) =>
     call("POST", base, { body, etag: await etag() });
-  return { store, boot, ta, app, admin, call, etag, create };
+  return { store, boot, ta, app, admin, call, etag, create, kv };
 }
 
 describe("the alert rules API", () => {
@@ -202,6 +204,66 @@ describe("the alert rules API", () => {
     expect((await c.call("GET", `${base}${body.id}/`)).status).toBe(404);
   });
 
+  it("shows the last-fired time the notifier recorded as lastTriggered, null otherwise", async () => {
+    const c = await setup();
+    const first = (await (await c.create()).json()) as {
+      id: string;
+      lastTriggered: unknown;
+    };
+    expect(first.lastTriggered).toBeNull();
+    const second = (await (await c.create(rule({ name: "Other" }))).json()) as {
+      id: string;
+    };
+    const firedAt = "2026-12-04T10:00:00.000Z";
+    await c.kv.put(`alert:last:${first.id}`, firedAt, { ttlSec: 60 });
+    const list = (await (await c.call("GET", base)).json()) as {
+      id: string;
+      lastTriggered: string | null;
+    }[];
+    expect(
+      Object.fromEntries(list.map((r) => [r.id, r.lastTriggered])),
+    ).toEqual({ [first.id]: firedAt, [second.id]: null });
+    const one = await c.call("GET", `${base}${first.id}/`);
+    expect(
+      ((await one.json()) as { lastTriggered: string }).lastTriggered,
+    ).toBe(firedAt);
+    // Read only: a client sending it back changes nothing, and the PUT reply carries the stored value.
+    const put = await c.call("PUT", `${base}${first.id}/`, {
+      body: rule({ lastTriggered: "2000-01-01T00:00:00.000Z" }),
+      etag: await c.etag(),
+    });
+    expect(put.status).toBe(200);
+    expect(
+      ((await put.json()) as { lastTriggered: string }).lastTriggered,
+    ).toBe(firedAt);
+    expect(await c.kv.get(`alert:last:${first.id}`)).toBe(firedAt);
+    // A KV failure or a garbled value shows as null and does not fail the read.
+    await c.kv.put(`alert:last:${first.id}`, "garbage");
+    expect(
+      (
+        (await (await c.call("GET", `${base}${first.id}/`)).json()) as {
+          lastTriggered: unknown;
+        }
+      ).lastTriggered,
+    ).toBeNull();
+    vi.spyOn(c.kv, "get").mockRejectedValue(new Error("kv down"));
+    const failed = await c.call("GET", base);
+    expect(failed.status).toBe(200);
+    expect(
+      ((await failed.json()) as { lastTriggered: unknown }[]).map(
+        (r) => r.lastTriggered,
+      ),
+    ).toEqual([null, null]);
+  });
+  it("needs alerts:read for lastTriggered like the rest of the rule", async () => {
+    const c = await setup();
+    const created = (await (await c.create()).json()) as { id: string };
+    await c.kv.put(`alert:last:${created.id}`, "2026-12-04T10:00:00.000Z");
+    const noScope = await c.ta.headers("org", ["event:read", "event:write"]);
+    const denied = await c.call("GET", base, { headers: noScope });
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(await denied.json())).not.toContain("2026-12-04");
+  });
   it("round-trips every stored shape through the API", async () => {
     const c = await setup();
     const project = (await c.store.projects.get(

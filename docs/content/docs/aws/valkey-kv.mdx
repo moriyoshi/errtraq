@@ -37,7 +37,9 @@ default it is not on the cache at all: without a `durableKv`, the active store s
 or a Firestore collection), so ElastiCache Serverless can hold only the rate-limit windows and throttles. Name a
 `durableKv` only to put the group on a different backend (`durableKv: memorydbKv(...)`, or `dynamoKv()` as in
 `stacks/aws-elasticache-durable.ts`); validation warns when that explicit backend is volatile. Two `kv-redis`
-selections cannot fill both KV slots in this version, so ElastiCache with an explicit `durableKv` needs a non-Redis one.
+selections can fill both KV slots: `kv: elasticacheKv(...)` with `durableKv: memorydbKv(...)` works, and the `durableKv`
+bindings reach the functions as `ERRTRAQ_DURABLE_KV_REDIS_HOST`, `_PORT`, `_CACHE_NAME` and `_USER` (the `kv` ones keep
+their names).
 Prices are orders
 of magnitude only `(verify)`: check the AWS pricing calculator for your region before you choose. MemoryDB nodes bill
 from the moment the cluster exists.
@@ -45,7 +47,10 @@ from the moment the cluster exists.
 <Callout type="warn">
 Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
 the hour). With `vpcAttach: "required"` on the Lambda platform (as the example stacks set) only the functions that hold
-the KV join the VPC, so the notifier, which holds none, keeps its internet egress and needs no NAT for alert webhooks.
+the KV join the VPC, so the notifier, which holds no volatile KV, keeps its internet egress and needs no NAT for alert
+webhooks. The one exception is a VPC-only `durableKv` (MemoryDB or ElastiCache) with `alerts.lastTriggered: "always"`: the
+notifier then holds the durable KV (the last-fired time of each alert rule), joins the VPC and **needs a NAT gateway for
+alert webhooks**. The default, `"when-reachable"`, leaves it outside the VPC and the rules API shows `lastTriggered: null`.
 Keep the default `vpcAttach: "all"` if another backend (a SQL database) is reachable only inside the VPC. Those functions
 need a NAT gateway or VPC endpoints to reach SQS, S3, DynamoDB and Secrets Manager, and the `api` role needs egress to an
 OIDC issuer's JWKS; use inline `jwks` where there is no NAT. Test the network in a real account first.
@@ -149,9 +154,12 @@ kv: elasticacheKv({ // or memorydbKv
 - A function that hosts **exactly** that role connects as that user (`ERRTRAQ_KV_REDIS_USER` carries its name) and its
   policy allows `Connect` on the cache or cluster and that user alone. The bootstrap function, and any function that
   hosts several roles, keep the shared user, so the shared user and its ACL stay.
-- List what the role's code does. The deployment does not check the list against the roles' requirement rows: a command
-  the role needs but was not given fails at runtime with `NOPERM`, and a role listed with more than it needs only widens
-  its own user. The requirement rows are in `packages/core/src/stack-requirements.ts` (for example `api` writes the
+- List what the role's code does. Validation checks the list against the role's requirement rows for that slot (the
+  durable rows count against `durableKv` when the stack has one; without it the active store serves them and they are
+  not charged to the `kv` selection): a role that
+  needs a capability its entry lacks is rejected, with the role and the capability named, instead of failing at
+  runtime with `NOPERM`. `write` includes `read`, since the write ACL includes `GET`. A role listed with more than it
+  needs only widens its own user. The check applies to a function that hosts exactly that role. The requirement rows are in `packages/core/src/stack-requirements.ts` (for example `api` writes the
   erasure suppression list only with `subjectIndex`, and `cron` or `archive` hosts the erasure worker that deletes).
 - It works for the `kv` slot and for `durableKv` alike: the users belong to the selection.
 - The module's `role_users` input creates one user per entry. A user id is `<name>-kv-<role>`, at most 40 characters in

@@ -7,7 +7,7 @@ run "policies_and_lifecycle" {
     tags = {}
   }
   assert {
-    condition = alltrue([for purpose, prefixes in { primary = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/", "cron/"], "subject-index" = ["subject-index/", "erasure/"] } :
+    condition = alltrue([for purpose, prefixes in { primary = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"], "subject-index" = ["subject-index/", "erasure/"], cron = ["cron/"] } :
       jsonencode(jsondecode(output.policies.read[purpose])) == jsonencode({ Version = "2012-10-17", Statement = [
         { Effect = "Allow", Action = ["s3:GetObject"], Resource = [for prefix in prefixes : "${aws_s3_bucket.this.arn}/${prefix}*"] },
         { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.this.arn, Condition = { StringLike = { "s3:prefix" = [for prefix in prefixes : "${prefix}*"] } } }
@@ -27,7 +27,7 @@ run "policies_and_lifecycle" {
     error_message = "Current per-resource policies must fit the 1024-character sizing budget."
   }
   assert {
-    condition     = alltrue([for purpose in ["primary", "subject-index"] : jsondecode(output.policies.read[purpose]).Statement[1].Action == ["s3:ListBucket"] && length(jsondecode(output.policies.read[purpose]).Statement[1].Condition.StringLike["s3:prefix"]) > 0])
+    condition     = alltrue([for purpose in ["primary", "subject-index", "cron"] : jsondecode(output.policies.read[purpose]).Statement[1].Action == ["s3:ListBucket"] && length(jsondecode(output.policies.read[purpose]).Statement[1].Condition.StringLike["s3:prefix"]) > 0])
     error_message = "Read policies must provide prefix-restricted listing for missing keys."
   }
   assert {
@@ -35,11 +35,11 @@ run "policies_and_lifecycle" {
     error_message = "Production bucket must deny insecure transport, enforce ownership and abort incomplete uploads."
   }
   assert {
-    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "list"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary", "subject-index"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
+    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "list"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary", "subject-index", "cron"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
     error_message = "Policy output shape and encoded-document leaves must match the descriptor."
   }
   assert {
-    condition     = toset(jsondecode(output.policies.write.primary).Statement[0].Resource) == toset(["${aws_s3_bucket.this.arn}/envelopes/*", "${aws_s3_bucket.this.arn}/payloads/*", "${aws_s3_bucket.this.arn}/artifacts/*", "${aws_s3_bucket.this.arn}/archive-overflow/*", "${aws_s3_bucket.this.arn}/cron/*"]) && !anytrue([for rule in aws_s3_bucket_lifecycle_configuration.this.rule : strcontains(rule.id, "staging")])
+    condition     = toset(jsondecode(output.policies.write.primary).Statement[0].Resource) == toset(["${aws_s3_bucket.this.arn}/envelopes/*", "${aws_s3_bucket.this.arn}/payloads/*", "${aws_s3_bucket.this.arn}/artifacts/*", "${aws_s3_bucket.this.arn}/archive-overflow/*"]) && toset(jsondecode(output.policies.write.cron).Statement[0].Resource) == toset(["${aws_s3_bucket.this.arn}/cron/*"]) && !anytrue([for rule in aws_s3_bucket_lifecycle_configuration.this.rule : strcontains(rule.id, "staging")])
     error_message = "The archive batch manifests are covered by the primary grants, and no staging prefix or rule remains."
   }
   assert {

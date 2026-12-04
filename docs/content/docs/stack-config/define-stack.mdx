@@ -40,7 +40,7 @@ export default defineStack({
 | `archiveRetentionDays` | no | The total life of an archived event in days, 1 to 36500; see [archive retention](#archive-retention). Absent keeps archived events indefinitely. Requires an archive. |
 | `rateRejection` | no | Per-issue and new-issue limits. See [rate rejection](/docs/concepts/rate-rejection). |
 | `protection` | no | `production` (default) or `disposable`. |
-| `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. The standalone platform runs the notifier in its one process; AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes run it as a function or workload of its own with a per-topic `notifications` queue (a shared queue is rejected). Only that function reads the channel secrets: Secrets Manager ARNs on Lambda, Secret Manager resource names on Cloud Run, Worker secret names (`secret_text` bindings you set after `terraform apply`, listed by the `secret_names` output) on Cloudflare. The notifier calls out to the channel hosts, so a function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). |
+| `alerts` | no | `{ channels }`: named alert destinations as secret references only (`type` of `webhook`, `slack`, `discord` or `teams`, `urlRef`, and `signingSecretRef` for a webhook). Present means the `notifications` topic and the always-split `notifier` role exist. The standalone platform runs the notifier in its one process; AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes run it as a function or workload of its own with a per-topic `notifications` queue (a shared queue is rejected). Only that function reads the channel secrets: Secrets Manager ARNs on Lambda, Secret Manager resource names on Cloud Run, Worker secret names (`secret_text` bindings you set after `terraform apply`, listed by the `secret_names` output) on Cloudflare. The notifier calls out to the channel hosts, so a function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). `lastTriggered` (`"when-reachable"`, the default, or `"always"`) decides the last-fired time of each rule when the durable KV is VPC-only: the default leaves the notifier outside the VPC without it, `"always"` puts the notifier in the VPC (and warns about the NAT); see [alert delivery](/docs/concepts/alerts). |
 | `features` | no | `{ notifications?: boolean }`. Reserved: rejected unless the stack has `alerts`, which turn the topic on. |
 
 The schema is strict: unknown fields are rejected. Run `errtraq validate --stack <file>` for precise error paths and a
@@ -68,7 +68,7 @@ Everything errtraq keeps in the KV port falls into one of two groups. The volati
 
 | Group | Keys | Losing it | Slot |
 | --- | --- | --- | --- |
-| Durable | the erasure suppression list (`erasure-suppress/`) and drain markers (`erasure-drain/`), the project id counter (`bootstrap:project-id`) and the bootstrap DSN vault of the Kubernetes and Cloudflare platforms | an erased subject's queued deliveries are indexed again; ids restart (the allocator probes, so it recovers) | the active store, or `durableKv` when you name one |
+| Durable | the erasure suppression list (`erasure-suppress/`) and drain markers (`erasure-drain/`), the project id counter (`bootstrap:project-id`), the last-fired time of each alert rule (`alert:last:`, a display value that may be lost) and the bootstrap DSN vault of the Kubernetes and Cloudflare platforms | an erased subject's queued deliveries are indexed again; ids restart (the allocator probes, so it recovers) | the active store, or `durableKv` when you name one |
 | Volatile | the ingest rate window, the rate-rejection counters and markers, the alert throttle and frequency markers | a rate window restarts, or a duplicate alert is sent inside its throttle window | `kv` |
 
 Every active store (`sqlite`, `postgres`, `mysql`, `libsql`, `d1Store`, `dynamoStore`, `firestoreStore`) is persistent and
@@ -77,8 +77,8 @@ collection, so by default the durable keys survive anything that the store survi
 volatile `kv` can then be a cache such as `elasticacheKv` without risk to erasure.
 
 Name a `durableKv` only to move the durable group elsewhere (for example onto MemoryDB). Each KV selection declares
-whether it persists (`kvPersistence`): `dynamoKv`, `firestoreKv`, `d1Kv`, `memorydbKv` and `natsKv` with file storage
-are persistent; `memoryKv`, `elasticacheKv`, `memorystoreKv` and `natsKv` with memory storage are volatile; a plain
+whether it persists (`kvPersistence`): `dynamoKv`, `firestoreKv`, `d1Kv`, `memorydbKv`, `memorystoreKv` with `persistence` and `natsKv` with file storage
+are persistent; `memoryKv`, `elasticacheKv`, `memorystoreKv` (unless `persistence` is set) and `natsKv` with memory storage are volatile; a plain
 `redisKv` is undeclared (your server decides). `errtraq` warns (it never fails validation) when an explicit `durableKv`
 is not persistent. The warning prints on stderr as `Warning: <path>: <message>`.
 
@@ -94,9 +94,11 @@ kv: elasticacheKv({ region, vpc }),
 durableKv: dynamoKv(),
 ```
 
-Two selections of the same adapter family cannot share the two slots (their environment bindings would collide, for
-example two `kv-redis` selections); validation rejects it, so `elasticacheKv` with `memorydbKv` is not supported in
-this version. Terraform references use the slot name: `output("durableKv", "name")`, and the module is `durable_kv`.
+Two `kv-redis` selections can share the two slots (`kv: elasticacheKv(...)` with `durableKv: memorydbKv(...)`): both
+deliver the same environment binding names, so the stack delivers the `durableKv` ones under scoped names
+(`ERRTRAQ_DURABLE_KV_REDIS_HOST` instead of `ERRTRAQ_KV_REDIS_HOST`, and so on) and each adapter still reads its own. A
+stack with one `kv-redis` selection, in either slot, keeps the plain names. Other adapters whose bindings collide
+(two `kv-dynamodb` selections, for example) are still rejected by validation. Terraform references use the slot name: `output("durableKv", "name")`, and the module is `durable_kv`.
 Examples: `stacks/aws-elasticache-durable.ts` (ElastiCache plus DynamoDB) and `stacks/gcp-memorystore-durable.ts`
 (Memorystore plus Firestore).
 

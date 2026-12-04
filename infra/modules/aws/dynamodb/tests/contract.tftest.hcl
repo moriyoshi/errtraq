@@ -44,8 +44,16 @@ run "store_indexes_and_permissions" {
     error_message = "Metadata deletion must be confined to the approved leading-key namespaces."
   }
   assert {
+    condition     = jsonencode(jsondecode(output.policies["bundle-cleanup"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["BUNDLE|*", "DEBUG|*", "PROJECT|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }, { Effect = "Allow", Action = ["dynamodb:Query"], Resource = ["${aws_dynamodb_table.this.arn}/index/entity-list", "${aws_dynamodb_table.this.arn}/index/issue-id"] }, { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["BUNDLE|*", "DEBUG|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] })
+    error_message = "Bundle cleanup reads projects and pending bundles and writes only BUNDLE| and DEBUG| items; it holds no UpdateItem, no BatchWriteItem and no write on any other namespace."
+  }
+  assert {
     condition     = jsonencode(jsondecode(output.policies["kv-delete"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] })
     error_message = "KV deletion must be confined to the KV| leading-key namespace and must not reach any metadata key."
+  }
+  assert {
+    condition     = jsonencode(jsondecode(output.policies["kv-write"].primary)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] })
+    error_message = "KV writes (put and increment) must be confined to the KV| leading-key namespace and must not reach any metadata key or delete."
   }
   assert {
     condition     = alltrue(flatten([for resources in values(output.policies) : [for policy in values(resources) : length(policy) <= 2048]]))

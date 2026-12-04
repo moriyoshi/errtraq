@@ -52,18 +52,22 @@
     "bucket_name": "string",
     "policies": {
       "delete": {
+        "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "list": {
+        "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "read": {
+        "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "write": {
+        "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       }

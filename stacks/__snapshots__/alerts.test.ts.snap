@@ -17,6 +17,7 @@ exports[`AWS Lambda alerts stack > runs the notifier as an unexposed function wi
     "package_type": "Zip",
     "policies": [
       "\${module.store.policies["read"]["primary"]}",
+      "\${module.store.policies["kv-write"]["primary"]}",
       "\${module.queue.policies["consume"]["notifications"]}",
     ],
     "roles": [
@@ -64,6 +65,7 @@ exports[`Cloud Run alerts stack > runs the notifier service with push and the Se
     "min_instances": 0,
     "policies": [
       "\${module.store.policies["read"]["primary"]}",
+      "\${module.store.policies["write"]["primary"]}",
       "\${module.queue.policies["consume"]["notifications"]}",
     ],
     "public": false,

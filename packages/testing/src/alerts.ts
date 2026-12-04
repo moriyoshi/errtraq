@@ -483,6 +483,8 @@ export function alertPipelineSuite(
         const secretReads: string[] = [];
         const notifier = new NotifierService({
           store,
+          // The notifier's grant is KV `write` only; reading back goes through the test's `kv`.
+          kv: { put: (key, value, options) => kv.put(key, value, options) },
           secrets: {
             read: async (identifier) => {
               secretReads.push(identifier);
@@ -649,6 +651,45 @@ export function alertPipelineSuite(
           channel: "ops",
           httpStatus: 200,
         });
+      });
+      it("records the last-fired time after a 2xx, with a TTL, and not after a failure", async () => {
+        const c = await setup([rule({ channels: ["ops", "chat"] })]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        const firedAtTime = (
+          (c.out.sent[0] as Message).body as AlertNotification
+        ).firedAt;
+        const put = vi.spyOn(c.kv, "put");
+        // A 5xx and a permanent 4xx record nothing.
+        c.receiver.respond(() => ({ status: 503 }));
+        await c.notify(c.out.sent);
+        c.receiver.respond(() => ({ status: 404 }));
+        await c.notify(c.out.sent);
+        expect(await c.kv.get("alert:last:r1")).toBeNull();
+        expect(put).not.toHaveBeenCalled();
+        // One channel accepting is enough, even when the other one asks for a retry.
+        c.receiver.respond((request) =>
+          request.path.includes("chat") ? { status: 500 } : { status: 200 },
+        );
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "retry" },
+        ]);
+        expect(await c.kv.get("alert:last:r1")).toBe(firedAtTime);
+        expect(put).toHaveBeenCalledWith("alert:last:r1", firedAtTime, {
+          ttlSec: 90 * 86_400,
+        });
+      });
+      it("acknowledges and logs when the last-fired time cannot be recorded", async () => {
+        const c = await setup([rule()]);
+        await c.run([c.claim([{ n: 1, message: "boom" }])]);
+        vi.spyOn(c.kv, "put").mockRejectedValue(new Error("kv down"));
+        expect(await c.notify(c.out.sent)).toEqual([
+          { deliveryId: "n0", action: "ack" },
+        ]);
+        expect(c.receiver.requests).toHaveLength(1);
+        expect(c.logger.warn).toHaveBeenCalledWith(
+          "Alert last-fired time could not be recorded",
+          { ruleId: "r1", projectId: c.project.id, error: "Error" },
+        );
       });
       it("delivers a regression alert and a resolved alert end to end", async () => {
         const c = await setup([

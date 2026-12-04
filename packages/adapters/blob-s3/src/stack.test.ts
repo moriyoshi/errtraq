@@ -1,6 +1,7 @@
 import {
   deriveDeployment,
   env,
+  out,
   resolveStack,
   validateStack,
   variable,
@@ -11,6 +12,7 @@ import { generate } from "../../../infra-gen/src/index.js";
 import {
   BLOB_ACCESS_KEY_ID_BINDING,
   configSchema,
+  existingInfra,
   existingS3Blob,
   infra,
   s3Blob,
@@ -50,6 +52,25 @@ describe("blob-s3 lifecycle configuration", () => {
     { overflowOrphanMarginDays: 0 },
   ])("rejects %j", (config) => {
     expect(configSchema.safeParse(config).success).toBe(false);
+  });
+});
+
+describe("blob-s3 cron purpose", () => {
+  it("declares the cron purpose for every capability, each from its own policy output", () => {
+    expect(infra.resources.cron).toEqual(out("bucket_arn"));
+    for (const capability of ["read", "write", "delete", "list"]) {
+      expect(infra.capabilities[capability]?.cron).toEqual(
+        out("policies", capability, "cron"),
+      );
+      expect(infra.capabilities[capability]?.cron).not.toEqual(
+        infra.capabilities[capability]?.primary,
+      );
+    }
+  });
+  it("leaves an existing bucket without one: its own access control is the only one", () => {
+    expect(Object.hasOwn(existingInfra.resources, "cron")).toBe(false);
+    for (const policies of Object.values(existingInfra.capabilities))
+      expect(Object.hasOwn(policies, "cron")).toBe(false);
   });
 });
 

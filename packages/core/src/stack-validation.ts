@@ -67,6 +67,8 @@ import {
   TOPICS,
 } from "./stack-model.js";
 import {
+  BUNDLE_CLEANUP_CAPABILITY,
+  CRON_BLOB_PURPOSE,
   dedicatesArchiveRole,
   PORT_REQUIREMENTS,
   QUEUE_CAPABILITIES,
@@ -133,6 +135,12 @@ function excessiveDepth(value: unknown, base: string): string | undefined {
   }
   return undefined;
 }
+/** The name a `slotScoped` binding of the `durableKv` slot is delivered under on a collision. */
+export function durableBindingName(name: string): string {
+  return name.startsWith("ERRTRAQ_")
+    ? `ERRTRAQ_DURABLE_${name.slice("ERRTRAQ_".length)}`
+    : `DURABLE_${name}`;
+}
 /** Terraform's module address derived from a qualified selection path. */
 export function moduleName(path: string): string {
   // Only the `durableKv` slot is camelCase; it is snake-cased so no existing module is renamed.
@@ -140,6 +148,60 @@ export function moduleName(path: string): string {
   return [head === "durableKv" ? "durable_kv" : head, ...rest].join("_");
 }
 
+/**
+ * The store declares the `bundle-cleanup` capability, so cron needs no generic grant for that job.
+ * An existing resource keeps the generic grants until the operator supplies the new policy
+ * document too (`existing.policies["bundle-cleanup"].primary`): a stack written before the
+ * capability existed keeps validating.
+ */
+function cronStoreScoped(stack: StackConfig): boolean {
+  if (!Object.hasOwn(stack.store.infra.capabilities, BUNDLE_CLEANUP_CAPABILITY))
+    return false;
+  if (stack.store.existing === undefined) return true;
+  let node: unknown = stack.store.existing;
+  for (const key of ["policies", BUNDLE_CLEANUP_CAPABILITY, "primary"]) {
+    if (typeof node !== "object" || node === null || !Object.hasOwn(node, key))
+      return false;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return true;
+}
+/**
+ * Whether the durable KV group is only reachable from inside a VPC that the platform attaches
+ * selectively: its selection (`durableKv`, else the store) requires `vpc` and the platform config
+ * says `vpcAttach: "required"` (only the functions holding such a selection join the VPC; with the
+ * default `all` every function is in it already).
+ */
+function durableKvJoinsVpc(stack: StackConfig): boolean {
+  const selection = stack.durableKv ?? stack.store;
+  const attach = ownValue(
+    (stack.platform.config ?? {}) as Record<string, unknown>,
+    "vpcAttach",
+  );
+  return selection.manifest.requires.includes("vpc") && attach === "required";
+}
+/**
+ * `alerts-last-fired`: the notifier writes (and the API reads) the last-fired time of a rule in the
+ * durable KV group. With `alerts.lastTriggered: "when-reachable"` (the default) the rows are left
+ * out where granting them would put the notifier in a VPC, so it keeps its internet egress and the
+ * rules API shows `lastTriggered: null`; `always` keeps them and the notifier joins the VPC.
+ */
+/** The `alerts` section as the runtime plan carries it: `lastFired: false` when the grants are left out. */
+export function planAlerts(
+  alerts: NonNullable<StackConfig["alerts"]>,
+  stack: StackConfig,
+): NonNullable<StackConfig["alerts"]> {
+  return alertLastFiredEnabled(stack)
+    ? alerts
+    : { ...alerts, lastFired: false };
+}
+export function alertLastFiredEnabled(stack: StackConfig): boolean {
+  if (!stack.alerts) return false;
+  return (
+    (stack.alerts.lastTriggered ?? "when-reachable") === "always" ||
+    !durableKvJoinsVpc(stack)
+  );
+}
 function featureEnabled(
   stack: StackConfig,
   feature?: RequirementFeature,
@@ -151,50 +213,75 @@ function featureEnabled(
     // delivered to the bootstrap role) has anything to grant for it.
     (feature === "store-admin"
       ? Object.hasOwn(stack.store.infra.capabilities, "admin")
-      : feature === "erasure"
-        ? !!stack.subjectIndex
-        : feature === "erasure-direct"
-          ? !!stack.subjectIndex && (stack.recordMode ?? "direct") === "direct"
-          : feature === "erasure-cron"
-            ? // Only a function platform splits roles; the single process hosts the worker itself.
-              !!stack.subjectIndex &&
-              !stack.archive &&
-              stack.platform.manifest.compute === "function"
-            : feature === "retention-cron"
-              ? // The cron role sweeps retention itself when no archive owns it.
-                !stack.archive && stack.platform.manifest.compute === "function"
-              : feature === "rate-api"
-                ? !!stack.rateRejection?.issueRateLimit ||
-                  !!stack.rateRejection?.newIssueCap
-                : feature === "rate-consumer"
-                  ? !!stack.rateRejection?.issueRateLimit ||
-                    ((stack.recordMode ?? "direct") === "direct" &&
-                      !!stack.rateRejection?.newIssueCap)
-                  : feature === "rate-record"
-                    ? stack.recordMode === "grouped" &&
-                      !!stack.rateRejection?.newIssueCap
-                    : feature === "rate-project"
-                      ? stack.recordMode === "grouped" &&
-                        !!stack.rateRejection?.issueRateLimit
-                      : feature === "archive"
-                        ? !!stack.archive
-                        : feature === "direct"
-                          ? (stack.recordMode ?? "direct") === "direct"
-                          : feature === "grouped"
-                            ? stack.recordMode === "grouped"
-                            : feature === "alerts"
-                              ? !!stack.alerts
-                              : feature === "alerts-direct"
-                                ? !!stack.alerts &&
-                                  (stack.recordMode ?? "direct") === "direct"
-                                : feature === "alerts-grouped"
-                                  ? !!stack.alerts &&
-                                    stack.recordMode === "grouped"
-                                  : // `features.notifications` alone is rejected by validation:
-                                    // the topic has a consumer only when alerts define one.
-                                    feature === "notifications" &&
-                                    (!!stack.alerts ||
-                                      stack.features?.notifications === true))
+      : feature === "alerts-last-fired"
+        ? alertLastFiredEnabled(stack)
+        : feature === "erasure"
+          ? !!stack.subjectIndex
+          : feature === "erasure-direct"
+            ? !!stack.subjectIndex &&
+              (stack.recordMode ?? "direct") === "direct"
+            : feature === "erasure-cron"
+              ? // Only a function platform splits roles; the single process hosts the worker itself.
+                !!stack.subjectIndex &&
+                !stack.archive &&
+                stack.platform.manifest.compute === "function"
+              : feature === "retention-cron"
+                ? // The cron role sweeps retention itself when no archive owns it.
+                  !stack.archive &&
+                  stack.platform.manifest.compute === "function"
+                : feature === "cron-blob-purpose" ||
+                    feature === "cron-blob-shared"
+                  ? // An adapter that can scope a grant to `cron/` declares the purpose.
+                    Object.hasOwn(
+                      stack.blob.infra.resources,
+                      CRON_BLOB_PURPOSE,
+                    ) ===
+                    (feature === "cron-blob-purpose")
+                  : feature === "cron-store-scoped" ||
+                      feature === "cron-store-generic"
+                    ? cronStoreScoped(stack) ===
+                      (feature === "cron-store-scoped")
+                    : feature === "cron-read-scoped"
+                      ? cronStoreScoped(stack) &&
+                        featureEnabled(stack, "retention-cron")
+                      : feature === "cron-write-scoped"
+                        ? cronStoreScoped(stack) &&
+                          featureEnabled(stack, "erasure-cron")
+                        : feature === "rate-api"
+                          ? !!stack.rateRejection?.issueRateLimit ||
+                            !!stack.rateRejection?.newIssueCap
+                          : feature === "rate-consumer"
+                            ? !!stack.rateRejection?.issueRateLimit ||
+                              ((stack.recordMode ?? "direct") === "direct" &&
+                                !!stack.rateRejection?.newIssueCap)
+                            : feature === "rate-record"
+                              ? stack.recordMode === "grouped" &&
+                                !!stack.rateRejection?.newIssueCap
+                              : feature === "rate-project"
+                                ? stack.recordMode === "grouped" &&
+                                  !!stack.rateRejection?.issueRateLimit
+                                : feature === "archive"
+                                  ? !!stack.archive
+                                  : feature === "direct"
+                                    ? (stack.recordMode ?? "direct") ===
+                                      "direct"
+                                    : feature === "grouped"
+                                      ? stack.recordMode === "grouped"
+                                      : feature === "alerts"
+                                        ? !!stack.alerts
+                                        : feature === "alerts-direct"
+                                          ? !!stack.alerts &&
+                                            (stack.recordMode ?? "direct") ===
+                                              "direct"
+                                          : feature === "alerts-grouped"
+                                            ? !!stack.alerts &&
+                                              stack.recordMode === "grouped"
+                                            : // `features.notifications` alone is rejected by validation:
+                                              // the topic has a consumer only when alerts define one.
+                                              feature === "notifications" &&
+                                              (!!stack.alerts ||
+                                                stack.features
+                                                  ?.notifications === true))
   );
 }
 /**
@@ -250,11 +337,34 @@ function accessRequirements(
           ? Object.hasOwn(stack.store.infra.capabilities, "kv-delete")
             ? "kv-delete"
             : "metadata-delete"
-          : row.capability,
+          : // Likewise a durable write is the store's `kv-write` when it declares one (a policy
+            // scoped to the KV items alone); otherwise the generic `write`, which is wider.
+            toStore &&
+              row.capability === "write" &&
+              Object.hasOwn(stack.store.infra.capabilities, "kv-write")
+            ? "kv-write"
+            : row.capability,
       purpose: row.purpose,
       ...(row.requireScoped ? { requireScoped: true } : {}),
     };
   });
+  // A role that holds the store's generic `write` anyway gains nothing from the narrower
+  // `kv-write` (its policy is a subset), so the grant is left out: one policy fewer on its role.
+  for (let index = result.length - 1; index >= 0; index--) {
+    const item = result[index];
+    if (
+      item?.selection === "store" &&
+      item.capability === "kv-write" &&
+      result.some(
+        (other) =>
+          other.selection === "store" &&
+          other.role === item.role &&
+          other.capability === "write" &&
+          other.purpose === item.purpose,
+      )
+    )
+      result.splice(index, 1);
+  }
   // A volatile KV whose schema only the bootstrap role creates (kv-d1) must stay reachable from
   // it: the durable rows that were its bootstrap rows now belong to `durableKv` or the store.
   if (
@@ -1173,6 +1283,40 @@ function inspect(input: unknown): {
           `providers.${provider}.tags.${key}`,
           "Unsafe infrastructure object key",
         );
+  if (stack.durableKv) {
+    // Bindings are named by the adapter, not by the slot: two selections of one adapter family
+    // would deliver the same name with different values to a function that holds both. An adapter
+    // that marks its bindings `slotScoped` gets the durable ones delivered under a scoped name
+    // (the selection still reads its own names); any other collision is an error.
+    const kvNames = new Set(stack.kv.infra.bindings.map((b) => b.name));
+    const colliding = stack.durableKv.infra.bindings.filter((b) =>
+      kvNames.has(b.name),
+    );
+    const unscoped = colliding.find((b) => b.slotScoped !== true);
+    if (unscoped)
+      fail(
+        "durableKv",
+        `kv and durableKv both deliver binding ${unscoped.name}; select different adapters for the two groups`,
+      );
+    else if (colliding.length) {
+      const durable = stack.durableKv;
+      stack.durableKv = {
+        ...durable,
+        infra: {
+          ...durable.infra,
+          bindings: durable.infra.bindings.map((binding) =>
+            binding.slotScoped === true
+              ? {
+                  ...binding,
+                  name: durableBindingName(binding.name),
+                  adapterName: binding.adapterName ?? binding.name,
+                }
+              : binding,
+          ),
+        },
+      };
+    }
+  }
   const all = selections(stack);
   const hasValueSecrets = [...all.values()].some((selection) =>
     selection.infra.bindings.some(
@@ -1185,19 +1329,6 @@ function inspect(input: unknown): {
     const previous = moduleNames.get(name);
     if (previous) fail(path, `Module name ${name} collides with ${previous}`);
     else moduleNames.set(name, path);
-  }
-  if (stack.durableKv) {
-    // Bindings are named by the adapter, not by the slot: two selections of one adapter family
-    // would deliver the same name with different values to a function that holds both (v1).
-    const kvNames = new Set(stack.kv.infra.bindings.map((b) => b.name));
-    for (const binding of stack.durableKv.infra.bindings)
-      if (kvNames.has(binding.name)) {
-        fail(
-          "durableKv",
-          `kv and durableKv both deliver binding ${binding.name}; select different adapters for the two groups`,
-        );
-        break;
-      }
   }
   const rawConfigs = new Map<string, unknown>();
   const graph = new Map<string, Set<string>>();
@@ -1957,6 +2088,29 @@ function inspect(input: unknown): {
   }
   // Descriptors cannot alter the data that validation subsequently relies on.
   const deployment = frozenSnapshot(deploymentFor(stack, groups, functions));
+  // A per-role identity that lacks a capability its role's requirement rows need would be refused
+  // by the server at runtime; refuse the stack instead. Only a function that hosts exactly that
+  // role connects as the role's own identity.
+  for (const [path, selection] of selections(stack))
+    for (const [role, held] of Object.entries(
+      selection.infra.roleCapabilities ?? {},
+    )) {
+      if (
+        !deployment.functions.some(
+          (fn) => fn.roles.length === 1 && fn.roles[0] === role,
+        )
+      )
+        continue;
+      const missing = new Set<string>();
+      for (const row of accessRequirements(stack, [role as FunctionRole]))
+        if (row.selection === path && !held.includes(row.capability))
+          missing.add(row.capability);
+      if (missing.size)
+        fail(
+          path,
+          `The ${role} role needs ${[...missing].join(", ")} on ${path} (its requirement rows), which its own user does not grant`,
+        );
+    }
   const runtimeDefaults = new Map<string, string | undefined>();
   for (const fn of deployment.functions) {
     const bindingNames = new Set<string>();
@@ -2812,20 +2966,29 @@ export function kvPersistenceOf(selection: AdapterSelection): KvPersistence {
 /**
  * Non-fatal findings of a stack, which `validateStack` does not report. Today: the durable KV
  * group (erasure suppression and drain markers, the project id counter) served by an explicit
- * `durableKv` that is volatile or declares no persistence. Without `durableKv` the group is
- * served by the active store, which is always persistent, so there is nothing to warn about.
+ * `durableKv` that is volatile or declares no persistence (without `durableKv` the group is
+ * served by the active store, which is always persistent), and `alerts.lastTriggered: "always"`
+ * where the durable KV is reachable only from a VPC the platform attaches selectively.
  */
 export function stackWarnings(input: StackConfig): StackValidationIssue[] {
   const stack = input;
-  if (!stack.durableKv) return [];
+  const warnings: StackValidationIssue[] = [];
+  if (stack.alerts?.lastTriggered === "always" && durableKvJoinsVpc(stack))
+    warnings.push({
+      path: "alerts.lastTriggered",
+      message:
+        "alerts.lastTriggered is always, so the notifier holds the durable KV and joins the VPC: its alert webhooks then need a NAT gateway (Cloud NAT on Cloud Run with vpcEgress all-traffic) to reach the channel hosts. Use when-reachable to keep the notifier outside the VPC (the rules API then shows lastTriggered as null).",
+    });
+  if (!stack.durableKv) return warnings;
   const persistence = kvPersistenceOf(stack.durableKv);
-  if (persistence === "persistent") return [];
+  if (persistence === "persistent") return warnings;
   const id = stack.durableKv.manifest.id;
   const why =
     persistence === "volatile"
       ? `${id} does not persist its data`
       : `${id} does not declare whether it persists its data`;
   return [
+    ...warnings,
     {
       path: "durableKv",
       message: `the durable KV group holds the erasure suppression list and drain markers and the project id counter, and ${why}: a restart or eviction can lose them. Select a persistent backend as durableKv, or omit durableKv so the active store serves the group.`,

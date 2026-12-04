@@ -62,23 +62,29 @@ export const infra: InfraDescriptor<Config> = {
   resources: {
     primary: out("bucket_id"),
     "subject-index": out("bucket_id"),
+    // The cron jobs' state (`cron/`): the module grants it under an object-name prefix condition.
+    cron: out("bucket_id"),
   },
   capabilities: {
     read: {
       primary: out("policies", "read", "primary"),
       "subject-index": out("policies", "read", "subject-index"),
+      cron: out("policies", "read", "cron"),
     },
     write: {
       primary: out("policies", "write", "primary"),
       "subject-index": out("policies", "write", "subject-index"),
+      cron: out("policies", "write", "cron"),
     },
     delete: {
       primary: out("policies", "delete", "primary"),
       "subject-index": out("policies", "delete", "subject-index"),
+      cron: out("policies", "delete", "cron"),
     },
     list: {
       primary: out("policies", "list", "primary"),
       "subject-index": out("policies", "list", "subject-index"),
+      cron: out("policies", "list", "cron"),
     },
   },
   bindings: [

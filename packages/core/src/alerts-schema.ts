@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ALERT_CHANNEL_TYPES,
+  ALERT_LAST_TRIGGERED_MODES,
   ALERT_LIMITS,
   type AlertsStackConfig,
   CHANNEL_NAME,
@@ -51,4 +52,5 @@ export const alertsStackSchema: z.ZodType<AlertsStackConfig> = z.strictObject({
       (channels) => Object.keys(channels).length <= ALERT_LIMITS.maxChannels,
       { message: `At most ${ALERT_LIMITS.maxChannels} channels` },
     ),
+  lastTriggered: z.enum(ALERT_LAST_TRIGGERED_MODES).optional(),
 });

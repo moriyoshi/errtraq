@@ -48,6 +48,12 @@ export const KV_KEY_FAMILIES: readonly KvKeyFamily[] = [
       "DSN document of the Kubernetes and Cloudflare bootstrap vault; re-created by the next run",
   },
   {
+    prefix: "alert:last:",
+    group: "durable",
+    description:
+      "last-fired time of each alert rule (a TTL'd, best-effort display value; the rules API shows null without it)",
+  },
+  {
     prefix: "ingest-rate:",
     group: "volatile",
     description: "ingest fixed-window counter per DSN key",
@@ -59,10 +65,16 @@ export const KV_KEY_FAMILIES: readonly KvKeyFamily[] = [
       "issue-rate window counters, dropped counts, charge markers and cached outcomes",
   },
   {
-    prefix: "alert:",
+    prefix: "alert:sent:",
     group: "volatile",
-    description: "alert throttle markers and frequency window counters",
+    description: "alert throttle markers",
   },
+  {
+    prefix: "alert:freq:",
+    group: "volatile",
+    description: "alert frequency window counters",
+  },
+
   {
     prefix: "errtraq/ready",
     group: "volatile",
@@ -86,4 +98,16 @@ export function durableKvOf(adapters: {
   store?: { kv: KV };
 }): KV | undefined {
   return adapters.durableKv ?? adapters.store?.kv;
+}
+
+/**
+ * The KV that holds `alert:last:<ruleId>` (a durable-group key): the function's durable KV, unless
+ * the stack left the grants out (`alerts.lastFired === false`, the default of a durable KV that is
+ * reachable only from a VPC), in which case nothing is written or read.
+ */
+export function alertLastKvOf(
+  adapters: { durableKv?: KV; store?: { kv: KV } },
+  alerts?: { lastFired?: boolean },
+): KV | undefined {
+  return alerts?.lastFired === false ? undefined : durableKvOf(adapters);
 }

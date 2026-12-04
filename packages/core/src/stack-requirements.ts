@@ -28,6 +28,15 @@ export interface PortRequirement {
  * erasure worker (with an archive it runs on the `archive` role); `retention-cron` is any function
  * platform without an archive, where the `cron` role runs the `retention` sweep (events and
  * statistics buckets) itself.
+ *
+ * The `cron-*` conditions read what the selected adapters declare, so a narrower grant exists only
+ * where an adapter can express it and every other adapter keeps the wider rows (nothing is lost):
+ * `cron-blob-purpose` / `cron-blob-shared` (the blob adapter declares a `cron` purpose for the
+ * `bundle-cleanup` cursor, or the cursor lives in the primary purpose), `cron-store-scoped` /
+ * `cron-store-generic` (the store declares a `bundle-cleanup` capability, or `bundle-cleanup` runs
+ * on the generic `read`, `write` and `metadata-delete`), and, with a scoped store, `cron-read-scoped`
+ * (the retention sweep, which needs the generic `read`) and `cron-write-scoped` (the erasure
+ * worker, whose ledger, issue repair and subject-index metadata need the generic `write`).
  */
 export type RequirementFeature =
   | "archive"
@@ -43,15 +52,30 @@ export type RequirementFeature =
   | "erasure-direct"
   | "erasure-cron"
   | "retention-cron"
+  | "cron-blob-purpose"
+  | "cron-blob-shared"
+  | "cron-store-scoped"
+  | "cron-store-generic"
+  | "cron-read-scoped"
+  | "cron-write-scoped"
   | "alerts"
   | "alerts-direct"
-  | "alerts-grouped";
+  | "alerts-grouped"
+  | "alerts-last-fired";
 /**
  * The blob purpose of the erasure design: the Parquet subject index (`subject-index/`) and the
  * erasure ledger's file lists (`erasure/`). One purpose rather than two keeps the per-function
  * inline policy count down (the archive and cron roles hold every capability of it).
  */
 export const SUBJECT_INDEX_PURPOSE = "subject-index";
+/**
+ * The blob purpose of the cron jobs' own state: the `bundle-cleanup` cursor (`cron/`). A blob
+ * adapter that can scope a grant to a key prefix declares it, so the `cron` role writes nothing
+ * else in the bucket; an adapter that cannot keeps the cursor in the primary purpose.
+ */
+export const CRON_BLOB_PURPOSE = "cron";
+/** The store capability that carries everything `bundle-cleanup` does (see `cron-store-scoped`). */
+export const BUNDLE_CLEANUP_CAPABILITY = "bundle-cleanup";
 /** The roles that read the peppers and the suppression secret (the erasure worker's host included). */
 export const SUBJECT_SECRET_ROLES = [
   "api",
@@ -65,8 +89,13 @@ export const SUBJECT_SECRET_ROLES = [
  * consumer (`alerts-direct`: it also has store read already) or the record handler
  * (`alerts-grouped`: the grouped consumer never learns `isNew`), and the API on a status change
  * to `resolved` (`alerts`; it already holds store read). The notifier loads the project, issue and event (store read) and the
- * channel secrets (derived from the `alerts` section, not a row); it needs no KV, since the
- * markers are taken by the producer. The notifier's body is `NotifierService` (M7b); the platforms grant it (M7d).
+ * channel secrets (derived from the `alerts` section, not a row). The markers are taken by the
+ * producer, so the notifier holds no volatile KV. The one KV row it can hold is the DURABLE group's
+ * `write`, for the last-fired time `alert:last:<ruleId>` it records after a 2xx delivery (the rules
+ * API reads it back as `lastTriggered`, so the API holds the durable `read`); both rows exist
+ * under `alerts-last-fired`, which `alerts.lastTriggered` decides when the durable KV is reachable
+ * only from a VPC (see `alertLastFiredEnabled`). The notifier's body is `NotifierService` (M7b);
+ * the platforms grant it (M7d).
  */
 const ALERT_ROWS: readonly PortRequirement[] = [
   ...(["read", "write"] as const).flatMap((capability) => [
@@ -99,6 +128,24 @@ const ALERT_ROWS: readonly PortRequirement[] = [
     capability: "read",
     purpose: "primary",
     feature: "alerts",
+  },
+  // The last-fired time of a rule (`alert:last:<ruleId>`): written by the notifier after a 2xx
+  // delivery, read by the rules API. Durable group: the active store's KV unless `durableKv`.
+  {
+    kind: "kv",
+    role: "notifier",
+    capability: "write",
+    purpose: "primary",
+    feature: "alerts-last-fired",
+    group: "durable",
+  },
+  {
+    kind: "kv",
+    role: "api",
+    capability: "read",
+    purpose: "primary",
+    feature: "alerts-last-fired",
+    group: "durable",
   },
 ];
 /**
@@ -196,18 +243,62 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   },
   // M5b: `bundle-cleanup` lists projects and pending bundles (read), moves the cleanup claim
   // (write), removes ownership markers and the bundle row (metadata-delete), and deletes the
-  // bundle and manifest blobs.
+  // bundle and manifest blobs (blob delete; they live under `artifacts/`, so the primary purpose).
+  //
+  // A store that declares a `bundle-cleanup` capability (DynamoDB: the project and pending-bundle
+  // listing, and writes confined to `BUNDLE|*` and `DEBUG|*`) grants exactly that. The generic rows
+  // then follow the other jobs only: the retention sweep needs `read` (project listing, the event
+  // scan), and the erasure worker needs `write` (ledger transitions, issue repair, subject-index
+  // metadata); neither needs `metadata-delete`. Any other store keeps the three generic rows.
+  {
+    kind: "store",
+    role: "cron",
+    capability: BUNDLE_CLEANUP_CAPABILITY,
+    purpose: "primary",
+    feature: "cron-store-scoped",
+  },
+  {
+    kind: "store",
+    role: "cron",
+    capability: "read",
+    purpose: "primary",
+    feature: "cron-read-scoped",
+  },
+  {
+    kind: "store",
+    role: "cron",
+    capability: "write",
+    purpose: "primary",
+    feature: "cron-write-scoped",
+  },
   ...(["read", "write", "metadata-delete"] as const).map((capability) => ({
     kind: "store" as const,
     role: "cron" as const,
     capability,
     purpose: "primary",
+    feature: "cron-store-generic" as const,
   })),
   { kind: "blob", role: "cron", capability: "delete", purpose: "primary" },
-  // `bundle-cleanup` persists its project cursor as one small blob (`cron/bundle-cleanup-cursor`).
-  // Blob write rather than KV read and write: one policy instead of two, which keeps the
-  // per-topic cron role under the inline policy budget.
-  { kind: "blob", role: "cron", capability: "write", purpose: "primary" },
+  // `bundle-cleanup` persists its project cursor as one small blob (`cron/bundle-cleanup-cursor`:
+  // read, write, and delete when a lap completes). Blob rather than KV: one policy per capability
+  // instead of two, which keeps the per-topic cron role under the inline policy budget. With a
+  // `cron` blob purpose the three capabilities are confined to `cron/` and the role has no blob
+  // write on any other prefix; without one the cursor shares the primary purpose, whose `read`
+  // and `delete` rows are above, and the role holds the primary `write` as before.
+  ...(["read", "write", "delete"] as const).map((capability) => ({
+    kind: "blob" as const,
+    role: "cron" as const,
+    capability,
+    purpose: CRON_BLOB_PURPOSE,
+    feature: "cron-blob-purpose" as const,
+  })),
+  {
+    kind: "blob",
+    role: "cron",
+    capability: "write",
+    purpose: "primary",
+    feature: "cron-blob-shared",
+  },
   { kind: "kv", role: "ingest", capability: "read", purpose: "primary" },
   { kind: "kv", role: "ingest", capability: "write", purpose: "primary" },
   {

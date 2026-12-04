@@ -20,6 +20,32 @@ export function capabilityPolicy(grant, resources) {
   let statements;
   if (selection === "store" && resources.storeMode === "rds") {
     statements = [statement(["rds-db:connect"], [resources.store])];
+  } else if (selection === "store" && capability === "bundle-cleanup") {
+    // The cron `bundle-cleanup` job and nothing else (see the dynamodb module's policy comment).
+    const arn = resources.store;
+    if (!arn) throw new Error("Unsupported store bundle-cleanup policy");
+    const leading = (...keys) => ({
+      Condition: {
+        "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
+        Null: { "dynamodb:LeadingKeys": "false" },
+      },
+    });
+    statements = [
+      statement(
+        ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+        [arn],
+        leading("BUNDLE|*", "DEBUG|*", "PROJECT|*"),
+      ),
+      statement(
+        ["dynamodb:Query"],
+        [`${arn}/index/entity-list`, `${arn}/index/issue-id`],
+      ),
+      statement(
+        ["dynamodb:PutItem", "dynamodb:DeleteItem"],
+        [arn],
+        leading("BUNDLE|*", "DEBUG|*"),
+      ),
+    ];
   } else if (selection === "store" || selection === "kv") {
     const arn = resources[selection];
     const actions = {
@@ -30,6 +56,7 @@ export function capabilityPolicy(grant, resources) {
       write: ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem"],
       "metadata-delete": ["dynamodb:DeleteItem"],
       "kv-delete": ["dynamodb:DeleteItem"],
+      "kv-write": ["dynamodb:PutItem", "dynamodb:UpdateItem"],
       delete:
         selection === "kv"
           ? ["dynamodb:DeleteItem"]
@@ -70,7 +97,8 @@ export function capabilityPolicy(grant, resources) {
                     Null: { "dynamodb:LeadingKeys": "false" },
                   },
                 }
-              : capability === "kv-delete" && selection === "store"
+              : (capability === "kv-delete" || capability === "kv-write") &&
+                  selection === "store"
                 ? {
                     Condition: {
                       "ForAllValues:StringLike": {
@@ -127,16 +155,12 @@ export function capabilityPolicy(grant, resources) {
     const arn = resources.blob;
     const prefixes =
       purpose === "primary"
-        ? [
-            "envelopes/",
-            "payloads/",
-            "artifacts/",
-            "archive-overflow/",
-            "cron/",
-          ]
+        ? ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"]
         : purpose === "subject-index"
           ? ["subject-index/", "erasure/"]
-          : undefined;
+          : purpose === "cron"
+            ? ["cron/"]
+            : undefined;
     const actions = {
       read: ["s3:GetObject"],
       write: ["s3:PutObject", "s3:AbortMultipartUpload"],

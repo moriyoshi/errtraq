@@ -94,9 +94,11 @@ locals {
   role_names = {
     for capability in keys(local.permissions) : capability => "projects/${google_project_iam_custom_role.capability[capability].project}/roles/${google_project_iam_custom_role.capability[capability].role_id}"
   }
-  # The erasure design's purpose (`subject-index/` and `erasure/`) is granted with an IAM condition on
-  # the object name prefixes, so a binding of this purpose reaches only those prefixes.
-  scoped_prefixes = { "subject-index" = ["subject-index/", "erasure/"] }
+  # The erasure design's purpose (`subject-index/` and `erasure/`) and the cron jobs' own state
+  # (`cron/`, the `bundle-cleanup` cursor) are granted with an IAM condition on the object name
+  # prefixes, so a binding of such a purpose reaches only those prefixes. The primary purpose is the
+  # whole bucket; the cron role holds its write on `cron/` alone.
+  scoped_prefixes = { "subject-index" = ["subject-index/", "erasure/"], "cron" = ["cron/"] }
   policies = {
     for capability in keys(local.permissions) : capability => merge({
       primary = jsonencode([{

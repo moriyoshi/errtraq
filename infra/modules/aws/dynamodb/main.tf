@@ -96,6 +96,19 @@ locals {
     project-read    = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["PROJECT|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
     release-read    = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["DEBUG|*", "BUNDLE|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
     metadata-delete = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["ORGSLUG|*", "PROJECTSLUG|*", "TOKEN|*", "RELEASE|*", "KEY|*", "KEYID|*", "DEBUG|*", "BUNDLE|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
-    kv-delete       = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
+    # Everything the cron `bundle-cleanup` job does and nothing else: the project listing (the
+    # `entity-list` index, hydrated from `PROJECT|*`), the pending-bundle listing (the `issue-id`
+    # index, hydrated from `BUNDLE|*`), the claim, marker and bundle-row transitions (`PutItem` and
+    # `DeleteItem` on `BUNDLE|*` and `DEBUG|*` alone) and the ownership-marker reads (`DEBUG|*`).
+    # An index `Query` carries no leading-key condition: it is confined to the two index ARNs.
+    bundle-cleanup = { primary = jsonencode({ Version = "2012-10-17", Statement = [
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["BUNDLE|*", "DEBUG|*", "PROJECT|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } },
+      { Effect = "Allow", Action = ["dynamodb:Query"], Resource = ["${aws_dynamodb_table.this.arn}/index/entity-list", "${aws_dynamodb_table.this.arn}/index/issue-id"] },
+      { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["BUNDLE|*", "DEBUG|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }
+    ] }) }
+    kv-delete = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
+    # What a durable KV `put` (PutItem) and `increment` (UpdateItem; its GetItem is the read grant)
+    # issue, on the `KV|*` namespace alone. The store's generic write reaches every item.
+    kv-write = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
   } : {})
 }

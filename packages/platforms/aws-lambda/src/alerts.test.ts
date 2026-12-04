@@ -30,12 +30,14 @@ describe("Lambda alerts", () => {
       ...s.pushEvent([await s.ingest(1, "lambda alert")]),
     });
     expect(s.sent.map((item) => item.topic)).toEqual(["notifications"]);
-    // The notifier holds the store and the queue only: no blob, no KV (its grants).
+    // The notifier holds the store and the queue only: no blob, no volatile KV (its grants).
     const notifier = createHandler({
       roles: ["notifier"],
       http: [],
       alerts: s.alerts,
       secretSource: s.secrets,
+      // The last-fired time of a rule (`alert:last:<ruleId>`) is a durable-group write: the
+      // store's KV facet here, or the stack's `durableKv`.
       adapters: { store: s.store, queue: s.queue },
       logger: logger(),
     });
@@ -44,6 +46,8 @@ describe("Lambda alerts", () => {
       ...s.pushEvent(s.notifications()),
     })) as { action: string }[];
     expect(results.map((r) => r.action)).toEqual(["ack"]);
+    // The last-fired time of the one rule (id "new") the scenario defines.
+    expect(await s.store.kv.get("alert:last:new")).toMatch(/^\d{4}-\d\d-\d\dT/);
     const urls = s.fetch.mock.calls.map((call) => String(call[0])).sort();
     expect(urls).toEqual([
       "https://chat.example.test/services/abc",
@@ -61,6 +65,38 @@ describe("Lambda alerts", () => {
       "alerts/hook-secret",
       "alerts/hook-url",
     ]);
+  });
+  it("records nothing when the stack left the last-fired grants out", async () => {
+    const s = await alertPlatformScenario();
+    vi.stubGlobal("fetch", s.fetch);
+    const consumer = createHandler({
+      roles: ["consumer"],
+      http: [],
+      recordMode: "direct",
+      alerts: s.alerts,
+      adapters: { store: s.store, blob: s.blob, kv: s.kv, queue: s.queue },
+      logger: logger(),
+    });
+    await consumer({
+      Records: [],
+      ...s.pushEvent([await s.ingest(1, "lambda alert")]),
+    });
+    const notifier = createHandler({
+      roles: ["notifier"],
+      http: [],
+      alerts: { ...s.alerts, lastFired: false },
+      secretSource: s.secrets,
+      adapters: { store: s.store, queue: s.queue },
+      logger: logger(),
+    });
+    const results = (await notifier({
+      Records: [],
+      ...s.pushEvent(s.notifications()),
+    })) as { action: string }[];
+    // Delivered all the same, nothing recorded.
+    expect(results.map((r) => r.action)).toEqual(["ack"]);
+    expect(s.fetch).toHaveBeenCalled();
+    expect(await s.store.kv.get("alert:last:new")).toBeNull();
   });
   it("does not evaluate in the grouped consumer, only in the record role", async () => {
     const s = await alertPlatformScenario();

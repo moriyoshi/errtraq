@@ -77,6 +77,18 @@ export function alertMessageKey(notification: AlertNotification): string {
 /** KV key of the per-rule, per-issue throttle marker (`increment` returns 1 for one caller). */
 export const alertSentKey = (ruleId: string, issueId: string): string =>
   `alert:sent:${ruleId}:${issueId}`;
+/**
+ * KV key of the last-fired time of a rule: an ISO timestamp the notifier writes after a 2xx
+ * delivery and the rules API reads back as `lastTriggered`. Per rule, not per issue.
+ */
+export const alertLastKey = (ruleId: string): string => `alert:last:${ruleId}`;
+/**
+ * TTL of `alert:last:<ruleId>`: 90 days, renewed by every delivery. The key is a display value, not
+ * state anyone depends on; the durable KV group is persistent, so without a TTL the keys of deleted
+ * or long-silent rules (ids are never reused) would accumulate there forever. Every KV adapter,
+ * the stores' KV facets included, honours `ttlSec` on `put`.
+ */
+export const ALERT_LAST_TTL_SEC = 90 * 86_400;
 /** KV key of the fixed-window event counter of a frequency rule. */
 export const alertFrequencyKey = (
   ruleId: string,

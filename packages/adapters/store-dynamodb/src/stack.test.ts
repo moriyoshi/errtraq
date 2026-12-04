@@ -24,6 +24,32 @@ describe("DynamoDB store deployment configuration", () => {
         infra.capabilities[other]?.primary,
       );
   });
+  it("scopes durable KV writes to their own policy output", () => {
+    expect(infra.capabilities["kv-write"]?.primary).toEqual(
+      out("policies", "kv-write", "primary"),
+    );
+    for (const other of ["metadata-delete", "delete", "write", "kv-delete"])
+      expect(infra.capabilities["kv-write"]?.primary).not.toEqual(
+        infra.capabilities[other]?.primary,
+      );
+  });
+  it("scopes cron bundle cleanup to its own policy output, apart from every generic one", () => {
+    expect(infra.capabilities["bundle-cleanup"]?.primary).toEqual(
+      out("policies", "bundle-cleanup", "primary"),
+    );
+    for (const other of [
+      "read",
+      "write",
+      "delete",
+      "metadata-delete",
+      "release-read",
+      "kv-delete",
+      "kv-write",
+    ])
+      expect(infra.capabilities["bundle-cleanup"]?.primary).not.toEqual(
+        infra.capabilities[other]?.primary,
+      );
+  });
   it("scopes grouped-consumer project reads to a distinct policy output", () => {
     expect(infra.capabilities["project-read"]?.primary).toEqual(
       out("policies", "project-read", "primary"),

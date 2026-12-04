@@ -10,6 +10,7 @@ import {
   constructionOrder,
   deriveAccess,
   deriveDeployment,
+  planAlerts,
   resolveStack,
   selections,
 } from "./stack-validation.js";
@@ -75,6 +76,9 @@ export function deployedPlan(
           .filter((item) => item.selection === path)
           .map(({ binding }) => ({
             name: binding.name,
+            ...(binding.adapterName === undefined
+              ? {}
+              : { adapterName: binding.adapterName }),
             kind: binding.kind,
             ...(isConfigBindingRef(binding.value) ? { allowEmpty: true } : {}),
           })),
@@ -112,7 +116,7 @@ export function deployedPlan(
     recordMode: stack.recordMode ?? "direct",
     ...(stack.rateRejection ? { rateRejection: stack.rateRejection } : {}),
     ...(stack.subjectIndex ? { subjectIndex: stack.subjectIndex } : {}),
-    ...(stack.alerts ? { alerts: stack.alerts } : {}),
+    ...(stack.alerts ? { alerts: planAlerts(stack.alerts, stack) } : {}),
     ...(stack.archive ? { archive: true } : {}),
     ...(stack.archiveRetentionDays === undefined
       ? {}

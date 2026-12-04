@@ -72,9 +72,12 @@ describe("per-role privilege matrix", () => {
         expect(matrix.keys ?? []).not.toContain("update");
       }
   });
-  it("keeps the notifier read-only and the ingest user off every table but keys", () => {
-    for (const operations of Object.values(rolePrivileges("notifier", ARCHIVE)))
+  it("keeps the notifier read-only but for the durable KV facet and the ingest user off every table but keys", () => {
+    const { kv_entries: kv, ...rest } = rolePrivileges("notifier", ARCHIVE);
+    for (const operations of Object.values(rest))
       expect(operations).toEqual(["select"]);
+    // `alert:last:<ruleId>`: an upsert plus the bounded sweep of expired rows.
+    expect(kv).toEqual(["select", "insert", "update", "delete"]);
     expect(Object.keys(rolePrivileges("ingest", ARCHIVE))).toEqual(["keys"]);
   });
   it("skips a table the schema does not have yet and quotes every name", () => {
@@ -162,6 +165,7 @@ describe("per-role privilege matrix", () => {
       orgs: ["select"],
       issues: ["select"],
       events: ["select"],
+      kv_entries: ["select", "insert", "update", "delete"],
     });
     expect(unionPrivileges([], NO_ARCHIVE)).toEqual({});
     expect(unionPrivileges(["consumer", "api"], ARCHIVE).projects).toEqual([

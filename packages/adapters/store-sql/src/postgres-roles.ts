@@ -86,12 +86,15 @@ const STATIC_PRIVILEGES: Readonly<
   // The grouped-mode record handler: `issues.get`, `recordEvents`, the project (rate limits,
   // readiness).
   record: { ...RECORD_TABLES, projects: SELECT, kv_entries: SELECT },
-  // The notifier loads the project, the organization, the issue and the event; it writes nothing.
+  // The notifier loads the project, the organization, the issue and the event; it writes only the
+  // last-fired time of a rule (`alert:last:<ruleId>`) to the durable KV facet (`store.kv`), when the
+  // stack grants it (`alerts-last-fired`). A KV write also sweeps a few expired rows, hence DELETE.
   notifier: {
     projects: SELECT,
     orgs: SELECT,
     issues: SELECT,
     events: SELECT,
+    kv_entries: FULL,
   },
   // The archive role: the archival worker (`archival.ts`), housekeeping, the retention sweep of
   // statistics, and the erasure worker with the index maintenance (`ERASURE_HOST`).

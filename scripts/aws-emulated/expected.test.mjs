@@ -29,7 +29,8 @@ describe("derived capability policy expectations", () => {
       resources,
     );
     expect(blob.Statement[0].Resource).toContain("bucket/archive-overflow/*");
-    expect(blob.Statement[0].Resource).toContain("bucket/cron/*");
+    // The cursor prefix belongs to the `cron` purpose, not to the primary one.
+    expect(blob.Statement[0].Resource).not.toContain("bucket/cron/*");
     expect(() =>
       capabilityPolicy(
         { selection: "blob", capability: "write", purpose: "staging" },
@@ -52,6 +53,44 @@ describe("derived capability policy expectations", () => {
       "table/index/event-issue-time",
     );
     expect(read.Statement[0].Resource).toHaveLength(14);
+  });
+  it("confines the cron blob purpose to the cursor prefix", () => {
+    for (const capability of ["read", "write", "delete"]) {
+      const policy = capabilityPolicy(
+        { selection: "blob", capability, purpose: "cron" },
+        resources,
+      );
+      expect(policy.Statement[0].Resource).toEqual(["bucket/cron/*"]);
+    }
+  });
+  it("gives bundle cleanup only the project, pending-bundle and marker access", () => {
+    const policy = capabilityPolicy(
+      { selection: "store", capability: "bundle-cleanup", purpose: "primary" },
+      resources,
+    );
+    const actions = policy.Statement.flatMap((item) => item.Action).sort();
+    expect(actions).toEqual([
+      "dynamodb:BatchGetItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:Query",
+      "dynamodb:Query",
+    ]);
+    // No UpdateItem, no BatchWriteItem, and every table statement is confined by leading keys.
+    expect(actions).not.toContain("dynamodb:UpdateItem");
+    expect(actions).not.toContain("dynamodb:BatchWriteItem");
+    const [read, index, write] = policy.Statement;
+    expect(
+      read.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"],
+    ).toEqual(["BUNDLE|*", "DEBUG|*", "PROJECT|*"]);
+    expect(index.Resource).toEqual([
+      "table/index/entity-list",
+      "table/index/issue-id",
+    ]);
+    expect(
+      write.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"],
+    ).toEqual(["BUNDLE|*", "DEBUG|*"]);
   });
   it("limits ingest reads to project key rows", () => {
     expect(
@@ -129,6 +168,23 @@ describe("derived capability policy expectations", () => {
               "BUNDLE|*",
             ],
           },
+          Null: { "dynamodb:LeadingKeys": "false" },
+        },
+      },
+    ]);
+  });
+  it("scopes durable KV writes to the KV namespace alone", () => {
+    const policy = capabilityPolicy(
+      { selection: "store", capability: "kv-write", purpose: "primary" },
+      resources,
+    );
+    expect(policy.Statement).toEqual([
+      {
+        Effect: "Allow",
+        Action: ["dynamodb:PutItem", "dynamodb:UpdateItem"],
+        Resource: ["table"],
+        Condition: {
+          "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["KV|*"] },
           Null: { "dynamodb:LeadingKeys": "false" },
         },
       },

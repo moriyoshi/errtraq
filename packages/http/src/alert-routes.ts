@@ -5,8 +5,11 @@ import {
   type AlertFilters,
   type AlertRule,
   AlertRuleError,
+  alertLastKey,
   type EventLevel,
   type IdGen,
+  type KV,
+  type Logger,
   type Project,
   VersionConflictError,
   validateAlertRules,
@@ -397,8 +400,16 @@ function levelNode(levels: EventLevel[]): Json {
   return { id: FILTER_LEVELS, levels: unique };
 }
 
-/** The rule as the API shows it. */
-function ruleJson(rule: AlertRule, projectSlug: string): Json {
+/**
+ * The rule as the API shows it. `lastTriggered` is Sentry's field name for the time the rule last
+ * fired: the ISO timestamp the notifier recorded after a delivery, or `null` (never delivered, or
+ * the record expired or is unavailable).
+ */
+function ruleJson(
+  rule: AlertRule,
+  projectSlug: string,
+  lastTriggered: string | null,
+): Json {
   const conditions: Json[] = [
     rule.trigger === "frequency" && rule.frequency
       ? {
@@ -455,6 +466,7 @@ function ruleJson(rule: AlertRule, projectSlug: string): Json {
     projects: [projectSlug],
     createdBy: null,
     snooze: false,
+    lastTriggered,
   };
 }
 
@@ -477,6 +489,12 @@ export interface AlertRoutesOptions {
    * answers 501 (after the scope and project checks).
    */
   channels?: Readonly<Record<string, { type: AlertChannelType }>>;
+  /**
+   * Where the notifier records the last-fired time of each rule (`alert:last:<ruleId>`); read
+   * only, for `lastTriggered`. Absent, or when a read fails, `lastTriggered` is `null`.
+   */
+  kv?: Pick<KV, "get">;
+  logger?: Partial<Pick<Logger, "warn">>;
   /** The project of the request when it belongs to the principal's organization. */
   project(c: Context<ApiEnv>): Promise<Project | null>;
 }
@@ -511,6 +529,24 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
     return { project };
   }
   const rulesOf = (project: Project) => project.alertRules ?? [];
+  /** The last-fired time of a rule; a KV failure or an unreadable value shows as `null`. */
+  const lastTriggered = async (rule: AlertRule): Promise<string | null> => {
+    if (!options.kv) return null;
+    try {
+      const value = await options.kv.get(alertLastKey(rule.id));
+      return value !== null && Number.isFinite(Date.parse(value))
+        ? value
+        : null;
+    } catch (error) {
+      options.logger?.warn?.("Alert last-fired time could not be read", {
+        ruleId: rule.id,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return null;
+    }
+  };
+  const render = async (rule: AlertRule, project: Project): Promise<Json> =>
+    ruleJson(rule, project.slug, await lastTriggered(rule));
   const reply = (
     c: Context<ApiEnv>,
     project: Project,
@@ -654,7 +690,7 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
     return reply(
       c,
       project,
-      rulesOf(project).map((rule) => ruleJson(rule, project.slug)),
+      await Promise.all(rulesOf(project).map((rule) => render(rule, project))),
       200,
     );
   });
@@ -666,7 +702,7 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
     const { project } = opened;
     const rule = rulesOf(project).find((r) => r.id === c.req.param("id"));
     return rule
-      ? reply(c, project, ruleJson(rule, project.slug), 200)
+      ? reply(c, project, await render(rule, project), 200)
       : c.json({ detail: "Not found" }, 404);
   });
   app.post(base, async (c) => {
@@ -685,7 +721,7 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
       rule,
     ]);
     if ("response" in written) return written.response;
-    return reply(c, written.project, ruleJson(rule, written.project.slug), 201);
+    return reply(c, written.project, await render(rule, written.project), 201);
   });
   app.put(`${base}/:id`, async (c) => {
     const opened = await open(c, "alerts:write");
@@ -704,7 +740,7 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
       rulesOf(opened.project).map((r) => (r.id === id ? rule : r)),
     );
     if ("response" in written) return written.response;
-    return reply(c, written.project, ruleJson(rule, written.project.slug), 200);
+    return reply(c, written.project, await render(rule, written.project), 200);
   });
   app.delete(`${base}/:id`, async (c) => {
     const opened = await open(c, "alerts:write");

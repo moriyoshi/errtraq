@@ -6,8 +6,10 @@ import {
   sendAlert,
 } from "./alert-channels.js";
 import {
+  ALERT_LAST_TTL_SEC,
   type AlertChannelConfig,
   type AlertNotification,
+  alertLastKey,
   NOTIFICATIONS_TOPIC,
 } from "./alerts.js";
 import type { AlertRule, Project } from "./domain.js";
@@ -16,6 +18,7 @@ import type {
   BatchHandler,
   BatchResult,
   Delivery,
+  KV,
   Logger,
   SecretSource,
 } from "./ports.js";
@@ -24,6 +27,12 @@ export interface NotifierOptions {
   /** Read access to projects (and their org), issues and events. */
   store: Pick<ActiveStore, "projects" | "issues" | "events">;
   secrets: SecretSource;
+  /**
+   * Where the last-fired time of a rule is recorded (`alert:last:<ruleId>`, the durable KV group,
+   * `write` only). Absent (the stack left the grant out, see `alerts.lastTriggered`), nothing is
+   * recorded; a failed write is logged and never fails or retries the notification.
+   */
+  kv?: Pick<KV, "put">;
   /** The stack's `alerts.channels`. */
   channels: Readonly<Record<string, AlertChannelConfig>>;
   logger: Logger;
@@ -52,7 +61,10 @@ const isNotification = (body: unknown): body is AlertNotification => {
   );
 };
 
-type ChannelResult = { action: "ack" } | { action: "retry"; delaySec?: number };
+type ChannelResult = (
+  | { action: "ack" }
+  | { action: "retry"; delaySec?: number }
+) & { delivered?: true };
 
 /**
  * The `notifier` role: consumes `notifications`, loads the project, rule, issue (and event),
@@ -67,6 +79,9 @@ type ChannelResult = { action: "ack" } | { action: "retry"; delaySec?: number };
  * - 2xx acknowledges; 429 retries with the `Retry-After` delay when the queue can delay; 5xx,
  *   timeouts and network errors retry by the queue policy (the DLQ holds the exhausted ones); a
  *   3xx, any other 4xx and a policy refusal are acknowledged and logged.
+ * - After at least one channel accepted the message (a 2xx) the rule's last-fired time (the
+ *   notification's `firedAt`, so a redelivery writes the same value) goes to `alert:last:<ruleId>`
+ *   with a 90 day TTL. The write is best effort: a KV failure is logged and changes nothing.
  * - Logs carry the rule, project and channel name and the failure class, never a URL or secret.
  *   Secret reads are cached for one invocation.
  */
@@ -166,6 +181,8 @@ export class NotifierService {
         this.sendToChannel(name, rule, project, input, read),
       ),
     );
+    if (results.some((result) => result.delivered))
+      await this.recordLastFired(rule.id, project.id, notification.firedAt);
     const retries = results.filter((result) => result.action === "retry");
     if (!retries.length) return { action: "ack" };
     const delays = retries.flatMap((result) =>
@@ -177,6 +194,26 @@ export class NotifierService {
       action: "retry",
       ...(delays.length ? { delaySec: Math.max(...delays) } : {}),
     };
+  }
+
+  private async recordLastFired(
+    ruleId: string,
+    projectId: string,
+    firedAt: string,
+  ): Promise<void> {
+    const { kv, logger } = this.options;
+    if (!kv) return;
+    try {
+      await kv.put(alertLastKey(ruleId), firedAt, {
+        ttlSec: ALERT_LAST_TTL_SEC,
+      });
+    } catch (error) {
+      logger.warn("Alert last-fired time could not be recorded", {
+        ruleId,
+        projectId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
   }
 
   private async sendToChannel(
@@ -226,7 +263,7 @@ export class NotifierService {
         ...fields,
         httpStatus: outcome.httpStatus,
       });
-      return { action: "ack" };
+      return { action: "ack", delivered: true };
     }
     const detail = {
       ...fields,

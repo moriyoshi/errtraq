@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { alertFrequencyKey, alertSentKey } from "./alerts.js";
+import { alertFrequencyKey, alertLastKey, alertSentKey } from "./alerts.js";
 import { ERASURE_DRAIN_PREFIX, ERASURE_SUPPRESSION_PREFIX } from "./erasure.js";
-import { durableKvOf, KV_KEY_FAMILIES, kvGroupOf } from "./kv-groups.js";
+import {
+  alertLastKvOf,
+  durableKvOf,
+  KV_KEY_FAMILIES,
+  kvGroupOf,
+} from "./kv-groups.js";
 import type { KV } from "./ports.js";
 
 describe("KV key families", () => {
@@ -10,6 +15,11 @@ describe("KV key families", () => {
     expect(kvGroupOf(`${ERASURE_DRAIN_PREFIX}1/e`)).toBe("durable");
     expect(kvGroupOf("bootstrap:project-id")).toBe("durable");
     expect(kvGroupOf("bootstrap/dsn")).toBe("durable");
+  });
+  it("classifies the last-fired time of an alert rule as durable, its throttles as volatile", () => {
+    expect(kvGroupOf(alertLastKey("r1"))).toBe("durable");
+    expect(kvGroupOf(alertSentKey("r1", "i"))).toBe("volatile");
+    expect(() => kvGroupOf("alert:other")).toThrow(/Unclassified/);
   });
   it("classifies throttles, window counters and markers as volatile", () => {
     for (const key of [
@@ -32,6 +42,19 @@ describe("KV key families", () => {
       for (const b of KV_KEY_FAMILIES)
         if (a !== b && a.prefix.startsWith(b.prefix))
           expect(a.group).toBe(b.group);
+  });
+});
+describe("alertLastKvOf", () => {
+  const facet = { id: "store-facet" } as unknown as KV;
+  const durable = { id: "durable" } as unknown as KV;
+  it("is the durable KV, and nothing when the stack left the grants out", () => {
+    expect(alertLastKvOf({ store: { kv: facet } })).toBe(facet);
+    expect(
+      alertLastKvOf({ durableKv: durable, store: { kv: facet } }, {}),
+    ).toBe(durable);
+    expect(
+      alertLastKvOf({ store: { kv: facet } }, { lastFired: false }),
+    ).toBeUndefined();
   });
 });
 describe("durableKvOf", () => {

@@ -56,9 +56,18 @@ export const infra: InfraDescriptor<Config> = {
     "metadata-delete": {
       primary: out("policies", "metadata-delete", "primary"),
     },
+    // The cron `bundle-cleanup` job and nothing else: the project and pending-bundle listing, and
+    // writes confined to the `BUNDLE|*` and `DEBUG|*` items. With it the cron role holds no generic
+    // `write` and no `metadata-delete` (see `cron-store-scoped` in the requirement rows).
+    "bundle-cleanup": {
+      primary: out("policies", "bundle-cleanup", "primary"),
+    },
     // The store's durable KV facet (`KV|*` items): a delete scoped to them alone, so a role that
     // only removes durable KV entries does not hold the metadata deletes.
     "kv-delete": { primary: out("policies", "kv-delete", "primary") },
+    // A durable KV put and increment (PutItem, UpdateItem) scoped to the same items: what a role
+    // that only writes durable KV entries (the notifier's last-fired time) holds instead of `write`.
+    "kv-write": { primary: out("policies", "kv-write", "primary") },
   },
   bindings: [
     {

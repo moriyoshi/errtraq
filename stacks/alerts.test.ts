@@ -68,9 +68,12 @@ describe("AWS Lambda alerts stack", () => {
       (platform as unknown as Record<string, unknown>).public_api_url,
     ).toBe("https://errtraq.example.com");
     for (const [, fn] of others(platform)) expect(secretsOf(fn)).toEqual([]);
-    // Store read and the queue's consume grant only: no blob, no KV, no produce, no write.
+    // Store read, the store's `kv-write` (the durable KV group's last-fired time lives in the
+    // store's KV facet: PutItem and UpdateItem on `KV|*` alone) and the queue's consume grant only:
+    // no blob, no volatile KV, no produce, no generic store write.
     expect(notifier?.policies).toEqual([
       `\${module.store.policies["read"]["primary"]}`,
+      `\${module.store.policies["kv-write"]["primary"]}`,
       `\${module.queue.policies["consume"]["notifications"]}`,
     ]);
     expect(platform.queue_triggers?.notifications).toMatchObject({

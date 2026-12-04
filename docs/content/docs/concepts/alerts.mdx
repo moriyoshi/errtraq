@@ -26,3 +26,32 @@ while every channel answers.
   or rate-limited channel in a rule **of its own**: its retries then cannot repeat anything on the others.
 
 The retry only happens on real channel trouble, so it is rare in a healthy setup.
+
+## When a rule last fired
+
+After a channel accepts a message (a 2xx answer), the notifier records the time the rule fired under the KV key
+`alert:last:<ruleId>`, with a 90 day TTL that every delivery renews. The alert rules API shows it as `lastTriggered` (the
+name Sentry's rules API uses): an ISO 8601 time on each rule of `GET .../rules/` and `GET .../rules/{id}/`, `null` for a
+rule that has not delivered yet, or whose record expired or cannot be read. It is read only (a value sent in a `PUT` is
+ignored) and needs the same `alerts:read` scope as the rest of the rule.
+
+- It is the time the rule **fired**, not when the channel answered, so a redelivery of the same message records the same
+  value. A rule with several channels records it as soon as one channel accepted; a rule whose every channel failed
+  permanently (a 4xx, a policy refusal) or is still being retried records nothing.
+- It is best effort. A failed KV write is logged (`Alert last-fired time could not be recorded`) and never fails or
+  retries the delivery.
+- The key belongs to the **durable** KV group, so it is kept in the active store's own KV (a `kv_entries` table,
+  DynamoDB items under `KV|`, a Firestore `kv` collection) unless the stack names a `durableKv`. The notifier is granted
+  a write there and the API a read. On DynamoDB the write is a `kv-write` policy (PutItem and UpdateItem on the `KV|*`
+  items alone); a Firestore store has only a database-wide write; on a SQL store with per-role database users
+  (`roleUsers`) the notifier user gets the `kv_entries` table.
+- **A durable KV that lives in a VPC** (an ElastiCache or MemoryDB `durableKv`, with the Lambda or Cloud Run platform
+  attaching only the functions that need the VPC, `vpcAttach: "required"`) would pull the notifier into the VPC, where
+  its webhooks lose their internet egress unless there is a NAT gateway (Cloud NAT on Cloud Run). The `alerts` setting
+  `lastTriggered` chooses:
+  - `"when-reachable"` (the default): the notifier gets no KV grant and stays outside the VPC with its egress. Nothing
+    is recorded and the rules API shows `lastTriggered: null`.
+  - `"always"`: the notifier and the API are granted the durable KV and the notifier joins the VPC. Stack validation
+    warns that the webhooks then need a NAT gateway. Choose it when you have the NAT and want the time.
+
+  With any other durable KV (the default, the store's own KV) both settings behave the same and the time is recorded.

@@ -472,6 +472,7 @@ export function create({
               secrets: secretSource,
               channels: alertsConfig.channels,
               logger,
+              kv: bindings.durableKv ?? bindings.store.kv,
               ...(cfg.publicUrl ? { publicUrl: cfg.publicUrl } : {}),
               retryDelay: bindings.queue.capabilities.delay,
               // Test-only (the alerts end-to-end script): no stack schema exposes it, and the
@@ -539,6 +540,7 @@ export function create({
             clock,
             blobs: bindings.blob,
             kv: bindings.kv,
+            alertLastKv: bindings.durableKv ?? bindings.store.kv,
             rateRejection,
             logger,
             ...(alerts ? { alerts } : {}),

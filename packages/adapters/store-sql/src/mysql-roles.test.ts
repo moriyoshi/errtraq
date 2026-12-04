@@ -62,11 +62,11 @@ describe("MySQL role users", () => {
         expect(lock).toEqual(writes ? ["select", "update"] : undefined);
       }
     }
-    // The read-only roles never lock; the ones that write do.
+    // The read-only roles never lock; the ones that write do (the notifier, for its KV row).
     expect(mysqlMatrix(["ingest"], { archive: false })).toEqual({
       keys: ["select"],
     });
-    expect(mysqlMatrix(["notifier"], { archive: false })).not.toHaveProperty(
+    expect(mysqlMatrix(["notifier"], { archive: false })).toHaveProperty(
       MYSQL_LOCK_TABLE,
     );
     expect(mysqlMatrix(["consumer"], { archive: false })).toHaveProperty(

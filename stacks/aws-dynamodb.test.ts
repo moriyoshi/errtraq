@@ -71,21 +71,29 @@ const S3_PREFIXES = [
   "payloads/",
   "artifacts/",
   "archive-overflow/",
-  "cron/",
 ];
+const CRON_S3_PREFIXES = ["cron/"];
 const doc = (...statements: unknown[]) =>
   JSON.stringify({ Version: "2012-10-17", Statement: statements });
 const leadingKeys = (...prefixes: string[]) => ({
   "ForAllValues:StringLike": { "dynamodb:LeadingKeys": prefixes },
   Null: { "dynamodb:LeadingKeys": "false" },
 });
-function estimatePolicy(selection: string, capability: string): string {
+function estimatePolicy(
+  selection: string,
+  capability: string,
+  purpose = "primary",
+): string {
   const store = TABLE_ARN("store-v2");
   const kv = TABLE_ARN("kv");
   const bucket = `arn:aws:s3:::${ESTIMATE_NAME}-blob-123456789012`;
-  const objects = S3_PREFIXES.map((prefix) => `${bucket}/${prefix}*`);
+  // The `cron` blob purpose is confined to its own prefix; every other purpose (a queue's is its
+  // physical queue) is estimated with the primary prefixes, an upper bound for it.
+  const prefixes =
+    selection === "blob" && purpose === "cron" ? CRON_S3_PREFIXES : S3_PREFIXES;
+  const objects = prefixes.map((prefix) => `${bucket}/${prefix}*`);
   const listCondition = {
-    StringLike: { "s3:prefix": S3_PREFIXES.map((prefix) => `${prefix}*`) },
+    StringLike: { "s3:prefix": prefixes.map((prefix) => `${prefix}*`) },
   };
   const queue = ESTIMATE_ARN("sqs", `${ESTIMATE_NAME}-ingest-record.fifo`);
   const key = (table: string, actions: string[], ...prefixes: string[]) =>
@@ -131,6 +139,25 @@ function estimatePolicy(selection: string, capability: string): string {
       "BUNDLE|*",
     ),
     "store/kv-delete": key(store, ["dynamodb:DeleteItem"], "KV|*"),
+    "store/bundle-cleanup": doc(
+      {
+        Effect: "Allow",
+        Action: ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+        Resource: [store],
+        Condition: leadingKeys("BUNDLE|*", "DEBUG|*", "PROJECT|*"),
+      },
+      {
+        Effect: "Allow",
+        Action: ["dynamodb:Query"],
+        Resource: [`${store}/index/entity-list`, `${store}/index/issue-id`],
+      },
+      {
+        Effect: "Allow",
+        Action: ["dynamodb:PutItem", "dynamodb:DeleteItem"],
+        Resource: [store],
+        Condition: leadingKeys("BUNDLE|*", "DEBUG|*"),
+      },
+    ),
     "kv/read": doc({
       Effect: "Allow",
       Action: ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
@@ -199,12 +226,17 @@ const LOG_POLICY = doc({
   Resource: `${ESTIMATE_ARN("logs", `log-group:/aws/lambda/${ESTIMATE_NAME}-consumer`)}:*`,
 });
 function roleInlinePolicySize(
-  grants: readonly { selection: string; capability: string }[],
+  grants: readonly {
+    selection: string;
+    capability: string;
+    purpose?: string;
+  }[],
 ): number {
   return (
     grants.reduce(
       (total, grant) =>
-        total + estimatePolicy(grant.selection, grant.capability).length,
+        total +
+        estimatePolicy(grant.selection, grant.capability, grant.purpose).length,
       0,
     ) + LOG_POLICY.length
   );
@@ -479,16 +511,20 @@ describe("AWS descriptor stacks", () => {
       "store:read:primary",
       "store:write:primary",
     ]);
+    // The cron role holds the DynamoDB `bundle-cleanup` policy instead of the generic store
+    // `write` and `metadata-delete` (no erasure here), and its cursor under the `cron` blob purpose:
+    // no blob write on the primary prefixes.
     expect(policyKeys("cron")).toEqual([
+      "blob:delete:cron",
       "blob:delete:primary",
       "blob:list:primary",
+      "blob:read:cron",
       "blob:read:primary",
-      "blob:write:primary",
+      "blob:write:cron",
       "queue:produce:shared",
+      "store:bundle-cleanup:primary",
       "store:delete:primary",
-      "store:metadata-delete:primary",
       "store:read:primary",
-      "store:write:primary",
     ]);
     expect(view.triggers).toEqual([
       {
@@ -618,7 +654,9 @@ describe("AWS descriptor stacks", () => {
       notifier?.policies
         .filter((grant) => grant.selection === "store")
         .map((grant) => grant.capability),
-    ).toEqual(["read"]);
+      // `kv-write` is the durable KV group's last-fired time (`alert:last:<ruleId>`), in the
+      // store's KV: PutItem and UpdateItem on `KV|*` alone, not the table-wide write.
+    ).toEqual(["read", "kv-write"]);
     expect(notifier?.secretReads.map((item) => item.identifier)).toEqual([
       secret,
     ]);
@@ -881,32 +919,39 @@ describe("AWS descriptor stacks", () => {
       awsLambda({ settings: { ingest: { reservedConcurrency: -1 } } }),
     ).toThrow();
   });
-  it("keeps per-topic role policy sizes inside IAM's inline-policy limit with real headroom", () => {
-    const view = deriveDeployment(perTopic);
-    const limit = 10240;
-    const sizes = view.functions.map((fn) => {
-      expect(fn.secretReads).toHaveLength(0);
-      return {
-        id: fn.id,
-        grants: fn.policies.length,
-        size: roleInlinePolicySize(fn.policies),
-      };
-    });
-    for (const item of sizes) {
-      // IAM counts the characters of every inline policy of the role, without whitespace; the
-      // estimate is compact JSON of the module documents plus the log policy, with long names.
-      expect(item.size, `${item.id} inline policy size`).toBeLessThan(limit);
-      // Keep a quarter of the limit free: a new grant or a longer name still fits.
-      expect(item.size, `${item.id} headroom`).toBeLessThan(limit * 0.75);
-    }
-    // The cron role is the widest: with the retention sweep it holds store delete as well.
-    expect(Math.max(...sizes.map((item) => item.grants))).toBe(9);
-    // The mirror covers every grant shape the stack uses; an unknown one throws instead of
-    // being counted as zero.
-    expect(() =>
-      roleInlinePolicySize([{ selection: "nope", capability: "read" }]),
-    ).toThrow(/no policy template/);
-  });
+  it.each([
+    ["shared record queue", () => shared],
+    ["per-topic queues", () => perTopic],
+  ])(
+    "keeps role policy sizes inside IAM's inline-policy limit with real headroom (%s)",
+    (_label, pick) => {
+      const view = deriveDeployment(pick());
+      const limit = 10240;
+      const sizes = view.functions.map((fn) => {
+        expect(fn.secretReads).toHaveLength(0);
+        return {
+          id: fn.id,
+          grants: fn.policies.length,
+          size: roleInlinePolicySize(fn.policies),
+        };
+      });
+      for (const item of sizes) {
+        // IAM counts the characters of every inline policy of the role, without whitespace; the
+        // estimate is compact JSON of the module documents plus the log policy, with long names.
+        expect(item.size, `${item.id} inline policy size`).toBeLessThan(limit);
+        // Keep a quarter of the limit free: a new grant or a longer name still fits.
+        expect(item.size, `${item.id} headroom`).toBeLessThan(limit * 0.75);
+      }
+      // The cron role is the widest: with the retention sweep it holds store delete as well.
+      // (three store policies, three `cron` blob, three primary blob and one queue produce).
+      expect(Math.max(...sizes.map((item) => item.grants))).toBe(10);
+      // The mirror covers every grant shape the stack uses; an unknown one throws instead of
+      // being counted as zero.
+      expect(() =>
+        roleInlinePolicySize([{ selection: "nope", capability: "read" }]),
+      ).toThrow(/no policy template/);
+    },
+  );
   it("keeps the policy size mirror in step with the module actions", async () => {
     const { readFile } = await import("node:fs/promises");
     const modules = {

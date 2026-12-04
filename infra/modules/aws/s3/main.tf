@@ -88,12 +88,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
 locals {
   # `archive-overflow/` holds the archive worker's batch manifests (swept by archive housekeeping);
   # the staging prefix was dropped with write-ahead staging (D5). `cron/` holds the cron jobs' state
-  # blobs (the `bundle-cleanup` cursor).
+  # blobs (the `bundle-cleanup` cursor) under the `cron` purpose.
   # `subject-index/` (the Parquet subject index) and `erasure/` (the erasure ledger's file lists)
   # are a purpose of their own: only the roles of the erasure design receive its policies.
+  # The `cron` purpose is the `bundle-cleanup` cursor alone (`cron/`), so the cron role holds its blob
+  # write there and nowhere else; `cron/` is not part of the primary purpose.
   prefixes = {
-    primary         = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/", "cron/"]
+    primary         = ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"]
     "subject-index" = ["subject-index/", "erasure/"]
+    cron            = ["cron/"]
   }
   policies = {
     for capability, actions in {

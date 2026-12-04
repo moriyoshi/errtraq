@@ -37,7 +37,7 @@ those minus `record`, each as its own function.
 | `logLevel` | `info` | Minimum application log level: `debug`, `info`, `warn`, or `error`; accepts a string `variable()`. Terraform delivers the reserved `ERRTRAQ_LOG_LEVEL` to every function. |
 | `runtime` | `nodejs26.x` | Lambda runtime: `nodejs26.x` or `nodejs22.x`. Keep `nodejs22.x` only for existing deployments (22 is deprecated 2027-05-30, 26 on 2029-04-30). Bundles target the matching Node major. |
 | `vpcSubnetIds`, `vpcSecurityGroupIds` | none | Place functions in a VPC. Set both. Accepts literals, `variable()` references, or `output()` references to a module that creates the network (the [ElastiCache or MemoryDB KV](/docs/aws/valkey-kv) with `vpc: { created: {} }`). Required when an adapter that needs the VPC is selected. |
-| `vpcAttach` | `all` | `all`: every function joins the VPC. `required`: only the functions holding an adapter that needs the VPC (ElastiCache, MemoryDB) join, and the rest (the alert notifier) keep their internet egress. Use `required` only when every other backend is reachable outside the VPC (DynamoDB, SQS, S3); with a VPC-only database keep `all`, or the functions left outside lose it. |
+| `vpcAttach` | `all` | `all`: every function joins the VPC. `required`: only the functions holding an adapter that needs the VPC (ElastiCache, MemoryDB) join, and the rest (the alert notifier, unless `alerts.lastTriggered` is `"always"` over a VPC-only `durableKv`) keep their internet egress. Use `required` only when every other backend is reachable outside the VPC (DynamoDB, SQS, S3); with a VPC-only database keep `all`, or the functions left outside lose it. |
 | `artifactBucket` | none | Existing same-region S3 bucket for content-addressed ZIPs, uploaded by Terraform. Without it ZIPs upload directly and the CLI rejects ZIPs above 50 MB. |
 | `bootstrapSecretName` | none | Required with the `bootstrap` role, invalid without it. |
 | `tokenIssuer` | none | The [token issuer](/docs/aws/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
@@ -47,7 +47,10 @@ those minus `record`, each as its own function.
 The platform itself creates no VPC, subnets, security groups, NAT gateway or endpoints; it attaches functions to the
 ones you name. The ElastiCache and MemoryDB KVs can create a network for you (no NAT by default). **A function in a VPC has no
 internet egress** without a NAT gateway or endpoints: alert webhooks, OIDC JWKS fetches and any external API fail. The
-notifier holds no KV, so with an ElastiCache or MemoryDB KV it stays outside the VPC.
+notifier holds no volatile KV, so with an ElastiCache or MemoryDB `kv` it stays outside the VPC. Its last-fired time record
+(`alert:last:<ruleId>`) is in the durable KV group: when that is an ElastiCache or MemoryDB `durableKv`, the notifier stays
+outside the VPC and records nothing unless `alerts.lastTriggered` is `"always"`, which puts it in the VPC and needs the NAT
+gateway (see [alert delivery](/docs/concepts/alerts)).
 
 {/* TODO(docs): document cron retry options, the lambda-app alarms, and per-role queue trigger settings. */}
 
@@ -71,7 +74,7 @@ names; enable it only when needed.
 | `pushServiceAccountId`, `schedulerServiceAccountId` | `<stack>-push`, `<stack>-scheduler` | Invoker service account IDs. |
 | `oidcAudience` | `errtraq-push` | Audience for push, Scheduler and bootstrap tokens. |
 | `vpc` | none | `{ network, subnetwork }` for Direct VPC egress. Each value is a literal, a `variable()` reference, or an `output()` reference to a module that creates the network (the [Memorystore KV](/docs/gcp/memorystore-kv) with `vpc: { created: {} }`: `output("kv", "network")` and `output("kv", "subnetwork")`). Required when an adapter that needs the VPC is selected. Per-role `settings.<role>.vpcEgress` is `private-ranges-only` (default) or `all-traffic`. |
-| `vpcAttach` | `all` | `all`: every service joins the VPC. `required`: only the services holding an adapter that needs the VPC (Memorystore) join, and the rest (the alert notifier) keep default internet egress. Use `required` only when every other backend is reachable outside the VPC (Firestore, Pub/Sub, Cloud Storage); with a VPC-only database keep `all`, or the services left outside lose it. |
+| `vpcAttach` | `all` | `all`: every service joins the VPC. `required`: only the services holding an adapter that needs the VPC (Memorystore) join, and the rest (the alert notifier, unless `alerts.lastTriggered` is `"always"` over a VPC-only `durableKv`) keep default internet egress. Use `required` only when every other backend is reachable outside the VPC (Firestore, Pub/Sub, Cloud Storage); with a VPC-only database keep `all`, or the services left outside lose it. |
 | `tokenIssuer` | none | The [token issuer](/docs/gcp/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
 
 The platform itself creates no network, subnetwork or Cloud NAT. With the default `private-ranges-only` egress only
