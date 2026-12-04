@@ -29,7 +29,14 @@ The example signs users in through a Cloudflare Access application in front of t
    lives longer than `maxLifetimeSec`, so every request would fail.
 4. Apply again.
 
-The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`.
+The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, and
+only on the API's own hostname: the stack's `exposure.api.hostname` is the hostname your Access application must cover,
+and the platform delivers it to the API Worker as `ERRTRAQ_PROXY_HOSTNAMES`. A genuine Access token replayed to any other
+host of the Worker (a `workers.dev` route you enabled by hand, a second custom domain no Access application covers) is
+ignored, so that request can sign in with an `issuers` Bearer JWT only. The stack is refused when `exposure.api` is a
+`workersDevSubdomain` (`proxyAuth` with `cloudflare-access` needs a custom domain), and a Worker that receives no
+hostnames trusts no host, so a stack applied before this variable existed needs one more `errtraq infra generate` and
+apply. Other proxy presets are not gated by host.
 Unsigned identity headers are refused on Cloudflare because a Worker is reachable without the proxy. Without Access,
 drop `proxyAuth` and sign in with a JWT issuer. List every browser origin in `apiCorsOrigins` if you serve the UI from a
 different origin, and turn on "Bypass options requests to origin" in the Access application's CORS settings: otherwise

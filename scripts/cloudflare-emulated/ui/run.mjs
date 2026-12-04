@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -256,6 +257,29 @@ try {
     });
     if (!valid.ok)
       throw new Error(`Local assertion was refused: ${valid.status}`);
+    // A genuine assertion replayed to a host the Access application does not cover (the stand-in
+    // for workers.dev: the emulated Access hostname is 127.0.0.1, see environment.mjs) is ignored.
+    const replayStatus = await new Promise((done, fail) => {
+      const probe = httpRequest(
+        `${directOrigin}/api/0/`,
+        {
+          headers: {
+            host: "errtraq.workers.example.test",
+            "cf-access-jwt-assertion": identity.assertion(),
+          },
+        },
+        (response) => {
+          response.resume();
+          done(response.statusCode);
+        },
+      );
+      probe.on("error", fail);
+      probe.end();
+    });
+    if (replayStatus !== 401)
+      throw new Error(
+        `Assertion replayed to an uncovered host was not refused: ${replayStatus}`,
+      );
   }
   if (args.includes("--serve")) {
     console.log(

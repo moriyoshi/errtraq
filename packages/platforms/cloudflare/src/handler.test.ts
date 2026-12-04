@@ -910,9 +910,15 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     ...over,
   });
   async function setup(
-    options: { cors?: { origins: string[] }; maxLifetimeSec?: number } = {},
+    options: {
+      cors?: { origins: string[] };
+      maxLifetimeSec?: number;
+      proxyHostnames?: string[];
+    } = {},
   ) {
     const { maxLifetimeSec, ...handlerOptions } = options;
+    // An errtraq issuer beside the proxy, to show Bearer sign-in on a host Access does not cover.
+    const ta = await createTestAuth({ now: Math.floor(T0 / 1000) });
     const store = new MemoryActiveStore();
     const kv = new MemoryKV();
     await bootstrapProject({
@@ -952,8 +958,10 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
       adapters: { store, blob: new MemoryBlobStore(), kv },
       clock: { now: () => toTimestamp(new Date(now)) },
       authFetch,
+      proxyHostnames: ["api.example.com"],
       ...handlerOptions,
       auth: {
+        issuers: ta.settings.issuers,
         proxy: {
           kind: "signed",
           preset: "cloudflare-access",
@@ -974,9 +982,10 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     const call = (
       assertion?: string,
       path = "/api/0/organizations/acme/projects/",
+      host = "api.example.com",
     ) =>
       handler.fetch(
-        new Request(`https://api.example.com${path}`, {
+        new Request(`https://${host}${path}`, {
           headers:
             assertion === undefined
               ? {}
@@ -986,6 +995,7 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     return {
       handler,
       call,
+      ta,
       fetches,
       authFetch,
       advance: (ms: number) => {
@@ -1006,6 +1016,80 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
     const token = await t.keys[0]?.sign(claims(t.now()));
     expect((await t.call(token)).status).toBe(200);
     expect(t.fetches).toEqual([CERTS]);
+  });
+  it("honours the assertion on the covered hostname only: a genuine token replayed elsewhere authenticates nobody", async () => {
+    const t = await setup();
+    const token = await t.keys[0]?.sign(claims(t.now()));
+    const path = "/api/0/organizations/acme/projects/";
+    expect((await t.call(token, path, "api.example.com")).status).toBe(200);
+    // workers.dev, an uncovered custom domain, a lookalike and a covered host's subdomain.
+    for (const host of [
+      "errtraq-api.team.workers.dev",
+      "other.example.com",
+      "api.example.com.evil.test",
+      "x.api.example.com",
+    ])
+      expect((await t.call(token, path, host)).status).toBe(401);
+    // The assertion is ignored there, not even verified: the team's keys were fetched once only.
+    expect(t.fetches).toEqual([CERTS]);
+    // A client-set Host header cannot move a request onto the covered host.
+    const spoofed = await t.handler.fetch(
+      new Request(`https://other.example.com${path}`, {
+        headers: { host: "api.example.com", "cf-access-jwt-assertion": token },
+      }),
+    );
+    expect(spoofed.status).toBe(401);
+  });
+  it("still accepts an errtraq Bearer JWT on a host Access does not cover, and ignores an assertion beside it", async () => {
+    const t = await setup();
+    const token = await t.keys[0]?.sign(claims(t.now()));
+    const bearer = await t.ta.headers("acme", ["event:read"], {
+      now: Math.floor(t.now() / 1000),
+    });
+    const path = "/api/0/organizations/acme/projects/";
+    for (const host of ["errtraq-api.team.workers.dev", "api.example.com"]) {
+      const response = await t.handler.fetch(
+        new Request(`https://${host}${path}`, { headers: bearer }),
+      );
+      expect(response.status).toBe(200);
+    }
+    const replay = await t.handler.fetch(
+      new Request(`https://errtraq-api.team.workers.dev${path}`, {
+        headers: { ...bearer, "cf-access-jwt-assertion": token ?? "" },
+      }),
+    );
+    expect(replay.status).toBe(200);
+    // On the covered host a bad assertion still refuses, with no fallback to the Bearer token.
+    const bad = await t.handler.fetch(
+      new Request(`https://api.example.com${path}`, {
+        headers: { ...bearer, "cf-access-jwt-assertion": "a.b.c" },
+      }),
+    );
+    expect(bad.status).toBe(401);
+  });
+  it("trusts no host without delivered hostnames (fail closed)", async () => {
+    const t = await setup({ proxyHostnames: [] });
+    const token = await t.keys[0]?.sign(claims(t.now()));
+    expect((await t.call(token)).status).toBe(401);
+    expect(t.fetches).toEqual([]);
+  });
+  it("parses the delivered Access hostnames and rejects malformed ones", () => {
+    expect(cloudflareApiOptions({})).toEqual({});
+    expect(
+      cloudflareApiOptions({
+        ERRTRAQ_PROXY_HOSTNAMES: JSON.stringify(["api.example.com"]),
+      }),
+    ).toEqual({ proxyHostnames: ["api.example.com"] });
+    for (const value of [
+      "nope",
+      '{"a":1}',
+      "[1]",
+      '["API.example.com"]',
+      '[""]',
+    ])
+      expect(() =>
+        cloudflareApiOptions({ ERRTRAQ_PROXY_HOSTNAMES: value }),
+      ).toThrow();
   });
   it("refuses a token when the certs endpoint redirects, without following it", async () => {
     const t = await setup();

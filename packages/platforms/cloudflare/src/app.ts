@@ -7,6 +7,7 @@ import {
   type ArchiveStore,
   ArchiveWorker,
   type AuthSettings,
+  alertLastKvOf,
   type BatchHandler,
   type BlobStore,
   type Clock,
@@ -135,6 +136,13 @@ export interface HandlerOptions {
   publicApiUrl?: string;
   /** Sign-in settings (OIDC Bearer JWT, errtraq-signed JWTs, signed proxy assertions); none refuses every API call. */
   auth?: AuthSettings;
+  /**
+   * The hostnames the Cloudflare Access application covers. With the `cloudflare-access` preset
+   * the Access assertion authenticates a request only when its host is one of these (a genuine
+   * token replayed to `workers.dev` or an uncovered route is ignored, leaving the Bearer JWT);
+   * absent or empty, no request is trusted. Other proxy presets are not gated by host.
+   */
+  proxyHostnames?: readonly string[];
   /** Exact origins allowed to call `/api/0/*` from a browser; a Worker has no URL-level CORS. */
   cors?: { origins: string[] };
   /**
@@ -148,6 +156,10 @@ export interface HandlerOptions {
   clock?: Clock;
   logger?: Logger;
   cronHandler?: CronHandler;
+}
+/** What `fetch` hands the apps as their bindings: the host the edge routed the request to. */
+interface RequestHost {
+  hostname: string;
 }
 const consoleLogger: Logger = {
   debug: () => {},
@@ -293,6 +305,14 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
           logger: log,
         })
       : undefined;
+  // Access signs for its own application only, but a Worker answers on every route it has: the
+  // assertion is honoured on the covered hostnames, decided from the request URL the edge routed
+  // (never a header the client controls), and the others fall through to the Bearer JWT.
+  const accessGate =
+    options.auth?.proxy?.kind === "signed" &&
+    options.auth.proxy.preset === "cloudflare-access"
+      ? new Set(options.proxyHostnames ?? [])
+      : undefined;
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -302,6 +322,7 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         store: adapters.store,
         blobs: adapters.blob,
         kv: adapters.kv,
+        alertLastKv: alertLastKvOf(adapters, options.alerts),
         rateRejection: options.rateRejection,
         clock,
         logger: log,
@@ -323,6 +344,14 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
         ...(options.auth ? { auth: options.auth } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
         ...(options.authFetch ? { authFetch: options.authFetch } : {}),
+        ...(accessGate
+          ? {
+              proxyTrusted: (env: unknown) =>
+                accessGate.has(
+                  (env as RequestHost | undefined)?.hostname ?? "",
+                ),
+            }
+          : {}),
       }),
     );
   }
@@ -392,6 +421,9 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
           secrets: options.secretSource as SecretSource,
           channels: options.alerts.channels,
           logger: log,
+          ...(alertLastKvOf(adapters, options.alerts)
+            ? { kv: alertLastKvOf(adapters, options.alerts) as KV }
+            : {}),
           ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
           retryDelay: adapters.queue.capabilities.delay,
         })
@@ -501,7 +533,10 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     options.cronHandler ??
     defaultCron(options, log, erasureHost, archival, archiveTimeoutMs);
   return {
-    fetch: async (request) => app.fetch(request),
+    fetch: async (request) =>
+      app.fetch(request, {
+        hostname: new URL(request.url).hostname,
+      } satisfies RequestHost),
     async queue(batch) {
       const push = adapters.queue?.push;
       if (!push || (!consumer && !archival && !notifier))

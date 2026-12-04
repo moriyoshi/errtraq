@@ -34,6 +34,13 @@ export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
 /** The origins allowed to call `/api/0/*` from a browser (a JSON array); only the API Worker receives it. */
 export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
 /**
+ * The hostnames a Cloudflare Access application covers (a JSON array of hostnames), delivered to
+ * the API Worker when `proxyAuth` is the `cloudflare-access` preset. The Worker honours the Access
+ * assertion on a request to one of these hosts only; on any other host (`workers.dev`, a route the
+ * operator added by hand) the assertion is ignored and only a Bearer JWT authenticates.
+ */
+export const PROXY_HOSTNAMES_ENV = "ERRTRAQ_PROXY_HOSTNAMES";
+/**
  * Content hash of the uploaded UI files, computed by the module and delivered as a variable of the
  * Worker that serves them: a changed UI changes the script's bindings, so the next apply updates
  * the script and the provider uploads the directory again (the provider exposes no input that
@@ -117,6 +124,22 @@ export const SECRET_BINDING_NAME = new RegExp(SECRET_BINDING_NAME_PATTERN);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+/** Whether `proxyAuth` is the signed Cloudflare Access preset (the only proxy a Worker host can gate). */
+const usesAccess = (proxyAuth: unknown): boolean =>
+  isObject(proxyAuth) &&
+  proxyAuth.kind === "signed" &&
+  proxyAuth.preset === "cloudflare-access";
+/**
+ * The hostnames the Access application is taken to cover: the API's custom domain, which is the
+ * only host the generated Worker answers on (its workers.dev route is turned off). Empty when the
+ * API is on workers.dev or has no route.
+ */
+function accessHostnames(config: {
+  exposure: { api?: { hostname: string } | { workersDevSubdomain: string } };
+}): string[] {
+  const route = config.exposure.api;
+  return route && "hostname" in route ? [route.hostname] : [];
+}
 /** JSON size of the sign-in settings, with each config reference counted as a placeholder. */
 function authConfigBytes(config: {
   issuers?: unknown;
@@ -353,6 +376,16 @@ export const configSchema = z
       issue(
         "Unsigned identity headers are not supported on Cloudflare: the shared secret would sit in a Worker variable and the Worker is reachable without the proxy; use a signed assertion preset",
       );
+    // The Access assertion is honoured on the API's own hostname only, so the API needs one.
+    if (
+      usesAccess(config.proxyAuth) &&
+      config.http.includes("api") &&
+      config.exposure.api &&
+      !accessHostnames(config).length
+    )
+      issue(
+        "proxyAuth with the cloudflare-access preset needs exposure.api to be a custom domain (hostname and zoneId) covered by the Access application: a workers.dev host cannot be the Access hostname, and a Worker honours the Access assertion on that hostname only; use a custom domain or sign in with issuers",
+      );
     for (const name of config.http)
       if (!config.roles.includes(name))
         issue(`http names the ${name} role, which is not in roles`);
@@ -464,6 +497,7 @@ export const manifest: PlatformManifest = {
     AUTH_CONFIG_ENV,
     ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
+    PROXY_HOSTNAMES_ENV,
     UI_ASSETS_SHA256_ENV,
     UI_ASSETS_BINDING,
     BOOTSTRAP_TOKEN_ENV,
@@ -602,6 +636,9 @@ function functionInput(
   if (fn.http.includes("api")) {
     if (config.publicIngestUrl)
       vars[PUBLIC_INGEST_URL_ENV] = config.publicIngestUrl;
+    // A literal list: the hostname is already literal in `exposure`, never a reference.
+    if (usesAccess(config.proxyAuth))
+      vars[PROXY_HOSTNAMES_ENV] = JSON.stringify(accessHostnames(config));
   }
   // The notifier builds issue links with the public API origin too.
   if (

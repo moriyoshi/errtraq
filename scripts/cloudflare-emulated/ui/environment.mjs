@@ -69,6 +69,10 @@ export function miniflareWorkers(
     const bindings = {};
     for (const [key, value] of Object.entries(fn.vars ?? {}))
       bindings[key] = resolve(value, key);
+    // The stack's Access hostname is a name that does not resolve here; the emulated Access edge
+    // answers on 127.0.0.1, so that is the covered host (any other host stands in for workers.dev).
+    if (bindings.ERRTRAQ_PROXY_HOSTNAMES)
+      bindings.ERRTRAQ_PROXY_HOSTNAMES = JSON.stringify(["127.0.0.1"]);
     if (fn.http.includes("api")) {
       if (platform.auth_config)
         bindings.ERRTRAQ_AUTH_CONFIG = JSON.stringify(

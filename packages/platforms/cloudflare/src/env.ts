@@ -6,6 +6,7 @@ import { publicApiOrigin } from "@moriyoshi/errtraq-http";
 import {
   API_CORS_ORIGINS_ENV,
   AUTH_CONFIG_ENV,
+  PROXY_HOSTNAMES_ENV,
   PUBLIC_API_URL_ENV,
   PUBLIC_INGEST_URL_ENV,
 } from "./stack.js";
@@ -86,21 +87,49 @@ export function cloudflareApiCors(
     throw new Error("API CORS origins must be a non-empty array of strings");
   return { origins: raw };
 }
+/**
+ * The hostnames the Cloudflare Access application covers (a JSON array of lowercase hostnames).
+ * Missing or empty means none: with the `cloudflare-access` preset no request is then trusted to
+ * have come through Access, so the assertion authenticates nobody (fail closed).
+ */
+export function cloudflareProxyHostnames(value: string | undefined): string[] {
+  if (value === undefined || value === "") return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new Error("Invalid proxy hostnames JSON");
+  }
+  if (
+    !Array.isArray(raw) ||
+    !raw.every(
+      (item) =>
+        typeof item === "string" && item !== "" && item === item.toLowerCase(),
+    )
+  )
+    throw new Error(
+      "Proxy hostnames must be an array of lowercase hostname strings",
+    );
+  return raw;
+}
 /** The settings only the API Worker receives; never derived from request headers. */
 export function cloudflareApiOptions(env: Readonly<Record<string, string>>): {
   ingestUrl?: string;
   publicApiUrl?: string;
   auth?: AuthSettings;
   cors?: { origins: string[] };
+  proxyHostnames?: string[];
 } {
   const ingestUrl = cloudflareIngestUrl(env[PUBLIC_INGEST_URL_ENV]);
   const publicApiUrl = publicApiOrigin(env[PUBLIC_API_URL_ENV]);
   const auth = cloudflareAuthSettings(env[AUTH_CONFIG_ENV]);
   const cors = cloudflareApiCors(env[API_CORS_ORIGINS_ENV]);
+  const proxyHostnames = cloudflareProxyHostnames(env[PROXY_HOSTNAMES_ENV]);
   return {
     ...(ingestUrl ? { ingestUrl } : {}),
     ...(publicApiUrl ? { publicApiUrl } : {}),
     ...(auth ? { auth } : {}),
     ...(cors ? { cors } : {}),
+    ...(proxyHostnames.length ? { proxyHostnames } : {}),
   };
 }

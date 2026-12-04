@@ -219,6 +219,22 @@ export function prepareCloudflareRoot(parent, name, version) {
               ],
             ]
           : []),
+        // The Access hostname gate: the API Worker honours the assertion on its own domain only.
+        ...(fn.http.includes("api") &&
+        config.proxyAuth?.kind === "signed" &&
+        config.proxyAuth.preset === "cloudflare-access"
+          ? [
+              [
+                "ERRTRAQ_PROXY_HOSTNAMES",
+                "plain_text",
+                JSON.stringify(
+                  config.exposure.api?.hostname
+                    ? [config.exposure.api.hostname]
+                    : [],
+                ),
+              ],
+            ]
+          : []),
       ];
       return [fn.id, items.map(([n, t, v]) => `${n}|${t}|${v}`)];
     }),

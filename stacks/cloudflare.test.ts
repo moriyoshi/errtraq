@@ -502,6 +502,54 @@ describe("the web UI as Workers static assets (M6h)", () => {
       kind: "signed",
     });
   });
+  it("delivers the Access hostname to the API Worker only, as a literal list", () => {
+    const platform = generated();
+    expect(platform.functions.api.vars.ERRTRAQ_PROXY_HOSTNAMES).toBe(
+      JSON.stringify(["errtraq.example.com"]),
+    );
+    for (const id of ["ingest", "consumer", "cron"])
+      expect(
+        platform.functions[id].vars.ERRTRAQ_PROXY_HOSTNAMES,
+      ).toBeUndefined();
+  });
+  it("refuses the cloudflare-access preset without a custom-domain API hostname", () => {
+    const access = {
+      kind: "signed",
+      preset: "cloudflare-access",
+      team: "acme",
+      audience: "a".repeat(64),
+      grants: [
+        {
+          claim: "email",
+          value: "a@example.com",
+          org: "o",
+          scopes: ["event:read"],
+        },
+      ],
+    };
+    const base = { ui: { directory: "ui" }, proxyAuth: access };
+    // workers.dev cannot be the Access hostname, and the assertion is honoured on the hostname only.
+    expect(() =>
+      build({
+        ...base,
+        exposure: {
+          ingest: exposure.ingest,
+          api: { workersDevSubdomain: "team" },
+        },
+      }),
+    ).toThrow(/needs exposure\.api to be a custom domain/);
+    expect(() => build(base)).not.toThrow();
+    // Other presets and Bearer-only stacks are not gated by host.
+    expect(() =>
+      build({
+        proxyAuth: { ...access, preset: "pomerium", audience: "x.example.com" },
+        exposure: {
+          ingest: exposure.ingest,
+          api: { workersDevSubdomain: "team" },
+        },
+      }),
+    ).not.toThrow();
+  });
   it("needs the API in a Worker of its own, exposed over HTTP", () => {
     expect(() => build({ ui: { directory: "ui" }, split: ["ingest"] })).toThrow(
       /Worker of its own/,

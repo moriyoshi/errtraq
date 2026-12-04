@@ -213,6 +213,13 @@ it("maps the generated module input to Miniflare Workers and the assets of the A
       proxy: { preset: "cloudflare-access", audience, team: "emulated" },
     });
     expect(byName.ingest.bindings).not.toHaveProperty("ERRTRAQ_AUTH_CONFIG");
+    // The Access hostname reaches the API Worker only; the emulated edge answers on 127.0.0.1.
+    expect(JSON.parse(byName.api.bindings.ERRTRAQ_PROXY_HOSTNAMES)).toEqual([
+      "127.0.0.1",
+    ]);
+    expect(byName.ingest.bindings).not.toHaveProperty(
+      "ERRTRAQ_PROXY_HOSTNAMES",
+    );
     expect(byName.api.d1Databases).toEqual({ ERRTRAQ_STORE_D1: "store-db" });
     expect(byName.consumer.queueConsumers).toHaveProperty("shared-queue");
     expect(byName.ingest.queueProducers).toEqual({
