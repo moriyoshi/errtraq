@@ -28,18 +28,36 @@ store: postgres(variable("SUPABASE_DATABASE_URL")),
 The variable names the secret that holds the connection string. Use one of:
 
 - the **direct connection**, `postgresql://postgres:<password>@db.<project ref>.supabase.co:5432/postgres` (IPv6 only
-  unless you buy the IPv4 add-on), or
+  unless you buy the IPv4 add-on),
 - the **session pooler**, the pooler host from the dashboard's Connect dialog on **port 5432**. The host looks like
-  `aws-<index>-<region>.pooler.supabase.com`; it cannot be composed from your region, so copy it.
+  `aws-<index>-<region>.pooler.supabase.com`; it cannot be composed from your region, so copy it, or
+- the **transaction pooler**, the same pooler host on **port 6543**, which suits many short-lived connections (a
+  serverless runtime). It works with the store; see below.
 
-Do not use the **transaction pooler** (port 6543). Supabase documents that the shared pooler does not support prepared
-statements in transaction mode ([connecting to Postgres](https://supabase.com/docs/guides/database/connecting-to-postgres)),
-and the store relies on advisory locks for migrations and one session per transaction. errtraq refuses it: a
-connection string with port 6543 on a `supabase.com` or `supabase.co` host fails when the store is created, with a
-message naming the host and port (never the password) and pointing at the session pooler or the direct connection.
+The store's one lock, taken for migrations and for each
+write that must be serialized, is `pg_advisory_xact_lock`, which Postgres releases with the transaction that took it,
+so it holds even when the pooler hands each transaction a server connection of its own. The store keeps no session
+state (no `SET`, no session-level lock, no `search_path` option) and never creates a named prepared statement: the
+driver sends parametrized statements unnamed. Supabase's guide lists prepared statements as unsupported in transaction
+mode; errtraq does not use the feature that sentence is about.
 
-Because the connection string is a secret, stack validation cannot see its port; the check runs at runtime, in every
-role, before any connection opens. A string that is not a URL (`key=value` form, a multi-host list) is not inspected.
+Through the transaction pooler one thing differs: the statement timeout. The pool normally asks the server for
+`statement_timeout` and `idle_in_transaction_session_timeout` at connection start, and Supavisor accepts those
+parameters and ignores them, so the bound would silently not exist. When errtraq sees a Supabase host on port 6543 it
+sends no startup options and bounds each statement on the client instead (`query_timeout`, 30 seconds), as it does behind
+RDS Proxy. The client gives up on a slow statement; it cannot cancel it on the server. The check reads the connection
+string where the store is created, in every role; a string that is not a URL (`key=value` form, a multi-host list) is
+not inspected and gets the server-side settings.
+
+What was measured, on 2026-12-04, against the local Supabase stack (`supabase start`, CLI 2.122.1, Supavisor 2.9.13 in
+transaction mode; `pnpm test:supabase`): the complete active store contract, concurrent migration through two pools and
+grouped writes through two pools all pass through the transaction pooler. The same run showed that the pooler is in
+transaction mode (a session setting made by one client was visible to another, and one client could release the other's
+session-level advisory lock). A hosted project runs Supavisor at a version Supabase chooses, and no hosted project has been checked;
+if you use port 6543, run your own smoke test first (migrate, ingest an event, read it back) and prefer the session
+pooler or the direct connection where one connection per process is affordable.
+
+Because the connection string is a secret, stack validation cannot see its port.
 
 ## Storage
 
@@ -56,8 +74,13 @@ from `@moriyoshi/errtraq-blob-s3/stack`:
 | `bucket` | the name of a bucket you created (errtraq does not create it), a literal or `env("SUPABASE_STORAGE_BUCKET")` |
 
 The S3 access keys have full access to all S3 operations and bypass row level security: keep them on the server and
-out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...), plain UTF-8 paths
-with no characters that need escaping. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
+out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...). Supabase Storage accepts only a small
+ASCII set in a key: it refuses `%`, `#`, `~` and every non-ASCII character, and a `!`, `*`, `'`, `(` or `)` fails
+request signing. errtraq's keys use none of them: the timestamp in a staged-envelope or manifest key is written as it is
+(`2024-01-02T03:04:05.678Z`, a colon is fine), where it used to be percent-encoded as `%3A`, which Supabase refused. Keys
+that older versions wrote are still read. The archive's overflow manifests (`archive-overflow/`) carry `%2F` and do not
+work on Supabase Storage, so do not enable archival on this recipe. Supabase also appends `; charset=UTF-8` to a stored
+`text/plain` content type; errtraq does not read it back. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
 uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
 (R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because errtraq
 does not manage the bucket, add the lifecycle rules for orphaned objects yourself; the prefixes and ages are in

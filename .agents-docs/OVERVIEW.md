@@ -95,6 +95,6 @@ Real-account verification (owner-run, disposable sandboxes; the runs are in `LTM
 | Cloudflare | run 1 (apply, load, Access and CORS, archive and erasure, destroy and recreate) | real alert delivery from Workers |
 | Kubernetes | a local k3s cluster lane (`pnpm test:k8s-emulated`) | any real EKS or GKE cluster, archive pods under real workload identity |
 
-Real Slack or webhook delivery, Upstash `EVAL`, mysql on managed services, Supabase pooler and Turso are also unverified
+Real Slack or webhook delivery, Upstash `EVAL`, mysql on managed services, a real Supabase project (pooler, Storage, JWKS) and Turso are also unverified (Supabase local and sqld in Docker are covered by `pnpm test:supabase`, `test:libsql` and `test:libsql-workers`)
 (see `TODO.md`). Every other statement above rests on the default gate and the emulated lanes. Before a real-account run read
 `LTM/real-account-run-discipline.md`: one Terraform root per command, `protection: "disposable"`, teardown inventory.

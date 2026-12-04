@@ -2869,9 +2869,17 @@ export function queueContract(
   });
 }
 
+export interface BlobContractOptions extends ContractOptions {
+  /**
+   * The service rejects object keys outside a small ASCII set (Supabase Storage: no non-ASCII
+   * characters, `%`, `~` or `#`), so the case that orders non-ASCII keys cannot run. errtraq's own
+   * keys are ASCII; the keys it builds avoid `%` too (see `timestampKeySegment`).
+   */
+  asciiKeysOnly?: boolean;
+}
 export function blobStoreContract(
   factory: Factory<BlobStore>,
-  _options: ContractOptions = {},
+  options: BlobContractOptions = {},
 ): void {
   describe("BlobStore contract", () => {
     it("rejects nonportable object keys on every key operation", async () => {
@@ -2905,10 +2913,10 @@ export function blobStoreContract(
         size: first.length,
       });
       await b.put("p/b", stream(second), { size: second.length });
-      expect(await b.head("p/a")).toMatchObject({
-        size: 5,
-        contentType: "text/plain",
-      });
+      // A service may append parameters to the stored type (Supabase Storage adds `; charset=UTF-8`).
+      const head = await b.head("p/a");
+      expect(head).toMatchObject({ size: 5 });
+      expect(head?.contentType?.split(";")[0]?.trim()).toBe("text/plain");
       const one = await b.get("p/a"),
         two = await b.get("p/b");
       if (!one || !two) throw new Error("Missing blob");
@@ -2948,13 +2956,16 @@ export function blobStoreContract(
       if (!tail) throw new Error("Missing blob");
       expect(new TextDecoder().decode(await bytes(tail))).toBe("ef");
     });
-    it("orders non-ASCII keys by UTF-8 bytes", async () => {
-      const b = await factory();
-      for (const key of ["p/😀", "p/～", "p/a"])
-        await b.put(key, new Uint8Array());
-      const rows = await collect((cursor) => b.list("p/", cursor, 1));
-      expect(rows).toEqual(["p/a", "p/～", "p/😀"]);
-    });
+    it.skipIf(options.asciiKeysOnly)(
+      "orders non-ASCII keys by UTF-8 bytes",
+      async () => {
+        const b = await factory();
+        for (const key of ["p/😀", "p/～", "p/a"])
+          await b.put(key, new Uint8Array());
+        const rows = await collect((cursor) => b.list("p/", cursor, 1));
+        expect(rows).toEqual(["p/a", "p/～", "p/😀"]);
+      },
+    );
     it("rejects malformed cursors and invalid limits", async () => {
       const b = await factory();
       await expect(b.list("p/", "abc" as Cursor, 1)).rejects.toBeInstanceOf(

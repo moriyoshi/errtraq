@@ -1,3 +1,4 @@
+import { timestampKeySegment } from "./blob-key.js";
 import {
   type EventId,
   isProjectId,
@@ -153,7 +154,7 @@ export class IngestService {
     }
 
     if (request.legacy) raw = wrapStorePayload(raw, id);
-    const blobKey = `envelopes/${request.projectId}/${encodeURIComponent(receivedAt)}/${id}/${crypto.randomUUID()}`;
+    const blobKey = `envelopes/${request.projectId}/${timestampKeySegment(receivedAt)}/${id}/${crypto.randomUUID()}`;
     await this.options.blobs.put(blobKey, raw, {
       size: raw.byteLength,
       contentType: "application/x-sentry-envelope",

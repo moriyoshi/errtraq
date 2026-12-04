@@ -1,30 +1,34 @@
 /**
- * Supabase connection guard. Supabase's transaction pooler (port 6543) multiplexes statements
- * over shared server connections, so session state, advisory locks held across statements and
- * prepared statements are not reliable (https://supabase.com/docs/guides/database/connecting-to-postgres,
- * fetched 2026-11-29). The store takes an advisory lock for migrations and relies on one session per
- * transaction, so it needs the session pooler (port 5432 on the pooler host) or a direct connection.
+ * Supabase's transaction pooler (Supavisor, port 6543) hands each transaction a server connection
+ * and takes it back afterwards, so session state does not belong to the client: a `SET`, a
+ * session-level advisory lock or a startup parameter is not reliable there. Supabase's guide lists
+ * prepared statements as unsupported in that mode (https://supabase.com/docs/guides/database/connecting-to-postgres,
+ * fetched 2026-11-29).
+ *
+ * The store needs none of that, which was measured against a local Supavisor 2.9.13 in transaction
+ * mode (`pnpm test:supabase`, `postgres-supabase.integration.test.ts`): its one lock is
+ * `pg_advisory_xact_lock`, released with the transaction it was taken in, every transaction runs on
+ * one server connection, `pg` parses its parametrized statements unnamed (no named prepared
+ * statement is ever created), and the full active store contract plus concurrent migration and
+ * grouped writes through separate pools pass. The one thing that does not hold is the startup
+ * parameters the pool sends for `statement_timeout` and `idle_in_transaction_session_timeout`:
+ * Supavisor accepts and ignores them (`show statement_timeout` answers 0 through it), so the bound
+ * would silently not exist. A string that addresses a Supabase host on port 6543 therefore gets the
+ * same pool settings as RDS Proxy: no startup options, the statement bound is `pg`'s client-side
+ * `query_timeout`.
  *
  * The connection string normally lives in a secret, so stack validation cannot see its port: the
- * guard runs where the string is first read (`create`), on every role, before any connection opens.
+ * decision is made where the string is first read (`create`), before any connection opens.
  */
 const SUPABASE_HOST = /(^|\.)supabase\.(com|co)$/i;
 
-/** Throws when `connectionString` addresses a Supabase host on the transaction pooler port. */
-export function assertNotSupabaseTransactionPooler(
-  connectionString: string,
-): void {
+/** True when `connectionString` addresses a Supabase host on the transaction pooler port (6543). */
+export function isSupabaseTransactionPooler(connectionString: string): boolean {
   let url: URL;
   try {
     url = new URL(connectionString);
   } catch {
-    return; // Not a URL (key=value form, multi-host list): out of the guard's sight.
+    return false; // Not a URL (key=value form, multi-host list): out of this check's sight.
   }
-  if (url.port !== "6543" || !SUPABASE_HOST.test(url.hostname)) return;
-  // The message names the host and port only: the string holds the password.
-  throw new Error(
-    `The Postgres connection string points at ${url.hostname}:6543, Supabase's transaction pooler, ` +
-      "which does not support the advisory locks and prepared statements the store needs. " +
-      "Use the session pooler (the same pooler host on port 5432) or the direct connection (db.<project ref>.supabase.co:5432) instead.",
-  );
+  return url.port === "6543" && SUPABASE_HOST.test(url.hostname);
 }

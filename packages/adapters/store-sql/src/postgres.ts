@@ -32,7 +32,7 @@ import {
   type StackShape,
 } from "./postgres-roles.js";
 import { ADMIN_SECRET_BINDING } from "./postgres-stack.js";
-import { assertNotSupabaseTransactionPooler } from "./postgres-supabase.js";
+import { isSupabaseTransactionPooler } from "./postgres-supabase.js";
 import type { SqlDatabase } from "./schema.js";
 import { createSqlStore } from "./store.js";
 
@@ -264,8 +264,11 @@ export async function create({
         "Postgres requires a secret source to resolve its connection string",
       );
     const connectionString = await secretSource.read(identifier);
-    assertNotSupabaseTransactionPooler(connectionString);
-    dialect = postgresDialect(connectionString);
+    // Behind Supabase's transaction pooler the server-side timeouts cannot be set (startup
+    // parameters are ignored there), so the statement bound is the client's, as through RDS Proxy.
+    dialect = postgresDialect(connectionString, undefined, {
+      viaProxy: isSupabaseTransactionPooler(connectionString),
+    });
     // A workload that holds the shared credential and the role credentials is the bootstrap one:
     // after migrating it creates the role users and grants each exactly its matrix.
     if (shared && dedicated.length) {

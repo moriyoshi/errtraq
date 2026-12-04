@@ -7,6 +7,18 @@ import { create } from "./libsql.js";
 // A libSQL server over HTTP (`pnpm test:libsql` starts sqld and sets the URL). The server holds one
 // database, so every case starts by dropping what the previous one created.
 const url = process.env.ERRTRAQ_TEST_LIBSQL_URL;
+// A server that needs a token (a real Turso database) takes it from ERRTRAQ_TEST_LIBSQL_TOKEN.
+const token = process.env.ERRTRAQ_TEST_LIBSQL_TOKEN;
+const auth = token ? { authToken: token } : {};
+// Every case drops all tables, so a server that is not loopback must be a throwaway: say so.
+if (
+  url &&
+  !["127.0.0.1", "localhost"].includes(new URL(url).hostname) &&
+  process.env.ERRTRAQ_TEST_LIBSQL_WIPE !== "1"
+)
+  throw new Error(
+    "The libSQL lane drops every table in the database: set ERRTRAQ_TEST_LIBSQL_WIPE=1 to run it on a server that is not loopback",
+  );
 const suite = url ? describe : describe.skip;
 const clients: Array<{ close(): void }> = [];
 afterAll(() => {
@@ -35,7 +47,10 @@ async function reset(client: ReturnType<typeof createClient>) {
 
 suite("libSQL server", () => {
   libsqlStoreSuite("libSQL server", async () => {
-    const client = createClient({ url: url ?? "http://127.0.0.1:8080" });
+    const client = createClient({
+      url: url ?? "http://127.0.0.1:8080",
+      ...auth,
+    });
     clients.push(client);
     await reset(client);
     const store = createLibsqlStore(client);
@@ -43,10 +58,10 @@ suite("libSQL server", () => {
     return { store, client };
   });
   it("builds through the runtime module and migrates twice", async () => {
-    await reset(createClient({ url: url ?? "" }));
+    await reset(createClient({ url: url ?? "", ...auth }));
     const store = await create({
-      config: { url: url ?? "" },
-      bindings: {},
+      config: { url: url ?? "", secretDelivery: "value" },
+      bindings: token ? { ERRTRAQ_LIBSQL_AUTH_TOKEN: token } : {},
       dependencies: {},
     });
     try {

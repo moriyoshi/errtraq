@@ -51,7 +51,7 @@ packages/
   aws-signing/ gcp-auth/ firestore-rest/   fetch-based SigV4 signing, Google OAuth and OIDC, Firestore REST client
   ui/              the web UI (Vite SPA, Playwright e2e)
   adapters/
-    store-sql/     Kysely-based shared impl; dialects: sqlite, postgres (+ Cloud SQL IAM, Supabase pooler guard), mysql, d1, libsql
+    store-sql/     Kysely-based shared impl; dialects: sqlite, postgres (+ Cloud SQL IAM, Supabase transaction-pooler pool settings), mysql, d1, libsql
     store-dynamodb/  store-firestore/
     kv-memory/ kv-dynamodb/ kv-firestore/ kv-d1/ kv-redis/ kv-nats/
     queue-memory/ queue-sqs/ queue-cf/ queue-pubsub/ queue-nats/
@@ -242,6 +242,7 @@ event payload overflow, sourcemap artifact bundles, and Iceberg data files. One 
 adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
 `existingS3Blob` selects an existing S3-compatible bucket (Supabase Storage, R2, MinIO) with no Terraform module
 and the key pair as secret bindings (all by identifier or all by value);
+Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded; older keys still decode;
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
   binding, so there are no S3 credentials and no request signing. The binding is the whole bucket
@@ -1311,9 +1312,12 @@ self-managed URL), RS256, the `id_tokens` audience, grants on `project_path`, `n
 `https://<ref>.supabase.co/auth/v1`) fixes the issuer and the key set URL (`.../auth/v1/.well-known/jwks.json`,
 no discovery); ES256 and RS256 only; **audience required**. A project on the legacy HS256 shared secret
 cannot be verified from a key set, so `algorithms: ["HS256"]` is refused with the migration steps. Postgres on
-Supabase is the existing `postgres` store; a secret-mode connection string on a Supabase host at port 6543
-(the transaction pooler) is refused when the store is created, because the URL is a secret that stack
-validation cannot see. `errtraq`: described next. The delivered settings must fit
+Supabase is the existing `postgres` store. The store works through Supabase's transaction pooler (Supavisor,
+port 6543; measured 2026-12-04 against a local Supavisor 2.9.13): its one lock is the transaction-scoped
+`pg_advisory_xact_lock`, it keeps no session state and never names a prepared statement. Supavisor ignores
+the startup parameters behind `statement_timeout`, so a secret-mode connection string on a Supabase host at port
+6543 gets no startup options and the client-side `query_timeout` instead (as behind RDS Proxy); the check runs when
+the store is created, because the URL is a secret that stack validation cannot see. `errtraq`: described next. The delivered settings must fit
 the platform's environment budget (Lambda 3072 bytes of the 4 KB total, Cloud Run 30 KB per variable);
 a stack whose issuer list is too large fails validation, and `assertEnvironmentFits` re-checks it with
 the rest of the environment when the infrastructure is generated.
@@ -1755,6 +1759,8 @@ emulator or container and prints `SKIP` when the dependency (usually Docker) is 
 | Lane | Command | Proves |
 |---|---|---|
 | Postgres, MySQL, libSQL, Redis | `pnpm test:postgres`, `test:mysql` (8.4 and `lts`), `test:libsql` (sqld), `test:redis` (Valkey 8.1) | the SQL dialects' store contracts (statistics, facets, grouped `recordEvents`, federation, archival, housekeeping) and `kvContract` against a real server |
+| Supabase | `pnpm test:supabase` (`supabase start` through a pinned CLI, with the local pooler) | `blobStoreContract` on Supabase Storage's S3 endpoint through `blob-s3`, and the Postgres store (active store contract, concurrent migration and grouped writes) through Supavisor in transaction mode |
+| libSQL in workerd | `pnpm test:libsql-workers` (sqld in Docker, Miniflare) | the libSQL store bundled for Workers, reaching sqld over `fetch`: migration, idempotent and racing writes, compare-and-set, batch rollback |
 | AWS | `pnpm test:aws-emulated` (winterbaume), `infra:probe-emulated`, `infra:apply-emulated` | the Lambda platform, adapters and alerts against the emulator; the Terraform apply path |
 | Cloudflare | `pnpm test:cloudflare-emulated`, `test:d1`, `test:cf-queue`, `test:r2`, `test:workers-smoke` | the Workers platform, D1, Queues, R2 and alerts on Miniflare |
 | GCP | `pnpm test:gcp-emulated`, `test:firestore-emulated`, `test:pubsub-emulated`, `test:gcs-emulated`, `test:cloudsql-emulated` | the Cloud Run platform and each adapter against its emulator, including alerts and the UI |

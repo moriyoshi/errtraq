@@ -483,3 +483,49 @@ two touched the same files; Claude reviewed and committed each.
 - How it was checked: a throwaway Playwright spec under `.agents-workspace/tmp` that reuses `e2e/global-setup.ts`,
   screenshots each route, and reports `scrollWidth` against the viewport; 390 and 720 wide both report no page
   overflow. The keyboard-neighbour e2e flake showed up once more in a full run and passed on the rerun.
+
+## 2026-12-04 — Supabase and libSQL local lanes
+
+- Supabase transaction pooler (Supavisor 2.9.13, `supabase start` with `[db.pooler] enabled = true`, mode transaction):
+  the Postgres store does NOT break. The whole active store contract (70 cases), concurrent migration through two
+  pools and grouped writes through two pools pass. Reasons it works: the only lock is `pg_advisory_xact_lock`
+  (released with its transaction; a Kysely transaction holds one server connection throughout), the store keeps no
+  session state, and `pg` sends parametrized statements unnamed (a named statement also worked on 2.9.13, so even
+  Supabase's "no prepared statements" sentence is not true of that version). The premise was checked: a `set_config`
+  made by one client was visible to a second client, and the second could `pg_advisory_unlock` the first's
+  session-level lock, so the lane really is transaction pooling. The one real difference: Supavisor accepts and
+  ignores startup parameters (`show statement_timeout` answers 0 with `statement_timeout=30000` in the startup
+  message), so the server-side bound silently vanishes. Hence the guard became `isSupabaseTransactionPooler` and
+  `create` passes `viaProxy: true` (no startup options, client-side `query_timeout`) for a Supabase host on 6543. A
+  local pooler (127.0.0.1:54329) is not detected by host; the integration test passes `viaProxy` itself. Not checked:
+  a hosted project (Supavisor version unknown), TLS, per-role users and IAM modes through the pooler.
+- Because Supavisor ignores the `options=-csearch_path` startup option, the pooler test cannot give each case a
+  schema; it recreates schema `public` over the direct connection before each case (loopback only, enforced).
+- Supabase Storage (storage-api v1.84.19) through `blob-s3` passes `blobStoreContract` except two cases. (1) It
+  appends `; charset=UTF-8` to a stored `text/plain`: the contract now compares the media type without parameters
+  (`BlobContractOptions`, shared by every adapter). (2) It accepts only a small ASCII key set: `%`, `#`, `~` and
+  non-ASCII fail with `InvalidKey`, and `! * ' ( )` fail SigV4 verification (403). The non-ASCII ordering case is
+  skipped with `asciiKeysOnly`. The real incompatibility was in core, not `blob-s3`: ingest staged envelopes under
+  `envelopes/<project>/<encodeURIComponent(receivedAt)>/...`, so every key held `%3A` and Supabase refused every
+  ingest write. `timestampKeySegment` (core `blob-key.ts`) now keeps an ISO timestamp literal for the envelope and
+  the manifest keys; `decodeURIComponent` in `recoverStagedEnvelopes` reads both forms, and a test keeps a `%3A` key
+  readable. Still open: the archive overflow manifest key carries `%2F` (see TODO.md). Bucket creation and deletion
+  work over the S3 API on Supabase.
+- `pnpm test:supabase` starts the stack through `npx supabase@2.122.1` from `.agents-workspace/tmp/supabase-lane`
+  (project id `errtraq-test`, services gotrue, realtime, imgproxy, mailpit, postgres-meta, studio, edge-runtime,
+  logflare and vector excluded) and stops it with `--no-backup` unless it was already running. A cold start pulls about
+  a dozen images and takes several minutes under Colima; the local S3 key pair is the fixed one `supabase status`
+  prints. The per-case timeout of the pooler file is 30 s (5 s timed out once while the machine was busy).
+- libSQL: `pnpm test:libsql` on sqld (image `ghcr.io/tursodatabase/libsql-server`, pinned by digest, the same
+  server `turso dev` wraps) passes 135 of 135. `pnpm test:libsql-workers` (new; `scripts/libsql-workers/`) bundles
+  `store-sql/libsql` for Workers with the CLI's esbuild and runs it in workerd on Miniflare against that sqld: the
+  adapter's `create` (value-delivered token optional), two migrations, an idempotent `recordEvent`, four racing copies
+  of a ten-event group, two competing compare-and-set writers (one `VersionConflictError`) and a batch rollback
+  through a failing trigger all behave as under Node. No `nodejs_compat` is needed, and workerd reaches the loopback
+  sqld over plain `fetch`. The entry imports `@libsql/client/http`, a store-sql dependency, so the esbuild call sets
+  `NODE_PATH` (the scripts tree has no such dependency, and the root should not gain one). Both libSQL lanes refuse a
+  non-loopback server unless `ERRTRAQ_TEST_LIBSQL_WIPE=1` (every case drops all tables) and read a token from
+  `ERRTRAQ_TEST_LIBSQL_TOKEN`; the sqld startup moved to `scripts/libsql-sqld.mjs`, shared by both lanes.
+- Not done: the real Supabase project and Turso database runs (owner-run, TODO.md). `pnpm test` showed one failure
+  unrelated to this work, `scripts/helm-check.test.mjs` (golden "split" differs because another session has `infra/`
+  and chart edits in the tree).

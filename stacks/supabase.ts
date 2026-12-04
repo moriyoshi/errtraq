@@ -21,8 +21,8 @@ const storage = existingS3Blob({
 
 /**
  * A long-lived errtraq process (a VM, Fly.io, Cloud Run with an always-on instance) backed by
- * Supabase: Postgres through the session pooler or the direct connection (never the transaction
- * pooler on port 6543), Supabase Storage through its S3 endpoint (path style), and Supabase Auth
+ * Supabase: Postgres through the session pooler or the direct connection (the transaction pooler on
+ * port 6543 also works, with client-side statement timeouts; see the docs page), Supabase Storage through its S3 endpoint (path style), and Supabase Auth
  * JWTs as an issuer. Nothing is provisioned: the Supabase project exists already.
  * See docs/content/docs/supabase for the settings, where to find each value, and the limits.
  */

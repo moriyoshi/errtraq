@@ -13,3 +13,13 @@ export function validateBlobKey(key: string): void {
   )
     throw new BlobInvalidKeyError("Invalid blob key");
 }
+
+/**
+ * The key segment for an ISO timestamp. It stays literal (`:` is legal in object keys), so no `%`
+ * enters the key: Supabase Storage rejects keys that contain one, while S3, GCS, R2 and the file
+ * store take either form. A value that is not a plain timestamp is percent-encoded as before, and
+ * `decodeURIComponent` reads both forms (keys written earlier hold `%3A`).
+ */
+export function timestampKeySegment(value: string): string {
+  return /^[0-9TZ:.+-]+$/.test(value) ? value : encodeURIComponent(value);
+}

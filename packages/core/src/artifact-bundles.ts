@@ -1,4 +1,5 @@
 import { unzipSync } from "fflate";
+import { timestampKeySegment } from "./blob-key.js";
 import { cleanupPendingBundle } from "./bundle-cleanup.js";
 import {
   type ArtifactBundle,
@@ -77,7 +78,7 @@ export const manifestBlobKey = (
   checksum: string,
   pendingExpiresAt: string,
 ) =>
-  `artifacts/manifests/${projectId}/${checksum}/${encodeURIComponent(pendingExpiresAt)}`;
+  `artifacts/manifests/${projectId}/${checksum}/${timestampKeySegment(pendingExpiresAt)}`;
 export const deploysBlobKey = (projectId: ProjectId, releaseId: ReleaseId) =>
   `artifacts/deploys/${projectId}/${releaseId}.json`;
 

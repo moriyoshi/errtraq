@@ -138,6 +138,32 @@ async function withConsumer(
 }
 
 describe("in-process ingest pipeline", () => {
+  it("stages envelopes under keys with no percent sign, so Supabase Storage accepts them, and still recovers keys written with %3A", async () => {
+    const c = await setup();
+    const response = await c.send(body(id(7), "staged"));
+    expect(response.status).toBe(200);
+    const staged = c.sent.map(
+      (message) => (message.body as { blobKey: string }).blobKey,
+    );
+    expect(staged).toHaveLength(1);
+    expect(staged[0]).toMatch(
+      /^envelopes\/[^/]+\/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\/[0-9a-f]{32}\/[0-9a-f-]{36}$/,
+    );
+    expect(staged[0]).not.toContain("%");
+    // The recovery job reads the literal form and the older percent-encoded one.
+    const recovered: string[] = [];
+    const producer = {
+      send: async (_topic: string, messages: Message[]) => {
+        for (const message of messages)
+          recovered.push((message.body as { receivedAt: string }).receivedAt);
+      },
+    };
+    const legacy = `envelopes/${c.project.project.id}/2020-01-01T00%3A00%3A00.000Z/${id(8)}/legacy`;
+    await c.blobs.put(legacy, new TextEncoder().encode(body(id(8), "old")));
+    await recoverStagedEnvelopes(c.blobs, producer);
+    expect(recovered).toContain("2020-01-01T00:00:00.000Z");
+    expect(recovered).toHaveLength(2);
+  });
   it("refuses a record whose platform or logger is not text, and records one from a producer without them", async () => {
     const c = await setup({ recordMode: "direct" });
     const delivery = async (n: number, occurrence: object) => {

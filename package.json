@@ -41,6 +41,8 @@
     "test:redis": "node scripts/test-redis.mjs",
     "test:mysql": "node scripts/test-mysql.mjs",
     "test:libsql": "node scripts/test-libsql.mjs",
+    "test:libsql-workers": "node scripts/libsql-workers/run.mjs",
+    "test:supabase": "node scripts/test-supabase.mjs",
     "e2e:alerts": "pnpm build && node scripts/e2e-alerts.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
