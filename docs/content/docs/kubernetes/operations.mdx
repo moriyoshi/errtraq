@@ -55,6 +55,8 @@ content, and no reloader is bundled.
   Job creates the users (the owner needs `CREATEROLE`, or create them with `LOGIN` and no other attribute) and re-grants after
   every migration; a password is set at creation only, so rotate it with `ALTER ROLE` and then the Secret. See
   [the `public` schema step](#close-create-on-schema-public-postgresql-14-and-older) for PostgreSQL 14 and older.
+  The `mysql` store takes the same `roleUsers` in password-secret mode (a `mysql://` URI per role; the owner needs
+  `CREATE USER` and the grant option on the database, see [private MySQL](/docs/aws/private-mysql#password-secrets-one-per-role)).
 - Pods run as non-root with a read-only root filesystem (writable `/tmp` only), no privilege escalation, all capabilities
   dropped and the `RuntimeDefault` seccomp profile, which fits the `restricted` Pod Security Standard.
 - NetworkPolicy isolates ingress per release and needs a CNI that enforces it. The notifier is the only role that calls

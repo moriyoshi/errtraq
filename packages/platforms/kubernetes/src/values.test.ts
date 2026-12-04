@@ -1,6 +1,7 @@
-import { resolveStack } from "@moriyoshi/errtraq-core";
+import { resolveStack, variable } from "@moriyoshi/errtraq-core";
 import { existingAwsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
 import { existingGcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 import { describe, expect, it } from "vitest";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
 import archiveStack from "../../../../stacks/kubernetes-archive.ts";
@@ -237,5 +238,55 @@ describe("per-role database users", () => {
       imageDigest: digest,
     });
     expect(JSON.stringify(one)).not.toContain("ERRTRAQ_POSTGRES_SECRET_");
+  });
+});
+
+describe("per-role database users with MySQL", () => {
+  const stack = resolveStack({
+    ...Object.fromEntries(Object.entries(kubernetesStack)),
+    store: mysql({
+      mode: "secret",
+      secret: variable("ERRTRAQ_DATABASE_URL"),
+      roleUsers: {
+        ingest: variable("ERRTRAQ_DATABASE_URL_INGEST"),
+        api: variable("ERRTRAQ_DATABASE_URL_API"),
+        consumer: variable("ERRTRAQ_DATABASE_URL_CONSUMER"),
+        cron: variable("ERRTRAQ_DATABASE_URL_CRON"),
+      },
+    }),
+  });
+  const { values } = kubernetesValues(stack, { imageDigest: digest });
+  const workloads = values.workloads as Record<
+    string,
+    { secrets: string[]; env: Record<string, string> }
+  >;
+  const bootstrap = values.bootstrap as { secrets: string[] };
+  it("gives each dedicated workload its own URI alone and the owner's to the bootstrap Job", () => {
+    expect(workloads.ingest?.secrets).toContain("ERRTRAQ_DATABASE_URL_INGEST");
+    expect(workloads.ingest?.secrets).not.toContain("ERRTRAQ_DATABASE_URL");
+    expect(workloads.ingest?.env).toHaveProperty("ERRTRAQ_MYSQL_SECRET_INGEST");
+    expect(workloads.ingest?.env).not.toHaveProperty("ERRTRAQ_MYSQL_SECRET");
+    expect(
+      Object.keys(workloads.ingest?.env ?? {}).filter((name) =>
+        name.startsWith("ERRTRAQ_MYSQL_SECRET"),
+      ),
+    ).toEqual(["ERRTRAQ_MYSQL_SECRET_INGEST"]);
+    expect(bootstrap.secrets).toEqual(
+      expect.arrayContaining([
+        "ERRTRAQ_DATABASE_URL",
+        "ERRTRAQ_DATABASE_URL_INGEST",
+        "ERRTRAQ_DATABASE_URL_API",
+        "ERRTRAQ_DATABASE_URL_CONSUMER",
+        "ERRTRAQ_DATABASE_URL_CRON",
+      ]),
+    );
+  });
+  it("tells the operator about MySQL users in the README", () => {
+    const { files } = generateKubernetes(stack, { imageDigest: digest });
+    const readme = Object.entries(files).find(([name]) =>
+      name.endsWith("README.md"),
+    )?.[1];
+    expect(readme).toContain("connect as a MySQL user of their own");
+    expect(readme).toContain("CREATE USER");
   });
 });

@@ -1,13 +1,15 @@
 import { readFile } from "node:fs/promises";
 import type { CreateContext } from "@moriyoshi/errtraq-core";
-import { CompiledQuery, Kysely } from "kysely";
+import { CompiledQuery, Kysely, sql } from "kysely";
 import type mysql from "mysql2";
 import {
   ensureMysqlMemberGrants,
+  ensureMysqlRoleUsers,
   type MysqlMemberGrant,
   type MysqlQueryable,
   type MysqlTlsOptions,
   parseMysqlAdminSecret,
+  parseMysqlRoleConnectionString,
   provisionMysqlIamUser,
 } from "./mysql-admin.js";
 import {
@@ -24,6 +26,7 @@ import { rdsIamPoolConfig } from "./mysql-rds.js";
 import {
   MYSQL_ADMIN_SECRET_BINDING,
   MYSQL_SHARED_USER_BINDING,
+  mysqlRoleSecretBinding,
   mysqlRoleUserBinding,
 } from "./mysql-roles.js";
 import {
@@ -76,6 +79,8 @@ export async function create({
   // Table-level grants for the other function users, run as the migrating user.
   let memberGrants: MysqlMemberGrant[] = [];
   let database = "";
+  // Secret mode with per-role users: run by the workload that holds the shared credential.
+  let roleUsers: ((db: SqlDatabase) => Promise<void>) | undefined;
   if (mode === "iam") {
     const host = required(RDS.host),
       port = Number(required(RDS.port));
@@ -229,17 +234,66 @@ export async function create({
       typeof config === "object" &&
       Object.keys(config).length === 0)
   ) {
-    const identifier = text(MYSQL_SECRET_BINDING);
+    // The shared credential, or (a workload that hosts exactly one role) that role's own user.
+    const shared = text(MYSQL_SECRET_BINDING);
+    const dedicated = ROLE_USER_ROLES.filter((role) =>
+      text(mysqlRoleSecretBinding(role)),
+    );
+    const first = dedicated[0];
+    const identifier =
+      shared ??
+      (dedicated.length === 1 && first
+        ? text(mysqlRoleSecretBinding(first))
+        : undefined);
     if (!identifier) throw new Error("MySQL secret binding is missing");
     if (!secretSource)
       throw new Error(
         "MySQL requires a secret source to resolve its connection string",
       );
-    connection = await secretSource.read(identifier);
+    const connectionString = await secretSource.read(identifier);
+    connection = connectionString;
+    // A workload that holds the shared credential and the role credentials is the bootstrap one:
+    // after migrating it creates the role users and grants each exactly its matrix.
+    if (shared && dedicated.length) {
+      const owner = (() => {
+        try {
+          return decodeURIComponent(new URL(connectionString).username);
+        } catch {
+          throw new Error("Invalid MySQL connection string");
+        }
+      })();
+      roleUsers = async (db) => {
+        const credentials = [];
+        for (const role of dedicated) {
+          const identifierOfRole = text(mysqlRoleSecretBinding(role));
+          if (!identifierOfRole) continue;
+          credentials.push(
+            parseMysqlRoleConnectionString(
+              role,
+              await secretSource.read(identifierOfRole),
+            ),
+          );
+        }
+        const named = (
+          await sql<{
+            name: string | null;
+          }>`select database() as name`.execute(db)
+        ).rows[0]?.name;
+        if (!named) throw new Error("The MySQL connection selects no database");
+        await ensureMysqlRoleUsers(
+          queryableOf(db),
+          owner,
+          credentials,
+          named,
+          shape,
+        );
+      };
+    }
   } else throw new Error("Invalid MySQL authentication mode");
   const db: SqlDatabase = new Kysely({ dialect: mysqlDialect(connection) });
   const store = createSqlStore({ db, dialect: mysqlStoreDialect });
   const migrate = store.migrate;
+  const withRoleUsers = roleUsers;
   const grantMembers = memberGrants.length
     ? async () =>
         ensureMysqlMemberGrants(queryableOf(db), memberGrants, database, shape)
@@ -247,13 +301,15 @@ export async function create({
   return Object.assign(store, {
     // With administrator credentials, migration first makes sure the IAM user exists with the
     // privileges to create the schema, then migrates as that user, then (the other function
-    // users, one per role or function) grants each exactly its matrix.
+    // users, one per role or function) grants each exactly its matrix. In secret mode with role
+    // secrets the owner creates the role users and grants them after the migration.
     migrate:
-      provision || grantMembers
+      provision || grantMembers || withRoleUsers
         ? async () => {
             await provision?.();
             await migrate();
             await grantMembers?.();
+            await withRoleUsers?.(db);
           }
         : migrate,
     close: () => db.destroy(),

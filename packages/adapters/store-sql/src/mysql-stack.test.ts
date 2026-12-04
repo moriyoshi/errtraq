@@ -356,3 +356,67 @@ describe("Cloud SQL for MySQL IAM selection", () => {
     ).toEqual([]);
   });
 });
+
+describe("secret mode role users", () => {
+  const shared = variable("connection_secret");
+  it("gives each role user its own binding, withholds the shared one, and delivers by role", () => {
+    const selection = mysql({
+      mode: "secret",
+      secret: shared,
+      roleUsers: {
+        ingest: variable("INGEST_URL"),
+        notifier: variable("N_URL"),
+      },
+    });
+    expect(
+      selection.infra.bindings.map((b) => [
+        b.name,
+        b.kind,
+        b.dedicatedTo,
+        b.withheldWhenDedicated,
+      ]),
+    ).toEqual([
+      ["ERRTRAQ_MYSQL_SECRET", "secret", undefined, true],
+      ["ERRTRAQ_MYSQL_SECRET_INGEST", "secret", "ingest", undefined],
+      ["ERRTRAQ_MYSQL_SECRET_NOTIFIER", "secret", "notifier", undefined],
+    ]);
+    expect(selection.config).toEqual({ mode: "secret" });
+    expect(selection.manifest.capabilities.authorizationScope).toContain(
+      "ingest, notifier",
+    );
+  });
+  it("is unchanged without roleUsers: one binding, never withheld", () => {
+    for (const selection of [
+      mysql(shared),
+      mysql({ mode: "secret", secret: shared }),
+      mysql({ mode: "secret", secret: shared, roleUsers: {} }),
+    ])
+      expect(selection.infra.bindings).toEqual([
+        {
+          name: "ERRTRAQ_MYSQL_SECRET",
+          kind: "secret",
+          purpose: "primary",
+          value: shared,
+        },
+      ]);
+  });
+  it("refuses unknown roles, values that are not variables, and repeated secrets", () => {
+    for (const roleUsers of [
+      { issuer: variable("A") },
+      { bootstrap: variable("A") },
+      { ingest: "plain" },
+      { ingest: undefined },
+      { ingest: shared },
+      { ingest: variable("A"), consumer: variable("A") },
+      [],
+      null,
+    ])
+      expect(() =>
+        mysql({
+          mode: "secret",
+          secret: shared,
+          roleUsers: roleUsers as never,
+        }),
+      ).toThrow("Invalid MySQL roleUsers");
+  });
+});

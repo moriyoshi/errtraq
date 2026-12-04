@@ -197,12 +197,12 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
     });
     const asIngest = pool(ingest.user, name);
     await expect(
-      sql`insert into keys (pk) values ('x')`.execute(asIngest),
+      sql`insert into \`keys\` (pk) values ('x')`.execute(asIngest),
     ).rejects.toMatchObject({ errno: 1142 });
     await expect(
       mysqlStoreDialect.lock(asIngest, "issue:1:i"),
     ).rejects.toMatchObject({ errno: 1142 });
-    await sql`select * from keys limit 1`.execute(asIngest);
+    await sql`select * from \`keys\` limit 1`.execute(asIngest);
   });
 
   it("refuses a user that is missing, and (RDS) one on a plugin other than the AWS one", async () => {

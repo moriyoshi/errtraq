@@ -62,6 +62,49 @@ hosts several roles keeps the owner. Roles: ingest, consumer, record, notifier, 
 must differ from each other and from `user`, and need `adminSecret` (or users you created yourself, with
 `AWSAuthenticationPlugin`).
 
+## Password secrets, one per role
+
+Without IAM authentication, `mysql({ mode: "secret", secret, roleUsers })` gives each role a MySQL user of its own, as
+[PostgreSQL does](/docs/aws/private-database#one-database-user-per-role-roleusers). Every secret holds a
+`mysql://user:password@host:3306/database` URI (URL-encode special characters in the user and password):
+
+```ts
+store: mysql({
+  mode: "secret",
+  secret: variable("MYSQL_OWNER_SECRET_ARN"), // the schema owner: bootstrap only
+  roleUsers: {
+    ingest: variable("MYSQL_INGEST_SECRET_ARN"),
+    api: variable("MYSQL_API_SECRET_ARN"),
+    consumer: variable("MYSQL_CONSUMER_SECRET_ARN"),
+    cron: variable("MYSQL_CRON_SECRET_ARN"),
+  },
+}),
+```
+
+`stacks/aws-mysql-roles.ts` is the example (and `stacks/gcp-mysql-roles.ts` for Cloud Run, where the secrets are Secret
+Manager secrets). Each function's environment holds, and its role may read, only its own secret; the owner's secret
+reaches the bootstrap function alone, which also holds every role secret. A function that hosts several roles keeps
+the owner's. Roles are the same as above; the secrets must be different variables, and `roleUsers` may not name the
+`bootstrap` or `issuer` role.
+
+After the migrations the bootstrap function, as the owner, creates each missing user (`CREATE USER IF NOT EXISTS 'user'@'%'
+IDENTIFIED BY '<password of the URI>'`, no global privileges) and brings it to exactly the matrix above,
+converging after every migration as in IAM mode. Details that differ from IAM mode:
+
+- The owner needs the global `CREATE USER` privilege and `GRANT OPTION` on the database (`GRANT ALL PRIVILEGES ON
+  <database>.* ... WITH GRANT OPTION` covers the second). Without `CREATE USER`, create the users yourself with no
+  privileges (`CREATE USER 'errtraq_ingest'@'%' IDENTIFIED BY '...'`) and the owner only grants; a user that does not
+  exist then fails the bootstrap with `user-missing`. The account host is always `%`.
+- A role user's password is set at creation only. Rotate it with `ALTER USER` and then the secret; running bootstrap again
+  never changes it. The statement carries the password, so keep the server's general log off, or create the users yourself.
+- The password in a role URI must be printable ASCII without a quote or a backslash (a generated hex, base64 or
+  alphanumeric password qualifies); the user name follows the 32-character rule above. Anything else fails with
+  `invalid-connection-string` before any statement runs, and error messages never repeat the user or password.
+- An existing user is not inspected for global (`*.*`) privileges or roles: create role users without any. A role user
+  that equals the owner is refused (`same-as-owner`).
+- errtraq does not force TLS on a password URI; put the connection options your server needs in the URI query, as the
+  `mysql2` driver reads them.
+
 ## adminSecret
 
 The database user must exist with the `AWSAuthenticationPlugin` plugin before IAM logins work. Pass `adminSecret` (the

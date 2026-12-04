@@ -6,7 +6,8 @@ import {
 } from "./postgres-roles.js";
 
 /**
- * Per-role MySQL users for the IAM modes (RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`). The
+ * Per-role MySQL users for the IAM modes (RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`) and for
+ * `secret` mode (one connection URI per role, created by the bootstrap role). The
  * privilege matrix is the Postgres one (`postgres-roles.ts`, derived from the store repositories;
  * see `.agents-docs/PER_ROLE_DB_USERS.md`); this module is its MySQL form. It has no driver import
  * so the stack side can use it.
@@ -24,6 +25,14 @@ export const MYSQL_SHARED_USER_BINDING = "ERRTRAQ_MYSQL_USER";
 /** RDS `iam` mode: the database user of one role (`dedicatedTo` that role). */
 export function mysqlRoleUserBinding(role: string): string {
   return `ERRTRAQ_MYSQL_USER_${role.toUpperCase()}`;
+}
+
+/**
+ * `secret` mode: the binding that delivers one role's own connection URI (`dedicatedTo` that
+ * role); the schema owner's is `ERRTRAQ_MYSQL_SECRET` (`MYSQL_SECRET_BINDING`, `mysql-stack.ts`).
+ */
+export function mysqlRoleSecretBinding(role: string): string {
+  return `ERRTRAQ_MYSQL_SECRET_${role.toUpperCase()}`;
 }
 
 /** The lock rows `store.lock` takes with `select ... for update` (see `mysql-dialect.ts`). */

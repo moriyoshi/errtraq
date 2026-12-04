@@ -1,4 +1,4 @@
-# Per-role database users (Postgres)
+# Per-role database users (Postgres and MySQL)
 
 Status: every role that touches the store has a user of its own in `secret` mode: ingest, consumer, record and notifier (landed
 2026-11-30), api, cron and archive (landed 2026-11-30, second slice). Third slice (2026-11-30): the grants follow the stack's
@@ -226,7 +226,7 @@ narrowed, and re-running bootstrap never re-grants a user that left the function
 - Lambda and Cloud Run `secret` mode: the real IAM and Secret Manager evaluation of the per-function secret grants.
 - A hostile-user probe per function on a real cloud (each role's function trying the others' tables).
 
-## MySQL: RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`
+## MySQL: RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`, and `secret`
 
 `mysql({ mode: "iam" | "cloudsql-iam", ... })` mirrors the two Postgres IAM modes with the same matrix (`rolePrivileges` is reused;
 `mysql-roles.ts` is its MySQL form). Differences that shaped the code:
@@ -252,11 +252,46 @@ narrowed, and re-running bootstrap never re-grants a user that left the function
 - Unproven (no cloud account): `AWSAuthenticationPlugin` DDL and the master user's `GRANT OPTION` flow on RDS and Aurora; the Cloud SQL naming
   rule (email truncated at `@`, 32 characters), the `cloudsql_iam_authentication` flag, the clear-password plugin on the Cloud Run socket,
   and the built-in administrator granting with `GRANT OPTION`; RDS Proxy with MySQL (the session `SET` pins connections).
-- Not done: per-role users in MySQL `secret` mode (the Postgres `roleUsers` of secrets) and a `PUBLIC`-like hardening step (MySQL has no
-  `PUBLIC` privilege); TODO(M7f).
+- Not done: a `PUBLIC`-like hardening step (MySQL has no `PUBLIC` privilege) and any inspection of a user's global (`*.*`) grants and roles.
+
+### MySQL `secret` mode: one connection URI per role
+
+`mysql({ mode: "secret", secret, roleUsers: { ingest: variable(...), ... } })` (`mysql-stack.ts`), the counterpart of the Postgres secret mode.
+
+- **Delivery** is the Postgres one with `ERRTRAQ_MYSQL_SECRET` (owner, `withheldWhenDedicated`) and `ERRTRAQ_MYSQL_SECRET_<ROLE>`
+  (`dedicatedTo`); `mysqlRoleSecretBinding` is in `mysql-roles.ts`. Core, Lambda, Cloud Run and Kubernetes needed no change: the platforms read
+  the delivered bindings. Validation mirrors Postgres: keys among `ROLE_USER_ROLES` (so not `bootstrap` or `issuer`), values `variable(...)`,
+  every secret distinct including the owner's, else `Invalid MySQL roleUsers`.
+- **Runtime** (`create()` in `mysql.ts`): the shared secret wins; a workload with exactly one role secret connects with it; several role
+  secrets and no shared one is "secret binding is missing". Only a workload with the shared and role secrets (bootstrap) provisions, after
+  `migrate()`: `ensureMysqlRoleUsers` (`mysql-admin.ts`).
+- **Provisioning**: refuse a role user equal to the owner (`same-as-owner`); `create user if not exists '<user>'@'%' identified by '<password of
+  the URI>'` for each (no global privilege; error 1227, the owner lacking `CREATE USER`, is tolerated because the operator may have created
+  the users); then, per user, the converging `mysqlGrantSteps` of the IAM modes. A user that does not exist when `GRANT` runs fails with 1410
+  (`user-missing`); other failures are `create-refused` or `grant-refused`. `MysqlRoleUserProvisionError` carries a reason and the role only:
+  never the user, the password or the driver message. The password is set at creation only (`alter user`, then the secret, to rotate).
+- **The password is a string literal** in the statement, because `create user ... identified by` cannot take a bind that holds under every
+  `sql_mode` (`NO_BACKSLASH_ESCAPES` would make `mysql2`'s client-side escaping an injection). So `parseMysqlRoleConnectionString` only
+  accepts printable ASCII without a quote or a backslash, and `createRoleUserStep` checks again. The statement carries the password: keep the
+  general log off, or create the users yourself.
+- **Owner privileges**: `ALL ... WITH GRANT OPTION` on the database (the operator's, as `ensureMysqlIamUsers` does it in the IAM modes) and,
+  to create users, the global `CREATE USER`. `SHOW GRANTS FOR` another user needs `SELECT` on `mysql`, which the owner does not have, so
+  existing users are not inspected (same stance as the IAM modes).
+- **Examples and tests**: `stacks/aws-mysql-roles.ts` (Lambda, VPC-attached) and `stacks/gcp-mysql-roles.ts` (Cloud Run);
+  `stacks/mysql-role-users.test.ts` (each function's environment and secret reads name only its own secret, the owner's only the bootstrap
+  function, the Lambda budget holds); `mysql-stack.test.ts` (bindings, validation), `mysql-admin.test.ts` (parse, statements, ordering,
+  tolerated and refused errors, fixed messages), `mysql-secret-roles.test.ts` (which credential a workload connects with), and the opt-in
+  `mysql-secret-roles.integration.test.ts` (`pnpm test:mysql`: the bootstrap against a real server, matrices read from `information_schema`,
+  the role's own login with the URI's password, nothing beyond `USAGE` globally, convergence and a changed shape, a rotated URI not changing the
+  password, operator-created users, `user-missing` and `same-as-owner`); `packages/platforms/kubernetes/src/values.test.ts` (the Kubernetes
+  values and README for a MySQL stack). Not added: generated Terraform roots and mutations for the two examples (`scripts/infra-roots.mjs`,
+  `infra-gcp-roots.mjs`, `infra-mutations.json` carry the Postgres ones), and the `scripts/helm-check.mjs` `assertRoleUsers` check, which looks
+  for `ERRTRAQ_POSTGRES_SECRET*` only.
+- Unproven: Lambda and Cloud Run IAM evaluation of the per-function secret grants (as for Postgres), and a managed MySQL (RDS, Cloud SQL) whose
+  user may not hold `CREATE USER` or `GRANT OPTION` the way a self-managed owner can.
 
 ## Other modes
 
 - **Standalone, libSQL, D1**: one process hosts every role (or the store has no users); nothing to split.
-- **MySQL `secret` mode**: one shared user; per-role secrets are not implemented (see above).
+- **MySQL `secret` mode**: per-role secrets exist (see above); without `roleUsers` it is one shared user.
 - Still open: a function that hosts several roles keeps the owner in `secret` and RDS modes by design (Cloud SQL gives it the union).

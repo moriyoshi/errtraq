@@ -1,6 +1,7 @@
 import mysqlPromise from "mysql2/promise";
 import {
   type GrantStep,
+  MYSQL_USER_PATTERN,
   mysqlAccount,
   mysqlGrantSteps,
   mysqlOwnerGrantStep,
@@ -168,6 +169,119 @@ export async function ensureMysqlMemberGrants(
         shape,
       ),
     );
+}
+
+/** `ER_SPECIFIC_ACCESS_DENIED_ERROR`: the account lacks a global privilege such as `CREATE USER`. */
+export const ER_SPECIFIC_ACCESS_DENIED = 1227;
+/** `ER_CANT_CREATE_USER_WITH_GRANT`: `GRANT` does not create users from 8.0, so the user is missing. */
+export const ER_CANT_CREATE_USER_WITH_GRANT = 1410;
+
+/** One per-role login of `secret` mode: the user and password come from the role's own URI. */
+export interface MysqlRoleUserCredential {
+  role: RoleUserName;
+  user: string;
+  password: string;
+}
+/** Failure with a fixed message: neither the user, the password nor a driver message is kept. */
+export class MysqlRoleUserProvisionError extends Error {
+  override name = "MysqlRoleUserProvisionError";
+  constructor(
+    readonly reason:
+      | "invalid-connection-string"
+      | "same-as-owner"
+      | "create-refused"
+      | "user-missing"
+      | "grant-refused",
+    readonly role: string,
+  ) {
+    super(`Unable to provision the ${role} database user: ${reason}`);
+  }
+}
+/**
+ * The login and password of a `mysql://user:password@host/db` connection URI. The password goes
+ * into a string literal (`create user ... identified by`), which cannot take a bind parameter in
+ * a way that holds under every `sql_mode`, so it is limited to printable ASCII without a quote or
+ * a backslash: a generated password (hex, base64, alphanumeric) qualifies.
+ */
+export function parseMysqlRoleConnectionString(
+  role: RoleUserName,
+  connectionString: string,
+): MysqlRoleUserCredential {
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    throw new MysqlRoleUserProvisionError("invalid-connection-string", role);
+  }
+  let user: string, password: string;
+  try {
+    user = decodeURIComponent(url.username);
+    password = decodeURIComponent(url.password);
+  } catch {
+    throw new MysqlRoleUserProvisionError("invalid-connection-string", role);
+  }
+  if (
+    url.protocol !== "mysql:" ||
+    !MYSQL_USER_PATTERN.test(user) ||
+    !password ||
+    !/^[\x20-\x7e]+$/.test(password) ||
+    /['\\]/.test(password)
+  )
+    throw new MysqlRoleUserProvisionError("invalid-connection-string", role);
+  return { role, user, password };
+}
+/**
+ * `create user if not exists` with the password of the role's connection URI. The password is set
+ * at creation only: rotate it with `alter user` and then the secret, never by re-running this.
+ */
+export function createRoleUserStep(user: string, password: string): GrantStep {
+  if (!/^[\x20-\x7e]+$/.test(password) || /['\\]/.test(password))
+    throw new Error("Invalid MySQL password");
+  return {
+    // The user has no global privilege; 1227: the owner may not create users, so the operator did.
+    sql: `create user if not exists ${mysqlAccount(user)} identified by '${password}'`,
+    tolerate: [ER_SPECIFIC_ACCESS_DENIED],
+  };
+}
+/**
+ * `secret` mode, as the schema owner after the migrations, on every bootstrap: create each
+ * missing role user (needs the global `CREATE USER` privilege; an operator can create the users
+ * first, with no privileges, and then the owner needs nothing extra), then bring each to exactly
+ * its matrix (the converging grants of {@link ensureMysqlMemberGrants}). An existing user keeps its
+ * password and is not inspected for global grants or roles: create it without any.
+ */
+export async function ensureMysqlRoleUsers(
+  client: MysqlQueryable,
+  owner: string,
+  credentials: readonly MysqlRoleUserCredential[],
+  database: string,
+  shape: StackShape,
+): Promise<void> {
+  for (const { role, user } of credentials)
+    if (user === owner)
+      throw new MysqlRoleUserProvisionError("same-as-owner", role);
+  for (const { role, user, password } of credentials)
+    try {
+      await runGrantSteps(client, [createRoleUserStep(user, password)]);
+    } catch {
+      throw new MysqlRoleUserProvisionError("create-refused", role);
+    }
+  for (const { role, user } of credentials)
+    try {
+      await ensureMysqlMemberGrants(
+        client,
+        [{ user, roles: [role] }],
+        database,
+        shape,
+      );
+    } catch (error) {
+      throw new MysqlRoleUserProvisionError(
+        errno(error) === ER_CANT_CREATE_USER_WITH_GRANT
+          ? "user-missing"
+          : "grant-refused",
+        role,
+      );
+    }
 }
 
 /** TLS settings of a TCP connection; verification is never turned off. */

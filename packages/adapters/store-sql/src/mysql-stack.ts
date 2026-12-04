@@ -22,6 +22,7 @@ import {
   MYSQL_ADMIN_SECRET_BINDING,
   MYSQL_SHARED_USER_BINDING,
   MYSQL_USER_PATTERN,
+  mysqlRoleSecretBinding,
   mysqlRoleUserBinding,
 } from "./mysql-roles.js";
 import { ROLE_USER_ROLES, type RoleUserName } from "./postgres-roles.js";
@@ -141,9 +142,17 @@ export const infra: InfraDescriptor<Config> = {
 export type { CloudSqlMysqlIamConfig } from "./mysql-cloudsql.js";
 export type MysqlIamConfig = z.input<typeof iamSchema>;
 export type MysqlHyperdriveConfig = z.input<typeof hyperdriveSchema>;
-// TODO(M7f): per-role connection secrets (`roleUsers`, as `postgres({ mode: "secret" })` has them)
-// for the MySQL secret mode; only the IAM modes have per-role users so far.
-export type MysqlSecretConfig = { mode: "secret"; secret: VariableRef };
+export type MysqlSecretConfig = {
+  mode: "secret";
+  secret: VariableRef;
+  /**
+   * One connection secret per role, each a `mysql://user:password@host/db` URI naming its own
+   * database user. The workload that hosts exactly that role receives it instead of `secret`; the
+   * bootstrap workload receives all of them (it creates and grants the users), and a workload that
+   * hosts several roles keeps `secret`.
+   */
+  roleUsers?: Partial<Record<RoleUserName, VariableRef>>;
+};
 /**
  * An existing MySQL 8.4 (or later 8.x or 9.x LTS) database: a `mysql://user:password@host/db`
  * URI held in a secret, an RDS or Aurora MySQL database with IAM authentication (`mode: "iam"`),
@@ -171,18 +180,44 @@ export function mysql(
   if (
     !isVariableRef(secret) ||
     (!isVariableRef(input) &&
-      Object.keys(input).some((key) => !["mode", "secret"].includes(key))) ||
+      Object.keys(input).some(
+        (key) => !["mode", "secret", "roleUsers"].includes(key),
+      )) ||
     (!isVariableRef(input) && input.mode !== "secret")
   )
     throw new Error("Invalid MySQL secret authentication configuration");
+  const roleUsers = isVariableRef(input) ? undefined : input.roleUsers;
+  if (roleUsers !== undefined) {
+    const entries =
+      typeof roleUsers === "object" &&
+      roleUsers !== null &&
+      !Array.isArray(roleUsers)
+        ? Object.entries(roleUsers)
+        : undefined;
+    if (
+      !entries ||
+      entries.some(
+        ([role, ref]) =>
+          !(ROLE_USER_ROLES as readonly string[]).includes(role) ||
+          !isVariableRef(ref),
+      ) ||
+      new Set([secret.name, ...entries.map(([, ref]) => ref?.name)]).size !==
+        entries.length + 1
+    )
+      throw new Error(
+        `Invalid MySQL roleUsers: keys must be among ${ROLE_USER_ROLES.join(", ")}, values variables, and every secret distinct`,
+      );
+  }
+  const dedicatedRoles = ROLE_USER_ROLES.filter((role) => roleUsers?.[role]);
   return {
     manifest: {
       ...manifest,
       adapterAuthorization: "secret-binding",
       capabilities: {
         ...manifest.capabilities,
-        authorizationScope:
-          "A secret supplies one MySQL user; MySQL privileges enforce read, write and delete.",
+        authorizationScope: dedicatedRoles.length
+          ? `Each of the roles ${dedicatedRoles.join(", ")} has its own MySQL user, limited by table privileges to what the role's code uses; the other roles share one user.`
+          : "A secret supplies one MySQL user; MySQL privileges enforce read, write and delete.",
       },
     },
     infra: {
@@ -193,7 +228,22 @@ export function mysql(
           kind: "secret",
           purpose: "primary",
           value: secret,
+          ...(dedicatedRoles.length ? { withheldWhenDedicated: true } : {}),
         },
+        ...dedicatedRoles.flatMap((role) => {
+          const ref = roleUsers?.[role];
+          return ref
+            ? [
+                {
+                  name: mysqlRoleSecretBinding(role),
+                  kind: "secret" as const,
+                  purpose: "primary",
+                  value: ref,
+                  dedicatedTo: role,
+                },
+              ]
+            : [];
+        }),
       ],
     },
     runtimeModule: "@moriyoshi/errtraq-store-sql/mysql",

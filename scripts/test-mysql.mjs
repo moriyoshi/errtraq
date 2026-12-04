@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// Opt-in lane (`pnpm test:mysql`): the SQL store (and the IAM per-role users' grants) against MySQL 8.4 and
+// Opt-in lane (`pnpm test:mysql`): the SQL store (and the per-role users' grants: IAM modes and `secret` mode) against MySQL 8.4 and
 // the `lts` tag, each in a throwaway container on a random loopback port. `pnpm test:mysql 8.4` or `... lts` runs one.
 // Skips, exit 0, when Docker is unavailable or an image is absent and cannot be pulled.
 const docker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
@@ -86,6 +86,7 @@ for (const version of versions) {
         "run",
         "packages/adapters/store-sql/src/mysql.integration.test.ts",
         "packages/adapters/store-sql/src/mysql-iam-roles.integration.test.ts",
+        "packages/adapters/store-sql/src/mysql-secret-roles.integration.test.ts",
       ],
       {
         stdio: "inherit",

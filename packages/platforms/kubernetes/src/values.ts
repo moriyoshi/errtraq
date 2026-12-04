@@ -222,14 +222,27 @@ function databaseUserLines(values: Record<string, YamlValue>): string[] {
     string,
     { roles: string[]; env: Record<string, string> }
   >;
+  const prefixes = {
+    ERRTRAQ_POSTGRES_SECRET_: "PostgreSQL",
+    ERRTRAQ_MYSQL_SECRET_: "MySQL",
+  } as const;
   const own = Object.entries(workloads).filter(([, w]) =>
     Object.keys(w.env).some((name) =>
-      name.startsWith("ERRTRAQ_POSTGRES_SECRET_"),
+      Object.keys(prefixes).some((prefix) => name.startsWith(prefix)),
     ),
   );
+  const engine = own.some(([, w]) =>
+    Object.keys(w.env).some((name) => name.startsWith("ERRTRAQ_MYSQL_SECRET_")),
+  )
+    ? "MySQL"
+    : "PostgreSQL";
   if (!own.length)
     return [
       "- All roles share the database user in the connection Secret. `roleUsers` on the `postgres` store gives a role a user of its own.",
+    ];
+  if (engine === "MySQL")
+    return [
+      `- The workloads ${own.map(([name]) => `\`${name}\``).join(", ")} each connect as a MySQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs the global CREATE USER privilege and the grant option on the database, or create them yourself with no privileges) and re-grants after every migration. A role user's password is set at creation only; rotate it with \`ALTER USER\`, then the Secret.`,
     ];
   return [
     `- The workloads ${own.map(([name]) => `\`${name}\``).join(", ")} each connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs CREATEROLE, or create them yourself with LOGIN and no other attribute) and re-grants after every migration. A role user's password is set at creation only; rotate it with \`ALTER ROLE\`, then the Secret.`,

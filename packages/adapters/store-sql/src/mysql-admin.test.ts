@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   createIamUserStep,
+  createRoleUserStep,
   ensureMysqlIamUsers,
   ensureMysqlMemberGrants,
+  ensureMysqlRoleUsers,
   MysqlProvisionError,
   type MysqlQueryable,
+  MysqlRoleUserProvisionError,
   parseMysqlAdminSecret,
+  parseMysqlRoleConnectionString,
   provisionMysqlIamUser,
   runGrantSteps,
   SCHEMA_TABLES,
@@ -238,5 +242,171 @@ describe("provisioning connection", () => {
 
   it("exposes the statement that creates an IAM user", () => {
     expect(createIamUserStep("a").sql).toContain("AWSAuthenticationPlugin");
+  });
+});
+
+describe("secret mode role users", () => {
+  const shape = { archive: false };
+  const uri = (user: string, password: string) =>
+    `mysql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@db.example:3306/errtraq`;
+
+  it("reads the login and password of a role's connection URI", () => {
+    expect(
+      parseMysqlRoleConnectionString(
+        "ingest",
+        uri("errtraq_ingest", "p w%1+/="),
+      ),
+    ).toEqual({ role: "ingest", user: "errtraq_ingest", password: "p w%1+/=" });
+  });
+  it("refuses a URI that is not a MySQL login with a plain password, without echoing it", () => {
+    for (const bad of [
+      "not a url",
+      "postgres://u:p@h/db",
+      "mysql://h/db",
+      "mysql://u@h/db",
+      uri("bad`user", "pw"),
+      uri("u'; drop", "pw"),
+      uri("a".repeat(33), "pw"),
+      uri("u", "it's"),
+      uri("u", "back\\slash"),
+      uri("u", "nul\0byte"),
+      uri("u", "caf\u00e9"),
+      "mysql://u:%ZZ@h/db",
+    ]) {
+      const error = (() => {
+        try {
+          parseMysqlRoleConnectionString("ingest", bad);
+        } catch (e) {
+          return e;
+        }
+      })();
+      expect(error, bad).toBeInstanceOf(MysqlRoleUserProvisionError);
+      expect(String((error as Error).message), bad).toBe(
+        "Unable to provision the ingest database user: invalid-connection-string",
+      );
+    }
+  });
+  it("builds a create-user statement that tolerates only a missing CREATE USER privilege", () => {
+    expect(createRoleUserStep("errtraq_ingest", "s3cr3t+/=")).toEqual({
+      sql: "create user if not exists 'errtraq_ingest'@'%' identified by 's3cr3t+/='",
+      tolerate: [1227],
+    });
+    expect(() => createRoleUserStep("u", "it's")).toThrow();
+    expect(() => createRoleUserStep("u'@'%'; --", "pw")).toThrow();
+  });
+  it("creates each user, then converges its matrix on the tables that exist", async () => {
+    const { client, log } = recorder({ tables: ["keys", "errtraq_locks"] });
+    await ensureMysqlRoleUsers(
+      client,
+      "owner",
+      [
+        { role: "ingest", user: "u_ingest", password: "pw1" },
+        { role: "consumer", user: "u_consumer", password: "pw2" },
+      ],
+      "errtraq",
+      shape,
+    );
+    const creates = log.filter((sql) => sql.startsWith("create"));
+    expect(creates).toEqual([
+      "create user if not exists 'u_ingest'@'%' identified by 'pw1'",
+      "create user if not exists 'u_consumer'@'%' identified by 'pw2'",
+    ]);
+    // Every creation precedes every grant; ingest's matrix is the key read only.
+    const firstGrant = log.findIndex((sql) => /^(grant|revoke)/.test(sql));
+    expect(log.lastIndexOf(creates[1] ?? "")).toBeLessThan(firstGrant);
+    expect(log).toContain("grant select on `errtraq`.`keys` to 'u_ingest'@'%'");
+    expect(
+      log.some(
+        (sql) =>
+          sql.includes("'u_ingest'@'%'") &&
+          /grant .* on `errtraq`.`errtraq_locks`/.test(sql),
+      ),
+    ).toBe(false);
+    expect(log).toContain(
+      "grant select, update on `errtraq`.`errtraq_locks` to 'u_consumer'@'%'",
+    );
+    // Nothing is ever granted globally or with the grant option.
+    expect(log.filter((sql) => /grant option|\*\.\*/i.test(sql))).toEqual([]);
+  });
+  it("refuses a role user that is the schema owner before touching the server", async () => {
+    const { client, log } = recorder();
+    await expect(
+      ensureMysqlRoleUsers(
+        client,
+        "owner",
+        [{ role: "ingest", user: "owner", password: "pw" }],
+        "errtraq",
+        shape,
+      ),
+    ).rejects.toMatchObject({ reason: "same-as-owner", role: "ingest" });
+    expect(log).toEqual([]);
+  });
+  it("accepts a user the operator created when the owner may not create users (1227)", async () => {
+    const { client, log } = recorder({
+      tables: ["keys"],
+      fail: (sql) =>
+        sql.startsWith("create user") ? { errno: 1227 } : undefined,
+    });
+    await ensureMysqlRoleUsers(
+      client,
+      "owner",
+      [{ role: "ingest", user: "u_ingest", password: "pw" }],
+      "errtraq",
+      shape,
+    );
+    expect(log).toContain("grant select on `errtraq`.`keys` to 'u_ingest'@'%'");
+  });
+  it("names a missing user (1410) and a refused creation, with fixed messages", async () => {
+    const credentials = [
+      { role: "ingest" as const, user: "u_ingest", password: "pw-secret" },
+    ];
+    const missing = recorder({
+      tables: ["keys"],
+      fail: (sql) =>
+        sql.startsWith("create user")
+          ? { errno: 1227 }
+          : sql.startsWith("grant")
+            ? { errno: 1410, message: "u_ingest pw-secret" }
+            : undefined,
+    });
+    await expect(
+      ensureMysqlRoleUsers(
+        missing.client,
+        "owner",
+        credentials,
+        "errtraq",
+        shape,
+      ),
+    ).rejects.toMatchObject({ reason: "user-missing", role: "ingest" });
+    const refused = recorder({
+      fail: (sql) =>
+        sql.startsWith("create user")
+          ? { errno: 1396, message: "u_ingest pw-secret" }
+          : undefined,
+    });
+    const error = await ensureMysqlRoleUsers(
+      refused.client,
+      "owner",
+      credentials,
+      "errtraq",
+      shape,
+    ).catch((e: Error) => e);
+    expect(error).toMatchObject({ reason: "create-refused" });
+    expect((error as Error).message).toBe(
+      "Unable to provision the ingest database user: create-refused",
+    );
+    const other = recorder({
+      tables: ["keys"],
+      fail: (sql) => (sql.startsWith("grant") ? { errno: 1044 } : undefined),
+    });
+    await expect(
+      ensureMysqlRoleUsers(
+        other.client,
+        "owner",
+        credentials,
+        "errtraq",
+        shape,
+      ),
+    ).rejects.toMatchObject({ reason: "grant-refused" });
   });
 });

@@ -44,6 +44,12 @@ instance.
 Not yet proven against a real Cloud SQL instance: the user naming rule, that the server accepts the clear-password plugin
 on the Cloud Run socket, and that the built-in administrator can grant on the database with `GRANT OPTION`.
 
+With a password URI per role instead (`mysql({ mode: "secret", secret, roleUsers })`, `stacks/gcp-mysql-roles.ts`), every
+service holds, and may access in Secret Manager, only its own `mysql://user:password@host/database` secret; the owner's
+reaches the bootstrap service alone, which creates the users and grants them. The rules (privileges the owner needs,
+passwords set at creation only) are in [private MySQL](/docs/aws/private-mysql#password-secrets-one-per-role). Cloud Run
+must reach the instance (a public address, or Direct VPC egress); nothing in that stack sets it up.
+
 ## Connection
 
 The default connection is the Cloud SQL unix socket that Cloud Run mounts into each service. For MySQL the mounted path
