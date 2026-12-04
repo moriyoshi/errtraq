@@ -437,3 +437,35 @@ now clicks the label and asserts `:modal` (fails on the resource version, passes
 
 Also: the long-running `vite dev` on 5173 stopped noticing file edits partway through, so a browser A/B against it
 served stale modules. A fresh build plus the e2e runner was the reliable check.
+
+## 2026-12-04 — Sweep of the code-only TODOs (13 work units)
+
+The owner asked for every TODO that needs no cloud account. Decisions taken with the owner first: dead letters get
+both a replay command and a depth check; `event:read` implies the new `org:read` and `project:read`; MySQL gets all
+four parts; alert-rule edits become a conditional `ProjectRepo.put`. Sonnet subagents implemented, in two waves so no
+two touched the same files; Claude reviewed and committed each.
+
+- Committed: derived tags (ebda643), unauthenticated vendored NATS (b6c98d1), Lambda API compression (8013f44),
+  byte-aware Firestore groups via `RecordGroupTooLarge.fitCount` (d8d595f), archive suites (4e58418; the manifest
+  LRU already existed, its accounting now counts parsed heap bytes), the events filter syntax (e1380df), `errtraq
+  cloudsql retire-user` (0506a0f), ranged ZIP reads (478211e), scopes (5518640), MySQL IAM (4c56c53), the conditional
+  put with migration 10 (19b12cd), dead letters (e82eba5), MySQL Hyperdrive and FULLTEXT with migration 11 (622ce0f).
+  kv-redis pool tuning was closed as unneeded (one pipelined connection, no blocking commands).
+- Scopes: the agent kept issuer client ceilings strict; Claude changed `resolveTokenGrant` so a client may request a
+  scope its ceiling implies, since that only narrows the token and follows the owner's "old implies new".
+- Hyperdrive pools MySQL connections without session state (Cloudflare documents transaction mode for Postgres; MySQL
+  is undocumented). The Hyperdrive mode sets no session variables, reads matched rows from the OK packet's info text
+  instead of trusting `CLIENT_FOUND_ROWS`, keeps the query cache off (writes do not invalidate it), and refuses to
+  migrate through the pooler. Direct MySQL modes are unchanged.
+- PlanetScale was not built: `@planetscale/database` is not in the offline pnpm store. M7 decision D8 (PlanetScale
+  out) is marked reversed at the owner's request.
+- `textSearch` had no meaning before: every store reported false and no port method used it. It is now
+  `IssueQuery.text` (whole words or prefixes of title and culprit), contract-tested for declaring stores; MySQL is the
+  only one.
+- The Cloudflare DLQ dry run pulls and releases, which costs each message one of its 100 attempts (no depth API).
+- Gate on the combined tree: typecheck and lint clean (3 old CSS warnings), `pnpm test` 5264 passed, `pnpm test:d1`
+  138, workers smoke both PASS. `pnpm e2e:ui` 28 of 30 at first: the filter test's `a*`-is-refused step was stale
+  (fixed); the keyboard neighbour test is a pre-existing flake (it also fails on cd7bb3f, checked in a throwaway
+  worktree).
+- Found: `scripts/check-layering.mjs` checks only TypeScript's root files, so imports reached through another file are
+  never checked (tracked).
