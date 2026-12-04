@@ -1,4 +1,4 @@
-# errtraq Helm chart
+# Errtraq Helm chart
 
 The hand-written chart behind the `kubernetes` platform (`packages/platforms/kubernetes`). It is to Kubernetes what
 `infra/modules/<provider>/<component>` is to Terraform: the templates are written here, and `errtraq infra generate`

@@ -1,6 +1,6 @@
 # memorystore
 
-Memorystore for Valkey for the errtraq KV port, reached from Cloud Run over Direct VPC egress on the operator's network,
+Memorystore for Valkey for the Errtraq KV port, reached from Cloud Run over Direct VPC egress on the operator's network,
 authenticated by IAM (KV slice 4). Used by `memorystoreKv` from `@moriyoshi/errtraq-kv-redis/memorystore/stack`; an
 existing instance uses the policy-only twin `../memorystore-iam-access`. Facts that no real GCP project has confirmed yet
 are marked `(verify)`. Run C (2026-12-02, asia-northeast1) confirmed most of the rest.
@@ -69,7 +69,7 @@ holder of the role has full access to the instance.
 - Enable the Memorystore and Network Connectivity APIs (`memorystore.googleapis.com`, `networkconnectivity.googleapis.com`).
 - Cloud Run must use the same network (Direct VPC egress, the platform's `vpc`); `private-ranges-only` egress reaches the
   private endpoint (confirmed, with and without `all-traffic`). The subnetwork needs free addresses for the endpoints (verify the count).
-- A function in a VPC with `all-traffic` egress has no internet without Cloud NAT. errtraq creates no Cloud NAT unless
+- A function in a VPC with `all-traffic` egress has no internet without Cloud NAT. Errtraq creates no Cloud NAT unless
   `network_nat = true` (it is billed hourly and off by default); with the default `private-ranges-only` egress public traffic leaves Cloud Run
   directly.
 - The function verifies the TLS connection against `ca_pem`; the endpoint is a private IP address, so the certificate must

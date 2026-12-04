@@ -5,8 +5,8 @@ description: Keep the KV in a Memorystore for Valkey instance with IAM authentic
 
 The KV port (rate-limit counters, caches) can live in Memorystore for Valkey instead of Firestore. The `kv-redis`
 adapter speaks the Redis protocol over TLS and authenticates with the service account's OAuth access token, so no
-password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (errtraq creates the instance on your network),
-`stacks/gcp-memorystore-created-network.ts` (errtraq creates the network too) and `stacks/gcp-memorystore-existing.ts`
+password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (Errtraq creates the instance on your network),
+`stacks/gcp-memorystore-created-network.ts` (Errtraq creates the network too) and `stacks/gcp-memorystore-existing.ts`
 (you already run an instance). Only Cloud Run is supported: the other platforms are
 rejected when the stack is validated.
 
@@ -14,12 +14,12 @@ By default Memorystore is created without persistence, so the selection declares
 windows and throttles: the durable KV group (the erasure suppression list and drain markers, the project id counter) is served
 by the active store unless you name a `durableKv`, so a Memorystore `kv` never holds it. Name
 `durableKv: firestoreKv(...)` only to keep the durable group in a separate Firestore database (see
-`stacks/gcp-memorystore-durable.ts` and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)); errtraq
+`stacks/gcp-memorystore-durable.ts` and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)); Errtraq
 warns if the explicit `durableKv` is itself volatile. To use a Memorystore instance as the `durableKv`, turn
 [persistence](#persistence) on: the selection then declares itself persistent.
 
 <Callout type="warn">
-errtraq creates **no Cloud NAT** unless you ask for one (`nat: true`): it is billed by the hour. Cloud Run reaches the
+Errtraq creates **no Cloud NAT** unless you ask for one (`nat: true`): it is billed by the hour. Cloud Run reaches the
 instance through Direct VPC egress on your network (or the one the stack creates). With the default `private-ranges-only`
 egress only traffic to private addresses (the instance) uses the network and public traffic (Pub/Sub, Firestore, alert
 webhooks, OIDC JWKS) leaves Cloud Run directly, so no NAT is needed. If you set a role's `vpcEgress` to `all-traffic`,
@@ -98,7 +98,7 @@ durableKv: memorystoreKv({ ..., name: "my-stack-durable", createConnectionPolicy
   could still drop durable keys, which persistence does not prevent.
 - The AUTH, IAM grant and network settings are unchanged. Persistence bills for the storage and may need a larger node
   type (verify).
-- `existing` does not take `persistence`: errtraq did not create that instance, so it declares itself volatile; an
+- `existing` does not take `persistence`: Errtraq did not create that instance, so it declares itself volatile; an
   instance you persist yourself is not usable as a `durableKv` in this version.
 - With two `kv-redis` selections in the two slots (a Memorystore `kv` and a Memorystore `durableKv`), the `durableKv`
   bindings reach the services as `ERRTRAQ_DURABLE_KV_REDIS_HOST`, `_PORT` and `_CA`. Give the second instance its own
@@ -153,7 +153,7 @@ kv: memorystoreKv({
 }),
 ```
 
-errtraq then creates only the grant. The instance must have IAM authentication and server-authenticated TLS on, and a
+Errtraq then creates only the grant. The instance must have IAM authentication and server-authenticated TLS on, and a
 private endpoint reachable from the network the services use. Give its CA as `caPem` (public data, carried in the
 config) or as `caPath`, a PEM file the service can read.
 

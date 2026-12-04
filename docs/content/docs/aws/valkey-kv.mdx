@@ -17,8 +17,8 @@ The example stacks are:
 
 | | ElastiCache Serverless | MemoryDB |
 | --- | --- | --- |
-| errtraq creates it in your VPC | `stacks/aws-elasticache.ts` | `stacks/aws-memorydb.ts` |
-| errtraq creates the network too | `stacks/aws-elasticache-created-vpc.ts` | `stacks/aws-memorydb-created-vpc.ts` |
+| Errtraq creates it in your VPC | `stacks/aws-elasticache.ts` | `stacks/aws-memorydb.ts` |
+| Errtraq creates the network too | `stacks/aws-elasticache-created-vpc.ts` | `stacks/aws-memorydb-created-vpc.ts` |
 | Per-role users | `stacks/aws-elasticache-role-users.ts` | `stacks/aws-memorydb-role-users.ts` |
 | You already run one | `stacks/aws-elasticache-existing.ts` | `stacks/aws-memorydb-existing.ts` |
 | The durable group elsewhere | `stacks/aws-elasticache-durable.ts` | |
@@ -45,7 +45,7 @@ of magnitude only `(verify)`: check the AWS pricing calculator for your region b
 from the moment the cluster exists.
 
 <Callout type="warn">
-Functions in a VPC lose their default internet egress, and errtraq creates **no NAT gateway** (a NAT gateway is billed by
+Functions in a VPC lose their default internet egress, and Errtraq creates **no NAT gateway** (a NAT gateway is billed by
 the hour). With `vpcAttach: "required"` on the Lambda platform (as the example stacks set) only the functions that hold
 the KV join the VPC, so the notifier, which holds no volatile KV, keeps its internet egress and needs no NAT for alert
 webhooks. The one exception is a VPC-only `durableKv` (MemoryDB or ElastiCache) with `alerts.lastTriggered: "always"`: the
@@ -164,7 +164,7 @@ kv: elasticacheKv({ // or memorydbKv
 - It works for the `kv` slot and for `durableKv` alike: the users belong to the selection.
 - The module's `role_users` input creates one user per entry. A user id is `<name>-kv-<role>`, at most 40 characters in
   all (verify), so `name` must leave room for it. A user group or ACL holds at most 100 users (verify).
-- `existing` does not accept `roleUsers`: errtraq did not create that cache's or cluster's users, so it can only generate
+- `existing` does not accept `roleUsers`: Errtraq did not create that cache's or cluster's users, so it can only generate
   the shared user's connect policy.
 - `capabilities.authorizationScope` of the selection names the roles that have their own user.
 
@@ -190,7 +190,7 @@ kv: memorydbKv({
 }),
 ```
 
-errtraq then creates only the `Connect` policy (the `elasticache-iam-access` or `memorydb-iam-access` module) for that
+Errtraq then creates only the `Connect` policy (the `elasticache-iam-access` or `memorydb-iam-access` module) for that
 cache or cluster and user. It must already have an IAM-authenticated user whose id equals its name, in the cache's user
 group or the cluster's ACL, with an access string that allows the commands above; TLS must be on, and it must accept port
 6379 from the functions' security groups. Use the DNS name, never an IP address: the certificate names the host.

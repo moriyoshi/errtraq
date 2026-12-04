@@ -6,7 +6,7 @@ artifacts are ZIP files; `filename` is resolved relative to the generated Terraf
 them. The module requires AWS provider 6.73.0 or newer (6.32.1 rejects `nodejs26.x` in its runtime enum). `runtime` accepts exactly `nodejs26.x` and `nodejs22.x` (kept for existing deployments). Direct Lambda ZIP uploads have a size limit; an S3 deployment path is M3 work.
 
 Each HTTP function explicitly selects `NONE` or `AWS_IAM` authorization. The default is `NONE`
-for both ingest and API: the URL is public, while errtraq checks DSN keys or API bearer tokens.
+for both ingest and API: the URL is public, while Errtraq checks DSN keys or API bearer tokens.
 Use `AWS_IAM` for signed callers where appropriate; ordinary Sentry SDKs cannot sign IAM requests.
 An optional per-function reserved concurrency limits cost (zero disables the function). Ingest
 URLs configure Lambda CORS for the same methods and headers as the ingest app. Lambda also adds

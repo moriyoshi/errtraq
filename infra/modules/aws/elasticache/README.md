@@ -1,6 +1,6 @@
 # elasticache
 
-ElastiCache Serverless (Valkey) for the errtraq KV port, in the operator's VPC, authenticated by IAM (KV slice 2).
+ElastiCache Serverless (Valkey) for the Errtraq KV port, in the operator's VPC, authenticated by IAM (KV slice 2).
 Used by `elasticacheKv` from `@moriyoshi/errtraq-kv-redis/elasticache/stack`; an existing cache uses the policy-only
 twin `../elasticache-iam-access`. Facts that no real AWS account has confirmed yet are marked `(verify)`. Run A (2026-12-02, ap-northeast-1) confirmed most of the rest.
 
@@ -18,7 +18,7 @@ Access string: `on ~<key_prefix>* -@all +get +set +del +eval +incrby +pexpire +p
 +client|setinfo`. `kv.ts` sends `GET`, `SET`, `DEL` and `EVAL`; the counter script runs `GET`, `INCRBY` and `PEXPIRE`
 inside `EVAL`; the counter script ran under this access string, but whether the ACL checks each inner command separately was not
 exercised (verify). The remaining commands are what node-redis and its cluster client send on connect. ElastiCache accepts the
-`command|subcommand` entries, and the node-redis cluster client connected and ran every command errtraq uses with this string
+`command|subcommand` entries, and the node-redis cluster client connected and ran every command Errtraq uses with this string
 (run A, 2026-12-02). ElastiCache Serverless Valkey 8.1 has no `KEYS` and no `CONFIG GET` ("unknown command"), so a probe
 cannot use them to test the ACL; `EXISTS` is refused with the access string above. A standalone (non-cluster) client also works
 against the serverless endpoint.
@@ -35,7 +35,7 @@ KV holds expiring data and the resource has no deletion-protection argument (ver
 
 ## Per-role users
 
-`role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
+`role_users` (default `{}`) maps an Errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
 the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
 `aws_elasticache_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, confirmed) whose access string is
 `on ~<key_prefix>* -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from

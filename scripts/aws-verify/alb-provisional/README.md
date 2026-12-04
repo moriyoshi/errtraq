@@ -2,7 +2,7 @@
 
 A hand-written Terraform root that gives the ALB-b real-account run (`.agents-docs/ALB_B_RUN_PLAN.md`) its own
 disposable Application Load Balancer, HTTPS listener, certificate and Cognito user pool, so the run needs no existing
-load balancer and cannot touch anyone's listener. It is a test scaffold, not product: errtraq itself still creates no
+load balancer and cannot touch anyone's listener. It is a test scaffold, not product: Errtraq itself still creates no
 load balancer and no VPC. The owner applies it first and destroys it last, from its own state.
 
 ## What it creates
@@ -11,7 +11,7 @@ load balancer and no VPC. The owner applies it first and destroys it last, from 
 | --- | --- |
 | `aws_lb.main` | internet-facing, two subnets of different availability zones, deletion protection off |
 | `aws_security_group.alb` plus rules | 443 in from `operator_cidrs` only (no default, `/0` and prefixes shorter than `/8` refused); all egress, because the load balancer calls the identity provider and Lambda |
-| `aws_lb_listener.https` | port 443, TLS 1.3/1.2 policy, **default action a fixed 404**, so only the run's rules (errtraq's and the capture rule) serve anything |
+| `aws_lb_listener.https` | port 443, TLS 1.3/1.2 policy, **default action a fixed 404**, so only the run's rules (Errtraq's and the capture rule) serve anything |
 | certificate | mode 1 (default): `tls_private_key`, `tls_self_signed_cert` for the load balancer's DNS name, imported with `aws_acm_certificate`. Mode 2 (`route53_zone_id` and `route53_host`): a DNS-validated ACM certificate for the host, the validation records and an alias record |
 | `aws_cognito_user_pool.main` | admin-created users only (no self sign-up), MFA off |
 | `aws_cognito_user_pool_domain.main` | hosted-UI domain `<cognito_domain_prefix>.auth.<region>.amazoncognito.com` |
@@ -58,7 +58,7 @@ unset PW
 
 ## Apply and destroy order
 
-Applied first, destroyed last (plan sections 4 and 8): scaffold apply, then the errtraq root, then the capture root;
+Applied first, destroyed last (plan sections 4 and 8): scaffold apply, then the Errtraq root, then the capture root;
 destroy in the reverse order, scaffold last.
 
 ```sh
@@ -84,7 +84,7 @@ terraform output -json run_env | jq -r 'to_entries[] | "export \(.key)=\(.value|
 export TF_VAR_alb_oidc_client_secret="$(terraform output -raw oidc_client_secret)"   # OIDC variant only; in the shell, never in run.env
 ```
 
-Destroy, as the last step of the run, after the capture and errtraq roots are gone: `terraform plan -destroy -out=tfplan`
+Destroy, as the last step of the run, after the capture and Errtraq roots are gone: `terraform plan -destroy -out=tfplan`
 with the same `-var` values, owner review, `terraform apply tfplan`. Delete the state, the plan files and `run.env`
 afterwards (owner's decision on secure deletion). The Cognito test user goes with the pool.
 

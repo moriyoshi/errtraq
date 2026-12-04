@@ -1,8 +1,8 @@
-# errtraq architecture
+# Errtraq architecture
 
 ## Context
 
-errtraq is a Sentry-SDK-compatible error tracker (in the spirit of GlitchTip and Bugsink) whose
+Errtraq is a Sentry-SDK-compatible error tracker (in the spirit of GlitchTip and Bugsink) whose
 whole stack runs on serverless platforms (Lambda, Cloud Run, Cloudflare Workers) and also as a
 local standalone process (Vercel and Azure are not built). Storage, queue, archive and compute are all pluggable, and the same
 stack description that selects the runtime adapters also generates the Terraform that
@@ -424,7 +424,7 @@ instance-conditioned `roles/memorystore.dbConnectionUser`, and IAM is the only g
 instance (`memorystore-iam-access`, the grant only) the CA is `caPem` or `caPath` in the config. Cloud Run reaches the
 private endpoint through Direct VPC egress on the operator's network (`cloudRun({ vpc: { network, subnetwork } })`,
 which applies to every service by default, `vpcAttach: "all"`); with the default `private-ranges-only` egress public
-traffic leaves directly, and errtraq creates no Cloud NAT unless asked (needed only with `all-traffic`). Like the AWS
+traffic leaves directly, and Errtraq creates no Cloud NAT unless asked (needed only with `all-traffic`). Like the AWS
 selections it declares `requires: ["vpc"]` (Cloud Run `provides` it, and validation requires the platform's `vpc`, which
 may be literals, variables or, since KV slice 5, `output("kv", "network")` and `output("kv", "subnetwork")`).
 `vpcAttach: "required"` attaches only the services that hold the KV (`requiredFeatures`), so the notifier keeps internet
@@ -822,8 +822,8 @@ Cloudflare Workers (M7d), set it.
   GET, `alerts:write` for the writes, on top of `event:read` / `event:write` and implied by neither (D6; the erasure
   precedent). **Mapping:** one condition (`FirstSeenEventCondition` is `new-issue`, `RegressionEventCondition` is
   `regression`, `EventFrequencyCondition` is `frequency` with `value` meaning "more than", so `events = value + 1`, and
-  `interval` of 1m to 1d; errtraq's own `ResolvedIssueCondition` is `resolved`); filters `LevelFilter` (eq, gte, lte),
-  `AgeComparisonFilter` (older), `TaggedEventFilter` (eq), the top-level `environment`, and errtraq's own
+  `interval` of 1m to 1d; Errtraq's own `ResolvedIssueCondition` is `resolved`); filters `LevelFilter` (eq, gte, lte),
+  `AgeComparisonFilter` (older), `TaggedEventFilter` (eq), the top-level `environment`, and Errtraq's own
   `LevelsFilter`, `EnvironmentsFilter` and `ReleasesFilter` for what Sentry cannot express; one
   `NotifyEventServiceAction` per channel with `service` as the stack channel name; `frequency` in minutes is
   `throttleSec / 60`; `status` `active` / `disabled` is `enabled`; `actionMatch` and `filterMatch` are `all` (a single
@@ -1078,7 +1078,7 @@ erasure design must explicitly account for backup retention and operational dele
 **Deletion vectors mask, they do not erase.** After the DV commit the rows are invisible to
 every reader, but the bytes remain in the Parquet file and in older snapshots. So an erasure
 request is a two-phase ledger entry (`ErasureRequest` in `MetaRepo`, CAS transitions, exposed
-at `POST/GET /api/0/projects/{org}/{project}/erasure-requests/` — an errtraq extension, Sentry
+at `POST/GET /api/0/projects/{org}/{project}/erasure-requests/` — an Errtraq extension, Sentry
 has no equivalent). The state table below describes the planned M4 workflow; it is not a
 currently available endpoint. Main-queue drain proof remains a blocker to claiming completion.
 
@@ -1132,7 +1132,7 @@ pending before the DELETE and done after it), so the same resume-from-state work
   `archive-iceberg/src/native/verify.ts` (`NativeArchiveStore.scanForSubject`). The native
   committer rejects row deletes on v2 tables.
 - **Snapshot expiry and orphans (M4l).** `iceberg_expire_snapshots` only edits metadata. On
-  S3-compatible stores errtraq then deletes the files no remaining snapshot references: files an
+  S3-compatible stores Errtraq then deletes the files no remaining snapshot references: files an
   expired snapshot dropped at once, other unreferenced `data/` and `metadata/*.avro` objects only
   after `orphanGraceMinutes` (default 60), never `*.metadata.json`. On S3 Tables the bucket's
   unreferenced-file removal does it.
@@ -1339,14 +1339,14 @@ issuer's keys. Issuers must be distinct. Each entry has the fields below plus an
 
 | Field | Meaning |
 |---|---|
-| `issuer` | exact `iss` (HTTPS; `errtraq:<stack name>` for the errtraq preset) |
+| `issuer` | exact `iss` (HTTPS; `errtraq:<stack name>` for the Errtraq preset) |
 | `audience`, `audienceClaim` | required audience, and the claim holding it (`aud` by default) |
 | `jwksUri` / `jwks` | key source: discovery from `issuer` by default, an explicit URL, or an inline set |
 | `algorithms`, `tokenUse`, `typ` | accepted `alg`, a required claim value, accepted `typ` |
-| `maxLifetimeSec` | lifetime cap (default 24 h; up to 30 days, 90 days for errtraq) |
+| `maxLifetimeSec` | lifetime cap (default 24 h; up to 30 days, 90 days for Errtraq) |
 | `clockSkewSec` | tolerated clock difference for `exp`, `nbf`, `iat` (default 60; 0 to 300) |
 | `notBefore` | seconds or ISO 8601: tokens whose `iat` is earlier are rejected (needs `iat`) |
-| `grants` | claim to organization and scopes (absent for the errtraq preset) |
+| `grants` | claim to organization and scopes (absent for the Errtraq preset) |
 
 Presets fill defaults and refuse risky omissions. `github-actions`: issuer
 `https://token.actions.githubusercontent.com`, discovery keys, RS256, **audience required** (no
@@ -1389,7 +1389,7 @@ user (no password), accepts only Authorization Code with PKCE (S256), matches th
 (`<ui origin>/auth/callback`, the UI origins being the server's own, `apiCorsOrigins` and the Vite dev
 server) exactly, issues single-use codes that expire after 60 s, and signs with a key kept in the
 `tokenDirectory`. It registers itself as an issuer with a grant for the bootstrap organization.
-`errtraq dev` also trusts an errtraq key from the same directory and prints a minted JWT for CLI use.
+`errtraq dev` also trusts an Errtraq key from the same directory and prints a minted JWT for CLI use.
 
 Verification is WebCrypto only, in `packages/http` (`jwt.ts`): RS256, ES256 and PS256 (EdDSA is
 not implemented); `none`, `HS*`, `crit`, an unmatched `kid` or a key whose `kty` / `alg` / `use`
@@ -1446,19 +1446,19 @@ default lifetime cap of 24 h refuses such a token, so set `proxyAuth.maxLifetime
 is not implemented and fails closed. Only the API Worker is behind the Access application (ingest and bootstrap
 hostnames stay outside it). The development issuer exists on the standalone platform only (`errtraq dev`): Cloudflare
 rejects `devIssuer` like the other platforms, because it needs a key directory and its source lives in the standalone
-platform; a local Workers run signs in with the errtraq preset or the Access stand-in of `pnpm emulate:cf-ui`.
+platform; a local Workers run signs in with the Errtraq preset or the Access stand-in of `pnpm emulate:cf-ui`.
 The Worker honours the assertion only on the API's own hostname: the platform delivers `exposure.api.hostname` as
 `ERRTRAQ_PROXY_HOSTNAMES`, and the API Worker passes `createApiApp` a `proxyTrusted` hook that compares the request URL's
 host (the host the edge routed, never a header) with it. On any other host (a hand-enabled `workers.dev` route, a second
 hostname) the assertion is ignored, not refused, and only a Bearer JWT authenticates, so a genuine Access token replayed
 there gets 401; a Worker given no hostnames trusts none. A `workersDevSubdomain` API with this preset is refused at
-validation, since a `workers.dev` host cannot be the Access hostname (errtraq does not provision the Access application,
+validation, since a `workers.dev` host cannot be the Access hostname (Errtraq does not provision the Access application,
 so the covered hostname is taken to be `exposure.api.hostname`). A stack deployed before the gate refuses Access sign-in
 until it is regenerated and applied.
 
 ### Token issuer (TI-a to TI-c)
 
-Machine clients (a backend, a release script, CI) get short-lived errtraq JWTs from the **issuer**, a companion
+Machine clients (a backend, a release script, CI) get short-lived Errtraq JWTs from the **issuer**, a companion
 endpoint of the stack (`.agents-docs/TOKEN_ISSUER_DESIGN.md`; user docs: "Machine clients"). The API never calls it:
 it trusts the issuer only through the `errtraq:<stack>` preset and its inline `jwks`.
 
@@ -1609,7 +1609,7 @@ Recording is direct only (Queues give no ordering, so grouped mode and the `reco
 
 An archive on Workers is the native one (M6k5; the DuckDB engine needs Node, so `archive-iceberg`'s DuckDB variant
 is rejected by runtime). `r2CatalogArchive({ accountId })` selects the `archive-iceberg-native` variant
-(`@moriyoshi/errtraq-archive-iceberg/workers`): errtraq's own Iceberg committer and reader (`native/`) over a
+(`@moriyoshi/errtraq-archive-iceberg/workers`): Errtraq's own Iceberg committer and reader (`native/`) over a
 warehouse R2 bucket reached through a binding (`ERRTRAQ_ARCHIVE_R2`, a bucket of its own, not the blob bucket) and the
 account's R2 Data Catalog on it, v3 tables only. As on AWS, selecting an archive adds the always-split `archive` role
 (the platform's `archiveRoleSettings` replace the AWS memory and timeout defaults with `cpuMs: 300000`): it consumes
@@ -1682,7 +1682,7 @@ floor is `hashicorp/google` 8.0.0.
 Alerts (M7d), the web UI (served from the API service's image) and Identity-Aware Proxy are described in their own sections.
 **The archive tier on Cloud Run (M7g2, decision D9)**: the `archive` role is a service of its own (`supportsArchive: true`; request timeout
 100 s, since the Pub/Sub ack deadline of `archive.project` is six timeouts and at most 600 s; one request per instance). It runs the
-native Iceberg engine (`archive-iceberg-gcs`, runtime entry `archive-iceberg/gcp`: errtraq's committer over a GCS JSON API
+native Iceberg engine (`archive-iceberg-gcs`, runtime entry `archive-iceberg/gcp`: Errtraq's committer over a GCS JSON API
 `BlobStore`, no DuckDB) against an Iceberg REST catalog that is the owner's lakekeeper-firestore on a private Cloud Run service
 (`infra/modules/google/lakekeeper-firestore`: a Firestore database of its own, the warehouse bucket, `roles/run.invoker` only). The
 archive and api services call the catalog with a Cloud Run ID token (audience: the catalog URL) and the bucket with their own access

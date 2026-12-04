@@ -10,7 +10,7 @@ run (M3h), then scrubbed:
 
 Scrubbing replaced the account id (123456789012), region (us-east-1), hosts (example), source IPs
 (203.0.113.10), user agents, and request, trace and message ids (zero UUIDs and placeholders).
-The SQS bodies are a probe's own JSON, not errtraq queue envelopes.
+The SQS bodies are a probe's own JSON, not Errtraq queue envelopes.
 
 Any new capture must be scrubbed the same way before it is committed. Never add real identifiers.
 The directory is excluded from the published npm package (`files` lists only `dist`).

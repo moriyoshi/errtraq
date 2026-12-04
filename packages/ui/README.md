@@ -1,6 +1,6 @@
 # @moriyoshi/errtraq-ui
 
-The errtraq web UI: a static SolidJS single-page app (Vite, TanStack Router and Query) that talks
+The Errtraq web UI: a static SolidJS single-page app (Vite, TanStack Router and Query) that talks
 to the Sentry-compatible `/api/0`, signed in with a Bearer token (pasted, or from an OIDC provider
 with PKCE) or through an identity-aware proxy. How to build it for a deployment and which sign-in
 goes with which stack: [Signing in to the web UI](../../docs/content/docs/auth/web-ui.mdx).
@@ -65,7 +65,7 @@ user docs: [Hosting the web UI](../../docs/content/docs/getting-started/web-ui.m
 Developer notes:
 
 - `pnpm dev` serves the sources and `pnpm preview` serves `dist/`, both through Vite and not
-  through the errtraq handler, so the SPA fallback comes from Vite and the cache and security
+  through the Errtraq handler, so the SPA fallback comes from Vite and the cache and security
   headers of the docs page do not apply. To see the real rules, point `errtraq dev` at the build:
 
   ```sh
@@ -109,7 +109,7 @@ search is hidden unless the API reports `errtraq.capabilities.textSearch`.
   (`PUT /projects/{org}/{project}/issues/?id=...`); the rows leave the list at once and come back
   if their batch fails, and a partial failure names how many landed. Failed issues stay selected.
 - **Releases** tab: the project's releases (version, created, released, deploys; "new issues" is
-  always 0 because errtraq does not attribute issues to releases) and a release page with its
+  always 0 because Errtraq does not attribute issues to releases) and a release page with its
   deploys and artifact bundles (read-only, from `GET .../artifact-bundles/?query=<version>`).
 - **Settings** tab (read-only): DSN keys with a Copy button (Clipboard API, hidden-textarea
   fallback), SDK snippets for browser JavaScript, Node and Python, `sentry-cli` environment

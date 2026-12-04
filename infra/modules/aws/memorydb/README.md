@@ -1,6 +1,6 @@
 # memorydb
 
-Amazon MemoryDB (Valkey) for the errtraq KV port, in the operator's VPC or one this module creates, authenticated by IAM
+Amazon MemoryDB (Valkey) for the Errtraq KV port, in the operator's VPC or one this module creates, authenticated by IAM
 (KV slice 7). Used by `memorydbKv` from `@moriyoshi/errtraq-kv-redis/memorydb/stack`; an existing cluster uses the
 policy-only twin `../memorydb-iam-access`. It is the durable sibling of `../elasticache`: acknowledged writes are kept in a
 Multi-AZ transaction log, so the KV survives a node or zone failure, at a per-node-hour price (see the docs page).
@@ -34,7 +34,7 @@ verify), `tags`, `region`, and optional `key_prefix`, `kms_key_arn`, `node_type`
 
 ## Per-role users
 
-`role_users` (default `{}`) maps an errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
+`role_users` (default `{}`) maps an Errtraq role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`, `archive`) to
 the capabilities it holds on the KV (`read`, `write`, `delete`, at least one, distinct). Each entry creates an extra
 `aws_memorydb_user` named `<name>-kv-<role>` (IAM authentication, id equal to name, confirmed) whose access string is
 `on ~<key_prefix>* resetchannels -@all <commands> +ping +hello +cluster|slots +cluster|shards +client|setinfo`, where the commands come from

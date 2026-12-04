@@ -1,11 +1,11 @@
 ---
 title: Using Supabase
-description: "Run errtraq on a Supabase project: Postgres as the store, Storage as the blob store, Supabase Auth tokens for sign-in."
+description: "Run Errtraq on a Supabase project: Postgres as the store, Storage as the blob store, Supabase Auth tokens for sign-in."
 ---
 
-Supabase is Postgres plus services, so errtraq has no Supabase adapter. You combine the existing `postgres` store, the
+Supabase is Postgres plus services, so Errtraq has no Supabase adapter. You combine the existing `postgres` store, the
 `blob-s3` adapter against Supabase Storage's S3 endpoint, and the `supabase` issuer preset. `stacks/supabase.ts` is the
-example; it runs errtraq as a long-lived process (a VM, Fly.io, an always-on Cloud Run instance). Nothing is
+example; it runs Errtraq as a long-lived process (a VM, Fly.io, an always-on Cloud Run instance). Nothing is
 provisioned: the Supabase project exists already.
 
 <StackDiagram name="supabase" />
@@ -39,11 +39,11 @@ write that must be serialized, is `pg_advisory_xact_lock`, which Postgres releas
 so it holds even when the pooler hands each transaction a server connection of its own. The store keeps no session
 state (no `SET`, no session-level lock, no `search_path` option) and never creates a named prepared statement: the
 driver sends parametrized statements unnamed. Supabase's guide lists prepared statements as unsupported in transaction
-mode; errtraq does not use the feature that sentence is about.
+mode; Errtraq does not use the feature that sentence is about.
 
 Through the transaction pooler one thing differs: the statement timeout. The pool normally asks the server for
 `statement_timeout` and `idle_in_transaction_session_timeout` at connection start, and Supavisor accepts those
-parameters and ignores them, so the bound would silently not exist. When errtraq sees a Supabase host on port 6543 it
+parameters and ignores them, so the bound would silently not exist. When Errtraq sees a Supabase host on port 6543 it
 sends no startup options and bounds each statement on the client instead (`query_timeout`, 30 seconds), as it does behind
 RDS Proxy. The client gives up on a slow statement; it cannot cancel it on the server. The check reads the connection
 string where the store is created, in every role; a string that is not a URL (`key=value` form, a multi-host list) is
@@ -71,18 +71,18 @@ from `@moriyoshi/errtraq-blob-s3/stack`:
 | `forcePathStyle` | `true` |
 | `region` | the region shown on the project's Storage S3 settings page (`local` for `supabase start`) |
 | `accessKeyId`, `secretAccessKey` | variable references naming the secrets that hold a key pair generated in the project's Storage settings (on the standalone platform, the names of environment variables) |
-| `bucket` | the name of a bucket you created (errtraq does not create it), a literal or `env("SUPABASE_STORAGE_BUCKET")` |
+| `bucket` | the name of a bucket you created (Errtraq does not create it), a literal or `env("SUPABASE_STORAGE_BUCKET")` |
 
 The S3 access keys have full access to all S3 operations and bypass row level security: keep them on the server and
-out of the stack file. Object keys are errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...). Supabase Storage accepts only a small
+out of the stack file. Object keys are Errtraq's own (`envelopes/`, `payloads/`, `artifacts/`, ...). Supabase Storage accepts only a small
 ASCII set in a key: it refuses `%`, `#`, `~` and every non-ASCII character, and a `!`, `*`, `'`, `(` or `)` fails
-request signing. errtraq's keys use none of them: the timestamp in a staged-envelope or manifest key is written as it is
+request signing. Errtraq's keys use none of them: the timestamp in a staged-envelope or manifest key is written as it is
 (`2024-01-02T03:04:05.678Z`, a colon is fine), where it used to be percent-encoded as `%3A`, which Supabase refused. Keys
 that older versions wrote are still read. The archive's overflow manifests (`archive-overflow/`) carry `%2F` and do not
 work on Supabase Storage, so do not enable archival on this recipe. Supabase also appends `; charset=UTF-8` to a stored
-`text/plain` content type; errtraq does not read it back. Supabase documents no `Content-MD5` on PutObject and no versioning; errtraq
+`text/plain` content type; Errtraq does not read it back. Supabase documents no `Content-MD5` on PutObject and no versioning; Errtraq
 uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
-(R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because errtraq
+(R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because Errtraq
 does not manage the bucket, add the lifecycle rules for orphaned objects yourself; the prefixes and ages are in
 [Orphaned blobs and expiry](/docs/concepts/orphaned-blobs).
 
@@ -109,10 +109,10 @@ The preset fixes the issuer to `https://<ref>.supabase.co/auth/v1`, reads keys f
 - **Audience is required.** The JWT page does not state the audience of user tokens; they commonly carry
   `authenticated`. Decode a token of yours and name what it carries.
 - **Asymmetric signing keys only.** That JWKS endpoint serves keys only for projects using asymmetric signing keys.
-  A project on the legacy HS256 shared secret cannot be verified from a key set, and errtraq will not take the secret
+  A project on the legacy HS256 shared secret cannot be verified from a key set, and Errtraq will not take the secret
   (`algorithms: ["HS256"]` is refused with a message saying so). In the dashboard, open Authentication, JWT Signing Keys
   and migrate to ES256 or RS256, then rotate. Supabase's own advice for shared secrets is to ask the Auth server instead,
-  which errtraq does not do.
+  which Errtraq does not do.
 - Everyone who can sign up on the project holds a valid token. Grant on a claim you control (a custom claim, an
   allow-listed `email`), not on `role: authenticated` alone, unless sign-ups are closed.
 - Custom domains: the issuer then differs from `<ref>.supabase.co`; configure a generic issuer with `jwksUri` instead of

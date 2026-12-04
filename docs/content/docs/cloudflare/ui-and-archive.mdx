@@ -54,11 +54,11 @@ See [signing in to the API](/docs/auth). The `VITE_ERRTRAQ_AUTH=proxy` build abo
 `archive: r2CatalogArchive({ accountId })` (from `@moriyoshi/errtraq-archive-iceberg/stack`) moves events older than a
 project's retention into an Iceberg table on R2 Data Catalog, and the API reads both tiers. The apply creates the
 `<stack>-archive` bucket, enables its catalog and adds the `archive` Worker. The DuckDB engine needs Node.js and is not
-available on Workers: Cloudflare uses errtraq's own Iceberg reader and writer. `stacks/cloudflare-archive.ts` is the
+available on Workers: Cloudflare uses Errtraq's own Iceberg reader and writer. `stacks/cloudflare-archive.ts` is the
 example.
 
 The archive needs the `per-topic` queue mode: its queue has the `archive` Worker as its only consumer. Switching a
-deployed stack from `shared` to `per-topic` works in one apply once the stack has applied an errtraq release with the
+deployed stack from `shared` to `per-topic` works in one apply once the stack has applied an Errtraq release with the
 queue fix of 2026-12-01; on an older deployment, Cloudflare refuses to delete the old queue while Workers still bind it
 (error 11005): run `terraform state rm` on that queue, apply, then delete the queue yourself.
 
