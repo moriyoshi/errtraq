@@ -5,13 +5,15 @@
  * footer statistics can match; the subject columns carry no statistics (by design), so a reduced
  * selector reads those columns of every row group of the project's files up to the bound. Workers-safe.
  */
-import {
-  type ArchiveErasureSelector,
-  type ProjectId,
-  rawSubjectMatches,
-  type SubjectField,
-  UnsupportedQueryError,
+import type {
+  ArchiveErasureSelector,
+  ProjectId,
+  SubjectField,
 } from "@moriyoshi/errtraq-core";
+import {
+  rawSubjectMatches,
+  UnsupportedQueryError,
+} from "@moriyoshi/errtraq-core/store";
 import { tableLayout } from "./append.js";
 import type { DataFile } from "./manifest.js";
 import {

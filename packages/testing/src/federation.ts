@@ -13,9 +13,10 @@ import {
   type Timestamp,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
-import { scenario } from "./archival.js";
+import { freshScenario, type ScenarioArchive } from "./archival.js";
 import { FaultInjector, InjectedFault } from "./faults.js";
 import { MemoryArchiveStore } from "./memory-other.js";
+import { FakeClock } from "./shared.js";
 
 const projectId = "1" as ProjectId;
 const BASE = Date.parse("2024-01-01T00:00:00.000Z");
@@ -78,21 +79,29 @@ const byKey = (a: StoredEvent, b: StoredEvent) =>
 
 interface World {
   store: ActiveStore;
-  archive: MemoryArchiveStore;
+  archive: ArchiveStore;
   service: EventQueryService;
   /** Every distinct event, ascending. */
   all: StoredEvent[];
+}
+
+/** A new, empty archive: the suite's external one when given, else the in-memory fake. */
+async function freshArchive(
+  archiveOf: ScenarioArchive | undefined,
+): Promise<ArchiveStore> {
+  return archiveOf ? archiveOf(new FakeClock()) : new MemoryArchiveStore();
 }
 
 /** Random events over both tiers; some are in both (the archival DELETE-step window). */
 async function world(
   factory: () => Promise<ActiveStore>,
   seed: number,
+  archiveOf: ScenarioArchive | undefined,
   withState = true,
 ): Promise<World> {
   const rand = rng(seed);
   const store = await factory();
-  const archive = new MemoryArchiveStore();
+  const archive = await freshArchive(archiveOf);
   const count = 12 + Math.floor(rand() * 20);
   const ids = Array.from(
     { length: count },
@@ -189,12 +198,21 @@ async function pageAll(
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 const LIMITS = [1, 2, 3, 7, 100];
 
-/** The federation contract: run it with any active store; the archive is the in-memory fake. */
-export function federationSuite(factory: () => Promise<ActiveStore>) {
+/**
+ * The federation contract: run it with any active store. The archive is the in-memory fake unless
+ * `suiteOptions.archive` builds a fresh external one (the native Iceberg store, for example), so a
+ * real archive tier is held to the same gapless, duplicate-free paging; it is called once per
+ * world, with a clock the archive may stamp its snapshots from.
+ */
+export function federationSuite(
+  factory: () => Promise<ActiveStore>,
+  suiteOptions: { archive?: ScenarioArchive } = {},
+) {
+  const archiveOf = suiteOptions.archive;
   describe("federated event queries (M4c)", () => {
     it("pages equal the sorted, deduped union for random distributions, orders, limits and ranges", async () => {
       for (const seed of SEEDS) {
-        const w = await world(factory, seed);
+        const w = await world(factory, seed, archiveOf);
         const mid = w.all[Math.floor(w.all.length / 2)]?.receivedAt;
         const quarter = w.all[Math.floor(w.all.length / 4)]?.receivedAt;
         const ranges: Pick<EventQuery, "issueId" | "from" | "to">[] = [
@@ -219,7 +237,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     }, 120_000);
 
     it("defaults to newest first and reports hasMore exactly at the boundary", async () => {
-      const w = await world(factory, 3);
+      const w = await world(factory, 3, archiveOf);
       const total = w.all.length;
       const exact = await w.service.listByIssue({ projectId, limit: total });
       expect(exact.items).toHaveLength(total);
@@ -245,7 +263,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     it("keeps paging when the active page is empty but archive rows remain, in both orders", async () => {
       for (const order of ["asc", "desc"] as const) {
         const store = await factory();
-        const archive = new MemoryArchiveStore();
+        const archive = await freshArchive(archiveOf);
         // hot rows sit at the start of the traversal, cold rows after them
         const hot = [0, 1].map((i) => event(`h${i}`, "i1", BASE + i * 1000));
         const cold = [0, 1, 2].map((i) =>
@@ -285,7 +303,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("queries the archive only when the range starts below the watermark", async () => {
-      const w = await world(factory, 5);
+      const w = await world(factory, 5, archiveOf);
       const calls: string[] = [];
       const spy: ArchiveStore = new Proxy(w.archive, {
         get(target, key, receiver) {
@@ -324,7 +342,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     it("stays gapless and duplicate-free while archival moves the watermark between pages", async () => {
       for (const order of ["asc", "desc"] as const)
         for (const limit of [1, 2, 3]) {
-          const s = await scenario(factory, { old: 8 });
+          const s = await freshScenario(factory, archiveOf, { old: 8 });
           const service = new EventQueryService({
             store: s.store,
             archive: s.archive,
@@ -362,7 +380,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     }, 120_000);
 
     it("keeps the cursor to the federation boundary and rejects foreign or mismatched ones", async () => {
-      const w = await world(factory, 2);
+      const w = await world(factory, 2, archiveOf);
       const page = await w.service.listByIssue({ projectId, limit: 2 });
       const cursor = page.nextCursor as Cursor;
       const body = JSON.parse(
@@ -414,7 +432,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("works without an ArchiveState and ignores an archive-only row beyond the watermark", async () => {
-      const w = await world(factory, 4, false);
+      const w = await world(factory, 4, archiveOf, false);
       // active rows still all appear; cold-only rows are not reachable without a watermark
       const { ids } = await pageAll(w.service, { projectId, limit: 3 });
       const active = new Set<EventId>();
@@ -432,7 +450,7 @@ export function federationSuite(factory: () => Promise<ActiveStore>) {
     });
 
     it("getEvent reads the active store first, then the archive with the hint", async () => {
-      const w = await world(factory, 6);
+      const w = await world(factory, 6, archiveOf);
       const hints: (Timestamp | undefined)[] = [];
       const spy = new Proxy(w.archive, {
         get(target, key, receiver) {

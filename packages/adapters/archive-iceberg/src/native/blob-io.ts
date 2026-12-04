@@ -4,7 +4,8 @@
  * `BlobStore`s. The store is scoped to the warehouse bucket; Iceberg locations map to its keys.
  * Workers-safe.
  */
-import { BlobCorruptError, type BlobStore } from "@moriyoshi/errtraq-core";
+import type { BlobStore } from "@moriyoshi/errtraq-core";
+import { BlobCorruptError } from "@moriyoshi/errtraq-core/store";
 import type { MetadataIO } from "./append.js";
 
 /** Maps the absolute locations table metadata uses to keys of the warehouse `BlobStore`. */

@@ -2903,6 +2903,13 @@ export interface ArchiveContractOptions extends ContractOptions {
    */
   hardErase?: "supported" | "awaits-maintenance";
   /**
+   * Cases this store cannot serve yet: the exact case title mapped to the reason. Each is
+   * registered as a skipped test titled `<case> (pending: <reason>)`, so vitest lists it as
+   * skipped and it never passes silently. A title that matches no case throws while the suite
+   * is collected, so a renamed or removed case cannot leave a stale entry behind.
+   */
+  pending?: Readonly<Record<string, string>>;
+  /**
    * Decode everything the store keeps (data files, delete files, manifests, metadata) and return
    * where `needle` still appears, one entry per place; empty when nothing holds it. Required for
    * the physical-removal case, which runs unconditionally on the fake and opt-in on real engines.
@@ -2918,6 +2925,18 @@ const reducedEmail = (email: string): ArchiveErasureSelector => ({
   kind: "reduced",
   keys: [{ field: "email", version: "identity", digest: email }],
 });
+
+/** Throws when a pending entry names no registered case (a stale or misspelled title). */
+export function assertPendingKnown(
+  known: ReadonlySet<string>,
+  pending: Readonly<Record<string, string>>,
+): void {
+  const unknown = Object.keys(pending).filter((name) => !known.has(name));
+  if (unknown.length > 0)
+    throw new Error(
+      `archiveStoreContract: pending names no case: ${unknown.map((n) => JSON.stringify(n)).join(", ")}`,
+    );
+}
 
 export function archiveStoreContract(
   factory: Factory<ArchiveStore>,
@@ -2937,7 +2956,19 @@ export function archiveStoreContract(
     async function setup() {
       return factory();
     }
-    it("probes and safely repeats the same append", async () => {
+    const known = new Set<string>();
+    const pending = options.pending ?? {};
+    /** A case, or a visible skip when the store declared it pending (or `skip` is set). */
+    const kaseIf =
+      (skip: boolean) => (name: string, run: () => Promise<void>) => {
+        known.add(name);
+        const reason = pending[name];
+        if (reason !== undefined) it.skip(`${name} (pending: ${reason})`, run);
+        else if (skip) it.skip(name, run);
+        else it(name, run);
+      };
+    const kase = kaseIf(false);
+    kase("probes and safely repeats the same append", async () => {
       const a = await setup();
       expect(await a.hasBatch("unknown", batch.dayRange)).toBe(false);
       expect(await a.hasBatch(batch.batchId, batch.dayRange)).toBe(false);
@@ -2964,41 +2995,44 @@ export function archiveStoreContract(
         ).map((e) => e.eventId),
       ).toEqual(["d", "c", "b", "a"]);
     });
-    it("filters issue and half-open time ranges and isolates projects", async () => {
-      const a = await setup();
-      await a.append(batch);
-      await a.append({
-        batchId: "other",
-        dayRange: [day, day],
-        rows: [event("foreign", 2, { projectId: otherProject })],
-      });
-      const rows = await collectEvents((after) =>
-        a.query({
-          projectId: project,
-          issueId,
-          from: t(2),
-          to: t(4),
-          limit: 1,
-          after,
-          order: "asc",
-        }),
-      );
-      expect(rows.map((e) => e.eventId)).toEqual(["a", "b"]);
-      expect(
-        (await a.query({ projectId: otherProject, limit: 2 })).items.map(
-          (e) => e.eventId,
-        ),
-      ).toEqual(["foreign"]);
-      expect(await a.getEvent(project, "foreign" as EventId)).toBeNull();
-      expect(await a.getEvent(otherProject, "b" as EventId)).toBeNull();
-      expect(await a.getEvent(project, "b" as EventId, t(2))).toMatchObject({
-        eventId: "b",
-      });
-    });
+    kase(
+      "filters issue and half-open time ranges and isolates projects",
+      async () => {
+        const a = await setup();
+        await a.append(batch);
+        await a.append({
+          batchId: "other",
+          dayRange: [day, day],
+          rows: [event("foreign", 2, { projectId: otherProject })],
+        });
+        const rows = await collectEvents((after) =>
+          a.query({
+            projectId: project,
+            issueId,
+            from: t(2),
+            to: t(4),
+            limit: 1,
+            after,
+            order: "asc",
+          }),
+        );
+        expect(rows.map((e) => e.eventId)).toEqual(["a", "b"]);
+        expect(
+          (await a.query({ projectId: otherProject, limit: 2 })).items.map(
+            (e) => e.eventId,
+          ),
+        ).toEqual(["foreign"]);
+        expect(await a.getEvent(project, "foreign" as EventId)).toBeNull();
+        expect(await a.getEvent(otherProject, "b" as EventId)).toBeNull();
+        expect(await a.getEvent(project, "b" as EventId, t(2))).toMatchObject({
+          eventId: "b",
+        });
+      },
+    );
 
     const at = (iso: string): Timestamp => iso as Timestamp;
     const days = (a: string, b: string): [Day, Day] => [a as Day, b as Day];
-    it("rejects an empty batch and appends nothing", async () => {
+    kase("rejects an empty batch and appends nothing", async () => {
       const a = await setup();
       await expect(
         a.append({ batchId: "empty", dayRange: batch.dayRange, rows: [] }),
@@ -3011,93 +3045,101 @@ export function archiveStoreContract(
       });
       expect((await a.append(batch)).rowCount).toBe(4);
     });
-    it("lists the event ids of one batch, pruned by day range and scoped by project", async () => {
-      const a = await factory();
-      const rows = [
-        event("d1", 1, { receivedAt: at("2024-03-01T10:00:00.000Z") }),
-        event("d2", 1, { receivedAt: at("2024-03-02T10:00:00.000Z") }),
-        event("x1", 1, {
-          projectId: otherProject,
-          receivedAt: at("2024-03-02T11:00:00.000Z"),
-        }),
-      ];
-      await a.append({
-        batchId: "ids",
-        dayRange: days("2024-03-01", "2024-03-02"),
-        rows,
-      });
-      await a.append({
-        batchId: "ids-other",
-        dayRange: days("2024-03-01", "2024-03-01"),
-        rows: [event("o1", 1, { receivedAt: at("2024-03-01T12:00:00.000Z") })],
-      });
-      const ids = async (p: ProjectId, b: string, r: [Day, Day]) =>
-        [...(await a.batchEventIds(p, b, r))].sort();
-      expect(
-        await ids(project, "ids", days("2024-03-01", "2024-03-02")),
-      ).toEqual(["d1", "d2"]);
-      expect(
-        await ids(otherProject, "ids", days("2024-03-01", "2024-03-02")),
-      ).toEqual(["x1"]);
-      expect(
-        await ids(project, "ids", days("2024-03-02", "2024-03-02")),
-      ).toEqual(["d2"]);
-      expect(
-        await ids(project, "ids-other", days("2024-03-01", "2024-03-01")),
-      ).toEqual(["o1"]);
-      expect(
-        await ids(project, "unknown", days("2024-03-01", "2024-03-02")),
-      ).toEqual([]);
-      expect(
-        await ids(project, "ids", days("2024-04-01", "2024-04-02")),
-      ).toEqual([]);
-      // the same list after a repeated append
-      await a.append({
-        batchId: "ids",
-        dayRange: days("2024-03-01", "2024-03-02"),
-        rows,
-      });
-      expect(
-        await ids(project, "ids", days("2024-03-01", "2024-03-02")),
-      ).toEqual(["d1", "d2"]);
-    });
-    it("deletes one project's rows older than a cutoff (exclusive) and is idempotent", async () => {
-      const a = await factory();
-      await a.append({
-        batchId: "retention",
-        dayRange: days("2024-03-01", "2024-03-03"),
-        rows: [
-          event("old1", 1, { receivedAt: at("2024-03-01T10:00:00.000Z") }),
-          event("old2", 1, { receivedAt: at("2024-03-02T10:00:00.000Z") }),
-          event("edge", 1, { receivedAt: at("2024-03-03T00:00:00.000Z") }),
-          event("new", 1, { receivedAt: at("2024-03-03T10:00:00.000Z") }),
-          event("foreign", 1, {
+    kase(
+      "lists the event ids of one batch, pruned by day range and scoped by project",
+      async () => {
+        const a = await factory();
+        const rows = [
+          event("d1", 1, { receivedAt: at("2024-03-01T10:00:00.000Z") }),
+          event("d2", 1, { receivedAt: at("2024-03-02T10:00:00.000Z") }),
+          event("x1", 1, {
             projectId: otherProject,
-            receivedAt: at("2024-03-01T10:00:00.000Z"),
+            receivedAt: at("2024-03-02T11:00:00.000Z"),
           }),
-        ],
-      });
-      const cutoff = at("2024-03-03T00:00:00.000Z");
-      expect(await a.deleteOlderThan(project, cutoff)).toEqual({
-        rowsDeleted: 2,
-      });
-      expect(await a.deleteOlderThan(project, cutoff)).toEqual({
-        rowsDeleted: 0,
-      });
-      const ids = async (p: ProjectId) =>
-        (
-          await collectEvents((after) =>
-            a.query({ projectId: p, after, limit: 2, order: "asc" }),
-          )
-        ).map((e) => e.eventId);
-      expect(await ids(project)).toEqual(["edge", "new"]);
-      expect(await ids(otherProject)).toEqual(["foreign"]);
-      expect(await a.getEvent(project, "old1" as EventId)).toBeNull();
-      expect(
-        await a.deleteOlderThan(project, at("2023-01-01T00:00:00.000Z")),
-      ).toEqual({ rowsDeleted: 0 });
-    });
-    it("deletes every row of one project and is idempotent", async () => {
+        ];
+        await a.append({
+          batchId: "ids",
+          dayRange: days("2024-03-01", "2024-03-02"),
+          rows,
+        });
+        await a.append({
+          batchId: "ids-other",
+          dayRange: days("2024-03-01", "2024-03-01"),
+          rows: [
+            event("o1", 1, { receivedAt: at("2024-03-01T12:00:00.000Z") }),
+          ],
+        });
+        const ids = async (p: ProjectId, b: string, r: [Day, Day]) =>
+          [...(await a.batchEventIds(p, b, r))].sort();
+        expect(
+          await ids(project, "ids", days("2024-03-01", "2024-03-02")),
+        ).toEqual(["d1", "d2"]);
+        expect(
+          await ids(otherProject, "ids", days("2024-03-01", "2024-03-02")),
+        ).toEqual(["x1"]);
+        expect(
+          await ids(project, "ids", days("2024-03-02", "2024-03-02")),
+        ).toEqual(["d2"]);
+        expect(
+          await ids(project, "ids-other", days("2024-03-01", "2024-03-01")),
+        ).toEqual(["o1"]);
+        expect(
+          await ids(project, "unknown", days("2024-03-01", "2024-03-02")),
+        ).toEqual([]);
+        expect(
+          await ids(project, "ids", days("2024-04-01", "2024-04-02")),
+        ).toEqual([]);
+        // the same list after a repeated append
+        await a.append({
+          batchId: "ids",
+          dayRange: days("2024-03-01", "2024-03-02"),
+          rows,
+        });
+        expect(
+          await ids(project, "ids", days("2024-03-01", "2024-03-02")),
+        ).toEqual(["d1", "d2"]);
+      },
+    );
+    kase(
+      "deletes one project's rows older than a cutoff (exclusive) and is idempotent",
+      async () => {
+        const a = await factory();
+        await a.append({
+          batchId: "retention",
+          dayRange: days("2024-03-01", "2024-03-03"),
+          rows: [
+            event("old1", 1, { receivedAt: at("2024-03-01T10:00:00.000Z") }),
+            event("old2", 1, { receivedAt: at("2024-03-02T10:00:00.000Z") }),
+            event("edge", 1, { receivedAt: at("2024-03-03T00:00:00.000Z") }),
+            event("new", 1, { receivedAt: at("2024-03-03T10:00:00.000Z") }),
+            event("foreign", 1, {
+              projectId: otherProject,
+              receivedAt: at("2024-03-01T10:00:00.000Z"),
+            }),
+          ],
+        });
+        const cutoff = at("2024-03-03T00:00:00.000Z");
+        expect(await a.deleteOlderThan(project, cutoff)).toEqual({
+          rowsDeleted: 2,
+        });
+        expect(await a.deleteOlderThan(project, cutoff)).toEqual({
+          rowsDeleted: 0,
+        });
+        const ids = async (p: ProjectId) =>
+          (
+            await collectEvents((after) =>
+              a.query({ projectId: p, after, limit: 2, order: "asc" }),
+            )
+          ).map((e) => e.eventId);
+        expect(await ids(project)).toEqual(["edge", "new"]);
+        expect(await ids(otherProject)).toEqual(["foreign"]);
+        expect(await a.getEvent(project, "old1" as EventId)).toBeNull();
+        expect(
+          await a.deleteOlderThan(project, at("2023-01-01T00:00:00.000Z")),
+        ).toEqual({ rowsDeleted: 0 });
+      },
+    );
+    kase("deletes every row of one project and is idempotent", async () => {
       const a = await factory();
       await a.append({
         batchId: "project-delete",
@@ -3123,7 +3165,7 @@ export function archiveStoreContract(
       ).toEqual(["q1"]);
       expect(await a.getEvent(otherProject, "q1" as EventId)).not.toBeNull();
     });
-    it("scopes the batch probe by day range", async () => {
+    kase("scopes the batch probe by day range", async () => {
       const a = await factory();
       const rows = [
         event("d1", 1, { receivedAt: at("2024-03-01T10:00:00.000Z") }),
@@ -3162,40 +3204,46 @@ export function archiveStoreContract(
         }),
       ).toMatchObject({ items: [{ eventId: "d2" }], hasMore: false });
     });
-    it("treats a repeated append after later batches as a no-op", async () => {
-      const a = await setup();
-      const first = await a.append(batch);
-      const later = {
-        batchId: "later",
-        dayRange: [day, day] as [Day, Day],
-        rows: [event("e", 9), event("f", 10)],
-      };
-      const second = await a.append(later);
-      expect(second.snapshotId).not.toBe(first.snapshotId);
-      expect(await a.append(batch)).toEqual(first);
-      expect(await a.append(later)).toEqual(second);
-      expect(
-        (
-          await collectEvents((after) =>
-            a.query({ projectId: project, after, limit: 3, order: "asc" }),
-          )
-        ).map((e) => e.eventId),
-      ).toEqual(["a", "b", "c", "d", "e", "f"]);
-    });
-    it("finds an event without a hint, and ignores the hint when it is right", async () => {
-      const a = await setup();
-      await a.append(batch);
-      expect(await a.getEvent(project, "c" as EventId)).toMatchObject({
-        eventId: "c",
-        issueId: "other-issue",
-        payload: { id: "c" },
-      });
-      expect(await a.getEvent(project, "c" as EventId, t(3))).toMatchObject({
-        eventId: "c",
-      });
-      expect(await a.getEvent(project, "absent" as EventId)).toBeNull();
-    });
-    it("returns an empty final page with hasMore false", async () => {
+    kase(
+      "treats a repeated append after later batches as a no-op",
+      async () => {
+        const a = await setup();
+        const first = await a.append(batch);
+        const later = {
+          batchId: "later",
+          dayRange: [day, day] as [Day, Day],
+          rows: [event("e", 9), event("f", 10)],
+        };
+        const second = await a.append(later);
+        expect(second.snapshotId).not.toBe(first.snapshotId);
+        expect(await a.append(batch)).toEqual(first);
+        expect(await a.append(later)).toEqual(second);
+        expect(
+          (
+            await collectEvents((after) =>
+              a.query({ projectId: project, after, limit: 3, order: "asc" }),
+            )
+          ).map((e) => e.eventId),
+        ).toEqual(["a", "b", "c", "d", "e", "f"]);
+      },
+    );
+    kase(
+      "finds an event without a hint, and ignores the hint when it is right",
+      async () => {
+        const a = await setup();
+        await a.append(batch);
+        expect(await a.getEvent(project, "c" as EventId)).toMatchObject({
+          eventId: "c",
+          issueId: "other-issue",
+          payload: { id: "c" },
+        });
+        expect(await a.getEvent(project, "c" as EventId, t(3))).toMatchObject({
+          eventId: "c",
+        });
+        expect(await a.getEvent(project, "absent" as EventId)).toBeNull();
+      },
+    );
+    kase("returns an empty final page with hasMore false", async () => {
       const a = await factory();
       for (const order of ["asc", "desc"] as const)
         expect(await a.query({ projectId: project, order, limit: 5 })).toEqual({
@@ -3228,7 +3276,7 @@ export function archiveStoreContract(
       expect(exact.items).toHaveLength(4);
       expect(exact.hasMore).toBe(false);
     });
-    it("orders equal receivedAt by eventId in both directions", async () => {
+    kase("orders equal receivedAt by eventId in both directions", async () => {
       const a = await factory();
       const ids = ["m", "b", "z", "a", "Z", "é"];
       await a.append({
@@ -3254,11 +3302,11 @@ export function archiveStoreContract(
         ).toEqual([...asc].reverse());
       }
     });
-    it("declares the delete mode of the configuration", async () => {
+    kase("declares the delete mode of the configuration", async () => {
       expect((await setup()).capabilities.rowDelete).toBe(options.rowDelete);
     });
     const erasure = options.erasure ?? true;
-    it.skipIf(!erasure)(
+    kaseIf(!erasure)(
       "keeps deleteWhere inside its project and exercises the declared delete mode",
       async () => {
         const a = await setup();
@@ -3305,7 +3353,7 @@ export function archiveStoreContract(
         ).toMatchObject({ rowsDeleted: 2 });
       },
     );
-    it.skipIf(!erasure)(
+    kaseIf(!erasure)(
       "masks a reduced selector only up to its before bound",
       async () => {
         const a = await setup();
@@ -3328,7 +3376,7 @@ export function archiveStoreContract(
         expect(await a.getEvent(project, "late" as EventId)).not.toBeNull();
       },
     );
-    it.skipIf(!erasure)(
+    kaseIf(!erasure)(
       "masks rows of a field kept raw by its normalized value, and no digest stands in for it",
       async () => {
         const a = await setup();
@@ -3375,7 +3423,7 @@ export function archiveStoreContract(
       reducedEmail("subject@example.org"),
       { kind: "eventIds", eventIds: ["a" as EventId, "b" as EventId] },
     ] satisfies ArchiveErasureSelector[]) {
-      it.skipIf(!erasure)(
+      kaseIf(!erasure)(
         `masks and hard-erases by ${selector.kind} while preserving other rows`,
         async () => {
           const a = await setup();
@@ -3415,7 +3463,7 @@ export function archiveStoreContract(
         },
       );
     }
-    it.skipIf(!erasure || !options.scan)(
+    kaseIf(!erasure || !options.scan)(
       "is masked at once and holds no trace of the subject after hardErase and expireSnapshots",
       async () => {
         const scan = options.scan;
@@ -3458,6 +3506,7 @@ export function archiveStoreContract(
         ).toEqual(["c", "d"]);
       },
     );
+    assertPendingKnown(known, pending);
   });
 }
 

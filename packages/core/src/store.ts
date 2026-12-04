@@ -1,5 +1,6 @@
 // Runtime-only store utilities; this entry does not import stack schemas.
 
+export { archiveRow } from "./archive-rows.js";
 export {
   decodeCursor,
   encodeCursor,
@@ -8,6 +9,7 @@ export {
 } from "./cursor.js";
 export { firstEventFields } from "./domain.js";
 export {
+  BlobCorruptError,
   ConflictError,
   InvalidCursorError,
   InvalidIdentifierError,
@@ -42,3 +44,4 @@ export {
   statsCutoff,
   statsIncrements,
 } from "./stats.js";
+export { rawSubjectMatches } from "./subject-reducer.js";

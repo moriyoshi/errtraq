@@ -12,13 +12,13 @@ import type {
 } from "@moriyoshi/errtraq-core";
 import {
   archiveRow,
-  EventQueryService,
   InvalidCursorError,
   summarizeBatch,
   UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core";
 import {
   archiveStoreContract,
+  federationSuite,
   MemoryActiveStore,
   MemoryBlobStore,
 } from "@moriyoshi/errtraq-testing";
@@ -55,7 +55,12 @@ import {
   readPuffin,
   writePuffin,
 } from "./puffin.js";
-import { type ReadEvent, type ReadTrace, stringBoundsExclude } from "./read.js";
+import {
+  parsedEntriesBytes,
+  type ReadEvent,
+  type ReadTrace,
+  stringBoundsExclude,
+} from "./read.js";
 import { RoaringPositionBitmap } from "./roaring.js";
 import { BatchTooLargeError, NativeArchiveStore } from "./store.js";
 import { sweepOrphans } from "./sweep.js";
@@ -786,91 +791,6 @@ describe("read path: keyset merge", () => {
             }
             expect(ids, label).toEqual(want);
           }
-    }
-  }, 120_000);
-
-  it("serves the federation: the archive tier behind the watermark gives gapless, duplicate-free pages", async () => {
-    for (const seed of [1, 2, 3, 4]) {
-      const rand = rng(seed);
-      const active = new MemoryActiveStore();
-      const { store } = await setup({
-        fileRows: 3,
-        parquet: { rowGroupRows: 2 },
-      });
-      const all: StoredEvent[] = Array.from({ length: 12 + seed * 4 }, (_, i) =>
-        event(
-          `f${String(i).padStart(3, "0")}`,
-          iso(
-            T0 +
-              Math.floor(rand() * 3) * DAY_MS +
-              Math.floor(rand() * 5) * 1000,
-          ),
-          { issueId: (rand() < 0.5 ? "i1" : "i2") as IssueId },
-        ),
-      );
-      const cold: StoredEvent[] = [];
-      for (const e of all) {
-        const r = rand();
-        // 40% hot only, 40% archived only, 20% in both (the delete-step window of archival)
-        if (r < 0.4 || r >= 0.8)
-          await active.recordEvent(
-            {
-              projectId: project,
-              issueId: e.issueId,
-              eventId: e.eventId,
-              fingerprint: `fp-${e.issueId}`,
-              timestamp: e.timestamp,
-              receivedAt: e.receivedAt,
-              title: "t",
-              culprit: "",
-              level: "error",
-              type: "error",
-              metadata: {},
-            },
-            e,
-          );
-        if (r >= 0.4) cold.push(e);
-      }
-      for (let i = 0; i < cold.length; i += 5) {
-        const rows = cold.slice(i, i + 5);
-        await store.append({
-          batchId: `b${i}`,
-          dayRange: summarizeBatch(rows).dayRange,
-          rows,
-        });
-      }
-      const max = cold.reduce(
-        (m, e) => (e.receivedAt > m ? e.receivedAt : m),
-        "",
-      );
-      await active.meta.compareAndSetArchiveState(project, null, {
-        projectId: project,
-        version: 0,
-        archivedThrough: new Date(
-          Date.parse(max || "2024-01-01") + 1,
-        ).toISOString() as Timestamp,
-        seq: 1,
-      });
-      const service = new EventQueryService({ store: active, archive: store });
-      for (const order of ["asc", "desc"] as const)
-        for (const limit of [1, 3, 100]) {
-          const ids: string[] = [];
-          let cursor: Cursor | undefined;
-          for (let i = 0; i < 500; i++) {
-            const page = await service.listByIssue({
-              projectId: project,
-              order,
-              limit,
-              ...(cursor ? { cursor } : {}),
-            });
-            ids.push(...page.items.map((e) => e.eventId));
-            if (!page.hasMore) break;
-            cursor = page.nextCursor as Cursor;
-          }
-          expect(ids, JSON.stringify({ seed, order, limit })).toEqual(
-            expectedIds(all, { order }),
-          );
-        }
     }
   }, 120_000);
 
@@ -2467,6 +2387,22 @@ describe("native archive store (in memory)", () => {
   });
 });
 
+describe("native archive store behind the federation", () => {
+  // The archive tier behind the watermark, through the shared federation suite: gapless,
+  // duplicate-free pages in both orders, the archive skipped above the watermark, and archival
+  // moving the watermark between pages. Small files and row groups spread the rows over many.
+  federationSuite(async () => new MemoryActiveStore(), {
+    archive: async (clock) =>
+      (
+        await setup({
+          fileRows: 3,
+          parquet: { rowGroupRows: 2 },
+          now: () => Date.parse(clock.now()),
+        })
+      ).store,
+  });
+});
+
 describe("native archive store with the read cache", () => {
   // The whole contract again: appends, deletes, rewrites and expiry must show at once although
   // what lookups read is shared (the head is loaded per lookup).
@@ -2478,6 +2414,44 @@ describe("native archive store with the read cache", () => {
         (store as NativeArchiveStore).scanForSubject(needle),
     },
   );
+
+  it("keeps parsed manifests within the byte bound, counted at their heap estimate", async () => {
+    const rows = [0, 1, 2].map((n) => event(`m${n}`, iso(T0 + n * 1000)));
+    const batch = {
+      batchId: "m1",
+      dayRange: summarizeBatch(rows).dayRange,
+      rows,
+    };
+    // A parsed manifest is several times its Avro bytes; the cache must count the former.
+    const sized = await setup();
+    await sized.store.append(batch);
+    const manifestKeys = (await sized.keys()).filter(
+      (k) =>
+        k.includes("/metadata/") && k.endsWith(".avro") && !/snap-/.test(k),
+    );
+    expect(manifestKeys.length).toBeGreaterThan(0);
+    for (const key of manifestKeys) {
+      const raw = await bytesOf(sized.blobs, key);
+      const { entries } = await readManifest(raw);
+      expect(entries.length).toBeGreaterThan(0);
+      expect(parsedEntriesBytes(entries)).toBeGreaterThan(raw.byteLength);
+    }
+    const metadataGets = (gets: string[]) =>
+      gets.filter((k) => k.includes("/metadata/")).length;
+    const lookups = async (readCache: { maxBytes: number; ttlMs: number }) => {
+      const blobs = new CountingBlobs();
+      const { store } = await setup({ blobs, readCache });
+      await store.append(batch);
+      blobs.gets.length = 0;
+      for (let i = 0; i < 3; i++)
+        await store.getEvent(project, "m1" as EventId);
+      return metadataGets(blobs.gets);
+    };
+    // a roomy bound reads the manifest list and manifest once across three lookups
+    expect(await lookups({ maxBytes: 1 << 20, ttlMs: 60_000 })).toBe(2);
+    // a bound below one parsed manifest keeps nothing: each lookup reads them again
+    expect(await lookups({ maxBytes: 64, ttlMs: 60_000 })).toBe(6);
+  });
 
   it("reads a table's objects once across lookups, loads the head for each, and sees a commit at once", async () => {
     const blobs = new CountingBlobs();

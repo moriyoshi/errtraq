@@ -30,7 +30,8 @@
  * live vectors changed meanwhile is rewritten again, one whose vectors did not is reused.
  * Workers-safe.
  */
-import { type BlobStore, UnsupportedQueryError } from "@moriyoshi/errtraq-core";
+import type { BlobStore } from "@moriyoshi/errtraq-core";
+import { UnsupportedQueryError } from "@moriyoshi/errtraq-core/store";
 import type { IcebergRestCatalog } from "../catalog/client.js";
 import {
   CatalogCommitConflictError,

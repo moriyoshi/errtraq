@@ -20,24 +20,26 @@
  * Every object read is reported to the optional `trace`, which is how the tests assert pruning.
  * Workers-safe.
  */
+import type {
+  BlobStore,
+  Cursor,
+  EventId,
+  EventPage,
+  EventPosition,
+  EventQuery,
+  ProjectId,
+  StoredEvent,
+  Timestamp,
+} from "@moriyoshi/errtraq-core";
 import {
   BlobCorruptError,
-  type BlobStore,
-  type Cursor,
   decodeCursor,
-  type EventId,
-  type EventPage,
-  type EventPosition,
-  type EventQuery,
   encodeCursor,
   eventCursorScope,
   InvalidCursorError,
-  type ProjectId,
   pageLimit,
-  type StoredEvent,
-  type Timestamp,
   UnsupportedQueryError,
-} from "@moriyoshi/errtraq-core";
+} from "@moriyoshi/errtraq-core/store";
 import {
   type AsyncBuffer,
   type FileMetaData,
@@ -259,6 +261,49 @@ function headSnapshot(
   return { manifestList: snapshot["manifest-list"] };
 }
 
+/**
+ * What a parsed manifest keeps on the heap, which is several times its Avro bytes: each entry is
+ * objects, a `Map` per metrics column, `bigint`s and the bound buffers. The cache counts this, not
+ * the object's length, so its byte bound is a bound on memory and not only on what was read.
+ * An estimate (V8 object overheads vary), made to err high.
+ */
+export function parsedEntriesBytes(entries: readonly ManifestEntry[]): number {
+  const ENTRY = 640;
+  const MAP_SLOT = 96;
+  let total = 0;
+  for (const { dataFile: f } of entries) {
+    total += ENTRY + 2 * f.filePath.length;
+    for (const map of [
+      f.columnSizes,
+      f.valueCounts,
+      f.nullValueCounts,
+      f.nanValueCounts,
+      f.lowerBounds,
+      f.upperBounds,
+    ])
+      total += (map?.size ?? 0) * MAP_SLOT;
+    for (const bounds of [f.lowerBounds, f.upperBounds])
+      for (const value of bounds?.values() ?? []) total += value.byteLength;
+    total += f.keyMetadata?.byteLength ?? 0;
+    total += (f.splitOffsets?.length ?? 0) * 16;
+  }
+  return total;
+}
+
+/** The same estimate for a parsed manifest list (one small record per manifest, partition summaries included). */
+export function parsedManifestsBytes(
+  manifests: readonly ManifestFileMeta[],
+): number {
+  let total = 0;
+  for (const m of manifests) {
+    total += 512 + 2 * m.manifestPath.length;
+    for (const p of m.partitions ?? [])
+      total +=
+        128 + (p.lowerBound?.byteLength ?? 0) + (p.upperBound?.byteLength ?? 0);
+  }
+  return total;
+}
+
 /** The data files of the head snapshot that may hold a matching row, with their deletes. */
 export async function planFiles(
   ctx: ReadContext,
@@ -277,9 +322,10 @@ export async function planFiles(
     `manifest-list:${head.manifestList}`,
     async () => {
       const bytes = await readTraced(ctx, "manifest-list", head.manifestList);
+      const parsed = await readManifestList(bytes);
       return {
-        value: await readManifestList(bytes),
-        bytes: () => bytes.byteLength,
+        value: parsed,
+        bytes: () => parsedManifestsBytes(parsed.manifests),
       };
     },
   );
@@ -289,10 +335,8 @@ export async function planFiles(
   const entriesOf = (manifest: ManifestFileMeta) =>
     cached(ctx, `manifest:${manifest.manifestPath}`, async () => {
       const bytes = await readTraced(ctx, "manifest", manifest.manifestPath);
-      return {
-        value: (await readManifest(bytes)).entries,
-        bytes: () => bytes.byteLength,
-      };
+      const { entries } = await readManifest(bytes);
+      return { value: entries, bytes: () => parsedEntriesBytes(entries) };
     });
   const sequenceOf = (entry: ManifestEntry, manifest: ManifestFileMeta) =>
     entry.sequenceNumber ?? manifest.sequenceNumber;

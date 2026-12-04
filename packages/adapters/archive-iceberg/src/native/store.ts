@@ -10,21 +10,23 @@
  * (M6l2) rewrites the masked files and retires the vectors (`rewrite.ts`); `expireSnapshots`
  * removes old snapshots and the objects only they reached (`expire.ts`).
  */
-import {
-  type ArchiveRow,
-  type ArchiveStore,
-  archiveRow,
-  type BatchLimits,
-  type BlobStore,
-  type Day,
-  type EventId,
-  type EventPage,
-  type EventQuery,
-  type ProjectId,
-  type StoredEvent,
-  type Timestamp,
-  UnsupportedQueryError,
+import type {
+  ArchiveRow,
+  ArchiveStore,
+  BatchLimits,
+  BlobStore,
+  Day,
+  EventId,
+  EventPage,
+  EventQuery,
+  ProjectId,
+  StoredEvent,
+  Timestamp,
 } from "@moriyoshi/errtraq-core";
+import {
+  archiveRow,
+  UnsupportedQueryError,
+} from "@moriyoshi/errtraq-core/store";
 import { parquetReadObjects } from "hyparquet/src/index.js";
 import type { IcebergRestCatalog } from "../catalog/client.js";
 import { CatalogNotFoundError } from "../catalog/errors.js";

@@ -19,7 +19,8 @@
  * us); `assert-ref-snapshot-id` keeps a late-applied earlier attempt from applying twice.
  * Workers-safe.
  */
-import { type BlobStore, UnsupportedQueryError } from "@moriyoshi/errtraq-core";
+import type { BlobStore } from "@moriyoshi/errtraq-core";
+import { UnsupportedQueryError } from "@moriyoshi/errtraq-core/store";
 import type { IcebergRestCatalog } from "../catalog/client.js";
 import {
   CatalogCommitConflictError,

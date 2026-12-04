@@ -103,9 +103,11 @@ export type ScenarioArchive = (clock: FakeClock) => Promise<ArchiveStore>;
 export async function freshScenario(
   factory: () => Promise<ActiveStore>,
   archive?: ScenarioArchive,
+  seeding: { old?: number; overflowIndex?: number; maxRows?: number } = {},
 ): Promise<Scenario> {
   const clock = new FakeClock(NOW);
   return scenario(factory, {
+    ...seeding,
     clock,
     ...(archive ? { archive: await archive(clock) } : {}),
   });
