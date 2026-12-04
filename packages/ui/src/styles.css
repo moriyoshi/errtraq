@@ -568,7 +568,6 @@ select {
 .frames-toggle {
   display: inline-block;
   margin-top: 0.5rem;
-  padding: 0.2rem 0.5rem;
   font-size: 0.85rem;
   color: var(--muted);
 }
