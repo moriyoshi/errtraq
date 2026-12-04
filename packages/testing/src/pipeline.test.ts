@@ -263,6 +263,66 @@ describe("in-process ingest pipeline", () => {
     ).toHaveLength(1);
   });
 
+  it("splits an oversized group where the store says its prefix fits, in order, and records every event once", async () => {
+    const c = await setup({ recordMode: "grouped" });
+    const deliveries: Delivery[] = [];
+    for (let n = 0; n < 10; n++) {
+      const value = await normalizeEvent(
+        c.project.project.id,
+        id(900 + n) as EventId,
+        c.clock.now(),
+        { message: "same issue" },
+      );
+      deliveries.push({
+        id: String(n),
+        topic: "record",
+        attempt: 1,
+        message: {
+          key: value.event.eventId,
+          groupKey: value.event.issueId,
+          body: JSON.parse(JSON.stringify({ version: 1, ...value })),
+        },
+      });
+    }
+    const original = c.store.recordEvents.bind(c.store);
+    // The store fits at most 4 events per request and says so with a prefix hint.
+    const sizes: number[] = [];
+    vi.spyOn(c.store, "recordEvents").mockImplementation(async (group) => {
+      sizes.push(group.length);
+      if (group.length > 4) throw new RecordGroupTooLarge(group.length, 4);
+      return original(group);
+    });
+    const handler = new RecordHandler({
+      store: c.store,
+      blobs: c.blobs,
+      logger: c.logger,
+    });
+    expect(
+      (await handler.handle(deliveries)).every((x) => x.action === "ack"),
+    ).toBe(true);
+    // Greedy packing by the hint (10 -> 4 + 6 -> 4 + 2), not blind halving.
+    expect(sizes).toEqual([10, 4, 6, 4, 2]);
+    expect(
+      (
+        await c.store.issues.get(
+          c.project.project.id,
+          deliveries[0]?.message.groupKey as never,
+        )
+      )?.count,
+    ).toBe(10);
+    // A bogus hint falls back to halving.
+    sizes.length = 0;
+    vi.mocked(c.store.recordEvents).mockImplementation(async (group) => {
+      sizes.push(group.length);
+      if (group.length > 4) throw new RecordGroupTooLarge(group.length, 99);
+      return original(group);
+    });
+    expect(
+      (await handler.handle(deliveries)).every((x) => x.action === "ack"),
+    ).toBe(true);
+    expect(sizes).toEqual([10, 5, 2, 3, 5, 2, 3]);
+  });
+
   it("logs a bounded error class, never the message, when the store fails a record write", async () => {
     const c = await setup({ recordMode: "grouped" });
     const value = await normalizeEvent(

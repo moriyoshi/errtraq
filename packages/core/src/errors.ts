@@ -26,7 +26,15 @@ export class ConflictError extends Error {
 /** The group cannot fit one atomic store request; no writes were attempted. */
 export class RecordGroupTooLarge extends Error {
   override name = "RecordGroupTooLarge";
-  constructor(readonly groupLength: number) {
+  /**
+   * `fitCount` is an optional hint: the store measured the group and found that its first
+   * `fitCount` inputs (1 <= fitCount < groupLength) fit one request, so a caller can split there
+   * rather than blindly in half. Without it the caller halves.
+   */
+  constructor(
+    readonly groupLength: number,
+    readonly fitCount?: number,
+  ) {
     super(
       `Record group of ${groupLength} exceeds the store transaction budget`,
     );

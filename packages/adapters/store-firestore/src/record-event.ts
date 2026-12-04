@@ -18,6 +18,11 @@ import {
   FirestoreDocumentTooLargeError,
 } from "@moriyoshi/errtraq-firestore-rest";
 import { assertDocumentSize, create, entityData, set } from "./base.js";
+import {
+  COMMIT_BUDGET_BYTES,
+  commitBytes,
+  measuringTransaction,
+} from "./commit-size.js";
 import { eventFields, eventPath } from "./events.js";
 import { issueFields, issuePath, issuePointerPath } from "./issues.js";
 import { statsWrites } from "./stats.js";
@@ -112,7 +117,9 @@ async function recordGroupInTransaction(
     const results: RecordResult[] = [];
     let inserted = 0;
     const insertedEvents: StoredEvent[] = [];
-    for (const { occurrence, event } of group) {
+    // The group position of each inserted event, to turn an event count into a group prefix.
+    const insertedAt: number[] = [];
+    for (const [position, { occurrence, event }] of group.entries()) {
       const existing = stored.get(event.eventId);
       if (seen.has(event.eventId)) {
         const owner =
@@ -159,6 +166,7 @@ async function recordGroupInTransaction(
       issue = current;
       inserted++;
       insertedEvents.push(event);
+      insertedAt.push(position);
       writes.push(
         create(
           eventPath(projectId, event.eventId),
@@ -177,19 +185,21 @@ async function recordGroupInTransaction(
     if (inserted === 0 || !issue) return results;
     const issueDocument = issueFields(issue);
     assertDocumentSize(pathOfIssue, issueDocument);
-    writes.push(
+    const eventWrites = [...writes];
+    const issueWrites: Write[] = [
       created
         ? create(pathOfIssue, issueDocument)
         : set(pathOfIssue, issueDocument),
-    );
+    ];
     if (created)
-      writes.push(
+      issueWrites.push(
         set(
           issuePointerPath(projectId, issueId),
           encodeFields({ issueId, projectId }),
         ),
       );
     writes.push(
+      ...issueWrites,
       ...(await statsWrites(
         tx,
         projectId,
@@ -197,10 +207,38 @@ async function recordGroupInTransaction(
         statsIncrements(insertedEvents),
       )),
     );
+    // Byte-aware grouping: measure the whole request before sending it. A single inserted event
+    // is left to the client's own check (its behavior is unchanged). When several do not fit,
+    // find the longest group prefix that does and report it, so the caller splits there and
+    // commits contiguous, in-order requests that each stay under the budget.
+    if (
+      insertedEvents.length > 1 &&
+      commitBytes(writes) > COMMIT_BUDGET_BYTES
+    ) {
+      let fit: number | undefined;
+      for (
+        let n = insertedEvents.length - 1;
+        n >= 1 && fit === undefined;
+        n--
+      ) {
+        const prefix = [
+          ...eventWrites.slice(0, n),
+          ...issueWrites,
+          ...(await statsWrites(
+            measuringTransaction,
+            projectId,
+            issueId,
+            statsIncrements(insertedEvents.slice(0, n)),
+          )),
+        ];
+        // The next inserted event's position bounds the prefix: duplicates before it are free.
+        if (commitBytes(prefix) <= COMMIT_BUDGET_BYTES) fit = insertedAt[n];
+      }
+      throw new RecordGroupTooLarge(group.length, fit);
+    }
     try {
-      // The wire body includes its token and request overhead. Reserve 1 MiB for the service's
-      // undocumented index accounting; this margin cannot prove the transaction fits.
-      await tx.commit(writes, 9 * 1024 * 1024);
+      // The wire body includes its token and request overhead; see COMMIT_BUDGET_BYTES.
+      await tx.commit(writes, COMMIT_BUDGET_BYTES);
     } catch (error) {
       if (error instanceof FirestoreCommitTooLargeError)
         throw new RecordGroupTooLarge(group.length);

@@ -317,7 +317,15 @@ export class RecordHandler {
                     );
                   throw error;
                 }
-                const middle = Math.floor(part.length / 2);
+                // Split where the store measured the first request to fit; otherwise halve.
+                const hint = error.fitCount;
+                const middle =
+                  hint !== undefined &&
+                  Number.isInteger(hint) &&
+                  hint >= 1 &&
+                  hint < part.length
+                    ? hint
+                    : Math.floor(part.length / 2);
                 await record(part.slice(0, middle));
                 await record(part.slice(middle));
               }
