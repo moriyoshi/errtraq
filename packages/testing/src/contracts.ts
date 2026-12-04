@@ -554,6 +554,92 @@ export function activeStoreContract(
           s.issues.list({ projectId: project, sort: "count", from: t(1) }),
         ).rejects.toBeInstanceOf(UnsupportedQueryError);
     });
+    it("searches issue titles and culprits by free text when textSearch is declared", async () => {
+      const s = await factory();
+      if (!s.capabilities.textSearch) return;
+      const add = (
+        fingerprint: string,
+        time: number,
+        title: string,
+        culprit: string,
+        projectId = project,
+      ) =>
+        record(s, {
+          ...occurrence(`text-${fingerprint}`, time, fingerprint),
+          projectId,
+          title,
+          culprit,
+        });
+      await add(
+        "ta",
+        1,
+        "TypeError: Cannot read properties of undefined",
+        "app/checkout.js in submitOrder",
+      );
+      await add(
+        "tb",
+        2,
+        "ValueError: needle not found",
+        "lib/search.py in lookup",
+      );
+      await add("tc", 3, "Timeout", "worker/needle.js in run");
+      await add("td", 4, "ValueError: needle elsewhere", "x", otherProject);
+      const ids = async (text: string, extra: Record<string, unknown> = {}) =>
+        (
+          await s.issues.list({
+            projectId: project,
+            sort: "lastSeen",
+            text,
+            ...extra,
+          })
+        ).items.map((i) => i.id);
+      // A word of the title or of the culprit, in any case, within the project only.
+      expect(await ids("needle")).toEqual(["tc", "tb"]);
+      expect(await ids("NEEDLE")).toEqual(["tc", "tb"]);
+      expect(await ids("checkout")).toEqual(["ta"]);
+      // Every word must match, each in either field.
+      expect(await ids("needle worker")).toEqual(["tc"]);
+      expect(await ids("valueerror lookup")).toEqual(["tb"]);
+      expect(await ids("needle nomatchword")).toEqual([]);
+      // Only the characters of words count: the store's own operators are inert.
+      expect(await ids('needle -worker "')).toEqual(["tc"]);
+      expect(await ids("+needle* (valueerror)")).toEqual(["tb"]);
+      // It combines with the other filters and the sort.
+      await s.issues.update(project, "tc" as IssueId, { status: "resolved" });
+      expect(await ids("needle", { status: "unresolved" })).toEqual(["tb"]);
+      expect(await ids("needle", { status: "resolved" })).toEqual(["tc"]);
+      expect(await ids("needle", { sort: "firstSeen" })).toEqual(["tc", "tb"]);
+      // Text with no word is rejected, never ignored.
+      for (const text of [" ", "+-*()", '"'])
+        await expect(ids(text)).rejects.toBeInstanceOf(UnsupportedQueryError);
+      // Pages carry the search: the cursor belongs to the text it was issued for.
+      const first = await s.issues.list({
+        projectId: project,
+        sort: "lastSeen",
+        text: "needle",
+        limit: 1,
+      });
+      expect(first.items.map((i) => i.id)).toEqual(["tc"]);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await s.issues.list({
+        projectId: project,
+        sort: "lastSeen",
+        text: "needle",
+        limit: 1,
+        ...(first.nextCursor ? { cursor: first.nextCursor } : {}),
+      });
+      expect(second.items.map((i) => i.id)).toEqual(["tb"]);
+      expect(second.nextCursor).toBeNull();
+      await expect(
+        s.issues.list({
+          projectId: project,
+          sort: "lastSeen",
+          text: "checkout",
+          limit: 1,
+          ...(first.nextCursor ? { cursor: first.nextCursor } : {}),
+        }),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+    });
     it("orders and pages issue events, scans exclusively before cutoff with a limit, and deletes only specified ids", async () => {
       const s = await factory();
       for (const e of [

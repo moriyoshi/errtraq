@@ -38,12 +38,18 @@ locals {
       lookup(local.ui_vars, id, {}),
     )
   }
+  # A Worker with a Hyperdrive binding talks to MySQL through mysql2, which needs the Node.js
+  # built-ins (net, tls, crypto, ...) that the `nodejs_compat` flag provides.
+  compatibility_flags = {
+    for id, fn in var.functions : id => length(fn.hyperdrive) == 0 ? [] : ["nodejs_compat"]
+  }
   # Plain-text variables and resource bindings; secret_text bindings are deliberately absent (see
   # keep_bindings on the script).
   bindings = {
     for id, fn in var.functions : id => concat(
       [for name in sort(keys(local.vars[id])) : { type = "plain_text", name = name, text = local.vars[id][name] }],
       [for name in sort(keys(fn.d1)) : { type = "d1", name = name, id = fn.d1[name] }],
+      [for name in sort(keys(fn.hyperdrive)) : { type = "hyperdrive", name = name, id = fn.hyperdrive[name] }],
       [for name in sort(keys(fn.r2)) : { type = "r2_bucket", name = name, bucket_name = fn.r2[name] }],
       [for name in sort(keys(fn.queues)) : { type = "queue", name = name, queue_name = fn.queues[name] }],
       # The Worker answers the navigations to application routes with the shell through this binding.
@@ -55,15 +61,16 @@ locals {
 # Terraform: the operator sets each secret_text binding named in `secret_names` with the Workers
 # API or dashboard, and keep_bindings stops the next apply from removing it.
 resource "cloudflare_workers_script" "function" {
-  for_each           = var.functions
-  account_id         = var.account_id
-  script_name        = local.script_names[each.key]
-  main_module        = "index.mjs"
-  content_file       = each.value.artifact
-  content_sha256     = filesha256(each.value.artifact)
-  compatibility_date = var.compatibility_date
-  bindings           = local.bindings[each.key]
-  keep_bindings      = ["secret_text"]
+  for_each            = var.functions
+  account_id          = var.account_id
+  script_name         = local.script_names[each.key]
+  main_module         = "index.mjs"
+  content_file        = each.value.artifact
+  content_sha256      = filesha256(each.value.artifact)
+  compatibility_date  = var.compatibility_date
+  compatibility_flags = local.compatibility_flags[each.key]
+  bindings            = local.bindings[each.key]
+  keep_bindings       = ["secret_text"]
   # Static assets (the web UI) of the API Worker. Cloudflare answers a file request from the assets
   # without running the Worker, except for the run_worker_first routes (the API and the internal
   # routes, which no file may shadow). A request that matches no file runs the Worker, which serves

@@ -62,3 +62,8 @@ no `serverName` and no check of the legacy per-instance CN, because the driver d
 
 As for PostgreSQL, Cloud SQL stacks default to two instances per function, and the MySQL adapter's pool allows four
 connections per instance. Compare functions times max instances times pool size with the tier's `max_connections`.
+
+## Issue search
+
+The MySQL store serves free text in the issue list's `query=`, backed by a FULLTEXT index that migration 11 adds (it
+rebuilds the `issues` table once). See [issue search](/docs/adapters#issue-search).

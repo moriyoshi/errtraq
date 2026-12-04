@@ -23,6 +23,16 @@ credential.
   database. Placement (`primary_location_hint`, `jurisdiction`) is immutable in practice; choose it
   at creation. The schema is not Terraform's: the bootstrap role's `store.migrate()` creates it.
   Read replication is left to the provider default.
+* `hyperdrive`: one Hyperdrive configuration named `<stack>-store` in front of an existing MySQL server, for the
+  `mysql` store's `hyperdrive` mode, built from
+  [`cloudflare_hyperdrive_config`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/hyperdrive_config)
+  (provider 5.29.0 schema: required `account_id`, `name` and `origin` with `scheme`, `database`, `user` and the
+  sensitive `password`; optional `host`, `port`, `caching`, `origin_connection_limit`). The origin password is the
+  sensitive variable `origin_password` (never a stack-file value; the provider keeps it in state), the scheme is `mysql`,
+  and `caching.disabled` is always `true`: Hyperdrive would otherwise serve `SELECT`s from a 60 second cache that writes
+  do not invalidate, which breaks compare-and-set. Output `hyperdrive_id` (the identifier a Worker `hyperdrive` binding
+  needs). No `policies` output: a Worker either has the binding or not. The `worker-app` module attaches the binding and
+  adds the `nodejs_compat` flag to exactly the Workers that have one.
 * `queues`: one queue per physical key named `<stack>-<key>` (underscores become hyphens), plus a
   dead-letter queue `<stack>-<key>-dlq` when `dlq_enabled`. Built from
   [`cloudflare_queue`](https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs/resources/queue)

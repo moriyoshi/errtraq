@@ -23,7 +23,8 @@ pre-release software. Use a disposable account or zone first.
 - **Direct recording only.** Cloudflare Queues give no ordering guarantee, so the grouped record mode and the `record`
   role are rejected when the stack is validated. See [record modes](/docs/concepts/record-modes).
 - **D1 for the store and the KV.** They are two databases. The KV is D1 and not Workers KV, because Workers KV cannot
-  count atomically.
+  count atomically. The store can instead be an existing MySQL database reached through Hyperdrive; see
+  [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive).
 - **Bindings, not IAM.** A Worker either has a D1, R2 or Queue binding or it does not, so access is whole-resource. The
   stack decides which Workers receive which bindings.
 - **Secrets are not Terraform inputs.** You set each secret on its Worker yourself after the apply; no secret value

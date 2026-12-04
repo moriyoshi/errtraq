@@ -1,0 +1,84 @@
+---
+title: MySQL through Hyperdrive
+description: Use an existing MySQL database as the store of a Cloudflare Workers stack, through a Hyperdrive configuration.
+---
+
+The Workers stack normally keeps the store in D1. The MySQL helper has one more mode, `hyperdrive`, for a MySQL 8.4 or
+later database that you already run and that Cloudflare can reach over the Internet (RDS, Aurora, Cloud SQL, PlanetScale
+and so on, with TLS). [Hyperdrive](https://developers.cloudflare.com/hyperdrive/) is Cloudflare's connection pooler: the
+Workers connect to it, and it keeps the connections to your database. `stacks/cloudflare-hyperdrive.ts` is the example.
+
+```ts
+import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
+
+variables: {
+  mysql_password: { type: "string", sensitive: true },
+},
+store: mysql({
+  mode: "hyperdrive",
+  accountId: "<cloudflare account id>",
+  origin: {
+    host: "<database host name or IP address>",
+    port: 3306, // the default
+    database: "errtraq",
+    user: "errtraq",
+    password: variable("mysql_password"),
+  },
+  originConnectionLimit: 20, // optional; at least 5, below the server's max_connections
+}),
+```
+
+## What is created
+
+- The `hyperdrive` Terraform module creates one `cloudflare_hyperdrive_config` named `<stack>-store`. The password comes
+  from the sensitive variable (`TF_VAR_mysql_password`): it is never a value in the stack file. The provider keeps it in
+  the Terraform state, so protect the state like a secret store.
+- **Query caching is switched off, and the module does not let you turn it on.** Hyperdrive otherwise answers `SELECT`
+  statements from a cache for 60 seconds, and writes do not invalidate it: the store would read stale issues and compare
+  and set on stale versions.
+- Every Worker that holds the store gets the Hyperdrive binding `ERRTRAQ_STORE_HYPERDRIVE`, and only those Workers get
+  the `nodejs_compat` compatibility flag, which the `mysql2` driver needs (version 3.13.0 or later, with `disableEval`).
+  The Worker reads the binding's host, port, user, password and database each time it connects.
+- One MySQL user serves every Worker, because Hyperdrive holds the only credential. Give it the privileges the store
+  needs on that database, and no more. A per-role user is not available in this mode.
+
+## Behind a pooler
+
+Hyperdrive pools in transaction mode, so nothing may depend on state that outlives a statement. In this mode the store:
+
+- **opens a connection from the binding when a statement or transaction starts and closes it when it ends.** A Worker
+  may not reuse a connection across requests, and Hyperdrive keeps the connections to your database, so this is cheap.
+- **sets no session variable.** The other MySQL modes set the isolation level, a strict `sql_mode` and timeouts on each
+  connection; here the server defaults apply. Correctness never needed them: every write that must be serialized takes a
+  row lock first and every compare-and-set is a conditional statement. The one difference is the default `REPEATABLE
+  READ` isolation, which takes gap locks, so two writers can deadlock where `READ COMMITTED` would not; the store
+  already retries a deadlock victim.
+- **reads the matched rows of an `UPDATE` from the server's `Rows matched` message** instead of relying on the
+  `CLIENT_FOUND_ROWS` handshake flag, which a proxy may not forward. A response without that message fails the
+  statement with a clear error, never a wrong count.
+- **does not migrate.** The migration lock is a session-scoped `GET_LOCK`, which a transaction-mode pooler cannot keep on
+  one connection. `POST /_errtraq/migrate` on the bootstrap Worker therefore only checks that the schema is at the
+  version this release needs, and fails with the two versions if it is not.
+
+Hyperdrive documents transaction-mode pooling and the lock and `SET` behaviour for PostgreSQL; it does not state the
+MySQL behaviour. The choices above hold for any pooling behaviour, but the combination has not run against a real
+Hyperdrive and database: (verify) before relying on it.
+
+## Migrating the schema
+
+Create and upgrade the schema over a direct connection, with a standalone stack (or any Node.js platform) that selects the
+same database with `mysql(variable(...))`, then run:
+
+```sh
+errtraq migrate --stack <direct-mysql-stack.ts>
+```
+
+Run it again after every upgrade of errtraq that changes the schema, before you deploy the Workers. The bootstrap Worker
+(`errtraq bootstrap --remote`) then finds the schema current and creates the first organization, project and DSN as usual.
+Migration 11 adds the issue search index and rebuilds the `issues` table once: see [issue search](/docs/adapters#issue-search).
+
+## Limits
+
+- The database must be reachable from Cloudflare over the Internet with TLS (Hyperdrive refuses plain text). Private
+  networks need Cloudflare's own tunnel or VPC services, which this module does not configure.
+- A Worker may hold six open connections at once, and Hyperdrive has a 60 second statement timeout.

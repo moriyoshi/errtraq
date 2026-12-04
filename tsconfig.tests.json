@@ -290,6 +290,9 @@
       "@moriyoshi/errtraq-store-sql/mysql/stack": [
         "packages/adapters/store-sql/src/mysql-stack.ts"
       ],
+      "@moriyoshi/errtraq-store-sql/mysql/hyperdrive": [
+        "packages/adapters/store-sql/src/mysql-hyperdrive.ts"
+      ],
       "@moriyoshi/errtraq-store-sql/d1": [
         "packages/adapters/store-sql/src/d1.ts"
       ],

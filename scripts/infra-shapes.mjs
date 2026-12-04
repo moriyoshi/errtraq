@@ -33,6 +33,7 @@ export const captureRuns = {
   "cloud-run-app": "functions_triggers_and_urls",
   "artifact-registry": "repository",
   d1: "disposable_permits_teardown",
+  hyperdrive: "config_and_outputs",
   queues: "queues_and_consumers",
   r2: "disposable_permits_teardown",
   "r2-data-catalog": "disposable_permits_teardown",

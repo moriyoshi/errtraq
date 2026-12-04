@@ -1,6 +1,7 @@
+import { UnsupportedQueryError } from "@moriyoshi/errtraq-core";
 import { CompiledQuery, MysqlDialect, sql } from "kysely";
 import mysql from "mysql2";
-import type { SqlStoreDialect, SqlValues } from "./dialect.js";
+import type { SqlStoreDialect, SqlTextSearch, SqlValues } from "./dialect.js";
 import type { SqlDatabase } from "./schema.js";
 
 /**
@@ -69,6 +70,13 @@ export function mysqlPoolConfig(
     queueLimit: 64,
     connectTimeout: 5000,
     idleTimeout: 10000,
+    ...mysqlWireOptions(options),
+  };
+}
+
+/** How values travel and what a result means; shared by every way of connecting. */
+export function mysqlWireOptions(options: MysqlPoolOptions = {}) {
+  return {
     multipleStatements: false,
     flags: [options.foundRows === false ? "-FOUND_ROWS" : "+FOUND_ROWS"],
     typeCast: mysqlTypeCast,
@@ -100,6 +108,94 @@ export function mysqlDialect(
     },
   });
 }
+
+/** The InnoDB full-text index over the issues' title and culprit (migration step 11). */
+export const ISSUE_SEARCH_COLUMN = "search_text";
+export const ISSUE_SEARCH_INDEX = "issues_search";
+/** `innodb_ft_min_token_size` default: a shorter word is not indexed, so it cannot be searched. */
+const FULLTEXT_MIN_WORD = 3;
+/**
+ * InnoDB's built-in stop words (`INFORMATION_SCHEMA.INNODB_FT_DEFAULT_STOPWORD`, 8.4); a stop word
+ * is not indexed either. Those shorter than the minimum word length are covered by it.
+ */
+const FULLTEXT_STOPWORDS = new Set([
+  "about",
+  "are",
+  "com",
+  "for",
+  "from",
+  "how",
+  "that",
+  "the",
+  "this",
+  "was",
+  "what",
+  "when",
+  "where",
+  "who",
+  "will",
+  "with",
+  "und",
+  "www",
+]);
+
+/**
+ * Free-text search over `title` and `culprit` with a FULLTEXT index on a stored generated column
+ * that concatenates them from the issue document, so no writer has to keep it in step (and a
+ * document edited by another tool cannot drift from it). The column has a case- and
+ * accent-insensitive collation, unlike the byte-wise collation of the document itself.
+ *
+ * The query is `MATCH ... AGAINST (? IN BOOLEAN MODE)` with `+word*` for each word: every word
+ * must be present, as a word or the start of one. Boolean-mode operators cannot be injected: the
+ * words come from `issueSearchWords` (letters, digits and underscores only), and the text is a
+ * bound parameter besides. A word InnoDB cannot index (shorter than three characters, or a stop
+ * word) is rejected, because it would silently match nothing.
+ */
+export const mysqlTextSearch: SqlTextSearch = {
+  async createIndex(db) {
+    const count = async (query: { rows: { n: number }[] }) =>
+      Number(query.rows[0]?.n ?? 0) > 0;
+    const hasColumn = async () =>
+      count(
+        await sql<{
+          n: number;
+        }>`select count(*) as n from information_schema.columns where table_schema = database() and table_name = 'issues' and column_name = ${ISSUE_SEARCH_COLUMN}`.execute(
+          db,
+        ),
+      );
+    const hasIndex = async () =>
+      count(
+        await sql<{
+          n: number;
+        }>`select count(*) as n from information_schema.statistics where table_schema = database() and table_name = 'issues' and index_name = ${ISSUE_SEARCH_INDEX}`.execute(
+          db,
+        ),
+      );
+    if (!(await hasColumn()))
+      // STORED, not VIRTUAL: InnoDB cannot put a FULLTEXT index on a virtual column. Adding it
+      // rebuilds the table (ALGORITHM=COPY) and fills every existing row.
+      await sql
+        .raw(
+          `alter table \`issues\` add column \`${ISSUE_SEARCH_COLUMN}\` longtext character set utf8mb4 collate utf8mb4_0900_ai_ci generated always as (concat_ws(' ', json_unquote(json_extract(\`data\`, '$.title')), json_unquote(json_extract(\`data\`, '$.culprit')))) stored`,
+        )
+        .execute(db);
+    if (!(await hasIndex()))
+      await sql
+        .raw(
+          `create fulltext index \`${ISSUE_SEARCH_INDEX}\` on \`issues\` (\`${ISSUE_SEARCH_COLUMN}\`)`,
+        )
+        .execute(db);
+  },
+  predicate(words) {
+    for (const word of words)
+      if ([...word].length < FULLTEXT_MIN_WORD || FULLTEXT_STOPWORDS.has(word))
+        throw new UnsupportedQueryError(
+          `Search word "${word}" cannot be searched (words need at least ${FULLTEXT_MIN_WORD} characters and must not be common words)`,
+        );
+    const against = words.map((word) => `+${word}*`).join(" ");
+    return sql<boolean>`match(${sql.ref(ISSUE_SEARCH_COLUMN)}) against (${against} in boolean mode)`;
+  },
+};
 
 function bucketOf(key: string): number {
   // FNV-1a over UTF-16 code units: stable across processes, which is all a lock bucket needs.
@@ -143,6 +239,7 @@ export const mysqlStoreDialect: SqlStoreDialect = {
   kind: "mysql",
   // The text protocol has no 65535-placeholder limit, but statements stay small like Postgres.
   maxParameters: 1000,
+  textSearch: mysqlTextSearch,
   keyType: sql`varbinary(255)`,
   jsonType: sql`longtext character set utf8mb4 collate utf8mb4_0900_bin`,
   integerType: "bigint",

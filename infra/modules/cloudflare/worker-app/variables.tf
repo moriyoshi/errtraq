@@ -44,11 +44,12 @@ variable "functions" {
     }))
     vars         = optional(map(string), {})
     d1           = optional(map(string), {})
+    hyperdrive   = optional(map(string), {})
     r2           = optional(map(string), {})
     queues       = optional(map(string), {})
     secret_names = optional(list(string), [])
   }))
-  description = "Workers keyed by physical function id: roles, HTTP exposure, the uploaded ES module (artifact path), limits, plain-text variables and the D1, R2 and queue bindings (binding name to database id, bucket name and queue name). secret_names lists the secret_text bindings the operator sets outside Terraform."
+  description = "Workers keyed by physical function id: roles, HTTP exposure, the uploaded ES module (artifact path), limits, plain-text variables and the D1, Hyperdrive, R2 and queue bindings (binding name to database id, Hyperdrive configuration id, bucket name and queue name). secret_names lists the secret_text bindings the operator sets outside Terraform."
   validation {
     condition = length(var.functions) > 0 && alltrue([for id, fn in var.functions :
       can(regex("^[a-z][a-z0-9_-]{0,19}$", id)) &&
@@ -62,16 +63,16 @@ variable "functions" {
   }
   validation {
     condition = alltrue(flatten([for id, fn in var.functions : [
-      for name in concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names) : can(regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$", name))
+      for name in concat(keys(fn.vars), keys(fn.d1), keys(fn.hyperdrive), keys(fn.r2), keys(fn.queues), fn.secret_names) : can(regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$", name))
     ]]))
     error_message = "Binding names must be identifiers of at most 64 characters."
   }
   validation {
     condition = alltrue([for id, fn in var.functions :
-      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names)) == length(distinct(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names))) &&
-      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.r2), keys(fn.queues), fn.secret_names)) <= 128
+      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.hyperdrive), keys(fn.r2), keys(fn.queues), fn.secret_names)) == length(distinct(concat(keys(fn.vars), keys(fn.d1), keys(fn.hyperdrive), keys(fn.r2), keys(fn.queues), fn.secret_names))) &&
+      length(concat(keys(fn.vars), keys(fn.d1), keys(fn.hyperdrive), keys(fn.r2), keys(fn.queues), fn.secret_names)) <= 128
     ])
-    error_message = "A Worker's binding names must be distinct and at most 128 in all (variables, secrets, D1, R2 and queue bindings)."
+    error_message = "A Worker's binding names must be distinct and at most 128 in all (variables, secrets, D1, Hyperdrive, R2 and queue bindings)."
   }
   validation {
     condition = alltrue([for id, fn in var.functions :

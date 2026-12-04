@@ -31,7 +31,7 @@ it("selects an external MySQL database through a secret reference", async () => 
     runtimes: ["node"],
     capabilities: {
       recordEvents: true,
-      textSearch: false,
+      textSearch: true,
       deleteStrategy: "explicit",
     },
   });

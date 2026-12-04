@@ -6,7 +6,35 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-const LATEST_VERSION = 10;
+export const LATEST_VERSION = 11;
+
+/**
+ * Check, without changing anything, that the schema is exactly at this code's version. For a
+ * connection that cannot take part in a migration (no session-scoped lock is safe through a
+ * transaction-mode pooler): a schema that is behind, ahead or missing is reported as an error
+ * naming the versions, never repaired.
+ */
+export async function assertSchemaCurrent(db: SqlDatabase): Promise<void> {
+  let found = 0;
+  try {
+    const latest = await db
+      .selectFrom("schema_version")
+      .select("version")
+      .orderBy("version", "desc")
+      .executeTakeFirst();
+    found = Number(latest?.version ?? 0);
+  } catch {
+    // No version table: the database has not been migrated (or cannot be read).
+  }
+  if (found > LATEST_VERSION)
+    throw new UnsupportedSchemaVersionError(
+      `Unsupported schema version ${found}`,
+    );
+  if (found < LATEST_VERSION)
+    throw new Error(
+      `The database schema is at version ${found} and this code needs version ${LATEST_VERSION}: migrate it over a direct connection (see the Hyperdrive page of the documentation)`,
+    );
+}
 
 /** Apply numbered migrations transactionally; reject databases newer than this code. */
 export async function migrate(
@@ -172,6 +200,15 @@ async function migrateLocked(
             .where("pk", "=", row.pk)
             .execute();
         }
+      },
+    },
+    {
+      version: 11,
+      // Issue free-text search: an engine with a text index (MySQL FULLTEXT) adds its column and
+      // index; every other engine has none and this step changes nothing (its `textSearch`
+      // capability stays false). Cloudflare D1 runs the same step in d1/migrate.ts.
+      run: async (db: SqlDatabase) => {
+        await dialect.textSearch?.createIndex(db);
       },
     },
   ];

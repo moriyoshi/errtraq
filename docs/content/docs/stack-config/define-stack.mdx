@@ -107,7 +107,7 @@ Examples: `stacks/aws-elasticache-durable.ts` (ElastiCache plus DynamoDB) and `s
   mode with `mode: "iam"` and optional `adminSecret`. See [private database](/docs/aws/private-database).
 - **DynamoDB** (`dynamoStore()`): the default for the AWS example stacks.
 - **Firestore** (`firestoreStore()`): the default for the Google Cloud example stacks.
-- **MySQL** and **libSQL** (`mysql(...)`, `libsql(...)`): external databases you run, mainly for the standalone and Kubernetes platforms.
+- **MySQL** and **libSQL** (`mysql(...)`, `libsql(...)`): external databases you run, mainly for the standalone and Kubernetes platforms. MySQL also runs on Cloudflare Workers through Hyperdrive (`mysql({ mode: "hyperdrive", ... })`; see [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) and is the one store that serves free-text [issue search](/docs/adapters#issue-search).
 - **D1** (`d1Store(...)`): the Cloudflare Workers store.
 
 {/* TODO(docs): per-adapter option tables for sqlite, postgres, dynamoStore, sqsQueue, s3Blob and dynamoKv. */}

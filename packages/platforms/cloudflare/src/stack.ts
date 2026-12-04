@@ -504,14 +504,19 @@ type Fn = DeploymentFunction<Settings>;
 /** Binding groups of a script; the module renders each as the matching provider binding type. */
 const PLATFORM_GROUPS = {
   d1: "d1",
+  hyperdrive: "hyperdrive",
   r2: "r2",
   queue: "queues",
 } as const;
 function bindingGroups(
   fn: Fn,
-): Record<"d1" | "r2" | "queues", Record<string, InfraValue>> {
-  const groups: Record<"d1" | "r2" | "queues", Record<string, InfraValue>> = {
+): Record<"d1" | "hyperdrive" | "r2" | "queues", Record<string, InfraValue>> {
+  const groups: Record<
+    "d1" | "hyperdrive" | "r2" | "queues",
+    Record<string, InfraValue>
+  > = {
     d1: {},
+    hyperdrive: {},
     r2: {},
     queues: {},
   };
@@ -609,6 +614,7 @@ function functionInput(
     Object.keys(vars).length +
     secrets.length +
     Object.keys(groups.d1).length +
+    Object.keys(groups.hyperdrive).length +
     Object.keys(groups.r2).length +
     Object.keys(groups.queues).length;
   if (total > MAX_BINDINGS)
@@ -624,6 +630,10 @@ function functionInput(
     exposure: exposureInput(fn, config),
     vars,
     d1: groups.d1,
+    // Only a Worker that holds one: other stacks' generated files stay as they were.
+    ...(Object.keys(groups.hyperdrive).length
+      ? { hyperdrive: groups.hyperdrive }
+      : {}),
     r2: groups.r2,
     queues: groups.queues,
     secret_names: secrets,

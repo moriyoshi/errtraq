@@ -95,7 +95,7 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     .prepare("SELECT coalesce(max(version),0) AS version FROM schema_version")
     .all<{ version: number }>();
   const initial = Number(row.results[0]?.version ?? 0);
-  if (initial > 10)
+  if (initial > 11)
     throw new UnsupportedSchemaVersionError(
       `Unsupported schema version ${initial}`,
     );
@@ -145,6 +145,8 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
         "UPDATE projects SET version=coalesce(json_extract(data,'$.alertRulesVersion'),0)",
       ),
     ],
+    // Issue free-text search (schema.ts step 11): D1 has no text index, so nothing changes.
+    async () => [],
   ];
   for (let version = initial + 1; version <= steps.length; version++) {
     const commands = await steps[version - 1]?.();

@@ -4,6 +4,7 @@
     "index",
     "build-and-apply",
     "bootstrap",
+    "mysql-hyperdrive",
     "ui-and-archive",
     "token-issuer"
   ]

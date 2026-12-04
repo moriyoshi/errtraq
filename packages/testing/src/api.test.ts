@@ -8,6 +8,7 @@ import {
   RateRejector,
   readDropped,
   toTimestamp,
+  UnsupportedQueryError,
   VersionConflictError,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
@@ -524,5 +525,62 @@ describe("minimal API", () => {
         )
       ).status,
     ).toBe(400);
+  });
+});
+
+describe("issue free-text search", () => {
+  const list = (c: Awaited<ReturnType<typeof setup>>, query: string) =>
+    c.app.request(
+      `/api/0/projects/org/project/issues?query=${encodeURIComponent(query)}`,
+      { headers: c.auth },
+    );
+  it("passes free text to a store that declares textSearch, with the status filter", async () => {
+    const c = await setup();
+    await c.seed(1);
+    (c.store.capabilities as { textSearch: boolean }).textSearch = true;
+    const spy = vi
+      .spyOn(c.store.issues, "list")
+      .mockResolvedValue({ items: [], nextCursor: null });
+    expect((await list(c, 'error "foo bar" is:unresolved')).status).toBe(200);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'error "foo bar"',
+        status: "unresolved",
+      }),
+    );
+    spy.mockClear();
+    expect((await list(c, "is:resolved")).status).toBe(200);
+    expect(spy.mock.calls[0]?.[0]).not.toHaveProperty("text");
+  });
+  it("still rejects field filters and conflicting statuses when text search is on", async () => {
+    const c = await setup();
+    (c.store.capabilities as { textSearch: boolean }).textSearch = true;
+    for (const query of [
+      "environment:prod",
+      "error release:1",
+      "is:resolved is:ignored",
+      "is:bogus",
+    ])
+      expect((await list(c, query)).status, query).toBe(400);
+  });
+  it("rejects free text with 400 when the store has no text index", async () => {
+    const c = await setup();
+    const spy = vi.spyOn(c.store.issues, "list");
+    for (const query of ["boom", '"two words"', "is:resolved boom"]) {
+      const response = await list(c, query);
+      expect(response.status, query).toBe(400);
+      expect(await response.json()).toEqual({
+        detail: expect.stringMatching(/^Unsupported query: /),
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+  it("answers 400 when the store cannot search a word", async () => {
+    const c = await setup();
+    (c.store.capabilities as { textSearch: boolean }).textSearch = true;
+    vi.spyOn(c.store.issues, "list").mockRejectedValueOnce(
+      new UnsupportedQueryError("Search word cannot be searched"),
+    );
+    expect((await list(c, "id")).status).toBe(400);
   });
 });

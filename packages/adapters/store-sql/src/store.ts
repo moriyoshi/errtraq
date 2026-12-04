@@ -19,6 +19,7 @@ import {
   InvalidCursorError,
   type Issue,
   type IssueStatsRepo,
+  issueSearchWords,
   NotFoundError,
   type Occurrence,
   type Page,
@@ -542,7 +543,7 @@ export function createSqlStore({
   }
   const store: ActiveStore = {
     capabilities: {
-      textSearch: false,
+      textSearch: dialect.textSearch !== undefined,
       lastSeenRangeOnOtherSort: false,
       recordEvents: true,
       issueStats: true,
@@ -702,8 +703,12 @@ export function createSqlStore({
       },
       get: (projectId, id) => byKey("issues", pk(projectId, id)),
       list: async (q) => {
-        if (q.text || ((q.from || q.to) && q.sort !== "lastSeen"))
+        if ((q.from || q.to) && q.sort !== "lastSeen")
           throw new UnsupportedQueryError("Unsupported issue filter");
+        if (q.text && !dialect.textSearch)
+          throw new UnsupportedQueryError("Unsupported issue filter");
+        // Validated before anything is read; the words (not the raw text) scope the cursor.
+        const words = q.text ? issueSearchWords(q.text) : [];
         const column = {
           firstSeen: "first_seen",
           lastSeen: "last_seen",
@@ -716,6 +721,8 @@ export function createSqlStore({
         if (q.status) query = query.where("status", "=", q.status);
         if (q.from) query = query.where("last_seen", ">=", q.from);
         if (q.to) query = query.where("last_seen", "<", q.to);
+        if (words.length && dialect.textSearch)
+          query = query.where(dialect.textSearch.predicate(words));
         const scope = JSON.stringify([
           "issues",
           q.projectId,
@@ -723,6 +730,8 @@ export function createSqlStore({
           q.status ?? null,
           q.from ?? null,
           q.to ?? null,
+          // Appended only for a search, so a cursor of a search-free listing keeps its scope.
+          ...(words.length ? [words] : []),
         ]);
         const after = cursorKeys(q.cursor, scope, 2);
         if (after) {

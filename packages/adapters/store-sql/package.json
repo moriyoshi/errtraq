@@ -33,6 +33,11 @@
       "types": "./dist/mysql-stack.d.ts",
       "import": "./dist/mysql-stack.js"
     },
+    "./mysql/hyperdrive": {
+      "development": "./src/mysql-hyperdrive.ts",
+      "types": "./dist/mysql-hyperdrive.d.ts",
+      "import": "./dist/mysql-hyperdrive.js"
+    },
     "./d1": {
       "development": "./src/d1.ts",
       "types": "./dist/d1.d.ts",
@@ -80,6 +85,10 @@
       "./mysql/stack": {
         "types": "./dist/mysql-stack.d.ts",
         "import": "./dist/mysql-stack.js"
+      },
+      "./mysql/hyperdrive": {
+        "types": "./dist/mysql-hyperdrive.d.ts",
+        "import": "./dist/mysql-hyperdrive.js"
       },
       "./d1": {
         "types": "./dist/d1.d.ts",

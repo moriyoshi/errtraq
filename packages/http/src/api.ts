@@ -570,13 +570,21 @@ export function createApiApp(options: {
     ]);
     let status = c.req.query("status");
     const query = c.req.query("query")?.trim() ?? "";
-    for (const term of query ? query.split(/\s+/) : []) {
+    // Terms are ANDed: `is:<status>`, and free text (a bare word or a "quoted phrase" without a
+    // `key:` prefix), which matches the issue title and culprit when the store has a text index.
+    const freeText: string[] = [];
+    for (const term of query ? (query.match(/"[^"]*"|\S+/g) ?? []) : []) {
       const match = /^is:(unresolved|resolved|ignored)$/.exec(term);
-      if (!match?.[1])
-        throw new UnsupportedQueryError(`Unsupported query: ${term}`);
-      if (status && status !== match[1])
-        throw new UnsupportedQueryError(`Conflicting status: ${term}`);
-      status = match[1];
+      if (match?.[1]) {
+        if (status && status !== match[1])
+          throw new UnsupportedQueryError(`Conflicting status: ${term}`);
+        status = match[1];
+      } else if (/^"[^"]*"$/.test(term) || !term.includes(":")) {
+        // Rejected, as every other filter this store cannot serve, when there is no text index.
+        if (!store.capabilities.textSearch)
+          throw new UnsupportedQueryError(`Unsupported query: ${term}`);
+        freeText.push(term);
+      } else throw new UnsupportedQueryError(`Unsupported query: ${term}`);
     }
     const requestedSort = c.req.query("sort") ?? "lastSeen";
     const sort =
@@ -597,6 +605,7 @@ export function createApiApp(options: {
       sort: sort as "lastSeen" | "firstSeen" | "count",
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
       limit: size(c.req.query("limit") ?? c.req.query("per_page")),
+      ...(freeText.length ? { text: freeText.join(" ") } : {}),
     });
     link(c, page.nextCursor);
     // One batched statistics call for the whole page.

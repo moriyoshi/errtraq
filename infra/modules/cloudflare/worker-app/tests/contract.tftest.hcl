@@ -469,3 +469,47 @@ run "cron_holds_dead_letter_queue_bindings" {
     error_message = "A Worker without the binding in its input has no dead-letter binding."
   }
 }
+run "hyperdrive_binding_enables_nodejs_compat_for_that_worker_only" {
+  command = apply
+  variables {
+    functions = {
+      api = {
+        roles      = ["api"]
+        http       = ["api"]
+        artifact   = "tests/index.mjs"
+        exposure   = { kind = "workers_dev", subdomain = "operator" }
+        hyperdrive = { ERRTRAQ_STORE_HYPERDRIVE = "0123456789abcdef0123456789abcdef" }
+      }
+      cron = {
+        roles    = ["cron"]
+        http     = []
+        artifact = "tests/index.mjs"
+        exposure = { kind = "none" }
+      }
+    }
+  }
+  assert {
+    condition     = one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_STORE_HYPERDRIVE"]).type == "hyperdrive" && one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_STORE_HYPERDRIVE"]).id == "0123456789abcdef0123456789abcdef"
+    error_message = "A Hyperdrive binding carries the configuration id."
+  }
+  assert {
+    condition     = toset(cloudflare_workers_script.function["api"].compatibility_flags) == toset(["nodejs_compat"]) && length(cloudflare_workers_script.function["cron"].compatibility_flags) == 0
+    error_message = "mysql2 needs nodejs_compat, which only a Worker with a Hyperdrive binding gets."
+  }
+}
+run "rejects_duplicate_binding_names_across_hyperdrive_and_d1" {
+  command = plan
+  variables {
+    functions = {
+      api = {
+        roles      = ["api"]
+        http       = ["api"]
+        artifact   = "tests/index.mjs"
+        exposure   = { kind = "none" }
+        d1         = { SAME = "11111111-1111-1111-1111-111111111111" }
+        hyperdrive = { SAME = "0123456789abcdef0123456789abcdef" }
+      }
+    }
+  }
+  expect_failures = [var.functions]
+}

@@ -1,6 +1,21 @@
+import type { RawBuilder } from "kysely";
 import type { SqlDatabase } from "./schema.js";
 
 export type SqlValues = Record<string, string | number | null>;
+/** Issue free-text search (`IssueQuery.text`) for an engine with an index that serves it. */
+export interface SqlTextSearch {
+  /**
+   * Migration step 11: add the search column and index to `issues`, idempotently (the index may
+   * be absent only on a database that has not reached step 11). Existing rows are covered.
+   */
+  createIndex(db: SqlDatabase): Promise<void>;
+  /**
+   * The predicate on `issues` that holds when every word (`issueSearchWords`: lower case,
+   * letters, digits and underscores) occurs in the title or culprit, as a word or the start of
+   * one. It throws `UnsupportedQueryError` for a word the engine cannot search.
+   */
+  predicate(words: readonly string[]): RawBuilder<boolean>;
+}
 /** SQL engines provide their own conflict syntax and integer-result handling. */
 export interface SqlStoreDialect {
   kind: string;
@@ -18,6 +33,11 @@ export interface SqlStoreDialect {
     | "integer"
     | "bigint"
     | import("kysely").RawBuilder<unknown>;
+  /**
+   * Optional: issue free-text search. Without it the store reports `capabilities.textSearch:
+   * false` and rejects `IssueQuery.text`; migration step 11 then changes nothing.
+   */
+  textSearch?: SqlTextSearch;
   lock(db: SqlDatabase, key: string): Promise<void>;
   didUpdate(count: bigint | undefined): boolean;
   createIndex(

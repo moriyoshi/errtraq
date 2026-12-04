@@ -4,6 +4,7 @@ import {
   type IssueId,
   type ProjectId,
   type Timestamp,
+  UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core";
 import {
   activeStoreContract,
@@ -176,8 +177,8 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `select count(*) as n, max(version) as latest from \`${name}\`.schema_version`,
     );
     expect((rows as Array<{ n: number; latest: number }>)[0]).toMatchObject({
-      n: 10,
-      latest: 10,
+      n: 11,
+      latest: 11,
     });
     const [locks] = await admin.query(
       `select count(*) as n from \`${name}\`.errtraq_locks`,
@@ -188,6 +189,61 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `select is_free_lock(sha2(concat('errtraq:schema:', '${name}'), 256)) as free`,
     );
     expect((free as Array<{ free: number }>)[0]?.free).toBe(1);
+  });
+
+  it("adds the FULLTEXT search over existing issues at version 11 and can resume it", async () => {
+    const { db, name } = await database();
+    const store = createSqlStore({ db, dialect: mysqlStoreDialect });
+    await store.migrate();
+    const record = (id: string, title: string, culprit: string) =>
+      store.recordEvent(
+        {
+          ...occurrence(id),
+          issueId: id as IssueId,
+          fingerprint: id,
+          title,
+          culprit,
+        },
+        stored(id, { issueId: id }),
+      );
+    await record("alpha", "ValueError: Needle not found", "lib/search.py");
+    await record("beta", "Timeout", "worker/needle.js in run");
+    // A database at version 10: no search column or index, the version row absent.
+    await admin.query(
+      `alter table \`${name}\`.issues drop index issues_search`,
+    );
+    await admin.query(`alter table \`${name}\`.issues drop column search_text`);
+    await admin.query(
+      `delete from \`${name}\`.schema_version where version = 11`,
+    );
+    await store.migrate();
+    const ids = async (text: string) =>
+      (
+        await store.issues.list({ projectId: PROJECT, sort: "lastSeen", text })
+      ).items
+        .map((issue) => issue.id)
+        .sort();
+    expect(store.capabilities.textSearch).toBe(true);
+    expect(await ids("needle")).toEqual(["alpha", "beta"]);
+    expect(await ids("NEEDLE worker")).toEqual(["beta"]);
+    expect(await ids("nee")).toEqual(["alpha", "beta"]);
+    // A step that stopped after the column resumes: only the index is missing.
+    await admin.query(
+      `alter table \`${name}\`.issues drop index issues_search`,
+    );
+    await admin.query(
+      `delete from \`${name}\`.schema_version where version = 11`,
+    );
+    await store.migrate();
+    expect(await ids("lookup needle")).toEqual([]);
+    expect(await ids("search")).toEqual(["alpha"]);
+    // Words InnoDB does not index are rejected, and operators in the text are inert.
+    for (const text of ["to", "the", "id needle"])
+      await expect(ids(text)).rejects.toBeInstanceOf(UnsupportedQueryError);
+    expect(await ids('needle -worker "+*')).toEqual(["beta"]);
+    // The title of a new issue is searchable at once (the column is generated).
+    await record("gamma", "Gamma exploded", "boom.js");
+    expect(await ids("exploded")).toEqual(["gamma"]);
   });
 
   it("serializes concurrent writers and duplicate event ids on separate pools", async () => {

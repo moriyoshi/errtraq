@@ -448,7 +448,7 @@ Blocking marks: **B** blocks the first slice M7a; **S** blocks the slice named.
 | D5 | Dedicated `notifier` role (recommended) versus the `consumer` role consuming `notifications` | dedicated role | **B** (M7a) |
 | D6 | Scope vocabulary for rule writes (UI-f): new `project:write` or `alerts:write`, and whether `event:write` implies it | add `alerts:read`/`alerts:write`; none implied | S (M7c) |
 | D7 | M7 adapter set: mysql, kv-redis, GCP archive probe, Supabase recipe, libSQL optional; drop Cloud Tasks, NATS, Redis Streams, Cosmos; Azure and Vercel to M8 | as stated | none |
-| D8 | MySQL supported versions: 8.4 and the 9.7 `lts` tag; MariaDB and PlanetScale out; keys as `VARBINARY` | as stated | S (M7f) |
+| D8 | MySQL supported versions: 8.4 and the 9.7 `lts` tag; MariaDB and PlanetScale out (PlanetScale reversed on 2026-12-04 at the owner's request: the HTTP transport is wanted; not built yet: `@planetscale/database` is not in the local pnpm store, so it needs network, and Cloudflare documents PlanetScale as a Hyperdrive origin for the new `hyperdrive` mode, unverified); keys as `VARBINARY` | as stated | S (M7f) |
 | D9 | GCP archive route after the probe: native engine on BigLake, or Lakekeeper on Cloud Run, or defer | decided by the M7g1 probe | S (M7g2) |
 | D10 | Dependency approvals (section 7) | approve `mysql2` and `redis` (TCP) now; `@libsql/client` only if M7i is wanted | S (M7e, M7f, M7i) |
 | D11 | Redis transport order: REST first (no dependency) then TCP | as stated | S (M7e) |

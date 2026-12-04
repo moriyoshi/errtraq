@@ -3,6 +3,9 @@
     "database_id": "string",
     "database_name": "string"
   },
+  "hyperdrive": {
+    "hyperdrive_id": "string"
+  },
   "queues": {
     "queues": {
       "ingest": {

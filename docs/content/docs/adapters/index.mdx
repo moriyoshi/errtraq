@@ -11,7 +11,7 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 | --- | --- | --- | --- |
 | Active store | SQLite | `store-sql` | `sqlite` |
 | Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM; also Supabase, see [Using Supabase](/docs/supabase)) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
-| Active store | MySQL 8.4 or later (password in a secret, RDS or Aurora IAM, or Cloud SQL IAM; direct or session-pooled connections only; see [private MySQL](/docs/aws/private-mysql) and [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql)) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
+| Active store | MySQL 8.4 or later (password in a secret, RDS or Aurora IAM, Cloud SQL IAM, or, on Cloudflare Workers, a Hyperdrive configuration; direct or session-pooled connections otherwise; issue search through a FULLTEXT index; see [private MySQL](/docs/aws/private-mysql), [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql) and [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
 | Active store | Cloudflare D1 (binding) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
 | Active store | libSQL (Turso or sqld, over HTTP; external database) | `store-sql` | `libsql` from `store-sql/libsql/stack` |
 | Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |
@@ -59,12 +59,33 @@ Supporting packages: `core` (ports, domain, stack validation), `http` (Hono apps
 | Standalone | SQLite, PostgreSQL, MySQL, libSQL | In-memory, NATS JetStream | Filesystem | In-memory, Redis | DuckDB engine |
 | AWS Lambda | DynamoDB, PostgreSQL | SQS | S3 | DynamoDB, ElastiCache or MemoryDB (Valkey, in your VPC; see [ElastiCache and MemoryDB KV](/docs/aws/valkey-kv)) | DuckDB engine |
 | Google Cloud Run | Firestore, PostgreSQL (Cloud SQL) | Pub/Sub | Cloud Storage | Firestore, Memorystore (Valkey, on your network; see [Memorystore KV](/docs/gcp/memorystore-kv)) | native engine over Lakekeeper on Cloud Run (see [archive on Google Cloud](/docs/gcp/archive)); not yet run on a real project |
-| Cloudflare Workers | D1 | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
+| Cloudflare Workers | D1, MySQL (through Hyperdrive; see [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) | Cloudflare Queues | R2 | D1 | R2 Data Catalog (native) |
 | Kubernetes | PostgreSQL, MySQL, libSQL (services you run) | NATS JetStream | S3-compatible | Redis or Valkey | DuckDB engine, workload identity only (see [archive on Kubernetes](/docs/kubernetes/archive)) |
 
 `errtraq validate` rejects any selection that a platform cannot run (for example a grouped record mode on Cloudflare
 Queues). A pull-only queue such as NATS JetStream is rejected on function platforms; `queue-nats` passes the queue contract (including per-key serial delivery of the `record` queue) against a real server, and runs end to end through the standalone platform (two operating-system processes sharing one server, one SQLite file and one blob directory, grouped recording; `pnpm test:nats`, benchmark with `pnpm test:nats --bench`) and the Kubernetes platform (`pnpm test:k8s-emulated`); `kv-nats` passes the KV contract against a real server (`pnpm test:nats-kv`). MySQL, libSQL, Redis and NATS are external services without generated infrastructure, and their use on the function
 platforms has not been verified yet. On Kubernetes they are the supported choice: every backing service is one you run, and the platform creates none.
+
+## Issue search
+
+The issue list accepts free text in `query=`, next to `is:unresolved`, `is:resolved` and `is:ignored`: bare words and
+`"quoted phrases"` without a `key:` prefix. Only a store that reports `textSearch` serves it, today the MySQL store (every
+mode, including Hyperdrive). Every other store rejects free text with a 400, as it rejects every other filter it cannot
+serve with an index; it never scans. The web UI shows its search box only when the API reports the capability.
+
+- **What matches.** Every word must occur in the issue's title or culprit, in either field, ignoring case, as a whole
+  word or the start of one (`needle` finds `NeedleError`; `eedle` does not). The words are the runs of letters, digits and
+  underscores in the text; every other character, including the operators of the database's own search syntax, only
+  separates words and has no other meaning. The order of results is the `sort`, never relevance.
+- **Limits.** At most 8 distinct words of at most 64 characters. A word that MySQL's FULLTEXT index cannot hold (shorter
+  than three characters, or one of the InnoDB stop words such as `the`, `with`, `from`) is rejected with a 400 rather
+  than matching nothing. The 3 character minimum is `innodb_ft_min_token_size`; a server with a different value or a
+  custom stop word list can still reject or match differently (verify).
+- **The index.** Migration 11 adds a stored generated column `issues.search_text` (the title and the culprit, with a
+  case-insensitive collation) and a FULLTEXT index on it, so existing issues are searchable at once and no writer keeps
+  it in step. Adding a stored column rebuilds the `issues` table: schedule it for a quiet moment on a large table. The
+  migration is idempotent and resumes after a failure. The other databases have no such index and migration 11 changes
+  nothing there. Not yet run against a real MySQL server (verify; the opt-in `pnpm test:mysql` lane covers it).
 
 ## Planned
 

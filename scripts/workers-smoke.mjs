@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { Miniflare } from "miniflare";
+import { hyperdriveSmoke } from "./workers-smoke-hyperdrive.mjs";
 
 const outfile = ".agents-workspace/tmp/m3b2-workers-smoke.mjs";
 const build = spawnSync(
@@ -116,3 +117,4 @@ try {
     server.close((error) => (error ? reject(error) : resolve())),
   );
 }
+await hyperdriveSmoke();

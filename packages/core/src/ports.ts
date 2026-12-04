@@ -43,6 +43,15 @@ export interface IssueQuery {
   sort: "lastSeen" | "firstSeen" | "count";
   cursor?: Cursor;
   limit?: number;
+  /**
+   * Free-text search, served only when `capabilities.textSearch` is true (else the store rejects
+   * with `UnsupportedQueryError`). Its words (`issueSearchWords`: letters, digits and
+   * underscores, case-insensitive) must all appear in the issue's title or culprit, each as a
+   * word or the start of one, in either field. No other character carries meaning (a store's
+   * own operators cannot be injected), and the order is the query's `sort`, never relevance.
+   * A word the store cannot search (shorter than its minimum token length, or a stop word)
+   * rejects with `UnsupportedQueryError` instead of matching nothing.
+   */
   text?: string;
 }
 
@@ -412,6 +421,7 @@ export interface ActiveStore {
   kv: KV;
   capabilities: {
     lastSeenRangeOnOtherSort: boolean;
+    /** `IssueQuery.text` is served (an index backs it); false rejects it, never scans. */
     textSearch: boolean;
     /** Whether atomic grouped recording is supported. */
     recordEvents: boolean;

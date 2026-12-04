@@ -7,6 +7,7 @@ import {
   isEnvRef,
   isVariableRef,
   out,
+  stackValue,
   type VariableRef,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -36,6 +37,8 @@ export const MYSQL_RDS_BINDINGS = {
   region: "ERRTRAQ_MYSQL_REGION",
   caPath: "ERRTRAQ_MYSQL_CA_PATH",
 } as const;
+/** Runtime binding name of the Hyperdrive binding, delivered by the Cloudflare platform. */
+export const MYSQL_HYPERDRIVE_BINDING = "ERRTRAQ_STORE_HYPERDRIVE";
 const stringRef = z.custom<VariableRef | EnvRef>(
   (v) =>
     isVariableRef(v) ||
@@ -71,6 +74,25 @@ const iamSchema = z.strictObject({
    */
   roleUsers: z.partialRecord(z.enum(ROLE_USER_ROLES), mysqlUser).optional(),
 });
+/** Cloudflare Hyperdrive (Workers): the origin the pooler connects to; the password is a variable. */
+const hyperdriveSchema = z.strictObject({
+  mode: z.literal("hyperdrive"),
+  /** Cloudflare account that owns the Hyperdrive configuration (32 lowercase hexadecimal characters). */
+  accountId: z.string().regex(/^[0-9a-f]{32}$/),
+  origin: z.strictObject({
+    host: iamSchema.shape.host,
+    port: z.number().int().min(1).max(65535).default(3306),
+    database: z.string().min(1).max(64),
+    user: mysqlUser.max(32),
+    /** A sensitive Terraform variable: the password is never a value in the stack file. */
+    password: z.custom<VariableRef>(isVariableRef),
+  }),
+  /** Maximum connections Hyperdrive opens to the origin (at least 5; below the server's max_connections). */
+  originConnectionLimit: z.number().int().min(5).optional(),
+});
+const hyperdriveRuntimeSchema = z.strictObject({
+  mode: z.literal("hyperdrive"),
+});
 const secretModeSchema = z.strictObject({ mode: z.literal("secret") });
 const iamModeSchema = iamSchema.omit({
   sslRootCert: true,
@@ -81,6 +103,7 @@ const modeSchema = z.discriminatedUnion("mode", [
   secretModeSchema,
   iamModeSchema,
   cloudSqlMysqlRuntimeSchema,
+  hyperdriveRuntimeSchema,
 ]);
 type Config = z.infer<typeof modeSchema>;
 export const manifest: AdapterManifest = {
@@ -91,8 +114,8 @@ export const manifest: AdapterManifest = {
   requires: [],
   capabilities: {
     deleteStrategy: "explicit",
-    // No FULLTEXT index in M7: search is not served, so it is rejected, never scanned.
-    textSearch: false,
+    // A FULLTEXT index over the issues' title and culprit (migration 11) serves `IssueQuery.text`.
+    textSearch: true,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
     issueStats: true,
@@ -117,25 +140,30 @@ export const infra: InfraDescriptor<Config> = {
 };
 export type { CloudSqlMysqlIamConfig } from "./mysql-cloudsql.js";
 export type MysqlIamConfig = z.input<typeof iamSchema>;
+export type MysqlHyperdriveConfig = z.input<typeof hyperdriveSchema>;
 // TODO(M7f): per-role connection secrets (`roleUsers`, as `postgres({ mode: "secret" })` has them)
 // for the MySQL secret mode; only the IAM modes have per-role users so far.
 export type MysqlSecretConfig = { mode: "secret"; secret: VariableRef };
 /**
  * An existing MySQL 8.4 (or later 8.x or 9.x LTS) database: a `mysql://user:password@host/db`
  * URI held in a secret, an RDS or Aurora MySQL database with IAM authentication (`mode: "iam"`),
- * or a Cloud SQL for MySQL instance with IAM authentication (`mode: "cloudsql-iam"`). MySQL
- * privileges enforce read, write and delete. MariaDB is not supported.
+ * a Cloud SQL for MySQL instance with IAM authentication (`mode: "cloudsql-iam"`), or, on
+ * Cloudflare Workers, a Hyperdrive configuration in front of a publicly reachable MySQL
+ * (`mode: "hyperdrive"`). MySQL privileges enforce read, write and delete. MariaDB is not
+ * supported.
  */
 export function mysql(
   input:
     | VariableRef
     | MysqlSecretConfig
     | MysqlIamConfig
-    | CloudSqlMysqlIamConfig,
+    | CloudSqlMysqlIamConfig
+    | MysqlHyperdriveConfig,
 ): AdapterSelection {
   if (!isVariableRef(input) && input && typeof input === "object") {
     if (input.mode === "iam") return rdsSelection(input);
     if (input.mode === "cloudsql-iam") return cloudSqlSelection(input);
+    if (input.mode === "hyperdrive") return hyperdriveSelection(input);
   }
   const secret = isVariableRef(input)
     ? input
@@ -344,5 +372,72 @@ function cloudSqlSelection(input: CloudSqlMysqlIamConfig): AdapterSelection {
       region: config.region,
       database: config.database,
     },
+  };
+}
+
+/**
+ * Cloudflare Workers through Hyperdrive, the connection pooler for MySQL. The module creates the
+ * Hyperdrive configuration (query caching off, the password from a sensitive variable); the
+ * platform gives each Worker that holds the store the binding, with `nodejs_compat`. One MySQL
+ * user serves every Worker (Hyperdrive holds the only credential), so privileges cannot be split
+ * per role. The schema is migrated over a direct connection, not through Hyperdrive.
+ */
+function hyperdriveSelection(input: MysqlHyperdriveConfig): AdapterSelection {
+  const config = hyperdriveSchema.parse(input);
+  const hyperdriveInfra: InfraDescriptor<Config> = {
+    module: {
+      provider: "cloudflare",
+      component: "hyperdrive",
+      outputs: { hyperdrive_id: "string" },
+      // The module's one sensitive input; the stack must declare the variable sensitive.
+      sensitiveInputs: ["origin_password"],
+    },
+    inputs: () => ({
+      name: stackValue("name"),
+      account_id: config.accountId,
+      origin_host: config.origin.host,
+      origin_port: config.origin.port,
+      origin_database: config.origin.database,
+      origin_user: config.origin.user,
+      origin_password: config.origin.password,
+      origin_connection_limit: config.originConnectionLimit ?? null,
+    }),
+    resources: { primary: out("hyperdrive_id") },
+    capabilities: {
+      "key-read": { primary: null },
+      "project-read": { primary: null },
+      "release-read": { primary: null },
+      read: { primary: null },
+      write: { primary: null },
+      delete: { primary: null },
+      "metadata-delete": { primary: null },
+      "kv-delete": { primary: null },
+    },
+    bindings: [
+      {
+        name: MYSQL_HYPERDRIVE_BINDING,
+        kind: "platform",
+        platformType: "hyperdrive",
+        purpose: "primary",
+        value: out("hyperdrive_id"),
+      },
+    ],
+  };
+  return {
+    manifest: {
+      ...manifest,
+      configSchema: hyperdriveRuntimeSchema,
+      // Workers only: this mode's runtime is a Worker-safe module and the other modes' are Node.
+      runtimes: ["workers"],
+      adapterAuthorization: "secret-binding",
+      capabilities: {
+        ...manifest.capabilities,
+        authorizationScope:
+          "Hyperdrive holds one MySQL user for every Worker that has the binding; MySQL privileges enforce read, write and delete for all of them alike.",
+      },
+    },
+    infra: hyperdriveInfra,
+    runtimeModule: "@moriyoshi/errtraq-store-sql/mysql/hyperdrive",
+    config: { mode: "hyperdrive" },
   };
 }

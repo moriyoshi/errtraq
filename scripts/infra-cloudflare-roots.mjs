@@ -30,12 +30,18 @@ export const cloudflareFixtures = {
   "cloudflare-alerts": await load("cloudflare-alerts.ts"),
   // TI-c: the token issuer Worker (its own route, the signing key as a Worker secret, no resource bindings).
   "cloudflare-issuer": await load("cloudflare-issuer.ts"),
+  // MySQL through Hyperdrive: the Hyperdrive configuration (password from a sensitive variable) and
+  // its binding, with nodejs_compat, on every Worker that holds the store.
+  "cloudflare-hyperdrive": await load("cloudflare-hyperdrive.ts"),
 };
 // The sign-in, CORS and UI-hash variables are compared by name (their values are JSON and a hash).
 const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_ISSUER_CONFIG"]`;
 const probe = `
 output "test_bindings" {
-  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
+  value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" || b.type == "hyperdrive" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
+}
+output "test_compatibility_flags" {
+  value = { for id, script in cloudflare_workers_script.function : id => sort(tolist(script.compatibility_flags)) }
 }
 output "test_generated_variables" {
   value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : b.name if contains(${generatedVariables}, b.name)]) }
@@ -53,10 +59,12 @@ output "test_workers_dev" { value = sort([for id, subdomain in cloudflare_worker
 `;
 const test = `mock_provider "cloudflare" {
   mock_resource "cloudflare_d1_database" { defaults = { id = "11111111-2222-3333-4444-555555555555" } }
+  mock_resource "cloudflare_hyperdrive_config" { defaults = { id = "66666666666666666666666666666666" } }
   mock_resource "cloudflare_queue" { defaults = { queue_id = "0123456789abcdef0123456789abcdef" } }
 }
 variables {
   public_ingest_url = "https://ingest.example.com"
+  mysql_password    = "errtraq-sensitive-canary"
   ISSUER_JWKS       = "{\\"keys\\":[{\\"kty\\":\\"EC\\",\\"crv\\":\\"P-256\\",\\"alg\\":\\"ES256\\",\\"use\\":\\"sig\\",\\"kid\\":\\"k\\",\\"x\\":\\"BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w\\",\\"y\\":\\"HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8\\"}]}"
 }
 # A plan needs every binding to be known: the script bindings derive from module outputs.
@@ -76,6 +84,10 @@ run "generated_root" {
   assert {
     condition     = jsonencode(module.platform.test_generated_variables) == jsonencode(output.expected_generated_variables) && jsonencode(module.platform.test_assets) == jsonencode(output.expected_assets)
     error_message = "The UI assets, the sign-in settings and the CORS origins reach only the Worker that serves the API."
+  }
+  assert {
+    condition     = jsonencode(module.platform.test_compatibility_flags) == jsonencode(output.expected_compatibility_flags)
+    error_message = "Only a Worker with a Hyperdrive binding gets nodejs_compat."
   }
   assert {
     condition     = jsonencode(module.platform.test_consumers) == jsonencode(output.expected_consumers)
@@ -148,7 +160,12 @@ export function prepareCloudflareRoot(parent, name, version) {
   const render = (value, owner) =>
     renderInfraValue(value, owner, stack, options);
   const config = stack.platform.config;
-  const bindingType = { d1: "d1", r2: "r2_bucket", queue: "queue" };
+  const bindingType = {
+    d1: "d1",
+    hyperdrive: "hyperdrive",
+    r2: "r2_bucket",
+    queue: "queue",
+  };
   const expectedBindings = Object.fromEntries(
     view.functions.map((fn) => {
       const items = [
@@ -253,6 +270,16 @@ export function prepareCloudflareRoot(parent, name, version) {
     expected_files: artifactPaths,
     expected_bindings: expectedBindings,
     expected_consumers: queues,
+    expected_compatibility_flags: Object.fromEntries(
+      view.functions.map((fn) => [
+        fn.id,
+        fn.platformBindings.some(
+          (item) => item.binding.platformType === "hyperdrive",
+        )
+          ? ["nodejs_compat"]
+          : [],
+      ]),
+    ),
     expected_crons: crons,
     expected_domains: domains,
     expected_workers_dev: [],
@@ -312,9 +339,13 @@ export function prepareCloudflareRoot(parent, name, version) {
   // The issuer key set is a stack variable of the issuer fixture only.
   writeFileSync(
     resolve(target, "tests/root.tftest.hcl"),
-    name === "cloudflare-issuer"
+    (name === "cloudflare-issuer"
       ? test
-      : test.replace(/^ {2}ISSUER_JWKS .*\n/m, ""),
+      : test.replace(/^ {2}ISSUER_JWKS .*\n/m, "")
+    ).replace(
+      name === "cloudflare-hyperdrive" ? /$^/ : /^ {2}mysql_password .*\n/m,
+      "",
+    ),
   );
   return target;
 }

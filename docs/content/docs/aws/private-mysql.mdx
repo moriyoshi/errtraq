@@ -91,3 +91,9 @@ Set `vpcSubnetIds` and `vpcSecurityGroupIds` together on `awsLambda`, as for
 Not yet proven against a real RDS or Aurora instance: the `AWSAuthenticationPlugin` DDL, the owner's `GRANT OPTION`
 flow with the RDS master user, and `mysql_clear_password` through `mysql2` against the real server. The driver side
 (the token as the clear-password answer, over verified TLS) is covered by tests against a stand-in server.
+
+## Issue search
+
+The MySQL store serves free text in the issue list's `query=`: every word must occur in an issue's title or culprit. A
+FULLTEXT index added by migration 11 backs it; adding it rebuilds the `issues` table once. See
+[issue search](/docs/adapters#issue-search) for the rules and limits.

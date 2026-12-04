@@ -11,6 +11,7 @@ import { containsLocalPath } from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import loaded from "../../../stacks/cloudflare.js";
 import bootstrap from "../../../stacks/cloudflare-bootstrap.js";
+import hyperdriveStack from "../../../stacks/cloudflare-hyperdrive.js";
 import issuerStack from "../../../stacks/cloudflare-issuer.js";
 import uiStack from "../../../stacks/cloudflare-ui.js";
 import { buildStack } from "./build.js";
@@ -72,6 +73,32 @@ describe("Cloudflare build", () => {
     ).toContain("ERRTRAQ_BOOTSTRAP_TOKEN");
     expect(await readdir(output)).not.toContain("bundle.zip");
   }, 60000);
+  it("builds a Worker that holds a Hyperdrive binding as a nodejs_compat bundle", async () => {
+    const output = resolve(temp, "cf-hyperdrive");
+    const manifest = await buildStack(
+      hyperdriveStack,
+      repo,
+      output,
+      resolve(repo, "stacks/cloudflare-hyperdrive.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+    ]);
+    for (const id of Object.keys(manifest.artifacts)) {
+      const bundle = await readFile(resolve(output, id, "index.mjs"), "utf8");
+      // Node built-ins stay external for the runtime's nodejs_compat flag; `require` is made at load.
+      expect(bundle, id).toMatch(/from\s*"node:module"/);
+      expect(bundle, id).toContain("ERRTRAQ_STORE_HYPERDRIVE");
+      expect(bundle, id).toContain("disableEval");
+      expect(bundle, id).not.toContain("import.meta.url");
+      expect(containsLocalPath(bundle, repo), id).toBe(false);
+      // The D1 and the Node-only MySQL runtime modules are not part of it.
+      expect(bundle, id).not.toContain("ERRTRAQ_MYSQL_SECRET");
+    }
+  }, 120000);
   it("builds the issuer Worker with the signer and the token endpoint only", async () => {
     const output = resolve(temp, "cf-issuer");
     const manifest = await buildStack(

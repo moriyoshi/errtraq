@@ -52,7 +52,7 @@ import {
   kubernetesDockerfile,
   kubernetesEntrySource,
 } from "@moriyoshi/errtraq-platform-kubernetes/build";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 import { strToU8, zipSync } from "fflate";
 import {
   CLOUD_RUN_ARTIFACT,
@@ -67,6 +67,37 @@ import {
   UI_SITE_DIRECTORY,
   verifyUiAssets,
 } from "./ui-build.js";
+
+/**
+ * A Worker with `nodejs_compat` loads CommonJS dependencies (mysql2) that `require` Node.js
+ * built-ins: `require` is made from a fixed URL (workerd gives a bundle no `import.meta.url`).
+ */
+const WORKERS_NODE_COMPAT_BANNER =
+  'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire("file:///worker.mjs");';
+/**
+ * Two dependencies of mysql2 assume Node itself: `safer-buffer` calls `hasOwnProperty` on the
+ * `buffer` module (a null-prototype namespace in workerd), and `require("process")` is not a
+ * module there (the `process` global is). Both are replaced by what workerd does provide.
+ */
+const workersNodeCompatPlugin: Plugin = {
+  name: "errtraq-workers-node-compat",
+  setup(pluginBuild) {
+    pluginBuild.onResolve({ filter: /^(safer-buffer|process)$/ }, (args) => ({
+      path: args.path,
+      namespace: "errtraq-workers-node-compat",
+    }));
+    pluginBuild.onLoad(
+      { filter: /.*/, namespace: "errtraq-workers-node-compat" },
+      (args) => ({
+        contents:
+          args.path === "process"
+            ? "module.exports = globalThis.process;"
+            : 'const buffer = require("node:buffer"); module.exports = { Buffer: buffer.Buffer, SlowBuffer: buffer.SlowBuffer, kMaxLength: buffer.kMaxLength, constants: buffer.constants };',
+        loader: "js",
+      }),
+    );
+  },
+};
 
 function sourceValue(value: unknown): string {
   if (isEnvRef(value))
@@ -546,6 +577,13 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
               ? KUBERNETES_ESBUILD_TARGET
               : "node22";
     const workers = stack.platform.manifest.id === "cloudflare";
+    // A Worker that holds a Hyperdrive binding runs mysql2, which needs the Node.js built-ins that
+    // the `nodejs_compat` flag (set on exactly these Workers by the worker-app module) provides.
+    const nodeCompat =
+      workers &&
+      fn.platformBindings.some(
+        (item) => item.binding.platformType === "hyperdrive",
+      );
     const result = await build({
       stdin: {
         contents: entry,
@@ -558,17 +596,23 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
         stack.archive?.manifest.id === "archive-iceberg" ? ["@duckdb/*"] : [],
       // A Worker bundle targets workerd: no Node builtins resolve, so a dependency that needs one
       // fails the build instead of the first request.
-      platform: workers ? "browser" : "node",
+      platform: workers && !nodeCompat ? "browser" : "node",
       format: "esm",
       // CommonJS dependencies (pg) call require() for Node builtins; an ESM bundle has no
       // require, so esbuild's shim throws "Dynamic require of ... is not supported" at load.
-      ...(workers
+      ...(workers && !nodeCompat
         ? {}
-        : {
-            banner: {
-              js: 'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire(import.meta.url);',
-            },
-          }),
+        : nodeCompat
+          ? {
+              // workerd has no `import.meta.url` for a bundle; the URL only anchors `require`.
+              banner: { js: WORKERS_NODE_COMPAT_BANNER },
+              plugins: [workersNodeCompatPlugin],
+            }
+          : {
+              banner: {
+                js: 'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire(import.meta.url);',
+              },
+            }),
       target: esbuildTarget,
       minify: stack.platform.manifest.id === "aws-lambda" || workers,
       keepNames: true,
