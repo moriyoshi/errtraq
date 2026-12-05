@@ -4,6 +4,8 @@ import { createSignal, Show } from "solid-js";
 import { isApiError } from "../api/errors";
 import { api } from "../api/instance";
 import { whoamiSchema } from "../api/schemas";
+// Loaded as an image, not inlined: the SVG carries its own <style>, which the CSP would block inline.
+import mascot from "../assets/mascot.svg";
 import { browserOidcDeps } from "../auth/app";
 import { authMode, oidcConfig } from "../auth/config";
 import { beginSignIn } from "../auth/oidc";
@@ -56,6 +58,11 @@ function Login() {
   };
   return (
     <form class="card login" onSubmit={submit}>
+      <img
+        class="login-mascot"
+        src={mascot}
+        alt="The Errtraq mascot, a bug holding up a sign with a cross"
+      />
       <h1>Sign in</h1>
       <Show when={oidcConfig}>
         <button type="button" class="primary" disabled={busy()} onClick={sso}>

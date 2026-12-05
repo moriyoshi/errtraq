@@ -24,6 +24,12 @@ test.beforeEach(async ({ page }) => {
 
 test("rejects a bad JWT and accepts the local one", async ({ page }) => {
   await page.goto(`${base()}/login`);
+  // The mascot greets the sign-in, loaded as an image under the production CSP.
+  const mascot = page.getByRole("img", { name: /Errtraq mascot/ });
+  await expect(mascot).toBeVisible();
+  expect(
+    await mascot.evaluate((img) => (img as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0);
   await page.getByLabel("JWT").fill("not-a-jwt");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toContainText("not accepted");
