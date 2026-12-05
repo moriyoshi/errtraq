@@ -12,3 +12,7 @@ infra/generated/
 .env.*.local
 
 /packages/terraform-modules/*/
+
+# Operating system clutter
+.DS_Store
+Thumbs.db
