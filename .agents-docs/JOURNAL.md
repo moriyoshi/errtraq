@@ -603,3 +603,32 @@ two touched the same files; Claude reviewed and committed each.
   the module's order follows the binding order. Mutation operations are shared between engines (`roleSecret` in `infra-mutate.mjs`,
   prefix `pg-` or `mysql-`); `INFRA_MUTATE_ID='mysql-secret|pg-secret' pnpm infra:mutate` runs just these 24 (24 of 24 detected).
 - Shell pitfall: `pnpm --filter <pkg> test` printed nothing here (and wrote no snapshot); `npx vitest run <file>` from the root worked.
+
+## 2026-12-05 — CI's first green attempt: NATS pull requests, Terraform provider cache, Helm goldens
+
+- **queue-nats lost messages for `ack_wait`.** `JetStreamTransport.fetch` returned a batch 15 ms after its first message by closing
+  the pull request client-side (unsubscribing its inbox). The request stayed open on the server until it expired (5 s), and a
+  message the server sent on it before the unsubscribe landed went nowhere until `ack_wait` (60 s by default) redelivered it.
+  Nothing was logged. It hit batched consumers (`ingest`, batch 10) under a steady trickle; grouped partitions fetch one message,
+  so their request is already filled when it closes. The standalone-nats e2e test (two processes, 20 envelopes) failed about one
+  run in three, always `[10, 9]` after its 60 s wait. Fix: one open pull request per consumer, read to its end in the
+  background; a fetch takes what it delivered and opens a new request only once the old one has ended (filled or expired), so
+  nothing is ever sent into a closed inbox. Messages delivered but not handed out are nak'ed on abort and on `close()`.
+  A first attempt (keep reading the old request, hand late messages to the next fetch) let a fresh request and the old one wait
+  side by side, so late messages waited for the fresh one's 5 s expiry and the redelivery contract tests timed out.
+- The NATS contract suite runs with `ackWaitSec: 5`, which hid the loss inside its 20 s polls. The regression test uses
+  `ackWaitSec: 60` and a 200-message trickle around the batch window; it failed 3 of 3 on the old transport. A trickle of a few
+  messages 100 ms apart does not reproduce it: the server stops using a request once the unsubscribe arrives, so it takes a race.
+- **`infra-validate` with `-plugin-dir`.** When a module's family provider was in the plugin cache, `terraform init` ran with
+  `-plugin-dir` (the cache as the only source), so a second provider absent from the cache (`hashicorp/random` for
+  `aws/elasticache`) failed init. It passed locally only because the local cache already held `random`. Now a generated CLI
+  config (`TF_CLI_CONFIG_FILE`) takes the family provider from the cache as a `filesystem_mirror` and everything else `direct`.
+  Dead end: falling back to a plain online init with `TF_PLUGIN_CACHE_DIR` re-downloaded the 760 MB AWS provider into the cache
+  (Terraform does not trust cache entries without a lock file), and on macOS the first start of the freshly written binary
+  missed the plugin handshake ("Failed to read any lines from plugin's stdout"); the same binary started fine a minute later.
+- **Helm goldens are Helm 4 output.** The main CI job ran `pnpm test` (which includes the chart checks) without `setup-helm`, so
+  the runner's own Helm rendered them and every golden differed. That job now pins v4.2.2, and `helm-check.mjs` prints the Helm
+  version and skips (neither compares nor rewrites) the goldens under another major. Not confirmed which Helm the runner has;
+  downloading a Helm 3 to reproduce was refused by the sandbox.
+- The libsql-workers lane runs alone on a fresh checkout, where nothing had created `.agents-workspace/tmp`; its test now creates
+  it before `mkdtemp`. About 30 other tests `mkdtemp` there too and rely on something earlier creating it.

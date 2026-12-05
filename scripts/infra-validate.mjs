@@ -31,8 +31,12 @@ const env = {
   CHECKPOINT_DISABLE: "1",
   TF_VAR_SECRET: "errtraq-sensitive-canary",
 };
-function run(args, cwd, offline = false) {
-  const commandEnv = { ...env, TF_DATA_DIR: resolve(cwd, ".terraform") };
+function run(args, cwd, offline = false, extraEnv = {}) {
+  const commandEnv = {
+    ...env,
+    ...extraEnv,
+    TF_DATA_DIR: resolve(cwd, ".terraform"),
+  };
   if (offline) delete commandEnv.TF_PLUGIN_CACHE_DIR;
   const result = spawnSync("terraform", args, {
     cwd,
@@ -103,6 +107,25 @@ const families = {
 };
 const observed = { aws: {}, google: {}, cloudflare: {} };
 const platform = `${process.platform === "win32" ? "windows" : process.platform}_${process.arch === "x64" ? "amd64" : process.arch}`;
+/** A CLI config that installs one provider from the plugin cache and the rest directly. */
+function mirrorConfig(family, name) {
+  const source = `registry.terraform.io/${family.namespace ?? "hashicorp"}/${name}`;
+  const file = resolve(temporary, `mirror-${name}.tfrc`);
+  writeFileSync(
+    file,
+    `provider_installation {
+  filesystem_mirror {
+    path    = ${JSON.stringify(cache)}
+    include = [${JSON.stringify(source)}]
+  }
+  direct {
+    exclude = [${JSON.stringify(source)}]
+  }
+}
+`,
+  );
+  return file;
+}
 function cachedProvider(source, version, namespace = "hashicorp") {
   const directory = resolve(
     cache,
@@ -191,8 +214,16 @@ try {
           "-input=false",
           "-no-color",
         ];
-        if (cached) initArgs.push(`-plugin-dir=${cache}`);
-        run(initArgs, target, cached);
+        // The family's provider from the cache; any other (hashicorp/random) from the registry.
+        // -plugin-dir would make the cache the only source, and it may lack those.
+        run(
+          initArgs,
+          target,
+          cached,
+          cached
+            ? { TF_CLI_CONFIG_FILE: mirrorConfig(family, provider.name) }
+            : {},
+        );
         run(["validate", "-no-color"], target);
         run(["test", "-no-color"], target);
         const fixturePath = resolve(target, "tests", "shapes.tftest.hcl");
