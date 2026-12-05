@@ -136,6 +136,11 @@ const DISCOVER_FIELDS = [
 const DISCOVER_TAG_FIELD =
   /^(?:tags\[(?!user)[A-Za-z0-9_.:-]{1,64}\]|(?!user)[A-Za-z][A-Za-z0-9_.:-]{0,63})$/;
 const DISCOVER_MAX_FIELDS = 30;
+const HOUR_MS = 3_600_000;
+/** The per-issue hourly counters keep 31 days. */
+const STATS_MAX_RANGE_MS = 31 * 24 * HOUR_MS;
+/** Pages of 100 issues an events-stats request may rank. */
+const STATS_MAX_ISSUE_PAGES = 5;
 /** Filtered walks (each within the events service's examine budget) one table may take. */
 const DISCOVER_MAX_WALKS = 5;
 
@@ -1386,6 +1391,172 @@ export function createApiApp(options: {
         ),
       },
     });
+  });
+  // Sentry's events-stats (`GET /organizations/{org}/events-stats/`), for Grafana's Sentry data
+  // source "Events Stats" query (GRAFANA_PLAN.md GF-c, owner decision Q2): `count()` per issue
+  // only, from the per-issue hourly counters (capability `issueStats`). Grouped by `issue` (or
+  // `title`), the top `topEvents` issues by count in the range, among those last seen since its
+  // start; or one issue's series with `query=issue:<id>`. Buckets are whole hours or longer (a
+  // shorter `interval` is widened), at most 31 days. A project-wide total, another `yAxis`, any
+  // other filter or group-by is refused. The answer is Sentry's shape: per series
+  // `{ data: [[unixSeconds, [{ count }]], ...], order }`, every series on the same timestamps.
+  app.get("/api/0/organizations/:org/events-stats", async (c) => {
+    allowed(c, [
+      "field",
+      "yAxis",
+      "query",
+      "start",
+      "end",
+      "statsPeriod",
+      "interval",
+      "partial",
+      "excludeOther",
+      "sort",
+      "topEvents",
+      "project",
+      "environment",
+    ]);
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
+    if (!org || org.id !== c.get("token").orgId)
+      return c.json({ detail: "Not found" }, 404);
+    const ids = c.req.queries("project") ?? [];
+    if (ids.length !== 1 || !ids[0])
+      return c.json({ detail: "Exactly one project is required" }, 400);
+    const p = await store.projects.get(ids[0] as ProjectId);
+    if (!p || p.orgId !== org.id) return c.json({ detail: "Not found" }, 404);
+    const stats = statsRepo("issueStats");
+    const yAxis = (c.req.queries("yAxis") ?? []).filter(Boolean);
+    if (yAxis.some((y) => y !== "count()") || yAxis.length > 1)
+      throw new UnsupportedQueryError("Only yAxis=count() is supported");
+    const groupBy = (c.req.queries("field") ?? []).filter(
+      (f) => f && f !== "count()",
+    );
+    if (
+      groupBy.length > 1 ||
+      (groupBy[0] && !["issue", "title"].includes(groupBy[0]))
+    )
+      throw new UnsupportedQueryError(
+        "Event counts can be grouped by issue (or title) only",
+      );
+    if ((c.req.queries("environment") ?? []).some(Boolean))
+      throw new UnsupportedQueryError(
+        "Event counts cannot be filtered by environment",
+      );
+    const query = (c.req.query("query") ?? "").trim();
+    const single = /^issue(?:\.id)?:(\S+)$/.exec(query)?.[1] as
+      | IssueId
+      | undefined;
+    if (query && !single)
+      throw new UnsupportedQueryError(
+        "Event counts take no filter but issue:<id>",
+      );
+    if (!single && !groupBy[0])
+      throw new UnsupportedQueryError(
+        "A project-wide count is not supported; group by issue, or query one issue with issue:<id>",
+      );
+    // The range: start (required, directly or through statsPeriod) to end (default now).
+    const period = eventsPeriod(c);
+    const nowMs = Date.parse(clock.now());
+    if (!period.from)
+      throw new UnsupportedQueryError("start or statsPeriod is required");
+    const fromMs = Date.parse(period.from);
+    const toMs = period.to ? Date.parse(period.to) : nowMs;
+    if (toMs <= fromMs)
+      throw new UnsupportedQueryError("start must be before end");
+    if (toMs - fromMs > STATS_MAX_RANGE_MS)
+      throw new UnsupportedQueryError("The range is limited to 31 days");
+    // The bucket width: the requested interval rounded up to whole hours, at least one hour.
+    const interval = c.req.query("interval") || "1h";
+    const match = /^([1-9]\d{0,6})([smhdw])$/.exec(interval);
+    const intervalMs = match
+      ? Number(match[1]) * (EVENTS_PERIOD_UNIT_MS[match[2] ?? ""] ?? Number.NaN)
+      : Number.NaN;
+    if (!Number.isFinite(intervalMs))
+      throw new UnsupportedQueryError(`Invalid interval: ${interval}`);
+    const step = Math.max(HOUR_MS, Math.ceil(intervalMs / HOUR_MS) * HOUR_MS);
+    const first = Math.floor(fromMs / step) * step;
+    const times: number[] = [];
+    for (let t = first; t < toMs; t += step) times.push(t);
+    const top = Number(c.req.query("topEvents") || "10");
+    if (!Number.isInteger(top) || top < 1 || top > 10)
+      throw new UnsupportedQueryError("topEvents must be 1 to 10");
+    // Candidates: the one issue, or every issue last seen since the range began (bounded).
+    let candidates: Issue[];
+    if (single) {
+      const issue = await store.issues.get(p.id, single);
+      if (!issue) return c.json({ detail: "Not found" }, 404);
+      candidates = [issue];
+    } else {
+      candidates = [];
+      let cursor: Cursor | undefined;
+      for (let pages = 0; ; pages++) {
+        const page = await store.issues.list({
+          projectId: p.id,
+          sort: "lastSeen",
+          from: new Date(fromMs).toISOString() as Timestamp,
+          ...(cursor ? { cursor } : {}),
+          limit: 100,
+        });
+        candidates.push(...page.items);
+        cursor = page.nextCursor ?? undefined;
+        if (!cursor) break;
+        if (pages + 1 >= STATS_MAX_ISSUE_PAGES)
+          throw new UnsupportedQueryError(
+            `More than ${STATS_MAX_ISSUE_PAGES * 100} issues were seen in the range; narrow it`,
+          );
+      }
+    }
+    const range = {
+      from: new Date(
+        Math.floor(fromMs / HOUR_MS) * HOUR_MS,
+      ).toISOString() as Timestamp,
+      to: new Date(toMs).toISOString() as Timestamp,
+    };
+    const counts = new Map<IssueId, number[]>();
+    for (let i = 0; i < candidates.length; i += 100) {
+      const rows = await stats.series(
+        p.id,
+        candidates.slice(i, i + 100).map((issue) => issue.id),
+        range,
+      );
+      for (const row of rows) {
+        const buckets = times.map(() => 0);
+        for (const { hour, count } of row.buckets) {
+          const at = Date.parse(hour);
+          if (at < fromMs - (fromMs % HOUR_MS) || at >= toMs) continue;
+          const index = Math.floor((at - first) / step);
+          if (index >= 0 && index < buckets.length)
+            buckets[index] = (buckets[index] ?? 0) + count;
+        }
+        counts.set(row.issueId, buckets);
+      }
+    }
+    const series = (issueId: IssueId) => {
+      const buckets = counts.get(issueId) ?? times.map(() => 0);
+      return times.map((t, i) => [t / 1000, [{ count: buckets[i] ?? 0 }]]);
+    };
+    if (single && !groupBy[0]) return c.json({ data: series(single) });
+    const total = (issue: Issue) =>
+      (counts.get(issue.id) ?? []).reduce((sum, n) => sum + n, 0);
+    const ranked = candidates
+      .map((issue) => ({ issue, total: total(issue) }))
+      .filter((row) => row.total > 0)
+      .sort(
+        (a, b) =>
+          b.total - a.total ||
+          (a.issue.id < b.issue.id ? -1 : a.issue.id > b.issue.id ? 1 : 0),
+      )
+      .slice(0, top);
+    const body: Record<string, unknown> = {};
+    ranked.forEach(({ issue }, order) => {
+      // The series name is the group value; titles can repeat, so a repeated one takes its id.
+      let label: string =
+        groupBy[0] === "title" ? issue.title || issue.id : issue.id;
+      if (label in body || label === "data" || label === "order")
+        label = `${label} (${issue.id})`;
+      body[label] = { data: series(issue.id), order };
+    });
+    return c.json(body);
   });
   // Sentry's "List a Project's Error Events" (docs.sentry.io/api/events/list-a-projects-error-events/,
   // read 2026-11-29): newest first by receivedAt, Link-paged. `start` / `end` (ISO-8601, [start, end))

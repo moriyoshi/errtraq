@@ -231,4 +231,104 @@ describe("Grafana's Sentry data source", () => {
       ).toBe(400);
     });
   });
+
+  describe("Events Stats query", () => {
+    type Series = { data: [number, [{ count: number }]][]; order?: number };
+    const stats = (
+      t: Awaited<ReturnType<typeof setup>>,
+      extra: string,
+      hours = 2,
+    ) => {
+      const now = Date.parse(t.clock.now());
+      // RFC 3339 with a zone, as the plugin sends for events-stats.
+      const start = new Date(now - hours * 3600_000).toISOString().slice(0, 19);
+      const end = new Date(now + 3600_000).toISOString().slice(0, 19);
+      return t.get(
+        `/api/0/organizations/org/events-stats/?start=${start}Z&end=${end}Z&interval=30s&partial=1&excludeOther=1&project=${t.boot.project.id}${extra}`,
+      );
+    };
+
+    it("draws the top issues on shared hourly timestamps, as the plugin parses them", async () => {
+      const t = await setup();
+      const response = await stats(
+        t,
+        "&query=&field=count()&field=issue&yAxis=count()&topEvents=5",
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Record<string, Series>;
+      expect(Object.keys(body).sort()).toEqual(["issue-1", "issue-2"]);
+      const one = body["issue-1"] as Series;
+      const two = body["issue-2"] as Series;
+      // A 30 s interval is widened to whole hours; every series has the same timestamps (seconds).
+      expect(one.data.map(([t]) => t)).toEqual(two.data.map(([t]) => t));
+      expect(one.data.length).toBeGreaterThanOrEqual(3);
+      expect(one.data.length).toBeLessThanOrEqual(4);
+      for (const [time, cell] of one.data) {
+        expect(time % 3600).toBe(0);
+        expect(cell).toHaveLength(1);
+      }
+      const total = (s: Series) =>
+        s.data.reduce((sum, [, [cell]]) => sum + cell.count, 0);
+      expect(total(one)).toBe(1);
+      expect(total(two)).toBe(1);
+      expect(new Set([one.order, two.order])).toEqual(new Set([0, 1]));
+    });
+
+    it("keeps only the top N, and names series by title when grouped by title", async () => {
+      const t = await setup();
+      const topOne = (await (
+        await stats(t, "&field=count()&field=issue&yAxis=count()&topEvents=1")
+      ).json()) as Record<string, Series>;
+      expect(Object.keys(topOne)).toHaveLength(1);
+      const byTitle = (await (
+        await stats(t, "&field=count()&field=title&yAxis=count()")
+      ).json()) as Record<string, Series>;
+      expect(Object.keys(byTitle).sort()).toEqual(["error 1", "error 2"]);
+    });
+
+    it("draws one issue without a group-by", async () => {
+      const t = await setup();
+      const response = await stats(t, "&yAxis=count()&query=issue:issue-1");
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Series;
+      expect(body.data.length).toBeGreaterThanOrEqual(3);
+      expect(body.data.reduce((sum, [, [cell]]) => sum + cell.count, 0)).toBe(
+        1,
+      );
+    });
+
+    it("answers no series for a range without events", async () => {
+      const t = await setup();
+      const now = Date.parse(t.clock.now());
+      const start = new Date(now - 10 * 86_400_000).toISOString();
+      const end = new Date(now - 9 * 86_400_000).toISOString();
+      const response = await t.get(
+        `/api/0/organizations/org/events-stats/?field=count()&field=issue&yAxis=count()&start=${start}&end=${end}&project=${t.boot.project.id}`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({});
+    });
+
+    it("refuses what it cannot count exactly, with a detail", async () => {
+      const t = await setup();
+      for (const extra of [
+        "&yAxis=count()",
+        "&field=count()&field=issue&yAxis=count_unique(user)",
+        "&field=count()&field=issue&field=release&yAxis=count()",
+        "&field=count()&field=issue&yAxis=count()&environment=production",
+        "&field=count()&field=issue&yAxis=count()&query=level:error",
+        "&field=count()&field=issue&yAxis=count()&topEvents=11",
+      ]) {
+        const response = await stats(t, extra);
+        expect(response.status, extra).toBe(400);
+        expect(
+          typeof ((await response.json()) as { detail?: unknown }).detail,
+          extra,
+        ).toBe("string");
+      }
+      expect((await stats(t, "&field=issue", 32 * 24)).status).toBe(400);
+      (t.store.capabilities as { issueStats: boolean }).issueStats = false;
+      expect((await stats(t, "&field=issue")).status).toBe(400);
+    });
+  });
 });
