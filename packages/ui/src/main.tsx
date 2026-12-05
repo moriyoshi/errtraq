@@ -11,6 +11,11 @@ import { proxyUnauthorized } from "./auth/app";
 import { authMode } from "./auth/config";
 import { setUnauthorizedHandler } from "./auth/session";
 import { router } from "./router";
+// Barlow, self-hosted (the CSP allows fonts from this origin only): the weights styles.css uses.
+import "@fontsource/barlow/400.css";
+import "@fontsource/barlow/500.css";
+import "@fontsource/barlow/600.css";
+import "@fontsource/barlow/700.css";
 import "./styles.css";
 
 const queryClient = new QueryClient({

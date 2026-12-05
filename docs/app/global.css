@@ -2,6 +2,11 @@
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
 
+/* Barlow (self-hosted from @fontsource/barlow, imported in app/layout.tsx) is the main font. */
+:root {
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+}
+
 /* Diagrams (components/diagram.tsx). Hues carry the kind; shape and dashes carry it too. */
 .dg-svg,
 .dg-swatch {
