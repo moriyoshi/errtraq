@@ -17,6 +17,7 @@ import {
   type EventFilterTerm,
   type EventId,
   EventQueryService,
+  FACET_KEYS,
   type FacetKey,
   type IdGen,
   InvalidCursorError,
@@ -137,6 +138,8 @@ const METADATA_READ_SCOPES: readonly (readonly [
   [/^\/api\/0\/organizations$/, ["org:read"]],
   [/^\/api\/0\/organizations\/[^/]+$/, ["org:read"]],
   [/^\/api\/0\/organizations\/[^/]+\/projects$/, ["project:read"]],
+  // Grafana's Sentry data source lists teams for its project picker; Errtraq has none.
+  [/^\/api\/0\/organizations\/[^/]+\/teams$/, ["org:read"]],
   [/^\/api\/0\/projects\/[^/]+\/[^/]+$/, ["project:read"]],
 ];
 /** The scopes of which a GET on `path` needs one; `event:read` unless the route is listed. */
@@ -499,6 +502,16 @@ export function createApiApp(options: {
       throw new InvalidCursorError("Invalid page limit");
     return n;
   }
+  /**
+   * A page size for the organization routes Sentry clients call: up to 10000 is accepted (Grafana's
+   * Sentry data source asks for 10000 and does not page) and at most 100 is served, as Sentry does.
+   */
+  function compatSize(value: string | undefined) {
+    if (value === undefined) return 100;
+    if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 10_000)
+      throw new InvalidCursorError("Invalid page limit");
+    return Math.min(Number(value), 100);
+  }
   function link(c: import("hono").Context<Env>, next: string | null) {
     const url = publicRequestUrl(c.req.url, publicOrigin);
     if (next) url.searchParams.set("cursor", next);
@@ -528,7 +541,13 @@ export function createApiApp(options: {
   ): Timestamp | undefined {
     const raw = c.req.query(name);
     if (raw === undefined || raw === "") return undefined;
-    const ms = Date.parse(raw);
+    // A time without a zone is UTC, as in Sentry (Grafana's Sentry data source sends
+    // `2006-01-02T15:04:05`); `Date.parse` alone would read it in the server's local zone.
+    const ms = Date.parse(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)
+        ? `${raw}Z`
+        : raw,
+    );
     if (Number.isNaN(ms))
       throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
     return new Date(ms).toISOString() as Timestamp;
@@ -588,8 +607,13 @@ export function createApiApp(options: {
       "expand",
       "collapse",
       "shortIdLookup",
-      ...(organizationRoute ? ["project"] : []),
+      ...(organizationRoute ? ["project", "environment"] : []),
     ]);
+    // Issues carry no environment: an environment filter could only be ignored, so it is refused.
+    if ((c.req.queries("environment") ?? []).some(Boolean))
+      throw new UnsupportedQueryError(
+        "Issues cannot be filtered by environment",
+      );
     let status = c.req.query("status");
     const query = c.req.query("query")?.trim() ?? "";
     // Terms are ANDed: `is:<status>`, and free text (a bare word or a "quoted phrase" without a
@@ -632,7 +656,9 @@ export function createApiApp(options: {
       ...(to ? { to } : {}),
       sort: sort as "lastSeen" | "firstSeen" | "count",
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
-      limit: size(c.req.query("limit") ?? c.req.query("per_page")),
+      limit: organizationRoute
+        ? compatSize(c.req.query("limit") ?? c.req.query("per_page"))
+        : size(c.req.query("limit") ?? c.req.query("per_page")),
       ...(freeText.length ? { text: freeText.join(" ") } : {}),
     });
     link(c, page.nextCursor);
@@ -712,6 +738,23 @@ export function createApiApp(options: {
       c.get("token"),
     );
     return p ? listIssues(c, p) : c.json({ detail: "Not found" }, 404);
+  });
+  // Sentry has teams; Errtraq does not. Grafana's Sentry data source lists them for its project
+  // picker, so the list is empty rather than missing.
+  app.get("/api/0/organizations/:org/teams", async (c) => {
+    allowed(c, ["cursor", "limit", "per_page"]);
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
+    if (!org || org.id !== c.get("token").orgId)
+      return c.json({ detail: "Not found" }, 404);
+    return c.json([]);
+  });
+  // The tag keys an Errtraq store counts (the facet allow-list), for tag pickers such as Grafana's.
+  app.get("/api/0/organizations/:org/tags", async (c) => {
+    allowed(c, ["cursor", "limit", "per_page", "project", "statsPeriod"]);
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
+    if (!org || org.id !== c.get("token").orgId)
+      return c.json({ detail: "Not found" }, 404);
+    return c.json(FACET_KEYS.map((key) => ({ key, name: key })));
   });
   app.get("/api/0/organizations/:org/issues", async (c) => {
     const ids = c.req.queries("project") ?? [];

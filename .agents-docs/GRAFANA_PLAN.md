@@ -1,6 +1,7 @@
 # Grafana: issues and events on dashboards (plan)
 
-Status: proposal, 2026-12-06. Design only. Needs the owner's answers in section 6.
+Status: accepted 2026-12-06 (owner: "yes, go with the recommendations"): Q1 way A, Q2 counts per issue only,
+Q3 one project per query. Slices start at GF-a.
 
 ## 1. Goal
 

@@ -18,6 +18,8 @@ export function projectJson(project: Project, org: Org) {
     slug: project.slug,
     name: project.name,
     organization: orgJson(org),
+    // Sentry lists the project's environments; Errtraq keeps none per project.
+    environments: [],
     errtraq: {
       retentionDays: project.retentionDays,
       ...(project.rateLimits ? { rateLimits: project.rateLimits } : {}),
