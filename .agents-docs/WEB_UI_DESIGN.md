@@ -227,7 +227,7 @@ implemented in UI-d:
   with Facets beside it; the selected event opens in a modal. The chart follows the list's period (hourly
   for 1h / 24h, the last 7, 14 or 30 days otherwise; "all" shows the 30 days the counters keep);
   the separate 24h / 30d toggle is gone. The filter bar sits above the chart and drives both. With
-  filters the chart reads `GET /issues/:id/event-counts/` (errtraq extension), which counts the
+  filters the chart reads `GET /issues/:id/event-counts/` (Errtraq extension), which counts the
   matching events per bucket by a bounded walk of the issue's events (5000 rows / 50 requests); the
   per-hour statistics have no per-tag breakdown. `complete: false` is shown as "only the latest N
   events counted". The Events panel stretches to the Facets panel's height and the list takes the

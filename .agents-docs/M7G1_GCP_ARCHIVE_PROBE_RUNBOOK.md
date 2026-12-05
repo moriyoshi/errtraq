@@ -3,7 +3,7 @@
 Status: prepared in M7g1 (2026-11-29), not yet run. An agent wrote the probe; only the owner runs it, against a throwaway GCP
 project. Agents never run it and never touch a cloud account. The model is `M6K0_PROBE_RUNBOOK.md`.
 
-What it answers (`M7_PLAN.md` section 3.6), in order, by driving errtraq's own code (the native Iceberg engine in
+What it answers (`M7_PLAN.md` section 3.6), in order, by driving Errtraq's own code (the native Iceberg engine in
 `packages/adapters/archive-iceberg/src/native`, the catalog client, and `blob-gcs`) against the BigLake (Lakehouse for Apache
 Iceberg) REST catalog:
 
@@ -35,7 +35,7 @@ change):
   `roles/storage.objectUser` on the buckets and the role grant can fail right after creation; clients need `roles/biglake.editor`
   to get write-scoped vended credentials; the response key names and the token lifetime are not stated: the probe records them).
 - https://docs.cloud.google.com/lakehouse/docs/table-options (cited from `M7_PLAN.md` 3.6, not re-fetched: automatic compaction and
-  expiry need v2, copy-on-write and default paths, so they do not apply to errtraq's v3 deletion-vector tables).
+  expiry need v2, copy-on-write and default paths, so they do not apply to Errtraq's v3 deletion-vector tables).
 
 ## 1. Setup
 
@@ -67,7 +67,7 @@ Write them with `gcloud projects add-iam-policy-binding` and `gcloud storage buc
 needed in the results block (question 3 depends on it).
 
 Create the catalog. Run the probe twice, once per credential mode, because question 4 needs the vended one and questions 1 to 3 want
-the end-user one (the engine writes with its own identity there, like errtraq on Cloud Run would):
+the end-user one (the engine writes with its own identity there, like Errtraq on Cloud Run would):
 
 ```sh
 gcloud biglake iceberg catalogs create "$CATALOG" --project "$PROJECT" --catalog-type biglake \
@@ -213,7 +213,7 @@ secrets in section 8.
 - Question 1 negative (v3 or deletion vectors rejected): v2 with position deletes (supported by the engine as
   `rowDelete: "position-delete"`) if `create-v2-fallback` and a position-delete commit pass, else Lakekeeper on Cloud Run (section 6), else defer.
 - Question 2: if the catalog also fixes locations so the engine cannot place its own files (it should not need to), the
-  mapper is enough. If a location is in a bucket other than the probe bucket, errtraq needs one `BlobStore` per bucket: that is a design
+  mapper is enough. If a location is in a bucket other than the probe bucket, Errtraq needs one `BlobStore` per bucket: that is a design
   change, call it out.
 - Question 3: if only a user token works and the runtime service account is refused, native on Cloud Run is blocked until an
   impersonation or workload route exists: Lakekeeper (system identity) or defer. A narrower scope accepted is a security note

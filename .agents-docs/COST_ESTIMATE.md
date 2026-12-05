@@ -156,7 +156,7 @@ values):
 | `elasticacheKv` (Serverless, Valkey) | ~$6 (100 MB minimum at ~$0.084 / GB-hour) | ~$0.0023 per million ECPUs (1 ECPU per KB read or written) | Example-scale rate limiting is about 30 M increments a month; with the script's reads that stays well under $1 of ECPUs. `maxDataGb` and `maxEcpuPerSecond` cap the worst case. |
 | `memorydbKv` (Valkey) | two `db.t4g.small` nodes (one shard, one replica): ~$76 (measured 2026-12-02 in ap-northeast-1: $0.0518 per node-hour for Valkey, Redis $0.074) | data written is free up to 10 TB a month for Valkey, then $0.04 / GB | Bills per node-hour from creation. A new account's free trial covers 750 `t4g.small` hours a month for two months. Versions on offer: 7.2 and 7.3. |
 | `memorystoreKv` (Valkey) | one `SHARED_CORE_NANO` node: ~$23 (~$0.032 / hour, region-dependent) | none for KV operations; network egress | `replicas` multiplies the node cost; the PSC endpoint adds a forwarding rule (verify). The price is list price, not measured. |
-| `natsKv` | the operator's server | none from errtraq | No managed NATS on AWS or GCP. |
+| `natsKv` | the operator's server | none from Errtraq | No managed NATS on AWS or GCP. |
 
 Measured in the real-account runs of 2026-12-02 (AWS ap-northeast-1, GCP asia-northeast1):
 - ElastiCache Serverless offered engine Valkey 8.1.
@@ -168,7 +168,7 @@ Measured in the real-account runs of 2026-12-02 (AWS ap-northeast-1, GCP asia-no
   floor), the NATS `t4g.nano` $0.004, DynamoDB $0.003. MemoryDB billed $0 (2 node-hours under the free trial), so its
   node price above is the list price, not a billed one.
 
-Network costs that come with the VPC-only selections, when errtraq creates the network:
+Network costs that come with the VPC-only selections, when Errtraq creates the network:
 - AWS `private-network`: interface endpoints for SQS and Secrets Manager in two zones, $0.01 per hour each in
   us-east-1 (~$29 a month for the four) and $0.014 in ap-northeast-1 (billed 2026-12-02; ~$41 a month); S3 and
   DynamoDB gateway endpoints are free. This is usually more than the

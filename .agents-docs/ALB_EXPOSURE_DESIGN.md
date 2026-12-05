@@ -11,7 +11,7 @@ Let the browser reach the API and the web UI through an existing Application Loa
 existing `aws-alb` `proxyAuth` preset. Today the preset exists (`packages/http/src/identity-proxy.ts`) but nothing
 creates or wires an ALB, no example stack uses it, and it has never run against a real ALB.
 
-Non-goals: creating a load balancer, a VPC, a certificate or DNS (errtraq attaches to existing network only, as with
+Non-goals: creating a load balancer, a VPC, a certificate or DNS (Errtraq attaches to existing network only, as with
 `vpcSubnetIds`); putting ingest behind the ALB; WAF rules.
 
 ## 2. Facts the design rests on
@@ -28,7 +28,7 @@ Read 2026-12-01 from the AWS documentation (Lambda functions as targets; authent
   the rule otherwise ("InvalidLoadBalancerAction: The user pool client must have a client secret", ALB-b run 1). The
   client is the operator's, so the stack cannot check it; the docs and the `cognito.clientId` description say so.
 - The ALB does not forward its session cookie (`AWSELBAuthSessionCookie-*`) to the target; only `AWSALBAuthNonce`
-  arrived (ALB-b run 1). Nothing in errtraq depends on the cookie.
+  arrived (ALB-b run 1). Nothing in Errtraq depends on the cookie.
 - The ALB signs only `x-amzn-oidc-data` (ES256, keys at the regional `public-keys.auth.elb` URL per `kid`). The access
   token and identity headers are unsigned. The documentation does not say in so many words that Lambda targets receive
   these headers; it says the ALB forwards them to targets. To confirm on a real ALB.
@@ -105,7 +105,7 @@ generated `proxyAuth` signer from the data source, so the stack never repeats th
 
 - **A-1 Sign-in at the ALB: "Also authenticate-oidc".** Three modes: `auth.cognito` (an `authenticate-cognito` rule, no
   secret), `auth.oidc` (an `authenticate-oidc` rule) and no `auth` (no rule; the operator's own rule forwards to the
-  target group errtraq outputs). API role only.
+  target group Errtraq outputs). API role only.
 - **A-2 OIDC client secret: in Terraform state, by the owner's choice.** This is an explicit exception to the AWS rule
   that secrets stay out of state. Limits that keep it narrow: `clientSecret` accepts only a `variable()` of a
   `sensitive: true` string (a literal in the stack file is a validation error); the docs say the secret is then in
@@ -167,6 +167,6 @@ where the stack adds a new rule to the user-brought ALB listener" (the forward-o
   takes `forward_only` (exclusive with `auth`). The replay fix still applies.
 - **Capture target** for ALB-b: `scripts/aws-verify/alb-capture/` (see `ALB_B_RUN_PLAN.md` sections 1.6 and 3): a
   default-deny redactor that emits derived facts only (never the assertion), `/__capture/size?bytes=N`, a hand-written
-  Terraform root with a temporary rule below errtraq's priority number, and `check-clean.mjs`, with unit tests on hostile
+  Terraform root with a temporary rule below Errtraq's priority number, and `check-clean.mjs`, with unit tests on hostile
   inputs; nothing in it runs in the default gate except those pure tests.
 

@@ -2,7 +2,7 @@
 
 ## Summary
 
-errtraq's GCP stack is the shared packages `gcp-auth` and `firestore-rest`, the adapters `blob-gcs`, `queue-pubsub`, `store-firestore`, `kv-firestore` and the Cloud SQL IAM mode of `store-sql`, the `cloud-run` platform, the `infra/modules/google/*` Terraform modules and, since D9, a Lakekeeper-on-Cloud-Run archive with a Firestore catalog. This document merges the design facts, the emulator coverage and its limits, the Firestore transaction and contention lessons, and the pitfalls, so an agent can orient before touching GCP code. Real-account measurements are not restated here; see [gcp-real-runs-g8.md](./gcp-real-runs-g8.md). Architecture is in [../../ARCHITECTURE.md](../../ARCHITECTURE.md); plans are [../GCP_PLAN.md](../GCP_PLAN.md) and [../GCP_EMULATOR_GAPS.md](../GCP_EMULATOR_GAPS.md).
+Errtraq's GCP stack is the shared packages `gcp-auth` and `firestore-rest`, the adapters `blob-gcs`, `queue-pubsub`, `store-firestore`, `kv-firestore` and the Cloud SQL IAM mode of `store-sql`, the `cloud-run` platform, the `infra/modules/google/*` Terraform modules and, since D9, a Lakekeeper-on-Cloud-Run archive with a Firestore catalog. This document merges the design facts, the emulator coverage and its limits, the Firestore transaction and contention lessons, and the pitfalls, so an agent can orient before touching GCP code. Real-account measurements are not restated here; see [gcp-real-runs-g8.md](./gcp-real-runs-g8.md). Architecture is in [../../ARCHITECTURE.md](../../ARCHITECTURE.md); plans are [../GCP_PLAN.md](../GCP_PLAN.md) and [../GCP_EMULATOR_GAPS.md](../GCP_EMULATOR_GAPS.md).
 
 ## Included Documents
 
@@ -44,7 +44,7 @@ Google Terraform modules (`infra/modules/google/*`)
 - No log-based alert placeholders yet (AWS parity gap).
 
 Archive (D9)
-- Lakekeeper on Cloud Run with a Firestore catalog (`lakekeeper-firestore`, owner's repo) and a GCS warehouse, using errtraq's native Iceberg engine. The BigLake probe (`scripts/gcp-archive-probe/`) was prepared but never run and must not be run to answer D9. The module refuses `:latest`, uses a bucket without versioning or soft delete (so an erasure removes the only copy), gates the catalog with `run.invoker` (public members rejected), and uses a separate `<name>-catalog` Firestore database. `archive-iceberg` gained `gsLocationMapper`, `google-id-token` catalog auth and the `archive-iceberg/gcp` export. Design background: [iceberg-archive-and-erasure.md](./iceberg-archive-and-erasure.md), [../M7_PLAN.md](../M7_PLAN.md).
+- Lakekeeper on Cloud Run with a Firestore catalog (`lakekeeper-firestore`, owner's repo) and a GCS warehouse, using Errtraq's native Iceberg engine. The BigLake probe (`scripts/gcp-archive-probe/`) was prepared but never run and must not be run to answer D9. The module refuses `:latest`, uses a bucket without versioning or soft delete (so an erasure removes the only copy), gates the catalog with `run.invoker` (public members rejected), and uses a separate `<name>-catalog` Firestore database. `archive-iceberg` gained `gsLocationMapper`, `google-id-token` catalog auth and the `archive-iceberg/gcp` export. Design background: [iceberg-archive-and-erasure.md](./iceberg-archive-and-erasure.md), [../M7_PLAN.md](../M7_PLAN.md).
 - Lakekeeper 0.15 answers a duplicate warehouse with 400 `CreateWarehouseStorageProfileOverlap` (not 409); `ensureWarehouse` accepts it only for the same warehouse name. A missing warehouse on the config call is 404, read by the api role as an empty archive.
 
 Firestore transactions, limits and contention

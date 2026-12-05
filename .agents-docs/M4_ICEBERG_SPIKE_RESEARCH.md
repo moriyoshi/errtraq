@@ -99,7 +99,7 @@ Research date: 2026-11-21. Method: web search, primary docs, release notes, GitH
   - Remove orphan files: opt-in per warehouse, `default-older-than-ms` 7 days, 24 hour minimum unless `disable-min-older-than-check` is true. Does a full recursive listing of the table location.
   - Optimize: opt-in, compacts small data files, applies delete files, merges small manifests.
 - UNVERIFIED: whether these task queues are in the open-source edition or only in Lakekeeper Plus (the page mentions "Lakekeeper Plus 0.15" once, and an older issue #1620 reported the `expire_snapshots` queue as not registered in the open-source build), and whether Optimize handles v3 deletion vectors. Source: https://github.com/lakekeeper/lakekeeper/issues/1620
-- Commit behavior relevant to errtraq: 0.15 returns a retryable conflict (409) for a snapshot built on outdated metadata (PR #2218). Source: https://github.com/lakekeeper/lakekeeper/releases/tag/v0.15.0
+- Commit behavior relevant to Errtraq: 0.15 returns a retryable conflict (409) for a snapshot built on outdated metadata (PR #2218). Source: https://github.com/lakekeeper/lakekeeper/releases/tag/v0.15.0
 
 ## C. winterbaume
 
@@ -123,10 +123,10 @@ Research date: 2026-11-21. Method: web search, primary docs, release notes, GitH
   - Range GET: the `Range` header is parsed, with `InvalidRange` (416) for bad ranges.
   - ListObjectsV2 with `continuation-token`. DeleteObjects (batch delete).
 - Limits and risks for the Lakekeeper + DuckDB role (all from source reading, so treat as UNVERIFIED until run):
-  - Presigned URLs: there is no query-string (`X-Amz-Credential` / `X-Amz-Signature`) handling in `winterbaume-core/src/auth.rs` or the server. A presigned request to `localhost:5555` carries no `Authorization` header and matches no host pattern, so it would most likely get `404 UnknownService`. Lakekeeper and DuckDB do not need presigned URLs, but the errtraq upload path might.
+  - Presigned URLs: there is no query-string (`X-Amz-Credential` / `X-Amz-Signature`) handling in `winterbaume-core/src/auth.rs` or the server. A presigned request to `localhost:5555` carries no `Authorization` header and matches no host pattern, so it would most likely get `404 UnknownService`. Lakekeeper and DuckDB do not need presigned URLs, but the Errtraq upload path might.
   - No signature or credential verification was found (no `SignatureDoesNotMatch` / `InvalidAccessKeyId` paths in core or S3). Any key works.
   - STS `AssumeRole` returns random `ASIA...` credentials and does not evaluate the session policy. S3 does not check the credentials either. Consequence: Lakekeeper's `vended-credentials-scope-enforced` validation check (which expects writes outside the table location to be refused) would likely fail with `sts-enabled: true`. Use `sts-enabled: false` or skip validation.
-  - No `aws-chunked` / `STREAMING-*` payload decoding was found by grep in the S3 or core crates. AWS SDK for JavaScript v3 can use chunked trailers for streaming uploads with flexible checksums. UNVERIFIED either way: test errtraq's own SDK uploads against it.
+  - No `aws-chunked` / `STREAMING-*` payload decoding was found by grep in the S3 or core crates. AWS SDK for JavaScript v3 can use chunked trailers for streaming uploads with flexible checksums. UNVERIFIED either way: test Errtraq's own SDK uploads against it.
   - S3 Tables: the control-plane API is implemented (46/49), but no Iceberg REST catalog routes (`/iceberg/v1/...`) were found in `winterbaume-s3tables`. Glue: no Iceberg REST handling found. So winterbaume cannot stand in for the S3 Tables or Glue Iceberg REST endpoints: Lakekeeper must be the catalog locally.
 
 ## D. AWS
@@ -189,13 +189,13 @@ Research date: 2026-11-21. Method: web search, primary docs, release notes, GitH
   - Puffin: "Supports uncompressed `deletion-vector-v1` blobs only."
   - Scan pruning: manifests via partition summaries, data files via partition tuples and column bounds, row groups via Parquet statistics. Own SigV4 via Web Crypto, path-style option for R2 / MinIO style endpoints. Dependencies: hyparquet, hyparquet-writer, hyparquet-compressors, squirreling (SQL).
   - S3 Tables subpath is read-only. Glue REST is not supported.
-  - Gaps for errtraq (from the exported function signatures in 0.9.9): `icebergAppend` takes `records`, not an existing Parquet file, and has no parameter for custom snapshot summary properties. `icebergDelete` takes explicit `(file_path, pos)` pairs, so errtraq must scan to find positions. `icebergRewrite` is documented for v2 tables.
+  - Gaps for Errtraq (from the exported function signatures in 0.9.9): `icebergAppend` takes `records`, not an existing Parquet file, and has no parameter for custom snapshot summary properties. `icebergDelete` takes explicit `(file_path, pos)` pairs, so Errtraq must scan to find positions. `icebergRewrite` is documented for v2 tables.
   - UNVERIFIED: runs on Cloudflare Workers (it uses fetch and Web Crypto, which suggests yes), interoperability of its v3 DVs with DuckDB / Spark / S3 Tables, behavior with Lakekeeper vended credentials, and production maturity (version 0.x, "experimental").
 - Parquet writers:
   - `hyparquet-writer` 0.18.0 (2026-10-29): pure JS, one dependency, Snappy by default, column statistics on by default, optional column index and bloom filters, `kvMetadata`, VARIANT support. Source: https://github.com/hyparam/hyparquet-writer . UNVERIFIED: setting Parquet `field_id` on schema elements (Iceberg wants field ids, or a name mapping). icebird builds on it, so the capability presumably exists.
   - `parquet-wasm` 0.9.0 (2026-09-25): Rust Parquet compiled to WASM, about 16 MB unpacked. Source: https://github.com/kylebarron/parquet-wasm . UNVERIFIED: fits a Worker bundle.
 - Avro writers: `avsc` 5.7.9 (last published 2025-07) and `avro-js` 1.12.2 (Apache, 2026-08). Sources: https://www.npmjs.com/package/avsc , https://www.npmjs.com/package/avro-js . UNVERIFIED: Workers compatibility of either (both have Node heritage). icebird ships its own Avro reader/writer under `src/avro`, which is evidence that a small purpose-built Avro object-container writer is feasible and probably the cleaner path.
-- Roaring bitmaps: `roaring` 2.7.0 is a native Node addon (not usable on Workers). `roaring-wasm` 1.1.0 (2024-10) is a WASM port for Node, browser and Deno, with serialize / deserialize taking a format argument. Sources: https://www.npmjs.com/package/roaring , https://github.com/SalvatorePreviti/roaring-wasm . UNVERIFIED: 64-bit bitmap support in `roaring-wasm`. The Iceberg DV blob needs the 64-bit "portable" layout (a count of 32-bit keys, each followed by a 32-bit portable roaring bitmap), wrapped as length (4 bytes big-endian) + magic `D1 D3 39 64` + bitmap + CRC-32 (big-endian). Source: https://iceberg.apache.org/puffin-spec/ . For errtraq's volumes (a few positions per file) this is small enough to hand-write: array containers only, no run or bitset containers needed for writing.
+- Roaring bitmaps: `roaring` 2.7.0 is a native Node addon (not usable on Workers). `roaring-wasm` 1.1.0 (2024-10) is a WASM port for Node, browser and Deno, with serialize / deserialize taking a format argument. Sources: https://www.npmjs.com/package/roaring , https://github.com/SalvatorePreviti/roaring-wasm . UNVERIFIED: 64-bit bitmap support in `roaring-wasm`. The Iceberg DV blob needs the 64-bit "portable" layout (a count of 32-bit keys, each followed by a 32-bit portable roaring bitmap), wrapped as length (4 bytes big-endian) + magic `D1 D3 39 64` + bitmap + CRC-32 (big-endian). Source: https://iceberg.apache.org/puffin-spec/ . For Errtraq's volumes (a few positions per file) this is small enough to hand-write: array containers only, no run or bitset containers needed for writing.
 - Puffin: no standalone JS Puffin library found. icebird has `src/puffin`. The file format is simple (magic, blobs, JSON footer). Source: https://iceberg.apache.org/puffin-spec/
 
 ### F.1 Effort estimate for a minimal native committer
@@ -219,7 +219,7 @@ Assumptions: one table, fixed schema, identity/day partitioning, format v3, REST
   - Commit with `operation: delete`, and conflict validation (the data file must still be live): about 100 lines.
   - Estimate: another 1 to 2 weeks. The merge-existing-DV rule and concurrent compaction conflicts are the risky parts.
 - Not included: rewrite of data files, snapshot expiry, orphan cleanup (leave these to the catalog or to DuckDB).
-- Alternative: adopt or fork `icebird` and add (a) "append existing data file" and (b) custom summary properties. Likely days, not weeks, but it ties errtraq to an experimental library.
+- Alternative: adopt or fork `icebird` and add (a) "append existing data file" and (b) custom summary properties. Likely days, not weeks, but it ties Errtraq to an experimental library.
 
 ## 7. Recommendation
 
@@ -246,7 +246,7 @@ Assumptions: one table, fixed schema, identity/day partitioning, format v3, REST
 ### 7.3 Top risks
 
 1. DuckDB iceberg is moving fast: 2.0.0 regressions (issues #1627, #1628), and maintenance features (`iceberg_expire_snapshots`, delete cleanup in rewrite) are only on `main`. Pin the DuckDB and extension version, and test rewrite-after-delete explicitly.
-2. Physical erasure is not under errtraq's control: it depends on catalog-side expiry and cleanup (Lakekeeper queue availability and 24 hour minimums, S3 Tables 120 hour + 10 day defaults, Basin Catalog 30 day default and unknown delete handling). Measure the end-to-end time from DELETE to bytes gone on each platform.
+2. Physical erasure is not under Errtraq's control: it depends on catalog-side expiry and cleanup (Lakekeeper queue availability and 24 hour minimums, S3 Tables 120 hour + 10 day defaults, Basin Catalog 30 day default and unknown delete handling). Measure the end-to-end time from DELETE to bytes gone on each platform.
 3. winterbaume fidelity: no credential or session-policy enforcement, presigned URLs probably unsupported in server mode, chunked uploads unverified. Vended credentials cannot be tested realistically. Use static credentials locally (`sts-enabled: false`, DuckDB `ACCESS_DELEGATION_MODE none`), which is the path with a known open DuckDB issue (#590).
 4. Cloudflare: no documented v3 / deletion vector support, no in-Worker engine, Pipelines gives no commit acknowledgment, Basin SQL is read-only with a 10,000 row limit. The Workers target cannot meet requirement (3) today without an external engine or an experimental library.
 5. Athena cannot read v3 tables, and the Glue REST page still says v1/v2. Choosing v3 removes Athena as a query fallback.
@@ -383,7 +383,7 @@ Flags on the sketch:
 - UNVERIFIED: credential field names. The 0.15 docs and getting-started page use `aws-access-key-id` / `aws-secret-access-key`. The `main` branch minimal example uses `access-key-id` / `secret-access-key`. Sources: https://docs.lakekeeper.io/docs/0.15.x/storage-s3/ , https://github.com/lakekeeper/lakekeeper/blob/main/examples/minimal/create-default-warehouse.json
 - UNVERIFIED: Lakekeeper's storage validation passes against winterbaume. If `lakekeeper-read-write` fails, set `LAKEKEEPER__SKIP_STORAGE_VALIDATION=true` to isolate the cause. Source: https://docs.lakekeeper.io/docs/0.15.x/storage-validation/
 - `sts-enabled: false` is deliberate: winterbaume would not enforce the downscoped session policy (section C).
-- Endpoint reachability: Lakekeeper sees `http://winterbaume:5555`, a DuckDB process on the host sees `http://localhost:5555`. Lakekeeper returns its endpoint in the table config. UNVERIFIED which one DuckDB uses when `ACCESS_DELEGATION_MODE none` and an S3 secret are both present. Simplest fix: add `127.0.0.1 winterbaume` to `/etc/hosts`, or run the errtraq process inside the compose network.
+- Endpoint reachability: Lakekeeper sees `http://winterbaume:5555`, a DuckDB process on the host sees `http://localhost:5555`. Lakekeeper returns its endpoint in the table config. UNVERIFIED which one DuckDB uses when `ACCESS_DELEGATION_MODE none` and an S3 secret are both present. Simplest fix: add `127.0.0.1 winterbaume` to `/etc/hosts`, or run the Errtraq process inside the compose network.
 - DuckDB side (sketch, UNVERIFIED as a whole):
 
 ```sql

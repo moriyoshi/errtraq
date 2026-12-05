@@ -2,14 +2,14 @@
 
 ## Summary
 
-The API accepts no opaque tokens: callers present a JWT from a configured issuer (OIDC, presets, or errtraq's own signer), or sit behind an identity-aware proxy whose signed assertion is verified. Grants map claims to org and scopes. Design is in [../../ARCHITECTURE.md](../../ARCHITECTURE.md) ("Sign-in (UI-e)"), [../WEB_UI_DESIGN.md](../WEB_UI_DESIGN.md) and `packages/ui/README.md`; the token issuer service is in [../TOKEN_ISSUER_DESIGN.md](../TOKEN_ISSUER_DESIGN.md).
+The API accepts no opaque tokens: callers present a JWT from a configured issuer (OIDC, presets, or Errtraq's own signer), or sit behind an identity-aware proxy whose signed assertion is verified. Grants map claims to org and scopes. Design is in [../../ARCHITECTURE.md](../../ARCHITECTURE.md) ("Sign-in (UI-e)"), [../WEB_UI_DESIGN.md](../WEB_UI_DESIGN.md) and `packages/ui/README.md`; the token issuer service is in [../TOKEN_ISSUER_DESIGN.md](../TOKEN_ISSUER_DESIGN.md).
 
 ## Key Facts
 
 - Owner decision (AUTH-a): no `errtraq_` API tokens. Removed: `ApiToken*`, `generateApiToken`/`hashApiToken`, five `ProjectRepo` token methods and contract cases, `token rotate|list|revoke`, token minting in bootstrap (the secret holds the DSN only; an older secret with a `token` field is accepted and ignored). Anything not JWT-shaped is a 401.
 - SQL schema version 7 drops the `tokens` table; Firestore has no `tokens` collection, composite index or field exemption; existing DynamoDB `TOKEN|` items are inert (cleanup documented, not scripted: no runtime scan).
 - `issuers: [...]` is the config on all three platforms (`oidc` still accepted, deprecated). Selection is by the unverified `iss`, exact match, then only that issuer's keys and rules. Presets: `github-actions`, `gitlab`, `errtraq`; `notBefore`; per-preset lifetime caps.
-- Core owns the errtraq signing code (`errtraq-jwt.ts`, WebCrypto only). CLI: `keys generate`, `keys public`, `token mint`. The `testing` package `createTestAuth` (errtraq issuer plus minter) backs every API test.
+- Core owns the Errtraq signing code (`errtraq-jwt.ts`, WebCrypto only). CLI: `keys generate`, `keys public`, `token mint`. The `testing` package `createTestAuth` (Errtraq issuer plus minter) backs every API test.
 - Proxy source is tried first, so a valid assertion beats any Bearer.
 - A grant is `{ claim?, value?, all?, org, scopes }` (see below). Per-issuer `clockSkewSec` is an integer 0 to 300, absent means the verifier's 60.
 
@@ -19,7 +19,7 @@ The API accepts no opaque tokens: callers present a JWT from a configured issuer
 
 - Stack modules cannot import `@moriyoshi/errtraq-http` ("Forbidden stack package import"), so the sign-in settings types and validator live in `packages/core/src/auth-settings.ts` (zod-free, shared by platform stacks and `http` at run time). Config references are validated by substituting a placeholder URL; the unsigned proxy secret must be a reference.
 - `infrastructureConfigReferences` keys may be dotted paths (`oidc.issuer`). Lambda delivers references only as `variable` references, via module input `auth_config` and `ERRTRAQ_AUTH_CONFIG`; `assertEnvironmentFits` counts `issuers`. A config reference for `issuers[].jwks` validates as one realistic P-256 key so the environment budget is not under-counted.
-- `errtraq dev` keeps working with `ERRTRAQ_PORT=0`: the minted errtraq JWT is always available, only the OIDC sign-in issuer is skipped (its issuer URL names the port); `devIssuer: true` in a stack config is strict and throws. Standalone: `devIssuer`, keys `dev-oidc-key.jwk` and `dev-errtraq-key.jwk` in the token directory; the built standalone bundle and image print a JWT only when `ERRTRAQ_DEV_JWT=1`.
+- `errtraq dev` keeps working with `ERRTRAQ_PORT=0`: the minted Errtraq JWT is always available, only the OIDC sign-in issuer is skipped (its issuer URL names the port); `devIssuer: true` in a stack config is strict and throws. Standalone: `devIssuer`, keys `dev-oidc-key.jwk` and `dev-errtraq-key.jwk` in the token directory; the built standalone bundle and image print a JWT only when `ERRTRAQ_DEV_JWT=1`.
 
 ### Vendor facts for proxies (fetched 2026-11-26)
 

@@ -159,7 +159,7 @@ Result: it was NOT observed that S3 Tables maintenance applies DVs and physicall
 | S3 Tables maintenance applying DVs and removing bytes | untested (compaction ran once with no effect, did not re-run in 26 minutes; snapshot expiry not reachable within an hour) |
 | Byte-level verification | works for presence (decode with read_parquet), absence after rewrite untested for v3 |
 
-## 9. Implications for the errtraq design
+## 9. Implications for the Errtraq design
 
 What ARCHITECTURE.md gets right:
 

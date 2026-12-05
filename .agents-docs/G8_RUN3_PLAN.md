@@ -11,7 +11,7 @@ Run **two disposable stacks sequentially**, not concurrently: first the Firestor
 then a Cloud SQL private-IP stack using a per-instance server CA. Both have six split roles including bootstrap
 and record. Use separate run-specific names and state directories. Reuse the project, region, operator identity,
 registry and signing key only after the owner reviews their scope. The Cloud SQL stack retains Firestore for KV.
-The second SQL instance in section 6.5 is a short-lived negative-control resource, not another errtraq stack;
+The second SQL instance in section 6.5 is a short-lived negative-control resource, not another Errtraq stack;
 create it only if no owner-approved disposable instance is available. Never use a production instance as a test
 or delete an instance merely because this plan mentions it.
 
@@ -46,7 +46,7 @@ export ERRTRAQ_GCP_ACCESS_TOKEN_CMD="env CLOUDSDK_CONFIG=$ERRTRAQ_ADC_DIR gcloud
 ```
 
 The scoped directory must contain no whitespace because the probe splits that command without a shell. Reauthenticate
-that same scoped ADC if it expires; never silently fall back to the main gcloud login. Generate the errtraq JWT key
+that same scoped ADC if it expires; never silently fall back to the main gcloud login. Generate the Errtraq JWT key
 as in run 2 section 1.3; set `ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE` and `ERRTRAQ_GCP_ERRTRAQ_KEY`. The Firestore checks
 must use the resulting JWT issuer and a freshly minted token, not a legacy opaque API token.
 
@@ -294,7 +294,7 @@ then revoke only the run's scoped credentials and retire its local files with ow
 | G8 G6: Cloud SQL wrong-instance condition, least-privilege usage | SQL step 9 and both audit windows; sections 6.5 and 6.6. The service negative needs a second target and controls. |
 | G8 G7: real grouped `orderingKey` | Firestore step 4, debug platform setting and complete record-field capture. |
 | G8d: per-instance leaf CN | SQL step 8; sections 6.3 and 6.4, including G8d's verified correct and wrong connection-name cases; the leaf CN is inferred from the verifier. |
-| AUTH-a GCP portion | Firestore step 3 repeats run 1's probes with the errtraq JWT issuer and fresh signed tokens. AWS verification remains separate. |
+| AUTH-a GCP portion | Firestore step 3 repeats run 1's probes with the Errtraq JWT issuer and fresh signed tokens. AWS verification remains separate. |
 | G8c defaults | Both stacks: plan and service/subscription/IAM readback, real push and Scheduler delivery, operator bootstrap; no-grant status must be observed. |
 
 ## 10. Lessons from run 3

@@ -20,7 +20,7 @@ least privilege, one issuer per stack and the issuer's own origin.
   `errtraq login`, no personal access tokens). Every caller is application code.
 - D4. Why a companion issuer at all: the API already trusts any OIDC issuer, but many users have no IdP that issues
   machine tokens (cloud workload identities exist only on their platform, AWS IAM roles have no OIDC token for an
-  arbitrary audience, corporate IdPs are often set up for people only). The issuer lets errtraq work with no separate
+  arbitrary audience, corporate IdPs are often set up for people only). The issuer lets Errtraq work with no separate
   IdP; trusting an external IdP stays available for teams that have one.
 - D5. Client authentication: `private_key_jwt` (RFC 7523) as the baseline, plus workload identity through token
   exchange where the platform provides it (section 4.6 as recommended); `client_secret` only as an explicit opt-in;
@@ -77,7 +77,7 @@ How machine callers get a token today:
 | Caller | Today | Pain |
 |---|---|---|
 | CI on GitHub Actions or GitLab | The job fetches its provider token and passes it; the preset's `grants` map claims to org and scopes. | Scope and org rules live in the API's stack config; the provider token is the credential itself (audience and lifetime are the provider's). |
-| CI elsewhere (Jenkins, CircleCI, Buildkite, cron box) | A minted errtraq JWT, long-lived. | "A static secret that cannot be revoked" (errtraq-keys.mdx). |
+| CI elsewhere (Jenkins, CircleCI, Buildkite, cron box) | A minted Errtraq JWT, long-lived. | "A static secret that cannot be revoked" (errtraq-keys.mdx). |
 | An application backend (tests, release tooling, ops scripts) | Same: a minted JWT, or an IdP token if the IdP issues a usable audience and `alg`. | The application has to be handed a long-lived token. There is no way to ask for a fresh one. |
 | `sentry-cli` in a release script | `SENTRY_AUTH_TOKEN` must be a JWT; the client sends it unchanged as Bearer and cannot refresh. | The script must obtain a token before it runs `sentry-cli`; nothing provides it. |
 | Operator minting | `errtraq keys generate` writes a 0600 private JWK; `token mint --key <file>` signs locally. | The private key sits on laptops and in CI secret stores; anyone holding it mints any org and scope for up to 90 days. |
@@ -87,10 +87,10 @@ How machine callers get a token today:
 
 Goals:
 
-- G1. Application code obtains a fresh, short-lived errtraq API JWT by calling the issuer programmatically, then
-  calls the errtraq API with it. The integration is one HTTP call (or one helper call), usable from backends, CI
+- G1. Application code obtains a fresh, short-lived Errtraq API JWT by calling the issuer programmatically, then
+  calls the Errtraq API with it. The integration is one HTTP call (or one helper call), usable from backends, CI
   jobs, scripts and release tooling that drives `sentry-cli`.
-- G2. The caller proves who it is without anyone distributing a long-lived errtraq JWT, and where the platform offers
+- G2. The caller proves who it is without anyone distributing a long-lived Errtraq JWT, and where the platform offers
   workload identity, without holding any stored secret at all.
 - G3. The signing key is held by a managed key service where the platform has one, never by a person.
 - G4. Access rules reuse the `grants` model and scope vocabulary (`API_SCOPES`): one mental model. A verified client
@@ -117,7 +117,7 @@ again, which is the point of the service.
 
 The issuer needs to answer one question per request: which registered client is this, provably, right now? Four
 families of answer. For each: what the application holds, what the issuer stores, rotation, revocation, and which
-errtraq platforms can verify it, with how it is tested offline (the repo's default lane has no daemons, network or
+Errtraq platforms can verify it, with how it is tested offline (the repo's default lane has no daemons, network or
 credentials).
 
 ### 4.1 (a) OAuth 2.0 client credentials with `private_key_jwt` (RFC 7523, RFC 7521, OIDC Core 9)
@@ -246,7 +246,7 @@ It is the replacement of the premise in D4 ("AWS IAM roles have no OIDC token fo
   the session ARN. (2) Whether a `GetWebIdentityToken` JWT carries a `typ` header or `at+jwt`; not stated. (3) A
   precise statement of "generally available" (above). The recipe therefore tells operators to decode one real token
   and confirm `sub` before writing the grant. Not tested against real AWS.
-- Verifier fit: errtraq's verifier accepts RS256, ES256, PS256; AWS's ES384 is not supported, so the recipe asks for
+- Verifier fit: Errtraq's verifier accepts RS256, ES256, PS256; AWS's ES384 is not supported, so the recipe asks for
   `RS256`. The grant matches a top-level claim, so `sub` (not the namespaced `principal_id`) is the grant claim.
 
 Decision: both. The API's `issuers` trusts these tokens directly like any workload identity (D9; the recipe is in
@@ -265,7 +265,7 @@ The bridge as built:
   header `x-errtraq-issuer: <token endpoint URL>`. The assertion is base64url JSON `{method, url, headers, body}`, sent
   as `client_assertion` with `client_assertion_type=urn:errtraq:params:client-assertion-type:aws-sigv4-get-caller-identity`
   to the normal `client_credentials` endpoint (not RFC 8693 token exchange as the table above first sketched: no
-  `client_id` or subject token is needed, and the type is errtraq's own). Credentials: the standard environment
+  `client_id` or subject token is needed, and the type is Errtraq's own). Credentials: the standard environment
   variables or a function (the CLI resolves the whole SDK chain, so container, instance, SSO and profile credentials
   work there); the helper itself does not call the container or instance metadata services. The secret key is never in
   the assertion; the session token is only the signed `x-amz-security-token` header.
@@ -300,7 +300,7 @@ The bridge as built:
   stays refused, with the message naming the aws-iam client method.
 
 - Note on overlap: for GitHub Actions and GitLab the API already trusts the provider preset directly. The exchange
-  adds value only where the owner wants (1) one policy and one audit point for all machine access, (2) an errtraq
+  adds value only where the owner wants (1) one policy and one audit point for all machine access, (2) an Errtraq
   token that is narrower and shorter than the provider token, (3) the same flow for providers with no preset. It is
   therefore not required for those two providers; the first slice of workload identity should be the ones with no
   preset (Kubernetes, GCP, AWS).
@@ -370,7 +370,7 @@ false`.
 
 Out of scope: certificate-bound access tokens (`cnf` `x5t#S256`). They also need the API to compare the presented
 certificate on every request, which makes it a TLS terminator too; the issued tokens stay bearer tokens like the other
-methods'. CRL and OCSP are not consulted by errtraq; revocation is "remove the entry" (and, on Cloudflare, the edge's
+methods'. CRL and OCSP are not consulted by Errtraq; revocation is "remove the entry" (and, on Cloudflare, the edge's
 `certRevoked`). Replay of a certificate is not a threat in itself (the handshake proves key possession), but a stolen
 private key mints tokens inside the client's ceiling until the entry is removed, like any other method.
 
@@ -476,7 +476,7 @@ No per-token state, no listing: short lifetimes replace revocation (section 8).
 ### 6.1 Endpoint
 
 An OAuth 2.0 token endpoint (RFC 6749 section 3.2) so standard client libraries (any language's OAuth client
-credentials flow, with `private_key_jwt` where the library supports it) work without errtraq code:
+credentials flow, with `private_key_jwt` where the library supports it) work without Errtraq code:
 
 - `POST {publicUrl}/token`, `Content-Type: application/x-www-form-urlencoded` (JSON rejected: one parser, no
   ambiguity), body at most a few KB.
@@ -535,7 +535,7 @@ export async function fetchErrtraqToken(opts: {
 ```
 
 Plus a caching wrapper (`tokenSource(opts)` returning `() => Promise<string>`, refreshing at 80 percent of the
-lifetime with one in-flight refresh), which is what an application passes to its errtraq client calls so that "fresh
+lifetime with one in-flight refresh), which is what an application passes to its Errtraq client calls so that "fresh
 tokens" is one line.
 
 CLI: `errtraq token fetch` (the machine form: client id and key, secret or subject token from environment variables

@@ -1,7 +1,7 @@
 # Packaging outside the workspace: design note
 
 Status: implemented (item 9 of the M3 queue); see "Implementation notes and deviations" at the end. The TODO item was
-"support projects that depend on errtraq packages without requiring a `pnpm-workspace.yaml`
+"support projects that depend on Errtraq packages without requiring a `pnpm-workspace.yaml`
 repository or in-repository build and output directories" (M2 final review section B).
 
 Goal: a user creates their own project, installs `@moriyoshi/errtraq-cli` and the adapter packages from

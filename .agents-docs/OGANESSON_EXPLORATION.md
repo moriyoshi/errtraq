@@ -1,4 +1,4 @@
-# Oganesson exploration: a single-executable errtraq
+# Oganesson exploration: a single-executable Errtraq
 
 Date: 2026-11-26. Status: exploration only; no product code changed. The spike lives under
 `.agents-workspace/tmp/oganesson-spike/` (git-ignored scratch) and the oganesson clone under
@@ -6,7 +6,7 @@ Date: 2026-11-26. Status: exploration only; no product code changed. The spike l
 
 ## Verdict in one paragraph
 
-A single executable running the errtraq HTTP surface (ingest + API) on a pure-Go SQLite works today
+A single executable running the Errtraq HTTP surface (ingest + API) on a pure-Go SQLite works today
 with small shims: the spike ingested a Sentry envelope (plain and gzip), grouped it, and served it back
 through `/api/0` from one 37 MB binary with no Node. What does not fit is the standalone platform's
 process model: oganesson runs every request in a fresh JavaScript VM, so the in-memory queue consumer
@@ -54,7 +54,7 @@ background hook). Details below.
 
 ## 2. Compatibility matrix (standalone path)
 
-| Area | errtraq standalone usage | Verdict |
+| Area | Errtraq standalone usage | Verdict |
 |------|--------------------------|---------|
 | Hono apps (`http`) | `createIngestApp`, `createApiApp`, Hono routing | Works (spike) |
 | HTTP server | `@hono/node-server` `serve` | Works, but og owns the listener: host/port from `-addr`/`PORT`, ignoring `cfg.host`/`cfg.port` |
@@ -81,7 +81,7 @@ Location: `.agents-workspace/tmp/oganesson-spike/`. Nothing under `packages/` wa
 
 Construction:
 1. `build-bundle.mjs` uses the repo's esbuild (0.28.2) to bundle `src/entry.ts` into one ESM file
-   (1.4 MB). The entry composes real errtraq code: `@moriyoshi/errtraq-http` apps, core
+   (1.4 MB). The entry composes real Errtraq code: `@moriyoshi/errtraq-http` apps, core
    `IngestService`/`ConsumerService`/`bootstrapProject`, `store-sql` on sqlite, `queue-memory`, and
    `kv-memory`. `node:sqlite` is aliased to `src/node-sqlite-shim.ts` (`DatabaseSync` over
    `better-sqlite3`); `better-sqlite3` stays external so og substitutes its Go version.
@@ -156,10 +156,10 @@ Option C, do nothing now; keep the container image as the single deployable (alr
 Risks: per-request VM cost (70+ ms warm, bad for high-volume ingest); no background work model; Sobek is
 not V8 (stack formats matter for symbolication tests); oganesson maturity (version drift between docs,
 released binary and source, one durability bug found within an hour); only Next/Vite entry points are
-first class, so errtraq would rely on the "server program" path via a dummy Vite build; small
+first class, so Errtraq would rely on the "server program" path via a dummy Vite build; small
 maintainer surface. Throughput is explicitly not a goal of oganesson.
 
-Recommendation: errtraq's value on the standalone target is a long-lived process with background
+Recommendation: Errtraq's value on the standalone target is a long-lived process with background
 workers; oganesson trades that away. Treat it as an experimental, SQLite-only, low-volume "try it" target
 (single-user, demo, edge-of-network box) and do not fold it into the standalone platform. Start only if
 upstream lands the two blocking changes below; otherwise stay with the container (Option C).

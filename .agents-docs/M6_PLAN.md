@@ -47,7 +47,7 @@ changed this plan's assumptions:
   mapper), v3 tables, S3-written Parquet, Avro and Puffin files, enforced commit requirements, the `hardErase` rewrite and
   API snapshot expiry were all accepted.
 * R2 refuses every `write.metadata.metrics.*` table property, so the R2 archive creates its table without them (5811d2a).
-* A new catalog has compaction enabled by default; it runs once a maintenance credential is stored. errtraq keeps it off
+* A new catalog has compaction enabled by default; it runs once a maintenance credential is stored. Errtraq keeps it off
   (owner's decision, 2026-12-01). The catalog's own snapshot expiry was not exercised.
 * A commit takes about 4 to 5 s from Japan; 12 sequential appends saw no rate limit.
 * Two defects only a real account showed: workerd's `fetch` rejects `redirect: "error"` (76caf41), and erasure by email

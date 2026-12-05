@@ -2,7 +2,7 @@
 
 ## Summary
 
-The first errtraq deploy on a real Cloudflare account (owner's disposable account, Workers Paid, no zone) exercised runbook section 11 of [CLOUDFLARE_DEPLOY_RUNBOOK.md](../CLOUDFLARE_DEPLOY_RUNBOOK.md): apply and plan hygiene, load, UI/Access/CORS, the archive and erasure, latency profiling, a destroy and recreate, and R2 Data Catalog behavior. It found several bugs that only a real account shows. The design is in [cloudflare-workers-platform.md](cloudflare-workers-platform.md); erasure is in [end-user-erasure.md](end-user-erasure.md); real-run discipline across clouds is in [real-account-run-discipline.md](real-account-run-discipline.md).
+The first Errtraq deploy on a real Cloudflare account (owner's disposable account, Workers Paid, no zone) exercised runbook section 11 of [CLOUDFLARE_DEPLOY_RUNBOOK.md](../CLOUDFLARE_DEPLOY_RUNBOOK.md): apply and plan hygiene, load, UI/Access/CORS, the archive and erasure, latency profiling, a destroy and recreate, and R2 Data Catalog behavior. It found several bugs that only a real account shows. The design is in [cloudflare-workers-platform.md](cloudflare-workers-platform.md); erasure is in [end-user-erasure.md](end-user-erasure.md); real-run discipline across clouds is in [real-account-run-discipline.md](real-account-run-discipline.md).
 
 ## Key Facts
 

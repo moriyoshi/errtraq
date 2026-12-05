@@ -2,7 +2,7 @@
 
 ## Summary
 
-The `kubernetes` platform (`packages/platforms/kubernetes`) plus its Helm chart run errtraq's roles as long-lived pods (Deployments, CronJobs, a bootstrap Job) against operator-provided or quick-start backing services, using `queue-nats`, a SQL store and S3 blob. This document records the non-obvious platform and chart decisions, the local-cluster lane (`pnpm test:k8s-emulated`) with the real bugs it found, the archive role under workload identity only (K-D6), and the final authorization form (K-D8). Design is canonical in [`../KUBERNETES_DESIGN.md`](../KUBERNETES_DESIGN.md); layering in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md).
+The `kubernetes` platform (`packages/platforms/kubernetes`) plus its Helm chart run Errtraq's roles as long-lived pods (Deployments, CronJobs, a bootstrap Job) against operator-provided or quick-start backing services, using `queue-nats`, a SQL store and S3 blob. This document records the non-obvious platform and chart decisions, the local-cluster lane (`pnpm test:k8s-emulated`) with the real bugs it found, the archive role under workload identity only (K-D6), and the final authorization form (K-D8). Design is canonical in [`../KUBERNETES_DESIGN.md`](../KUBERNETES_DESIGN.md); layering in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 ## Key Facts
 
@@ -35,7 +35,7 @@ The `kubernetes` platform (`packages/platforms/kubernetes`) plus its Helm chart 
 
 ### Live bugs found by the first passing run
 
-- **ENOTFOUND is a start-up race, not a naming bug.** Quick-start subcharts publish headless Services, which resolve only once their pod is Ready; errtraq pods start in parallel, so the first bootstrap pod (and any role connecting at start) got ENOTFOUND, exited and recovered on the kubelet or Job retry (about 20 s). The generated hosts (`errtraq-postgresql`, `-valkey`, `-nats`, `-s3`) were right. The entry now logs `errorCode` for init, pull and bootstrap failures (`errorFields`).
+- **ENOTFOUND is a start-up race, not a naming bug.** Quick-start subcharts publish headless Services, which resolve only once their pod is Ready; Errtraq pods start in parallel, so the first bootstrap pod (and any role connecting at start) got ENOTFOUND, exited and recovered on the kubelet or Job retry (about 20 s). The generated hosts (`errtraq-postgresql`, `-valkey`, `-nats`, `-s3`) were right. The entry now logs `errorCode` for init, pull and bootstrap failures (`errorFields`).
 - **Readiness never true on S3**: `/ready` probed the blob store with `head("errtraq/ready")`, a key outside the S3 adapter's delivered purposes (`envelopes/`, `cron/`, ...), so every pod answered 503 with `BlobAccessDeniedError` (fakes enforce no prefixes). The probe key is now `cron/ready`; a failure logs `Readiness probe failed` once per state change with `backend` (store, kv, blob) and the error name and code. `entry.test.ts` uses a blob fake with the adapter's prefix guard.
 - **Deployment for the cron-only workload**: it has no pull loop and no HTTP, so nothing wrote the heartbeat file and the exec startup probe killed it forever. `scripts/helm-check.mjs` asserts the skip; goldens `split` and `bootstrap-job` lost the Deployment.
 - Operational notes: macOS has no `timeout`; prezto NO_CLOBBER makes `> file` fail on an existing log (use `>|`). A failed lane run costs the 8 minute `helm --wait` plus teardown, so reading `kubectl logs` while it waits is the quick diagnosis.

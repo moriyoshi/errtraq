@@ -2,7 +2,7 @@
 
 ## Summary
 
-Each errtraq role (ingest, consumer, record, notifier, api, cron, archive) can connect to Postgres as its own least-privilege database user, with grants re-applied per migration from a static matrix (`ROLE_PRIVILEGES`, now `rolePrivileges(role, { archive })`). The mechanism is core (`Binding.dedicatedTo` and `withheldWhenDedicated`) so it works on Kubernetes (`secret` mode), Lambda and Cloud Run (`secret` mode), RDS (`iam`) and Cloud SQL (narrowing). The full matrix and reasons are in [`../PER_ROLE_DB_USERS.md`](../PER_ROLE_DB_USERS.md); architecture in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md).
+Each Errtraq role (ingest, consumer, record, notifier, api, cron, archive) can connect to Postgres as its own least-privilege database user, with grants re-applied per migration from a static matrix (`ROLE_PRIVILEGES`, now `rolePrivileges(role, { archive })`). The mechanism is core (`Binding.dedicatedTo` and `withheldWhenDedicated`) so it works on Kubernetes (`secret` mode), Lambda and Cloud Run (`secret` mode), RDS (`iam`) and Cloud SQL (narrowing). The full matrix and reasons are in [`../PER_ROLE_DB_USERS.md`](../PER_ROLE_DB_USERS.md); architecture in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 ## Key Facts
 

@@ -2,7 +2,7 @@
 
 ## Summary
 
-errtraq accepts sentry-cli's chunked artifact-bundle upload (`chunk-upload` plus `assemble`), stores each bundle under a pending/active protocol in the `ReleaseRepo`, symbolicates minified JavaScript frames in the consumer before grouping, and cleans up abandoned pending bundles with the `bundle-cleanup` cron job. This document keeps the non-obvious protocol facts, the retry/idempotency rules and the cleanup design decisions. The architecture itself is in [ARCHITECTURE.md](../../ARCHITECTURE.md) ("symbolicate, then group"); the user-facing procedure is in the docs site (`getting-started/sourcemaps`).
+Errtraq accepts sentry-cli's chunked artifact-bundle upload (`chunk-upload` plus `assemble`), stores each bundle under a pending/active protocol in the `ReleaseRepo`, symbolicates minified JavaScript frames in the consumer before grouping, and cleans up abandoned pending bundles with the `bundle-cleanup` cron job. This document keeps the non-obvious protocol facts, the retry/idempotency rules and the cleanup design decisions. The architecture itself is in [ARCHITECTURE.md](../../ARCHITECTURE.md) ("symbolicate, then group"); the user-facing procedure is in the docs site (`getting-started/sourcemaps`).
 
 ## Key Facts
 

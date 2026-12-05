@@ -22,7 +22,7 @@ v0.2.10). The source archive's changelog reports decoded and checksum-verified `
 opt-in STS session-policy enforcement (#85 / #87), and a fix to in-process streaming request bodies (#88).
 The upstream issue for #84 remains open. Upstream closed #49: its S3 changelog records explicit-deny bucket-policy
 enforcement as opt-in since server v0.2.9, using `--s3-enforce-bucket-policies` (off by default). It is limited
-to applicable wildcard-principal deny statements; it is not general IAM authorization. The errtraq harness does
+to applicable wildcard-principal deny statements; it is not general IAM authorization. The Errtraq harness does
 not enable this flag. STS session-policy enforcement is a separate opt-in and is also off in the harness.
 
 | Check | v0.2.11 result |
@@ -48,7 +48,7 @@ no credentials. v0.2.10 fixes #61, #62, #64 to #66, #67, #68 and #69 (upstream c
 conditional writes, Lambda function settings, EC2 security group descriptions", "FIFO deduplication scope, message
 group gating and system attributes", "apply PutRule tags on creation and scope rules by event bus", "accept AWS
 JSON 1.0 and keep every PutMetricAlarm setting"). It also adds opt-in STS relaxations (`--relax`, #77, not used by
-errtraq) and release-harness fixes. Retested by a direct probe against a fresh server and by the harness
+Errtraq) and release-harness fixes. Retested by a direct probe against a fresh server and by the harness
 (`pnpm test:aws-emulated`, `pnpm infra:apply-emulated`); the five named exceptions of `gaps.json` are all removed
 and the repeat plans of the shared and per-topic stacks are now empty.
 
@@ -290,7 +290,7 @@ Fixed at pinned revision `79c452d2bb2844abf771cfa4a497275c24b46489`: retry and D
 - Resource: `aws_lambda_function`. A valid ZIP contains `index.handler`, returning
   `{ "statusCode": 200, "body": "ok" }`. `Invoke` with `{}` returns HTTP 200 and
   `{}` instead. The pinned server's invocation handler resolves the version and returns
-  that fixed response; it does not execute the ZIP. Built errtraq bundles, function URL
+  that fixed response; it does not execute the ZIP. Built Errtraq bundles, function URL
   delivery and SQS-triggered execution therefore remain unproven here.
 
 ## AWS provider 6.30.0 GSI diff (not an established Winterbaume gap)

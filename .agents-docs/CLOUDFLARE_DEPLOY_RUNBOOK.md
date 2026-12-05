@@ -3,7 +3,7 @@
 Status: prepared in M6i (2026-11-28). Run 1 on 2026-12-01 (stack `cfv1`, `workers.dev` routes, owner's disposable account;
 an agent ran it with the owner's explicit approval): sections 1 to 7 and 11.1 to 11.3 done, 11.4 partly (probe, apply, end to
 end, erasure), see the JOURNAL entries of that date. **No agent runs anything in this document without the owner's explicit approval**: it touches
-a real Cloudflare account. It is the operator procedure for deploying an errtraq stack on Workers (D1, Queues, R2), plus the verification list
+a real Cloudflare account. It is the operator procedure for deploying an Errtraq stack on Workers (D1, Queues, R2), plus the verification list
 (section 11) that the emulated run (`CLOUDFLARE_EMULATOR_GAPS.md`) cannot give. It is the Cloudflare analogue of
 `M3H_RUN3_PLAN.md` and `G8_RUN1_PLAN.md`. Use a disposable account or zone first.
 
@@ -204,7 +204,7 @@ bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
 - Re-deploy: `pnpm build`, `errtraq build`, `errtraq infra generate`, `terraform plan`, `terraform apply`. A bundle change updates
   the script (the `content_sha256` changes); a UI change with an unchanged bundle needs the `ERRTRAQ_UI_ASSETS_SHA256`
   variable to change (the module computes it).
-- Do not turn on Smart Placement for an errtraq Worker in the dashboard or by API: with provider 5.29 every later
+- Do not turn on Smart Placement for an Errtraq Worker in the dashboard or by API: with provider 5.29 every later
   `terraform apply` that updates that script then fails ("failed to serialize multipart http request", the placement
   `target`), and an apply that does go through resets placement to none (run 1, 2026-12-02; `TODO.md`).
 - Rotating the bootstrap token: `wrangler secret put ERRTRAQ_BOOTSTRAP_TOKEN` again; the CLI's environment variable follows.
@@ -231,7 +231,7 @@ Run 1 destroyed and recreated `cfv1` (2026-12-02); what happened:
 - Recreate: one apply of 26 resources, no drift afterwards. Then, as on a first deploy: set every secret again (they go
   with the scripts; list each Worker's `secret_text` names before destroying), expose `bootstrap` for `errtraq migrate`
   and `errtraq bootstrap --remote`, then remove the exposure. The bootstrap creates a new DSN key (the old one gets 403);
-  with the same organization and project slugs the Access grants and errtraq JWTs (by org slug) keep working.
+  with the same organization and project slugs the Access grants and Errtraq JWTs (by org slug) keep working.
 - The catalog tokens scoped to the bucket by name worked on the recreated bucket unchanged. The new catalog came up
   with compaction disabled and no maintenance credential (the M6k0 probe's catalog, enabled by API, had compaction
   enabled); check `maintenance-configs` after every recreate rather than assume either.

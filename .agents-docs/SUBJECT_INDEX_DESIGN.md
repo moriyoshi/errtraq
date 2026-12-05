@@ -395,7 +395,7 @@ blocker is resolved or its guarantee explicitly narrowed.
 
 [yesnodb](https://github.com/moriyoshi/yesnodb) is a pre-release persistent Rust inverted index mapping 64-bit keys to sets of 64-bit
 ordinals, with Roaring-style containers and Arrow Flight. It suits a long-lived disk-backed process (standalone/container/Kubernetes),
-not the serverless function default. errtraq's event IDs are 128-bit and have no stable 64-bit ordinal space; a future adapter needs
+not the serverless function default. Errtraq's event IDs are 128-bit and have no stable 64-bit ordinal space; a future adapter needs
 collision-safe mappings and possibly a per-project ordinal, which the proposed port permits but does not require. yesnodb documents no
 conditional writes or durable mutation idempotency keys; retrying an insert after an intervening delete can resurrect it. Reads are
 snapshots, not automatically linearizable; bind a read to the committed version when read-your-write is required, and handle snapshot

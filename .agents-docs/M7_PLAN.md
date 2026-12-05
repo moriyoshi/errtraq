@@ -134,7 +134,7 @@ New dependencies: `mysql2` (MIT), exact pin, `store-sql` only; Kysely's `MysqlDi
 
 ### 3.2 Supabase
 
-Supabase is Postgres plus services (https://supabase.com/docs/guides/getting-started/architecture). For errtraq it is **the
+Supabase is Postgres plus services (https://supabase.com/docs/guides/getting-started/architecture). For Errtraq it is **the
 existing postgres dialect plus an auth preset and docs, not an adapter**:
 - Connections (https://supabase.com/docs/guides/database/connecting-to-postgres): direct `db.<ref>.supabase.co:5432` is IPv6
   only on Free and Pro; the shared pooler session mode on 5432 supports prepared statements; transaction mode on 6543 forbids
@@ -151,7 +151,7 @@ existing postgres dialect plus an auth preset and docs, not an adapter**:
   `blobStoreContract` against the local `supabase start` S3 endpoint if it is easy (`http://127.0.0.1:54321/storage/v1/s3`,
   region `local`, https://supabase.com/docs/guides/local-development/cli/getting-started) and documents it otherwise.
 - Edge Functions: Deno, 256 MB, 2 s CPU, 20 MB CLI bundle, ports 25 and 587 blocked
-  (https://supabase.com/docs/guides/functions/limits). Not a compute platform for errtraq (the consumer's symbolication alone can
+  (https://supabase.com/docs/guides/functions/limits). Not a compute platform for Errtraq (the consumer's symbolication alone can
   exceed 2 s CPU). Supabase Queues (pgmq) and Cron are not adopted (a queue port adapter would be a new, unproven dependency).
 - Terraform: the `supabase/supabase` provider exists; its resource coverage is UNVERIFIED. Nothing to provision in M7.
 
@@ -225,7 +225,7 @@ Facts:
   least once, no ordering, **no native DLQ**, 1 MiB tasks, 30 day scheduling, `dispatchDeadline` 15 s to 30 min, retry settings per
   queue and not per task, and a task name stays blocked for up to 24 hours after deletion (which breaks deterministic
   `eventId`-named tasks). Only a community emulator exists (https://github.com/aertje/cloud-tasks-emulator). Cloud Tasks adds
-  per-task delay and queue rate limiting that Pub/Sub push cannot; no errtraq path needs either.
+  per-task delay and queue rate limiting that Pub/Sub push cannot; no Errtraq path needs either.
 - Recommendation: **drop Cloud Tasks; defer both stream queues** (no platform is blocked by them, and standalone has
   `staged-recovery`). Revisit queue-redis only if a self-hosted multi-process deployment is requested.
 
@@ -236,12 +236,12 @@ physical-erase path was proven (it is: M4l, M6l2). The engines that could serve 
 - **BigLake (now "Lakehouse for Apache Iceberg") REST catalog** (https://docs.cloud.google.com/biglake/docs/blms-rest-catalog):
   endpoint `https://biglake.googleapis.com/iceberg/v1/restcatalog` (regional form exists); Iceberg **v2 GA, v3 Preview**; Parquet
   only; `metadata.json` capped at 1 MB; table locations are chosen by the catalog (a random suffix, nested under the namespace
-  path, `write.data.path` and `write.metadata.path` changes prohibited), so errtraq cannot pick locations and registering existing
+  path, `write.data.path` and `write.metadata.path` changes prohibited), so Errtraq cannot pick locations and registering existing
   tables is not documented; OAuth tokens last one hour; the page names no OAuth scope and does not say whether the REST endpoint
   itself is GA (UNVERIFIED). Credential vending is available in a vended-credentials catalog mode
   (https://docs.cloud.google.com/lakehouse/docs/credential-vending). Automatic compaction and snapshot expiry require **v2,
-  copy-on-write and default paths** and are unavailable to errtraq's v3 deletion-vector tables
-  (https://docs.cloud.google.com/lakehouse/docs/table-options, a Preview page), so errtraq would run expiry itself, which the 1 MB
+  copy-on-write and default paths** and are unavailable to Errtraq's v3 deletion-vector tables
+  (https://docs.cloud.google.com/lakehouse/docs/table-options, a Preview page), so Errtraq would run expiry itself, which the 1 MB
   metadata cap makes mandatory. Whether v3 deletion vectors commit through the endpoint, and which commit requirements it accepts,
   are UNVERIFIED.
 - **DuckDB** documents a BigLake recipe with a one hour bearer token (https://duckdb.org/docs/2.0/core_extensions/iceberg/catalogs.html);
@@ -349,7 +349,7 @@ exact first-attempt marker already exist for rate rejection and are the pattern 
 - Metric alerts, uptime and cron monitors, Seer, PagerDuty, Opsgenie and ticket creation are out of scope (transactions and
   sessions are dropped).
 
-### 4.3 Which conditions errtraq can serve with the data it keeps
+### 4.3 Which conditions Errtraq can serve with the data it keeps
 
 Implementable: triggers new issue, regression, resolved; filters on event level, tags, environment, release, issue age (now minus
 `firstSeen`), total count; a per-issue throttle; a windowed frequency ("N events in W minutes") through KV fixed-window counters
@@ -461,7 +461,7 @@ with the API version check. D3: stack-defined channels. D4: at-least-once with t
 dedicated `notifier` role. D10: `mysql2`, `redis` (node-redis) and `@libsql/client` approved. D6, D7, D8, D9, D11 and D12 stay
 as recommended until the owner says otherwise; D9 waits for the M7g1 probe.
 
-**Owner decision (2026-11-30), D9.** Lakekeeper on Cloud Run, specifically the owner's `lakekeeper-firestore` (github.com/moriyoshi/lakekeeper-firestore: Lakekeeper with a Firestore catalog store, a GCS warehouse, a private Cloud Run service behind IAM, STS-vended GCS tokens; checked on a real sandbox project 2026-11-25). The catalog is deployed by errtraq's own Terraform (a `google/lakekeeper-firestore` module, pinned to a released image), the way the S3 Tables catalog is on AWS; the archive role calls it with a Cloud Run ID token (`roles/run.invoker`). The BigLake probe (M7g1) is no longer needed for D9; it stays in the repo, unrun. Next: plan M7g2 against this route.
+**Owner decision (2026-11-30), D9.** Lakekeeper on Cloud Run, specifically the owner's `lakekeeper-firestore` (github.com/moriyoshi/lakekeeper-firestore: Lakekeeper with a Firestore catalog store, a GCS warehouse, a private Cloud Run service behind IAM, STS-vended GCS tokens; checked on a real sandbox project 2026-11-25). The catalog is deployed by Errtraq's own Terraform (a `google/lakekeeper-firestore` module, pinned to a released image), the way the S3 Tables catalog is on AWS; the archive role calls it with a Cloud Run ID token (`roles/run.invoker`). The BigLake probe (M7g1) is no longer needed for D9; it stays in the repo, unrun. Next: plan M7g2 against this route.
 
 **First slice:** M7a needs D1, D2, D3, D5 and (for the trigger list) D13. If the owner prefers not to start with alerts, M7f (mysql)
 needs only D8 and D10 and has no shared-model change.
@@ -603,7 +603,7 @@ image needs `search indexes` re-run only when the indexes changed.
 
 1. **Engine: the native engine, not DuckDB.** The Cloud Run archive role uses `NativeArchiveStore` (the Workers committer and
    reader, Web APIs only) over a `BlobStore` on the warehouse bucket. Reason: DuckDB `httpfs` reaches `gs://` only through HMAC
-   interoperability keys (a long-lived secret errtraq would have to mint and store), and how the iceberg extension would use a
+   interoperability keys (a long-lived secret Errtraq would have to mint and store), and how the iceberg extension would use a
    vended GCS OAuth token is undocumented (see 3.6); the native engine needs no extension image, no DuckDB memory tuning, and
    already serves both the archive and the `api` federated read. It needs `runtimes: ["workers", "node"]` on its manifest in
    M7g2b (it already runs on Node; the cap is only declared).
@@ -621,7 +621,7 @@ image needs `search indexes` re-run only when the indexes changed.
    granted through the module's `invoke` policy document to the archive and api service accounts (bound by `cloud-run-app` like
    every other grant) and to an operator `invokers` list. `ingress` is a variable, default `INGRESS_TRAFFIC_ALL` (the IAM gate the
    owner verified: 403 without a token), with `INGRESS_TRAFFIC_INTERNAL_ONLY` available once the callers have VPC egress; internal
-   ingress is not the default because the errtraq services have no VPC egress unless the stack configures one. Its own service
+   ingress is not the default because the Errtraq services have no VPC egress unless the stack configures one. Its own service
    account (`roles/datastore.user` conditioned to the catalog database, `roles/storage.objectUser` on the warehouse bucket).
    `min_instances` default 1, `cpu_idle = false`, 1 CPU, 1 GiB, as DEPLOY.md.
 4. **Firestore: a separate named database `<name>-catalog`**, not a collection prefix in the store database. Reason: indexes and

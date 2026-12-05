@@ -111,7 +111,7 @@ statistics.
 
 ## B. Issue list filters
 
-**Grammar** (an errtraq subset of Sentry's search).
+**Grammar** (an Errtraq subset of Sentry's search).
 - Accepted: `is:<status>`, `environment:<value>` (a single value) and free text.
 - The `environment=` parameter is equivalent to `environment:`. A conflict between them is a 400.
 - Repeated values, lists, negation, wildcards and other qualifiers are a 400 that names the term.

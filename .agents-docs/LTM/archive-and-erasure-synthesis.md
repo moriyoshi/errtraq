@@ -54,7 +54,7 @@ Design docs: [../M4_PLAN.md](../M4_PLAN.md), [../SUBJECT_INDEX_DESIGN.md](../SUB
 - Adding a blob prefix: update both the S3 module's primary prefixes and the blob-s3 runtime allow-list (and the lifecycle rules, one rule per overflow digit rather than `payloads/`), plus the `blob-fs` `orphanExpiryRules`.
 - Reading Iceberg ids: normalise `snapshot-id` with `longString`; ids exceed `Number.MAX_SAFE_INTEGER`.
 - Answering "when is a subject's data gone": active store and archive masks complete at `archive-erased`; physical bytes at `done` (about 4 days on Workers, queue retention plus drain margin elsewhere); orphaned overflow payloads up to their expiry (37 days default on S3, longest `retentionDays` plus 7 on `blob-fs`). Unmanaged S3 stays an operator task.
-- No portable physical cleanup exists: S3 Tables does its own maintenance (minimums 1 hour and 1 day), Lakekeeper OSS removes nothing, DuckDB `iceberg_expire_snapshots` is metadata-only. errtraq lists and deletes orphans through a small signed S3 client.
+- No portable physical cleanup exists: S3 Tables does its own maintenance (minimums 1 hour and 1 day), Lakekeeper OSS removes nothing, DuckDB `iceberg_expire_snapshots` is metadata-only. Errtraq lists and deletes orphans through a small signed S3 client.
 
 ## Files
 

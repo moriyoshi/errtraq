@@ -2,7 +2,7 @@
 
 ## Summary
 
-The G8 series ran errtraq on a real, disposable GCP sandbox project: run 1 (Firestore stack), run 2 (Cloud SQL, built-in socket and private IP variants), run 3 (Firestore, then private IP Cloud SQL with per-instance CA) and a Firestore TTL check. The runs found product bugs, measured timings and settled the Cloud SQL certificate identity and IAM condition questions. Plans are in `../G8_RUN1_PLAN.md`, `../G8_RUN2_PLAN.md`, `../G8_RUN3_PLAN.md`, `../G8_TTL_CHECK_PLAN.md`; removal of IAM database users is in [../CLOUDSQL_USER_REMOVAL.md](../CLOUDSQL_USER_REMOVAL.md). Adapter and module design is in [gcp-adapters-and-terraform.md](gcp-adapters-and-terraform.md). No project, account or resource identifiers are recorded here.
+The G8 series ran Errtraq on a real, disposable GCP sandbox project: run 1 (Firestore stack), run 2 (Cloud SQL, built-in socket and private IP variants), run 3 (Firestore, then private IP Cloud SQL with per-instance CA) and a Firestore TTL check. The runs found product bugs, measured timings and settled the Cloud SQL certificate identity and IAM condition questions. Plans are in `../G8_RUN1_PLAN.md`, `../G8_RUN2_PLAN.md`, `../G8_RUN3_PLAN.md`, `../G8_TTL_CHECK_PLAN.md`; removal of IAM database users is in [../CLOUDSQL_USER_REMOVAL.md](../CLOUDSQL_USER_REMOVAL.md). Adapter and module design is in [gcp-adapters-and-terraform.md](gcp-adapters-and-terraform.md). No project, account or resource identifiers are recorded here.
 
 ## Key Facts
 
@@ -42,7 +42,7 @@ The G8 series ran errtraq on a real, disposable GCP sandbox project: run 1 (Fire
 
 ### Run 2 results (Cloud SQL)
 
-- Variant A (built-in socket): all checks passed. The 75-minute expiry soak stored and read back all 16 rounds, so pooled connections pick up refreshed IAM database tokens (rounds 13 to 15 first failed only because the probe minted its own errtraq JWT once; it now mints per round).
+- Variant A (built-in socket): all checks passed. The 75-minute expiry soak stored and read back all 16 rounds, so pooled connections pick up refreshed IAM database tokens (rounds 13 to 15 first failed only because the probe minted its own Errtraq JWT once; it now mints per round).
 - Variant B (private IP, Direct VPC egress): all checks passed: IAM users and instance-conditioned bindings 6 of 6, three concurrent bootstraps leave one secret version, `run.mjs` 96 passed and 1 skipped (signed URL), 20-minute soak.
 - Certificate matrix over private IP:
 

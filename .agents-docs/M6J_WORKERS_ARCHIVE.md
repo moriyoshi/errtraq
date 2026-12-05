@@ -21,7 +21,7 @@ dateModified 2026-10-01). This document says "R2 Data Catalog" where the brief a
    native addon or WASM compiled at runtime. A pure-JS Parquet writer and reader (`hyparquet-writer`, `hyparquet`, MIT) bundle to
    about 120 KB minified (36 KB gzip) for workerd, and an experimental pure-JS Iceberg client (`icebird`, MIT) shows every metadata
    operation is doable in about 3,000 lines. So "a native committer in a Worker" is technically feasible and fits the CPU and
-   128 MB limits at errtraq's batch sizes if the Worker batch bound is lowered from the DuckDB-era defaults (section 2.3).
+   128 MB limits at Errtraq's batch sizes if the Worker batch bound is lowered from the DuckDB-era defaults (section 2.3).
 2. **What cannot be proven offline: that R2 Data Catalog accepts and correctly maintains what the committer writes.** Its
    documentation says nothing about Iceberg format versions, v3, deletion vectors, Puffin, or whether its compaction applies
    deletes (sections 1.3 and 1.4). Three facts decide the design and need one **owner-run probe against a real account** (CLAUDE.md
@@ -57,9 +57,9 @@ dateModified 2026-10-01). This document says "R2 Data Catalog" where the brief a
 | Limits mentioned: no R2 bucket in a non-default jurisdiction. R2: 1 write per second to the same key (HTTP 429 above), 5 GiB single PUT, 1,024-byte keys. | [Table maintenance](https://developers.cloudflare.com/basin-catalog/table-maintenance/); [R2 limits](https://developers.cloudflare.com/r2/platform/limits/) (2026-10-30) |
 | Basin SQL: read-only, no DELETE, no INSERT/UPDATE, input must be Parquet; supports ORDER BY, LIMIT/OFFSET, map and struct types; heavy queries may time out and "budget-gated" functions are rejected with 400. Freshness, rate limits and result format are not documented there. | [Basin SQL limitations](https://developers.cloudflare.com/basin-sql/reference/limitations-best-practices/) (2026-10-21) |
 
-### 1.2 REST surface: what errtraq needs, and what is only assumed
+### 1.2 REST surface: what Errtraq needs, and what is only assumed
 
-The documentation never lists endpoints; "standard Iceberg REST catalog" is the whole statement. errtraq needs these operations of the
+The documentation never lists endpoints; "standard Iceberg REST catalog" is the whole statement. Errtraq needs these operations of the
 [REST spec](https://iceberg.apache.org/rest-catalog-spec/): `GET /v1/config?warehouse=`, namespace create and load, table create
 (`POST .../tables`, with `schema`, `partition-spec`, `write-order`, `properties`), table load (`GET .../tables/{t}`, with the
 `X-Iceberg-Access-Delegation` header if vended credentials are wanted), and the table commit (`POST .../tables/{t}`) with
@@ -83,20 +83,20 @@ metadata the client supplies, so v3 tables may simply work. But "may work" is no
 v3 from the start, so the design carries a documented fallback hook (`capabilities.rowDelete`, section 5.4) rather than silently
 degrading.
 
-### 1.4 What the catalog's own maintenance does to errtraq
+### 1.4 What the catalog's own maintenance does to Errtraq
 
-- **Compaction** merges small Parquet files into 128 MB targets. Risks for errtraq: (a) whether it applies or even preserves
+- **Compaction** merges small Parquet files into 128 MB targets. Risks for Errtraq: (a) whether it applies or even preserves
   deletion vectors is undocumented, so on a v3 table it could resurrect masked rows or fail; (b) it breaks the "one project per
   file" layout the archive relies on for `project_id` bound pruning, unless it keeps the table sort order (undocumented);
-  (c) it commits concurrently, so errtraq commits get 409s (handled by retry, section 6). Mitigation to propose, owner to approve
-  after the probe: leave compaction **off** on the `events` table at first and let errtraq own file layout, or enable it only after
+  (c) it commits concurrently, so Errtraq commits get 409s (handled by retry, section 6). Mitigation to propose, owner to approve
+  after the probe: leave compaction **off** on the `events` table at first and let Errtraq own file layout, or enable it only after
   the probe shows DV handling.
 - **Snapshot expiration** deleting unreferenced data files is exactly the physical-erase step `hardErase` needs, but its default is
   30 days and there is no documented minimum, so the erasure SLA cannot rely on it unless it is configured per table (Terraform has
   no maintenance arguments: only `account_id` and `bucket_name`, so the settings come from Wrangler or the API, an operator step
-  like the S3 Tables maintenance item in `TODO.md`). errtraq therefore implements `expireSnapshots` itself (section 5.3), and
+  like the S3 Tables maintenance item in `TODO.md`). Errtraq therefore implements `expireSnapshots` itself (section 5.3), and
   the catalog's own expiration, if enabled, is harmless because both are idempotent.
-- **Orphan files** (written, never committed) are never cleaned by the catalog. errtraq must sweep its own (section 6.3).
+- **Orphan files** (written, never committed) are never cleaned by the catalog. Errtraq must sweep its own (section 6.3).
 
 ### 1.5 Documented versus unknown
 
@@ -115,7 +115,7 @@ requirement enforcement, delete-file handling in compaction, minimum expiry age,
 | External files (Q3) | S3-written Parquet and Avro are accepted in a commit; the custom summary (`errtraq.batch-id`) survives; the catalog wrote 2 objects itself (metadata JSON). It does **not** validate that a snapshot's manifest list exists (`commit-validation` differs). |
 | Deletion vectors (Q4) | A Puffin DV is accepted and honored by the native reader; the `hardErase` rewrite (`replace` snapshot) is accepted. |
 | Requirements (Q5) | Enforced: a stale `assert-ref-snapshot-id` gets 409 `CatalogCommitConflicts`; a wrong `assert-table-uuid` is refused as well. |
-| Compaction and DVs (Q6) | Not observed: a new catalog has compaction **enabled** by default (128 MB, 1h interval) but runs it only once a maintenance credential is stored (`credential_status: absent`). errtraq keeps it off (owner's decision, 2026-12-01; ARCHITECTURE "No subject bounds in metadata"). |
+| Compaction and DVs (Q6) | Not observed: a new catalog has compaction **enabled** by default (128 MB, 1h interval) but runs it only once a maintenance credential is stored (`credential_status: absent`). Errtraq keeps it off (owner's decision, 2026-12-01; ARCHITECTURE "No subject bounds in metadata"). |
 | Expiry (Q7) | `remove-snapshots` through the API is accepted; the native expiry then removed 7 objects; no hit of the subject left. The catalog's own expiry (default disabled, 7d / keep 100) was not exercised. |
 | Commit limits (Q8) | 12 sequential appends all 200, no 429 or `42901`; **median 4.4 s, max 5.2 s per append** (catalog round trips from Japan); a `snapshots=all` load of 13 snapshots took 0.6 s (14 KB metadata). |
 | Vended credentials (Q9) | Offered: S3 access key, secret, endpoint, path-style and `s3.remote-signing-enabled`, one storage credential. |
@@ -138,7 +138,7 @@ time, is the budget; and the memory ceiling is the real limiter for a Parquet wr
 | Library | Version, date, licence | Size | Notes |
 | --- | --- | --- | --- |
 | `hyparquet-writer` | 0.18.1, 2026-11-26, MIT | 247 KB unpacked; with `hyparquet`: 120 KB minified, 36 KB gzip bundled | Pure JS, one dependency (`hyparquet`). Snappy built in (JS); other codecs need `compressors` (`hysnappy` is WASM, which Workers cannot compile at runtime without a module import; use the built-in JS snappy). **Writes Parquet `field_id`** (`SchemaElement.field_id`, `metadata.js` line 32), MAP and LIST with Dremel levels, explicit schema, per-column `statistics`, `statisticsTruncateLength` (default 16, min and max bytes), `rowGroupSize`, `kvMetadata`, `createdBy`. `TIMESTAMP` is millis by default: Iceberg `timestamptz` needs `TIMESTAMP_MICROS` through an explicit schema element and `INT64` bigint values. Recommended. |
-| `hyparquet` | 1.33.2, 2026-11-24, MIT | 308 KB unpacked | Reader: `AsyncBuffer` range reads (footer first, then only needed row groups and columns), `parquetMetadataAsync`, row-group and column selection, filter support. **Packaging finding**: the default export condition resolves to `src/node.js`, which imports `fs`; the `browser` condition resolves to `src/index.js`. An esbuild bundle with `--conditions=workerd,worker,browser` is clean (360 KB for all of icebird, 120 KB for hyparquet plus writer); without it the bundle fails on `fs`. Wrangler uses those conditions, but errtraq's own `worker-bundle.mjs` must be checked (M6k gate). |
+| `hyparquet` | 1.33.2, 2026-11-24, MIT | 308 KB unpacked | Reader: `AsyncBuffer` range reads (footer first, then only needed row groups and columns), `parquetMetadataAsync`, row-group and column selection, filter support. **Packaging finding**: the default export condition resolves to `src/node.js`, which imports `fs`; the `browser` condition resolves to `src/index.js`. An esbuild bundle with `--conditions=workerd,worker,browser` is clean (360 KB for all of icebird, 120 KB for hyparquet plus writer); without it the bundle fails on `fs`. Wrangler uses those conditions, but Errtraq's own `worker-bundle.mjs` must be checked (M6k gate). |
 | `hyparquet-compressors` | 1.1.3, 2026-11-02, MIT | 161 KB | Needed only to read ZSTD or other codecs (`fzstd` is decompress only; `hysnappy` is WASM). Not needed if every archive file is Snappy and the archive only reads its own files. A foreign compactor writing ZSTD would force it: relevant if Cloudflare compaction is on (compaction output codec undocumented). |
 | `icebird` | 0.9.10, 2026-11-27, MIT | 792 KB unpacked, 360 KB minified with SQL (`squirreling`) | See section 3.3. Its modules import no `node:` builtin (checked by grep of `src/`); depends on `hyparquet`, `hyparquet-writer`, `hyparquet-compressors`, `squirreling`. |
 | `@dsnp/parquetjs` | 1.9.4, 2026-10-04, MIT | 4.1 MB unpacked, `thrift`, `bson`, `int53` | Node heritage, large, no evidence of Workers use. Not recommended. |
@@ -149,7 +149,7 @@ time, is the budget; and the memory ceiling is the real limiter for a Parquet wr
 Open points to close in M6k (a gate each): per-column field ids written as the table's ids; `event` and PII columns written with
 `statistics: false` (section 5.5); MAP column read by DuckDB and `hyparquet`; row-group count and page size tuned to the memory budget;
 the writer's `unconvertMinMax` truncation yields valid bounds (icebird computes Iceberg bounds itself with truncate-16 and an
-incremented upper bound, `src/write/stats.js`, and so should errtraq: compute manifest bounds from the rows, not from the Parquet footer).
+incremented upper bound, `src/write/stats.js`, and so should Errtraq: compute manifest bounds from the rows, not from the Parquet footer).
 
 ### 2.3 Batch size per invocation
 
@@ -214,7 +214,7 @@ writer must copy each kept row's existing `_row_id` and `_last_updated_sequence_
 is the one lineage rule that touches `hardErase` (section 5.2): the rewritten Parquet must carry the two reserved columns (field ids
 2147483540 and 2147483539) for rows that had non-null values, which means resolving inherited values first.
 
-### 3.2 Partition spec and schema as errtraq uses them
+### 3.2 Partition spec and schema as Errtraq uses them
 
 The archive table is created by the DuckDB engine today (`duckdb/sql.ts`): columns `project_id, event_id, issue_id, timestamp,
 received_at, level, release, environment, tags (map<string,string>), user_id, user_email, user_name, user_ip, event, archive_batch`;
@@ -245,9 +245,9 @@ spec, so a later DuckDB attach sees an ordinary table. Partition value for `day`
   handling are its decisions); (3) README: "experimental write support"; v3 rewrite is not offered (`icebergRewrite` compacts
   "(v2 tables)"); (4) no published evidence of cross-engine validity of its v3 output (DuckDB, Spark); (5) its `stage` functions are
   internal subpaths (`icebird/src/*.js` is exported, but unstable). It is valuable as (a) a reference implementation to port from,
-  (b) an independent oracle in tests (host-only dev dependency: write with the errtraq committer, read with icebird, and the
+  (b) an independent oracle in tests (host-only dev dependency: write with the Errtraq committer, read with icebird, and the
   reverse), and (c) a stage-and-commit design that splits `icebergStageDeletionVector`, `icebergStageRewrite` and the commit,
-  which is the same seam errtraq needs. MIT: porting code is allowed with the notice kept. **Option B** (owner may prefer): vendor
+  which is the same seam Errtraq needs. MIT: porting code is allowed with the notice kept. **Option B** (owner may prefer): vendor
   the needed icebird modules into `archive-iceberg` as source (MIT notice), patch the summary, and track upstream; it saves perhaps
   1,000 lines but takes on unreviewed code with 0.x churn. Not chosen, offered.
 - **Puffin and roaring**: hand-written. A deletion vector Puffin file is: magic `PFA1`, one or more blobs, a JSON footer, footer
@@ -382,7 +382,7 @@ compaction apply them, which depends on the unverified compaction behavior and c
 `remove-snapshots` commit for snapshots older than the cutoff (keeping the current one, and a floor of 1), then physical deletion of every
 object under the table location that no remaining snapshot references: the set difference of "files reachable from retained
 snapshots' manifest lists" and "objects listed under `data/` and `metadata/`". This is the "remove orphan files" operation done by
-errtraq on its own table. Cloudflare's guidance warns against manual deletes because they can corrupt the catalog; deleting objects
+Errtraq on its own table. Cloudflare's guidance warns against manual deletes because they can corrupt the catalog; deleting objects
 that no retained snapshot, and no metadata-log entry the catalog still serves, references is the supported shape (`expire_snapshots`
 and `remove_orphan_files` do the same), but **the probe must confirm** the catalog does not hold other references (for example its own
 compaction work-in-progress files named `compacted-*`). Safety rules: only delete keys older than a minimum age (the lease timeout
@@ -416,7 +416,7 @@ decodes Parquet (not byte grep)"). Also scan the metadata that can carry PII out
 - The table metadata JSON files (`metadata/*.metadata.json`) list all snapshots with summaries; expiring snapshots rewrites it and
   old versions are deleted with the orphan sweep (`write.metadata.delete-after-commit.enabled` may also be set).
 
-The end-to-end timing is bounded by errtraq's own snapshot expiry (configured `snapshotExpiryDays`) plus one maintenance tick, not by
+The end-to-end timing is bounded by Errtraq's own snapshot expiry (configured `snapshotExpiryDays`) plus one maintenance tick, not by
 Cloudflare's 30-day default, as long as the committer does the deletion itself.
 
 ### 5.6 What R2 Data Catalog's maintenance does to erasure (summary)
@@ -484,7 +484,7 @@ the files reachable from all snapshots in the loaded metadata plus the metadata 
 | --- | --- | --- |
 | R2 Data Catalog REST | Lakekeeper v0.15.1 with Postgres (existing `docker/archive/compose.yaml`, `pnpm archive:smoke`) | Real Iceberg REST server with `assert-ref-snapshot-id` conflicts; no vended-credential parity (the warehouse uses static creds, `sts-enabled false`); no R2-specific URI, auth or maintenance behavior. |
 | R2 bucket | Two lanes: Miniflare R2 (the Worker-side binding path) and winterbaume S3 (path-style, existing) | Miniflare R2 verifies the binding code path but is only visible to workerd; winterbaume is visible to DuckDB. |
-| Maintenance (compaction, expiry) | Lakekeeper open-source image has **no** maintenance queues (M4d answer 4), so errtraq's own expiry and sweep are what run locally | R2's catalog maintenance is not modeled; probed only in the owner run. |
+| Maintenance (compaction, expiry) | Lakekeeper open-source image has **no** maintenance queues (M4d answer 4), so Errtraq's own expiry and sweep are what run locally | R2's catalog maintenance is not modeled; probed only in the owner run. |
 | Worker runtime | Miniflare 4 (`4.20260730.0`, workerd `1.20260730.1`, already pinned) running a test Worker bundle, pattern from `scripts/d1-proof` and `scripts/workers-smoke.mjs` | Real workerd CPU and memory semantics; limits are only partially enforced locally, so memory is measured, not trusted. |
 
 ### 7.2 Two lanes

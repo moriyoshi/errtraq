@@ -56,7 +56,7 @@ DuckDB session: `INSTALL/LOAD httpfs, avro, iceberg`; `CREATE SECRET (TYPE s3, K
 4. Maintenance task queues in the open-source image: NO. `GET /management/v1/info` lists `queues: [soft_deletion, tabular_purge, task_log_cleanup]` (license `Apache-2.0`, `lakekeeper-core`).
    `GET/POST /management/v1/warehouse/{id}/task-queue/{expire_snapshots|remove_orphan_files|optimize}/config` all return 404 `QueueNotFound`.
    So locally there is no catalog-side snapshot expiry, orphan removal or compaction: those are Lakekeeper Plus features (matches issue #1620).
-   Consequence for M4e/M4l: local `expireSnapshots` must come from errtraq itself (REST `remove-snapshots` commit through M4e, or DuckDB `iceberg_expire_snapshots` once released),
+   Consequence for M4e/M4l: local `expireSnapshots` must come from Errtraq itself (REST `remove-snapshots` commit through M4e, or DuckDB `iceberg_expire_snapshots` once released),
    and physical file removal is not available locally for v3; v2 can use `iceberg_rewrite_data_files`.
 5. winterbaume under DuckDB traffic: STABLE. 50,000 rows (about 48.7 MB of Parquet in 3 files of about 16.2 MB, partitioned by day) inserted in 0.8 s;
    winterbaume saw 3 multipart uploads (`POST ?uploads`, 9 part PUTs, 3 completes) and 112 ranged GETs (HTTP 206), no 5xx. Integrity: `sum(hash(event_id || payload))` of the generated rows
@@ -71,8 +71,8 @@ DuckDB session: `INSTALL/LOAD httpfs, avro, iceberg`; `CREATE SECRET (TYPE s3, K
 
 - winterbaume: an UNSIGNED `PUT /errtraq-archive` (no `Authorization` header) returns 404 (observed in its request log as `status=404`; response body not captured). Real S3 answers an anonymous request
   with 403 AccessDenied. Repro for an upstream issue: start `winterbaume-server --host 0.0.0.0 --port 5555`, run `curl -i -X PUT http://localhost:5555/some-bucket`, expect 403/200 depending on policy, observe 404 (no service match without a SigV4 header).
-  Harmless for errtraq because SDKs always sign.
-- DuckDB: `lambda x -> ...` is rejected in 2.0.1 (use `lambda x: ...`); relevant to any SQL errtraq generates.
+  Harmless for Errtraq because SDKs always sign.
+- DuckDB: `lambda x -> ...` is rejected in 2.0.1 (use `lambda x: ...`); relevant to any SQL Errtraq generates.
 - Lakekeeper OSS lacks the maintenance queues (finding 4); `push-s3-delete-disabled: true` is the default for this storage flavor.
 
 ## D11 (fallback if Lakekeeper rejects winterbaume)

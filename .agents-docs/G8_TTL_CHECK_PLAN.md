@@ -7,7 +7,7 @@ go-ahead before anything is created, as in run 2.
 
 Scope: one Firestore database with a TTL policy on `kv.expireAt` and one planted document, polled for up to 24
 hours. No Terraform, no Cloud Run, no image. The measurement is of Firestore's TTL service, which does not depend
-on the rest of the errtraq stack; the TTL field and collection group are the ones `kv-firestore` uses.
+on the rest of the Errtraq stack; the TTL field and collection group are the ones `kv-firestore` uses.
 
 ## 1. Setup
 

@@ -47,7 +47,7 @@ model), `TOKEN_ISSUER_DESIGN.md` (D9: Kubernetes service-account tokens are trus
 
 ## 1. Goals, non-goals and shape
 
-Goal: self-hosted errtraq on any conformant Kubernetes cluster (k3s, kind, EKS, GKE, AKS, on-prem), installed with
+Goal: self-hosted Errtraq on any conformant Kubernetes cluster (k3s, kind, EKS, GKE, AKS, on-prem), installed with
 `helm upgrade --install`, scaled with an HPA, upgraded with a rollout, with the same stack config that selects the adapters
 also producing the chart values. It is the "run it yourself" target: the cheapest way to leave per-request serverless pricing
 and the one that needs no cloud-specific IaC.
@@ -335,7 +335,7 @@ Options compared:
 | Poison message | blocks its partition (the keys that hash to it) through `maxDeliveryAttempts` deliveries with the existing backoff (250 ms doubling), then moves to the DLQ and the key continues | blocks everything | blocks the owned partition | blocks the partition |
 | New code | partition hash, N consumers, `max_ack_pending` check | none | lease protocol and fencing | needs a newer server and client |
 
-A is chosen: the only option where the server, not errtraq, guarantees the serialization, and nothing outside JetStream is needed.
+A is chosen: the only option where the server, not Errtraq, guarantees the serialization, and nothing outside JetStream is needed.
 Costs, stated plainly: (1) a partition serializes all keys that hash to it, so two issues can delay each other (false sharing);
 (2) every message is its own handler call (no multi-record `recordEvents` groups, which is only an optimization of the record
 stage); (3) throughput is bounded by `groupPartitions` divided by the handler latency; (4) changing `groupPartitions` re-maps keys,
@@ -432,7 +432,7 @@ Least privilege that Kubernetes can enforce:
 
 **Kubernetes service-account tokens as API credentials** (token issuer D9, `TOKEN_ISSUER_DESIGN.md`): another workload in the
 cluster (CI runner, a Sentry-compatible job, an operator script) can call the API with a projected service-account token whose
-audience is errtraq's. The cluster's issuer (`https://kubernetes.default.svc` or the cloud's OIDC URL) is trusted through an
+audience is Errtraq's. The cluster's issuer (`https://kubernetes.default.svc` or the cloud's OIDC URL) is trusted through an
 `issuers` entry with `jwks` (an inline set, because the in-cluster discovery endpoint requires cluster credentials; a managed
 cluster's public issuer URL can use discovery) and `grants` mapping the claim `kubernetes.io.namespace` and
 `kubernetes.io.serviceaccount.name` to an organization and scopes. The chart exposes `issuers` as values, not as a special
@@ -455,7 +455,7 @@ tokens have no `aud` and are refused by an issuer entry with `audience` set.
   TLS flag, and the README says so.
 - **Web UI**: the `api` role serves it from the image at `/app/ui` as on Cloud Run (`cloudRunDockerfile` copies the Vite build,
   `ERRTRAQ_UI_DIR`); there is no separate static workload. CORS (`apiCorsOrigins`) is the same platform setting.
-- **Sign-in**: unchanged. `issuers` and `proxyAuth` are values; a cluster that fronts errtraq with oauth2-proxy, Pomerium or an
+- **Sign-in**: unchanged. `issuers` and `proxyAuth` are values; a cluster that fronts Errtraq with oauth2-proxy, Pomerium or an
   ingress-level auth uses the existing `proxyAuth` presets (Pomerium is one). `proxyAuth` plain headers mode needs the
   shared secret and must be paired with the NetworkPolicy so only the proxy can reach `api`: the chart's schema refuses
   `proxyAuth` header mode with `networkPolicy.enabled: false`.
@@ -480,7 +480,7 @@ entrypoint, with the container command selecting the bundle. Kubernetes uses it 
   "the operator pushes it"); a documented `docker buildx build --platform ... --push` recipe and a CI-style script
   (`scripts/container-check.mjs` precedent) cover verification. The digest feeds `image.digest`.
 - K8s-a uses the existing standalone Dockerfile (its `ERRTRAQ_HOST=0.0.0.0`, `/data` volume, `HEALTHCHECK`) unchanged.
-- Chart distribution: `helm package` and push to an OCI registry (`oci://<registry>/errtraq`); `appVersion` is the errtraq
+- Chart distribution: `helm package` and push to an OCI registry (`oci://<registry>/errtraq`); `appVersion` is the Errtraq
   version the chart was tested with, and the values require `image.digest` so a chart upgrade never silently changes the
   image.
 

@@ -1,10 +1,10 @@
-# errtraq Overview
+# Errtraq Overview
 
-errtraq is a Sentry-compatible issue tracker in the spirit of GlitchTip and Bugsink, written
+Errtraq is a Sentry-compatible issue tracker in the spirit of GlitchTip and Bugsink, written
 in TypeScript and designed to run entirely on serverless platforms (AWS Lambda, Cloudflare
 Workers, Cloud Run; Vercel and Azure are not built) while also running locally as one standalone Node process
 and on Kubernetes (long-lived pods from a Helm chart).
-Existing Sentry SDKs and `sentry-cli` point at an errtraq DSN unchanged.
+Existing Sentry SDKs and `sentry-cli` point at an Errtraq DSN unchanged.
 
 The canonical design is the root [ARCHITECTURE.md](../ARCHITECTURE.md). This file is the
 short orientation; it is kept current by the `distill-memories` skill.
@@ -26,11 +26,11 @@ short orientation; it is kept current by the `distill-memories` skill.
   through channels the operator defines in the stack (webhook, Slack, Discord, Teams). A `notifier` role
   delivers them, at least once.
 - **Sign in**: the API accepts no opaque tokens, only a JWT from a configured issuer (OIDC provider, preset, or
-  errtraq's own ES256 key) or a signed assertion from an identity-aware proxy (Cloudflare Access, IAP, an AWS ALB).
+  Errtraq's own ES256 key) or a signed assertion from an identity-aware proxy (Cloudflare Access, IAP, an AWS ALB).
   The web UI (`packages/ui`) signs in by Authorization Code with PKCE, by proxy identity, or locally against the
   built-in development issuer of `errtraq dev`.
 - **Machine clients**: an optional token issuer (`issuer` role) trades a client proof (`private_key_jwt`, AWS SigV4
-  identity, opt-in `client_secret` or mTLS) for a short-lived errtraq JWT; its key lives in KMS where the platform has one.
+  identity, opt-in `client_secret` or mTLS) for a short-lived Errtraq JWT; its key lives in KMS where the platform has one.
 
 Scope is error events plus releases and sourcemaps. Transactions, replays, profiles, and
 sessions are accepted and dropped.

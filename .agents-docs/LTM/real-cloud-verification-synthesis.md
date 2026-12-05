@@ -2,7 +2,7 @@
 
 ## Summary
 
-errtraq is verified on real accounts through owner-approved, owner-run sessions on disposable sandboxes (AWS M3h runs 1 to 3, GCP G8 runs 1 to 3 plus the Firestore TTL check, Cloudflare run 1, managed-KV runs A to D, ALB-b runs 1 to 3). Each session follows a written plan, applies one Terraform root per command, uses `protection: "disposable"` from the start and ends with a teardown and an inventory. The runs repeatedly showed what emulators, mocked Terraform and offline fakes cannot: provider serialization bugs, runtime incompatibilities, IAM and network behaviour, propagation delays, teardown failures and the true cost drivers. All findings were fixed with regression tests; the lessons below are the part that carries over to the next run.
+Errtraq is verified on real accounts through owner-approved, owner-run sessions on disposable sandboxes (AWS M3h runs 1 to 3, GCP G8 runs 1 to 3 plus the Firestore TTL check, Cloudflare run 1, managed-KV runs A to D, ALB-b runs 1 to 3). Each session follows a written plan, applies one Terraform root per command, uses `protection: "disposable"` from the start and ends with a teardown and an inventory. The runs repeatedly showed what emulators, mocked Terraform and offline fakes cannot: provider serialization bugs, runtime incompatibilities, IAM and network behaviour, propagation delays, teardown failures and the true cost drivers. All findings were fixed with regression tests; the lessons below are the part that carries over to the next run.
 
 ## Included Documents
 
@@ -72,7 +72,7 @@ Each statement lists the runs that showed it.
 ### Contradictions and stale statements between the sources
 
 - Cloud SQL certificate identity: the close-out table in the discipline document says the per-instance leaf CN `<project>:<instance>` was "taken from the connector's behaviour, not observed" and a later run must confirm it; the G8 document records that run 3 confirmed per-instance connections work without `serverName` with the CN check and that a wrong instance name yields the identity error. Treat it as confirmed (the discipline entry predates run 3).
-- Server name source: the discipline table says the name comes from a configured domain name or else the Admin API `dnsNames[0]` (modelled on the Go connector); the G8 document says the adapter does not fetch DNS names from the Admin API and operators supply `serverName`. The G8 document describes errtraq's implementation, the discipline table the connector it copies; the implementation wins.
+- Server name source: the discipline table says the name comes from a configured domain name or else the Admin API `dnsNames[0]` (modelled on the Go connector); the G8 document says the adapter does not fetch DNS names from the Admin API and operators supply `serverName`. The G8 document describes Errtraq's implementation, the discipline table the connector it copies; the implementation wins.
 - Firestore TTL lag: the discipline table lists the check as planned; the G8 document has the result (about 14 hours, between 830.8 and 840.8 minutes after expiry).
 - Smart Placement (Cloudflare 1): profiling concluded that moving the Worker to the data is the larger latency lever than moving the data, but Smart Placement cannot be managed with provider 5.29 and was removed; both statements stand, the lever is unavailable until the provider is fixed.
 - Run dates: the JOURNAL heading of ALB-b run 2 says 2026-12-01 but the run was on 2026-12-02 (a correction entry exists); this synthesis uses 2026-12-02.

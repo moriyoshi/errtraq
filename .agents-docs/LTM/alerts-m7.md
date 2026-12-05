@@ -32,7 +32,7 @@ M7 added issue alerts: rules stored on the project record, operator-defined chan
 
 ### Rules API and UI (M7c)
 
-- Sentry's legacy project issue-alert rule endpoints were never in its public OpenAPI (`publish_status = PRIVATE`) and were removed 2026-09-24 (getsentry/sentry#121879), so the Sentry-shaped subset follows the last revision `2ba4f6996b17` (`project_rules.py`, `project_rule_details.py`, `issue_alert_examples.py`). `EventFrequencyCondition.value` means "more than", so errtraq's `events` is `value + 1`; errtraq adds ids for `resolved`, level lists, environment lists and releases. Actions are `NotifyEventServiceAction` with `service` set to a stack channel name.
+- Sentry's legacy project issue-alert rule endpoints were never in its public OpenAPI (`publish_status = PRIVATE`) and were removed 2026-09-24 (getsentry/sentry#121879), so the Sentry-shaped subset follows the last revision `2ba4f6996b17` (`project_rules.py`, `project_rule_details.py`, `issue_alert_examples.py`). `EventFrequencyCondition.value` means "more than", so Errtraq's `events` is `value + 1`; Errtraq adds ids for `resolved`, level lists, environment lists and releases. Actions are `NotifyEventServiceAction` with `service` set to a stack channel name.
 - The deployed-bundle test forbids zod in function bundles, so the validator is hand-written and dependency-free (`alert-rules.ts`).
 - Version protocol: the project-wide `alertRulesVersion` is the `ETag`; every write needs `If-Match` (428 missing, 409 stale). It is read-compare-write, not CAS, because `ProjectRepo.put` is last write wins.
 - D6: `alerts:read` and `alerts:write` sit on top of `event:*` (like erasure scopes); only dev identities (when the stack has `alerts`) and the e2e grants carry them.

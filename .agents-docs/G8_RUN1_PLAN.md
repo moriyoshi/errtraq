@@ -217,7 +217,7 @@ for the schedule instead of forcing a run; `--run-id` to reuse an id.
 | gcs: signed URL | with `--signer-sa`: the V4 URL is accepted, a tampered signature is rejected; otherwise SKIP (no deployed role presigns today) |
 | cron: jobs | both jobs ENABLED with the designed schedule, the scheduler account, audience and URL; the cron route rejects an unauthenticated call |
 | cron: recovery | an envelope planted 15 minutes old with no queue message is recorded exactly once after a cron run (forced with `:run`; `--natural` waits for the 5 minute schedule); the job's last attempt succeeded |
-| iam: policies | no primitive role on any errtraq account; project-level bindings only the stack's custom roles with the designed conditions; invokers exactly as designed (`allUsers` only on ingest and api); nothing public on the bucket or topics |
+| iam: policies | no primitive role on any Errtraq account; project-level bindings only the stack's custom roles with the designed conditions; invokers exactly as designed (`allUsers` only on ingest and api); nothing public on the bucket or topics |
 | iam: effective permissions | for each function account, impersonated: `testIamPermissions` on the bucket, topics, bootstrap secret and the project, and real reads and writes on each Firestore database, equal what the roles in the state grant (none missing, none extra); probe documents are removed |
 
 Record for the journal: every number marked INFO or "recorded", the apply and index build times, the

@@ -2,7 +2,7 @@
 
 ## Summary
 
-errtraq rejects excess ingest in two places: a per-DSN-key limit at ingest (60 event items per minute by default) and a downstream "rate rejection" stage (per-issue limit and new-issue cap) enforced by the queue consumer and the grouped record handler, using KV counters. This document records how the stage is configured, granted, counted exactly, overridden per project and surfaced as approximate drop counts, plus the behaviours that follow from non-idempotent counters. Architecture lives in [ARCHITECTURE.md](../../ARCHITECTURE.md); the grouped pipeline is in [issue-keyed-grouped-recording.md](issue-keyed-grouped-recording.md).
+Errtraq rejects excess ingest in two places: a per-DSN-key limit at ingest (60 event items per minute by default) and a downstream "rate rejection" stage (per-issue limit and new-issue cap) enforced by the queue consumer and the grouped record handler, using KV counters. This document records how the stage is configured, granted, counted exactly, overridden per project and surfaced as approximate drop counts, plus the behaviours that follow from non-idempotent counters. Architecture lives in [ARCHITECTURE.md](../../ARCHITECTURE.md); the grouped pipeline is in [issue-keyed-grouped-recording.md](issue-keyed-grouped-recording.md).
 
 ## Key Facts
 
