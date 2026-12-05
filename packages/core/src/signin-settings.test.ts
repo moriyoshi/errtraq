@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import {
+  type GitHubIdentity,
+  parseSigninSettings,
+  resolveSignin,
+  SIGNIN_DEFAULT_LIFETIME_SEC,
+  type SigninRule,
+  signinMemberships,
+} from "./signin-settings.js";
+import { env, variable } from "./stack-model.js";
+import {
+  parseTokenIssuerSettings,
+  tokenIssuerProblem,
+} from "./token-issuer-settings.js";
+
+const SEALING_KEY = "k".repeat(43);
+const signin = (extra: Record<string, unknown> = {}) => ({
+  clientId: "errtraq-ui",
+  uiOrigins: ["https://errtraq.example.com"],
+  github: { clientId: "Iv1.abc", clientSecret: "github-secret" },
+  sealingKey: SEALING_KEY,
+  rules: [{ githubOrg: "acme", org: "acme", scopes: ["event:read"] }],
+  ...extra,
+});
+const parse = (raw: unknown, max = 24 * 3600) =>
+  parseSigninSettings(raw, "signin", max);
+const identity = (extra: Partial<GitHubIdentity> = {}): GitHubIdentity => ({
+  id: 42,
+  login: "Octocat",
+  orgs: [],
+  teams: [],
+  ...extra,
+});
+
+describe("sign-in settings", () => {
+  it("applies the defaults: 8 hours and the public GitHub", () => {
+    const parsed = parse(signin());
+    expect(parsed.lifetimeSec).toBe(SIGNIN_DEFAULT_LIFETIME_SEC);
+    expect(parsed.github.baseUrl).toBe("https://github.com");
+    expect(parsed.github.apiUrl).toBe("https://api.github.com");
+    expect(parsed.uiOrigins).toEqual(["https://errtraq.example.com"]);
+  });
+
+  it("keeps the lifetime under the issuer's cap", () => {
+    expect(parse(signin(), 3600).lifetimeSec).toBe(3600);
+    expect(() => parse(signin({ lifetimeSec: 7200 }), 3600)).toThrow(
+      /lifetimeSec/,
+    );
+    expect(() => parse(signin({ lifetimeSec: 60 }))).toThrow(/lifetimeSec/);
+  });
+
+  it("takes GitHub Enterprise Server roots", () => {
+    const parsed = parse(
+      signin({
+        github: {
+          clientId: "Iv1.abc",
+          clientSecret: "s",
+          baseUrl: "https://git.example.com/",
+          apiUrl: "https://git.example.com/api/v3/",
+        },
+      }),
+    );
+    expect(parsed.github.baseUrl).toBe("https://git.example.com");
+    expect(parsed.github.apiUrl).toBe("https://git.example.com/api/v3");
+  });
+
+  it("refuses a bad origin, an empty rule list and a sealing key of the wrong shape", () => {
+    expect(() =>
+      parse(signin({ uiOrigins: ["http://errtraq.example.com"] })),
+    ).toThrow(/HTTPS/);
+    expect(() =>
+      parse(signin({ uiOrigins: ["https://errtraq.example.com/app"] })),
+    ).toThrow(/path/);
+    expect(() => parse(signin({ rules: [] }))).toThrow(/nobody signs in/);
+    expect(() =>
+      parse(signin({ sealingKey: `sha256:${"0".repeat(64)}` })),
+    ).toThrow(/not the hash/);
+  });
+
+  it("needs exactly one matcher per rule and explicit scopes", () => {
+    const bad = (r: Record<string, unknown>) =>
+      expect(() => parse(signin({ rules: [r] }))).toThrow();
+    bad({ org: "acme", scopes: ["event:read"] });
+    bad({ user: "a", githubOrg: "b", org: "acme", scopes: ["event:read"] });
+    bad({ user: "a", org: "acme", scopes: [] });
+    bad({ user: "a", org: "acme", scopes: ["admin"] });
+    bad({ team: "acme", org: "acme", scopes: ["event:read"] });
+    bad({ team: "acme/x/y", org: "acme", scopes: ["event:read"] });
+    bad({ userId: 0, org: "acme", scopes: ["event:read"] });
+    bad({ user: "-bad", org: "acme", scopes: ["event:read"] });
+  });
+});
+
+describe("sign-in rules", () => {
+  const rules: SigninRule[] = [
+    { githubOrg: "Acme", org: "acme", scopes: ["event:read"] },
+    {
+      team: "acme/OnCall",
+      org: "acme",
+      scopes: ["event:write", "alerts:read"],
+    },
+    { user: "octocat", org: "acme", scopes: ["erasure:read"] },
+    { userId: 7, org: "other", scopes: ["event:read"] },
+  ];
+
+  it("asks GitHub only about the memberships the rules name", () => {
+    expect(signinMemberships(rules)).toEqual({
+      orgs: ["acme"],
+      teams: ["acme/oncall"],
+    });
+    expect(signinMemberships([rules[2] as SigninRule])).toEqual({
+      orgs: [],
+      teams: [],
+    });
+  });
+
+  it("unions the scopes of every matching rule in API order", () => {
+    expect(
+      resolveSignin(
+        rules,
+        identity({ orgs: ["acme"], teams: ["acme/oncall"] }),
+      ),
+    ).toEqual({
+      ok: true,
+      org: "acme",
+      scopes: ["event:read", "event:write", "erasure:read", "alerts:read"],
+      rules: [0, 1, 2],
+    });
+  });
+
+  it("matches a login case-insensitively and a user id exactly", () => {
+    expect(resolveSignin(rules, identity({ login: "OCTOCAT" }))).toMatchObject({
+      ok: true,
+      scopes: ["erasure:read"],
+    });
+    expect(
+      resolveSignin(rules, identity({ id: 7, login: "someone" })),
+    ).toMatchObject({ ok: true, org: "other" });
+  });
+
+  it("refuses nobody-matched and two organizations", () => {
+    expect(
+      resolveSignin(rules, identity({ login: "stranger", id: 1 })),
+    ).toEqual({ ok: false, reason: "no_rule" });
+    expect(resolveSignin(rules, identity({ id: 7 }))).toEqual({
+      ok: false,
+      reason: "two_orgs",
+    });
+  });
+});
+
+describe("tokenIssuer.signin", () => {
+  const base = (extra: Record<string, unknown> = {}) => ({
+    publicUrl: "https://tokens.example.com",
+    signin: signin(),
+    ...extra,
+  });
+
+  it("allows an issuer with sign-in and no machine clients", () => {
+    const parsed = parseTokenIssuerSettings(base());
+    expect(parsed.clients).toEqual([]);
+    expect(parsed.signin?.clientId).toBe("errtraq-ui");
+  });
+
+  it("still needs clients without sign-in", () => {
+    expect(() =>
+      parseTokenIssuerSettings({ publicUrl: "https://tokens.example.com" }),
+    ).toThrow(/clients must be a non-empty list/);
+  });
+
+  it("caps the sign-in lifetime by the issuer's", () => {
+    expect(
+      parseTokenIssuerSettings(base({ maxLifetimeSec: 3600 })).signin
+        ?.lifetimeSec,
+    ).toBe(3600);
+  });
+
+  const issuers = [
+    {
+      preset: "errtraq",
+      issuer: "errtraq:prod",
+      jwks: { keys: [{ kty: "EC", crv: "P-256", x: "A", y: "B", kid: "k" }] },
+    },
+  ];
+  it("needs the two secrets as references in a stack file", () => {
+    const withRefs = base({
+      signin: signin({
+        github: { clientId: "Iv1.abc", clientSecret: variable("gh_secret") },
+        sealingKey: env("ERRTRAQ_SIGNIN_SEALING_KEY"),
+      }),
+    });
+    expect(tokenIssuerProblem({ tokenIssuer: withRefs, issuers })).toBe(
+      undefined,
+    );
+    expect(tokenIssuerProblem({ tokenIssuer: base(), issuers })).toMatch(
+      /clientSecret must be a config reference/,
+    );
+    expect(
+      tokenIssuerProblem({ tokenIssuer: base(), issuers }, { resolved: true }),
+    ).toBe(undefined);
+  });
+});

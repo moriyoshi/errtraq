@@ -17,6 +17,8 @@ import {
   withoutReferences,
 } from "./auth-settings.js";
 import { CLIENT_SECRET_HASH_PATTERN } from "./client-secret.js";
+import { parseSigninSettings, type SigninSettings } from "./signin-settings.js";
+import { isEnvRef, isVariableRef } from "./stack-model.js";
 
 /** Lifetime of an issued token unless a client or the issuer says otherwise (decision D8: 12 hours, for SPAs). */
 export const TOKEN_ISSUER_DEFAULT_LIFETIME_SEC = 12 * 3600;
@@ -137,6 +139,8 @@ export interface TokenIssuerSettings {
   clients: TokenIssuerClientSetting[];
   /** Present when a client uses the `aws-iam` method. */
   awsIam?: AwsIamSettings;
+  /** The web UI's GitHub sign-in (GITHUB_SIGNIN_PLAN.md); absent unless configured. */
+  signin?: SigninSettings;
 }
 
 function fail(message: string): never {
@@ -446,7 +450,14 @@ export function parseTokenIssuerSettings(
   if (!isRecord(raw)) return fail(`${at} must be an object`);
   exactKeys(
     raw,
-    ["publicUrl", "lifetimeSec", "maxLifetimeSec", "clients", "awsIam"],
+    [
+      "publicUrl",
+      "lifetimeSec",
+      "maxLifetimeSec",
+      "clients",
+      "awsIam",
+      "signin",
+    ],
     at,
   );
   if (typeof raw.publicUrl !== "string" || !raw.publicUrl)
@@ -470,11 +481,17 @@ export function parseTokenIssuerSettings(
   const lifetimeSec =
     seconds(raw.lifetimeSec, `${at}.lifetimeSec`, maxLifetimeSec) ??
     Math.min(TOKEN_ISSUER_DEFAULT_LIFETIME_SEC, maxLifetimeSec);
-  if (!Array.isArray(raw.clients) || raw.clients.length === 0)
+  // A sign-in-only issuer has no machine clients.
+  const rawClients =
+    raw.clients === undefined && raw.signin !== undefined ? [] : raw.clients;
+  if (
+    !Array.isArray(rawClients) ||
+    (rawClients.length === 0 && raw.signin === undefined)
+  )
     fail(`${at}.clients must be a non-empty list`);
-  if (raw.clients.length > MAX_CLIENTS)
+  if (rawClients.length > MAX_CLIENTS)
     fail(`${at}.clients has more than ${MAX_CLIENTS} entries`);
-  const clients = raw.clients.map((client, i) =>
+  const clients = rawClients.map((client, i) =>
     clientSetting(client, `${at}.clients[${i}]`, maxLifetimeSec),
   );
   const seen = new Set<string>();
@@ -509,6 +526,15 @@ export function parseTokenIssuerSettings(
     ...(raw.awsIam === undefined
       ? {}
       : { awsIam: awsIamSettings(raw.awsIam, `${at}.awsIam`) }),
+    ...(raw.signin === undefined
+      ? {}
+      : {
+          signin: parseSigninSettings(
+            raw.signin,
+            `${at}.signin`,
+            maxLifetimeSec,
+          ),
+        }),
   };
 }
 
@@ -549,6 +575,8 @@ export function tokenIssuerProblem(
     const mtls = parsed.clients.find((client) =>
       (MTLS_AUTH_METHODS as readonly string[]).includes(client.auth.method),
     );
+    if (!options.resolved && isRecord(config.tokenIssuer))
+      signinSecretsAreReferences(config.tokenIssuer.signin);
     if (mtls && !options.mtls)
       fail(
         `tokenIssuer client ${mtls.id}: ${mtls.auth.method} is not available on this platform (no verified client certificate source; a forwarded certificate header is never trusted). See TOKEN_ISSUER_DESIGN.md section 4.4.1`,
@@ -557,6 +585,18 @@ export function tokenIssuerProblem(
   } catch (error) {
     return error instanceof Error ? error.message : "invalid tokenIssuer";
   }
+}
+
+/** The sign-in's two secrets must be config references in a stack file, never literals. */
+function signinSecretsAreReferences(signin: unknown): void {
+  if (!isRecord(signin)) return;
+  const github = isRecord(signin.github) ? signin.github : {};
+  for (const [value, at] of [
+    [github.clientSecret, "tokenIssuer.signin.github.clientSecret"],
+    [signin.sealingKey, "tokenIssuer.signin.sealingKey"],
+  ] as const)
+    if (!isEnvRef(value) && !isVariableRef(value))
+      fail(`${at} must be a config reference (env or variable), not a literal`);
 }
 
 /** Space separated `scope` parameter to a list; undefined when the parameter is absent. */

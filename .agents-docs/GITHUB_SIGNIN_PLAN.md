@@ -130,6 +130,20 @@ The sealing key is a new secret because the signer cannot encrypt (KMS ECC keys 
   simpler to register but needs the `read:org` scope, and an organization with OAuth App access restrictions hides
   its membership until an owner approves the app. Recommended: GitHub App. Which membership endpoints work with each
   kind must be confirmed against GitHub's documentation in GH-b, not assumed.
+- Checked against GitHub's docs in GH-b (2026-12-06, "Generating a user access token for a GitHub App" and the REST
+  pages for org and team members):
+  - The code exchange requires `client_secret`, so it happens in the issuer; the docs do not mention CORS on the token
+    endpoint. PKCE is supported (`S256` only), so the issuer also sends its own `code_challenge` to GitHub.
+  - User access tokens expire after 8 hours (`expires_in` 28800); the issuer asks for no refresh token and drops the
+    token anyway.
+  - Organization: `GET /user/memberships/orgs/{org}`, admitted on `state: "active"` (404 when not a member, 403 when
+    the organization blocks the app). `GET /user/orgs` is not used: the docs say a fine-grained token gets an empty
+    list.
+  - Team: `GET /orgs/{org}/teams/{team_slug}/memberships/{login}`, admitted on `state: "active"`.
+  - Email: `GET /user/emails`, the primary verified address only.
+  - Not stated in the fetched docs, so confirmed in GH-g with a real app: the GitHub App permissions each call needs
+    (expected: organization "Members" read, user "Email addresses" read) and the `Accept: application/json` response
+    of the token endpoint.
 - Outbound calls are limited to the configured GitHub hosts, with a timeout, and failures fail closed with a class
   only in the log (as the JWKS fetcher does).
 - The provider seam: the callback calls one `UpstreamIdentity` function (`exchange(code)` then `identity()` returning
