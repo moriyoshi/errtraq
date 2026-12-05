@@ -9,6 +9,7 @@ import {
   validateEventsSearch,
   validateIssueEventsSearch,
   validateIssueSearch,
+  validateTimeRange,
   withEventTerm,
   withoutEventTerm,
 } from "./search";
@@ -225,5 +226,66 @@ describe("negated and list terms in the search state", () => {
     expect(
       validateIssueEventsSearch({ q: "  !release:1.*   level:[a, b]" }),
     ).toEqual({ q: "!release:1.* level:[a,b]" });
+  });
+});
+
+describe("absolute time ranges in the URL", () => {
+  it("keeps both bounds canonical, and either one alone", () => {
+    expect(
+      validateTimeRange({
+        start: "2026-12-01T09:00:00+09:00",
+        end: "2026-12-02T00:00:00Z",
+      }),
+    ).toEqual({
+      start: "2026-12-01T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
+    });
+    expect(validateTimeRange({ end: "2026-12-02T00:00:00Z" })).toEqual({
+      end: "2026-12-02T00:00:00.000Z",
+    });
+  });
+
+  it("drops a bound that does not parse, and a range that is empty", () => {
+    expect(validateTimeRange({ start: "yesterday" })).toEqual({});
+    expect(
+      validateTimeRange({
+        start: "2026-12-02T00:00:00Z",
+        end: "2026-12-01T00:00:00Z",
+      }),
+    ).toEqual({});
+    expect(
+      validateTimeRange({
+        start: "2026-12-01T00:00:00Z",
+        end: "2026-12-01T00:00:00Z",
+      }),
+    ).toEqual({});
+  });
+
+  it("lets an absolute range win over a period on the events lists", () => {
+    expect(
+      validateEventsSearch({ range: "24h", start: "2026-12-01T00:00:00Z" }),
+    ).toEqual({ start: "2026-12-01T00:00:00.000Z" });
+    expect(validateEventsSearch({ range: "24h" })).toEqual({ range: "24h" });
+    expect(
+      validateIssueEventsSearch({
+        event: "e1",
+        end: "2026-12-01T00:00:00Z",
+        q: "level:error",
+      }),
+    ).toEqual({
+      event: "e1",
+      end: "2026-12-01T00:00:00.000Z",
+      q: "level:error",
+    });
+  });
+
+  it("puts the range on the issue list's URL", () => {
+    expect(
+      validateIssueSearch({
+        sort: "freq",
+        start: "2026-12-01T00:00:00Z",
+        end: "nope",
+      }),
+    ).toEqual({ sort: "freq", start: "2026-12-01T00:00:00.000Z" });
   });
 });

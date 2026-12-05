@@ -584,3 +584,72 @@ describe("issue free-text search", () => {
     expect((await list(c, "id")).status).toBe(400);
   });
 });
+
+describe("issue list date range", () => {
+  const list = (c: Awaited<ReturnType<typeof setup>>, query: string) =>
+    c.app.request(`/api/0/projects/org/project/issues?${query}`, {
+      headers: c.auth,
+    });
+  it("bounds lastSeen to [start, end) in the store, with the sparkline period beside it", async () => {
+    const c = await setup();
+    await c.seed(1);
+    const spy = vi
+      .spyOn(c.store.issues, "list")
+      .mockResolvedValue({ items: [], nextCursor: null });
+    expect(
+      (
+        await list(
+          c,
+          "start=2026-12-01T00:00:00%2B09:00&end=2026-12-02T00:00:00Z&statsPeriod=24h",
+        )
+      ).status,
+    ).toBe(200);
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: "2026-11-30T15:00:00.000Z",
+        to: "2026-12-02T00:00:00.000Z",
+      }),
+    );
+    spy.mockClear();
+    expect((await list(c, "start=2026-12-01T00:00:00Z")).status).toBe(200);
+    expect(spy.mock.calls[0]?.[0]).toMatchObject({
+      from: "2026-12-01T00:00:00.000Z",
+    });
+    expect(spy.mock.calls[0]?.[0]).not.toHaveProperty("to");
+  });
+  it("rejects a malformed or empty range", async () => {
+    const c = await setup();
+    for (const query of [
+      "start=nope",
+      "end=yesterday",
+      "start=2026-12-02T00:00:00Z&end=2026-12-01T00:00:00Z",
+      "start=2026-12-01T00:00:00Z&end=2026-12-01T00:00:00Z",
+    ])
+      expect((await list(c, query)).status, query).toBe(400);
+  });
+  it("answers 400 when the store cannot combine the range with the sort", async () => {
+    const c = await setup();
+    vi.spyOn(c.store.issues, "list").mockRejectedValueOnce(
+      new UnsupportedQueryError("lastSeen range with another sort"),
+    );
+    expect((await list(c, "sort=freq&start=2026-12-01T00:00:00Z")).status).toBe(
+      400,
+    );
+  });
+  it("lists only the issues last seen in the range from a real store", async () => {
+    const c = await setup();
+    await c.seed(2);
+    const all = (await (await list(c, "")).json()) as { lastSeen: string }[];
+    expect(all.length).toBeGreaterThan(0);
+    const seen = Date.parse(all[0]?.lastSeen ?? "");
+    const around = async (from: number, to: number) =>
+      (await (
+        await list(
+          c,
+          `start=${new Date(from).toISOString()}&end=${new Date(to).toISOString()}`,
+        )
+      ).json()) as unknown[];
+    expect(await around(seen - 1000, seen + 1000)).not.toHaveLength(0);
+    expect(await around(seen + 1000, seen + 2000)).toHaveLength(0);
+  });
+});

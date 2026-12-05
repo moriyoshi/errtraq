@@ -93,6 +93,67 @@ function zoned(ms: number, zone: string) {
   };
 }
 
+/** The zone's offset from UTC at an instant, in ms (east positive). */
+function offsetMs(ms: number, zone: string): number {
+  const z = zoned(ms, zone);
+  const wall = Date.parse(`${z.date}T${z.hour}:${z.minute}:${z.second}Z`);
+  return wall - (ms - (((ms % 1000) + 1000) % 1000));
+}
+
+/** A timestamp as a `datetime-local` value (`2024-06-01T21:00`) in a zone; empty when unparsable. */
+export function zonedInputValue(
+  iso: string | null | undefined,
+  zone = "UTC",
+): string {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  if (Number.isNaN(ms)) return "";
+  const z = zoned(ms, zone);
+  return `${z.date}T${z.hour}:${z.minute}`;
+}
+
+/**
+ * The instant a `datetime-local` value (`YYYY-MM-DDTHH:mm`, seconds optional) names in a zone, as
+ * ISO 8601 UTC; undefined when it does not parse. A wall time skipped by a daylight-saving jump
+ * resolves to the instant after the gap; a repeated one to its first occurrence.
+ */
+export function instantOfZonedInput(
+  value: string,
+  zone = "UTC",
+): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
+    value,
+  );
+  if (!match) return undefined;
+  const [y, mo, d, h, mi, se] = match
+    .slice(1)
+    .map((part) => (part === undefined ? 0 : Number(part))) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const wall = Date.UTC(y, mo - 1, d, h, mi, se);
+  // The calendar must not roll over (`2024-02-30` is not 1 March).
+  const check = new Date(wall);
+  if (
+    Number.isNaN(wall) ||
+    check.getUTCMonth() !== mo - 1 ||
+    check.getUTCDate() !== d ||
+    check.getUTCHours() !== h
+  )
+    return undefined;
+  // The offsets half a day either side bracket any daylight-saving change near this wall time.
+  // A candidate is right when the zone shows it as this wall time; with two (a repeated hour)
+  // the earlier wins, with none (a skipped hour) the offset from before the change moves the
+  // time forward past the gap.
+  const before = wall - offsetMs(wall - 12 * 3600_000, zone);
+  const after = wall - offsetMs(wall + 12 * 3600_000, zone);
+  const right = [before, after].filter((t) => t + offsetMs(t, zone) === wall);
+  return new Date(right.length ? Math.min(...right) : before).toISOString();
+}
+
 function formatIso(ms: number, zone: string, millis: boolean): string {
   const z = zoned(ms, zone);
   const fraction = millis

@@ -18,6 +18,7 @@ import {
 import type { IssueStatus } from "../api/schemas";
 import { Sparkline } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
+import { TimeRangeFilter } from "../components/PeriodFilter";
 import { ProjectTabs } from "../components/ProjectTabs";
 import {
   type IssueSearch,
@@ -36,10 +37,18 @@ function Issues() {
   const search = useSearch({ from: "/authed/$org/$project/issues" });
   const navigate = useNavigate();
   const permissions = usePermissions();
+  // A last-seen range with another sort needs a store that can serve both; otherwise the range
+  // keeps the list on "Last seen" (the other sorts are disabled, never silently dropped).
+  const ranged = () =>
+    search().start !== undefined || search().end !== undefined;
+  const sortLocked = () =>
+    ranged() && !permissions.capabilities().lastSeenRangeOnOtherSort;
   const filter = (): IssueFilter => ({
     status: search().status ?? "unresolved",
-    sort: search().sort ?? "date",
+    sort: sortLocked() ? "date" : (search().sort ?? "date"),
     q: search().q ?? "",
+    start: search().start,
+    end: search().end,
   });
   const issues = useIssues(
     () => params().org,
@@ -203,10 +212,36 @@ function Issues() {
             }
           >
             <For each={SORTS}>
-              {(s) => <option value={s.value}>{s.label}</option>}
+              {(s) => (
+                <option
+                  value={s.value}
+                  disabled={sortLocked() && s.value !== "date"}
+                >
+                  {s.label}
+                </option>
+              )}
             </For>
           </select>
         </label>
+        <TimeRangeFilter
+          legend="Last seen"
+          titled
+          start={search().start}
+          end={search().end}
+          onApply={(range) => {
+            const { start: _s, end: _e, ...rest } = search();
+            void navigate({
+              to: "/$org/$project/issues",
+              params: params(),
+              search: validateIssueSearch({ ...rest, ...range }),
+            });
+          }}
+        />
+        <Show when={sortLocked() && search().sort && search().sort !== "date"}>
+          <p class="muted small">
+            This store sorts a date range by last seen only.
+          </p>
+        </Show>
         <Show when={permissions.capabilities().textSearch}>
           <form
             class="search"
@@ -241,7 +276,10 @@ function Issues() {
           !issues.isFetching
         }
       >
-        <p class="muted empty">No {filter().status} issues.</p>
+        <p class="muted empty">
+          No {filter().status} issues
+          {ranged() ? " last seen in this range" : ""}.
+        </p>
       </Show>
       <Show when={canWrite() && rows().length > 0}>
         <fieldset class="bulk-bar" aria-busy={busy()}>

@@ -23,6 +23,7 @@ import {
 import {
   createSentinel,
   flatten,
+  type IssueEventsFilter,
   invalidateIssues,
   keys,
   updateIssueStatus,
@@ -421,7 +422,7 @@ function IssueEvent() {
           eventId={shown() as string}
           base={params()}
           searchFor={searchFor}
-          filter={{ range: search().range, q: search().q }}
+          filter={listFilter(search())}
           onClose={close}
           active={open()}
         />
@@ -430,12 +431,20 @@ function IssueEvent() {
   );
 }
 
+/** The events list's filter as the queries take it: its window and its terms. */
+const listFilter = (search: IssueEventsSearch): IssueEventsFilter => ({
+  range: search.range,
+  start: search.start,
+  end: search.end,
+  q: search.q,
+});
+
 function EventModalContent(props: {
   eventId: string;
   base: { org: string; project: string; id: string };
   searchFor: (event: string) => IssueEventsSearch;
   /** The events list's filter: the pager pages within it. */
-  filter: { range?: string | undefined; q?: string | undefined };
+  filter: IssueEventsFilter;
   onClose: () => void;
   active: boolean;
 }) {
@@ -574,7 +583,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
   );
   const events = useEvents(
     () => params().id,
-    () => ({ range: search().range, q: search().q }),
+    () => listFilter(search()),
   );
   // With filters on, the trend is counted by the server (the statistics have no tag breakdown).
   const counts = useEventCounts(
@@ -596,7 +605,11 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     const { q: _q, ...rest } = search();
     go({ ...rest, ...(next.length ? { q: formatEventTerms(next) } : {}) });
   };
-  const filtered = () => terms().length > 0 || search().range !== undefined;
+  const filtered = () =>
+    terms().length > 0 ||
+    search().range !== undefined ||
+    search().start !== undefined ||
+    search().end !== undefined;
   const selected = () => search().event;
   const choose = (eventID: string) => go({ ...search(), event: eventID });
 
@@ -647,7 +660,8 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     nearEnd(win(), rows().length);
   // A different filter is a different list: back to the top, with a fresh chain.
   const filterKey = createMemo(
-    () => `${search().range ?? ""}|${search().q ?? ""}`,
+    () =>
+      `${search().range ?? ""}|${search().start ?? ""}|${search().end ?? ""}|${search().q ?? ""}`,
   );
   createEffect(
     on(
@@ -669,10 +683,13 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     <>
       {/* The filters drive both the trend and the list below them. */}
       <EventFilterBar
-        range={search().range}
+        period={search()}
         terms={terms()}
         tags={tags.data}
-        onRange={(range) => go({ ...search(), range } as IssueEventsSearch)}
+        onPeriod={(period) => {
+          const { range: _r, start: _s, end: _e, ...rest } = search();
+          go({ ...rest, ...period });
+        }}
         onAdd={(term) => go(withEventTerm(search(), term))}
         onRemove={(term) =>
           setTerms(

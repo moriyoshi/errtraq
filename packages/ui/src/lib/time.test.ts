@@ -3,10 +3,12 @@ import {
   absoluteTime,
   breadcrumbTime,
   bucketLabel,
+  instantOfZonedInput,
   isoTime,
   parseTimeFormat,
   parseTimeZone,
   relativeTime,
+  zonedInputValue,
 } from "./time";
 
 const now = Date.parse("2024-06-01T12:00:00.000Z");
@@ -98,5 +100,54 @@ describe("bucketLabel", () => {
     expect(bucketLabel(midnight, 86_400, "Asia/Tokyo")).toBe(
       "2024-06-01T09:00+09:00",
     );
+  });
+});
+
+describe("datetime-local values in a zone", () => {
+  it("round-trips a wall time in UTC, Tokyo and New York", () => {
+    expect(instantOfZonedInput("2026-12-06T09:30", "UTC")).toBe(
+      "2026-12-06T09:30:00.000Z",
+    );
+    expect(instantOfZonedInput("2026-12-06T09:30", "Asia/Tokyo")).toBe(
+      "2026-12-06T00:30:00.000Z",
+    );
+    expect(instantOfZonedInput("2026-07-01T12:00:15", "America/New_York")).toBe(
+      "2026-07-01T16:00:15.000Z",
+    );
+    expect(zonedInputValue("2026-12-06T00:30:00Z", "Asia/Tokyo")).toBe(
+      "2026-12-06T09:30",
+    );
+    expect(zonedInputValue("2026-07-01T16:00:15Z", "America/New_York")).toBe(
+      "2026-07-01T12:00",
+    );
+  });
+
+  it("moves a time skipped by daylight saving past the gap", () => {
+    // New York skipped 02:00 to 03:00 on 2026-03-08.
+    expect(instantOfZonedInput("2026-03-08T02:30", "America/New_York")).toBe(
+      "2026-03-08T07:30:00.000Z",
+    );
+    expect(zonedInputValue("2026-03-08T07:30:00Z", "America/New_York")).toBe(
+      "2026-03-08T03:30",
+    );
+  });
+
+  it("takes the first of a repeated hour", () => {
+    // New York repeated 01:00 to 02:00 on 2026-11-01 (EDT first, then EST).
+    expect(instantOfZonedInput("2026-11-01T01:30", "America/New_York")).toBe(
+      "2026-11-01T05:30:00.000Z",
+    );
+  });
+
+  it("refuses what is not a calendar time", () => {
+    for (const value of [
+      "",
+      "2026-02-30T10:00",
+      "2026-12-06",
+      "2026-12-06T24:00",
+      "2026-12-06 10:00",
+    ])
+      expect(instantOfZonedInput(value, "UTC"), value).toBeUndefined();
+    expect(zonedInputValue("nope", "UTC")).toBe("");
   });
 });

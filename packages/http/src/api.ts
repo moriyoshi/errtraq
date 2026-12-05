@@ -521,20 +521,35 @@ export function createApiApp(options: {
       ...(to ? { to } : {}),
     };
   }
+  /** An ISO 8601 `start` / `end` parameter, canonical; undefined when absent. */
+  function queryInstant(
+    c: import("hono").Context<Env>,
+    name: "start" | "end",
+  ): Timestamp | undefined {
+    const raw = c.req.query(name);
+    if (raw === undefined || raw === "") return undefined;
+    const ms = Date.parse(raw);
+    if (Number.isNaN(ms))
+      throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
+    return new Date(ms).toISOString() as Timestamp;
+  }
+  /** The issue list's `start` / `end` (ISO 8601), validated; `start` must precede `end`. */
+  function lastSeenRange(c: import("hono").Context<Env>): {
+    from: Timestamp | undefined;
+    to: Timestamp | undefined;
+  } {
+    const from = queryInstant(c, "start");
+    const to = queryInstant(c, "end");
+    if (from && to && from >= to)
+      throw new UnsupportedQueryError("start must be before end");
+    return { from, to };
+  }
   function eventsPeriod(c: import("hono").Context<Env>): {
     from: Timestamp | undefined;
     to: Timestamp | undefined;
   } {
-    const instant = (name: "start" | "end") => {
-      const raw = c.req.query(name);
-      if (raw === undefined || raw === "") return undefined;
-      const ms = Date.parse(raw);
-      if (Number.isNaN(ms))
-        throw new UnsupportedQueryError(`Invalid ${name}: ${raw}`);
-      return new Date(ms).toISOString() as Timestamp;
-    };
-    let from = instant("start");
-    const to = instant("end");
+    let from = queryInstant(c, "start");
+    const to = queryInstant(c, "end");
     const period = c.req.query("statsPeriod");
     if (period !== undefined && period !== "") {
       if (from || to)
@@ -568,6 +583,8 @@ export function createApiApp(options: {
       "per_page",
       "query",
       "statsPeriod",
+      "start",
+      "end",
       "expand",
       "collapse",
       "shortIdLookup",
@@ -604,9 +621,15 @@ export function createApiApp(options: {
     if (!["lastSeen", "firstSeen", "count"].includes(sort))
       throw new UnsupportedQueryError("Unsupported sort");
     const statsPeriod = listStatsPeriod(c.req.query("statsPeriod"));
+    // `start` / `end` (ISO 8601) bound `lastSeen` to [start, end). Unlike the events routes,
+    // `statsPeriod` here only picks the sparkline window, so it never conflicts with them. A store
+    // that cannot combine the range with another sort rejects it (`lastSeenRangeOnOtherSort`).
+    const { from, to } = lastSeenRange(c);
     const page = await store.issues.list({
       projectId: p.id,
       status: status as IssueStatus | undefined,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
       sort: sort as "lastSeen" | "firstSeen" | "count",
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
       limit: size(c.req.query("limit") ?? c.req.query("per_page")),

@@ -12,6 +12,32 @@ export interface IssueSearch {
   status?: IssueStatus;
   sort?: IssueFilter["sort"];
   q?: string;
+  /** Last seen at or after this instant (ISO 8601 UTC). */
+  start?: string;
+  /** Last seen before this instant (ISO 8601 UTC). */
+  end?: string;
+}
+
+/** An absolute time range: either bound may be open. */
+export interface TimeRange {
+  start?: string;
+  end?: string;
+}
+
+/**
+ * `start` / `end` from the URL, canonical (ISO 8601 UTC). A bound that does not parse is dropped,
+ * and a range whose start is not before its end is dropped whole (it could match nothing).
+ */
+export function validateTimeRange(search: Record<string, unknown>): TimeRange {
+  const instant = (value: unknown) => {
+    const ms =
+      typeof value === "string" && value ? Date.parse(value) : Number.NaN;
+    return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+  };
+  const start = instant(search.start);
+  const end = instant(search.end);
+  if (start && end && start >= end) return {};
+  return { ...(start ? { start } : {}), ...(end ? { end } : {}) };
 }
 
 /**
@@ -29,6 +55,7 @@ export function validateIssueSearch(
     ...(status && status !== "unresolved" ? { status } : {}),
     ...(sort && sort !== "date" ? { sort } : {}),
     ...(q ? { q } : {}),
+    ...validateTimeRange(search),
   };
 }
 
@@ -36,14 +63,20 @@ export function validateIssueSearch(
 export const EVENT_RANGES = ["1h", "24h", "7d", "14d", "30d", "all"] as const;
 export type EventRange = (typeof EVENT_RANGES)[number];
 
-export interface EventsSearch {
+export interface EventsSearch extends TimeRange {
+  /** A period ending now; never together with `start` / `end`. */
   range?: Exclude<EventRange, "all">;
 }
 
-/** An unknown range falls back to `all`, which is omitted from the URL. */
+/**
+ * An unknown range falls back to `all`, which is omitted from the URL. An absolute `start` / `end`
+ * wins over a period: the server refuses the two together.
+ */
 export function validateEventsSearch(
   search: Record<string, unknown>,
 ): EventsSearch {
+  const absolute = validateTimeRange(search);
+  if (absolute.start || absolute.end) return absolute;
   const range = EVENT_RANGES.find((r) => r === search.range);
   return range && range !== "all" ? { range } : {};
 }
@@ -225,9 +258,8 @@ function readTerms(text: string): EventTerm[] {
   return terms;
 }
 
-export interface IssueEventsSearch {
+export interface IssueEventsSearch extends EventsSearch {
   event?: string;
-  range?: Exclude<EventRange, "all">;
   q?: string;
 }
 

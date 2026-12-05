@@ -16,12 +16,9 @@ import {
 } from "solid-js";
 import { flatten, useProjectEvents } from "../api/queries";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
+import { PeriodFilter } from "../components/PeriodFilter";
 import { ProjectTabs } from "../components/ProjectTabs";
-import {
-  EVENT_RANGES,
-  type EventRange,
-  validateEventsSearch,
-} from "../lib/search";
+import { validateEventsSearch } from "../lib/search";
 import { nearEnd, virtualWindow } from "../lib/virtual";
 import { authedRoute } from "./root";
 
@@ -37,11 +34,10 @@ function ProjectEvents() {
   const params = useParams({ from: "/authed/$org/$project/events" });
   const search = useSearch({ from: "/authed/$org/$project/events" });
   const navigate = useNavigate();
-  const range = (): EventRange => search().range ?? "all";
   const events = useProjectEvents(
     () => params().org,
     () => params().project,
-    () => (range() === "all" ? undefined : range()),
+    search,
   );
   const rows = () => flatten(events.data);
 
@@ -97,23 +93,17 @@ function ProjectEvents() {
         current="events"
       />
       <h1>Events</h1>
-      <label class="sort">
-        Time range
-        <select
-          value={range()}
-          onChange={(e) =>
-            void navigate({
-              to: "/$org/$project/events",
-              params: params(),
-              search: validateEventsSearch({ range: e.currentTarget.value }),
-            })
-          }
-        >
-          <For each={EVENT_RANGES}>
-            {(r) => <option value={r}>{r === "all" ? "All time" : r}</option>}
-          </For>
-        </select>
-      </label>
+      <PeriodFilter
+        label="Time range"
+        period={search()}
+        onChange={(period) =>
+          void navigate({
+            to: "/$org/$project/events",
+            params: params(),
+            search: validateEventsSearch({ ...period }),
+          })
+        }
+      />
       <Show when={events.isError}>
         <ErrorNotice error={events.error} retry={() => events.refetch()} />
       </Show>

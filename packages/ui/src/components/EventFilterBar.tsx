@@ -1,29 +1,30 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { Tag } from "../api/schemas";
 import {
-  EVENT_RANGES,
-  type EventRange,
+  type EventsSearch,
   type EventTerm,
   escapeEventValue,
   formatEventTerms,
   MAX_EVENT_TERMS,
   parseEventTerms,
 } from "../lib/search";
+import { PeriodFilter } from "./PeriodFilter";
 
 /** Event fields the server filters on besides tags. */
 const FIELD_KEYS = ["environment", "release", "level"];
 
 /**
- * The filters of an issue's events list: a period, and `key:value` terms (ANDed) shown as
+ * The filters of an issue's events list: a period or an absolute range, and `key:value` terms (ANDed) shown as
  * removable chips. Keys and suggested values come from the issue's tag facets; any value can also
  * be typed.
  */
 export function EventFilterBar(props: {
-  range: Exclude<EventRange, "all"> | undefined;
+  /** The list's window: a period ending now, or absolute bounds. */
+  period: EventsSearch;
   terms: readonly EventTerm[];
   /** The issue's tag facets, when the store serves them. */
   tags: readonly Tag[] | undefined;
-  onRange: (range: string) => void;
+  onPeriod: (period: EventsSearch) => void;
   onAdd: (term: EventTerm) => void;
   onRemove: (term: EventTerm) => void;
   onClear: () => void;
@@ -64,18 +65,11 @@ export function EventFilterBar(props: {
   };
   return (
     <div class="event-filters">
-      <label class="sort">
-        Period
-        <select
-          aria-label="Period"
-          value={props.range ?? "all"}
-          onChange={(e) => props.onRange(e.currentTarget.value)}
-        >
-          <For each={EVENT_RANGES}>
-            {(r) => <option value={r}>{r === "all" ? "All time" : r}</option>}
-          </For>
-        </select>
-      </label>
+      <PeriodFilter
+        label="Period"
+        period={props.period}
+        onChange={props.onPeriod}
+      />
       <form class="event-filter-add" onSubmit={submit}>
         <select
           aria-label="Filter key"

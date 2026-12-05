@@ -53,6 +53,30 @@ export interface IssueFilter {
   status: IssueStatus;
   sort: "date" | "new" | "freq";
   q: string;
+  /** Last seen in [start, end); ISO 8601. */
+  start?: string | undefined;
+  end?: string | undefined;
+}
+
+/** A list's time window: a period ending now (`statsPeriod`) or absolute bounds, never both. */
+export interface ListPeriod {
+  range?: string | undefined;
+  start?: string | undefined;
+  end?: string | undefined;
+}
+
+/** The window as query parameters (absent ones are left out of the URL). */
+function periodQuery(period: ListPeriod) {
+  return {
+    statsPeriod: period.range,
+    start: period.start,
+    end: period.end,
+  };
+}
+
+/** The window in a query key. */
+function periodKey(period: ListPeriod): string {
+  return period.range ?? `${period.start ?? ""}..${period.end ?? ""}`;
 }
 
 const enc = encodeURIComponent;
@@ -135,6 +159,8 @@ export function useIssues(
             limit: PAGE_SIZE,
             cursor: pageParam,
             statsPeriod: statsPeriod(),
+            start: f.start,
+            end: f.end,
           },
           signal,
         },
@@ -200,7 +226,7 @@ export function useEvent(
   filter: Accessor<IssueEventsFilter> = () => ({}),
 ) {
   return useQuery(() => ({
-    queryKey: keys.event(issueId(), which(), filter().range, filter().q),
+    queryKey: keys.event(issueId(), which(), periodKey(filter()), filter().q),
     queryFn: ({ signal }) =>
       api.get(
         `/api/0/issues/${enc(issueId())}/events/${enc(which())}/`,
@@ -208,7 +234,7 @@ export function useEvent(
         // download show what the server sent (entry payloads are never stripped either way).
         eventSchema.loose(),
         {
-          query: { statsPeriod: filter().range, query: filter().q },
+          query: { ...periodQuery(filter()), query: filter().q },
           signal,
         },
       ),
@@ -217,9 +243,8 @@ export function useEvent(
   }));
 }
 
-/** The filters of an issue's events list: a `statsPeriod` and `key:value` terms. */
-export interface IssueEventsFilter {
-  range?: string | undefined;
+/** The filters of an issue's events list: its window and `key:value` terms. */
+export interface IssueEventsFilter extends ListPeriod {
   q?: string | undefined;
 }
 
@@ -228,14 +253,14 @@ export function useEvents(
   filter: Accessor<IssueEventsFilter> = () => ({}),
 ) {
   return useInfiniteQuery(() => ({
-    queryKey: keys.events(issueId(), filter().range, filter().q),
+    queryKey: keys.events(issueId(), periodKey(filter()), filter().q),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.page(`/api/0/issues/${enc(issueId())}/events/`, eventsSchema, {
         query: {
           limit: PAGE_SIZE,
           cursor: pageParam,
-          statsPeriod: filter().range,
+          ...periodQuery(filter()),
           query: filter().q,
         },
         signal,
@@ -286,11 +311,11 @@ export function useEventCounts(
 export function useProjectEvents(
   org: Accessor<string>,
   project: Accessor<string>,
-  /** A `statsPeriod` such as `24h`; absent means every event. */
-  range: Accessor<string | undefined> = () => undefined,
+  /** A period such as `24h`, or absolute bounds; empty means every event. */
+  period: Accessor<ListPeriod> = () => ({}),
 ) {
   return useInfiniteQuery(() => ({
-    queryKey: keys.projectEvents(org(), project(), range() ?? ""),
+    queryKey: keys.projectEvents(org(), project(), periodKey(period())),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       api.page(
@@ -300,7 +325,7 @@ export function useProjectEvents(
           query: {
             limit: PAGE_SIZE,
             cursor: pageParam,
-            statsPeriod: range(),
+            ...periodQuery(period()),
           },
           signal,
         },

@@ -29,6 +29,21 @@
   --syn-number: #9a4a00;
   --syn-title: #1f5a8a;
   --syn-type: #1d6a6a;
+  /* Earth-toned hues for labels such as event levels: text colour, then its tint. */
+  --brick: #8e2a14;
+  --brick-bg: #f6e0d6;
+  --rust: #9a4310;
+  --rust-bg: #f8e6d4;
+  --ochre: #7a5400;
+  --ochre-bg: #f6ebcf;
+  --moss: #3f6324;
+  --moss-bg: #e8efdc;
+  --teal: #1d6466;
+  --teal-bg: #dfeeec;
+  --slate: #3f5a78;
+  --slate-bg: #e3e9f0;
+  --stone: #5f5b48;
+  --stone-bg: #ebe7dc;
   --radius: 8px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -58,6 +73,20 @@
     --syn-number: #f2b25c;
     --syn-title: #8fb8ff;
     --syn-type: #6fd0c8;
+    --brick: #ff9c86;
+    --brick-bg: #3a1d15;
+    --rust: #ffad74;
+    --rust-bg: #3a2412;
+    --ochre: #f2c25c;
+    --ochre-bg: #33290f;
+    --moss: #a9d07e;
+    --moss-bg: #1f2a14;
+    --teal: #7fd3cc;
+    --teal-bg: #13292a;
+    --slate: #a9c4e6;
+    --slate-bg: #1b2430;
+    --stone: #c4bfa9;
+    --stone-bg: #2c2b22;
   }
 }
 
@@ -85,6 +114,20 @@
   --syn-number: #f2b25c;
   --syn-title: #8fb8ff;
   --syn-type: #6fd0c8;
+  --brick: #ff9c86;
+  --brick-bg: #3a1d15;
+  --rust: #ffad74;
+  --rust-bg: #3a2412;
+  --ochre: #f2c25c;
+  --ochre-bg: #33290f;
+  --moss: #a9d07e;
+  --moss-bg: #1f2a14;
+  --teal: #7fd3cc;
+  --teal-bg: #13292a;
+  --slate: #a9c4e6;
+  --slate-bg: #1b2430;
+  --stone: #c4bfa9;
+  --stone-bg: #2c2b22;
 }
 
 * {
@@ -406,20 +449,36 @@ select {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  background: var(--code-bg);
-  color: var(--muted);
+  background: var(--stone-bg);
+  color: var(--stone);
   text-align: center;
 }
 
-.level[data-level="error"],
+/* Levels follow the theme's earth tones, hottest first; fatal is the one filled label. */
 .level[data-level="fatal"] {
-  background: var(--danger-bg);
-  color: var(--danger);
+  background: var(--brick);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.level[data-level="error"] {
+  background: var(--brick-bg);
+  color: var(--brick);
 }
 
 .level[data-level="warning"] {
-  background: var(--warn-bg);
-  color: var(--warn);
+  background: var(--ochre-bg);
+  color: var(--ochre);
+}
+
+.level[data-level="info"] {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+
+.level[data-level="debug"] {
+  background: var(--slate-bg);
+  color: var(--slate);
 }
 
 .status {
@@ -1223,6 +1282,26 @@ button.link.tag-value.active {
 .event-filter-add {
   display: flex;
   gap: 0.4rem;
+}
+
+/* A period select with its custom range, and the From / To pair on its own (the issue list). */
+.period-filter,
+.time-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
+.time-range label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+}
+
+.time-range-legend {
+  color: var(--muted);
 }
 
 .filter-chips {

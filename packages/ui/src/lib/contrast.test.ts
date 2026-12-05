@@ -80,6 +80,14 @@ const TEXT: [string, string][] = [
   ["syn-type", "surface"],
   ["syn-type", "hl"],
   ["muted", "hl"],
+  // The earth-toned hues (event levels): each on its own tint and on the surface; fatal is filled.
+  ...["brick", "rust", "ochre", "moss", "teal", "slate", "stone"].flatMap(
+    (hue): [string, string][] => [
+      [hue, `${hue}-bg`],
+      [hue, "surface"],
+    ],
+  ),
+  ["accent-ink", "brick"],
 ];
 /** Focus rings, sparkline, bars and axis: 3:1 against the surfaces they are drawn on. */
 const GRAPHICS: [string, string][] = [
