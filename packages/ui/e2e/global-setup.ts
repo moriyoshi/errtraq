@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import {
   createServer as createHttpServer,
   type Server as HttpServer,
@@ -8,6 +9,7 @@ import {
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { build, createServer as createViteServer, preview } from "vite";
+import { type FakeGitHub, startFakeGitHub } from "./fake-github.ts";
 import { type FakeIdp, startFakeIdp } from "./fake-idp.ts";
 import { seed } from "./seed.mjs";
 
@@ -57,6 +59,26 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const idp: FakeIdp = await startFakeIdp(await freePort());
   const serverPort = await freePort();
   const devUiPort = await freePort();
+  // The GitHub sign-in: a fake GitHub, the token issuer's port and signing key, and the origin of
+  // the UI build that signs in through it.
+  const githubSecret = randomBytes(16).toString("hex");
+  const github: FakeGitHub = await startFakeGitHub(
+    await freePort(),
+    githubSecret,
+  );
+  const issuerPort = await freePort();
+  const githubUiPort = await freePort();
+  const issuerUrl = `http://127.0.0.1:${issuerPort}`;
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const privateJwk = {
+    ...privateKey.export({ format: "jwk" }),
+    kid: "e2e-issuer",
+    alg: "ES256",
+    use: "sig",
+  };
+  const { d: _private, ...publicJwk } = privateJwk;
+  const issuerKeyFile = join(dataDir, "issuer-signer.jwk");
+  await writeFile(issuerKeyFile, JSON.stringify(privateJwk), { mode: 0o600 });
   const server: ChildProcess = spawn(
     process.execPath,
     [
@@ -77,6 +99,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         ERRTRAQ_PUBLIC_URL: `http://127.0.0.1:${serverPort}`,
         ERRTRAQ_OIDC_ISSUER: idp.issuer,
         ERRTRAQ_DEV_UI_ORIGIN: `http://127.0.0.1:${devUiPort}`,
+        ERRTRAQ_E2E_GITHUB_URL: github.url,
+        ERRTRAQ_E2E_GITHUB_SECRET: githubSecret,
+        ERRTRAQ_E2E_GITHUB_UI_ORIGIN: `http://127.0.0.1:${githubUiPort}`,
+        ERRTRAQ_E2E_SEALING_KEY: randomBytes(32).toString("base64url"),
+        ERRTRAQ_E2E_ISSUER_URL: issuerUrl,
+        ERRTRAQ_E2E_ISSUER_PORT: String(issuerPort),
+        ERRTRAQ_E2E_ISSUER_KEY_FILE: issuerKeyFile,
+        ERRTRAQ_E2E_ISSUER_JWKS: JSON.stringify({ keys: [publicJwk] }),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -89,6 +119,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   });
   let previewServer: Awaited<ReturnType<typeof preview>> | undefined;
   let ssoServer: Awaited<ReturnType<typeof preview>> | undefined;
+  let githubUi: Awaited<ReturnType<typeof preview>> | undefined;
   let proxyUi: Awaited<ReturnType<typeof preview>> | undefined;
   let devUi: Awaited<ReturnType<typeof createViteServer>> | undefined;
   let signingProxy: HttpServer | undefined;
@@ -96,11 +127,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const teardown = async () => {
     await previewServer?.close();
     await ssoServer?.close();
+    await githubUi?.close();
     await proxyUi?.close();
     await devUi?.close();
     await new Promise((r) => (signingProxy ? signingProxy.close(r) : r(0)));
     await new Promise((r) => (gatedProxy ? gatedProxy.close(r) : r(0)));
     await idp.close();
+    await github.close();
     if (server.exitCode === null) {
       const exited = new Promise((r) => server.once("exit", r));
       server.kill("SIGTERM");
@@ -166,6 +199,30 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     process.env.ERRTRAQ_SSO_UI_URL = `http://127.0.0.1:${ssoPort}`;
     process.env.ERRTRAQ_IDP_ISSUER = idp.issuer;
+    // GitHub sign-in: a build whose provider is the token issuer's /signin, on the origin the
+    // stack lists in signin.uiOrigins.
+    const githubDir = join(dataDir, "ui-github");
+    Object.assign(process.env, {
+      VITE_ERRTRAQ_OIDC_ISSUER: `${issuerUrl}/signin`,
+      VITE_ERRTRAQ_OIDC_CLIENT_ID: "errtraq-ui",
+    });
+    try {
+      await build({
+        root: uiRoot,
+        logLevel: "error",
+        build: { outDir: githubDir, emptyOutDir: true },
+      });
+    } finally {
+      delete process.env.VITE_ERRTRAQ_OIDC_ISSUER;
+      delete process.env.VITE_ERRTRAQ_OIDC_CLIENT_ID;
+    }
+    githubUi = await preview({
+      root: uiRoot,
+      build: { outDir: githubDir },
+      preview: { host: "127.0.0.1", port: githubUiPort, strictPort: true },
+      logLevel: "error",
+    });
+    process.env.ERRTRAQ_GITHUB_UI_URL = `http://127.0.0.1:${githubUiPort}`;
     // Proxy mode: a third build with no login page, behind a tiny signing proxy that plays the
     // identity-aware proxy (it adds a signed assertion header and forwards everything else).
     const proxyDir = join(dataDir, "ui-proxy");

@@ -143,6 +143,65 @@ namespaced claim or an Action.
 - The access token's `name` (from the `profile` scope) is the display name. Without an `id_token_hint` Keycloak asks the
   user to confirm the sign-out before redirecting to the login page.
 
+### GitHub (built in)
+
+GitHub is not an OpenID provider (no ID token, opaque access tokens), so the UI cannot use it directly. The
+[token issuer](/docs/auth/machine-clients) can sign people in with GitHub instead: `tokenIssuer.signin` serves a small
+OpenID provider at `<issuer publicUrl>/signin`, signs the user in with a GitHub App, applies your rules and issues an
+ordinary Errtraq token. The API needs no extra `issuers` entry: it already trusts the issuer through the `errtraq`
+entry.
+
+1. Register a GitHub App (Settings, Developer settings, GitHub Apps). Set its callback URL to
+   `<issuer publicUrl>/signin/callback`. For rules on organizations or teams, give it the organization permission
+   "Members: read" and install it on those organizations; for the email claim, the user permission "Email addresses:
+   read" (these two have not yet been confirmed against a real GitHub App). Generate a client secret.
+2. Make a sealing key: `pnpm exec errtraq token secret generate` and keep the secret (not the hash).
+3. Configure the issuer:
+
+   ```ts
+   tokenIssuer: {
+     publicUrl: "https://tokens.example.com",
+     // signer and machine clients as usual; clients may be left out
+     signin: {
+       clientId: "errtraq-ui",
+       uiOrigins: ["https://errtraq.example.com"],
+       github: { clientId: "Iv1.0123abcd", clientSecret: variable("GITHUB_CLIENT_SECRET") },
+       sealingKey: variable("SIGNIN_SEALING_KEY"),
+       rules: [
+         { githubOrg: "acme", org: "default", scopes: ["event:read"] },
+         { team: "acme/oncall", org: "default", scopes: ["event:read", "event:write", "alerts:read", "alerts:write"] },
+         { user: "octocat", org: "default", scopes: ["erasure:read", "erasure:write"] },
+       ],
+     },
+   },
+   ```
+
+4. Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
+   `VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui`.
+
+How the rules work:
+
+- Each rule names exactly one of `user` (a login, any case), `userId`, `githubOrg` (active members) or `team`
+  (`<organization>/<team slug>`, active members), and grants one Errtraq organization and explicit scopes.
+- The scopes of every matching rule are combined. Nobody gets in without a matching rule, and an account that matches
+  rules for two organizations is refused.
+- The issuer asks GitHub only about the organizations and teams your rules name.
+
+Behaviour to know:
+
+- Tokens last 8 hours unless `signin.lifetimeSec` says otherwise (never longer than the issuer's `maxLifetimeSec`).
+  When one expires the UI returns to the login page, and GitHub signs the user in again without a prompt.
+- A rule change applies at the next sign-in. To cut everyone off at once, rotate the issuer's key or set `notBefore`
+  on the `errtraq` issuer entry.
+- `clientSecret` and `sealingKey` must be config references (`env` or `variable`) in the stack file, never literals.
+- For GitHub Enterprise Server, set `github.baseUrl` (`https://<host>`) and `github.apiUrl` (`https://<host>/api/v3`).
+- Nothing is stored: the round trip through GitHub is sealed with `sealingKey` and bound to the browser by a cookie on
+  the issuer's origin. The one-time code the UI exchanges expires after 60 seconds and works only with that browser's
+  PKCE verifier, but it is not strictly single-use.
+- The GitHub token is used once, to read the user, and then dropped.
+- Tested end to end on the standalone platform. On AWS, Google Cloud, Cloudflare and Kubernetes the issuer carries
+  the same code, but this sign-in has not been run there yet.
+
 ### Google
 
 Single sign-on in the browser is not supported with Google. Google issues opaque access tokens, so the ID token would

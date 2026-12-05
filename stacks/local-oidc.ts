@@ -8,7 +8,47 @@ import { sqlite } from "@moriyoshi/errtraq-store-sql/stack";
 /**
  * `stacks/local.ts` plus alert channels, OIDC Bearer sign-in and a signed proxy assertion, for the UI end-to-end test: its fake identity
  * provider is at `ERRTRAQ_OIDC_ISSUER`. `errtraq dev` adds its own development issuer and errtraq-signed JWT beside it.
+ *
+ * With `ERRTRAQ_E2E_GITHUB_URL` set (a fake GitHub), the token issuer also runs, with the GitHub sign-in for the UI
+ * served from `ERRTRAQ_E2E_GITHUB_UI_ORIGIN`; the e2e setup writes the signer key and passes its public JWKS.
  */
+const github = process.env.ERRTRAQ_E2E_GITHUB_URL;
+const githubSignin = github
+  ? {
+      issuers: [
+        {
+          preset: "errtraq" as const,
+          issuer: "errtraq:local-oidc",
+          audience: "errtraq",
+          jwks: JSON.parse(process.env.ERRTRAQ_E2E_ISSUER_JWKS ?? "{}"),
+          algorithms: ["ES256" as const],
+        },
+      ],
+      tokenIssuer: {
+        publicUrl: process.env.ERRTRAQ_E2E_ISSUER_URL ?? "",
+        port: Number(process.env.ERRTRAQ_E2E_ISSUER_PORT),
+        signer: { keyFile: process.env.ERRTRAQ_E2E_ISSUER_KEY_FILE ?? "" },
+        signin: {
+          clientId: "errtraq-ui",
+          uiOrigins: [process.env.ERRTRAQ_E2E_GITHUB_UI_ORIGIN ?? ""],
+          github: {
+            clientId: "Iv1.e2e",
+            clientSecret: env("ERRTRAQ_E2E_GITHUB_SECRET"),
+            baseUrl: github,
+            apiUrl: github,
+          },
+          sealingKey: env("ERRTRAQ_E2E_SEALING_KEY"),
+          rules: [
+            {
+              githubOrg: "acme",
+              org: "default",
+              scopes: ["event:read", "event:write"],
+            },
+          ],
+        },
+      },
+    }
+  : undefined;
 export default defineStack({
   name: "local-oidc",
   providers: {},
@@ -63,7 +103,9 @@ export default defineStack({
           },
         ],
       },
+      ...(githubSignin?.issuers ?? []),
     ],
+    ...(githubSignin ? { tokenIssuer: githubSignin.tokenIssuer } : {}),
   }),
   store: sqlite({
     path: env("ERRTRAQ_DATA_DIR", {

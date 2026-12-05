@@ -1,7 +1,7 @@
 # GitHub sign-in for the web UI: plan
 
 Status: accepted 2026-12-06 (owner: "go with the built-in GitHub sign-in plan"); section 7 records the decisions.
-Slices start at GH-b.
+GH-b (4930d4f), GH-c (7fe7fae) and GH-d are done; GH-e to GH-g are open in `TODO.md`.
 
 ## 1. Goal
 
