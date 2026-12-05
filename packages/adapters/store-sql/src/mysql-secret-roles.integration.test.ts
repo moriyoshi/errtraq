@@ -16,7 +16,7 @@ const connection = process.env.ERRTRAQ_TEST_MYSQL;
 const suite = connection ? describe : describe.skip;
 const tag = String(process.pid);
 const ENTRIES = ["select", "insert", "update", "delete"] as const;
-const ROLES = ["ingest", "api", "consumer", "cron"] as const;
+const ROLES = ["ingest", "api", "consumer", "cron", "notifier"] as const;
 
 const urlFor = (user: string, password: string, name: string) => {
   const url = new URL(connection ?? "mysql://x");
@@ -170,6 +170,24 @@ suite("MySQL secret-mode per-role users", () => {
     } as never);
     stores.push(own);
     await expect(own.projects.getKey("missing")).resolves.toBeNull();
+    // The notifier writes a rule's last-fired time to the durable KV facet and nothing else.
+    const notifier = await create({
+      config: { mode: "secret" },
+      bindings: { ERRTRAQ_MYSQL_SECRET_NOTIFIER: "notifier" },
+      secretSource: secretSource(uris),
+    } as never);
+    stores.push(notifier);
+    await notifier.kv.put("alert:last:r1", "2024-01-01T00:00:00.000Z", {
+      ttlSec: 60,
+    });
+    await expect(notifier.kv.get("alert:last:r1")).resolves.toBe(
+      "2024-01-01T00:00:00.000Z",
+    );
+    await expect(
+      sql`insert into \`keys\` (pk) values ('x')`.execute(
+        asRole(uris, "notifier"),
+      ),
+    ).rejects.toMatchObject({ errno: 1142 });
   });
 
   it("converges on every bootstrap: excess grants revoked, a later table closed, the shape change applied, the password untouched", async () => {

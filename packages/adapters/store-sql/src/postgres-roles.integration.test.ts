@@ -358,6 +358,13 @@ suite("Postgres per-role users", () => {
     const store = await open({ ERRTRAQ_POSTGRES_SECRET_NOTIFIER: "NOTIFIER" });
     expect((await store.projects.get(projectId))?.id).toBe(projectId);
     expect(await store.events.get(projectId, "e2" as EventId)).not.toBeNull();
+    // The one write it holds: a rule's last-fired time in the durable KV facet (`alert:last:`).
+    await store.kv.put("alert:last:r1", "2024-01-01T00:00:00.000Z", {
+      ttlSec: 60,
+    });
+    expect(await store.kv.get("alert:last:r1")).toBe(
+      "2024-01-01T00:00:00.000Z",
+    );
     const pool = await as(users.notifier);
     for (const text of [
       "insert into issues default values",
