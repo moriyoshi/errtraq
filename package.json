@@ -7,7 +7,7 @@
     "node": "^22.18.0 || >=23.6.0"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.node-tests.json --noEmit && tsc -p packages/ui/tsconfig.json --noEmit && tsc -p packages/ui/tsconfig.node.json --noEmit",
+    "typecheck": "tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.node-tests.json --noEmit && tsc -p packages/ui/tsconfig.json --noEmit && tsc -p packages/ui/tsconfig.node.json --noEmit && tsc -p packages/grafana-datasource/tsconfig.json --noEmit",
     "lint": "biome check . && node scripts/check-layering.mjs && node scripts/check-exports.mjs",
     "test": "vitest run",
     "build": "node scripts/build.mjs",
@@ -45,6 +45,7 @@
     "test:supabase": "node scripts/test-supabase.mjs",
     "e2e:alerts": "pnpm build && node scripts/e2e-alerts.mjs",
     "e2e:grafana": "pnpm build && node scripts/e2e-grafana.mjs",
+    "e2e:grafana-plugin": "pnpm build && node scripts/e2e-grafana-plugin.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",

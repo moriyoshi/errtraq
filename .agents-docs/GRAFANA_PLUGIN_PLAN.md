@@ -1,6 +1,7 @@
 # Errtraq's own Grafana data source plugin (plan)
 
-Status: accepted 2026-12-06; GP-a done (the Go backend and its tests). Supersedes nothing: the Sentry-compatibility routes of `GRAFANA_PLAN.md` (GF-a to GF-d)
+Status: accepted 2026-12-06; GP-a (the Go backend), GP-b (the editors and the build) and GP-c (`pnpm
+e2e:grafana-plugin`) done. Supersedes nothing: the Sentry-compatibility routes of `GRAFANA_PLAN.md` (GF-a to GF-d)
 stay for users of Grafana's official Sentry plugin.
 
 ## 1. Why

@@ -3,12 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Errtraq's Grafana data source plugin: a Go backend (pkg/) and, from GP-b, its editors.",
+  "description": "Errtraq's Grafana data source plugin: a Go backend (pkg/) and its editors (src/).",
   "scripts": {
-    "test:go": "go test ./...",
-    "build:backend": "go build -o dist/gpx_errtraq ./pkg"
+    "build": "node scripts/build.mjs",
+    "build:all": "node scripts/build.mjs --all",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:go": "go test ./..."
   },
   "engines": {
     "node": "^22.18.0 || >=23.6.0"
+  },
+  "devDependencies": {
+    "@grafana/data": "11.6.0",
+    "@grafana/runtime": "11.6.0",
+    "@grafana/ui": "11.6.0",
+    "@types/react": "18.3.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "vite": "8.3.8"
   }
 }

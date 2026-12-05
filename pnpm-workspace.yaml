@@ -5,4 +5,6 @@ packages:
   - packages/platforms/*
 allowBuilds:
   esbuild: true
+  # A transitive dependency of @grafana/* (the Grafana plugin's editors); its install script is not needed.
+  protobufjs: false
   workerd: true

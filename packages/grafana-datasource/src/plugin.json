@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "datasource",
+  "name": "Errtraq",
+  "id": "moriyoshi-errtraq-datasource",
+  "metrics": true,
+  "alerting": true,
+  "backend": true,
+  "executable": "gpx_errtraq",
+  "info": {
+    "description": "Issues, events and per-issue event counts from Errtraq, queried as the signed-in Grafana user",
+    "author": { "name": "Errtraq" },
+    "keywords": ["errtraq", "errors", "issues", "sentry"],
+    "logos": { "small": "img/logo.svg", "large": "img/logo.svg" },
+    "links": [
+      { "name": "Documentation", "url": "https://errtraq.dev/docs/grafana" }
+    ],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "dependencies": {
+    "grafanaDependency": ">=10.4.0",
+    "plugins": []
+  }
+}
