@@ -152,6 +152,32 @@ describe.skipIf(!url)(
         await Promise.all(runs);
       }
     });
+    it("delivers messages sent just after a batch went out, not after ack_wait", async () => {
+      // A batch goes out a moment after its first message, while its pull request (room for ten)
+      // is still open on the server. Closing it client-side raced the server: a message sent on it
+      // before the unsubscribe landed waited for ack_wait (60 s here) to come back. A steady
+      // trickle around the batch window makes that race likely.
+      const queue = await makeQueue(freshPrefix(), { ackWaitSec: 60 });
+      const handled: number[] = [];
+      const controller = new AbortController();
+      const run = queue.pull.run(async (batch) => {
+        for (const d of batch) handled.push(d.message.body as number);
+        return batch.map((d) => ({ deliveryId: d.id, action: "ack" as const }));
+      }, controller.signal);
+      try {
+        const count = 200;
+        for (let i = 0; i < count; i++) {
+          void queue.producer.send("ingest", [{ key: `k${i}`, body: i }]);
+          await new Promise((resolve) => setTimeout(resolve, i % 15));
+        }
+        await expect
+          .poll(() => new Set(handled).size, { timeout: 4000 })
+          .toBe(count);
+      } finally {
+        controller.abort();
+        await run;
+      }
+    });
     it("holds a key behind a failing message until it is dead-lettered, then releases it", async () => {
       const prefix = freshPrefix();
       const queue = await makeQueue(prefix, {

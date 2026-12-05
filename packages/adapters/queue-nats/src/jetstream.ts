@@ -47,8 +47,31 @@ function assertAckPending(spec: ConsumerSpec, actual: number | undefined) {
     );
 }
 
-/** Collect a pull request's messages, closing it shortly after the first (a batch window). */
+/** Return a pull request's messages shortly after the first (a batch window). */
 const BATCH_WINDOW_MS = 15;
+
+interface Pull {
+  /** Delivered, not yet handed out. */
+  buffer: JsMsg[];
+  /** Until the server ends the request (filled or expired) or it is closed. */
+  open: boolean;
+  error: unknown;
+  close(): void;
+  /** Settles on the next delivery, the end of the request or the abort. */
+  arrival(signal: AbortSignal): Promise<void>;
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
 
 class JetStreamTransport implements NatsTransport {
   readonly maxPayload: number;
@@ -58,6 +81,13 @@ class JetStreamTransport implements NatsTransport {
     string,
     Awaited<ReturnType<JetStreamClient["consumers"]["get"]>>
   >();
+  /**
+   * The open pull request per consumer, read to its end (filled or expired on the server). A fetch
+   * takes what it has delivered and opens a new one only once it has ended: closing it client-side
+   * after a batch window would leave it open on the server, and what it delivered next would wait
+   * for `ack_wait`.
+   */
+  private readonly pulls = new Map<string, Pull>();
   constructor(
     private readonly nc: NatsConnection,
     jsm: JetStreamManager,
@@ -204,8 +234,46 @@ class JetStreamTransport implements NatsTransport {
     consumer: string,
     options: { max: number; expiresMs: number; signal: AbortSignal },
   ): Promise<FetchedMessage[]> {
-    if (options.signal.aborted) return [];
+    const { signal } = options;
     const key = `${stream}/${consumer}`;
+    let pull = this.pulls.get(key);
+    const abort = () => {
+      if (!pull) return;
+      pull.close();
+      for (const message of pull.buffer.splice(0)) message.nak();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      for (;;) {
+        if (signal.aborted) return [];
+        if (pull?.buffer.length) {
+          // A batch window for more of the same request.
+          if (pull.buffer.length < options.max && pull.open)
+            await pause(BATCH_WINDOW_MS, signal);
+          if (signal.aborted) return [];
+          return pull.buffer.splice(0, options.max).map(wrap);
+        }
+        if (pull?.error !== undefined) {
+          const { error } = pull;
+          pull.error = undefined;
+          throw error;
+        }
+        if (!pull?.open) {
+          pull = await this.request(key, stream, consumer, options);
+          continue;
+        }
+        await pull.arrival(signal);
+      }
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+  private async request(
+    key: string,
+    stream: string,
+    consumer: string,
+    options: { max: number; expiresMs: number },
+  ): Promise<Pull> {
     let handle = this.consumers.get(key);
     if (!handle) {
       handle = await this.js.consumers.get(stream, consumer);
@@ -215,26 +283,42 @@ class JetStreamTransport implements NatsTransport {
       max_messages: options.max,
       expires: options.expiresMs,
     });
-    // close() settles only once the iterator is drained, so it is never awaited here.
-    const close = () => void messages.close().catch(() => {});
-    options.signal.addEventListener("abort", close, { once: true });
-    const found: JsMsg[] = [];
-    try {
-      const iterator = messages[Symbol.asyncIterator]();
-      let window: ReturnType<typeof setTimeout> | undefined;
-      for (;;) {
-        const next = await iterator.next();
-        if (next.done) break;
-        found.push(next.value);
-        if (found.length >= options.max) break;
-        window ??= setTimeout(close, BATCH_WINDOW_MS);
+    const waiting = new Set<() => void>();
+    const wake = () => {
+      for (const done of [...waiting]) done();
+    };
+    const pull: Pull = {
+      buffer: [],
+      open: true,
+      error: undefined,
+      // close() settles only once the iterator is drained, so it is never awaited here.
+      close: () => void messages.close().catch(() => {}),
+      arrival: (signal) =>
+        new Promise<void>((resolve) => {
+          const done = () => {
+            waiting.delete(done);
+            signal.removeEventListener("abort", done);
+            resolve();
+          };
+          waiting.add(done);
+          signal.addEventListener("abort", done, { once: true });
+        }),
+    };
+    this.pulls.set(key, pull);
+    void (async () => {
+      try {
+        for await (const message of messages) {
+          pull.buffer.push(message);
+          wake();
+        }
+      } catch (error) {
+        pull.error = error;
+      } finally {
+        pull.open = false;
+        wake();
       }
-      if (window) clearTimeout(window);
-    } finally {
-      options.signal.removeEventListener("abort", close);
-      close();
-    }
-    return found.map(wrap);
+    })();
+    return pull;
   }
   async streamMessages(stream: string): Promise<number> {
     try {
@@ -245,6 +329,11 @@ class JetStreamTransport implements NatsTransport {
     }
   }
   async close(): Promise<void> {
+    // Delivered but never handed out: back to the server at once rather than after ack_wait.
+    for (const pull of this.pulls.values()) {
+      pull.close();
+      for (const message of pull.buffer.splice(0)) message.nak();
+    }
     await this.nc.drain();
   }
 }

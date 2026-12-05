@@ -148,13 +148,16 @@ describe.skipIf(!url)(
           .map((issue) => Number(issue.count))
           .sort();
       };
-      await vi.waitFor(
-        async () => expect(await counts(first)).toEqual([10, 10]),
-        {
+      await vi
+        .waitFor(async () => expect(await counts(first)).toEqual([10, 10]), {
           timeout: 60000,
           interval: 250,
-        },
-      );
+        })
+        .catch((error: Error) => {
+          // What the processes logged is the only clue to where an event went.
+          error.message += `\n--- first:\n${first.output()}\n--- second:\n${second.output()}`;
+          throw error;
+        });
       // The second process sees the same store, and neither process failed.
       expect(await counts(second)).toEqual([10, 10]);
       expect(exited(first.child) || exited(second.child)).toBe(false);
