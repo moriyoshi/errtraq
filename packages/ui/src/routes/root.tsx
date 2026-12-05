@@ -12,13 +12,14 @@ import { isSignedIn } from "../auth/session";
 import { ErrorNotice, Loading } from "../components/common";
 import { HeaderTools } from "../components/HeaderTools";
 import { Identity } from "../components/Identity";
+import { Wordmark } from "../components/Wordmark";
 
 function RootLayout() {
   return (
     <>
       <header class="topbar">
         <Link to="/organizations" class="brand">
-          Errtraq
+          <Wordmark />
         </Link>
         <HeaderTools />
         <Identity />
