@@ -7,8 +7,18 @@ import {
   THEME_CHOICES,
   type ThemeChoice,
 } from "../lib/theme";
-import { TIME_FORMATS, type TimeFormat } from "../lib/time";
-import { setTimeFormat, timeFormat } from "../lib/time-format";
+import {
+  localTimeZone,
+  TIME_FORMATS,
+  type TimeFormat,
+  timeZoneNames,
+} from "../lib/time";
+import {
+  setTimeFormat,
+  setTimeZone,
+  timeFormat,
+  timeZoneChoice,
+} from "../lib/time-settings";
 import { useShortcuts } from "../lib/use-shortcuts";
 
 const LABELS: Record<ThemeChoice, string> = {
@@ -64,7 +74,7 @@ export function TimeFormatToggle() {
             aria-pressed={timeFormat() === option}
             title={
               option === "absolute"
-                ? "ISO 8601, in UTC"
+                ? "ISO 8601, in the chosen time zone"
                 : "Relative to now, such as 3 hours ago"
             }
             onClick={() => setTimeFormat(option)}
@@ -74,6 +84,24 @@ export function TimeFormatToggle() {
         )}
       </For>
     </fieldset>
+  );
+}
+
+/** The zone timestamps are shown in: the browser's own by default, UTC, or any IANA zone. */
+export function TimeZoneSelect() {
+  const zones = timeZoneNames().filter((z) => z !== "UTC");
+  return (
+    <select
+      class="time-zone"
+      aria-label="Time zone"
+      title="Time zone"
+      value={timeZoneChoice()}
+      onChange={(e) => setTimeZone(e.currentTarget.value)}
+    >
+      <option value="local">Local ({localTimeZone()})</option>
+      <option value="UTC">UTC</option>
+      <For each={zones}>{(zone) => <option value={zone}>{zone}</option>}</For>
+    </select>
   );
 }
 
@@ -136,12 +164,13 @@ export function ShortcutHelp() {
   );
 }
 
-/** What the header adds: shortcut help, the timestamp format and the theme toggle. */
+/** What the header adds: shortcut help, the timestamp format and zone, and the theme toggle. */
 export function HeaderTools() {
   return (
     <div class="header-tools">
       <ShortcutHelp />
       <TimeFormatToggle />
+      <TimeZoneSelect />
       <ThemeToggle />
     </div>
   );

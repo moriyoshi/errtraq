@@ -10,6 +10,7 @@ import {
 } from "../api/entries";
 import type { ErrtraqEvent } from "../api/schemas";
 import { breadcrumbTime } from "../lib/time";
+import { timeZone } from "../lib/time-settings";
 import { KeyValues, Section, Time } from "./common";
 import { ExceptionChain } from "./StackTrace";
 
@@ -91,7 +92,9 @@ function Breadcrumbs(props: { values: Breadcrumb[] }) {
           <For each={props.values}>
             {(crumb) => (
               <tr>
-                <td class="nowrap">{breadcrumbTime(crumb.timestamp)}</td>
+                <td class="nowrap">
+                  {breadcrumbTime(crumb.timestamp, timeZone())}
+                </td>
                 <td>{crumb.type ?? ""}</td>
                 <td>{crumb.category ?? ""}</td>
                 <td>{crumb.level ?? ""}</td>

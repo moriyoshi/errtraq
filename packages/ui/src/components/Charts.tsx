@@ -1,27 +1,8 @@
 import { For, Show } from "solid-js";
 import type { EventCounts } from "../api/schemas";
 import { bars, type Point, peak, sparklinePoints, total } from "../lib/series";
-
-const dayFormat = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-const hourFormat = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-  timeZone: "UTC",
-});
-/** UTC label of a bucket start: the hour for hourly series, the day otherwise. */
-export function bucketLabel(seconds: number, step: number): string {
-  const date = new Date(seconds * 1000);
-  return step < 86_400
-    ? `${hourFormat.format(date)} UTC`
-    : `${dayFormat.format(date)} UTC`;
-}
+import { bucketLabel } from "../lib/time";
+import { timeZone } from "../lib/time-settings";
 
 /**
  * A small inline line chart for an issue row. The text alternative states the total and the
@@ -100,17 +81,17 @@ export function BarChart(props: {
               height={bar.count === 0 ? 1 : bar.height}
             >
               <title>
-                {bucketLabel(bar.time, props.step)}: {bar.count}
+                {bucketLabel(bar.time, props.step, timeZone())}: {bar.count}
               </title>
             </rect>
           )}
         </For>
         <Show when={first() !== undefined}>
           <text class="bar-label" x="0" y={height + 14}>
-            {bucketLabel(first() as number, props.step)}
+            {bucketLabel(first() as number, props.step, timeZone())}
           </text>
           <text class="bar-label" x={width} y={height + 14} text-anchor="end">
-            {bucketLabel(last() as number, props.step)}
+            {bucketLabel(last() as number, props.step, timeZone())}
           </text>
         </Show>
       </svg>

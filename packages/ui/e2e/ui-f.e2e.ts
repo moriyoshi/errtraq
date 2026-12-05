@@ -318,7 +318,7 @@ test("timestamps are ISO 8601 by default, relative on request, and the choice su
 }) => {
   await login(page);
   const first = page.locator(".issue-row time").first();
-  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
   await expect(first).toHaveText(iso);
   await expect(first).toHaveAttribute("title", /ago|now/);
   await expect(page.getByRole("button", { name: "Absolute" })).toHaveAttribute(
@@ -339,6 +339,33 @@ test("timestamps are ISO 8601 by default, relative on request, and the choice su
   await expect(page.locator(".project-events-table time").first()).toHaveText(
     iso,
   );
+});
+
+test("the time zone is the browser's by default, and another one can be chosen and kept", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ timezoneId: "Asia/Tokyo" });
+  const page = await context.newPage();
+  await login(page);
+  const first = page.locator(".issue-row time").first();
+  const zone = page.getByLabel("Time zone");
+  await expect(zone).toHaveValue("local");
+  await expect(zone.locator("option:checked")).toHaveText("Local (Asia/Tokyo)");
+  await expect(first).toHaveText(/T\d{2}:\d{2}:\d{2}\+09:00$/);
+  await zone.selectOption("UTC");
+  await expect(first).toHaveText(/T\d{2}:\d{2}:\d{2}Z$/);
+  await zone.selectOption("America/New_York");
+  await expect(first).toHaveText(/T\d{2}:\d{2}:\d{2}-0[45]:00$/);
+  // The relative form's tooltip is in the chosen zone too, with milliseconds.
+  await page.getByRole("button", { name: "Relative" }).click();
+  await expect(first).toHaveAttribute("title", /\.\d{3}-0[45]:00$/);
+  await page.getByRole("button", { name: "Absolute" }).click();
+  await page.reload();
+  await expect(zone).toHaveValue("America/New_York");
+  await expect(first).toHaveText(/-0[45]:00$/);
+  await zone.selectOption("local");
+  await expect(first).toHaveText(/\+09:00$/);
+  await context.close();
 });
 
 test("downloads the raw event JSON under the build's CSP", async ({ page }) => {

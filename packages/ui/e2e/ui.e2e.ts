@@ -94,6 +94,10 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   const events = page.getByRole("region", { name: "Events" });
   const chart = events.getByTestId("bar-chart");
   await expect(chart).toBeVisible();
+  // The axis labels are ISO 8601: a date, or (where the browser's zone is not UTC) the start of
+  // the UTC day with the local offset.
+  const bucket = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(Z|[+-]\d{2}:\d{2}))?$/;
+  await expect(chart.locator("text.bar-label")).toHaveText([bucket, bucket]);
   await expect(events.locator(".events-table")).toBeVisible();
   await expect(page.getByRole("region", { name: "Trends" })).toHaveCount(0);
   // Chart marks use their own colour, not the link colour.

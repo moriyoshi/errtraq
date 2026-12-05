@@ -25,20 +25,101 @@ export function relativeTime(
   return "—";
 }
 
-export function absoluteTime(iso: string | null | undefined): string {
+/** A time zone choice: the browser's own (the default), or an IANA name such as `UTC`. */
+export type TimeZoneChoice = "local" | (string & {});
+export const TIME_ZONE_KEY = "errtraq.timeZone";
+
+/** The browser's IANA time zone. */
+export function localTimeZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+export function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A stored choice; `local` when nothing usable is stored. */
+export function parseTimeZone(value: unknown): TimeZoneChoice {
+  return typeof value === "string" && value !== "local" && isTimeZone(value)
+    ? value
+    : "local";
+}
+
+/** The IANA name a choice stands for. */
+export function resolveTimeZone(choice: TimeZoneChoice): string {
+  return choice === "local" ? localTimeZone() : choice;
+}
+
+/** Every IANA zone the browser knows, for the picker; just UTC where it cannot list them. */
+export function timeZoneNames(): string[] {
+  const intl = Intl as { supportedValuesOf?: (key: "timeZone") => string[] };
+  return intl.supportedValuesOf?.("timeZone") ?? ["UTC"];
+}
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** A timestamp's wall-clock fields in a zone, with its ISO offset (`Z` at zero). */
+function zoned(ms: number, zone: string) {
+  let format = zoneFormats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "longOffset",
+    });
+    zoneFormats.set(zone, format);
+  }
+  const part: Record<string, string> = {};
+  for (const { type, value } of format.formatToParts(ms)) part[type] = value;
+  // `longOffset` reads "GMT+09:00"; a zero offset is "GMT" or "GMT+00:00" depending on the engine.
+  const offset = (part.timeZoneName ?? "GMT").slice(3);
+  return {
+    date: `${part.year}-${part.month}-${part.day}`,
+    hour: part.hour ?? "00",
+    minute: part.minute ?? "00",
+    second: part.second ?? "00",
+    offset: offset === "" || /^[+-]00:00$/.test(offset) ? "Z" : offset,
+  };
+}
+
+function formatIso(ms: number, zone: string, millis: boolean): string {
+  const z = zoned(ms, zone);
+  const fraction = millis
+    ? `.${String(((ms % 1000) + 1000) % 1000).padStart(3, "0")}`
+    : "";
+  return `${z.date}T${z.hour}:${z.minute}:${z.second}${fraction}${z.offset}`;
+}
+
+/** ISO 8601 with milliseconds in a zone; the input as it is when it does not parse. */
+export function absoluteTime(
+  iso: string | null | undefined,
+  zone = "UTC",
+): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? iso : new Date(ms).toISOString();
+  return Number.isNaN(ms) ? iso : formatIso(ms, zone, true);
 }
 
 /** Breadcrumb timestamps are ISO strings or epoch seconds depending on the SDK. */
 export function breadcrumbTime(
   value: string | number | null | undefined,
+  zone = "UTC",
 ): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "number")
-    return new Date(value < 1e11 ? value * 1000 : value).toISOString();
-  return absoluteTime(value);
+    return formatIso(value < 1e11 ? value * 1000 : value, zone, true);
+  return absoluteTime(value, zone);
 }
 
 /** How `<Time>` shows a timestamp: ISO 8601 (the default) or "3 hours ago". */
@@ -50,10 +131,24 @@ export function parseTimeFormat(value: unknown): TimeFormat {
   return value === "relative" ? "relative" : "absolute";
 }
 
-/** ISO 8601 in UTC to the second (`2024-06-01T12:00:00Z`); a dash when missing or unparsable. */
-export function isoTime(iso: string | null | undefined): string {
+/** ISO 8601 to the second in a zone (`2024-06-01T21:00:00+09:00`); a dash when missing or unparsable. */
+export function isoTime(iso: string | null | undefined, zone = "UTC"): string {
   if (!iso) return "—";
   const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return "—";
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return Number.isNaN(ms) ? "—" : formatIso(ms, zone, false);
+}
+
+/**
+ * ISO 8601 label of a chart bucket's start in a zone: the calendar date when a daily bucket
+ * starts at that zone's midnight (`2024-06-01`), else the minute with its offset
+ * (`2024-06-01T09:00+09:00` for a UTC day seen from Tokyo, or any hourly bucket).
+ */
+export function bucketLabel(
+  seconds: number,
+  step: number,
+  zone = "UTC",
+): string {
+  const z = zoned(seconds * 1000, zone);
+  if (step >= 86_400 && z.hour === "00" && z.minute === "00") return z.date;
+  return `${z.date}T${z.hour}:${z.minute}${z.offset}`;
 }

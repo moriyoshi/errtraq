@@ -970,6 +970,12 @@ select {
   margin: 0 1rem 0 auto;
 }
 
+/* Some zone names are long ("America/Argentina/ComodRivadavia"); the list still shows them whole. */
+.time-zone {
+  max-width: 12rem;
+  font-size: 0.85rem;
+}
+
 .theme-toggle {
   border: 1px solid var(--line);
 }
@@ -1228,7 +1234,7 @@ button.link.tag-value.active {
  */
 .issue-events-table {
   table-layout: fixed;
-  min-width: 33rem;
+  min-width: 34rem;
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
@@ -1236,11 +1242,11 @@ button.link.tag-value.active {
    column takes the rest, with the environment and release as tags after the title. */
 .project-events-table {
   table-layout: fixed;
-  min-width: 39rem;
+  min-width: 40rem;
 }
 
 .project-events-table th:nth-child(1) {
-  width: 11rem;
+  width: 12rem;
 }
 
 .project-events-table th:nth-child(2) {
@@ -1286,7 +1292,7 @@ button.link.tag-value.active {
 }
 
 .issue-events-table th:nth-child(3) {
-  width: 11rem;
+  width: 12rem;
 }
 
 .issue-events-table thead th,

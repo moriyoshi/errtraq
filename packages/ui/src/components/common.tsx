@@ -1,18 +1,24 @@
 import { type JSX, Show } from "solid-js";
 import { isApiError } from "../api/errors";
 import { absoluteTime, isoTime, relativeTime } from "../lib/time";
-import { timeFormat } from "../lib/time-format";
+import { timeFormat, timeZone } from "../lib/time-settings";
 
-/** A timestamp in the chosen format (ISO 8601 by default); the other form is the tooltip. */
+/** A timestamp in the chosen format and zone (ISO 8601, local, by default); the other form is the tooltip. */
 export function Time(props: { value: string | null | undefined }) {
   const absolute = () => timeFormat() === "absolute";
   return (
     <time
       class="timestamp"
       datetime={props.value ?? undefined}
-      title={absolute() ? relativeTime(props.value) : absoluteTime(props.value)}
+      title={
+        absolute()
+          ? relativeTime(props.value)
+          : absoluteTime(props.value, timeZone())
+      }
     >
-      {absolute() ? isoTime(props.value) : relativeTime(props.value)}
+      {absolute()
+        ? isoTime(props.value, timeZone())
+        : relativeTime(props.value)}
     </time>
   );
 }
