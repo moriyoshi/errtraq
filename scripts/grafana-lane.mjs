@@ -75,7 +75,10 @@ export async function scratch(prefix) {
  * `errtraq dev` bound to every interface for the run (so a container reaches it), with two issues:
  * three error events of "db timeout" and one warning of "cache miss", all in production.
  */
-export async function startErrtraq(dir, extraEnv = {}) {
+export async function startErrtraq(
+  dir,
+  { stack = "stacks/local.ts", env: extraEnv = {} } = {},
+) {
   const port = await freePort();
   const server = spawn(
     process.execPath,
@@ -83,7 +86,7 @@ export async function startErrtraq(dir, extraEnv = {}) {
       join(root, "packages/cli/dist/bin.js"),
       "dev",
       "--stack",
-      join(root, "stacks/local.ts"),
+      join(root, stack),
     ],
     {
       cwd: root,
@@ -157,6 +160,7 @@ export async function startErrtraq(dir, extraEnv = {}) {
  * as the admin.
  */
 export async function startGrafana({
+  port: fixedPort,
   image,
   dir,
   datasourceYaml,
@@ -168,7 +172,7 @@ export async function startGrafana({
   await mkdir(provisioning, { recursive: true });
   await writeFile(join(provisioning, "errtraq.yaml"), datasourceYaml);
   const name = `errtraq-grafana-${randomBytes(4).toString("hex")}`;
-  const port = await freePort();
+  const port = fixedPort ?? (await freePort());
   const password = randomBytes(12).toString("hex");
   const args = [
     "run",
@@ -226,8 +230,9 @@ export async function startGrafana({
 }
 
 /** Stop what a lane started, whatever state it is in. */
-export async function cleanup({ grafana, errtraq, dir }) {
+export async function cleanup({ grafana, errtraq, idp, dir }) {
   if (grafana) docker("rm", "-f", grafana.name);
   errtraq?.server.kill("SIGTERM");
+  await idp?.close();
   if (dir) await rm(dir, { recursive: true, force: true });
 }

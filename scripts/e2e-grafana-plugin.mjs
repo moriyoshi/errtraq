@@ -1,16 +1,20 @@
-// Opt-in acceptance lane (`pnpm e2e:grafana-plugin`, GRAFANA_PLUGIN_PLAN.md GP-c): Errtraq's own
-// Grafana data source, built from packages/grafana-datasource and loaded unsigned into a pinned
-// Grafana, provisioned against `errtraq dev` with an API token. Checks that Grafana loads the
-// backend and the editors, the health message, the three query types, a server-side expression
-// over event counts (what alert rules evaluate) and a refused query's detail. Skips, exit 0,
-// without Docker or Go.
+// Opt-in acceptance lane (`pnpm e2e:grafana-plugin`, GRAFANA_PLUGIN_PLAN.md GP-c and GP-d):
+// Errtraq's own Grafana data source, built from packages/grafana-datasource and loaded unsigned
+// into a pinned Grafana, against `errtraq dev`. GP-c, with an API token: Grafana loads the backend
+// and the editors, the health message, the three query types, a server-side expression over event
+// counts (what alert rules evaluate) and a refused query's detail. GP-d, forwarding: Grafana signs
+// users in through a fake OpenID provider that Errtraq also trusts; a signed-in user queries as
+// themselves, a request without a user falls back to the API token, and a data source forwarding a
+// token Errtraq does not accept fails rather than falling back. Skips, exit 0, without Docker or Go.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { startFakeOidc } from "./fake-oidc.mjs";
 import {
   check,
   cleanup,
   docker,
+  freePort,
   preflight,
   root,
   scratch,
@@ -41,26 +45,67 @@ if (build.status !== 0) process.exit(build.status ?? 1);
 const run = { dir: await scratch("e2e-grafana-plugin-") };
 let status = 0;
 try {
-  run.errtraq = await startErrtraq(run.dir);
+  // The identity provider Grafana signs users in with, trusted by Errtraq (stacks/local-oidc.ts
+  // grants the `errtraq-admins` group read and write on the default organization).
+  const idpPort = await freePort();
+  run.idp = await startFakeOidc(idpPort, {
+    user: {
+      sub: "grafana-user",
+      login: "grafana-user",
+      email: "grafana-user@example.test",
+      name: "Grafana User",
+      groups: ["errtraq-admins"],
+    },
+    audience: "errtraq",
+    clientId: "grafana",
+  });
+  run.errtraq = await startErrtraq(run.dir, {
+    stack: "stacks/local-oidc.ts",
+    env: { ERRTRAQ_OIDC_ISSUER: run.idp.issuer },
+  });
   const { port, token, projectId } = run.errtraq;
-  run.grafana = await startGrafana({
-    image,
-    dir: run.dir,
-    uid: "errtraq",
-    env: { GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: ID },
-    mounts: { [join(plugin, "dist")]: `/var/lib/grafana/plugins/${ID}` },
-    datasourceYaml: `apiVersion: 1
-datasources:
-  - name: Errtraq
-    uid: errtraq
+  const grafanaPort = await freePort();
+  const idpFromGrafana = `http://host.docker.internal:${idpPort}`;
+  const source = (uid, jsonData, apiToken) => `  - name: ${uid}
+    uid: ${uid}
     type: ${ID}
     access: proxy
     jsonData:
       url: http://host.docker.internal:${port}
       orgSlug: default
-    secureJsonData:
-      apiToken: ${token}
-`,
+${Object.entries(jsonData)
+  .map(([k, v]) => `      ${k}: ${v}\n`)
+  .join(
+    "",
+  )}${apiToken ? `    secureJsonData:\n      apiToken: ${apiToken}\n` : ""}`;
+  run.grafana = await startGrafana({
+    image,
+    dir: run.dir,
+    port: grafanaPort,
+    uid: "errtraq",
+    env: {
+      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: ID,
+      GF_SERVER_ROOT_URL: `http://127.0.0.1:${grafanaPort}/`,
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true",
+      GF_AUTH_GENERIC_OAUTH_NAME: "FakeIdP",
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: "grafana",
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: "grafana-secret",
+      GF_AUTH_GENERIC_OAUTH_SCOPES: "openid email profile",
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true",
+      // The browser goes to the provider on the host; Grafana's server reaches it from the container.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: `${run.idp.issuer}/authorize`,
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: `${idpFromGrafana}/token`,
+      GF_AUTH_GENERIC_OAUTH_API_URL: `${idpFromGrafana}/userinfo`,
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true",
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "'Admin'",
+    },
+    mounts: { [join(plugin, "dist")]: `/var/lib/grafana/plugins/${ID}` },
+    datasourceYaml: `apiVersion: 1
+datasources:
+${source("errtraq", {}, token)}${source("errtraq-user", { oauthPassThru: true }, token)}${source(
+  "errtraq-idtoken",
+  { oauthPassThru: true, forwardedToken: "id" },
+)}`,
   });
   const { call, url, password } = run.grafana;
   console.log(
@@ -71,6 +116,12 @@ datasources:
   check(
     loaded.status === 200 && loaded.body.type === "datasource",
     "Grafana loaded the unsigned plugin",
+  );
+  // No OAuth user behind an admin's API request: the forwarding data source uses its API token.
+  const fallback = await call("/api/datasources/uid/errtraq-user/health");
+  check(
+    /\(errtraq\)/.test(fallback.body.message ?? ""),
+    `without a user, the API token: ${fallback.body.message}`,
   );
   const health = await call("/api/datasources/uid/errtraq/health");
   check(
@@ -170,6 +221,59 @@ datasources:
       await page.goto(`${url}/connections/datasources/edit/errtraq`);
       await page.getByText("Errtraq URL").waitFor({ timeout: 30_000 });
       check(true, "the settings editor renders in Grafana");
+
+      // GP-d: a user signed in through the identity provider queries Errtraq as themselves.
+      const user = await browser.newPage();
+      await user.goto(`${url}/login`);
+      await user.getByText("Sign in with FakeIdP").click();
+      await user.waitForURL((u) => !u.pathname.startsWith("/login"), {
+        timeout: 30_000,
+      });
+      const asUser = (path, body) =>
+        user.evaluate(
+          async ([p, b]) => {
+            const response = await fetch(p, {
+              method: b ? "POST" : "GET",
+              headers: { "content-type": "application/json" },
+              ...(b ? { body: JSON.stringify(b) } : {}),
+            });
+            return { status: response.status, body: await response.json() };
+          },
+          [path, body],
+        );
+      const userHealth = await asUser(
+        "/api/datasources/uid/errtraq-user/health",
+      );
+      check(
+        /as Grafana User \(oidc\)/.test(userHealth.body.message ?? ""),
+        `forwarded: ${userHealth.body.message}`,
+      );
+      const userQuery = await asUser("/api/ds/query", {
+        from: String(Date.now() - 6 * 3600_000),
+        to: String(Date.now() + 60_000),
+        queries: [
+          {
+            refId: "A",
+            datasource: { type: ID, uid: "errtraq-user" },
+            projectId,
+            queryType: "issues",
+            query: "is:unresolved",
+          },
+        ],
+      });
+      check(
+        rows(userQuery.body.results?.A) === 2,
+        `the user's own query: ${rows(userQuery.body.results?.A)} issues`,
+      );
+      // A token Errtraq does not accept (the ID token's audience is Grafana's client): refused,
+      // never answered with the API token instead.
+      const idHealth = await asUser(
+        "/api/datasources/uid/errtraq-idtoken/health",
+      );
+      check(
+        /401/.test(idHealth.body.message ?? ""),
+        `an unaccepted forwarded token is refused: ${idHealth.body.message}`,
+      );
     } catch (error) {
       await page.screenshot({
         path: join(root, ".agents-workspace/tmp/e2e-grafana-plugin-editor.png"),
