@@ -41,6 +41,12 @@ if (probe.error || probe.status !== 0) {
   );
   process.exit(0);
 }
+// The goldens are Helm 4 output; other majors render the same objects with different text (CI
+// pins v4.2.2). Under another major the goldens are neither compared nor rewritten.
+const GOLDEN_HELM_MAJOR = "4";
+const helmVersion = probe.stdout.trim();
+const goldenHelm = /^v(\d+)\./.exec(helmVersion)?.[1] === GOLDEN_HELM_MAJOR;
+console.log(`helm ${helmVersion}`);
 
 /** Fixtures: value files layered in order, with a kind that selects the assertions. */
 const fixtures = [
@@ -1164,7 +1170,11 @@ for (const fixture of fixtures) {
     problems.join("; "),
   );
   const file = resolve(golden, `${fixture.name}.yaml`);
-  if (args.has("--update") || !existsSync(file))
+  if (!goldenHelm)
+    console.log(
+      `skip golden ${fixture.name}: helm ${helmVersion}, the goldens are Helm ${GOLDEN_HELM_MAJOR} output`,
+    );
+  else if (args.has("--update") || !existsSync(file))
     writeFileSync(file, rendered.out);
   else
     report(
