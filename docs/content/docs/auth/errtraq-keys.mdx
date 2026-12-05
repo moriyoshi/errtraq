@@ -74,14 +74,9 @@ Every signature is checked against the key's public half before the token is pri
 
 ## Rotation and revocation
 
-1. `errtraq keys generate --out ./errtraq-keys-2`.
-2. Add the new public key to the issuer's `jwks` next to the old one (the key set may hold several keys; each token
-   names its key with `kid`) and deploy.
-3. Mint with the new key. When the old tokens have expired, remove the old public key and deploy. Tokens signed by the
-   removed key stop working at once.
-
-`errtraq keys public --key <private.jwk>` prints the public set of a key file (`--signer` does the same for a KMS key). To cut off everything issued before a
-moment (a leaked token), set the issuer's `notBefore`: tokens whose `iat` is earlier are rejected.
+Rotate a key by trusting the new public key beside the old one, minting with the new key, and dropping the old one when
+its tokens have expired; cut off everything issued before a moment with the issuer's `notBefore`. The steps are in the
+runbook: [rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets).
 
 ## After bootstrap
 

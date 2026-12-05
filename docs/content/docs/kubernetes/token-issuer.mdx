@@ -67,8 +67,8 @@ cannot create the key (there is no Terraform for it here), so both KMS forms tak
 The `errtraq` entry's `jwks` must list the signer's key, or the API would refuse every token. The issuer checks this when
 it starts: it compares its signer's `kid` with the `jwks` of the stack and exits with an error if it is missing, so the pod
 restarts and never becomes ready. (On the cloud platforms the check runs when the `jwks` is written out in the stack, not
-when it comes from a Terraform module output, which is computed from the key itself.) To rotate, add the new public key
-to `jwks` and redeploy the API, switch the signer, and remove the old key after the longest token lifetime.
+when it comes from a Terraform module output, which is computed from the key itself.) To rotate, see
+[rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets#the-token-issuers-signing-key).
 
 ### Cloud identity annotations
 

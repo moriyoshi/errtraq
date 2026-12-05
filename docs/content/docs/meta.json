@@ -18,6 +18,8 @@
     "cloudflare",
     "kubernetes",
     "supabase",
+    "---Operating---",
+    "runbook",
     "---Integrations---",
     "grafana",
     "grafana-plugin",

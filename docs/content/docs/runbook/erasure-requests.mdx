@@ -1,0 +1,73 @@
+---
+title: Erasure requests
+description: Erase one person's events from the active store and the archive, follow the request, and finish it early when the queue is known to be drained.
+---
+
+An erasure request removes every event of one subject (a user id, email, username or IP address) or a list of events,
+from the active store and from the [archive](/docs/aws/archive), including the archive's old files. It is an Errtraq
+extension of the API (Sentry has none) and needs a stack with an archive and erasure configured; elsewhere the routes
+answer 501. The calls need a token with `erasure:write` (to submit and confirm) or `erasure:read` (to follow), which a
+default minted token never has: mint one for the purpose (`--scope erasure:read --scope erasure:write` beside
+`event:*`).
+
+## Submit
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  https://errtraq.example.com/api/0/projects/<org>/<project>/erasure-requests/ \
+  -d '{"kind": "email", "value": "jane@example.com"}'
+```
+
+| Body | Erases |
+| --- | --- |
+| `{"kind": "userId" \| "email" \| "username" \| "ipAddress", "value": "..."}` | Every event whose `user` field matches, received before the request (later events are not touched). Values up to 1024 characters. |
+| `{"kind": "eventIds", "eventIds": ["...", "..."]}` | Those events, 1 to 1000 ids. |
+
+The answer is `202` with the request's `id` and `state`. From that moment the consumer drops still-queued events of the
+subject received before the request, so nothing of theirs is recorded afterwards.
+
+## Follow it
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  https://errtraq.example.com/api/0/projects/<org>/<project>/erasure-requests/<id>/
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://errtraq.example.com/api/0/projects/<org>/<project>/erasure-requests/?state=archive-masked"
+```
+
+The `erasure-worker` job moves each request forward on its schedule; every step is idempotent and resumes after a
+failure.
+
+| State | What has happened | Typical wait |
+| --- | --- | --- |
+| `received` | The request is stored and still-queued events of the subject are suppressed. | Moments |
+| `active-purged` | The subject's events and their large payloads are gone from the active store. | Minutes |
+| `archive-masked` | The archive no longer returns the rows (`maskSnapshotId`); the bytes are still in files that old snapshots reference. | Minutes |
+| `archive-erased` | The files that held the rows are rewritten without them (`rewriteSnapshotId`). | Cron ticks |
+| `done` | Old snapshots expired and their files deleted; the stored selector replaced by a salted hash, so the ledger keeps no personal data (`completedAt`, `selectorHash`). | See below |
+
+While a request is unfinished its answer names the selector's kind only (and the number of event ids), never the
+value.
+
+## Finishing early: confirm the drain
+
+`done` waits until no queued event of the subject can still arrive: the request time plus the main queue's retention
+plus a margin. On Cloudflare Queues that is 4 days by default (plus an hour); a queue that declares no retention waits for
+you. If you know the queue holds nothing of the subject (it is empty, or you replayed or purged its dead-letter queue),
+confirm it, and the next tick finishes the request:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  https://errtraq.example.com/api/0/projects/<org>/<project>/erasure-requests/<id>/confirm-drain/
+```
+
+## Things to know
+
+- A dead-lettered event of the subject sits outside the request's reach. Replayed while the request is unfinished, it is
+  dropped by the consumer; replayed after `done`, nothing stops it from being recorded. Check the
+  [dead-letter queues](/docs/runbook/dead-letter-queues) before you confirm a drain.
+- On an archive in Iceberg format v3, the rewrite step waits for the catalog's own maintenance, so a request can stay in
+  `archive-masked` (the data is already invisible to every reader). Cloudflare's own archive writer does the rewrite
+  itself.
+- A large payload stored as a separate object is deleted with its event; an [orphaned one](/docs/runbook/orphaned-blobs)
+  that nothing references is removed by its expiry, not by the request.

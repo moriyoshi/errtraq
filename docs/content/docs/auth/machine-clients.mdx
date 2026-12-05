@@ -638,14 +638,8 @@ outlast a working session. Give each SPA backend its own client with only the sc
 
 ## Rotation and revocation
 
-Tokens are stateless JWTs; there is no per-token revocation.
-
-- Rotate a client key: add the new public key to the client's `jwks` (both with a `kid`), restart the issuer, switch the
-  application, remove the old key. Remove the client to stop it getting new tokens.
-- Tokens already issued stay valid until they expire (up to 12 hours by default). Shorten a client's `lifetimeSec` if
-  that is too long for its risk.
-- To cut off everything at once, rotate the signing key (list both public keys on the `errtraq` issuer, switch the
-  signer, then drop the old one) or set the `errtraq` issuer's `notBefore` to now.
+Tokens are stateless JWTs; there is no per-token revocation. Rotating a client key or secret, ending a client, and
+cutting off everything at once are in the runbook: [rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets).
 
 An assertion is a bearer credential for at most 60 seconds, and the issuer keeps no replay cache: an attacker who
 captures one (needs TLS interception or a log leak) can mint tokens within that window. Serve the issuer over TLS only.

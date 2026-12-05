@@ -7,8 +7,6 @@
     "pipeline",
     "record-modes",
     "rate-rejection",
-    "alerts",
-    "dead-letter-queues",
-    "orphaned-blobs"
+    "alerts"
   ]
 }

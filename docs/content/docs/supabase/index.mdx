@@ -85,7 +85,7 @@ follow the same rule: older versions wrote `%2F` in them, which Supabase Storage
 uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
 (R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because Errtraq
 does not manage the bucket, add the lifecycle rules for orphaned objects yourself; the prefixes and ages are in
-[Orphaned blobs and expiry](/docs/concepts/orphaned-blobs).
+[Orphaned blobs and expiry](/docs/runbook/orphaned-blobs).
 
 ## Sign-in with Supabase Auth
 

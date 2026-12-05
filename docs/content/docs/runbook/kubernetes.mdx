@@ -1,5 +1,5 @@
 ---
-title: Operations and security
+title: Kubernetes operations
 description: Upgrades, scaling, secret rotation and what the platform does and does not enforce.
 ---
 
@@ -34,7 +34,7 @@ exits non-zero, so `backoffLimit` retries it and `failedJobsHistoryLimit` keeps 
 With the NATS queue, a message that exhausts its attempts moves to the `<prefix>_<queue>_dlq` stream and the consumer logs
 `Dead-lettered queue message`. Alert on that line. After fixing the cause, move the messages back from a machine that can reach
 the NATS servers (a port-forward is enough) with `errtraq queue replay-dlq --stack <file> --queue <name> --execute`. See
-[dead-letter queues](/docs/concepts/dead-letter-queues).
+[dead-letter queues](/docs/runbook/dead-letter-queues).
 
 ## Rotating a secret
 
@@ -64,7 +64,7 @@ content, and no reloader is bundled.
 - Unsigned identity-header sign-in (`proxyAuth` plain headers) is not supported here; use a signed assertion preset.
 - The chart cannot check that your Postgres, Redis or bucket are encrypted or kept off the public network, nor set bucket
   lifecycle rules: apply the retention rules the stack documents to your bucket (the prefixes and ages are listed in
-  [Orphaned blobs and expiry](/docs/concepts/orphaned-blobs)).
+  [Orphaned blobs and expiry](/docs/runbook/orphaned-blobs)).
 
 ### Close `CREATE` on schema `public` (PostgreSQL 14 and older)
 

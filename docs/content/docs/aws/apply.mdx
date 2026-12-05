@@ -48,4 +48,4 @@ Every queue with a dead-letter queue has a CloudWatch alarm `<stack>-<queue>-dlq
 message, the `notifications` queue included. Set `alarmTopicArn` on the `sqsQueue` selection to notify an SNS topic you
 own. After fixing the cause, move the messages back with `errtraq queue replay-dlq --stack <file> --queue <name>
 --execute` (a dry run without `--execute`), using the same operator credentials as above. See
-[dead-letter queues](/docs/concepts/dead-letter-queues).
+[dead-letter queues](/docs/runbook/dead-letter-queues).

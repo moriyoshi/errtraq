@@ -85,6 +85,5 @@ With erasure configured (`stacks/cloudflare-erasure.ts`), an erasure request mas
 rewrites the files that held them within a few cron ticks; from then on the API no longer returns those rows. The old
 files stay in the bucket, referenced by earlier snapshots, until the request reaches `done`, which expires those
 snapshots and deletes the files. `done` waits until no queued event of the subject can remain: the main queue's
-retention (4 days by default on Cloudflare Queues) plus an hour. If you know the queue holds nothing of the subject, confirm it
-with `POST /api/0/projects/<org>/<project>/erasure-requests/<id>/confirm-drain` (scope `erasure:write`), and the next
-tick finishes the request.
+retention (4 days by default on Cloudflare Queues) plus an hour, unless you confirm the drain earlier. Submitting,
+following and confirming requests: [erasure requests](/docs/runbook/erasure-requests).

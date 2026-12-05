@@ -1,0 +1,13 @@
+{
+  "title": "Runbook",
+  "pages": [
+    "index",
+    "dead-letter-queues",
+    "erasure-requests",
+    "rotating-keys-and-secrets",
+    "project-limits",
+    "orphaned-blobs",
+    "kubernetes",
+    "cloudflare"
+  ]
+}

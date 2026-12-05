@@ -56,7 +56,7 @@ A second `terraform plan` right after the apply should report no changes.
 Each queue's dead-letter queue has an HTTP pull consumer (`dlqPull`, on by default) so that `errtraq queue replay-dlq` can
 read it with `CLOUDFLARE_API_TOKEN`, and the cron Worker logs an error naming every queue whose dead-letter queue is not
 empty, every 15 minutes. Alert on `Dead-letter queue is not empty` in Workers Logs. See
-[dead-letter queues](/docs/concepts/dead-letter-queues).
+[dead-letter queues](/docs/runbook/dead-letter-queues).
 
 ### Outputs
 
@@ -96,18 +96,7 @@ should show no change to bindings. A secret that is missing fails at the first r
 A new secret does not reach every Worker instance at once. For about a minute after setting it, some requests may still
 behave as if it were missing (the bootstrap Worker answers 503); retry.
 
-## Health check
+## After applying
 
-```sh
-curl -i https://<ingest host>/_errtraq/health
-```
-
-## Operations
-
-- Redeploy with `errtraq build`, `errtraq infra generate`, `terraform plan` and `terraform apply`.
-- The log level is the plain variable `ERRTRAQ_LOG_LEVEL` (the platform's `logLevel` option). Follow a Worker's logs
-  with `wrangler tail <script-name>`.
-- Rotate the bootstrap token by setting `ERRTRAQ_BOOTSTRAP_TOKEN` again.
-- Production-mode D1 databases and R2 buckets are protected by `prevent_destroy`. To tear down a disposable account,
-  empty the buckets first, then run `terraform destroy`; afterwards delete any Access application, catalog tokens and
-  the Terraform API token.
+Checking health, redeploying, logs, rotating the bootstrap token and tearing down are in the runbook:
+[Cloudflare operations](/docs/runbook/cloudflare).

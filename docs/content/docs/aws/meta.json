@@ -10,7 +10,6 @@
     "valkey-kv",
     "archive",
     "alb",
-    "tokens-and-limits",
     "token-issuer"
   ]
 }

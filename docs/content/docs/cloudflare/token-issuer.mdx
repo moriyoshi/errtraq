@@ -74,6 +74,6 @@ verification in `request.cf.tlsClientAuth`; it is opt-in per client. See
 
 ## Rotating the signing key
 
-Generate a new key, list both public keys in the `ISSUER_JWKS` variable, apply, set the new secret on the issuer Worker,
-and drop the old public key after the longest token lifetime. Setting a secret is immediate; tokens signed by the old key
-verify until you remove it.
+List both public keys in the `errtraq` issuer's `jwks`, switch the issuer to the new key, and drop the old one after
+the longest token lifetime. The platform's details are in the runbook:
+[rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets#the-token-issuers-signing-key).

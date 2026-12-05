@@ -37,7 +37,7 @@ home directory scrubbed from paths.
 | `token secret generate` | Print a new random client secret (once) and the `secretHash` for `tokenIssuer.clients[].auth` (`client_secret` method). Nothing is written to disk. |
 | `token purge-legacy` | List, or with `--execute` delete, the inert API-token records that DynamoDB and Firestore stores kept from before the JWT-only API. |
 | `project rate-limits` | Show or tighten a project's rate limits. |
-| `queue replay-dlq` | Move dead-lettered messages of one queue back to the queue they came from. A dry run (a count) unless `--execute`; a message leaves the dead-letter queue only after the source queue accepted it. See [Dead-letter queues](/docs/concepts/dead-letter-queues). |
+| `queue replay-dlq` | Move dead-lettered messages of one queue back to the queue they came from. A dry run (a count) unless `--execute`; a message leaves the dead-letter queue only after the source queue accepted it. See [Dead-letter queues](/docs/runbook/dead-letter-queues). |
 | `cloudsql retire-user` | Retire a Cloud SQL IAM database user before Terraform deletes it: reassign what it owns, revoke its grants, then delete it. A dry run unless `--execute`. See [Cloud SQL](/docs/gcp/cloud-sql#removing-a-stack). |
 
 ## Flags

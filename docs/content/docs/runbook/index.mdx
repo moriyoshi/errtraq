@@ -1,0 +1,25 @@
+---
+title: Runbook
+description: "What to do with a running Errtraq: messages that keep failing, erasure requests, rotating credentials, project limits, stray objects and platform tasks."
+---
+
+The deploying guides take a stack from nothing to running. This section is for afterwards: the tasks an operator does
+on a deployment that is already serving, and what to check when something looks wrong.
+
+| Situation | Go to |
+| --- | --- |
+| A dead-letter alarm fired, or messages stopped flowing after a failure | [Dead-letter queues](/docs/runbook/dead-letter-queues) |
+| Someone asked for their data to be erased | [Erasure requests](/docs/runbook/erasure-requests) |
+| A key, token or secret must change, or leaked | [Rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets) |
+| One project is noisy and needs a lower limit | [Project limits](/docs/runbook/project-limits) |
+| The bucket holds objects nothing refers to | [Orphaned blobs and expiry](/docs/runbook/orphaned-blobs) |
+| Upgrading, scaling or troubleshooting the Helm release | [Kubernetes operations](/docs/runbook/kubernetes) |
+| Checking health, redeploying or tearing down Workers | [Cloudflare operations](/docs/runbook/cloudflare) |
+
+Two habits hold throughout:
+
+- **Look before you change.** `errtraq queue replay-dlq` only counts until you add `--execute`, and
+  `errtraq project rate-limits` without flags only prints the current limits. Neither prints a message body, a token or
+  a secret.
+- **Fix the cause before replaying.** Queue handlers are idempotent on the event id, so a replay or a retry never records
+  an event twice, but a message that fails for the same reason simply returns to the dead-letter queue.

@@ -89,7 +89,6 @@ end such as API Gateway is never trusted from a header, so a client with an mTLS
 
 ## Rotating the signing key
 
-KMS asymmetric keys cannot rotate in place. Create a second signer module, list both public keys in the `errtraq`
-issuer's `jwks`, switch the issuer to the new key, and drop the old key after the longest token lifetime. Destroying a
-key only schedules its deletion (30 days by default, `awsKmsSigner({ deletionWindowDays })`); every token it signed stops
-verifying at once, so do that on purpose.
+List both public keys in the `errtraq` issuer's `jwks`, switch the issuer to the new key, and drop the old one after
+the longest token lifetime. The platform's details are in the runbook:
+[rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets#the-token-issuers-signing-key).

@@ -68,7 +68,6 @@ fails stack validation. See [Client certificates (mTLS)](/docs/auth/machine-clie
 
 ## Rotating the signing key
 
-Cloud KMS asymmetric keys cannot rotate in place. Create a second signer, list both public keys in the `errtraq`
-issuer's `jwks`, switch the issuer to the new key, and drop the old key after the longest token lifetime. Destroying a
-key version only schedules its destruction (30 days by default, `destroyScheduledDuration`); every token it signed
-stops verifying at once.
+List both public keys in the `errtraq` issuer's `jwks`, switch the issuer to the new key, and drop the old one after
+the longest token lifetime. The platform's details are in the runbook:
+[rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets#the-token-issuers-signing-key).

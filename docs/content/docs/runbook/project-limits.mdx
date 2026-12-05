@@ -1,11 +1,13 @@
 ---
 title: Project limits
-description: Operator commands for per-project rate limits.
+description: Show and change a project's rate limits from the command line.
 ---
 
-These commands talk to the deployed store directly, using the same environment and credentials as
-[bootstrap](/docs/aws/bootstrap). There is no HTTP endpoint for project settings yet. The API takes JWTs only, so there
-is no token administration: see [signing in to the API](/docs/auth).
+These commands talk to the deployed store directly from your machine, with the same environment and credentials as a
+local `errtraq bootstrap` (without `--remote`): see bootstrap on [AWS](/docs/aws/bootstrap) and
+[Google Cloud](/docs/gcp/bootstrap). They need network access to the store, so a database reachable only from inside
+its network cannot be changed this way yet. There is no HTTP endpoint for project settings. The API takes JWTs only, so
+there is no token administration: see [signing in to the API](/docs/auth).
 
 ## Per-project rate limits
 
