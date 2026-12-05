@@ -34,6 +34,7 @@ import {
   type Org,
   type OrgId,
   type Project,
+  type ProjectId,
   parseAuthSettings,
   parseEventFilter,
   parseSubjectSelector,
@@ -111,6 +112,32 @@ const EVENT_COUNT_PERIODS: Record<string, { step: number; points: number }> = {
   "14d": { step: 86_400, points: 14 },
   "30d": { step: 86_400, points: 30 },
 };
+
+/**
+ * Columns of the organization events table (Sentry's Discover, for Grafana): event fields, and
+ * tags as `tags[<key>]` or a bare key. No `user.*`: dashboards are not a place for personal data.
+ */
+const DISCOVER_FIELDS = [
+  "id",
+  "title",
+  "message",
+  "timestamp",
+  "level",
+  "environment",
+  "release",
+  "issue",
+  "issue.id",
+  "project",
+  "project.id",
+  "culprit",
+  "platform",
+  "event.type",
+] as const;
+const DISCOVER_TAG_FIELD =
+  /^(?:tags\[(?!user)[A-Za-z0-9_.:-]{1,64}\]|(?!user)[A-Za-z][A-Za-z0-9_.:-]{0,63})$/;
+const DISCOVER_MAX_FIELDS = 30;
+/** Filtered walks (each within the events service's examine budget) one table may take. */
+const DISCOVER_MAX_WALKS = 5;
 
 /** Parallel overflow-blob reads per project events page. */
 const EVENTS_PAYLOAD_CONCURRENCY = 4;
@@ -1168,6 +1195,198 @@ export function createApiApp(options: {
       ? c.json(await renderEventWithNeighbours(event, issue, scope))
       : c.json({ detail: "Not found" }, 404);
   });
+  /** Overflow payloads of a page, fetched with bounded concurrency; failures degrade to {}. */
+  async function overflowPayloads(
+    items: readonly StoredEvent[],
+  ): Promise<Map<EventId, Record<string, unknown>>> {
+    const payloads = new Map<EventId, Record<string, unknown>>();
+    const overflow = items.filter((event) => event.payloadBlobKey);
+    let nextOverflow = 0;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(EVENTS_PAYLOAD_CONCURRENCY, overflow.length) },
+        async () => {
+          for (let event = overflow[nextOverflow++]; event; ) {
+            try {
+              payloads.set(event.eventId, await payloadOf(event));
+            } catch (error) {
+              options.logger?.warn?.("Event payload unavailable for list", {
+                projectId: event.projectId,
+                eventId: event.eventId,
+                reason: error instanceof Error ? error.message : String(error),
+              });
+            }
+            event = overflow[nextOverflow++];
+          }
+        },
+      ),
+    );
+    return payloads;
+  }
+  // Sentry's Discover table (`GET /organizations/{org}/events/`), as far as Errtraq can answer it
+  // exactly, for Grafana's Sentry data source "Events" query (GRAFANA_PLAN.md GF-b): one project,
+  // newest first (or oldest with `sort=timestamp`), the events list's `query=` grammar plus
+  // `issue:<id>` and repeated `environment`, and `field` columns from a fixed set or tags. An
+  // aggregate, an unknown column or another sort is refused. The answer is one page; a filter that
+  // matches too few of the events the walk may examine is refused rather than shown short.
+  app.get("/api/0/organizations/:org/events", async (c) => {
+    allowed(c, [
+      "field",
+      "query",
+      "start",
+      "end",
+      "statsPeriod",
+      "sort",
+      "per_page",
+      "limit",
+      "project",
+      "environment",
+    ]);
+    const org = await orgBySlug(c.req.param("org"), c.get("token"));
+    if (!org || org.id !== c.get("token").orgId)
+      return c.json({ detail: "Not found" }, 404);
+    const ids = c.req.queries("project") ?? [];
+    if (ids.length !== 1 || !ids[0])
+      return c.json({ detail: "Exactly one project is required" }, 400);
+    const p = await store.projects.get(ids[0] as ProjectId);
+    if (!p || p.orgId !== org.id) return c.json({ detail: "Not found" }, 404);
+    const fields = c.req.queries("field")?.filter(Boolean) ?? [];
+    const columns = fields.length ? fields : ["id", "title", "timestamp"];
+    if (columns.length > DISCOVER_MAX_FIELDS)
+      throw new UnsupportedQueryError(
+        `At most ${DISCOVER_MAX_FIELDS} fields are supported`,
+      );
+    for (const field of columns)
+      if (
+        !(DISCOVER_FIELDS as readonly string[]).includes(field) &&
+        !DISCOVER_TAG_FIELD.test(field)
+      )
+        throw new UnsupportedQueryError(
+          field.includes("(")
+            ? `Unsupported field: ${field} (aggregates are not supported; use the events-stats query for counts)`
+            : `Unsupported field: ${field}`,
+        );
+    const sort = c.req.query("sort") || "-timestamp";
+    if (sort !== "-timestamp" && sort !== "timestamp")
+      throw new UnsupportedQueryError(
+        `Unsupported sort: ${sort} (use timestamp or -timestamp)`,
+      );
+    // `issue:<id>` narrows to one issue's own index; the rest is the events list's grammar.
+    let issueId: IssueId | undefined;
+    const rest = (c.req.query("query") ?? "").replace(
+      /(^|\s)issue(?:\.id)?:(\S+)/g,
+      (_match, space: string, id: string) => {
+        if (issueId && issueId !== id)
+          throw new UnsupportedQueryError("At most one issue is supported");
+        issueId = id as IssueId;
+        return space;
+      },
+    );
+    const filter = parseEventFilter(rest);
+    const environments = (c.req.queries("environment") ?? []).filter(Boolean);
+    if (environments.length)
+      filter.push({
+        key: "environment",
+        value: environments.map((e) =>
+          e.replaceAll("\\", "\\\\").replaceAll("*", "\\*"),
+        ),
+      });
+    const { from, to } = eventsPeriod(c);
+    const limit = Math.min(
+      compatSize(c.req.query("per_page") ?? c.req.query("limit")),
+      100,
+    );
+    const items: StoredEvent[] = [];
+    let cursor: Cursor | undefined;
+    for (let walks = 0; ; walks++) {
+      const page = await events.listByIssueFiltered(
+        {
+          projectId: p.id,
+          ...(issueId ? { issueId } : {}),
+          order: sort === "timestamp" ? "asc" : "desc",
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          ...(cursor ? { cursor } : {}),
+          limit: limit - items.length,
+        },
+        filter,
+      );
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+      if (items.length >= limit || !cursor) break;
+      if (walks + 1 >= DISCOVER_MAX_WALKS)
+        throw new UnsupportedQueryError(
+          "The filter matched too few of the events it may examine; narrow the time range",
+        );
+    }
+    const payloads = fields.some((f) => f === "message")
+      ? await overflowPayloads(items)
+      : new Map<EventId, Record<string, unknown>>();
+    const issues = new Map<IssueId, Promise<Issue | null>>();
+    const issueOf = (id: IssueId) => {
+      let issue = issues.get(id);
+      if (!issue) {
+        issue = store.issues.get(p.id, id);
+        issues.set(id, issue);
+      }
+      return issue;
+    };
+    const data = await Promise.all(
+      items.map(async (event) => {
+        const issue = await issueOf(event.issueId);
+        const payload = payloads.get(event.eventId) ?? event.payload;
+        const value = (field: string): unknown => {
+          switch (field) {
+            case "id":
+              return event.eventId;
+            case "title":
+              return issue?.title ?? "";
+            case "message":
+              return (
+                (payload.message as string | undefined) ??
+                ((payload.logentry as Record<string, unknown> | undefined)
+                  ?.formatted as string | undefined) ??
+                ""
+              );
+            case "timestamp":
+              return event.timestamp;
+            case "level":
+              return event.level;
+            case "environment":
+              return event.environment ?? null;
+            case "release":
+              return event.release ?? null;
+            case "issue":
+            case "issue.id":
+              return event.issueId;
+            case "project":
+              return p.slug;
+            case "project.id":
+              return p.id;
+            case "culprit":
+              return issue?.culprit ?? null;
+            case "platform":
+              return (payload.platform as string | undefined) ?? null;
+            case "event.type":
+              return issue?.type ?? "error";
+            default: {
+              const key = /^tags\[(.+)\]$/.exec(field)?.[1] ?? field;
+              return event.tags[key] ?? null;
+            }
+          }
+        };
+        return Object.fromEntries(columns.map((f) => [f, value(f)]));
+      }),
+    );
+    return c.json({
+      data,
+      meta: {
+        fields: Object.fromEntries(
+          columns.map((f) => [f, f === "timestamp" ? "date" : "string"]),
+        ),
+      },
+    });
+  });
   // Sentry's "List a Project's Error Events" (docs.sentry.io/api/events/list-a-projects-error-events/,
   // read 2026-11-29): newest first by receivedAt, Link-paged. `start` / `end` (ISO-8601, [start, end))
   // and `statsPeriod` (`<n>s|m|h|d|w`, meaning the last period) are supported; as in Sentry the two
@@ -1192,29 +1411,7 @@ export function createApiApp(options: {
       cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
       limit: size(c.req.query("limit") ?? c.req.query("per_page")),
     });
-    // Overflow payloads of this page, fetched with bounded concurrency; failures degrade to {}.
-    const payloads = new Map<EventId, Record<string, unknown>>();
-    const overflow = page.items.filter((event) => event.payloadBlobKey);
-    let nextOverflow = 0;
-    await Promise.all(
-      Array.from(
-        { length: Math.min(EVENTS_PAYLOAD_CONCURRENCY, overflow.length) },
-        async () => {
-          for (let event = overflow[nextOverflow++]; event; ) {
-            try {
-              payloads.set(event.eventId, await payloadOf(event));
-            } catch (error) {
-              options.logger?.warn?.("Event payload unavailable for list", {
-                projectId: event.projectId,
-                eventId: event.eventId,
-                reason: error instanceof Error ? error.message : String(error),
-              });
-            }
-            event = overflow[nextOverflow++];
-          }
-        },
-      ),
-    );
+    const payloads = await overflowPayloads(page.items);
     link(c, page.nextCursor);
     const issues = new Map<IssueId, Promise<Issue | null>>();
     return c.json(

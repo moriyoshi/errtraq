@@ -58,8 +58,9 @@ async function setup() {
         eventId: `event-${n}` as EventId,
         receivedAt: at,
         timestamp: at,
-        level: "error",
-        tags: {},
+        level: n === 1 ? "error" : "warning",
+        environment: n === 1 ? "production" : "staging",
+        tags: { "browser.name": n === 1 ? "Chrome" : "Firefox" },
         payload: { message: `event ${n}` },
       },
     );
@@ -156,5 +157,78 @@ describe("Grafana's Sentry data source", () => {
       ).status,
     ).toBe(200);
     expect((await t.get("/api/0/organizations/other/teams/")).status).toBe(404);
+  });
+
+  describe("Events query", () => {
+    const events = async (
+      t: Awaited<ReturnType<typeof setup>>,
+      extra: string,
+    ) => {
+      const now = Date.parse(t.clock.now());
+      return t.get(
+        `/api/0/organizations/org/events/?start=${plain(now - 3600_000)}&end=${plain(now + 3600_000)}&per_page=100&project=${t.boot.project.id}${extra}`,
+      );
+    };
+
+    it("answers the requested columns, newest first", async () => {
+      const t = await setup();
+      const response = await events(
+        t,
+        "&query=&field=id&field=title&field=timestamp&field=level&field=environment&field=tags[browser.name]&field=issue&field=message",
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        data: Record<string, unknown>[];
+      };
+      expect(body.data.map((row) => row.id)).toEqual(["event-2", "event-1"]);
+      expect(body.data[1]).toEqual({
+        id: "event-1",
+        title: "error 1",
+        timestamp: expect.any(String),
+        level: "error",
+        environment: "production",
+        "tags[browser.name]": "Chrome",
+        issue: "issue-1",
+        message: "event 1",
+      });
+    });
+
+    it("filters with the query grammar, issue:<id> and the plugin's environment", async () => {
+      const t = await setup();
+      const ids = async (extra: string) =>
+        (
+          (await (await events(t, `&field=id${extra}`)).json()) as {
+            data: { id: string }[];
+          }
+        ).data.map((row) => row.id);
+      expect(await ids("&query=level:warning")).toEqual(["event-2"]);
+      expect(await ids("&query=issue:issue-1")).toEqual(["event-1"]);
+      expect(await ids("&environment=production")).toEqual(["event-1"]);
+      expect(await ids("&environment=production&environment=staging")).toEqual([
+        "event-2",
+        "event-1",
+      ]);
+      expect(await ids("&sort=timestamp")).toEqual(["event-1", "event-2"]);
+    });
+
+    it("refuses aggregates, personal data, unknown sorts and a missing project", async () => {
+      const t = await setup();
+      for (const extra of [
+        "&field=count()",
+        "&field=user.email",
+        "&sort=-count",
+        "&query=free text",
+      ]) {
+        const response = await events(t, extra);
+        expect(response.status, extra).toBe(400);
+        expect(
+          ((await response.json()) as { detail: string }).detail,
+          extra,
+        ).toMatch(/^Unsupported/);
+      }
+      expect(
+        (await t.get("/api/0/organizations/org/events/?field=id")).status,
+      ).toBe(400);
+    });
   });
 });
