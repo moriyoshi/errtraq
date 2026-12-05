@@ -456,21 +456,38 @@ function EventModalContent(props: {
   );
   const navigate = useNavigate();
   // [ and ] go to the older and newer event, as the Older / Newer buttons do.
-  useShortcuts((shortcut) => {
-    if (!props.active) return false;
-    if (shortcut !== "previousEvent" && shortcut !== "nextEvent") return false;
+  const go = (shortcut: "previousEvent" | "nextEvent") => {
     const target =
       shortcut === "previousEvent"
         ? event.data?.previousEventID
         : event.data?.nextEventID;
-    if (!target || target === event.data?.eventID) return false;
+    if (!target || target === event.data?.eventID) return;
     void navigate({
       to: "/$org/$project/issues/$id",
       params: props.base,
       search: props.searchFor(target),
       resetScroll: false,
     });
+  };
+  // While the event loads, the modal shows the previous one as a placeholder, whose neighbours
+  // are the wrong ones: a key pressed then waits for the event (the last press wins).
+  const [queued, setQueued] = createSignal<"previousEvent" | "nextEvent">();
+  const loading = () => !event.data || event.isPlaceholderData;
+  useShortcuts((shortcut) => {
+    if (!props.active) return false;
+    if (shortcut !== "previousEvent" && shortcut !== "nextEvent") return false;
+    if (loading() && !event.isError) setQueued(shortcut);
+    else go(shortcut);
     return true;
+  });
+  createEffect(() => {
+    const shortcut = queued();
+    if (!shortcut) return;
+    if (event.isError || !props.active) setQueued(undefined);
+    else if (!loading()) {
+      setQueued(undefined);
+      untrack(() => go(shortcut));
+    }
   });
   let body!: HTMLDivElement;
   // Another event starts at the top of the modal.

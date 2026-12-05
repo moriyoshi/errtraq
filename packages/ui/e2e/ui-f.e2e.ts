@@ -177,12 +177,17 @@ test("keyboard: Enter opens the issue, [ and ] move between events, r resolves i
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("link", { name: "Older" })).toBeVisible();
   const latest = new URL(page.url()).searchParams.get("event");
+  // Slow events down: ] pressed while the older event loads waits for it, rather than reading
+  // the neighbours of the latest event still shown in its place.
+  const oneEvent = (url: URL) =>
+    /\/api\/0\/issues\/[^/]+\/events\/[^/]+\/$/.test(url.pathname);
+  await page.route(oneEvent, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
   await page.keyboard.press("[");
   await expect(page).not.toHaveURL(new RegExp(`event=${latest}`));
   await expect(dialog).toBeVisible();
-  // The modal keeps showing the latest event (which has no newer one) until the older one
-  // arrives, and ] does nothing until then: wait for the Newer link.
-  await expect(dialog.getByRole("link", { name: "Newer" })).toBeVisible();
   await page.keyboard.press("]");
   await expect(page).toHaveURL(new RegExp(`event=${latest}`));
   await expect(dialog.getByRole("link", { name: "Older" })).toBeVisible();
