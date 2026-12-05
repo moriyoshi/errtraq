@@ -1,7 +1,7 @@
 # GitHub sign-in for the web UI: plan
 
-Status: proposal, 2026-12-06. Design only, no code. Needs the owner's answers in section 7 before any slice starts,
-above all Q1, which reverses decision D3 of `TOKEN_ISSUER_DESIGN.md`.
+Status: accepted 2026-12-06 (owner: "go with the built-in GitHub sign-in plan"); section 7 records the decisions.
+Slices start at GH-b.
 
 ## 1. Goal
 
@@ -170,13 +170,15 @@ GitHub" instead of the generic label).
 
 `ARCHITECTURE.md` ("Token issuer" and "Sign-in") is updated when GH-c lands.
 
-## 7. Questions for the owner
+## 7. Decisions (owner, 2026-12-06)
 
-- **Q1. Reverse D3?** The token issuer was decided as machine-only ("It's for the mechanical use only"). This plan
-  adds human sign-in to it, behind an opt-in `signin` block and its own routes. Alternatives: a separate role (section
-  3.2), or no built-in sign-in and a documented external broker recipe instead. Recommended: the opt-in block.
-- **Q2. GitHub App or OAuth App?** Recommended: GitHub App (section 3.6); supporting both is a small addition later.
-- **Q3. Single-use codes.** Accept PKCE-bound 60 s codes without a store (default), or require a KV? Recommended:
-  stateless by default, KV opt-in in GH-f.
-- **Q4. Human token lifetime.** Recommended 8 hours, separate from the machine default of 12 hours (D8).
-- **Q5. Other upstreams (GitLab, Google) later?** Recommended: keep the seam, build GitHub only.
+The owner chose the built-in sign-in over an external broker (an ALB with Dex, Keycloak or Auth0 was compared). The
+other questions were answered with the recommendations:
+
+- **Q1. D3 reversed, narrowly.** The token issuer gains human sign-in behind an opt-in `tokenIssuer.signin` block with
+  its own routes under `/signin`; the machine endpoints and their rules (no CORS, no cookies, no redirects) are
+  unchanged. Not a separate role.
+- **Q2. GitHub App** first; an OAuth App is a later addition if asked for.
+- **Q3. Stateless codes**: PKCE-bound, 60 s, not single-use; single-use on KV is opt-in work in GH-f.
+- **Q4. 8 hours** by default for sign-in tokens (`signin.lifetimeSec`), separate from the machine default (D8).
+- **Q5. GitHub only**, behind the `UpstreamIdentity` seam.

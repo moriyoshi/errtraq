@@ -54,6 +54,9 @@ least privilege, one issuer per stack and the issuer's own origin.
   storage, documented as the weakest method); the client registry stays in the stack config (owner: "Stay with stack
   config"). The `client_secret` part is done (TI-f1, 2026-11-30): see section 4.2.1.
 
+- D14 (2026-12-06). D3 narrowed: the owner chose built-in GitHub sign-in for the web UI, served by this issuer behind
+  an opt-in `tokenIssuer.signin` block with its own `/signin` routes. The machine endpoints keep every rule above.
+  Design and slices: `GITHUB_SIGNIN_PLAN.md`.
 
 Carried over from the first draft and still in force as design constraints (not owner-decided questions): one issuer
 per stack, own origin, the API trusts the issuer only through the existing `errtraq:<stack>` preset with inline JWKS
