@@ -7,6 +7,48 @@
   --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
 }
 
+/*
+ * "Ink, paper and signal": the mascot's own olive ink (#373729) on warm paper, with a vermilion
+ * accent taken from the cross on its sign. Overrides fumadocs' neutral theme in both modes.
+ */
+:root {
+  --color-fd-background: #f5f2ea;
+  --color-fd-foreground: #26261c;
+  --color-fd-muted: #ede8dc;
+  --color-fd-muted-foreground: #66624f;
+  --color-fd-popover: #faf8f2;
+  --color-fd-popover-foreground: #26261c;
+  --color-fd-card: #ede8dc;
+  --color-fd-card-foreground: #26261c;
+  --color-fd-border: rgb(55 55 41 / 0.16);
+  --color-fd-primary: #c2401f;
+  --color-fd-primary-foreground: #fffaf2;
+  --color-fd-secondary: #e8e2d3;
+  --color-fd-secondary-foreground: #26261c;
+  --color-fd-accent: rgb(55 55 41 / 0.08);
+  --color-fd-accent-foreground: #26261c;
+  --color-fd-ring: #c2401f;
+}
+.dark,
+.dark #nd-sidebar {
+  --color-fd-background: #17170f;
+  --color-fd-foreground: #ece8dc;
+  --color-fd-muted: #212118;
+  --color-fd-muted-foreground: #a7a28f;
+  --color-fd-popover: #1d1d15;
+  --color-fd-popover-foreground: #ece8dc;
+  --color-fd-card: #1d1d15;
+  --color-fd-card-foreground: #ece8dc;
+  --color-fd-border: rgb(236 232 220 / 0.12);
+  --color-fd-primary: #ff7a59;
+  --color-fd-primary-foreground: #17170f;
+  --color-fd-secondary: #25251b;
+  --color-fd-secondary-foreground: #ece8dc;
+  --color-fd-accent: rgb(236 232 220 / 0.07);
+  --color-fd-accent-foreground: #ece8dc;
+  --color-fd-ring: #ff7a59;
+}
+
 /* Diagrams (components/diagram.tsx). Hues carry the kind; shape and dashes carry it too. */
 .dg-svg,
 .dg-swatch {
