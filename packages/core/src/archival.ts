@@ -101,8 +101,38 @@ interface RunStats {
 
 /** Nonce-keyed manifests of overflow payload keys; orphans are swept by archive housekeeping. */
 export const ARCHIVE_OVERFLOW_PREFIX = "archive-overflow/";
-const overflowManifestKey = (batchId: string, owner: string, attempt: number) =>
-  `${ARCHIVE_OVERFLOW_PREFIX}${encodeURIComponent(batchId)}-${encodeURIComponent(owner)}-${attempt}.json`;
+
+/**
+ * The lease owner as a key segment. Owners are free-form (`newOwner`), so anything outside
+ * `[A-Za-z0-9.-]` becomes `_` plus two hex digits per UTF-8 byte (`_` itself included, which keeps
+ * the mapping injective: two owners never share a manifest key). No `%`, `~`, `#` or `!*'()` can
+ * appear, which Supabase Storage and its SigV4 verification would refuse.
+ */
+function ownerKeySegment(owner: string): string {
+  let out = "";
+  for (const char of owner) {
+    if (/^[A-Za-z0-9.-]$/.test(char)) out += char;
+    else
+      for (const byte of new TextEncoder().encode(char))
+        out += `_${byte.toString(16).padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/**
+ * `archive-overflow/<projectId>/<seq>-<owner>-<attempt>.json`. The ids are plain digits and the
+ * owner is escaped, so the key has no `%` (the form up to 2026-12-04 percent-encoded
+ * `<projectId>/<seq>` as `<projectId>%2F<seq>`, which Supabase Storage refuses; housekeeping still
+ * reads it, see `manifestProjectId`). The project id leads, as its own path segment, so a manifest
+ * is attributed without decoding anything. Nothing depends on the ordering of these keys.
+ */
+export const overflowManifestKey = (
+  projectId: string,
+  seq: number,
+  owner: string,
+  attempt: number,
+) =>
+  `${ARCHIVE_OVERFLOW_PREFIX}${projectId}/${seq}-${ownerKeySegment(owner)}-${attempt}.json`;
 
 async function readAll(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   return new Uint8Array(await new Response(body).arrayBuffer());
@@ -375,7 +405,12 @@ export class ArchiveWorker {
     const summary = summarizeBatch(rows);
     let overflowKey: string | undefined;
     if (overflowKeys.length) {
-      overflowKey = overflowManifestKey(batchId, lease.owner, lease.attempt++);
+      overflowKey = overflowManifestKey(
+        projectId,
+        seq,
+        lease.owner,
+        lease.attempt++,
+      );
       await blobs.put(
         overflowKey,
         new TextEncoder().encode(JSON.stringify(overflowKeys)),

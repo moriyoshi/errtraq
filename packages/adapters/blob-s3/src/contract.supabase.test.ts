@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
-import { manifestBlobKey, variable } from "@moriyoshi/errtraq-core";
+import {
+  manifestBlobKey,
+  overflowManifestKey,
+  variable,
+} from "@moriyoshi/errtraq-core";
 import {
   blobStoreContract,
   parquetIndexFixture,
@@ -118,12 +122,14 @@ describe.skipIf(!endpoint)("Supabase Storage S3", () => {
       "b".repeat(40),
       "2024-01-02T03:04:05.678Z",
     );
-    for (const key of [staged, manifest])
+    const overflow = overflowManifestKey("1", 7, randomUUID(), 0);
+    for (const key of [staged, manifest, overflow])
       await store.put(key, new TextEncoder().encode("x"));
     expect((await store.list("envelopes/")).items).toEqual([staged]);
     expect((await store.list("artifacts/manifests/")).items).toEqual([
       manifest,
     ]);
+    expect((await store.list("archive-overflow/")).items).toEqual([overflow]);
     expect(await store.head(staged)).toMatchObject({ size: 1 });
   });
   it("uploads unknown-length multipart and empty streams", async () => {

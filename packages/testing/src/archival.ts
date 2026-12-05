@@ -8,7 +8,9 @@ import {
   type EventId,
   type IssueId,
   type Message,
+  manifestProjectId,
   type OrgId,
+  overflowManifestKey,
   type Project,
   type ProjectId,
   purgeProjectArchive,
@@ -73,9 +75,20 @@ async function seed(store: ActiveStore, event: StoredEvent) {
   );
 }
 
+/** Remembers every key written, so a test can inspect keys that were deleted again. */
+class RecordingBlobStore extends MemoryBlobStore {
+  readonly putKeys: string[] = [];
+  override async put(
+    ...args: Parameters<MemoryBlobStore["put"]>
+  ): Promise<void> {
+    this.putKeys.push(args[0]);
+    return super.put(...args);
+  }
+}
+
 export interface Scenario {
   store: ActiveStore;
-  blobs: MemoryBlobStore;
+  blobs: RecordingBlobStore;
   archive: ArchiveStore;
   clock: FakeClock;
   sent: { topic: string; messages: Message[] }[];
@@ -127,7 +140,7 @@ export async function scenario(
 ): Promise<Scenario> {
   const store = await factory();
   const clock = options.clock ?? new FakeClock(NOW);
-  const blobs = new MemoryBlobStore();
+  const blobs = new RecordingBlobStore();
   const archive = options.archive ?? new MemoryArchiveStore();
   const sent: Scenario["sent"] = [];
   const queue: QueueProducer = {
@@ -334,6 +347,15 @@ export function archivalSuite(
       expect(overflowed?.payloadBlobKey).toBeUndefined();
       expect(await s.blobs.head(`payloads/${projectId}/old2`)).toBeNull();
       expect((await s.blobs.list("archive-overflow/")).items).toEqual([]);
+      // The manifest key stays inside the key set Supabase Storage accepts: no `%`, none of `!*'()`.
+      const manifests = s.blobs.putKeys.filter((key) =>
+        key.startsWith("archive-overflow/"),
+      );
+      expect(manifests.length).toBeGreaterThan(0);
+      for (const key of manifests) {
+        expect(key).toMatch(/^[A-Za-z0-9._/-]+$/);
+        expect(manifestProjectId(key)).toBe(projectId);
+      }
       const state = await s.store.meta.getArchiveState(projectId);
       expect(state?.seq).toBe(3);
       expect(state?.archivedThrough).toBe(s.fixture.old[4]?.receivedAt);
@@ -790,12 +812,26 @@ export function housekeepingSuite(
 
     it("sweeps orphan overflow manifests under the lease, not the payloads, and not a busy project's", async () => {
       const s = await fresh();
+      // Both key forms: the current one, and the legacy percent-encoded one that earlier versions
+      // wrote (which must still be found).
       const enc = (id: string) => encodeURIComponent(id);
-      const orphan = `archive-overflow/${enc(`${projectId}/7`)}-w9-0.json`;
-      const busyOrphan = `archive-overflow/${enc("2/1")}-w9-0.json`;
-      const unknown = `archive-overflow/${enc("404/1")}-w9-0.json`;
+      const orphan = overflowManifestKey(projectId, 7, "w9", 0);
+      const legacyOrphan = `archive-overflow/${enc(`${projectId}/6`)}-w9-0.json`;
+      const busyOrphan = overflowManifestKey("2", 1, "w9", 0);
+      const legacyBusyOrphan = `archive-overflow/${enc("2/1")}-w8-0.json`;
+      const unknown = overflowManifestKey("404", 1, "w9", 0);
+      const legacyUnknown = `archive-overflow/${enc("404/1")}-w9-0.json`;
       const body = new TextEncoder().encode(`["payloads/${projectId}/old2"]`);
-      for (const key of [orphan, busyOrphan, unknown, "archive-overflow/junk"])
+      const junk = ["archive-overflow/junk", "archive-overflow/x/y/z.json"];
+      for (const key of [
+        orphan,
+        legacyOrphan,
+        busyOrphan,
+        legacyBusyOrphan,
+        unknown,
+        legacyUnknown,
+        ...junk,
+      ])
         await s.blobs.put(key, body);
       await s.store.projects.put({
         id: "2" as ProjectId,
@@ -808,18 +844,18 @@ export function housekeepingSuite(
       const lease = await holder.acquire("2" as ProjectId);
       const run = options(s);
       const result = await runArchiveHousekeeping(run.options, FIRED);
-      expect(result.manifestsDeleted).toBe(2);
+      expect(result.manifestsDeleted).toBe(4);
       expect(result.busy).toBe(1);
-      expect(await s.blobs.head(orphan)).toBeNull();
-      expect(await s.blobs.head(unknown)).toBeNull();
-      expect(await s.blobs.head(busyOrphan)).not.toBeNull();
-      expect(await s.blobs.head("archive-overflow/junk")).not.toBeNull();
+      for (const key of [orphan, legacyOrphan, unknown, legacyUnknown])
+        expect(await s.blobs.head(key)).toBeNull();
+      for (const key of [busyOrphan, legacyBusyOrphan, ...junk])
+        expect(await s.blobs.head(key)).not.toBeNull();
       // the payload the orphan manifest listed is still referenced by its active row
       expect(await s.blobs.head(`payloads/${projectId}/old2`)).not.toBeNull();
       if (lease) await holder.release(lease);
       expect(
         (await runArchiveHousekeeping(run.options, FIRED)).manifestsDeleted,
-      ).toBe(1);
+      ).toBe(2);
     });
 
     it("raises the lag alarm for an un-archived backlog and not after archival", async () => {

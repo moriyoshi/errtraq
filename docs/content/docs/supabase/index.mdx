@@ -78,8 +78,9 @@ out of the stack file. Object keys are Errtraq's own (`envelopes/`, `payloads/`,
 ASCII set in a key: it refuses `%`, `#`, `~` and every non-ASCII character, and a `!`, `*`, `'`, `(` or `)` fails
 request signing. Errtraq's keys use none of them: the timestamp in a staged-envelope or manifest key is written as it is
 (`2024-01-02T03:04:05.678Z`, a colon is fine), where it used to be percent-encoded as `%3A`, which Supabase refused. Keys
-that older versions wrote are still read. The archive's overflow manifests (`archive-overflow/`) carry `%2F` and do not
-work on Supabase Storage, so do not enable archival on this recipe. Supabase also appends `; charset=UTF-8` to a stored
+that older versions wrote are still read. The archive's overflow manifests (`archive-overflow/<projectId>/<seq>-...`)
+follow the same rule: older versions wrote `%2F` in them, which Supabase Storage refused, and the current key has no
+`%`; the old form is still found and cleaned up. Supabase also appends `; charset=UTF-8` to a stored
 `text/plain` content type; Errtraq does not read it back. Supabase documents no `Content-MD5` on PutObject and no versioning; Errtraq
 uses neither. `existingS3Blob` provisions nothing and needs no AWS provider; it works for any S3-compatible service
 (R2, GCS interoperability, MinIO) the same way. `s3Blob` is the selection that provisions an AWS bucket. Because Errtraq

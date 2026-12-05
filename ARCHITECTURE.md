@@ -246,7 +246,7 @@ event payload overflow, sourcemap artifact bundles, and Iceberg data files. One 
 adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
 `existingS3Blob` selects an existing S3-compatible bucket (Supabase Storage, R2, MinIO) with no Terraform module
 and the key pair as secret bindings (all by identifier or all by value);
-Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded; older keys still decode;
+Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded, and the archive's overflow manifest key is `archive-overflow/<projectId>/<seq>-<owner>-<attempt>.json` (owner escaped as `_hh` per byte, no `%`); older keys still decode (`manifestProjectId` reads the legacy `<projectId>%2F<seq>` form too);
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 Besides `primary`, `blob-s3` and `blob-gcs` declare the `subject-index` purpose (`subject-index/`, `erasure/`) and the
 `cron` purpose (`cron/`, the cron jobs' own state: the `bundle-cleanup` cursor), each with prefix-scoped policies. A

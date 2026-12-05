@@ -142,10 +142,19 @@ export async function purgeProjectArchive(
   return result;
 }
 
-/** The project a manifest key belongs to (`archive-overflow/<enc(projectId/seq)>-<owner>-<n>.json`). */
+/**
+ * The project a manifest key belongs to. Two forms are read: `archive-overflow/<projectId>/<seq>-<owner>-<n>.json`
+ * (current: no `%`, see `overflowManifestKey`) and the legacy `archive-overflow/<enc(projectId/seq)>-<owner>-<n>.json`
+ * whose first segment is `<projectId>%2F<seq>`; keys already written stay findable.
+ */
 export function manifestProjectId(key: string): ProjectId | null {
   if (!key.startsWith(ARCHIVE_OVERFLOW_PREFIX)) return null;
   const name = key.slice(ARCHIVE_OVERFLOW_PREFIX.length);
+  const current = /^(\d+)\/[^/]+$/.exec(name);
+  if (current) {
+    const id = current[1] as string;
+    return isProjectId(id) ? id : null;
+  }
   const end = name.indexOf("%2F");
   if (end < 1) return null;
   try {

@@ -573,3 +573,20 @@ two touched the same files; Claude reviewed and committed each.
   Access application, so the covered hostname is taken to be `exposure.api.hostname`.
 - Pitfall: `pnpm exec vitest run -u <file>` treats the file as the value of `-u` and rewrites every snapshot in the
   repo; put `-u` after the file list. Two agents hit this; the snapshots were checked before commit.
+
+## 2026-12-05 — Archive overflow manifest key without `%`
+
+- The key was `archive-overflow/<enc(projectId/seq)>-<enc(owner)>-<n>.json`; `encodeURIComponent` put `%2F` in it (and
+  would put `%` in any owner with a special character), which Supabase Storage refuses. It is now
+  `archive-overflow/<projectId>/<seq>-<owner>-<n>.json` (`overflowManifestKey`, exported from core). A project id is
+  `/^\d+$/` and not `0`, so the id and `seq` go in literally and the id becomes its own path segment; the owner is
+  free-form (`newOwner`), so it is escaped with `_` plus two hex digits per UTF-8 byte for anything outside
+  `[A-Za-z0-9.-]` (`_` included, so it is injective: two owners never collide on a nonce key). `%` and `~` could not be
+  the escape character (both refused by Supabase), and `timestampKeySegment`'s fall-back to `encodeURIComponent` does not
+  fit an arbitrary owner. Nothing orders manifest keys, so the layout needs no ordering.
+- `manifestProjectId` reads both forms (`^(\d+)/[^/]+$`, else the legacy `%2F` split), so manifests already written are
+  still listed, attributed and swept by housekeeping. `archive-overflow/` is outside the orphan-expiry prefixes, so that
+  job never touched either form (the existing test keeps `archive-overflow/m` alive).
+- The contract-level assertion lives in the archival suite (every manifest key put during a run matches
+  `[A-Za-z0-9._/-]` and attributes to its project), which runs on every active store, rather than behind
+  `asciiKeysOnly` (a blob-store contract option that only skips the non-ASCII ordering case).
