@@ -202,12 +202,46 @@ Behaviour to know:
 - Tested end to end on the standalone platform. On AWS, Google Cloud, Cloudflare and Kubernetes the issuer carries
   the same code, but this sign-in has not been run there yet.
 
-### Google
+### Google (built in)
 
-Single sign-on in the browser is not supported with Google. Google issues opaque access tokens, so the ID token would
-have to be sent (`VITE_ERRTRAQ_OIDC_TOKEN=id`), and its "Web application" clients are normally exchanged with a client
-secret, which a single-page app cannot hold. No public-client path for a plain SPA has been tested. On Google Cloud use
-Identity-Aware Proxy in proxy mode instead.
+The UI cannot sign in with Google directly: Google issues opaque access tokens, and its "Web application" clients
+exchange codes with a client secret, which a single-page app cannot hold. The token issuer's built-in sign-in holds the
+secret instead, exactly as for [GitHub](#github-built-in): `tokenIssuer.signin.google` in place of `signin.github`
+(one provider per stack).
+
+1. In the Google Cloud console (APIs and services, Credentials), create an OAuth client of type "Web application" with
+   the authorized redirect URI `<issuer publicUrl>/signin/callback`. Keep its client secret.
+2. Make a sealing key with `pnpm exec errtraq token secret generate`, as for GitHub.
+3. Configure the issuer and build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=<issuer publicUrl>/signin`:
+
+   ```ts
+   signin: {
+     clientId: "errtraq-ui",
+     uiOrigins: ["https://errtraq.example.com"],
+     google: {
+       clientId: "1234567890-abc.apps.googleusercontent.com",
+       clientSecret: variable("GOOGLE_CLIENT_SECRET"),
+     },
+     sealingKey: variable("SIGNIN_SEALING_KEY"),
+     rules: [
+       { domain: "example.com", org: "default", scopes: ["event:read", "event:write"] },
+       { email: "contractor@gmail.com", org: "default", scopes: ["event:read"] },
+     ],
+   },
+   ```
+
+Rules for Google:
+
+- `domain` admits the Google Workspace accounts of that domain: it matches the ID token's `hd` claim, which only
+  Workspace accounts carry. A personal Google account with an address at the domain is not admitted.
+- `email` admits one address, and only when Google reports it verified.
+- Google Groups are not supported: checking membership needs the Cloud Identity or Admin SDK APIs with administrator
+  consent.
+
+The issuer reads Google's endpoints and keys from `https://accounts.google.com/.well-known/openid-configuration` and
+verifies the ID token itself (RS256 signature, audience, issuer, its own nonce). The user's id in Errtraq is
+`google:<sub>`. Everything under "Behaviour to know" for GitHub applies here too. On Google Cloud, Identity-Aware Proxy
+in proxy mode remains an alternative that needs no issuer.
 
 ## Local development
 

@@ -1487,7 +1487,7 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   carry. A key rotation is a second signer and both keys in the list.
 * **Cloudflare** has no KMS: the signer is `signer-secret` over a Worker secret declared on the issuer Worker's script
   only. This is weaker custody (the issuing code can read the key) and is documented as such.
-* **GitHub sign-in for the web UI (GH, opt-in).** The one human-facing part (decision D14 narrows D3):
+* **GitHub or Google sign-in for the web UI (GH, opt-in).** The one human-facing part (decision D14 narrows D3):
   `tokenIssuer.signin` mounts a minimal OpenID provider at `{publicUrl}/signin` (discovery, `authorize`, a GitHub
   `callback`, `token`; CORS for the configured UI origins only), so the UI signs in with its ordinary OIDC client and
   `VITE_ERRTRAQ_OIDC_ISSUER={publicUrl}/signin`. The issuer signs in with a GitHub App (client secret and PKCE),
@@ -1498,7 +1498,11 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   unchanged. Stateless: the UI's request crosses GitHub's round trip AES-GCM sealed (`sealingKey`) in GitHub's
   `state` and bound to the browser by a `__Host-` cookie, and the authorization code is a sealed, PKCE-bound value
   that lives 60 s (not single-use without a store). The GitHub token is dropped in the callback. The machine
-  endpoints keep their rules. Plan and remaining slices: `.agents-docs/GITHUB_SIGNIN_PLAN.md`.
+  endpoints keep their rules. Google (`signin.google`, one provider per stack) works the same way behind the
+  `Upstream` seam: endpoints and keys from Google's discovery document, the user from its ID token verified by the
+  API's own verifier (RS256, audience, `iss` with or without the scheme, the issuer's own nonce), and rules on
+  `domain` (the `hd` claim, Workspace accounts only) or a verified `email`. Plan and remaining slices:
+  `.agents-docs/GITHUB_SIGNIN_PLAN.md`.
 
 ### Deployed bootstrap
 

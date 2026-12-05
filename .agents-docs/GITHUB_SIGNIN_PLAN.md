@@ -196,3 +196,8 @@ other questions were answered with the recommendations:
 - **Q3. Stateless codes**: PKCE-bound, 60 s, not single-use; single-use on KV is opt-in work in GH-f.
 - **Q4. 8 hours** by default for sign-in tokens (`signin.lifetimeSec`), separate from the machine default (D8).
 - **Q5. GitHub only**, behind the `UpstreamIdentity` seam.
+- **Q5 revisited (2026-12-06).** The owner asked for Google too ("yes, go with Google"). Built as GH-h: `signin.google`
+  beside `signin.github`, exactly one per stack (the UI build names one provider and shows one button; a chooser page
+  on the issuer is later work if a stack needs both). Rules: `domain` (the ID token's `hd`, Workspace accounts only),
+  `email` (verified only, for either provider). Google Groups are out: they need the Cloud Identity or Admin SDK APIs
+  with administrator consent. The seam is `Upstream` in `packages/http/src/signin-upstream.ts`.

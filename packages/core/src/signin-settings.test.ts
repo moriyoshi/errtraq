@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  type GitHubIdentity,
   parseSigninSettings,
   resolveSignin,
   SIGNIN_DEFAULT_LIFETIME_SEC,
+  type SigninIdentity,
   type SigninRule,
   signinMemberships,
 } from "./signin-settings.js";
@@ -24,8 +24,9 @@ const signin = (extra: Record<string, unknown> = {}) => ({
 });
 const parse = (raw: unknown, max = 24 * 3600) =>
   parseSigninSettings(raw, "signin", max);
-const identity = (extra: Partial<GitHubIdentity> = {}): GitHubIdentity => ({
-  id: 42,
+const identity = (extra: Partial<SigninIdentity> = {}): SigninIdentity => ({
+  provider: "github",
+  id: "42",
   login: "Octocat",
   orgs: [],
   teams: [],
@@ -36,8 +37,8 @@ describe("sign-in settings", () => {
   it("applies the defaults: 8 hours and the public GitHub", () => {
     const parsed = parse(signin());
     expect(parsed.lifetimeSec).toBe(SIGNIN_DEFAULT_LIFETIME_SEC);
-    expect(parsed.github.baseUrl).toBe("https://github.com");
-    expect(parsed.github.apiUrl).toBe("https://api.github.com");
+    expect(parsed.github?.baseUrl).toBe("https://github.com");
+    expect(parsed.github?.apiUrl).toBe("https://api.github.com");
     expect(parsed.uiOrigins).toEqual(["https://errtraq.example.com"]);
   });
 
@@ -60,8 +61,8 @@ describe("sign-in settings", () => {
         },
       }),
     );
-    expect(parsed.github.baseUrl).toBe("https://git.example.com");
-    expect(parsed.github.apiUrl).toBe("https://git.example.com/api/v3");
+    expect(parsed.github?.baseUrl).toBe("https://git.example.com");
+    expect(parsed.github?.apiUrl).toBe("https://git.example.com/api/v3");
   });
 
   it("refuses a bad origin, an empty rule list and a sealing key of the wrong shape", () => {
@@ -134,15 +135,15 @@ describe("sign-in rules", () => {
       scopes: ["erasure:read"],
     });
     expect(
-      resolveSignin(rules, identity({ id: 7, login: "someone" })),
+      resolveSignin(rules, identity({ id: "7", login: "someone" })),
     ).toMatchObject({ ok: true, org: "other" });
   });
 
   it("refuses nobody-matched and two organizations", () => {
     expect(
-      resolveSignin(rules, identity({ login: "stranger", id: 1 })),
+      resolveSignin(rules, identity({ login: "stranger", id: "1" })),
     ).toEqual({ ok: false, reason: "no_rule" });
-    expect(resolveSignin(rules, identity({ id: 7 }))).toEqual({
+    expect(resolveSignin(rules, identity({ id: "7" }))).toEqual({
       ok: false,
       reason: "two_orgs",
     });
@@ -197,6 +198,131 @@ describe("tokenIssuer.signin", () => {
     );
     expect(
       tokenIssuerProblem({ tokenIssuer: base(), issuers }, { resolved: true }),
+    ).toBe(undefined);
+  });
+});
+
+describe("Google sign-in settings and rules", () => {
+  const google = (extra: Record<string, unknown> = {}) =>
+    signin({
+      github: undefined,
+      google: {
+        clientId: "123-abc.apps.googleusercontent.com",
+        clientSecret: "google-secret",
+      },
+      rules: [{ domain: "Example.com", org: "acme", scopes: ["event:read"] }],
+      ...extra,
+    });
+  const person = (extra: Partial<SigninIdentity> = {}): SigninIdentity => ({
+    provider: "google",
+    id: "1100",
+    email: "ann@example.com",
+    orgs: [],
+    teams: [],
+    ...extra,
+  });
+
+  it("defaults to Google's issuer and lowercases the domain", () => {
+    const parsed = parse(google());
+    expect(parsed.google?.issuer).toBe("https://accounts.google.com");
+    expect(parsed.github).toBeUndefined();
+    expect(parsed.rules[0]?.domain).toBe("example.com");
+  });
+
+  it("takes exactly one provider", () => {
+    expect(() =>
+      parse(
+        google({
+          github: { clientId: "Iv1.abc", clientSecret: "s" },
+        }),
+      ),
+    ).toThrow(/exactly one of github and google/);
+    expect(() => parse(signin({ github: undefined }))).toThrow(
+      /exactly one of github and google/,
+    );
+  });
+
+  it("refuses matchers of the other provider", () => {
+    expect(() =>
+      parse(
+        google({
+          rules: [{ githubOrg: "acme", org: "acme", scopes: ["event:read"] }],
+        }),
+      ),
+    ).toThrow(/does not apply to Google/);
+    expect(() =>
+      parse(
+        signin({
+          rules: [
+            { domain: "example.com", org: "acme", scopes: ["event:read"] },
+          ],
+        }),
+      ),
+    ).toThrow(/does not apply to GitHub/);
+  });
+
+  it("refuses a wildcard email and a bad domain", () => {
+    for (const r of [
+      { email: "*@example.com" },
+      { email: "nobody" },
+      { domain: "example" },
+      { domain: "*.example.com" },
+    ])
+      expect(() =>
+        parse(
+          google({ rules: [{ ...r, org: "acme", scopes: ["event:read"] }] }),
+        ),
+      ).toThrow();
+  });
+
+  it("matches the Workspace domain and a verified email", () => {
+    const rules: SigninRule[] = [
+      { domain: "example.com", org: "acme", scopes: ["event:read"] },
+      { email: "Boss@Example.com", org: "acme", scopes: ["event:write"] },
+    ];
+    expect(
+      resolveSignin(rules, person({ domain: "example.com" })),
+    ).toMatchObject({ ok: true, scopes: ["event:read"] });
+    expect(
+      resolveSignin(rules, person({ email: "boss@example.com" })),
+    ).toMatchObject({ ok: true, scopes: ["event:write"] });
+    // A personal account with an address at the domain carries no hd: not a member.
+    expect(resolveSignin(rules, person())).toEqual({
+      ok: false,
+      reason: "no_rule",
+    });
+    // Without a verified email, an email rule never matches.
+    expect(
+      resolveSignin(rules, person({ email: undefined, id: "boss" })),
+    ).toEqual({ ok: false, reason: "no_rule" });
+  });
+
+  it("needs Google's client secret as a reference in a stack file", () => {
+    const issuers = [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:prod",
+        jwks: { keys: [{ kty: "EC", crv: "P-256", x: "A", y: "B", kid: "k" }] },
+      },
+    ];
+    const tokenIssuer = (secret: unknown) => ({
+      publicUrl: "https://tokens.example.com",
+      signin: google({
+        google: {
+          clientId: "123-abc.apps.googleusercontent.com",
+          clientSecret: secret,
+        },
+        sealingKey: env("ERRTRAQ_SIGNIN_SEALING_KEY"),
+      }),
+    });
+    expect(
+      tokenIssuerProblem({ tokenIssuer: tokenIssuer("literal"), issuers }),
+    ).toMatch(/google.clientSecret must be a config reference/);
+    expect(
+      tokenIssuerProblem({
+        tokenIssuer: tokenIssuer(variable("google_secret")),
+        issuers,
+      }),
     ).toBe(undefined);
   });
 });

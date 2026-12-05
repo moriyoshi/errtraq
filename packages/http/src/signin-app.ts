@@ -1,27 +1,28 @@
 import {
   base64Url,
-  type GitHubIdentity,
-  type GitHubSigninSettings,
   importSealingKey,
   type Logger,
   type PublicKeyTokenSigner,
   resolveSignin,
+  type SigninIdentity,
   type SigninSettings,
   seal,
-  signinMemberships,
+  signinProvider,
   signJwtWithSigner,
   unseal,
 } from "@moriyoshi/errtraq-core/runtime";
 import { Hono } from "hono";
+import { UpstreamError, upstreamFor } from "./signin-upstream.js";
 
 /**
- * The web UI's GitHub sign-in (GITHUB_SIGNIN_PLAN.md): a minimal OpenID provider mounted at
- * `{publicUrl}/signin` that signs the user in with GitHub, applies the `signin.rules`, and issues an
- * Errtraq access token (the API's `errtraq` issuer) and an ID token for the UI's `nonce` check.
+ * The web UI's sign-in (GITHUB_SIGNIN_PLAN.md): a minimal OpenID provider mounted at
+ * `{publicUrl}/signin` that signs the user in with GitHub or Google (one per stack), applies the
+ * `signin.rules`, and issues an Errtraq access token (the API's `errtraq` issuer) and an ID token
+ * for the UI's `nonce` check.
  *
- * Stateless: the UI's request crosses the GitHub round trip sealed in GitHub's `state`, bound to the
- * browser by a cookie, and the authorization code is a sealed, PKCE-bound value that lives 60 s.
- * The GitHub token is used inside the callback and dropped. Web standard APIs only.
+ * Stateless: the UI's request crosses the provider round trip sealed in the provider's `state`,
+ * bound to the browser by a cookie, and the authorization code is a sealed, PKCE-bound value that
+ * lives 60 s. The provider's tokens are used inside the callback and dropped. Web standard APIs only.
  */
 
 /** Path of the UI's sign-in callback (`CALLBACK_PATH` in the UI). */
@@ -33,7 +34,6 @@ const MAX_FIELD = 2048;
 const MAX_BODY = 8 * 1024;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
-const GITHUB_TIMEOUT_MS = 10_000;
 const PURPOSE_STATE = "errtraq-signin-state";
 const PURPOSE_CODE = "errtraq-signin-code";
 
@@ -45,7 +45,7 @@ export interface SigninAppOptions {
   /** `iss` and `aud` of the access token: the API's errtraq issuer entry. */
   issuer: string;
   audience: string;
-  /** Reaches GitHub; replaced in tests. */
+  /** Reaches the provider; replaced in tests. */
   fetch?: typeof fetch;
   logger?: Pick<Logger, "info" | "warn" | "error">;
   /** Seconds since the epoch. */
@@ -88,167 +88,18 @@ function cookieValue(header: string | undefined, name: string) {
 }
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/** One GitHub call, with a timeout; the token never leaves this function's caller. */
-class GitHubError extends Error {}
-function gitHub(
-  settings: GitHubSigninSettings,
-  fetcher: typeof fetch,
-): {
-  exchange(
-    code: string,
-    verifier: string,
-    redirectUri: string,
-  ): Promise<string>;
-  identity(
-    token: string,
-    rules: SigninSettings["rules"],
-  ): Promise<GitHubIdentity>;
-} {
-  const call = async (url: string, init: RequestInit) => {
-    try {
-      return await fetcher(url, {
-        ...init,
-        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
-      });
-    } catch {
-      throw new GitHubError("unreachable");
-    }
-  };
-  const api = async (token: string, path: string) =>
-    call(`${settings.apiUrl}${path}`, {
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${token}`,
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "errtraq",
-      },
-    });
-  const json = async (response: Response) => {
-    try {
-      return (await response.json()) as unknown;
-    } catch {
-      throw new GitHubError("malformed response");
-    }
-  };
-  /** Active membership: 200 with `state: "active"`; 404 and 403 (not a member, app blocked) are no. */
-  const active = async (token: string, path: string) => {
-    const response = await api(token, path);
-    if (response.status === 404 || response.status === 403) {
-      await response.body?.cancel();
-      return false;
-    }
-    if (!response.ok) throw new GitHubError(`membership ${response.status}`);
-    const body = await json(response);
-    return (
-      !!body &&
-      typeof body === "object" &&
-      (body as { state?: unknown }).state === "active"
-    );
-  };
-  return {
-    async exchange(code, verifier, redirectUri) {
-      const response = await call(
-        `${settings.baseUrl}/login/oauth/access_token`,
-        {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/x-www-form-urlencoded",
-            "user-agent": "errtraq",
-          },
-          body: new URLSearchParams({
-            client_id: settings.clientId,
-            client_secret: settings.clientSecret,
-            code,
-            redirect_uri: redirectUri,
-            code_verifier: verifier,
-          }).toString(),
-        },
-      );
-      if (!response.ok) throw new GitHubError(`token ${response.status}`);
-      const body = await json(response);
-      const token = str((body as { access_token?: unknown })?.access_token);
-      if (!token) {
-        const error = str((body as { error?: unknown })?.error);
-        throw new GitHubError(`token refused: ${error ?? "no access_token"}`);
-      }
-      return token;
-    },
-    async identity(token, rules) {
-      const userResponse = await api(token, "/user");
-      if (!userResponse.ok)
-        throw new GitHubError(`user ${userResponse.status}`);
-      const user = (await json(userResponse)) as Record<string, unknown>;
-      const id = user?.id;
-      const login = str(user?.login);
-      if (typeof id !== "number" || !Number.isSafeInteger(id) || !login)
-        throw new GitHubError("user without id or login");
-      const wanted = signinMemberships(rules);
-      const [email, orgs, teams] = await Promise.all([
-        (async () => {
-          // Without the email permission the call fails; the user simply has no email claim.
-          const response = await api(token, "/user/emails");
-          if (!response.ok) {
-            await response.body?.cancel();
-            return undefined;
-          }
-          const list = await json(response);
-          if (!Array.isArray(list)) return undefined;
-          const primary = list.find(
-            (item) =>
-              item &&
-              typeof item === "object" &&
-              item.primary === true &&
-              item.verified === true,
-          ) as { email?: unknown } | undefined;
-          return str(primary?.email);
-        })(),
-        Promise.all(
-          wanted.orgs.map(async (org) =>
-            (await active(
-              token,
-              `/user/memberships/orgs/${encodeURIComponent(org)}`,
-            ))
-              ? [org]
-              : [],
-          ),
-        ),
-        Promise.all(
-          wanted.teams.map(async (team) => {
-            const [org = "", slug = ""] = team.split("/");
-            return (await active(
-              token,
-              `/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(slug)}/memberships/${encodeURIComponent(login)}`,
-            ))
-              ? [team]
-              : [];
-          }),
-        ),
-      ]);
-      const name = str(user.name);
-      return {
-        id,
-        login,
-        ...(name ? { name } : {}),
-        ...(email ? { email } : {}),
-        orgs: orgs.flat(),
-        teams: teams.flat(),
-      };
-    },
-  };
-}
-
 export function createSigninApp(options: SigninAppOptions): Hono {
   const { settings, signer, logger } = options;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
   const fetcher = options.fetch ?? fetch;
   const issuer = `${options.publicUrl}/signin`;
-  const githubCallback = `${issuer}/callback`;
+  const upstreamCallback = `${issuer}/callback`;
+  const provider = signinProvider(settings);
   const redirectUris = new Set(
     settings.uiOrigins.map((origin) => `${origin}${SIGNIN_UI_CALLBACK_PATH}`),
   );
   const origins = new Set(settings.uiOrigins);
-  const github = gitHub(settings.github, fetcher);
+  const upstream = upstreamFor(settings, fetcher, now);
   // Imported on first use: the settings parser has already checked its shape.
   let sealingKey: Promise<CryptoKey> | undefined;
   const key = () => {
@@ -335,8 +186,9 @@ export function createSigninApp(options: SigninAppOptions): Hono {
       });
     const nonce = q("nonce");
     const binding = randomText();
-    // GitHub's own PKCE pair, kept inside the sealed state.
+    // The issuer's own PKCE pair and nonce for the provider, kept inside the sealed state.
     const verifier = randomText();
+    const upstreamNonce = randomText(16);
     const sealed = await seal(
       await key(),
       PURPOSE_STATE,
@@ -347,17 +199,28 @@ export function createSigninApp(options: SigninAppOptions): Hono {
         ...(nonce === undefined ? {} : { n: nonce }),
         b: await s256(binding),
         v: verifier,
+        un: upstreamNonce,
       },
       now() + STATE_TTL_SEC,
     );
-    const target = new URL(`${settings.github.baseUrl}/login/oauth/authorize`);
-    target.searchParams.set("client_id", settings.github.clientId);
-    target.searchParams.set("redirect_uri", githubCallback);
-    target.searchParams.set("state", sealed);
-    target.searchParams.set("code_challenge", await s256(verifier));
-    target.searchParams.set("code_challenge_method", "S256");
-    target.searchParams.set("allow_signup", "false");
-    // Lax: the browser must send it on GitHub's top-level redirect back.
+    let target: URL;
+    try {
+      target = await upstream.authorize({
+        redirectUri: upstreamCallback,
+        state: sealed,
+        challenge: await s256(verifier),
+        nonce: upstreamNonce,
+      });
+    } catch (error) {
+      logger?.error(`Sign-in failed at ${upstream.label}`, {
+        reason: error instanceof UpstreamError ? error.message : "unexpected",
+      });
+      return back({
+        error: "temporarily_unavailable",
+        error_description: `${upstream.label} could not be reached`,
+      });
+    }
+    // Lax: the browser must send it on the provider's top-level redirect back.
     c.header(
       "set-cookie",
       `${SIGNIN_COOKIE}=${binding}; Path=/; Max-Age=${STATE_TTL_SEC}; HttpOnly; Secure; SameSite=Lax`,
@@ -404,47 +267,47 @@ export function createSigninApp(options: SigninAppOptions): Hono {
     const upstreamError = c.req.query("error");
     if (upstreamError) {
       logger?.warn("Sign-in refused", {
-        reason: "GitHub",
+        reason: upstream.label,
         error: upstreamError.slice(0, 100),
       });
       return back({
         error: "access_denied",
-        error_description: "GitHub did not sign you in",
+        error_description: `${upstream.label} did not sign you in`,
       });
     }
     const code = c.req.query("code");
     if (!code || code.length > MAX_FIELD)
       return back({ error: "invalid_request" });
-    let identity: GitHubIdentity;
+    let identity: SigninIdentity;
     try {
-      const token = await github.exchange(
+      identity = await upstream.complete({
         code,
-        str(opened.v) ?? "",
-        githubCallback,
-      );
-      identity = await github.identity(token, settings.rules);
+        verifier: str(opened.v) ?? "",
+        nonce: str(opened.un) ?? "",
+        redirectUri: upstreamCallback,
+      });
     } catch (error) {
-      logger?.error("Sign-in failed at GitHub", {
-        reason: error instanceof GitHubError ? error.message : "unexpected",
+      logger?.error(`Sign-in failed at ${upstream.label}`, {
+        reason: error instanceof UpstreamError ? error.message : "unexpected",
       });
       return back({
         error: "temporarily_unavailable",
-        error_description: "GitHub could not be reached",
+        error_description: `${upstream.label} could not sign you in`,
       });
     }
     const grant = resolveSignin(settings.rules, identity);
     if (!grant.ok) {
       logger?.warn("Sign-in refused", {
         reason: grant.reason,
-        sub: `github:${identity.id}`,
-        login: identity.login,
+        sub: `${provider}:${identity.id}`,
+        ...(identity.login ? { login: identity.login } : {}),
       });
       return back({
         error: "access_denied",
         error_description:
           grant.reason === "two_orgs"
-            ? "Your GitHub account matches rules for two organizations"
-            : "Your GitHub account has no access to Errtraq",
+            ? `Your ${upstream.label} account matches rules for two organizations`
+            : `Your ${upstream.label} account has no access to Errtraq`,
       });
     }
     const sealedCode = await seal(
@@ -454,8 +317,8 @@ export function createSigninApp(options: SigninAppOptions): Hono {
         r: redirectUri,
         c: opened.c,
         ...(opened.n === undefined ? {} : { n: opened.n }),
-        id: identity.id,
-        login: identity.login,
+        sub: `${provider}:${identity.id}`,
+        ...(identity.login ? { login: identity.login } : {}),
         ...(identity.name ? { name: identity.name } : {}),
         ...(identity.email ? { email: identity.email } : {}),
         org: grant.org,
@@ -498,9 +361,11 @@ export function createSigninApp(options: SigninAppOptions): Hono {
     }
     const at = now();
     const exp = at + settings.lifetimeSec;
-    const subject = `github:${opened.id}`;
+    const subject = str(opened.sub) ?? "";
     const profile = {
-      preferred_username: opened.login,
+      ...(opened.login === undefined
+        ? {}
+        : { preferred_username: opened.login }),
       ...(opened.name === undefined ? {} : { name: opened.name }),
       ...(opened.email === undefined
         ? {}
@@ -538,7 +403,7 @@ export function createSigninApp(options: SigninAppOptions): Hono {
     // The audit line: who, by which rules, what, how long. Never a code or a token.
     logger?.info("Sign-in token issued", {
       sub: subject,
-      login: opened.login,
+      ...(opened.login === undefined ? {} : { login: opened.login }),
       rules: opened.rules,
       org: opened.org,
       scope: scopes.join(" "),

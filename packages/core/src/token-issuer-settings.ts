@@ -590,9 +590,10 @@ export function tokenIssuerProblem(
 /** The sign-in's two secrets must be config references in a stack file, never literals. */
 function signinSecretsAreReferences(signin: unknown): void {
   if (!isRecord(signin)) return;
-  const github = isRecord(signin.github) ? signin.github : {};
+  const provider = isRecord(signin.google) ? "google" : "github";
+  const upstream = isRecord(signin[provider]) ? signin[provider] : {};
   for (const [value, at] of [
-    [github.clientSecret, "tokenIssuer.signin.github.clientSecret"],
+    [upstream.clientSecret, `tokenIssuer.signin.${provider}.clientSecret`],
     [signin.sealingKey, "tokenIssuer.signin.sealingKey"],
   ] as const)
     if (!isEnvRef(value) && !isVariableRef(value))

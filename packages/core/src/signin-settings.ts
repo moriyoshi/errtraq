@@ -1,7 +1,8 @@
 /**
- * Settings and policy of the token issuer's GitHub sign-in for the web UI (GITHUB_SIGNIN_PLAN.md):
- * the `tokenIssuer.signin` block and the rules from a GitHub identity to one organization and its
- * scopes. Plain data and pure functions (no I/O); the GitHub calls live in `http`.
+ * Settings and policy of the token issuer's sign-in for the web UI (GITHUB_SIGNIN_PLAN.md): the
+ * `tokenIssuer.signin` block with one upstream provider (GitHub or Google), and the rules from the
+ * signed-in identity to one organization and its scopes. Plain data and pure functions (no I/O);
+ * the provider calls live in `http`.
  */
 import {
   API_SCOPES,
@@ -15,6 +16,8 @@ import { SEALING_KEY_PATTERN } from "./sealed.js";
 export const SIGNIN_DEFAULT_LIFETIME_SEC = 8 * 3600;
 /** Smallest configurable sign-in lifetime. */
 export const SIGNIN_MIN_LIFETIME_SEC = 300;
+/** Google's issuer, as its discovery document names it. */
+export const GOOGLE_ISSUER = "https://accounts.google.com";
 const MAX_RULES = 100;
 const MAX_UI_ORIGINS = 10;
 const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -22,6 +25,10 @@ const ORG_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** A GitHub user or organization login. */
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const TEAM_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** One address, no wildcard: a rule names a person, not a pattern. */
+const EMAIL = /^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/;
+const DOMAIN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 export interface GitHubSigninSettings {
   /** The GitHub App's client id. */
@@ -34,7 +41,21 @@ export interface GitHubSigninSettings {
   apiUrl: string;
 }
 
-/** Exactly one of `user`, `userId`, `githubOrg` and `team` says whom the rule admits. */
+export interface GoogleSigninSettings {
+  /** The OAuth client id of a "Web application" client. */
+  clientId: string;
+  /** Its client secret; a config reference in the stack file. */
+  clientSecret: string;
+  /** `https://accounts.google.com`; the endpoints and keys come from its discovery document. */
+  issuer: string;
+}
+
+export type SigninProvider = "github" | "google";
+
+/**
+ * Exactly one matcher says whom the rule admits: `user`, `userId`, `githubOrg` and `team` with
+ * GitHub, `domain` with Google, `email` with either.
+ */
 export interface SigninRule {
   /** A GitHub login, compared case-insensitively. */
   user?: string;
@@ -44,6 +65,10 @@ export interface SigninRule {
   githubOrg?: string;
   /** Active members of this team, `<organization>/<team slug>`. */
   team?: string;
+  /** One verified email address, compared case-insensitively. */
+  email?: string;
+  /** Google Workspace accounts of this domain (the ID token's `hd`), lowercase. */
+  domain?: string;
   /** The Errtraq organization the token acts in. */
   org: string;
   /** Explicit, never implied; `erasure:*` and `alerts:*` only when named. */
@@ -57,23 +82,35 @@ export interface SigninSettings {
   uiOrigins: string[];
   /** Lifetime of sign-in tokens, within the issuer's cap. */
   lifetimeSec: number;
-  github: GitHubSigninSettings;
+  /** Exactly one of `github` and `google`. */
+  github?: GitHubSigninSettings;
+  google?: GoogleSigninSettings;
   /** base64url of 32 random bytes; a config reference in the stack file. */
   sealingKey: string;
   rules: SigninRule[];
 }
 
-/** What GitHub said about the signed-in user. Organization logins and teams are lowercase. */
-export interface GitHubIdentity {
-  id: number;
-  login: string;
+/** What the provider said about the signed-in user. Organization logins and teams are lowercase. */
+export interface SigninIdentity {
+  provider: SigninProvider;
+  /** The provider's stable id: GitHub's numeric user id, Google's `sub`. */
+  id: string;
+  /** GitHub login. */
+  login?: string;
   name?: string;
-  /** The primary address, and only when GitHub has verified it. */
+  /** Present only when the provider has verified it. */
   email?: string;
-  /** Organizations (of those the rules name) where the membership is active. */
+  /** Google Workspace domain (`hd`), lowercase. */
+  domain?: string;
+  /** GitHub organizations (of those the rules name) where the membership is active. */
   orgs: string[];
-  /** Teams (of those the rules name) where the membership is active, `<org>/<slug>`. */
+  /** GitHub teams (of those the rules name) where the membership is active, `<org>/<slug>`. */
   teams: string[];
+}
+
+/** Which provider the settings sign in with. */
+export function signinProvider(settings: SigninSettings): SigninProvider {
+  return settings.google ? "google" : "github";
 }
 
 function fail(message: string): never {
@@ -111,19 +148,39 @@ function secretText(value: unknown, at: string): string {
     fail(`${at} must be a config reference (env or variable)`);
   return value;
 }
+function clientIdText(value: unknown, at: string, what: string): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._-]{1,200}$/.test(value))
+    fail(`${at} must be ${what}`);
+  return value;
+}
 
-function rule(value: unknown, at: string): SigninRule {
+const MATCHERS: Record<SigninProvider, readonly string[]> = {
+  github: ["user", "userId", "githubOrg", "team", "email"],
+  google: ["email", "domain"],
+};
+
+function rule(
+  value: unknown,
+  at: string,
+  provider: SigninProvider,
+): SigninRule {
   if (!isRecord(value)) return fail(`${at} must be an object`);
   exactKeys(
     value,
-    ["user", "userId", "githubOrg", "team", "org", "scopes"],
+    ["user", "userId", "githubOrg", "team", "email", "domain", "org", "scopes"],
     at,
   );
-  const matchers = ["user", "userId", "githubOrg", "team"].filter(
-    (key) => value[key] !== undefined,
+  const allowed = MATCHERS[provider];
+  const matchers = Object.keys(value).filter(
+    (key) => key !== "org" && key !== "scopes",
   );
+  const foreign = matchers.find((key) => !allowed.includes(key));
+  if (foreign)
+    fail(
+      `${at}.${foreign} does not apply to ${provider === "github" ? "GitHub" : "Google"} sign-in (use ${allowed.join(", ")})`,
+    );
   if (matchers.length !== 1)
-    fail(`${at} needs exactly one of user, userId, githubOrg and team`);
+    fail(`${at} needs exactly one of ${allowed.join(", ")}`);
   if (
     value.user !== undefined &&
     (typeof value.user !== "string" || !GITHUB_LOGIN.test(value.user))
@@ -153,6 +210,21 @@ function rule(value: unknown, at: string): SigninRule {
     )
       fail(`${at}.team must be "<organization>/<team slug>"`);
   }
+  if (
+    value.email !== undefined &&
+    (typeof value.email !== "string" ||
+      value.email.length > 254 ||
+      !EMAIL.test(value.email))
+  )
+    fail(`${at}.email must be one email address (no wildcards)`);
+  if (
+    value.domain !== undefined &&
+    (typeof value.domain !== "string" ||
+      !DOMAIN.test(value.domain.toLowerCase()))
+  )
+    fail(
+      `${at}.domain must be a Google Workspace domain such as "example.com"`,
+    );
   if (typeof value.org !== "string" || !ORG_SLUG.test(value.org))
     fail(`${at}.org must be one organization slug`);
   if (
@@ -170,15 +242,48 @@ function rule(value: unknown, at: string): SigninRule {
       ? {}
       : { githubOrg: value.githubOrg as string }),
     ...(value.team === undefined ? {} : { team: value.team as string }),
+    ...(value.email === undefined ? {} : { email: value.email as string }),
+    ...(value.domain === undefined
+      ? {}
+      : { domain: (value.domain as string).toLowerCase() }),
     org: value.org,
     scopes: [...new Set(value.scopes as ApiScope[])],
   };
 }
 
+function githubSettings(raw: unknown, at: string): GitHubSigninSettings {
+  if (!isRecord(raw)) return fail(`${at} must be an object`);
+  exactKeys(raw, ["clientId", "clientSecret", "baseUrl", "apiUrl"], at);
+  return {
+    clientId: clientIdText(
+      raw.clientId,
+      `${at}.clientId`,
+      "the GitHub App's client id",
+    ),
+    clientSecret: secretText(raw.clientSecret, `${at}.clientSecret`),
+    baseUrl: rootUrl(raw.baseUrl, `${at}.baseUrl`, "https://github.com"),
+    apiUrl: rootUrl(raw.apiUrl, `${at}.apiUrl`, "https://api.github.com"),
+  };
+}
+
+function googleSettings(raw: unknown, at: string): GoogleSigninSettings {
+  if (!isRecord(raw)) return fail(`${at} must be an object`);
+  exactKeys(raw, ["clientId", "clientSecret", "issuer"], at);
+  return {
+    clientId: clientIdText(
+      raw.clientId,
+      `${at}.clientId`,
+      'the OAuth client id ("<number>-<id>.apps.googleusercontent.com")',
+    ),
+    clientSecret: secretText(raw.clientSecret, `${at}.clientSecret`),
+    issuer: rootUrl(raw.issuer, `${at}.issuer`, GOOGLE_ISSUER),
+  };
+}
+
 /**
  * Validate `tokenIssuer.signin` and apply the defaults (8 hours, never above `maxLifetimeSec`; the
- * public GitHub). In a stack file the two secrets are references, which arrive here as the
- * placeholder; `tokenIssuerProblem` checks that they are references.
+ * public GitHub or Google). In a stack file the two secrets are references, which arrive here as
+ * the placeholder; `tokenIssuerProblem` checks that they are references.
  */
 export function parseSigninSettings(
   raw: unknown,
@@ -188,7 +293,15 @@ export function parseSigninSettings(
   if (!isRecord(raw)) return fail(`${at} must be an object`);
   exactKeys(
     raw,
-    ["clientId", "uiOrigins", "lifetimeSec", "github", "sealingKey", "rules"],
+    [
+      "clientId",
+      "uiOrigins",
+      "lifetimeSec",
+      "github",
+      "google",
+      "sealingKey",
+      "rules",
+    ],
     at,
   );
   if (typeof raw.clientId !== "string" || !CLIENT_ID.test(raw.clientId))
@@ -219,18 +332,10 @@ export function parseSigninSettings(
       );
     lifetimeSec = raw.lifetimeSec;
   }
-  const github = raw.github;
-  if (!isRecord(github)) return fail(`${at}.github must be an object`);
-  exactKeys(
-    github,
-    ["clientId", "clientSecret", "baseUrl", "apiUrl"],
-    `${at}.github`,
-  );
-  if (
-    typeof github.clientId !== "string" ||
-    !/^[A-Za-z0-9._-]{1,100}$/.test(github.clientId)
-  )
-    fail(`${at}.github.clientId must be the GitHub App's client id`);
+  // One provider per stack: the UI build names one sign-in provider and shows one button.
+  if ((raw.github === undefined) === (raw.google === undefined))
+    fail(`${at} needs exactly one of github and google`);
+  const provider: SigninProvider = raw.google ? "google" : "github";
   const sealingKey = secretText(raw.sealingKey, `${at}.sealingKey`);
   if (
     sealingKey !== REFERENCE_PLACEHOLDER &&
@@ -249,29 +354,17 @@ export function parseSigninSettings(
     clientId: raw.clientId,
     uiOrigins,
     lifetimeSec,
-    github: {
-      clientId: github.clientId,
-      clientSecret: secretText(
-        github.clientSecret,
-        `${at}.github.clientSecret`,
-      ),
-      baseUrl: rootUrl(
-        github.baseUrl,
-        `${at}.github.baseUrl`,
-        "https://github.com",
-      ),
-      apiUrl: rootUrl(
-        github.apiUrl,
-        `${at}.github.apiUrl`,
-        "https://api.github.com",
-      ),
-    },
+    ...(provider === "github"
+      ? { github: githubSettings(raw.github, `${at}.github`) }
+      : { google: googleSettings(raw.google, `${at}.google`) }),
     sealingKey,
-    rules: raw.rules.map((value, i) => rule(value, `${at}.rules[${i}]`)),
+    rules: raw.rules.map((value, i) =>
+      rule(value, `${at}.rules[${i}]`, provider),
+    ),
   };
 }
 
-/** The memberships worth asking GitHub about: only those some rule names, lowercase. */
+/** The GitHub memberships worth asking about: only those some rule names, lowercase. */
 export function signinMemberships(rules: readonly SigninRule[]): {
   orgs: string[];
   teams: string[];
@@ -290,22 +383,27 @@ export type SigninGrant =
   | { ok: false; reason: "no_rule" | "two_orgs" };
 
 /** Whether `r` admits `identity`. */
-function admits(r: SigninRule, identity: GitHubIdentity): boolean {
+function admits(r: SigninRule, identity: SigninIdentity): boolean {
+  if (r.email !== undefined)
+    return identity.email?.toLowerCase() === r.email.toLowerCase();
+  if (r.domain !== undefined)
+    return identity.provider === "google" && identity.domain === r.domain;
+  if (identity.provider !== "github") return false;
   if (r.user !== undefined)
-    return r.user.toLowerCase() === identity.login.toLowerCase();
-  if (r.userId !== undefined) return r.userId === identity.id;
+    return r.user.toLowerCase() === identity.login?.toLowerCase();
+  if (r.userId !== undefined) return String(r.userId) === identity.id;
   if (r.githubOrg !== undefined)
     return identity.orgs.includes(r.githubOrg.toLowerCase());
   return r.team !== undefined && identity.teams.includes(r.team.toLowerCase());
 }
 
 /**
- * From a GitHub identity to the token's organization and scopes: the union of every matching rule,
- * within one organization. No match, or matches in two organizations, refuses the sign-in.
+ * From the signed-in identity to the token's organization and scopes: the union of every matching
+ * rule, within one organization. No match, or matches in two organizations, refuses the sign-in.
  */
 export function resolveSignin(
   rules: readonly SigninRule[],
-  identity: GitHubIdentity,
+  identity: SigninIdentity,
 ): SigninGrant {
   const matched = rules.flatMap((r, i) => (admits(r, identity) ? [i] : []));
   if (matched.length === 0) return { ok: false, reason: "no_rule" };
