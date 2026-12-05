@@ -5,6 +5,8 @@ description: Show Errtraq issues, events and per-issue event counts on Grafana d
 
 Errtraq answers the requests of Grafana's official **Sentry** data source plugin (`grafana-sentry-datasource`), so a
 dashboard can show issues, events and event counts over time with nothing Errtraq-specific installed in Grafana.
+To query Errtraq as the signed-in Grafana user instead of with one shared token, use Errtraq's own
+[Grafana plugin](/docs/grafana-plugin): the Sentry plugin always sends its one stored token.
 Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Docker against `errtraq dev`).
 
 ## Set up

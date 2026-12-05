@@ -20,6 +20,7 @@
     "supabase",
     "---Integrations---",
     "grafana",
+    "grafana-plugin",
     "---Reference---",
     "adapters",
     "cli"

@@ -76,6 +76,28 @@ jobs:
       - run: pnpm --filter @moriyoshi/errtraq-ui exec playwright install --with-deps chromium
       - run: .github/scripts/run-lane.sh e2e:ui
 
+  grafana:
+    name: Grafana plugin and lanes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/grafana-datasource/go.mod
+          cache-dependency-path: packages/grafana-datasource/go.sum
+      - working-directory: packages/grafana-datasource
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test ./...
+      # Every released platform must cross-compile.
+      - run: pnpm --filter @moriyoshi/errtraq-grafana-datasource package
+      - run: pnpm --filter @moriyoshi/errtraq-ui exec playwright install --with-deps chromium
+      - run: .github/scripts/run-lane.sh e2e:grafana-plugin
+      - run: .github/scripts/run-lane.sh e2e:grafana
+
   services:
     name: Contract lane (${{ matrix.lane }})
     runs-on: ubuntu-24.04

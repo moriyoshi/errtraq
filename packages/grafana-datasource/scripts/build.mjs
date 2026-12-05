@@ -72,6 +72,24 @@ for (const [os, cpu] of targets)
     ],
     { GOOS: os, GOARCH: cpu, CGO_ENABLED: "0" },
   );
+// `--zip`: the release archive Grafana's plugin installer takes, with the plugin under a folder
+// named by its id (grafana cli --pluginUrl, or unzip into the plugins directory).
+const plugin = JSON.parse(
+  readFileSync(resolve(here, "src/plugin.json"), "utf8"),
+).id;
+if (process.argv.includes("--zip")) {
+  const stage = resolve(here, "release");
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
+  cpSync(dist, resolve(stage, plugin), { recursive: true });
+  const archive = `${plugin}-${version}.zip`;
+  const zip = spawnSync("zip", ["-qr", archive, plugin], {
+    cwd: stage,
+    stdio: "inherit",
+  });
+  if (zip.status !== 0) process.exit(zip.status ?? 1);
+  console.log(`Packed ${resolve(stage, archive)}`);
+}
 console.log(
   `Built ${dist} (version ${version}, ${targets.map((t) => t.join("_")).join(", ")})`,
 );

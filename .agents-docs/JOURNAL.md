@@ -658,3 +658,24 @@ e2e:grafana` against Grafana 11.6:
 - Errors reach the panel as `<status> <detail>` from a `{"detail": ...}` body, so refusals are readable in Grafana.
 - `GF_INSTALL_PLUGINS="grafana-sentry-datasource 2.2.12"` installs the pinned plugin on Grafana 11.6; the container
   reaches `errtraq dev` (bound to 0.0.0.0 for the run) through `--add-host host.docker.internal:host-gateway` on Colima.
+
+## 2026-12-06 — Errtraq's own Grafana plugin (GP-a to GP-e)
+
+The official Sentry plugin cannot forward the Grafana user's token (2.2.12: `pkg/sentry/client.go` always adds the
+stored `authToken`, and it never enables the SDK's header forwarding), so the owner chose our own plugin. Findings:
+
+- Grafana hands a backend plugin the user's tokens as `Authorization` and `X-ID-Token` (`backend.OAuthIdentity*`
+  constants, `req.GetHTTPHeader`) when the data source's `jsonData.oauthPassThru` is true; the plugin sets the Bearer
+  itself. A Grafana-local user (`admin`) has no OAuth token, so it is treated like an alert rule: the API token.
+- Vite 8 (Rolldown) writes no AMD. A UMD `module.js` with Grafana's packages external loads fine: its wrapper takes
+  the `define.amd` branch under Grafana's SystemJS (proven by the editor rendering in the lane).
+- `@grafana/ui` declares no `@types/react`, so its types resolved to the workspace's hoisted React 19 types (from the
+  docs site) and clashed with React 18's; a `paths` entry for `react` in the plugin's tsconfig fixes it (no override).
+- In `/api/ds/query`, one server-side expression in a request sends every query of that request through the
+  expression engine, which refuses table frames ("input data must be a wide series"): test tables and expressions in
+  separate requests.
+- Grafana answers a page load without a session with a redirect to `/login`, not a basic-auth challenge, so Playwright's
+  `httpCredentials` do not sign in; the lane uses the login form.
+- Grafana's generic OAuth in a container needs two views of the provider: `auth_url` on the host's loopback (the
+  browser) and `token_url` / `api_url` through `host.docker.internal` (Grafana's server); the issuer stays the loopback
+  URL, which Errtraq on the host verifies.

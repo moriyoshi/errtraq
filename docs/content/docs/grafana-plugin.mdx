@@ -1,0 +1,87 @@
+---
+title: Grafana plugin
+description: Errtraq's own Grafana data source, which queries Errtraq as the signed-in Grafana user.
+---
+
+Errtraq's Grafana data source (`moriyoshi-errtraq-datasource`) shows issues, events and per-issue event counts, and,
+unlike Grafana's Sentry data source ([Grafana](/docs/grafana)), it can query Errtraq **as the signed-in Grafana user**:
+each user sees what their own grants allow, and Errtraq knows who asked. It has a backend, so alert rules, recorded
+queries and expressions work on its data. Tested with Grafana 11.6 (`pnpm e2e:grafana-plugin` runs it in Docker
+against `errtraq dev`, including the forwarded identity).
+
+## Install
+
+The plugin is not signed yet. Download `moriyoshi-errtraq-datasource-<version>.zip` from the repository's GitHub
+releases (tags `grafana-plugin-v*`), then either unzip it into Grafana's plugins directory or install it with
+`grafana cli --pluginUrl <zip url> plugins install moriyoshi-errtraq-datasource`, and allow it:
+
+```ini
+[plugins]
+allow_loading_unsigned_plugins = moriyoshi-errtraq-datasource
+```
+
+To build it yourself (Node, pnpm and Go 1.27): `pnpm --filter @moriyoshi/errtraq-grafana-datasource package` writes
+the zip under `packages/grafana-datasource/release/`.
+
+## Configure
+
+| Setting | Value |
+| --- | --- |
+| Errtraq URL | Your Errtraq API origin, such as `https://errtraq.example.com` |
+| Organization | The organization slug |
+| Forward OAuth Identity | On to query as the signed-in user (see below) |
+| Forwarded token | Which of the user's tokens Errtraq verifies: the access token (default) or the ID token |
+| API token | A read-only Errtraq JWT (`errtraq token mint --scope event:read`). Required without forwarding; with forwarding, used only when no user is signed in (alert rules, reports, public dashboards) |
+
+**Save & test** says whom Errtraq takes the caller to be, the organization and the scopes, for example "Connected to
+Errtraq as Jane Doe (oidc) in acme, scopes [event:read]".
+
+As a provisioning file:
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Errtraq
+    type: moriyoshi-errtraq-datasource
+    access: proxy
+    jsonData:
+      url: https://errtraq.example.com
+      orgSlug: acme
+      oauthPassThru: true
+      forwardedToken: access
+    secureJsonData:
+      apiToken: $ERRTRAQ_GRAFANA_TOKEN
+```
+
+## Query as the signed-in user
+
+1. Grafana signs users in through your identity provider (Grafana's generic OAuth, Azure AD, Keycloak and so on).
+2. Errtraq trusts the same provider: add it to the stack's [`issuers`](/docs/auth#issuers) with the audience of the
+   token you forward (the access token's audience, or Grafana's client id for the ID token) and `grants` from its
+   claims (groups, email) to an organization and scopes.
+3. Turn on **Forward OAuth Identity** on the data source and pick the token.
+
+Each query then carries that user's token. The plugin never mixes identities:
+
+- A signed-in OAuth user's request uses their token only. If Errtraq rejects it (an audience mismatch, an expired
+  token, no grant), the panel shows Errtraq's error; the API token is not used instead.
+- A request with no OAuth user behind it (an alert rule, a report, a public dashboard, or a Grafana-local user such
+  as `admin`) uses the API token, or fails with "no credential" when there is none.
+
+The forwarded access token must be a JWT Errtraq can verify; some providers issue opaque access tokens, and then the
+ID token is the one to forward. Whether Grafana renews a user's token before it expires depends on your provider and
+Grafana's refresh-token settings; an expired token shows as Errtraq's 401 in the panel until the user signs in again.
+
+## Query types
+
+Each query reads one project, picked from a list (a dashboard variable such as `$project` also works there and in the
+query text).
+
+| Query type | What it returns |
+| --- | --- |
+| **Issues** | A table: id, title, culprit, level, status, count, first and last seen, link. The query takes `is:unresolved`, `is:resolved`, `is:ignored` and, on stores with a text index, free text. Sorted by last seen, first seen or count; up to 1000 rows. By default only issues **last seen** in the dashboard's time range; "Any time" lists them regardless. |
+| **Events** | A table of the chosen columns (event fields such as `timestamp`, `title`, `level`, `environment`, `release`, `issue`, or tag keys) for the events in the time range, newest first, up to 100. The query takes the issue page's filter grammar plus `issue:<id>`. |
+| **Event counts** | A time series per issue: the top 1 to 10 issues by events in the range (series named by issue id or title), or one issue with `issue:<id>`. Hourly buckets or wider, at most 31 days. Use it for graphs, thresholds and alert rules (for example, a reduce and a threshold expression on the sum). |
+
+What Errtraq cannot answer exactly (a project-wide count, another aggregate, an unsupported filter) is refused, and
+the panel shows Errtraq's reason.

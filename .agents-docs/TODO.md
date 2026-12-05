@@ -500,3 +500,10 @@ Open items found in JOURNAL entries that were not yet tracked here; each names i
 - [ ] The issue range means "last seen in [start, end)"; Sentry's means "had events in the range". Serving Sentry's meaning needs the per-issue hourly counters (issues with a non-zero bucket in the range), at most 31 days back.
 - [ ] Not checked against a real Grafana: whether the plugin interpolates dashboard variables into `projectIds` (the docs' example dashboard uses a literal id), and the example dashboard's import. `pnpm e2e:grafana` checks the queries through `/api/ds/query` only.
 - [ ] The organization events table refuses a filter that matches too few of the events its bounded walk may examine (5 walks); not exercised by a test (needs more than 5000 events).
+
+## Grafana plugin follow-ups (2026-12-06, `.agents-docs/GRAFANA_PLUGIN_PLAN.md`)
+
+- [ ] The release workflow (`.github/workflows/grafana-plugin-release.yml`) has not run: push a `grafana-plugin-v0.1.0` tag (owner) and check the zip installs with `grafana cli --pluginUrl`.
+- [ ] Community signing for Grafana's catalog (owner's Grafana account), then drop `allow_loading_unsigned_plugins` from the docs.
+- [ ] Not checked: whether Grafana renews a forwarded user's token before it expires (provider and refresh-token settings); the lane's tokens live an hour. The docs say an expired token shows as a 401 until the user signs in again.
+- [ ] The CI job `Grafana plugin and lanes` runs both Grafana lanes on the hosted runner for the first time with the next push; the official plugin lane downloads the plugin from grafana.com.

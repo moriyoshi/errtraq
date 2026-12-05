@@ -474,7 +474,11 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
    100, zone-less times read as UTC), a Discover-style events table (`/organizations/{org}/events/`: one project,
    fixed columns and tags, the events filter grammar) and `events-stats` as `count()` per issue from the per-issue
    hourly counters. What it cannot answer exactly (a project-wide count, aggregates, other y-axes) is refused with a
-   `detail` the panel shows.
+   `detail` the panel shows. Errtraq's own Grafana data source (`packages/grafana-datasource`, plugin id
+   `moriyoshi-errtraq-datasource`, `.agents-docs/GRAFANA_PLUGIN_PLAN.md`) calls those same routes from a Go backend
+   (grafana-plugin-sdk-go) and can forward the signed-in Grafana user's token (`oauthPassThru`): a present user's
+   token is used alone, the data source's API token only when no user is behind the request. The API needs nothing
+   new for it: the user's provider is an ordinary `issuers` entry.
 4. **Cron** — archival, retention of raw envelopes, release-artifact GC.
 
 Normalization promotes top-level `server_name` and browser, OS and runtime context names into
@@ -1847,6 +1851,7 @@ emulator or container and prints `SKIP` when the dependency (usually Docker) is 
 | Archive | `pnpm e2e:archive` | archival, federated query and erasure against Lakekeeper and winterbaume |
 | Web UI | `pnpm e2e:ui` | the Playwright cases of the UI against a built standalone stack (the GCP and Cloudflare lanes run their own UI cases) |
 | Keycloak | `pnpm e2e:keycloak` | the built UI and API against a real Keycloak in Docker: Authorization Code + PKCE through its login form, sign-out through its end-session endpoint, a user with no grant (403), and client-credentials Bearer checks (accepted, no audience, changed signature) |
+| Grafana plugin | `pnpm e2e:grafana-plugin` | Errtraq's own plugin built and loaded unsigned into Grafana 11.6: health, the three queries, a reduce expression (what alert rules evaluate), the editor rendering, and the forwarded identity of a user signed in through a fake OpenID provider Errtraq trusts, with the API-token fallback and a refused foreign token |
 | Grafana | `pnpm e2e:grafana` | a pinned Grafana with the official Sentry data source in Docker, provisioned against `errtraq dev`: Save & test, the Issues, Events and Events Stats queries through Grafana's query API, and a refused query's detail reaching the panel |
 | Alerts | `pnpm e2e:alerts` | the real SDK end to end: a new-issue and a regression alert reach a local signed receiver |
 | Kubernetes | `ERRTRAQ_K8S_CONTEXT=<ctx> ERRTRAQ_K8S_IMAGE_LOAD=<docker-shared\|kind\|k3d\|registry> pnpm test:k8s-emulated` | the Helm chart with the quick-start subcharts and an S3-compatible store in a run-named namespace of a local cluster: rollout, the bootstrap Job and the pre-upgrade hook, the real SDK through port-forwards, a consumer killed mid-run losing no event, and one run of each CronJob. SKIPs unless a context is configured; never uses the current kubectl context |
