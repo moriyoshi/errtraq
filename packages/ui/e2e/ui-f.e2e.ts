@@ -313,6 +313,34 @@ test("dark mode: the toggle sets data-theme and survives a reload", async ({
   expect(await background()).toBe(light);
 });
 
+test("timestamps are ISO 8601 by default, relative on request, and the choice survives a reload", async ({
+  page,
+}) => {
+  await login(page);
+  const first = page.locator(".issue-row time").first();
+  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+  await expect(first).toHaveText(iso);
+  await expect(first).toHaveAttribute("title", /ago|now/);
+  await expect(page.getByRole("button", { name: "Absolute" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "Relative" }).click();
+  await expect(first).toHaveText(/ago|now/);
+  await expect(first).toHaveAttribute("title", /^\d{4}-\d{2}-\d{2}T/);
+  await page.reload();
+  await expect(first).toHaveText(/ago|now/);
+  // Every timestamp switches together, on other pages too.
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page.locator(".project-events-table time").first()).toHaveText(
+    /ago|now/,
+  );
+  await page.getByRole("button", { name: "Absolute" }).click();
+  await expect(page.locator(".project-events-table time").first()).toHaveText(
+    iso,
+  );
+});
+
 test("downloads the raw event JSON under the build's CSP", async ({ page }) => {
   await login(page);
   await page.getByRole("link", { name: /checkout failed/ }).click();

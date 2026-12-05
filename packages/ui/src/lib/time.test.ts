@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breadcrumbTime, relativeTime } from "./time";
+import { breadcrumbTime, isoTime, parseTimeFormat, relativeTime } from "./time";
 
 const now = Date.parse("2024-06-01T12:00:00.000Z");
 
@@ -25,5 +25,24 @@ describe("breadcrumbTime", () => {
       "2024-06-01T12:00:00.000Z",
     );
     expect(breadcrumbTime(undefined)).toBe("");
+  });
+});
+
+describe("isoTime", () => {
+  it("formats ISO 8601 in UTC to the second", () => {
+    expect(isoTime("2024-06-01T12:00:00.123Z")).toBe("2024-06-01T12:00:00Z");
+    expect(isoTime("2024-06-01T21:00:00+09:00")).toBe("2024-06-01T12:00:00Z");
+  });
+  it("renders missing or invalid values as a dash", () => {
+    expect(isoTime(null)).toBe("—");
+    expect(isoTime("nope")).toBe("—");
+  });
+});
+
+describe("parseTimeFormat", () => {
+  it("defaults to absolute", () => {
+    expect(parseTimeFormat(null)).toBe("absolute");
+    expect(parseTimeFormat("junk")).toBe("absolute");
+    expect(parseTimeFormat("relative")).toBe("relative");
   });
 });

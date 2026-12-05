@@ -1,3 +1,10 @@
+import {
+  loadPreference,
+  localStore,
+  type StorageLike,
+  savePreference,
+} from "./storage";
+
 export type ThemeChoice = "system" | "light" | "dark";
 export const THEME_KEY = "errtraq.theme";
 export const THEME_CHOICES: readonly ThemeChoice[] = [
@@ -18,26 +25,9 @@ export function resolveTheme(
   return choice === "system" ? (systemDark ? "dark" : "light") : choice;
 }
 
-interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-function localStore(): StorageLike | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined; // blocked by the browser (private window, disabled storage)
-  }
-}
-
 /** The stored choice; `system` when nothing is stored or storage is unavailable. */
 export function loadTheme(storage: StorageLike | undefined = localStore()) {
-  try {
-    return parseTheme(storage?.getItem(THEME_KEY));
-  } catch {
-    return "system";
-  }
+  return parseTheme(loadPreference(THEME_KEY, storage));
 }
 
 /** Remember a choice. Best effort: a private window just forgets it on reload. */
@@ -45,11 +35,7 @@ export function saveTheme(
   choice: ThemeChoice,
   storage: StorageLike | undefined = localStore(),
 ): void {
-  try {
-    storage?.setItem(THEME_KEY, choice);
-  } catch {
-    // not persisted
-  }
+  savePreference(THEME_KEY, choice, storage);
 }
 
 /** `data-theme` is absent for `system`, so the `prefers-color-scheme` rules apply. */

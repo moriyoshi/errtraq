@@ -40,3 +40,20 @@ export function breadcrumbTime(
     return new Date(value < 1e11 ? value * 1000 : value).toISOString();
   return absoluteTime(value);
 }
+
+/** How `<Time>` shows a timestamp: ISO 8601 (the default) or "3 hours ago". */
+export type TimeFormat = "absolute" | "relative";
+export const TIME_FORMAT_KEY = "errtraq.timeFormat";
+export const TIME_FORMATS: readonly TimeFormat[] = ["absolute", "relative"];
+
+export function parseTimeFormat(value: unknown): TimeFormat {
+  return value === "relative" ? "relative" : "absolute";
+}
+
+/** ISO 8601 in UTC to the second (`2024-06-01T12:00:00Z`); a dash when missing or unparsable. */
+export function isoTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "—";
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}

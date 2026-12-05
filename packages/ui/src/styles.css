@@ -186,6 +186,12 @@ code {
   white-space: nowrap;
 }
 
+/* `<Time>`: an ISO timestamp stays on one line, with digits that line up down a column. */
+.timestamp {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .wrap {
   overflow-wrap: anywhere;
 }
@@ -365,7 +371,7 @@ select {
 
 .issue-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7.5rem 5rem 4rem 9rem;
+  grid-template-columns: minmax(0, 1fr) 7.5rem 5rem 4rem max-content;
   gap: 1rem;
   align-items: center;
   padding: 0.75rem 1rem;
@@ -913,7 +919,7 @@ select {
 
 /* Issue list: selection, focused row, bulk actions. */
 .issue-row.has-select {
-  grid-template-columns: auto minmax(0, 1fr) 7.5rem 5rem 4rem 9rem;
+  grid-template-columns: auto minmax(0, 1fr) 7.5rem 5rem 4rem max-content;
 }
 
 .issue-row.selected {
@@ -1222,7 +1228,7 @@ button.link.tag-value.active {
  */
 .issue-events-table {
   table-layout: fixed;
-  min-width: 30rem;
+  min-width: 33rem;
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
@@ -1230,11 +1236,11 @@ button.link.tag-value.active {
    column takes the rest, with the environment and release as tags after the title. */
 .project-events-table {
   table-layout: fixed;
-  min-width: 36rem;
+  min-width: 39rem;
 }
 
 .project-events-table th:nth-child(1) {
-  width: 8rem;
+  width: 11rem;
 }
 
 .project-events-table th:nth-child(2) {
@@ -1280,7 +1286,7 @@ button.link.tag-value.active {
 }
 
 .issue-events-table th:nth-child(3) {
-  width: 8rem;
+  width: 11rem;
 }
 
 .issue-events-table thead th,
@@ -1505,7 +1511,11 @@ dialog.event-modal[open] {
     padding: 0.5rem 1rem;
   }
 
+  /* Shortcuts and the two toggles wrap rather than widen the page. */
   .header-tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem 0.75rem;
     margin-right: 0;
   }
 

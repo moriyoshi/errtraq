@@ -7,6 +7,8 @@ import {
   THEME_CHOICES,
   type ThemeChoice,
 } from "../lib/theme";
+import { TIME_FORMATS, type TimeFormat } from "../lib/time";
+import { setTimeFormat, timeFormat } from "../lib/time-format";
 import { useShortcuts } from "../lib/use-shortcuts";
 
 const LABELS: Record<ThemeChoice, string> = {
@@ -38,6 +40,36 @@ export function ThemeToggle() {
             onClick={() => pick(option)}
           >
             {LABELS[option]}
+          </button>
+        )}
+      </For>
+    </fieldset>
+  );
+}
+
+const TIME_LABELS: Record<TimeFormat, string> = {
+  absolute: "Absolute",
+  relative: "Relative",
+};
+
+/** Timestamps as ISO 8601 (the default) or relative ("3 hours ago"), remembered per browser. */
+export function TimeFormatToggle() {
+  return (
+    <fieldset class="toggle time-toggle">
+      <legend class="sr-only">Timestamp format</legend>
+      <For each={TIME_FORMATS}>
+        {(option) => (
+          <button
+            type="button"
+            aria-pressed={timeFormat() === option}
+            title={
+              option === "absolute"
+                ? "ISO 8601, in UTC"
+                : "Relative to now, such as 3 hours ago"
+            }
+            onClick={() => setTimeFormat(option)}
+          >
+            {TIME_LABELS[option]}
           </button>
         )}
       </For>
@@ -104,11 +136,12 @@ export function ShortcutHelp() {
   );
 }
 
-/** What the header adds: shortcut help and the theme toggle. */
+/** What the header adds: shortcut help, the timestamp format and the theme toggle. */
 export function HeaderTools() {
   return (
     <div class="header-tools">
       <ShortcutHelp />
+      <TimeFormatToggle />
       <ThemeToggle />
     </div>
   );
