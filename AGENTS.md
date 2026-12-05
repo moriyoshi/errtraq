@@ -25,7 +25,7 @@ Shared agent skills live under `./.agents/skills/` (Codex reads them there; `./.
 
 ## General
 
-* errtraq is a Sentry-compatible, serverless-first issue tracker written in TypeScript. Every backing service (active store, queue, blob store, archive, compute platform) is a pluggable adapter behind a port, and the same stack config that wires the adapters at runtime also generates the Terraform that provisions them.
+* Errtraq is a Sentry-compatible, serverless-first issue tracker written in TypeScript. Every backing service (active store, queue, blob store, archive, compute platform) is a pluggable adapter behind a port, and the same stack config that wires the adapters at runtime also generates the Terraform that provisions them.
 * **Layering**: `packages/core` depends only on its own ports and Web-standard APIs (fetch, WebCrypto, streams, URL, TextEncoder). No `node:*` imports, no Node globals (`Buffer`, `process`), and no cloud SDKs in `core` or `http`. They must bundle for Cloudflare Workers.
 * Adapters (`packages/adapters/*`) depend on `core`, never on each other. Platforms (`packages/platforms/*`) compose adapters; nothing imports from a platform.
 * Every adapter package exports exactly the triple `manifest`, `create(config, bindings)`, `infra` (see "Stack configuration + infra abstraction" in ARCHITECTURE.md). No Terraform logic in TypeScript beyond the declarative `infra` descriptor; real resources live in `infra/modules/<provider>/<component>` as HCL.
