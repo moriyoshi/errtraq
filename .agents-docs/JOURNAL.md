@@ -632,3 +632,12 @@ two touched the same files; Claude reviewed and committed each.
   downloading a Helm 3 to reproduce was refused by the sandbox.
 - The libsql-workers lane runs alone on a fresh checkout, where nothing had created `.agents-workspace/tmp`; its test now creates
   it before `mkdtemp`. About 30 other tests `mkdtemp` there too and rely on something earlier creating it.
+
+## 2026-12-06 — infra-validate: the generated roots need the registry too
+
+The first CI run after 7093371 still failed in "Terraform modules and Helm chart": the module pass was fixed, but the
+generated roots (AWS, Google, Cloudflare) kept `-plugin-dir`, so their `hashicorp/random` had to be in the cache.
+Locally it always was, from earlier runs; on CI the module pass installs `random` from the registry without caching it
+(the mirror config drops `TF_PLUGIN_CACHE_DIR`). The generated roots now use the same mirror CLI config
+(`initFromCache`). Reproduced locally by moving `random` out of the plugin cache: the full `pnpm infra:validate` then
+passes (exit 0). Lesson: to test a cache fix, run with the cache in CI's state, not the developer's.

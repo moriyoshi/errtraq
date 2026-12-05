@@ -126,6 +126,15 @@ function mirrorConfig(family, name) {
   );
   return file;
 }
+/**
+ * `terraform init` for a generated root: the family's provider, which the module pass has cached,
+ * from the cache; anything else (hashicorp/random) from the registry, as the cache may lack it.
+ */
+function initFromCache(target, family, name) {
+  run(["init", "-backend=false", "-input=false", "-no-color"], target, true, {
+    TF_CLI_CONFIG_FILE: mirrorConfig(family, name),
+  });
+}
 function cachedProvider(source, version, namespace = "hashicorp") {
   const directory = resolve(
     cache,
@@ -335,17 +344,7 @@ try {
         )
           throw new Error(`Sensitive value leaked into ${name}/${file}`);
       run(["fmt", "-check"], target);
-      run(
-        [
-          "init",
-          "-backend=false",
-          "-input=false",
-          "-no-color",
-          `-plugin-dir=${cache}`,
-        ],
-        target,
-        true,
-      );
+      initFromCache(target, families.aws, "aws");
       run(["validate", "-no-color"], target);
       const result = run(["test", "-json", "-verbose", "-no-color"], target);
       const state = result
@@ -385,17 +384,7 @@ try {
         `\nValidating generated ${name} with Google provider ${version}`,
       );
       run(["fmt", "-check"], target);
-      run(
-        [
-          "init",
-          "-backend=false",
-          "-input=false",
-          "-no-color",
-          `-plugin-dir=${cache}`,
-        ],
-        target,
-        true,
-      );
+      initFromCache(target, families.google, "google");
       run(["validate", "-no-color"], target);
       run(["test", "-no-color"], target);
     }
@@ -417,17 +406,7 @@ try {
         `\nValidating generated ${name} with Cloudflare provider ${version}`,
       );
       run(["fmt", "-check"], target);
-      run(
-        [
-          "init",
-          "-backend=false",
-          "-input=false",
-          "-no-color",
-          `-plugin-dir=${cache}`,
-        ],
-        target,
-        true,
-      );
+      initFromCache(target, families.cloudflare, "cloudflare");
       run(["validate", "-no-color"], target);
       run(["test", "-no-color"], target);
     }
