@@ -30,6 +30,10 @@ test("rejects a bad JWT and accepts the local one", async ({ page }) => {
   expect(
     await mascot.evaluate((img) => (img as HTMLImageElement).naturalWidth),
   ).toBeGreaterThan(0);
+  // No timestamps before sign-in, so no timestamp controls; the theme switch stays.
+  await expect(page.getByLabel("Time zone")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Relative" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Dark theme" })).toBeVisible();
   await page.getByLabel("JWT").fill("not-a-jwt");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toContainText("not accepted");
@@ -37,6 +41,7 @@ test("rejects a bad JWT and accepts the local one", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   // One organization and one project: both are selected automatically.
   await expect(page).toHaveURL(issuesUrl);
+  await expect(page.getByLabel("Time zone")).toBeVisible();
   // The product name is capitalized in the page title; the header shows the wordmark, named by
   // its <title>.
   await expect(page).toHaveTitle("Errtraq");

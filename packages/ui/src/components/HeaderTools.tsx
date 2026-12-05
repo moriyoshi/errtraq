@@ -1,4 +1,6 @@
-import { createSignal, For, onCleanup } from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
+import { authMode } from "../auth/config";
+import { token } from "../auth/session";
 import { SHORTCUT_HELP } from "../lib/shortcuts";
 import {
   applyTheme,
@@ -194,13 +196,18 @@ export function ShortcutHelp() {
   );
 }
 
-/** What the header adds: shortcut help, the timestamp format and zone, and the theme toggle. */
+/**
+ * What the header adds: shortcut help, the timestamp format and zone, and the theme toggle. The
+ * timestamp controls show only when signed in, as the sign-in page has no timestamps.
+ */
 export function HeaderTools() {
   return (
     <div class="header-tools">
       <ShortcutHelp />
-      <TimeFormatToggle />
-      <TimeZoneSelect />
+      <Show when={authMode === "proxy" || !!token()}>
+        <TimeFormatToggle />
+        <TimeZoneSelect />
+      </Show>
       <ThemeToggle />
     </div>
   );
