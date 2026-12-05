@@ -493,3 +493,10 @@ Open items found in JOURNAL entries that were not yet tracked here; each names i
 - [ ] GH-e: run the sign-in on Lambda, Cloud Run, Workers and Kubernetes: the secrets (`signin.github.clientSecret`, `signin.sealingKey`) reach the issuer through `ERRTRAQ_ISSUER_CONFIG` as rendered references, so check the rendering, the 3072-byte budget with realistic rules, Workers secrets, and the issuer's outbound HTTPS to GitHub (NAT on AWS with `nat: true`). Until then the user docs say only standalone is tested.
 - [ ] GH-f (opt-in): single-use sign-in codes on KV, together with D11's replay cache; an optional `VITE_ERRTRAQ_OIDC_LABEL` for the sign-in button text.
 - [ ] GH-g: a real GitHub App on standalone: confirm the app permissions each call needs (organization "Members: read", user "Email addresses: read", stated as unconfirmed in `docs/content/docs/auth/web-ui.mdx`) and the token endpoint's JSON answer with `Accept: application/json`.
+
+## Grafana follow-ups (2026-12-06, `.agents-docs/GRAFANA_PLAN.md`)
+
+- [ ] A project-wide event count over time (events-stats without a group-by) needs a per-project hourly counter in every store, written with the per-issue one; today it is refused (owner decision Q2).
+- [ ] The issue range means "last seen in [start, end)"; Sentry's means "had events in the range". Serving Sentry's meaning needs the per-issue hourly counters (issues with a non-zero bucket in the range), at most 31 days back.
+- [ ] Not checked against a real Grafana: whether the plugin interpolates dashboard variables into `projectIds` (the docs' example dashboard uses a literal id), and the example dashboard's import. `pnpm e2e:grafana` checks the queries through `/api/ds/query` only.
+- [ ] The organization events table refuses a filter that matches too few of the events its bounded walk may examine (5 walks); not exercised by a test (needs more than 5000 events).

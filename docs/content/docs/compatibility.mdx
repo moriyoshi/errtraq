@@ -15,6 +15,7 @@ Errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 | Request body encodings gzip, deflate and br | Supported |
 | Transactions, replays, profiles, sessions | Accepted and dropped (not stored) |
 | Issue and event read and update API under `/api/0/` | Minimal subset, in progress |
+| Grafana's Sentry data source (Issues, Events, per-issue Events Stats) | Supported, one project per query; see [Grafana](/docs/grafana) |
 | Releases, chunk upload, artifact bundles (`sentry-cli sourcemaps upload`, debug IDs) | Available |
 | JavaScript sourcemap symbolication (debug-ID artifact bundles) | Available |
 | Archiving old events to Iceberg | Supported on the standalone, AWS Lambda, Cloudflare Workers and Kubernetes platforms (not yet Cloud Run); queries read both tiers |

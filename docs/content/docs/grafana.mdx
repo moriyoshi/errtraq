@@ -1,0 +1,127 @@
+---
+title: Grafana
+description: Show Errtraq issues, events and per-issue event counts on Grafana dashboards with Grafana's official Sentry data source.
+---
+
+Errtraq answers the requests of Grafana's official **Sentry** data source plugin (`grafana-sentry-datasource`), so a
+dashboard can show issues, events and event counts over time with nothing Errtraq-specific installed in Grafana.
+Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Docker against `errtraq dev`).
+
+## Set up
+
+1. Install the plugin: in Grafana, Administration, Plugins, search for "Sentry", or start Grafana with
+   `GF_INSTALL_PLUGINS=grafana-sentry-datasource`.
+2. Mint a read-only token for the dashboard. Grafana keeps one fixed token and cannot renew it, so give it a lifetime
+   you are willing to rotate on, and raise the `errtraq` issuer's `maxLifetimeSec` to allow it (the default cap is 24
+   hours, the most 90 days; see [Errtraq-signed JWTs](/docs/auth/errtraq-keys)):
+
+   ```sh
+   pnpm exec errtraq token mint --key errtraq-keys/errtraq-private.jwk \
+     --stack stacks/my-stack.ts --org my-org --scope event:read --ttl 30d --subject grafana
+   ```
+
+3. Add a data source of type **Sentry**:
+
+   | Setting | Value |
+   | --- | --- |
+   | Sentry URL | Your Errtraq API origin, such as `https://errtraq.example.com` |
+   | Organization | The organization slug, such as `default` |
+   | Auth Token | The token from step 2 |
+
+   **Save & test** reports the number of projects it found. As a provisioning file:
+
+   ```yaml
+   apiVersion: 1
+   datasources:
+     - name: Errtraq
+       type: grafana-sentry-datasource
+       access: proxy
+       jsonData:
+         url: https://errtraq.example.com
+         orgSlug: my-org
+       secureJsonData:
+         authToken: $ERRTRAQ_GRAFANA_TOKEN
+   ```
+
+Pick exactly one project in each query: Errtraq answers one project at a time.
+
+## Query types
+
+| Query type | What Errtraq answers |
+| --- | --- |
+| **Issues** | The project's issues, at most 100 (the query's limit is honoured below that). The query takes `is:unresolved`, `is:resolved` or `is:ignored` and, on stores with a text index, free text. The dashboard's time range keeps issues **last seen** in it; Sentry keeps issues that had events in it, so an issue first seen before the range and still active after it is left out here. An environment filter is refused: Errtraq issues carry no environment. |
+| **Events** | The project's events in the time range, newest first (or oldest with ascending `timestamp`), at most 100. The query takes the issue page's filter grammar (`level:error`, `environment:production`, `release:1.*`, tags, `!key:value`) plus `issue:<id>`; the environment picker works. Columns: `id`, `title`, `message`, `timestamp`, `level`, `environment`, `release`, `issue`, `project`, `project.id`, `culprit`, `platform`, `event.type`, and any tag as `tags[key]` or its bare key. Aggregates such as `count()`, `user.*` columns and sorts other than `timestamp` are refused. |
+| **Events Stats** | `count()` **per issue**, from the per-issue hourly counters (stores with issue statistics): group by `issue` (series named by issue id) or `title`, the top 1 to 10 issues by count in the range, or one issue with `issue:<id>` and no group-by. Buckets are whole hours or longer: a shorter interval is widened. At most 31 days. A project-wide total (no group-by), other y-axes, other filters and environments are refused. |
+| Spans, Metrics, Stats | Not available: Errtraq stores no spans, sessions or usage outcomes. |
+
+A refused query shows Errtraq's reason in the panel, for example "A project-wide count is not supported; group by
+issue, or query one issue with issue:&lt;id&gt;". Nothing is answered approximately.
+
+## Example dashboard
+
+Import this in Grafana (Dashboards, New, Import) after replacing each `"1"` in `projectIds` with your project's id
+(the `id` field of `GET /api/0/organizations/<org>/projects/`), then choose the data source.
+
+```json
+{
+  "title": "Errtraq",
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": {
+    "list": [
+      { "name": "ds", "type": "datasource", "query": "grafana-sentry-datasource" }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Events per issue",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-sentry-datasource", "uid": "${ds}" },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "eventsStats",
+          "projectIds": ["1"],
+          "eventsStatsYAxis": ["count()"],
+          "eventsStatsGroups": ["title"],
+          "eventsStatsLimit": 5
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Unresolved issues",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-sentry-datasource", "uid": "${ds}" },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "issues",
+          "projectIds": ["1"],
+          "issuesQuery": "is:unresolved",
+          "issuesSort": "date",
+          "issuesLimit": 100
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Latest errors",
+      "gridPos": { "x": 0, "y": 16, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-sentry-datasource", "uid": "${ds}" },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "events",
+          "projectIds": ["1"],
+          "eventsQuery": "level:[error,fatal]",
+          "eventsFields": ["timestamp", "title", "level", "environment", "release", "issue"],
+          "eventsSort": "timestamp",
+          "eventsSortDirection": "desc",
+          "eventsLimit": 100
+        }
+      ]
+    }
+  ]
+}
+```

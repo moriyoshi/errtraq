@@ -1,7 +1,8 @@
 # Grafana: issues and events on dashboards (plan)
 
 Status: accepted 2026-12-06 (owner: "yes, go with the recommendations"): Q1 way A, Q2 counts per issue only,
-Q3 one project per query. Slices start at GF-a.
+Q3 one project per query. Done: GF-a (9d919bf), GF-b (654a861), GF-c (2cbdc64), GF-d (the Docker lane, docs page
+`docs/content/docs/grafana.mdx`); follow-ups in `TODO.md`.
 
 ## 1. Goal
 

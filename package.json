@@ -44,6 +44,7 @@
     "test:libsql-workers": "node scripts/libsql-workers/run.mjs",
     "test:supabase": "node scripts/test-supabase.mjs",
     "e2e:alerts": "pnpm build && node scripts/e2e-alerts.mjs",
+    "e2e:grafana": "pnpm build && node scripts/e2e-grafana.mjs",
     "verify:packaging": "node scripts/verify-packaging.mjs",
     "docs:dev": "pnpm --filter @moriyoshi/errtraq-docs dev",
     "docs:build": "pnpm --filter @moriyoshi/errtraq-docs build",

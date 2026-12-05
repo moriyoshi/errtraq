@@ -641,3 +641,20 @@ Locally it always was, from earlier runs; on CI the module pass installs `random
 (the mirror config drops `TF_PLUGIN_CACHE_DIR`). The generated roots now use the same mirror CLI config
 (`initFromCache`). Reproduced locally by moving `random` out of the plugin cache: the full `pnpm infra:validate` then
 passes (exit 0). Lesson: to test a cache fix, run with the cache in CI's state, not the developer's.
+
+## 2026-12-06 — Grafana through the official Sentry data source (GF-a to GF-d)
+
+Owner decisions (GRAFANA_PLAN.md): answer `grafana-sentry-datasource` rather than write a plugin; event counts per issue
+only; one project per query. Non-obvious facts from the plugin's source (main, 2.2.12), all confirmed by `pnpm
+e2e:grafana` against Grafana 11.6:
+
+- The Issues query always sends `limit=10000` and never pages; Errtraq's strict 1..100 page size made every issue panel
+  a 400. The organization routes now accept up to 10000 and serve 100, as Sentry does.
+- It sends `start`/`end` as `2006-01-02T15:04:05` with no zone (UTC); `Date.parse` reads that in the server's local
+  zone, so every route now appends `Z` to a zone-less time. Caught by the replay test only on a machine not in UTC.
+- events-stats is parsed by a generic walker: every object with a `data` array is a series named by its key path,
+  `order` and `start`/`end` are ignored, timestamps are Unix seconds, each cell must be `[{"count": n}]` (an empty
+  inner array panics the plugin), and every series reuses the first series' timestamps, so all series must be aligned.
+- Errors reach the panel as `<status> <detail>` from a `{"detail": ...}` body, so refusals are readable in Grafana.
+- `GF_INSTALL_PLUGINS="grafana-sentry-datasource 2.2.12"` installs the pinned plugin on Grafana 11.6; the container
+  reaches `errtraq dev` (bound to 0.0.0.0 for the run) through `--add-host host.docker.internal:host-gateway` on Colima.

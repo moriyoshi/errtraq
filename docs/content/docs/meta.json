@@ -18,6 +18,8 @@
     "cloudflare",
     "kubernetes",
     "supabase",
+    "---Integrations---",
+    "grafana",
     "---Reference---",
     "adapters",
     "cli"

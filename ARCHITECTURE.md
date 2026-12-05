@@ -469,7 +469,12 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
    in direct mode call atomic `store.recordEvent(occurrence, event)` (a redelivered event returns `inserted: false` and is dropped). Grouped mode hands normalized records to the issue-keyed stage below. With an `alerts` stack section the role that learns a transition evaluates the project's alert rules inline (see [Alerts](#alerts-m7a)).
 3. **API app** — Sentry-compatible subset under `/api/0/`: what sentry-cli needs (auth token
    check, chunk-upload, artifact bundle assemble, releases CRUD/finalize/deploys) plus
-   issue/event list/get/update for a later UI.
+   issue/event list/get/update for a later UI. It also answers Grafana's official Sentry data source
+   (GF-a to GF-d, `.agents-docs/GRAFANA_PLAN.md`): the organization issue list (Sentry's `limit=10000` served as
+   100, zone-less times read as UTC), a Discover-style events table (`/organizations/{org}/events/`: one project,
+   fixed columns and tags, the events filter grammar) and `events-stats` as `count()` per issue from the per-issue
+   hourly counters. What it cannot answer exactly (a project-wide count, aggregates, other y-axes) is refused with a
+   `detail` the panel shows.
 4. **Cron** — archival, retention of raw envelopes, release-artifact GC.
 
 Normalization promotes top-level `server_name` and browser, OS and runtime context names into
@@ -1842,6 +1847,7 @@ emulator or container and prints `SKIP` when the dependency (usually Docker) is 
 | Archive | `pnpm e2e:archive` | archival, federated query and erasure against Lakekeeper and winterbaume |
 | Web UI | `pnpm e2e:ui` | the Playwright cases of the UI against a built standalone stack (the GCP and Cloudflare lanes run their own UI cases) |
 | Keycloak | `pnpm e2e:keycloak` | the built UI and API against a real Keycloak in Docker: Authorization Code + PKCE through its login form, sign-out through its end-session endpoint, a user with no grant (403), and client-credentials Bearer checks (accepted, no audience, changed signature) |
+| Grafana | `pnpm e2e:grafana` | a pinned Grafana with the official Sentry data source in Docker, provisioned against `errtraq dev`: Save & test, the Issues, Events and Events Stats queries through Grafana's query API, and a refused query's detail reaching the panel |
 | Alerts | `pnpm e2e:alerts` | the real SDK end to end: a new-issue and a regression alert reach a local signed receiver |
 | Kubernetes | `ERRTRAQ_K8S_CONTEXT=<ctx> ERRTRAQ_K8S_IMAGE_LOAD=<docker-shared\|kind\|k3d\|registry> pnpm test:k8s-emulated` | the Helm chart with the quick-start subcharts and an S3-compatible store in a run-named namespace of a local cluster: rollout, the bootstrap Job and the pre-upgrade hook, the real SDK through port-forwards, a consumer killed mid-run losing no event, and one run of each CronJob. SKIPs unless a context is configured; never uses the current kubectl context |
 | Infra | `pnpm infra:validate`, `infra:mutate` | `terraform validate` of every generated root (AWS, Google, Cloudflare, with and without alerts) and the mutation tests of the security contract |
