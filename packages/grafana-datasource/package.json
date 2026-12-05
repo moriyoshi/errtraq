@@ -1,0 +1,14 @@
+{
+  "name": "@moriyoshi/errtraq-grafana-datasource",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Errtraq's Grafana data source plugin: a Go backend (pkg/) and, from GP-b, its editors.",
+  "scripts": {
+    "test:go": "go test ./...",
+    "build:backend": "go build -o dist/gpx_errtraq ./pkg"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  }
+}
