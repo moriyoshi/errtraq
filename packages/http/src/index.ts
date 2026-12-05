@@ -9,4 +9,5 @@ export * from "./issuer-app.js";
 export * from "./jwt.js";
 export * from "./public-url.js";
 export * from "./role-workers.js";
+export * from "./signin-app.js";
 export * from "./static-ui.js";

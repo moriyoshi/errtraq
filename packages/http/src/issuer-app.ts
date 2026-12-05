@@ -14,6 +14,7 @@ import {
   type ClientAuthResult,
 } from "./client-auth.js";
 import type { ClientCertificate } from "./client-cert-auth.js";
+import { createSigninApp } from "./signin-app.js";
 
 /** Largest form body the token endpoint reads. */
 const MAX_BODY_BYTES = 8 * 1024;
@@ -29,7 +30,7 @@ export interface IssuerAppOptions {
   audience: string;
   /** Defaults to what the settings' client entries call for. */
   authenticators?: readonly ClientAuthenticator[];
-  /** Reaches STS for the `aws-iam` method (the issuer's only outbound call); replaced in tests. */
+  /** Reaches STS for the `aws-iam` method and GitHub for the sign-in; replaced in tests. */
   fetch?: typeof fetch;
   /**
    * The mTLS source (design section 4.4.1): the verified client certificate of this request, taken
@@ -114,7 +115,8 @@ function payloadClaim(token: string, name: string): string | undefined {
  * The token issuer (design sections 6 to 8): an OAuth 2.0 token endpoint for machine clients
  * (`client_credentials` with `private_key_jwt`), the signer's JWKS and RFC 8414 metadata. Web
  * standard APIs only. No CORS, cookies, redirects or HTML: browsers are not clients (decision D8:
- * a single-page app's own backend calls this and hands the token on).
+ * a single-page app's own backend calls this and hands the token on). The one exception is the
+ * opt-in GitHub sign-in for the web UI (decision D14), confined to its own routes under `/signin`.
  *
  * TODO(TI-c): the Lambda, Cloud Run and Cloudflare roles mount this same app on their own origins.
  */
@@ -337,6 +339,20 @@ export function createIssuerApp(options: IssuerAppOptions): Hono {
         : {}),
     });
   });
+  if (settings.signin)
+    app.route(
+      "/signin",
+      createSigninApp({
+        settings: settings.signin,
+        publicUrl: settings.publicUrl,
+        signer,
+        issuer: options.issuer,
+        audience: options.audience,
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(logger ? { logger } : {}),
+        now,
+      }),
+    );
   // Nothing else is served: no UI, no health detail beyond liveness.
   app.get("/health", (c) => c.json({ status: "ok" }));
   return app;

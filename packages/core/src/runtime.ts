@@ -38,6 +38,8 @@ export * from "./rate-rejection.js";
 export * from "./record-handler.js";
 export * from "./recover-ingest.js";
 export * from "./retention.js";
+export * from "./sealed.js";
+export * from "./signin-settings.js";
 export * from "./stack-model.js";
 export * from "./stats.js";
 export * from "./subject-index.js";

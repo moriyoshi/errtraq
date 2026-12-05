@@ -1487,6 +1487,18 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   carry. A key rotation is a second signer and both keys in the list.
 * **Cloudflare** has no KMS: the signer is `signer-secret` over a Worker secret declared on the issuer Worker's script
   only. This is weaker custody (the issuing code can read the key) and is documented as such.
+* **GitHub sign-in for the web UI (GH, opt-in).** The one human-facing part (decision D14 narrows D3):
+  `tokenIssuer.signin` mounts a minimal OpenID provider at `{publicUrl}/signin` (discovery, `authorize`, a GitHub
+  `callback`, `token`; CORS for the configured UI origins only), so the UI signs in with its ordinary OIDC client and
+  `VITE_ERRTRAQ_OIDC_ISSUER={publicUrl}/signin`. The issuer signs in with a GitHub App (client secret and PKCE),
+  reads the user, the primary verified email and only the organization and team memberships its rules name, and
+  turns them into one organization and its scopes (`resolveSignin`: union within one organization, no match or two
+  organizations refused). It issues an ordinary Errtraq access token (`sub` `github:<id>`, plus `name`, `email`,
+  `preferred_username` for display; 8 hours by default) and an ID token carrying the UI's `nonce`, so the API is
+  unchanged. Stateless: the UI's request crosses GitHub's round trip AES-GCM sealed (`sealingKey`) in GitHub's
+  `state` and bound to the browser by a `__Host-` cookie, and the authorization code is a sealed, PKCE-bound value
+  that lives 60 s (not single-use without a store). The GitHub token is dropped in the callback. The machine
+  endpoints keep their rules. Plan and remaining slices: `.agents-docs/GITHUB_SIGNIN_PLAN.md`.
 
 ### Deployed bootstrap
 
