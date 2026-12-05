@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTheme,
+  choiceFor,
   loadTheme,
   parseTheme,
   resolveTheme,
@@ -33,6 +34,13 @@ describe("theme", () => {
     expect(resolveTheme("system", false)).toBe("light");
     expect(resolveTheme("light", true)).toBe("light");
     expect(resolveTheme("dark", false)).toBe("dark");
+  });
+
+  it("stores the system's own theme as following the system", () => {
+    expect(choiceFor("dark", true)).toBe("system");
+    expect(choiceFor("light", false)).toBe("system");
+    expect(choiceFor("light", true)).toBe("light");
+    expect(choiceFor("dark", false)).toBe("dark");
   });
 
   it("accepts only the known choices", () => {

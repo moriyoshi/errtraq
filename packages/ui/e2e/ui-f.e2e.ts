@@ -277,7 +277,7 @@ test("the settings page shows the server's DSN with a copy button and SDK snippe
   );
 });
 
-test("dark mode: the toggle sets data-theme and survives a reload", async ({
+test("dark mode: two icon buttons, the system theme by default, a choice survives a reload", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" });
@@ -289,28 +289,30 @@ test("dark mode: the toggle sets data-theme and survives a reload", async ({
         getComputedStyle(document.body.parentElement as Element)
           .backgroundColor,
     );
+  const lightButton = page.getByRole("button", { name: "Light theme" });
+  const darkButton = page.getByRole("button", { name: "Dark theme" });
+  // Nothing stored: the system's theme, shown as pressed, and it follows a system change.
   await expect(html).not.toHaveAttribute("data-theme", /.+/);
+  await expect(lightButton).toHaveAttribute("aria-pressed", "true");
   const light = await background();
-  await page.getByRole("button", { name: "Dark" }).click();
-  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(darkButton).toHaveAttribute("aria-pressed", "true");
   const dark = await background();
   expect(dark).not.toBe(light);
+  // An explicit light choice wins over a dark system, and survives a reload.
+  await lightButton.click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  expect(await background()).toBe(light);
   await page.reload();
-  await expect(html).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByRole("button", { name: "Dark" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  expect(await background()).toBe(dark);
-  // System follows the browser: a dark system gets the dark palette without data-theme.
-  await page.getByRole("button", { name: "System" }).click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(lightButton).toHaveAttribute("aria-pressed", "true");
+  // Picking the system's own theme goes back to following the system.
+  await darkButton.click();
   await expect(html).not.toHaveAttribute("data-theme", /.+/);
-  expect(await background()).toBe(light);
-  await page.emulateMedia({ colorScheme: "dark" });
   expect(await background()).toBe(dark);
-  // An explicit light choice wins over a dark system.
-  await page.getByRole("button", { name: "Light" }).click();
+  await page.emulateMedia({ colorScheme: "light" });
   expect(await background()).toBe(light);
+  await expect(lightButton).toHaveAttribute("aria-pressed", "true");
 });
 
 test("timestamps are ISO 8601 by default, relative on request, and the choice survives a reload", async ({

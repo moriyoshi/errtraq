@@ -7,14 +7,19 @@ import {
 
 export type ThemeChoice = "system" | "light" | "dark";
 export const THEME_KEY = "errtraq.theme";
-export const THEME_CHOICES: readonly ThemeChoice[] = [
-  "system",
-  "light",
-  "dark",
-];
-
 export function parseTheme(value: unknown): ThemeChoice {
   return value === "light" || value === "dark" ? value : "system";
+}
+
+/**
+ * What to store when the user picks light or dark: the theme the system already uses means
+ * "follow the system" again, so the two-button switch needs no third button for it.
+ */
+export function choiceFor(
+  picked: "light" | "dark",
+  systemDark: boolean,
+): ThemeChoice {
+  return picked === (systemDark ? "dark" : "light") ? "system" : picked;
 }
 
 /** The theme actually shown for a choice, given the system preference. */

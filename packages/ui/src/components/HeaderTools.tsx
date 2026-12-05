@@ -1,10 +1,11 @@
-import { createSignal, For } from "solid-js";
+import { createSignal, For, onCleanup } from "solid-js";
 import { SHORTCUT_HELP } from "../lib/shortcuts";
 import {
   applyTheme,
+  choiceFor,
   loadTheme,
+  resolveTheme,
   saveTheme,
-  THEME_CHOICES,
   type ThemeChoice,
 } from "../lib/theme";
 import {
@@ -20,21 +21,43 @@ import {
   timeZoneChoice,
 } from "../lib/time-settings";
 import { useShortcuts } from "../lib/use-shortcuts";
-
-const LABELS: Record<ThemeChoice, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+import { Icon } from "./Icons";
 
 // Applied when this module loads, before the first render, so a stored choice does not flash the
 // system theme (the CSP forbids an inline script in index.html for the same purpose).
 if (typeof document !== "undefined") applyTheme(loadTheme());
 
-/** System / light / dark, remembered in localStorage (best effort). */
+const THEME_OPTIONS = [
+  { theme: "light", label: "Light theme", icon: "lightMode" },
+  { theme: "dark", label: "Dark theme", icon: "darkMode" },
+] as const;
+
+/** Whether the system prefers dark, kept current as the system setting changes. */
+function systemPrefersDark() {
+  const query =
+    typeof matchMedia === "undefined"
+      ? undefined
+      : matchMedia("(prefers-color-scheme: dark)");
+  const [dark, setDark] = createSignal(query?.matches ?? false);
+  if (query) {
+    const update = (e: MediaQueryListEvent) => setDark(e.matches);
+    query.addEventListener("change", update);
+    onCleanup(() => query.removeEventListener("change", update));
+  }
+  return dark;
+}
+
+/**
+ * Light and dark, as two icon buttons; the one in effect is pressed. With nothing stored the
+ * theme follows the system, and picking the system's own theme goes back to following it.
+ * Remembered in localStorage (best effort).
+ */
 export function ThemeToggle() {
   const [choice, setChoice] = createSignal<ThemeChoice>(loadTheme());
-  const pick = (next: ThemeChoice) => {
+  const systemDark = systemPrefersDark();
+  const shown = () => resolveTheme(choice(), systemDark());
+  const pick = (picked: "light" | "dark") => {
+    const next = choiceFor(picked, systemDark());
     setChoice(next);
     saveTheme(next);
     applyTheme(next);
@@ -42,14 +65,21 @@ export function ThemeToggle() {
   return (
     <fieldset class="toggle theme-toggle">
       <legend class="sr-only">Colour theme</legend>
-      <For each={THEME_CHOICES}>
+      <For each={THEME_OPTIONS}>
         {(option) => (
           <button
             type="button"
-            aria-pressed={choice() === option}
-            onClick={() => pick(option)}
+            class="icon-btn"
+            aria-label={option.label}
+            aria-pressed={shown() === option.theme}
+            title={
+              choice() === "system" && shown() === option.theme
+                ? `${option.label} (following the system)`
+                : option.label
+            }
+            onClick={() => pick(option.theme)}
           >
-            {LABELS[option]}
+            <Icon name={option.icon} />
           </button>
         )}
       </For>
