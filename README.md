@@ -1,6 +1,6 @@
 # Errtraq
 
-<p align="center"><img src="assets/mascot-and-text.svg" width="400" /></p>
+<p align="center"><img src="assets/mascot-and-text.webp" width="400" /></p>
 
 A Sentry-compatible, serverless-first issue tracker. Existing Sentry SDKs point at an Errtraq DSN unchanged. Every
 backing service (active store, queue, blob store, archive, compute platform) is a pluggable adapter behind a port, and
