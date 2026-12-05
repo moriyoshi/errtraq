@@ -180,6 +180,9 @@ test("keyboard: Enter opens the issue, [ and ] move between events, r resolves i
   await page.keyboard.press("[");
   await expect(page).not.toHaveURL(new RegExp(`event=${latest}`));
   await expect(dialog).toBeVisible();
+  // The modal keeps showing the latest event (which has no newer one) until the older one
+  // arrives, and ] does nothing until then: wait for the Newer link.
+  await expect(dialog.getByRole("link", { name: "Newer" })).toBeVisible();
   await page.keyboard.press("]");
   await expect(page).toHaveURL(new RegExp(`event=${latest}`));
   await expect(dialog.getByRole("link", { name: "Older" })).toBeVisible();
