@@ -148,6 +148,13 @@
     "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_DATABASE_URL\")) }}"
   },
   {
+    "name": "mysql-shared-database-secret-for-every-workload",
+    "fixture": "mysql-roles",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- range $name := .workload.secrets }}",
+    "replace": "{{- range $name := (concat .workload.secrets (list \"ERRTRAQ_DATABASE_URL\")) }}"
+  },
+  {
     "name": "archive-irsa-annotation-dropped",
     "fixture": "archive",
     "file": "templates/_helpers.tpl",

@@ -590,3 +590,16 @@ two touched the same files; Claude reviewed and committed each.
 - The contract-level assertion lives in the archival suite (every manifest key put during a run matches
   `[A-Za-z0-9._/-]` and attributes to its project), which runs on every active store, rather than behind
   `asciiKeysOnly` (a blob-store contract option that only skips the non-ASCII ordering case).
+
+## 2026-12-05 — MySQL secret-role roots and helm-check coverage
+
+- helm-check's chart mutation `shared-database-secret-for-every-workload` is also caught by the older "secretKeyRef set differs from
+  values" assertion, so a green mutation run does not prove `assertRoleUsers` works. Importing `helm-check.mjs` runs the whole check,
+  so the function moved to `scripts/helm-role-users.mjs` and `scripts/helm-check.test.mjs` drives it with hand-made pods (both
+  engines, each failure message). A fixture's `roleUsers` engine also asserts the other engine's names are absent, since the role
+  checks pass vacuously on a release without role credentials.
+- The AWS root for the Postgres secret roles had no independent secret-read assertion (only the view-derived `expected_secret_reads`);
+  `aws-mysql-roles` and `postgres-secret-roles` now share one in `infra-roots.mjs` (`SECRET_ROLE_ROOTS`), compared as sets because
+  the module's order follows the binding order. Mutation operations are shared between engines (`roleSecret` in `infra-mutate.mjs`,
+  prefix `pg-` or `mysql-`); `INFRA_MUTATE_ID='mysql-secret|pg-secret' pnpm infra:mutate` runs just these 24 (24 of 24 detected).
+- Shell pitfall: `pnpm --filter <pkg> test` printed nothing here (and wrote no snapshot); `npx vitest run <file>` from the root worked.

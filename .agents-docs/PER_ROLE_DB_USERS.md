@@ -287,9 +287,12 @@ narrowed, and re-running bootstrap never re-grants a user that left the function
   `mysql-secret-roles.integration.test.ts` (`pnpm test:mysql`: the bootstrap against a real server, matrices read from `information_schema`,
   the role's own login with the URI's password, nothing beyond `USAGE` globally, convergence and a changed shape, a rotated URI not changing the
   password, operator-created users, `user-missing` and `same-as-owner`); `packages/platforms/kubernetes/src/values.test.ts` (the Kubernetes
-  values and README for a MySQL stack). Not added: generated Terraform roots and mutations for the two examples (`scripts/infra-roots.mjs`,
-  `infra-gcp-roots.mjs`, `infra-mutations.json` carry the Postgres ones), and the `scripts/helm-check.mjs` `assertRoleUsers` check, which looks
-  for `ERRTRAQ_POSTGRES_SECRET*` only.
+  values and README for a MySQL stack). Added 2026-12-05: generated Terraform roots `aws-mysql-roles` and `gcp-mysql-roles` (`scripts/infra-roots.mjs`,
+  `infra-gcp-roots.mjs`) with an independent per-function secret-read assertion each, six mutations per root in `infra-mutations.json`
+  (`mysql-secret-*`, `gcp-mysql-secret-*`; the operations are shared with the Postgres ones through `roleSecret` in `infra-mutate.mjs`), and the
+  Kubernetes example `stacks/kubernetes-mysql.ts` (golden values `generated-mysql.values.yaml`, helm-check fixture `mysql-roles`).
+  `assertRoleUsers` moved to `scripts/helm-role-users.mjs` and judges `ERRTRAQ_POSTGRES_SECRET*` and `ERRTRAQ_MYSQL_SECRET*` separately
+  (unit-tested in `scripts/helm-check.test.mjs`); a fixture's `roleUsers` engine must be the only one rendered.
 - Unproven: Lambda and Cloud Run IAM evaluation of the per-function secret grants (as for Postgres), and a managed MySQL (RDS, Cloud SQL) whose
   user may not hold `CREATE USER` or `GRANT OPTION` the way a self-managed owner can.
 

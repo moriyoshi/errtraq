@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
 import archiveStack from "../../../../stacks/kubernetes-archive.ts";
 import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
+import mysqlStack from "../../../../stacks/kubernetes-mysql.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
 import { generateKubernetes, kubernetesValues } from "./values.js";
 import { toYaml } from "./yaml.js";
@@ -31,6 +32,14 @@ describe("values generator", () => {
     });
     await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
       `${fixtures}/generated-shared.values.yaml`,
+    );
+  });
+  it("matches the golden values of the MySQL per-role stack (also the chart's ci fixture)", async () => {
+    const { files } = generateKubernetes(resolveStack(mysqlStack), {
+      imageDigest: digest,
+    });
+    await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
+      `${fixtures}/generated-mysql.values.yaml`,
     );
   });
   it("matches the golden values of the stack with the token issuer", async () => {

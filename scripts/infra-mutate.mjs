@@ -365,6 +365,15 @@ try {
     const path = resolve(target, "main.tf.json");
     const main = JSON.parse(readFileSync(path, "utf8"));
     const platform = main.module.platform;
+    // [shared binding name, the owner's secret (bootstrap's), the named role's secret, its binding
+    // name] of a per-role database user root, for the engine the operation prefix names.
+    const roleSecret = (operation, role) => {
+      const engine = operation.startsWith("mysql-") ? "MYSQL" : "POSTGRES";
+      const shared = `ERRTRAQ_${engine}_SECRET`;
+      const name = role ? `${shared}_${role}` : undefined;
+      const secrets = platform.functions.bootstrap.secrets;
+      return [shared, secrets[shared], name && secrets[name], name];
+    };
     switch (mutation.operation) {
       case "rate-drop-api-kv-policy":
       case "rate-drop-record-kv-policy":
@@ -426,36 +435,50 @@ try {
         platform.functions.ingest.secret_reads.push(admin[name]);
         break;
       }
-      // Per-role database users: a function's own credential and nothing else.
-      case "pg-secret-owner-to-ingest": {
-        const owner =
-          platform.functions.bootstrap.secrets.ERRTRAQ_POSTGRES_SECRET;
+      // Per-role database users: a function's own credential and nothing else. The Postgres and
+      // MySQL secret modes name their bindings alike (ERRTRAQ_<ENGINE>_SECRET[_<ROLE>]).
+      case "pg-secret-owner-to-ingest":
+      case "mysql-secret-owner-to-ingest": {
+        const [shared, owner] = roleSecret(mutation.operation);
         if (!owner) throw new Error("Owner secret mutation target missing");
-        platform.functions.ingest.secrets.ERRTRAQ_POSTGRES_SECRET = owner;
+        platform.functions.ingest.secrets[shared] = owner;
         platform.functions.ingest.secret_reads.push(owner);
         break;
       }
       case "pg-secret-owner-read-for-ingest":
-        platform.functions.ingest.secret_reads.push(
-          platform.functions.bootstrap.secrets.ERRTRAQ_POSTGRES_SECRET,
-        );
+      case "mysql-secret-owner-read-for-ingest": {
+        const [, owner] = roleSecret(mutation.operation);
+        if (!owner) throw new Error("Owner secret mutation target missing");
+        platform.functions.ingest.secret_reads.push(owner);
         break;
+      }
       case "pg-secret-other-role-read-for-ingest":
-        platform.functions.ingest.secret_reads.push(
-          platform.functions.api.secrets.ERRTRAQ_POSTGRES_SECRET_API,
-        );
+      case "mysql-secret-other-role-read-for-ingest": {
+        const [, , other] = roleSecret(mutation.operation, "API");
+        if (!other)
+          throw new Error("Other role secret mutation target missing");
+        platform.functions.ingest.secret_reads.push(other);
         break;
+      }
       case "pg-secret-other-role-env-to-ingest":
-        platform.functions.ingest.secrets.ERRTRAQ_POSTGRES_SECRET_API =
-          platform.functions.api.secrets.ERRTRAQ_POSTGRES_SECRET_API;
+      case "mysql-secret-other-role-env-to-ingest": {
+        const [, , other, name] = roleSecret(mutation.operation, "API");
+        if (!other)
+          throw new Error("Other role secret mutation target missing");
+        platform.functions.ingest.secrets[name] = other;
         break;
+      }
       case "pg-secret-drop-own-read":
+      case "mysql-secret-drop-own-read":
         platform.functions.ingest.secret_reads = [];
         break;
       case "pg-secret-bootstrap-drops-role":
-        delete platform.functions.bootstrap.secrets
-          .ERRTRAQ_POSTGRES_SECRET_CRON;
+      case "mysql-secret-bootstrap-drops-role": {
+        const [, , other, name] = roleSecret(mutation.operation, "CRON");
+        if (!other) throw new Error("Role secret mutation target missing");
+        delete platform.functions.bootstrap.secrets[name];
         break;
+      }
       case "pg-iam-ingest-owner-policy":
       case "pg-iam-ingest-other-role-policy": {
         const replacement =

@@ -49,6 +49,8 @@ export const gcpFixtures = {
   // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secret Manager connection
   // string per role, each service reading only its own; the owner's for bootstrap alone.
   "gcp-postgres-roles": await load("gcp-postgres-roles.ts"),
+  // The same for MySQL: `mysql://` URIs in Secret Manager, one per role.
+  "gcp-mysql-roles": await load("gcp-mysql-roles.ts"),
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
@@ -381,9 +383,12 @@ export function prepareGcpRoot(parent, name, version) {
   mkdirSync(resolve(target, "tests"), { recursive: true });
   // Independent of the deployment view: with per-role database users each service may access
   // its own role's secret only, and the owner's belongs to bootstrap alone.
-  const roleSecretAssertion =
-    name === "gcp-postgres-roles"
-      ? `  assert {
+  const roleSecretEngine = {
+    "gcp-postgres-roles": "postgres",
+    "gcp-mysql-roles": "mysql",
+  }[name];
+  const roleSecretAssertion = roleSecretEngine
+    ? `  assert {
     condition = jsonencode(module.platform.test_secret_reads) == jsonencode({
 ${view.functions
   .map((fn) => {
@@ -392,7 +397,8 @@ ${view.functions
       : [fn.roles[0]];
     const names = secrets
       .map(
-        (role) => `projects/example-project/secrets/errtraq-postgres-${role}`,
+        (role) =>
+          `projects/example-project/secrets/errtraq-${roleSecretEngine}-${role}`,
       )
       .sort();
     return `      ${JSON.stringify(fn.id)} = ${JSON.stringify(names)}`;
@@ -403,7 +409,7 @@ ${view.functions
     error_message = "Each service may access its own role's database secret only; the owner's secret only the bootstrap service."
   }
 `
-      : "";
+    : "";
   // M7g2b: the archive service reads, writes and deletes the warehouse bucket and may invoke the
   // catalog; the API only reads the bucket and invokes the catalog (the invoker is part of `read`,
   // since every read goes through the catalog); no other service touches either.

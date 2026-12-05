@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertRoleUsers, ROLE_USER_ENGINES } from "./helm-role-users.mjs";
 import { parseYaml, parseYamlDocuments } from "./helm-yaml.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -47,11 +48,20 @@ const fixtures = [
     name: "split",
     files: ["generated-split", "overlay-production"],
     production: true,
+    roleUsers: "POSTGRES",
   },
   {
     name: "shared",
     files: ["generated-shared", "overlay-production"],
     production: true,
+  },
+  // Per-role database users on MySQL (stacks/kubernetes-mysql.ts): the same split release as
+  // `split`, with ERRTRAQ_MYSQL_SECRET_<ROLE> in place of the PostgreSQL names (assertRoleUsers).
+  {
+    name: "mysql-roles",
+    files: ["generated-mysql", "overlay-production"],
+    production: true,
+    roleUsers: "MYSQL",
   },
   { name: "quickstart", files: ["quickstart"], production: false },
   // The same quick start with an unauthenticated NATS server (nats.auth.enabled=false, development
@@ -242,7 +252,7 @@ const render = (files, dir = chart) =>
   );
 
 /** Assertions over the rendered objects of one fixture; returns the list of failures. */
-export function assertRendered(text, valuesFiles, { production }) {
+export function assertRendered(text, valuesFiles, { production, roleUsers }) {
   const failures = [];
   const fail = (message) => failures.push(message);
   const objects = parseYamlDocuments(text).filter(Boolean);
@@ -347,6 +357,22 @@ export function assertRendered(text, valuesFiles, { production }) {
     }
   }
   failures.push(...assertRoleUsers({ pods, podOf, values }));
+  // A fixture that names its store engine must render that engine's per-role credentials and no
+  // other engine's (the checks above are vacuous on a release without role users).
+  if (roleUsers) {
+    for (const engine of ROLE_USER_ENGINES) {
+      const dedicated = new RegExp(`^ERRTRAQ_${engine}_SECRET_[A-Z]+$`);
+      const rendered = pods.some((item) =>
+        podOf(item).spec.containers.some((c) =>
+          (c.env ?? []).some((e) => dedicated.test(e.name)),
+        ),
+      );
+      if (rendered !== (engine === roleUsers))
+        fail(
+          `${engine} role credentials are ${rendered ? "rendered" : "missing"} in a ${roleUsers} release`,
+        );
+    }
+  }
   failures.push(...assertNatsAuth({ objects, values, byKind, pods, podOf }));
   const sharedAnnotations = values.serviceAccount?.annotations ?? {};
   const issuerAnnotations = values.issuer?.serviceAccount?.annotations ?? {};
@@ -718,12 +744,6 @@ export function assertArchive({ objects, values, byKind, pods, podOf }) {
   return failures;
 }
 /**
- * Per-role database users: a pod that has a credential of its own (`ERRTRAQ_POSTGRES_SECRET_<ROLE>`)
- * must not also hold the shared one (`ERRTRAQ_POSTGRES_SECRET`, the schema owner), neither as the
- * identifier nor as the Secret key. Only the bootstrap workload may hold both (it provisions the
- * users) and it must then hold every role credential.
- */
-/**
  * The quick-start NATS server and the credential it implies (nats.auth.enabled). Authenticated
  * (the default): the server is started with --auth from a Secret reference. Opted out
  * (`enabled: false`, development only): no --auth, no credential env, no Secret reference on the
@@ -774,49 +794,6 @@ export function assertNatsAuth({ values, byKind, pods, podOf }) {
   return failures;
 }
 
-export function assertRoleUsers({ pods, podOf, values }) {
-  const failures = [];
-  const bootstrap = values.bootstrap?.workload;
-  const envOf = (item) =>
-    podOf(item).spec.containers.flatMap((c) => c.env ?? []);
-  const sharedKeys = new Set(
-    pods
-      .flatMap(envOf)
-      .filter((e) => e.name === "ERRTRAQ_POSTGRES_SECRET" && e.value)
-      .map((e) => e.value),
-  );
-  const dedicated = (env) =>
-    env.filter((e) => /^ERRTRAQ_POSTGRES_SECRET_[A-Z]+$/.test(e.name));
-  const allDedicated = new Set(
-    pods.flatMap((item) => dedicated(envOf(item)).map((e) => e.name)),
-  );
-  for (const item of pods) {
-    const label = `${item.kind}/${item.metadata.name}`;
-    const env = envOf(item);
-    const own = dedicated(env);
-    if (!own.length) continue;
-    const component =
-      podOf(item).metadata.labels["app.kubernetes.io/component"];
-    if (component === bootstrap) {
-      for (const name of allDedicated)
-        if (!own.some((e) => e.name === name))
-          failures.push(`${label}: the bootstrap pod lacks ${name}`);
-      continue;
-    }
-    if (env.some((e) => e.name === "ERRTRAQ_POSTGRES_SECRET"))
-      failures.push(
-        `${label}: holds a role database credential and the shared one`,
-      );
-    for (const entry of env)
-      if (entry.valueFrom?.secretKeyRef && sharedKeys.has(entry.name))
-        failures.push(
-          `${label}: receives the shared database Secret key ${entry.name} next to its own role credential`,
-        );
-    if (own.length > 1)
-      failures.push(`${label}: holds several role database credentials`);
-  }
-  return failures;
-}
 /**
  * The token issuer, only when the stack has the role: its own Deployment and Service, its own host,
  * its signing Secret and settings in that pod alone, nothing of the backing services, egress of its

@@ -3958,6 +3958,36 @@
     "operation": "pg-secret-bootstrap-drops-role"
   },
   {
+    "id": "mysql-secret-owner-to-ingest",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-owner-to-ingest"
+  },
+  {
+    "id": "mysql-secret-owner-read-for-ingest",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-owner-read-for-ingest"
+  },
+  {
+    "id": "mysql-secret-other-role-read-for-ingest",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-other-role-read-for-ingest"
+  },
+  {
+    "id": "mysql-secret-other-role-env-to-ingest",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-other-role-env-to-ingest"
+  },
+  {
+    "id": "mysql-secret-drop-own-read",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-drop-own-read"
+  },
+  {
+    "id": "mysql-secret-bootstrap-drops-role",
+    "root": "aws-mysql-roles",
+    "operation": "mysql-secret-bootstrap-drops-role"
+  },
+  {
     "id": "pg-iam-ingest-owner-policy",
     "root": "postgres-iam-roles",
     "operation": "pg-iam-ingest-owner-policy"
@@ -4032,6 +4062,42 @@
     "provider": "google",
     "root": "gcp-postgres-roles",
     "operation": "pg-secret-bootstrap-drops-role"
+  },
+  {
+    "id": "gcp-mysql-secret-owner-to-ingest",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-owner-to-ingest"
+  },
+  {
+    "id": "gcp-mysql-secret-owner-read-for-ingest",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-owner-read-for-ingest"
+  },
+  {
+    "id": "gcp-mysql-secret-other-role-read-for-ingest",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-other-role-read-for-ingest"
+  },
+  {
+    "id": "gcp-mysql-secret-other-role-env-to-ingest",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-other-role-env-to-ingest"
+  },
+  {
+    "id": "gcp-mysql-secret-drop-own-read",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-drop-own-read"
+  },
+  {
+    "id": "gcp-mysql-secret-bootstrap-drops-role",
+    "provider": "google",
+    "root": "gcp-mysql-roles",
+    "operation": "mysql-secret-bootstrap-drops-role"
   },
   {
     "id": "memorystore-auth-disabled",

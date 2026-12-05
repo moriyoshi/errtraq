@@ -37,6 +37,7 @@ import memorydbCreatedVpc from "../stacks/aws-memorydb-created-vpc.ts";
 import memorydbExisting from "../stacks/aws-memorydb-existing.ts";
 import memorydbRoleUsers from "../stacks/aws-memorydb-role-users.ts";
 import mysqlIamRoles from "../stacks/aws-mysql-iam-roles.ts";
+import mysqlRoles from "../stacks/aws-mysql-roles.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
 
@@ -374,6 +375,8 @@ export const fixtures = {
   // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secrets Manager connection
   // string per role, each function reading only its own; the owner's for bootstrap alone.
   "postgres-secret-roles": postgresRoles,
+  // The same per-role secrets for MySQL: `mysql://` URIs in Secrets Manager, one per role.
+  "aws-mysql-roles": mysqlRoles,
   // RDS IAM, one database user per role: each function's connect policy names its own user only.
   "postgres-iam-roles": postgresIamRoles,
   // The same per-role IAM users on RDS or Aurora MySQL (the rds-iam-access module is shared).
@@ -748,6 +751,16 @@ run "generated_root" {
 }
 `;
 
+/**
+ * Roots whose store is a password-secret store with one connection secret per role
+ * (`.agents-docs/PER_ROLE_DB_USERS.md`), with the prefix of the stack variables that hold the
+ * secret ARNs (`<PREFIX>_<ROLE>_SECRET_ARN`, the owner's being `<PREFIX>_OWNER_SECRET_ARN`).
+ */
+const SECRET_ROLE_ROOTS = {
+  "postgres-secret-roles": "POSTGRES",
+  "aws-mysql-roles": "MYSQL",
+};
+
 /** Independent access matrix for the bootstrap role; the root test compares the module to it. */
 function assertBootstrapScope(name, stack, view) {
   const ADMIN =
@@ -793,7 +806,7 @@ function assertBootstrapScope(name, stack, view) {
       // A password-secret store has no IAM grant: its credential travels as a secret binding.
       // The project id counter is durable KV and lives in the store (`ActiveStore.kv`), so the
       // bootstrap function holds no KV grant.
-      name === "postgres-secret-roles" ? [] : ["store:read", "store:write"],
+      SECRET_ROLE_ROOTS[name] ? [] : ["store:read", "store:write"],
     )
   )
     throw new Error(`Incorrect bootstrap grants in ${name}: ${grants}`);
@@ -1486,6 +1499,30 @@ override_resource {
   }
 `
     : "";
+  // Independent of the deployment view: with per-role database users each function may read its
+  // own role's secret only, and the owner's, with every role's, belongs to the bootstrap function.
+  const secretPrefix = SECRET_ROLE_ROOTS[name];
+  const roleSecretAssertions = secretPrefix
+    ? `
+  assert {
+    condition = alltrue([for id, expected in {
+${view.functions
+  .map((fn) => {
+    const roles = fn.roles.includes("bootstrap")
+      ? ["OWNER", "INGEST", "API", "CONSUMER", "CRON"]
+      : fn.roles.map((role) => role.toUpperCase());
+    if (!fn.roles.includes("bootstrap") && fn.roles.length !== 1)
+      throw new Error(`${fn.id} hosts several roles in ${name}`);
+    const names = roles.map((role) => `var.${secretPrefix}_${role}_SECRET_ARN`);
+    return `      ${JSON.stringify(fn.id)} = [${names.sort().join(", ")}]`;
+  })
+  .sort()
+  .join(",\n")}
+    } : toset(try(module.platform.test_secret_reads[id], ["missing"])) == toset(expected)]) && length(module.platform.test_secret_reads) == ${view.functions.length}
+    error_message = "Each function may read its own role's database secret only; the owner's secret only the bootstrap function."
+  }
+`
+    : "";
   const queueAlarmAssertion = stack.queue.existing
     ? ""
     : `
@@ -1544,7 +1581,7 @@ override_resource {
         : "";
   const rootTest = test.replace(
     /\n}\s*$/,
-    `${vpcAssertions}${kvVpcAssertions}${kvAssertions}${rdsRoleAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}${albAssertion}\n}\n`,
+    `${vpcAssertions}${kvVpcAssertions}${kvAssertions}${rdsRoleAssertions}${roleSecretAssertions}${metadataAssertion}${queueAlarmAssertion}${artifactAssertion}${uiAssertion}${albAssertion}\n}\n`,
   );
   // A sensitive variable has no default, so the test supplies the (fake) client secret.
   const secretVariables = albConfig?.auth?.oidc
