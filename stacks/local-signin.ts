@@ -30,6 +30,15 @@ const githubUrl = process.env.ERRTRAQ_DEV_SIGNIN_GITHUB_URL ?? fake;
 const googleUrl = process.env.ERRTRAQ_DEV_SIGNIN_GOOGLE_URL ?? fake;
 const uiOrigin =
   process.env.ERRTRAQ_DEV_SIGNIN_UI_ORIGIN ?? "http://127.0.0.1:5173";
+// The dev server answers on both loopback spellings, and a browser treats them as different
+// origins: register both, or a UI opened at localhost cannot reach the issuer (CORS) or come back.
+const uiOrigins = [
+  ...new Set([
+    uiOrigin,
+    uiOrigin.replace("//127.0.0.1:", "//localhost:"),
+    uiOrigin.replace("//localhost:", "//127.0.0.1:"),
+  ]),
+];
 const scopes = ["event:read", "event:write"] as const;
 
 const signin = provider
@@ -51,7 +60,7 @@ const signin = provider
         },
         signin: {
           clientId: "errtraq-ui",
-          uiOrigins: [uiOrigin],
+          uiOrigins,
           ...(withGitHub
             ? {
                 github: {
@@ -97,7 +106,7 @@ export default defineStack({
       defaultValue: "http://127.0.0.1:8787",
     }),
     // The Vite dev server's origin.
-    apiCorsOrigins: [uiOrigin],
+    apiCorsOrigins: uiOrigins,
     rateLimit: 10000,
     roles: ["ingest", "api", "consumer", "cron"],
     split: [],

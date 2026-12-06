@@ -263,6 +263,12 @@ describe("stacks/local-signin.ts", () => {
       expect(core.validateStack(stack)).toEqual([]);
     },
   );
+  it("accepts the UI at both loopback spellings", async () => {
+    const { stack } = await load("github");
+    const both = ["http://127.0.0.1:5173", "http://localhost:5173"];
+    expect(stack.platform.config.tokenIssuer.signin.uiOrigins).toEqual(both);
+    expect(stack.platform.config.apiCorsOrigins).toEqual(both);
+  });
   it("is the plain local stack when no provider is chosen", async () => {
     vi.resetModules();
     vi.stubEnv("ERRTRAQ_DEV_SIGNIN_PROVIDER", "");
