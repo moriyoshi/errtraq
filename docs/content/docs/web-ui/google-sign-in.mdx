@@ -1,0 +1,49 @@
+---
+title: Sign in with Google
+description: Step-by-step setup of the built-in Google sign-in for the web UI, with a Google OAuth client, a sealing key, tokenIssuer.signin rules and the UI build.
+---
+
+The UI cannot sign in with Google directly, and the token issuer's built-in sign-in holds the client secret a
+single-page app cannot. This page is the walk-through; every setting is in
+[Built-in sign-in](/docs/web-ui/built-in-sign-in). To offer GitHub as well, see
+[Sign in with GitHub](/docs/web-ui/github-sign-in) and
+[one button per provider](/docs/web-ui/built-in-sign-in#one-button-per-provider).
+
+Google issues opaque access tokens, and its "Web application" clients exchange codes with a client secret. The built-in
+sign-in holds the secret instead, exactly as for [GitHub](/docs/web-ui/github-sign-in): `tokenIssuer.signin.google` in place
+of `signin.github`, or beside it ([both providers](/docs/web-ui/built-in-sign-in#one-button-per-provider)).
+
+1. In the Google Cloud console (APIs and services, Credentials), create an OAuth client of type "Web application" with
+   the authorized redirect URI `<issuer publicUrl>/signin/callback`. Keep its client secret.
+2. Make a sealing key with `pnpm exec errtraq token secret generate`, as for GitHub.
+3. Configure the issuer and build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=<issuer publicUrl>/signin`:
+
+   ```ts
+   signin: {
+     clientId: "errtraq-ui",
+     uiOrigins: ["https://errtraq.example.com"],
+     google: {
+       clientId: "1234567890-abc.apps.googleusercontent.com",
+       clientSecret: variable("GOOGLE_CLIENT_SECRET"),
+     },
+     sealingKey: variable("SIGNIN_SEALING_KEY"),
+     rules: [
+       { domain: "example.com", org: "default", scopes: ["event:read", "event:write"] },
+       { email: "contractor@gmail.com", org: "default", scopes: ["event:read"] },
+     ],
+   },
+   ```
+
+## Rules for Google
+
+- `domain` admits the Google Workspace accounts of that domain: it matches the ID token's `hd` claim, which only
+  Workspace accounts carry. A personal Google account with an address at the domain is not admitted.
+- `email` admits one address, and only when Google reports it verified.
+- Google Groups are not supported: checking membership needs the Cloud Identity or Admin SDK APIs with administrator
+  consent.
+
+The issuer reads Google's endpoints and keys from `https://accounts.google.com/.well-known/openid-configuration` and
+verifies the ID token itself (RS256 signature, audience, issuer, its own nonce). The user's id in Errtraq is
+`google:<sub>`. Everything under [behaviour to know](/docs/web-ui/github-sign-in#behaviour-to-know) for GitHub applies here too. On Google Cloud, Identity-Aware Proxy
+in proxy mode remains an alternative that needs no issuer.
+

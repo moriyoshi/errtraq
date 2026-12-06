@@ -1,0 +1,51 @@
+---
+title: Your OpenID provider
+description: Sign in to the web UI with Cognito, Entra ID, Auth0, Keycloak or another OpenID provider, in token mode, with the client setup and matching issuers settings for each.
+---
+
+In token mode the UI signs people in with Authorization Code and PKCE against an OpenID provider you already run, and
+sends the token it gets to the API. The API accepts it when the stack lists the provider in
+[`issuers`](/docs/auth/issuers). Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID`
+([build settings](/docs/web-ui/build-settings#token-mode)); how the flow works is on [signing in](/docs/web-ui/signing-in#token-mode).
+
+Create a public client (no client secret) with `<origin>/auth/callback` as the redirect URI and `<origin>/login` as the
+post-logout URI. Each recipe lists the matching `issuers` settings for the stack.
+
+Create a public client, with the redirect URI and post-logout URI above. Each recipe lists the matching `issuers`
+settings for the stack.
+
+## Cognito
+
+- Create a user pool app client without a secret, with "Authorization code grant" and the scopes `openid email profile`.
+- The issuer is `https://cognito-idp.<region>.amazonaws.com/<pool-id>`.
+- The token endpoint is on the pool domain, so set `VITE_ERRTRAQ_OIDC_CONNECT_SRC` to
+  `https://<domain>.auth.<region>.amazoncognito.com`.
+- Access tokens carry `client_id`, no `aud`, and `token_use: "access"`. In the stack, set `audienceClaim: "client_id"`,
+  `audience` to the client ID and `tokenUse: { claim: "token_use", value: "access" }`, and write group grants on
+  `cognito:groups`.
+- Cognito's discovery document may not publish `end_session_endpoint` (its logout endpoint uses different parameter
+  names, and this has not been verified); without one, log out returns to the login page.
+
+## Entra ID
+
+- Register a "Single-page application" platform with the redirect URI.
+- Use the v2.0 issuer `https://login.microsoftonline.com/<tenant-id>/v2.0` and an application ID URI as the API
+  `audience`: expose an API scope and request it in `VITE_ERRTRAQ_OIDC_SCOPES`. Send the `access` token.
+
+## Auth0
+
+Create a "Single Page Application" and an API whose identifier is the stack's `audience`. Group claims need a custom
+namespaced claim or an Action.
+
+## Keycloak
+
+- Create a client with "Client authentication" off and "Standard flow" on, PKCE method S256 (attribute
+  `pkce.code.challenge.method`), the UI's `/auth/callback` as a valid redirect URI, its `/login` as a valid post-logout
+  redirect URI and its origin as a web origin.
+- Keycloak access tokens carry no matching `aud` by default. Add an "Audience" mapper (included custom audience equal
+  to the issuer's `audience`, added to the access token).
+- Add a "Group Membership" mapper with the token claim name `groups` and "Full group path" off, so the claim holds
+  `errtraq-admins` and not `/errtraq-admins`.
+- The access token's `name` (from the `profile` scope) is the display name. Without an `id_token_hint` Keycloak asks the
+  user to confirm the sign-out before redirecting to the login page.
+

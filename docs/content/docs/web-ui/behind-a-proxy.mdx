@@ -1,0 +1,36 @@
+---
+title: The UI behind a proxy
+description: "Build the web UI in proxy mode for an identity-aware proxy, with the session cookie, the CSRF header on writes, the reload on 401 and sign-out."
+---
+
+In proxy mode the UI has no sign-in page and holds no token. An identity-aware proxy authenticates the person and adds a
+signed assertion to every request, and the API verifies it with the stack's `proxyAuth`. This page covers the UI side.
+The proxy side (Cloudflare Access, Google IAP, an AWS ALB, Pomerium) and the stack settings are in
+[behind an identity-aware proxy](/docs/auth/identity-aware-proxies).
+
+## Build
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy \
+VITE_ERRTRAQ_PROXY_LOGOUT_URL=<the proxy's sign-out URL> \
+pnpm --filter @moriyoshi/errtraq-ui build
+```
+
+The variables are in [build settings](/docs/web-ui/build-settings#proxy-mode). The build and the stack must be a pair: a
+proxy-mode UI against a stack with only `issuers` gets 401 on every call, and nothing checks this at build time. See
+[which UI build goes with which stack](/docs/web-ui/signing-in#which-ui-build-goes-with-which-stack).
+
+## What the UI does
+
+- **The proxy's cookie.** The UI calls the API on the same origin with `credentials: "same-origin"`, so the proxy's session
+  cookie goes along and the proxy adds the assertion. A UI on another origin cannot use proxy mode this way.
+- **Writes carry `X-Errtraq-Csrf: 1`.** The API refuses a write (`PUT`, `POST`, `PATCH`, `DELETE`) from a
+  proxy-authenticated caller without it, and when the write has a body, without a JSON `Content-Type`. The UI sends both.
+  A script that reuses a browser session must too.
+- **A 401 reloads the page once,** so the proxy can run its own sign-in. A second 401 within a minute shows an error
+  instead of looping.
+- **Sign out** goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when that is unset. It ends the proxy's session. Use
+  the sign-out URL your proxy documents.
+
+Errors and their causes (401, 403 and the CSRF refusal) are in
+[troubleshooting](/docs/auth/identity-aware-proxies#troubleshooting).

@@ -194,9 +194,10 @@ GlitchTip. Event payload fields are untrusted and are only ever rendered as text
 
 Sign-in is fixed at build time by the `VITE_ERRTRAQ_*` variables (read in `src/auth/config.ts`; the CSP origins in
 `src/auth/csp.ts`; the token store in `src/auth/session.ts`; the 401 handling in `src/auth/app.ts` and `proxy.ts`). The
-variable table, the token and proxy modes, which UI build pairs with which stack setting, and the provider recipes
-(Cognito, Entra ID, Auth0, Keycloak, Google) are in the user docs: `docs/content/docs/web-ui/signing-in.mdx`
-(`/docs/web-ui/signing-in` on the docs site).
+variable table, the token and proxy modes and which UI build pairs with which stack setting are in the user docs:
+`docs/content/docs/web-ui/signing-in.mdx` (`/docs/web-ui/signing-in` on the docs site). The provider recipes are in
+`openid-providers.mdx` (Cognito, Entra ID, Auth0, Keycloak), `github-sign-in.mdx` and `google-sign-in.mdx` beside it, and
+the proxy mode in `behind-a-proxy.mdx`.
 
 Developer notes: the identity element is `src/components/Identity.tsx` (it reads `whoami`: `user.name`, else
 `user.email`, else `user.id`; rendered as text only). `pnpm e2e:keycloak` proves the Keycloak recipe against Keycloak 26.2
