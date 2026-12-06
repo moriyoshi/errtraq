@@ -31,6 +31,30 @@ export interface Discovery {
   authorization_endpoint: string;
   token_endpoint: string;
   end_session_endpoint?: string;
+  /** Errtraq's token issuer lists its upstream providers, one sign-in button each. */
+  providers?: SigninProviderChoice[];
+}
+
+export interface SigninProviderChoice {
+  id: string;
+  label: string;
+}
+
+/** `errtraq_signin_providers` from the issuer's discovery document; anything malformed is dropped. */
+function providersOf(value: unknown): SigninProviderChoice[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const choices = value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { id, label } = item as Record<string, unknown>;
+    return typeof id === "string" &&
+      /^[a-z][a-z0-9-]{0,31}$/.test(id) &&
+      typeof label === "string" &&
+      label.length > 0 &&
+      label.length <= 40
+      ? [{ id, label }]
+      : [];
+  });
+  return choices.length > 0 ? choices.slice(0, 8) : undefined;
 }
 
 const isSecureUrl = (value: string) => {
@@ -71,12 +95,14 @@ export async function discover(
   )
     throw new OidcError("The identity provider's endpoints are not usable.");
   const end = doc.end_session_endpoint;
+  const providers = providersOf(doc.errtraq_signin_providers);
   return {
     authorization_endpoint: auth,
     token_endpoint: token,
     ...(typeof end === "string" && isSecureUrl(end)
       ? { end_session_endpoint: end }
       : {}),
+    ...(providers ? { providers } : {}),
   };
 }
 
@@ -84,10 +110,15 @@ export function redirectUri(origin: string): string {
   return `${origin}${CALLBACK_PATH}`;
 }
 
-/** Build the authorization request and remember `state`, `nonce` and the verifier for the round trip. */
+/**
+ * Build the authorization request and remember `state`, `nonce` and the verifier for the round trip.
+ * `provider` (one the discovery document listed) goes along as Errtraq's `provider` hint, so the
+ * token issuer signs in with that provider directly.
+ */
 export async function beginSignIn(
   config: OidcClientConfig,
   deps: OidcDeps,
+  provider?: string,
 ): Promise<string> {
   const discovery = await discover(config, deps.fetch);
   const verifier = createVerifier();
@@ -107,6 +138,8 @@ export async function beginSignIn(
   params.set("nonce", nonce);
   params.set("code_challenge", await challengeOf(verifier));
   params.set("code_challenge_method", "S256");
+  if (provider && discovery.providers?.some((p) => p.id === provider))
+    params.set("provider", provider);
   return url.toString();
 }
 

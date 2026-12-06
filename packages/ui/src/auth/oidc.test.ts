@@ -4,6 +4,7 @@ import {
   beginSignIn,
   cleanCallbackUrl,
   completeSignIn,
+  discover,
   logoutUrl,
   type OidcDeps,
 } from "./oidc";
@@ -74,6 +75,40 @@ describe("authorization request", () => {
     expect(q.get("nonce")).toBe(pending.nonce);
     expect(pending.verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
     expect(q.get("code_challenge")).toBe(await challengeOf(pending.verifier));
+  });
+  it("reads the token issuer's providers and sends the chosen one as the hint", async () => {
+    const { deps } = setup(() => null);
+    const plain = deps.fetch;
+    deps.fetch = (async (input: string, init?: RequestInit) => {
+      if (!String(input).endsWith("/.well-known/openid-configuration"))
+        return plain(input, init);
+      return Response.json({
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        errtraq_signin_providers: [
+          { id: "github", label: "GitHub" },
+          { id: "google", label: "Google" },
+          { id: "Bad Id", label: "dropped" },
+          { id: "nolabel" },
+        ],
+      });
+    }) as typeof fetch;
+    expect((await discover(config, deps.fetch)).providers).toEqual([
+      { id: "github", label: "GitHub" },
+      { id: "google", label: "Google" },
+    ]);
+    const chosen = new URL(await beginSignIn(config, deps, "google"));
+    expect(chosen.searchParams.get("provider")).toBe("google");
+    // A provider the issuer did not list is not sent.
+    const other = new URL(await beginSignIn(config, deps, "gitlab"));
+    expect(other.searchParams.has("provider")).toBe(false);
+  });
+  it("lists no providers and sends no hint for a plain OpenID provider", async () => {
+    const { deps } = setup(() => null);
+    expect((await discover(config, deps.fetch)).providers).toBeUndefined();
+    const url = new URL(await beginSignIn(config, deps, "github"));
+    expect(url.searchParams.has("provider")).toBe(false);
   });
   it("refuses a discovery document that names another issuer", async () => {
     const { deps } = setup(() => null);

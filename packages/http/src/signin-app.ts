@@ -193,6 +193,12 @@ export function createSigninApp(options: SigninAppOptions): Hono {
       token_endpoint_auth_methods_supported: ["none"],
       scopes_supported: ["openid", "profile", "email"],
       claims_supported: ["sub", "name", "email", "preferred_username"],
+      // An Errtraq extension: the UI's sign-in page shows one button per provider and passes its
+      // id as the `provider` hint, so the issuer's own chooser is skipped.
+      errtraq_signin_providers: providers.map((id) => ({
+        id,
+        label: upstreams[id]?.label ?? id,
+      })),
     });
   });
 

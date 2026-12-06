@@ -241,7 +241,7 @@ ${fakeLines}
   Token issuer:   ${issuerUrl}/signin
   Errtraq API:    ${apiOrigin}
 
-Open the UI and press the single sign-on button.${provider === "both" ? " The issuer shows a chooser: Continue with GitHub or Google." : ""} The fake provider shows an account chooser:
+Open the UI and press ${provider === "both" ? "Sign in with GitHub or Sign in with Google" : `Sign in with ${provider === "google" ? "Google" : "GitHub"}`}. The fake provider shows an account chooser:
 ${accountLines}
   - Cancel: returns access_denied, to check the error rendering
 

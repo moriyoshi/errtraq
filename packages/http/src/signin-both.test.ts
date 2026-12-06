@@ -219,6 +219,28 @@ async function setup(
 }
 
 describe("sign-in with both providers", () => {
+  it("lists the providers in the discovery document for the UI's buttons", async () => {
+    const both = await setup();
+    const doc = (await (
+      await both.request("/signin/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(doc.errtraq_signin_providers).toEqual([
+      { id: "github", label: "GitHub" },
+      { id: "google", label: "Google" },
+    ]);
+    const one = await setup({
+      github: false,
+      google: true,
+      rules: [{ domain: "example.com", org: "acme", scopes: ["event:read"] }],
+    });
+    const single = (await (
+      await one.request("/signin/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(single.errtraq_signin_providers).toEqual([
+      { id: "google", label: "Google" },
+    ]);
+  });
+
   it("renders the chooser, locked down, with one link per provider", async () => {
     const t = await setup();
     const response = await t.authorize();

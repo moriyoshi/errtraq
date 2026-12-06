@@ -36,7 +36,7 @@ To see how the sign-in flow and the signed-in UI render, run Errtraq with a fake
 ```sh
 pnpm dev:signin                      # fake GitHub
 pnpm dev:signin --provider google    # fake Google
-pnpm dev:signin --provider both      # both fakes, with the issuer's chooser
+pnpm dev:signin --provider both      # both fakes, a button for each
 ```
 
 The command builds the packages, then starts the fake provider, `errtraq dev --stack stacks/local-signin.ts` with the
@@ -44,11 +44,10 @@ token issuer's built-in sign-in, a few seeded issues, and the UI dev server (wit
 the issuer's `/signin`. It prints the UI address. `--port` sets the UI port (default 5173). Press Ctrl-C to stop
 everything. Nothing leaves your machine: no real GitHub or Google is contacted.
 
-With `--provider both` both fakes run at once and the stack carries both rules. Pressing the single sign-on button
-first shows the issuer's "Sign in to Errtraq" page: "Continue with GitHub" or "Continue with Google". Then the chosen
-fake lists its accounts as below.
+With `--provider both` both fakes run at once and the stack carries both rules: the sign-in page shows "Sign in with
+GitHub" and "Sign in with Google".
 
-Pressing the single sign-on button leads to a page titled "Fake GitHub — local development only" (or "Fake Google").
+Pressing a sign-in button leads to a page titled "Fake GitHub — local development only" (or "Fake Google").
 Unlike the end-to-end test fakes, it does not approve at once: it lists accounts and you pick one, or press "Cancel" to
 get `access_denied` and see how the UI shows a failed sign-in.
 

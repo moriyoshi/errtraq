@@ -15,9 +15,7 @@ test("GitHub sign-in: the token issuer's provider signs a GitHub organization me
   });
   await page.goto(`${ui}/`);
   await expect(page).toHaveURL(/\/login$/);
-  await page
-    .getByRole("button", { name: "Sign in with single sign-on" })
-    .click();
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
   // UI, issuer, GitHub, issuer, UI: the code and state are gone from the address bar.
   await expect(page).toHaveURL(issuesUrl);
   expect(page.url()).not.toMatch(/code=|state=/);
