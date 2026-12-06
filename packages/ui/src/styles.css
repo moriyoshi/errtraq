@@ -325,6 +325,17 @@ button.provider-signin {
   font-weight: 600;
 }
 
+/* Hover shades the background instead of the accent border: a touch of the text colour darkens it
+   in the light theme and lightens it in the dark one. */
+button.provider-signin:hover:not(:disabled) {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface) 92%, var(--ink));
+}
+
+button.provider-signin:active:not(:disabled) {
+  background: color-mix(in srgb, var(--surface) 86%, var(--ink));
+}
+
 .provider-icon {
   width: 1.25rem;
   height: 1.25rem;
