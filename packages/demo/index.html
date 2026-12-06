@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- xterm.js injects <style> elements, so this page (and only this page) allows inline styles. Frames are same-origin documents with their own policies. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'"
+    />
+    <title>Errtraq demo</title>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="./" aria-label="Errtraq demo">
+        <svg class="wordmark" viewBox="2 5.5 297.5 53.5" role="img" aria-hidden="true">
+          <path id="wordmark-path" fill="currentColor" />
+        </svg>
+        <span class="tag">demo</span>
+      </a>
+      <p class="lede">Runs entirely in this tab. Nothing is sent anywhere.</p>
+      <nav class="links" aria-label="Demo">
+        <button type="button" id="reset" class="button">Reset demo</button>
+        <a class="button" href="https://errtraq.dev/docs/" target="_blank" rel="noreferrer">Docs</a>
+      </nav>
+    </header>
+
+    <main class="split" id="split">
+      <section class="pane" aria-label="Errtraq UI">
+        <iframe id="app-frame" title="Errtraq UI" data-src="app/"></iframe>
+      </section>
+      <hr
+        class="divider"
+        id="divider"
+        aria-orientation="vertical"
+        aria-label="Resize panes"
+        aria-valuemin="20"
+        aria-valuemax="80"
+        aria-valuenow="55"
+        tabindex="0"
+      />
+      <section class="pane side" aria-label="Sample app and terminal">
+        <div class="tabs" role="tablist" aria-label="Sample app and terminal">
+          <button type="button" role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="true">Sample app</button>
+          <button type="button" role="tab" id="tab-terminal" aria-controls="panel-terminal" aria-selected="false" tabindex="-1">Terminal</button>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-shop" aria-labelledby="tab-shop">
+          <iframe id="shop-frame" title="Sample app" data-src="shop/"></iframe>
+        </div>
+        <div class="panel" role="tabpanel" id="panel-terminal" aria-labelledby="tab-terminal" hidden>
+          <div id="terminal" class="terminal"></div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/shell.ts"></script>
+  </body>
+</html>

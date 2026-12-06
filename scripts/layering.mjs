@@ -75,6 +75,7 @@ export function findLayeringViolations(
   const platform = path.match(/(?:^|\/)packages\/platforms\/([^/]+)\//)?.[1];
   const ui = /(?:^|\/)packages\/ui\//.test(path);
   const cli = /(?:^|\/)packages\/cli\//.test(path);
+  const demo = /(?:^|\/)packages\/demo\//.test(path);
   const aliases = new Set();
   function report(node) {
     const { line, character } = source.getLineAndCharacterOfPosition(
@@ -126,8 +127,15 @@ export function findLayeringViolations(
     const platformTarget = target?.match(
       /(?:^|\/)packages\/platforms\/([^/]+)(?:\/|$)/,
     )?.[1];
-    // The CLI is the one consumer of platforms: it builds, generates and bootstraps them.
-    if (platformTarget && platformTarget !== platform && !cli) report(node);
+    // The CLI is the one consumer of platforms: it builds, generates and bootstraps them. The
+    // in-browser demo app is the other one, and only of the browser platform it runs.
+    if (
+      platformTarget &&
+      platformTarget !== platform &&
+      !cli &&
+      !(demo && platformTarget === "browser")
+    )
+      report(node);
     // The browser SPA talks to the API over HTTP and shares no runtime code with the server
     // packages: no workspace package imports and no relative imports into another package's src.
     if (

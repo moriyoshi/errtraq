@@ -1,0 +1,51 @@
+/*
+ * The demo's colour tokens: the subset of the Errtraq UI's design tokens (packages/ui/src/styles.css)
+ * that the shell page and the sample app use, with the same values. Light is the default and dark
+ * follows the system.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f5f2ea;
+  --surface: #fbf9f4;
+  --ink: #26261c;
+  --muted: #66624f;
+  --line: #ddd6c6;
+  --accent: #b83a1b;
+  --accent-ink: #fffaf2;
+  --danger: #9f1d3a;
+  --ok: #3f6e1f;
+  --warn: #8a5a00;
+  --code-bg: #efebe1;
+  --chip-bg: #f6e2d8;
+  --radius: 8px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans:
+    "Barlow", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* The terminal stays dark in both themes, like a terminal does. */
+  --term-bg: #1f1f17;
+  --term-fg: #ece8dc;
+  --term-selection: #55543f;
+  --term-green: #9bd47a;
+  --term-blue: #8fb8ff;
+  --term-red: #ff8fa6;
+  --term-yellow: #f2b25c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #17170f;
+    --surface: #1f1f17;
+    --ink: #ece8dc;
+    --muted: #a7a28f;
+    --line: #3a392c;
+    --accent: #ff7a59;
+    --accent-ink: #17170f;
+    --danger: #ff8fa6;
+    --ok: #9bd47a;
+    --warn: #f2b25c;
+    --code-bg: #26261d;
+    --chip-bg: #3a2219;
+    --term-bg: #12120c;
+  }
+}

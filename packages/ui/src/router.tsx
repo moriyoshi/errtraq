@@ -1,4 +1,5 @@
 import { createRouter } from "@tanstack/solid-router";
+import { appBase } from "./lib/base";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { callbackRoute } from "./routes/callback";
 import { eventsRoute } from "./routes/events";
@@ -33,6 +34,8 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  // Vite's `base`: the app may be served under a sub-path (the in-browser demo).
+  ...(appBase ? { basepath: appBase } : {}),
   parseSearch,
   stringifySearch,
   defaultPreload: "intent",

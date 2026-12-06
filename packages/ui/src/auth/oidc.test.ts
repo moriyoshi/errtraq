@@ -60,6 +60,15 @@ function setup(
 }
 
 describe("authorization request", () => {
+  it("builds the redirect URI under the base path", async () => {
+    const { deps } = setup(() => null);
+    const url = new URL(
+      await beginSignIn(config, { ...deps, base: "/demo/app" }),
+    );
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      "https://app.test/demo/app/auth/callback",
+    );
+  });
   it("sends PKCE S256, state and nonce, and keeps them for the round trip only", async () => {
     const { deps, store } = setup(() => null);
     const url = new URL(await beginSignIn(config, deps));
@@ -237,6 +246,13 @@ describe("logout", () => {
     const url = await logoutUrl(config, deps);
     expect(url).toBe(
       `${issuer}/logout?client_id=spa&post_logout_redirect_uri=${encodeURIComponent("https://app.test/login")}`,
+    );
+  });
+  it("returns to the login page under the base path", async () => {
+    const { deps } = setup(() => null);
+    const url = await logoutUrl(config, { ...deps, base: "/demo/app" });
+    expect(url).toContain(
+      `post_logout_redirect_uri=${encodeURIComponent("https://app.test/demo/app/login")}`,
     );
   });
   it("returns null when discovery fails", async () => {

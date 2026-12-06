@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+    />
+    <title>Errtraq Shop</title>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>Errtraq Shop</h1>
+        <p class="sub">
+          A sample storefront instrumented with the Sentry browser SDK. Every
+          error below is sent to the in-page Errtraq on the left.
+        </p>
+      </div>
+      <p class="build">
+        <span class="chip" id="release">release …</span>
+        <span class="chip" id="environment">environment …</span>
+      </p>
+    </header>
+
+    <main>
+      <p id="standalone" class="notice" hidden>
+        This page reports to the Errtraq demo that frames it. Open the
+        <a href="../">demo</a> instead.
+      </p>
+
+      <section aria-labelledby="products">
+        <h2 id="products">Products</h2>
+        <ul class="products" id="product-list"></ul>
+        <p class="cart">
+          Cart: <strong id="cart-count">0 items</strong>
+          <button type="button" id="checkout" class="primary">Checkout</button>
+        </p>
+        <p id="checkout-result" class="result" role="status"></p>
+      </section>
+
+      <section aria-labelledby="controls">
+        <h2 id="controls">Make something break</h2>
+        <div class="buttons">
+          <button type="button" data-action="type-error">TypeError in checkout</button>
+          <button type="button" data-action="rejection">Unhandled promise rejection</button>
+          <button type="button" data-action="fetch">Failed fetch (404)</button>
+          <button type="button" data-action="message">Warning message</button>
+          <button type="button" data-action="burst">Burst of 30 errors</button>
+          <button type="button" data-action="deploy" id="deploy">Fix and redeploy</button>
+        </div>
+        <p class="hint" id="deploy-hint"></p>
+      </section>
+
+      <section aria-labelledby="log-title">
+        <h2 id="log-title">Sent to Errtraq</h2>
+        <ol class="log" id="log" aria-live="polite"></ol>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

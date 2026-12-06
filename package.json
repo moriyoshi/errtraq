@@ -7,7 +7,7 @@
     "node": "^22.18.0 || >=23.6.0"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.node-tests.json --noEmit && tsc -p packages/ui/tsconfig.json --noEmit && tsc -p packages/ui/tsconfig.node.json --noEmit && tsc -p packages/grafana-datasource/tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.node-tests.json --noEmit && tsc -p packages/ui/tsconfig.json --noEmit && tsc -p packages/ui/tsconfig.node.json --noEmit && tsc -p packages/demo/tsconfig.json --noEmit && tsc -p packages/grafana-datasource/tsconfig.json --noEmit",
     "lint": "biome check . && node scripts/check-layering.mjs && node scripts/check-exports.mjs",
     "test": "vitest run",
     "build": "node scripts/build.mjs",

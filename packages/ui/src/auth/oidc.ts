@@ -1,3 +1,4 @@
+import { appBase } from "../lib/base";
 import type { OidcClientConfig } from "./config";
 import { challengeOf, createVerifier, randomString } from "./pkce";
 
@@ -20,6 +21,8 @@ export interface OidcDeps {
   storage: Store;
   /** Page origin, for the redirect URI. */
   origin: string;
+  /** Path prefix the app is served under (default: Vite's `base`), for the redirect and logout URLs. */
+  base?: string;
   now: () => number;
 }
 
@@ -106,8 +109,8 @@ export async function discover(
   };
 }
 
-export function redirectUri(origin: string): string {
-  return `${origin}${CALLBACK_PATH}`;
+export function redirectUri(origin: string, base: string = appBase): string {
+  return `${origin}${base}${CALLBACK_PATH}`;
 }
 
 /**
@@ -132,7 +135,7 @@ export async function beginSignIn(
   const params = url.searchParams;
   params.set("response_type", "code");
   params.set("client_id", config.clientId);
-  params.set("redirect_uri", redirectUri(deps.origin));
+  params.set("redirect_uri", redirectUri(deps.origin, deps.base));
   params.set("scope", config.scopes);
   params.set("state", state);
   params.set("nonce", nonce);
@@ -242,7 +245,7 @@ export async function completeSignIn(
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        redirect_uri: redirectUri(deps.origin),
+        redirect_uri: redirectUri(deps.origin, deps.base),
         client_id: config.clientId,
         code_verifier: pending.verifier,
       }),
@@ -273,14 +276,17 @@ export async function completeSignIn(
 /** The end-session URL when the provider has one; the caller falls back to the login page. */
 export async function logoutUrl(
   config: OidcClientConfig,
-  deps: Pick<OidcDeps, "fetch" | "origin">,
+  deps: Pick<OidcDeps, "fetch" | "origin" | "base">,
 ): Promise<string | null> {
   try {
     const { end_session_endpoint } = await discover(config, deps.fetch);
     if (!end_session_endpoint) return null;
     const url = new URL(end_session_endpoint);
     url.searchParams.set("client_id", config.clientId);
-    url.searchParams.set("post_logout_redirect_uri", `${deps.origin}/login`);
+    url.searchParams.set(
+      "post_logout_redirect_uri",
+      `${deps.origin}${deps.base ?? appBase}/login`,
+    );
     return url.toString();
   } catch {
     return null;

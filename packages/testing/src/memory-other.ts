@@ -4,7 +4,6 @@ import type {
   ArchiveStore,
   BatchHandler,
   BatchResult,
-  BlobStore,
   Clock,
   Delivery,
   ErasureId,
@@ -15,18 +14,13 @@ import type {
 import {
   dayOf,
   InvalidCounterError,
-  validateBlobKey,
   validateQueueBody,
 } from "@moriyoshi/errtraq-core";
 import {
-  bytes,
-  compareUtf8,
   copy,
   eventPage,
   FakeClock,
   matchesArchiveSelector,
-  page,
-  stream,
 } from "./shared.js";
 
 export class MemoryKV implements KV {
