@@ -1,19 +1,25 @@
 import * as Sentry from "@sentry/browser";
+// The original mascot from the brand artwork (the UI's sign-in page uses the later "mascot2" design).
+import mascot from "../../../assets/mascot.svg";
+// The later design, cheerful: for deploys.
+import mascot2 from "../../../assets/mascot2.svg";
 import { demoHost, installFetchShim } from "../src/shim";
 import "./shop.css";
 
 interface Product {
   sku: string;
   name: string;
+  /** Shown before "Add to cart". */
+  emoji: string;
   price?: number;
 }
 
 /** The catalogue. The bug of release 1.0.0: one product has no price, and checkout assumes it has. */
 const PRODUCTS: Product[] = [
-  { sku: "TEA-01", name: "Sencha tea", price: 12.5 },
-  { sku: "MUG-07", name: "Enamel mug", price: 9 },
-  { sku: "KET-03", name: "Cast-iron kettle", price: 64 },
-  { sku: "GFT-00", name: "Gift card" },
+  { sku: "TEA-01", name: "Sencha tea", emoji: "🍵", price: 12.5 },
+  { sku: "MUG-07", name: "Enamel mug", emoji: "☕", price: 9 },
+  { sku: "KET-03", name: "Cast-iron kettle", emoji: "🫖", price: 64 },
+  { sku: "GFT-00", name: "Gift card", emoji: "🎁" },
 ];
 
 const BROKEN_RELEASE = "shop@1.0.0";
@@ -28,23 +34,86 @@ let fixed = false;
 const host = demoHost();
 if (!host) $("standalone").hidden = false;
 
-function log(what: string, status?: number | string) {
-  const li = document.createElement("li");
-  const time = document.createElement("time");
-  time.textContent = new Date().toLocaleTimeString([], { hour12: false });
-  const label = document.createElement("span");
-  label.className = "what";
-  label.textContent = what;
-  li.append(time, label);
-  if (status !== undefined) {
-    const code = document.createElement("span");
-    code.className = `status${Number(status) >= 400 || status === "failed" ? " bad" : ""}`;
-    code.textContent = String(status);
-    li.append(code);
+/** Sets a button's label after a decorative emoji that screen readers skip. */
+function setLabel(button: HTMLButtonElement, emoji: string, text: string) {
+  const icon = document.createElement("span");
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = emoji;
+  button.replaceChildren(icon, ` ${text}`);
+}
+
+type ToastKind = "error" | "warning" | "info";
+
+const TOAST_MS = 5000;
+const MAX_TOASTS = 4;
+
+/**
+ * Shows a toast rising from the bottom. A repeat of a toast still on screen bumps its counter
+ * instead of stacking (the burst button sends 30 identical errors).
+ */
+function toast(
+  kind: ToastKind,
+  message: string,
+  note?: string,
+  illustration: string = mascot,
+) {
+  const stack = $("toasts");
+  const key = `${kind}\n${message}\n${note ?? ""}`;
+  let item = [...stack.children].find(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement &&
+      child.dataset.key === key &&
+      !child.classList.contains("leaving"),
+  );
+  if (item) {
+    const count = Number(item.dataset.count ?? "1") + 1;
+    item.dataset.count = String(count);
+    const badge = item.querySelector(".toast-count");
+    if (badge) badge.textContent = `×${count}`;
+  } else {
+    item = document.createElement("div");
+    item.className = `toast ${kind}`;
+    item.dataset.key = key;
+    const face = document.createElement("img");
+    face.className = "toast-mascot";
+    face.src = illustration;
+    face.alt = "";
+    const body = document.createElement("div");
+    body.className = "toast-body";
+    const text = document.createElement("p");
+    text.className = "toast-message";
+    text.textContent = message;
+    const badge = document.createElement("span");
+    badge.className = "toast-count";
+    body.append(badge, text);
+    if (note) {
+      const small = document.createElement("p");
+      small.className = "toast-note";
+      small.textContent = note;
+      body.append(small);
+    }
+    item.append(face, body);
+    stack.append(item);
+    const live = [...stack.children].filter(
+      (child) => !child.classList.contains("leaving"),
+    );
+    for (const old of live.slice(0, Math.max(0, live.length - MAX_TOASTS)))
+      dismiss(old as HTMLElement);
   }
-  const list = $("log");
-  list.prepend(li);
-  while (list.children.length > 60) list.lastElementChild?.remove();
+  const target = item;
+  window.clearTimeout(Number(target.dataset.timer));
+  target.dataset.timer = String(
+    window.setTimeout(() => dismiss(target), TOAST_MS),
+  );
+}
+
+function dismiss(item: HTMLElement) {
+  if (item.classList.contains("leaving")) return;
+  window.clearTimeout(Number(item.dataset.timer));
+  item.classList.add("leaving");
+  // Removed when the exit transition ends; at once when motion is reduced (no transition runs).
+  item.addEventListener("transitionend", () => item.remove(), { once: true });
+  window.setTimeout(() => item.remove(), 400);
 }
 
 if (host) {
@@ -70,7 +139,20 @@ if (host) {
         ? `${first.type}: ${first.value}`
         : (first.value ?? "error")
       : (event.message ?? "event");
-    log(what, response?.statusCode ?? "failed");
+    const status = response?.statusCode;
+    const note =
+      status === undefined
+        ? "Not delivered to Errtraq"
+        : status >= 400
+          ? `Errtraq answered ${status}`
+          : "Sent to Errtraq";
+    const kind: ToastKind =
+      event.level === "warning"
+        ? "warning"
+        : event.level === "info" || event.level === "log"
+          ? "info"
+          : "error";
+    toast(kind, what, note);
   });
 }
 
@@ -80,9 +162,8 @@ function refresh() {
   $("cart-count").textContent =
     `${cart.length} item${cart.length === 1 ? "" : "s"}`;
   const deploy = $<HTMLButtonElement>("deploy");
-  deploy.textContent = fixed
-    ? `Roll back to ${BROKEN_RELEASE}`
-    : `Fix and redeploy (${FIXED_RELEASE})`;
+  if (fixed) setLabel(deploy, "⏪", `Roll back to ${BROKEN_RELEASE}`);
+  else setLabel(deploy, "🚀", `Fix and redeploy (${FIXED_RELEASE})`);
   $("deploy-hint").textContent = fixed
     ? "Checkout works again. Rolling back brings the TypeError back: a resolved issue regresses."
     : "Resolve the checkout issue in Errtraq, redeploy with the fix, then roll back to see it regress.";
@@ -102,7 +183,7 @@ function renderProducts() {
         : `${product.sku} · $${product.price}`;
     const add = document.createElement("button");
     add.type = "button";
-    add.textContent = "Add to cart";
+    setLabel(add, product.emoji, "Add to cart");
     add.addEventListener("click", () => {
       cart.push(product);
       Sentry.addBreadcrumb({
@@ -166,7 +247,7 @@ function deploy() {
   const client = Sentry.getClient();
   if (client) client.getOptions().release = release;
   Sentry.setTag("deployed", new Date().toISOString());
-  log(`deployed ${release}`);
+  toast("info", `Deployed ${release}`, undefined, mascot2);
   refresh();
 }
 
