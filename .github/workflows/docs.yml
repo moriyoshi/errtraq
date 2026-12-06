@@ -33,10 +33,14 @@ jobs:
       - id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       # The site is served under /<repo> (or at the root of a custom domain): base_path says which.
+      # configure-pages reports the origin as http:// even when Pages serves (and redirects to) HTTPS;
+      # social cards need the https URL of the image.
+      - run: echo "DOCS_SITE_ORIGIN=${ORIGIN/#http:/https:}" >> "$GITHUB_ENV"
+        env:
+          ORIGIN: ${{ steps.pages.outputs.origin }}
       - run: pnpm --filter @moriyoshi/errtraq-docs build
         env:
           DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-          DOCS_SITE_ORIGIN: ${{ steps.pages.outputs.origin }}
           NEXT_TELEMETRY_DISABLED: "1"
       # The demo is static and runs entirely in the browser; it shares the site's base path.
       - run: pnpm --filter @moriyoshi/errtraq-demo build
