@@ -14,6 +14,7 @@ import {
   openWarehouseBlobs,
   probeFor,
   read,
+  readerOf,
   seed,
   seedEventId,
   seedPayload,
@@ -703,5 +704,20 @@ describe("the real blob stores", () => {
       warehouse.blobs.list("warehouse/", undefined, 10),
     ).resolves.toBeDefined();
     expect(seen.length).toBe(2);
+  });
+});
+
+describe("the reading identity", () => {
+  it("is the api account or --as, never the operator's impersonation identity", async () => {
+    const env = {
+      ERRTRAQ_GCP_IMPERSONATE_SA: "operator@example.iam.gserviceaccount.com",
+    };
+    const { ctx } = await testContext({ env });
+    expect(readerOf(ctx)).toBe(ctx.names.serviceAccount("api"));
+    const flagged = await testContext({
+      env,
+      flags: { as: "x@example.iam.gserviceaccount.com" },
+    });
+    expect(readerOf(flagged.ctx)).toBe("x@example.iam.gserviceaccount.com");
   });
 });

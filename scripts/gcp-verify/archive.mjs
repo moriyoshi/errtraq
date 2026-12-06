@@ -128,10 +128,11 @@ export async function openStore(ctx) {
 }
 
 /** The service account whose identity reads the catalog and the warehouse (it holds both grants). */
-const readerOf = (ctx) =>
-  stringFlag(ctx.flags, "as") ??
-  ctx.env.ERRTRAQ_GCP_IMPERSONATE_SA ??
-  ctx.names.serviceAccount("api");
+// Not `ERRTRAQ_GCP_IMPERSONATE_SA`: that is the operator's own ID-token identity, which holds
+// neither `run.invoker` on the catalog nor a role on the warehouse (the GA run read as the
+// operator and got 403 until this changed).
+export const readerOf = (ctx) =>
+  stringFlag(ctx.flags, "as") ?? ctx.names.serviceAccount("api");
 
 function tokenCache(fetchToken) {
   let cached;
@@ -392,7 +393,8 @@ export async function state(ctx) {
       report.check(
         `hot row of seeded event ${item.index} gone`,
         hot === null,
-        () => `${item.eventId} is still in the active store`,
+        () =>
+          `${item.eventId} ${hot === null ? "is not" : "is still"} in the active store`,
       );
     }
     if (overflow) {
@@ -419,7 +421,19 @@ export async function state(ctx) {
         "archive table",
         "does not exist yet (nothing archived, or the warehouse is not created)",
       );
-    report.fail("archive table readable", `${name} from the catalog`);
+    // The operation, status and the server's error type and message (no token, no row value).
+    const detail = [
+      error?.operation,
+      error?.status,
+      error?.body?.type,
+      String(error?.body?.message ?? "").slice(0, 160),
+    ]
+      .filter((part) => part !== undefined && part !== "")
+      .join(" ");
+    report.fail(
+      "archive table readable",
+      `${name} from the catalog: ${detail}`,
+    );
     return;
   }
   const metadata = loaded.metadata;
