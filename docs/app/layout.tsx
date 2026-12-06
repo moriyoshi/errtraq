@@ -8,11 +8,17 @@ import { RootProvider } from "fumadocs-ui/provider/next";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { DocsLink } from "@/components/docs-link";
+import { socialMetadata } from "@/lib/metadata";
 
 export const metadata: Metadata = {
+  // Social cards need absolute URLs: the Pages workflow passes the site's origin.
+  metadataBase: new URL(
+    process.env.DOCS_SITE_ORIGIN ?? "http://localhost:3000",
+  ),
   title: { default: "Errtraq", template: "%s | Errtraq" },
   description:
     "A Sentry-compatible, serverless-first issue tracker with pluggable storage, queues and compute.",
+  ...socialMetadata(),
 };
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";

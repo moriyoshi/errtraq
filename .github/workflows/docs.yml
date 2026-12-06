@@ -36,6 +36,7 @@ jobs:
       - run: pnpm --filter @moriyoshi/errtraq-docs build
         env:
           DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          DOCS_SITE_ORIGIN: ${{ steps.pages.outputs.origin }}
           NEXT_TELEMETRY_DISABLED: "1"
       # The demo is static and runs entirely in the browser; it shares the site's base path.
       - run: pnpm --filter @moriyoshi/errtraq-demo build
