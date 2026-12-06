@@ -1,0 +1,72 @@
+---
+title: Using the web UI
+description: "Signing in, the time range selector shared by every list, the forgiving date and time entry, and the event filter grammar with wildcards, lists and negation."
+---
+
+This page is about working in the UI once it is served. To build and host it, see
+[Hosting the web UI](/docs/getting-started/web-ui); to choose how people sign in, see
+[Signing in to the web UI](/docs/auth/web-ui).
+
+## Signing in
+
+The sign-in page shows what the build is configured for:
+
+| You see | Meaning |
+| --- | --- |
+| "Sign in with GitHub" and/or "Sign in with Google" | The build points at the token issuer's built-in sign-in, which lists its providers. Each button goes straight to that provider. |
+| "Sign in with single sign-on" | Any other OpenID provider (Keycloak, Okta, the development issuer of `errtraq dev`). |
+| The JWT field | Always there: paste a JWT, for example one minted with `errtraq token mint`. |
+
+## Time ranges
+
+The issues list ("Last seen"), the events list ("Time range") and the events on an issue page ("Period") share one
+selector:
+
+- **Presets:** 1h, 24h, 7d, 14d, 30d and All time, each ending now. On the issues list a preset sets a start (now minus
+  the span) with no end.
+- **From and To:** always shown beside the presets. Apply a range and the selector reads "Custom"; pick a preset and the
+  range is dropped. Leave a field empty for an open end.
+- **The calendar button** opens a range picker: two months side by side (one on a phone), click the first day and the
+  last day, or press and drag across days. Holding the pointer at the left or right edge while dragging turns the month.
+  Set the start and end times below the months (00:00 and 23:59 unless you change them) and press Apply. Escape or
+  Cancel keeps the range you had.
+- **Keyboard:** arrow keys move by day, Home and End to the ends of the week, Page Up and Page Down by month (with Shift,
+  by year), Enter picks.
+
+Times are read and shown in the time zone chosen in the header (local by default); the URL keeps ISO 8601 UTC.
+
+### What you can type
+
+The From and To fields, and the time fields in the calendar, accept what people naturally write and show it as
+`YYYY-MM-DD HH:mm` once you leave the field.
+
+| Typed | Read as |
+| --- | --- |
+| `2026-12-06 15:30`, `2026-12-06T15:30` | As written |
+| `Dec 6, 2026 3:30 pm`, `6 Dec 2026 15:30`, `December 6th, 2026 at 15:30` | December 6, 2026, 15:30 |
+| `Dec 6 15:30`, `6 Dec 3pm`, `12-06 10:00`, `12/6 3:00PM` | The latest December 6 that is not in the future |
+| `Dec 6`, `2026-12-06` (no time) | That day at 00:00 in From, 23:59 in To |
+| Times: `15:30`, `1530`, `930`, `9`, `3pm`, `3:30 p.m.` | 15:30, 15:30, 09:30, 09:00, 15:00, 15:30 |
+
+Month names may be abbreviated (`Dec`, `Sept`) and in any case. Numbers without a year are read month first. A date with
+a year in numbers other than `YYYY-MM-DD` (such as `6/12/2026`) is refused, because the order is ambiguous, and so is a
+one-digit minute such as `9:5`.
+
+## Filtering an issue's events
+
+On an issue page, pick a key in "Filter by…" (an event field or any tag the issue has), type a value and press Add filter.
+Filters show as chips and combine with AND; adding the same key again replaces its chip. Clicking a value in the Facets
+panel adds it too.
+
+| Value | Matches |
+| --- | --- |
+| `production` | Exactly that value |
+| `1.*`, `*cart` | `*` matches any run of characters; `\*` is a literal star |
+| `*` | The key is present, with any value |
+| `[chrome,firefox]` | Any of the listed values |
+| `!production`, `![a,b]`, `!*` | Events that do not match; events without the key count as not matching |
+| `"Mobile Safari"`, `"!x"` | A quoted value is literal, so it can hold spaces or start with `!` |
+
+The same grammar is the `q=` of the page's URL and the `query=` of the API's issue events route: `key:value` terms
+separated by spaces, with the `!` either before the key (`!environment:production`) or before the value
+(`environment:!production`). Values with spaces are quoted.

@@ -18,12 +18,13 @@ token issuer and the durable KV. Azure, Vercel and an alert outbox (M8) are buil
 | --- | --- | --- | --- |
 | Standalone (Node.js, also as a container) | SQLite, PostgreSQL (also Supabase), MySQL or libSQL; in-memory queue or NATS JetStream; filesystem blobs; in-memory KV, Redis or NATS KV | Not applicable: local runs, SDK end-to-end tests, opt-in lanes against real servers in containers | A real Supabase project, Turso |
 | AWS Lambda | DynamoDB, RDS PostgreSQL or MySQL; SQS; S3; DynamoDB KV, ElastiCache, MemoryDB or NATS KV | DynamoDB and RDS PostgreSQL with IAM and RDS Proxy (three runs), the managed KV stacks, the ALB exposure | Per-role database users on RDS, the archive on S3 Tables, the token issuer with KMS |
-| Google Cloud (Cloud Run) | Firestore, Cloud SQL for PostgreSQL or MySQL; Pub/Sub; Cloud Storage; Firestore KV or Memorystore | Firestore and Cloud SQL (three runs), Memorystore | The archive tier (on [lakekeeper-firestore](https://github.com/moriyoshi/lakekeeper-firestore)), per-role users on Cloud SQL |
+| Google Cloud (Cloud Run) | Firestore, Cloud SQL for PostgreSQL or MySQL; Pub/Sub; Cloud Storage; Firestore KV or Memorystore | Firestore and Cloud SQL (three runs), Memorystore, the archive tier with erasure on [lakekeeper-firestore](https://github.com/moriyoshi/lakekeeper-firestore) (one run) | Per-role users on Cloud SQL |
 | Cloudflare Workers | D1, MySQL over Hyperdrive or libSQL; Cloudflare Queues; R2; D1 KV | Apply, load, Access and CORS, archive and erasure on R2 Data Catalog, destroy and recreate | Alert delivery from Workers |
 | Kubernetes (Helm chart) | PostgreSQL, MySQL or libSQL, NATS JetStream, Redis or Valkey, an S3-compatible bucket, all of which you run | An opt-in lane on a local k3s cluster (`pnpm test:k8s-emulated`) | Any managed cluster (EKS, GKE), archive pods under real workload identity |
 
 Also implemented: releases and JavaScript sourcemap symbolication (`sentry-cli` debug-ID uploads); the web UI; sign-in
-with signed JWTs only (external OIDC, CI providers, your own key, signed proxy assertions); a token issuer for machine
+with signed JWTs only (external OIDC, CI providers, your own key, signed proxy assertions, and the token issuer's
+built-in GitHub and Google sign-in, either or both); a token issuer for machine
 clients (`private_key_jwt`, the AWS IAM bridge, workload identity, an opt-in `client_secret` and mTLS; KMS or
 secret-held signing keys); alert rules with webhook, Slack, Discord and Teams notifications (at least once); dead-letter
 replay (`errtraq queue replay-dlq`); per-role database users on the cloud platforms and Kubernetes. Real Slack or webhook
