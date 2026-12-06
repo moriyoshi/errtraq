@@ -1,18 +1,14 @@
 {
-  "title": "Signing in to the API",
+  "title": "Authentication",
   "pages": [
     "index",
-    "web-ui",
     "ci",
     "errtraq-keys",
     "machine-clients",
-    "development",
     "---Configuration---",
     "issuers",
     "proxy-auth",
     "token-issuer",
-    "signin",
-    "scopes-and-grants",
-    "ui-build"
+    "scopes-and-grants"
   ]
 }

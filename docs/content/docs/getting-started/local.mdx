@@ -80,7 +80,7 @@ The image sets `ERRTRAQ_HOST=0.0.0.0` for container networking, stores data in `
 `/health` endpoint. A bind-mounted data directory must be writable by the container user. Set the standalone
 `publicUrl` option to the externally reachable origin so the printed DSN is usable by remote clients; otherwise a
 wildcard listener prints a localhost DSN with a note. To serve the web UI from the container too, set `uiDirectory` to
-the built UI; see [hosting the web UI](/docs/getting-started/web-ui#the-container).
+the built UI; see [hosting the web UI](/docs/web-ui/hosting#the-container).
 
 <Callout type="warn">
 The in-memory queue and key-value store do not survive a restart. The local stack is for development and evaluation.

@@ -1,11 +1,11 @@
 ---
-title: Hosting the web UI
+title: Hosting
 description: Build the web UI and serve it from the API on every platform, with the serving rules, caching, compression and CORS for a UI on another origin.
 ---
 
 The web UI is a static single-page app. The API serves it on the same origin as `/api/0/`, so a deployment needs no CORS
 and no second host. Build it, then point the stack at the output; `errtraq build` copies it into the artifact the
-platform deploys. How users sign in is fixed by the same build; see [signing in to the web UI](/docs/auth/web-ui).
+platform deploys. How users sign in is fixed by the same build; see [signing in to the web UI](/docs/web-ui/signing-in).
 
 ```sh
 pnpm --filter @moriyoshi/errtraq-ui build   # packages/ui/dist

@@ -52,7 +52,7 @@ Writes a Terraform root to `infra/generated/<stack name>`, with the same flags a
 Set `ui: { directory: "../packages/ui/dist" }` on `cloudRun` and `errtraq build` copies the built UI into the image;
 the API service serves it on the same origin, so no CORS is needed. The api role must be in a service of its own (not
 shared with ingest). `stacks/gcp-firestore-ui.ts` is the example. The serving rules, headers and compression are in
-[hosting the web UI](/docs/getting-started/web-ui).
+[hosting the web UI](/docs/web-ui/hosting).
 
 To put the UI and API behind Identity-Aware Proxy without a load balancer, set `iap: { members: [...] }` together
 with `proxyAuth` using the `google-iap` preset. IAP then also blocks DSN clients, JWT API clients such as
@@ -66,7 +66,7 @@ pnpm exec errtraq build --stack stacks/gcp-firestore-ui.ts
 ```
 
 Without IAP, leave the variable unset and sign in with a JWT from `issuers`. The UI build and the stack setting must
-match; see [signing in to the web UI](/docs/auth/web-ui).
+match; see [signing in to the web UI](/docs/web-ui/signing-in).
 
 ## Emulate locally
 

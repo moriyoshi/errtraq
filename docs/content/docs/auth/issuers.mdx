@@ -7,7 +7,7 @@ description: Every setting of the issuers list, the JWT issuers the API trusts, 
 `cloudRun`, `cloudflare`, `kubernetes`). A Bearer token is verified by the one entry whose `issuer` equals the token's
 `iss`, with that entry's keys and rules and no other's. An unknown `iss` is a 401.
 
-This page is the reference. For the overall picture see [Signing in to the API](/docs/auth); for GitHub Actions and
+This page is the reference. For the overall picture see [Authentication](/docs/auth); for GitHub Actions and
 GitLab see [CI providers](/docs/auth/ci).
 
 ## Settings
@@ -133,7 +133,7 @@ issuers: [
 ```
 
 The identity provider recipes for the web UI (Cognito, Entra ID, Auth0, Keycloak) are in
-[Signing in to the web UI](/docs/auth/web-ui#identity-providers-for-token-mode). Workload identities (GCP, Kubernetes,
+[Signing in to the web UI](/docs/web-ui/signing-in#identity-providers-for-token-mode). Workload identities (GCP, Kubernetes,
 Azure, AWS) are in [machine clients](/docs/auth/machine-clients#workload-identity-trusted-directly).
 
 ## Key rotation and revocation

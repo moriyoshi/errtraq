@@ -1,5 +1,5 @@
 ---
-title: Signing in to the web UI
+title: Signing in
 description: How the browser UI is hosted, how its sign-in is fixed at build time, and which UI build goes with which stack setting.
 ---
 
@@ -10,7 +10,7 @@ origin (the build then lists that origin in the page's `connect-src`).
 
 ## Hosting
 
-[Hosting the web UI](/docs/getting-started/web-ui) covers the build, the serving rules, caching and compression, and a UI
+[Hosting the web UI](/docs/web-ui/hosting) covers the build, the serving rules, caching and compression, and a UI
 on another origin. In short: build the UI first, then point the stack at the output. How each platform serves it:
 
 | Platform | How the UI is served |
@@ -19,7 +19,7 @@ on another origin. In short: build the UI first, then point the stack at the out
 | Google Cloud | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
 | Cloudflare | As the static assets of the API Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
 | Kubernetes | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
-| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`, which wins) is served at `/`. See [hosting the web UI](/docs/getting-started/web-ui#standalone). |
+| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`, which wins) is served at `/`. See [hosting the web UI](/docs/web-ui/hosting#standalone). |
 
 ## Sign-in is fixed at build time
 
@@ -48,7 +48,7 @@ error instead of looping. "Sign out" goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and
 
 The variables are `VITE_ERRTRAQ_AUTH` (`token` or `proxy`), `VITE_ERRTRAQ_OIDC_ISSUER`, `VITE_ERRTRAQ_OIDC_CLIENT_ID`,
 `VITE_ERRTRAQ_OIDC_SCOPES`, `VITE_ERRTRAQ_OIDC_TOKEN`, `VITE_ERRTRAQ_OIDC_CONNECT_SRC`, `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and
-`VITE_ERRTRAQ_API_BASE`. Their types, defaults and rules are in [UI build settings](/docs/auth/ui-build).
+`VITE_ERRTRAQ_API_BASE`. Their types, defaults and rules are in [UI build settings](/docs/web-ui/build-settings).
 
 The CSP is written into `index.html` at build time, so the build has no inline script or style. Register
 `<origin>/auth/callback` as the redirect URI and `<origin>/login` as the post-logout URI, and create a public client (no
@@ -172,7 +172,7 @@ entry.
 4. Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
    `VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui`.
 
-How the rules work (the full list of settings is in [Built-in sign-in](/docs/auth/signin)):
+How the rules work (the full list of settings is in [Built-in sign-in](/docs/web-ui/built-in-sign-in)):
 
 - Each rule names exactly one of `user` (a login, any case), `userId`, `githubOrg` (active members) or `team`
   (`<organization>/<team slug>`, active members), and grants one Errtraq organization and explicit scopes.
@@ -270,10 +270,10 @@ to Errtraq", with "Continue with GitHub" and "Continue with Google". The choice 
 request is validated again and the rest of the flow is unchanged.
 
 Which rule matchers apply to which provider, and why `email` needs `provider` with both configured, is in
-[Built-in sign-in](/docs/auth/signin#rules). A person who signs in with both providers is two users (`github:<id>` and
+[Built-in sign-in](/docs/web-ui/built-in-sign-in#rules). A person who signs in with both providers is two users (`github:<id>` and
 `google:<sub>`).
 
 ## Local development
 
 `errtraq dev` serves a built-in development issuer, so single sign-on works with no identity provider. See
-[local development](/docs/auth/development).
+[local development](/docs/web-ui/local-development).

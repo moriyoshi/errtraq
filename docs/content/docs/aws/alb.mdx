@@ -5,7 +5,7 @@ description: Serve the API and the web UI through an existing ALB that signs use
 
 The `alb` option puts the API function, and the web UI it serves, behind an Application Load Balancer you already run.
 The load balancer signs users in (Amazon Cognito or any OpenID Connect provider) and adds a signed assertion to every
-request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/auth/web-ui#a-proxy-you-bring) preset.
+request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/web-ui/signing-in#a-proxy-you-bring) preset.
 Ingest never goes through the load balancer: Sentry SDKs cannot sign in at an ALB, and envelopes can be larger than the
 about 1 MiB a Lambda target accepts. Ingest keeps its function URL.
 
@@ -213,7 +213,7 @@ or fails with a network error or an unreadable redirect, it navigates once to th
 loads). That is a top-level navigation the catch-all rule redirects to sign-in, and the page is never answered from a
 cache (`index.html` is `no-cache`). Several calls failing together start one navigation. If the next page still gets a
 401 within a minute, an error asks you to reload manually. For the forward-only and own-rule modes
-with JWT sign-in, build the UI in token mode (no `VITE_ERRTRAQ_AUTH`). See [signing in to the web UI](/docs/auth/web-ui) for the pairing of
+with JWT sign-in, build the UI in token mode (no `VITE_ERRTRAQ_AUTH`). See [signing in to the web UI](/docs/web-ui/signing-in) for the pairing of
 UI builds and stack settings.
 
 ## Outputs

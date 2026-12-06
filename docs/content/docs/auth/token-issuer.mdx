@@ -4,7 +4,7 @@ description: Every setting of tokenIssuer, Errtraq's own token endpoint for mach
 ---
 
 `tokenIssuer` turns on the token issuer: a small endpoint of your stack that gives machine clients short-lived Errtraq
-JWTs, and optionally hosts the [built-in sign-in](/docs/auth/signin) for people. It is a setting of the platform. The
+JWTs, and optionally hosts the [built-in sign-in](/docs/web-ui/built-in-sign-in) for people. It is a setting of the platform. The
 API never calls the issuer. It trusts the tokens through the `errtraq` entry of [`issuers`](/docs/auth/issuers#presets).
 
 This page is the reference. The guide, with the endpoint, the helper library and the AWS and workload identity recipes,
@@ -21,7 +21,7 @@ Unknown settings are refused. Settings marked "platform" are not core policy: se
 | `maxLifetimeSec` | integer, 60 to 7776000 | 86400 (24 hours), never above the API's | Hard cap on every token. Must not exceed `maxLifetimeSec` of the `errtraq` entry in `issuers` (24 hours when that is not set). |
 | `clients` | list of 1 to 200 [clients](#clients) | required | May be left out when `signin` is set: an issuer that only signs people in has no machine clients. |
 | `awsIam` | `{ stsRegions }` | none | Required with an `aws-iam` client and refused without one. See [AWS IAM bridge](#aws-iam-bridge). |
-| `signin` | object | none | The built-in sign-in for the web UI: [its own page](/docs/auth/signin). |
+| `signin` | object | none | The built-in sign-in for the web UI: [its own page](/docs/web-ui/built-in-sign-in). |
 | `host` | string | the platform's `host` | Platform (standalone): the listener's address. |
 | `port` | integer, 0 to 65535 | 8788 | Platform (standalone): the issuer's own listener. Must differ from the API's port. |
 | `signer` | see [signers](#signers) | required | Platform: where the signing key lives. |

@@ -3,7 +3,7 @@
 The Errtraq web UI: a static SolidJS single-page app (Vite, TanStack Router and Query) that talks
 to the Sentry-compatible `/api/0`, signed in with a Bearer token (pasted, or from an OIDC provider
 with PKCE) or through an identity-aware proxy. How to build it for a deployment and which sign-in
-goes with which stack: [Signing in to the web UI](../../docs/content/docs/auth/web-ui.mdx).
+goes with which stack: [Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
 Design: `.agents-docs/WEB_UI_DESIGN.md`.
 
 ## Run it
@@ -58,9 +58,9 @@ pnpm --filter @moriyoshi/errtraq-ui dev
 The build is static files that the API serves on the same origin as `/api/0`. Which setting each
 platform takes, the serving rules (SPA fallback, cache and security headers, path checks),
 compression, and a UI on another origin (`VITE_ERRTRAQ_API_BASE` with `apiCorsOrigins`) are in the
-user docs: [Hosting the web UI](../../docs/content/docs/getting-started/web-ui.mdx)
-(`/docs/getting-started/web-ui` on the docs site). The sign-in pairing is in
-[Signing in to the web UI](../../docs/content/docs/auth/web-ui.mdx).
+user docs: [Hosting the web UI](../../docs/content/docs/web-ui/hosting.mdx)
+(`/docs/web-ui/hosting` on the docs site). The sign-in pairing is in
+[Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
 
 Developer notes:
 
@@ -95,7 +95,7 @@ single sign-on (below). For a local server:
    identity provider and no password (it signs in as the fixed local user "Local developer").
    This issuer exists on loopback standalone servers only.
    `pnpm e2e:ui` also exercises this flow against a loopback Vite dev server and `errtraq dev`.
-3. A deployed stack: see `docs/content/docs/auth/web-ui.mdx`.
+3. A deployed stack: see `docs/content/docs/web-ui/signing-in.mdx`.
 
 The token lives in `sessionStorage` (this tab only). Any 401 clears it and returns to the login
 page. Write actions (resolve, ignore) are hidden without the `event:write` scope, and free-text
@@ -195,8 +195,8 @@ GlitchTip. Event payload fields are untrusted and are only ever rendered as text
 Sign-in is fixed at build time by the `VITE_ERRTRAQ_*` variables (read in `src/auth/config.ts`; the CSP origins in
 `src/auth/csp.ts`; the token store in `src/auth/session.ts`; the 401 handling in `src/auth/app.ts` and `proxy.ts`). The
 variable table, the token and proxy modes, which UI build pairs with which stack setting, and the provider recipes
-(Cognito, Entra ID, Auth0, Keycloak, Google) are in the user docs: `docs/content/docs/auth/web-ui.mdx`
-(`/docs/auth/web-ui` on the docs site).
+(Cognito, Entra ID, Auth0, Keycloak, Google) are in the user docs: `docs/content/docs/web-ui/signing-in.mdx`
+(`/docs/web-ui/signing-in` on the docs site).
 
 Developer notes: the identity element is `src/components/Identity.tsx` (it reads `whoami`: `user.name`, else
 `user.email`, else `user.id`; rendered as text only). `pnpm e2e:keycloak` proves the Keycloak recipe against Keycloak 26.2

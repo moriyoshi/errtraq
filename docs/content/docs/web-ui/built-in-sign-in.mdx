@@ -1,5 +1,5 @@
 ---
-title: "Configuration: built-in sign-in"
+title: Built-in GitHub and Google sign-in
 description: Every setting of tokenIssuer.signin, the GitHub and Google sign-in for the web UI, with rules, secrets, the provider field and per-platform status.
 ---
 
@@ -9,7 +9,7 @@ upstream provider, applies your rules and issues an ordinary Errtraq token. The 
 already trusts the issuer through the `errtraq` entry.
 
 This page is the reference. For registering the apps and the walk-through see
-[Signing in to the web UI](/docs/auth/web-ui#github-built-in).
+[Signing in to the web UI](/docs/web-ui/signing-in#github-built-in).
 
 ## Settings
 
@@ -115,7 +115,7 @@ tokenIssuer: {
 ```
 
 Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
-`VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui` ([UI build settings](/docs/auth/ui-build)).
+`VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui` ([UI build settings](/docs/web-ui/build-settings)).
 
 ## How it behaves
 

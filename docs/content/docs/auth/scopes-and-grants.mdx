@@ -45,7 +45,7 @@ The default scopes of a minted token are `event:read` and `event:write`.
 | A proxy assertion (IAP, ALB, Cloudflare Access, ...) | The `grants` of `proxyAuth`, from the asserted claims. | [Proxy authentication](/docs/auth/proxy-auth) |
 | An Errtraq-signed JWT | The token itself: an `org` claim and a space separated `scope` claim. | [errtraq-signed JWTs](/docs/auth/errtraq-keys) |
 | A token from the token issuer, for a machine | The client's `org` and `scopes` ceiling, narrowed by the request's `scope`. | [Token issuer](/docs/auth/token-issuer#clients) |
-| A token from the built-in sign-in, for a person | The matching `rules` of `tokenIssuer.signin`. | [Built-in sign-in](/docs/auth/signin#rules) |
+| A token from the built-in sign-in, for a person | The matching `rules` of `tokenIssuer.signin`. | [Built-in sign-in](/docs/web-ui/built-in-sign-in#rules) |
 
 The last three produce an Errtraq token, which the API accepts through the `errtraq` entry of `issuers`. The scopes of
 that token are the ones checked on each request.

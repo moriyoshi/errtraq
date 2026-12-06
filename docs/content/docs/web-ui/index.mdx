@@ -1,0 +1,17 @@
+---
+title: Web UI
+description: "Errtraq's browser UI: how it is hosted, how people sign in to it, how it is built, and how to use it."
+---
+
+The web UI is a static single-page app served by the API on the same origin as `/api/0/`. It calls the same API as any
+other client, with a JWT (or, behind an identity-aware proxy, the proxy's signed assertion); see
+[Authentication](/docs/auth) for how the API checks callers.
+
+| Page | What it covers |
+| --- | --- |
+| [Hosting](/docs/web-ui/hosting) | Building the UI and serving it on every platform: serving rules, caching, compression, CORS. |
+| [Signing in](/docs/web-ui/signing-in) | The ways people sign in (your OpenID provider, the built-in GitHub and Google sign-in, a proxy, a pasted JWT) and which UI build pairs with which stack setting. |
+| [Built-in GitHub and Google sign-in](/docs/web-ui/built-in-sign-in) | Every setting of `tokenIssuer.signin`: providers, rules, secrets, per-platform status. |
+| [Build settings](/docs/web-ui/build-settings) | The `VITE_ERRTRAQ_*` variables fixed when the UI is built. |
+| [Using the web UI](/docs/web-ui/using-the-ui) | Sign-in buttons, time ranges, date and time entry, and event filters. |
+| [Local development](/docs/web-ui/local-development) | The development issuer of `errtraq dev`, and `pnpm dev:signin` with fake GitHub and Google providers. |

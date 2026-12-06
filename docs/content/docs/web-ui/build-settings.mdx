@@ -1,5 +1,5 @@
 ---
-title: "Configuration: UI build settings"
+title: Build settings
 description: The VITE_ERRTRAQ_* variables that fix the web UI's sign-in, API origin and content security policy when it is built.
 ---
 
@@ -7,8 +7,8 @@ The web UI reads its sign-in settings from `VITE_ERRTRAQ_*` variables when it is
 (`pnpm --filter @moriyoshi/errtraq-ui build`). One build has one mode and there is no runtime switch. Set the variables in
 the environment of the build, or in an env file Vite reads.
 
-The build and the stack must be a pair. See [which UI build goes with which stack](/docs/auth/web-ui#which-ui-build-goes-with-which-stack);
-hosting is covered in [Hosting the web UI](/docs/getting-started/web-ui).
+The build and the stack must be a pair. See [which UI build goes with which stack](/docs/web-ui/signing-in#which-ui-build-goes-with-which-stack);
+hosting is covered in [Hosting the web UI](/docs/web-ui/hosting).
 
 ## Settings
 
@@ -47,12 +47,12 @@ pnpm --filter @moriyoshi/errtraq-ui build
 | Sign-in | Issuer variable | Client id variable | Stack |
 | --- | --- | --- | --- |
 | An external provider | its issuer URL | its SPA client | [`issuers`](/docs/auth/issuers) entry with the provider's `issuer`, `audience` and `grants` |
-| The built-in sign-in | `<tokenIssuer.publicUrl>/signin` | `tokenIssuer.signin.clientId` | [`tokenIssuer.signin`](/docs/auth/signin) |
-| `errtraq dev` | the development issuer | `errtraq-dev` | written by `errtraq dev --write-env`, see [local development](/docs/auth/development) |
+| The built-in sign-in | `<tokenIssuer.publicUrl>/signin` | `tokenIssuer.signin.clientId` | [`tokenIssuer.signin`](/docs/web-ui/built-in-sign-in) |
+| `errtraq dev` | the development issuer | `errtraq-dev` | written by `errtraq dev --write-env`, see [local development](/docs/web-ui/local-development) |
 | Pasted JWT | unset | unset | `issuers` with the `errtraq` preset |
 
 Provider-specific advice (Cognito's `connect-src` and `client_id` audience, Entra's `access` token, Keycloak's mappers)
-is in [identity providers for token mode](/docs/auth/web-ui#identity-providers-for-token-mode).
+is in [identity providers for token mode](/docs/web-ui/signing-in#identity-providers-for-token-mode).
 
 ## Proxy mode
 
@@ -88,7 +88,7 @@ on another origin, build with `VITE_ERRTRAQ_API_BASE` set to the API origin and 
 | Kubernetes | In the image at `/app/ui`. |
 
 The variables are baked into the build on every platform; changing one means building the UI again. See
-[web UI hosting](/docs/auth/web-ui#hosting) for the links.
+[web UI hosting](/docs/web-ui/signing-in#hosting) for the links.
 
 ## Errors you will see
 

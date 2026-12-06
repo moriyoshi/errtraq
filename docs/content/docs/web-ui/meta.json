@@ -1,0 +1,12 @@
+{
+  "title": "Web UI",
+  "pages": [
+    "index",
+    "hosting",
+    "signing-in",
+    "built-in-sign-in",
+    "build-settings",
+    "using-the-ui",
+    "local-development"
+  ]
+}

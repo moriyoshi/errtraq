@@ -1,5 +1,5 @@
 ---
-title: Signing in to the API
+title: Authentication
 description: The API accepts JWTs only, from external issuers, CI providers or your own Errtraq key.
 ---
 
@@ -58,15 +58,16 @@ organization and scopes, is on [Configuration: scopes and grants](/docs/auth/sco
 | [Issuers](/docs/auth/issuers) | `issuers`: the JWT issuers the API trusts. |
 | [Proxy authentication](/docs/auth/proxy-auth) | `proxyAuth`: signed assertions from IAP, ALB, Cloudflare Access and others. |
 | [Token issuer](/docs/auth/token-issuer) | `tokenIssuer`: signers, lifetimes and machine clients. |
-| [Built-in sign-in](/docs/auth/signin) | `tokenIssuer.signin`: GitHub and Google sign-in for the UI. |
 | [Scopes and grants](/docs/auth/scopes-and-grants) | The scope list and how callers get an organization and scopes. |
-| [UI build settings](/docs/auth/ui-build) | The `VITE_ERRTRAQ_*` variables. |
+
+The web UI's own settings (the built-in GitHub and Google sign-in, `tokenIssuer.signin`, and the `VITE_ERRTRAQ_*` build
+variables) are in the [Web UI](/docs/web-ui) section.
 
 ## Where next
 
-- [The web UI](/docs/auth/web-ui): how the browser UI is hosted and signs in, and which UI build pairs with which stack setting.
+- [The web UI](/docs/web-ui/signing-in): how the browser UI signs in, and which UI build pairs with which stack setting.
 - [CI providers](/docs/auth/ci): GitHub Actions and GitLab, with `sentry-cli` examples.
 - [Supabase](/docs/supabase): the `supabase` preset, with Postgres and Storage on the same project.
 - [errtraq-signed JWTs](/docs/auth/errtraq-keys): your own key, `errtraq keys generate` and `errtraq token mint`, rotation.
 - [Machine clients](/docs/auth/machine-clients): the token issuer, so applications fetch fresh short-lived tokens with a private key.
-- [Local development](/docs/auth/development): the built-in development issuer behind `errtraq dev`.
+- [Local development](/docs/web-ui/local-development): the built-in development issuer behind `errtraq dev`, in the Web UI section.
