@@ -100,7 +100,7 @@ export function DateTimeField(props: {
   let popover: HTMLDivElement | undefined;
 
   const emitted = (text: string) =>
-    text.trim() === "" ? "" : (parseTyped(text) ?? text);
+    text.trim() === "" ? "" : (parseTyped(text, defaultTime()) ?? text);
   // Follow the value when something else changes it (a zone change, Clear, a picked day).
   createEffect(
     on(
@@ -275,12 +275,13 @@ export function DateTimeField(props: {
         autocomplete="off"
         spellcheck={false}
         placeholder="YYYY-MM-DD HH:mm"
+        title="Also Dec 6, 2026 or 6 Dec 2026, with a time such as 15:30 or 3:30 pm; a date alone takes the default time"
         aria-label={props["aria-label"]}
         value={draft()}
         onInput={(e) => typed(e.currentTarget.value)}
         onBlur={() => {
           // A complete entry settles into the canonical look.
-          const full = parseTyped(draft());
+          const full = parseTyped(draft(), defaultTime());
           if (full) setDraft(displayValue(full));
         }}
       />

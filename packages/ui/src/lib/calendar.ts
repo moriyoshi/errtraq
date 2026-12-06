@@ -224,14 +224,94 @@ export function displayValue(value: string): string {
   return parts ? `${formatDate(parts.date)} ${formatTime(parts.time)}` : value;
 }
 
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+
+/** A month by English name: the full name, or its first three letters or more (`Sept`). */
+function monthNamed(word: string): number | undefined {
+  const w = word.toLowerCase();
+  if (w.length < 3) return undefined;
+  const index = MONTH_NAMES.findIndex((name) => name.startsWith(w));
+  return index < 0 ? undefined : index + 1;
+}
+
 /**
- * A typed entry as a value: `YYYY-MM-DD HH:mm` (a `T` for the space is fine too); undefined when
- * it is incomplete or invalid.
+ * A date as people write it: `YYYY-MM-DD`, or with the month named, either way round:
+ * `Dec 6, 2026`, `December 6 2026`, `6 Dec, 2026`, `6th December 2026` (a dot after an
+ * abbreviation and the comma are optional; case does not matter).
  */
-export function parseTyped(text: string): string | undefined {
-  const match = /^(\S+)[ T]\s*(\S+)$/.exec(text.trim());
+export function parseLooseDate(text: string): CalendarDate | undefined {
+  const t = text.trim();
+  const iso = parseDate(t);
+  if (iso) return iso;
+  const day = String.raw`(\d{1,2})(?:st|nd|rd|th)?`;
+  const month = String.raw`([a-z]+)\.?`;
+  const monthFirst = new RegExp(
+    String.raw`^${month}\s+${day},?\s+(\d{4})$`,
+    "i",
+  ).exec(t);
+  const dayFirst = new RegExp(
+    String.raw`^${day}\s+${month},?\s+(\d{4})$`,
+    "i",
+  ).exec(t);
+  const parts = monthFirst
+    ? { month: monthFirst[1], day: monthFirst[2], year: monthFirst[3] }
+    : dayFirst
+      ? { month: dayFirst[2], day: dayFirst[1], year: dayFirst[3] }
+      : undefined;
+  const m = parts && monthNamed(parts.month as string);
+  if (!parts || !m) return undefined;
+  const date = { year: Number(parts.year), month: m, day: Number(parts.day) };
+  return isValidDate(date) ? date : undefined;
+}
+
+/** `HH:mm` (24 hours), or `h:mm am` / `h:mm PM` (12 hours, `a.m.` too). */
+export function parseLooseTime(text: string): TimeOfDay | undefined {
+  const t = text.trim();
+  const plain = parseTime(t);
+  if (plain) return plain;
+  const match = /^(\d{1,2}):(\d{2})\s*([ap])\.?m\.?$/i.exec(t);
   if (!match) return undefined;
-  const date = parseDate(match[1] as string);
-  const time = parseTime(match[2] as string);
-  return date && time ? joinValue(date, time) : undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 1 || hour > 12 || minute > 59) return undefined;
+  const pm = (match[3] as string).toLowerCase() === "p";
+  return { hour: (hour % 12) + (pm ? 12 : 0), minute };
+}
+
+/**
+ * A typed entry as a value (`YYYY-MM-DDTHH:mm`): a date (`parseLooseDate`) and a time
+ * (`parseLooseTime`) separated by a space, a comma, ` at ` or, for an ISO date, `T`. A date alone
+ * takes `defaultTime` when one is given. Undefined when it is incomplete or invalid.
+ */
+export function parseTyped(
+  text: string,
+  defaultTime?: TimeOfDay,
+): string | undefined {
+  const t = text.trim();
+  const iso = /^(\d{4}-\d{2}-\d{2})T(.+)$/.exec(t);
+  const split =
+    iso ??
+    /^(.+?)(?:\s*,\s*|\s+at\s+|\s+)(\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?)$/i.exec(
+      t,
+    );
+  if (split) {
+    const date = parseLooseDate(split[1] as string);
+    const time = parseLooseTime(split[2] as string);
+    if (date && time) return joinValue(date, time);
+  }
+  const alone = defaultTime && parseLooseDate(t);
+  return alone ? joinValue(alone, defaultTime) : undefined;
 }

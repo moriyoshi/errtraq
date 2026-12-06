@@ -122,6 +122,14 @@ test("the date-time picker: keyboard navigation picks a day and a time", async (
   await signIn(page);
   const range = page.getByRole("form", { name: "Last seen" });
   const field = range.getByLabel("Last seen to", { exact: true });
+  // Dates written with the month named, and 12-hour times, settle into the ISO form on leaving;
+  // a date alone takes the field's default time (23:59 for To).
+  await field.fill("Jan 31, 2026 3:30 pm");
+  await field.blur();
+  await expect(field).toHaveValue("2026-01-31 15:30");
+  await field.fill("31 Jan 2026");
+  await field.blur();
+  await expect(field).toHaveValue("2026-01-31 23:59");
   await field.fill("2026-01-31 10:00");
   await range
     .getByRole("button", { name: /^Choose date, Last seen to/ })

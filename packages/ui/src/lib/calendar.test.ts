@@ -261,6 +261,47 @@ describe("dates and times as text", () => {
     expect(parseTyped("2026-12-07  9:05")).toBe("2026-12-07T09:05");
   });
 
+  it("reads month-name dates and 12-hour times, converting them to the ISO value", () => {
+    for (const [typed, value] of [
+      ["Dec 6, 2026 15:30", "2026-12-06T15:30"],
+      ["6 Dec, 2026 15:30", "2026-12-06T15:30"],
+      ["6 Dec 2026, 3:30 pm", "2026-12-06T15:30"],
+      ["December 6 2026 at 9:05", "2026-12-06T09:05"],
+      ["dec. 6, 2026 12:00 AM", "2026-12-06T00:00"],
+      ["Sept 6th, 2026 12:15 p.m.", "2026-09-06T12:15"],
+      ["6th september, 2026 11:59PM", "2026-09-06T23:59"],
+      ["Feb 29, 2024 10:00", "2024-02-29T10:00"],
+    ])
+      expect(parseTyped(typed as string), typed).toBe(value);
+  });
+
+  it("gives a date alone the default time, when there is one", () => {
+    const end = { hour: 23, minute: 59 };
+    expect(parseTyped("Dec 6, 2026", end)).toBe("2026-12-06T23:59");
+    expect(parseTyped("6 Dec 2026", end)).toBe("2026-12-06T23:59");
+    expect(parseTyped("2026-12-06", { hour: 0, minute: 0 })).toBe(
+      "2026-12-06T00:00",
+    );
+    expect(parseTyped("Dec 6, 2026")).toBeUndefined();
+  });
+
+  it("rejects month names and times it cannot read", () => {
+    const end = { hour: 23, minute: 59 };
+    for (const bad of [
+      "De 6, 2026",
+      "Decx 6, 2026",
+      "Feb 30, 2026",
+      "Feb 29, 2026",
+      "6 Dec 26",
+      "Dec 6",
+      "Dec 6, 2026 13:00 pm",
+      "Dec 6, 2026 0:30 am",
+      "Dec 6, 2026 3",
+      "6/12/2026",
+    ])
+      expect(parseTyped(bad, end), bad).toBeUndefined();
+  });
+
   it("rejects incomplete or invalid entries", () => {
     for (const bad of [
       "",
