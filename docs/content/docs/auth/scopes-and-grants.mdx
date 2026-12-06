@@ -1,0 +1,92 @@
+---
+title: "Configuration: scopes and grants"
+description: The scope list and what each scope reaches, and how claims, client ceilings and sign-in rules map a caller to one organization and its scopes.
+---
+
+Every API caller ends up with one organization and a set of scopes. Where they come from depends on how the caller signed
+in. This page lists the scopes and the four places that decide them.
+
+## Scopes
+
+A grant, a client ceiling, a sign-in rule and an Errtraq token's `scope` claim all name scopes from this list.
+Anything else is refused when the stack is validated or the token is checked.
+
+| Scope | Reaches |
+| --- | --- |
+| `org:read` | The organization list and detail (`/api/0/organizations`, `/api/0/organizations/{org}`), and `GET /api/0/`. |
+| `project:read` | The project list and detail of the organization (`/api/0/organizations/{org}/projects`, `/api/0/projects/{org}/{project}`), and `GET /api/0/`. |
+| `event:read` | Every other read: issues, events, tags, DSN keys, releases and artifact bundles. It also grants `org:read` and `project:read`. |
+| `event:write` | Writes: issue updates, release and sourcemap uploads. Nothing is read with it alone. |
+| `erasure:read`, `erasure:write` | The erasure requests API, on top of `event:read` / `event:write`. Never implied by another scope. |
+| `alerts:read`, `alerts:write` | The alert rules API ([alert rules](/docs/alerts/rules#through-the-api)), on top of `event:read` / `event:write`. Never implied by another scope. |
+
+Rules that hold everywhere:
+
+- Only `event:read` implies other scopes (`org:read` and `project:read`). A token with only `org:read` and/or
+  `project:read` reaches just those metadata reads and gets 403 on everything else.
+- Scopes are explicit. Client ceilings and sign-in rules must name at least one scope, and `erasure:*` and `alerts:*`
+  apply only when named.
+- A token that names a scope an older deployment does not know is refused by that deployment. Update every deployment
+  that verifies the tokens before you mint tokens with new scopes.
+- A token with no organization or no known scope reaches nothing.
+
+- The erasure and alerts scopes are checked in addition to the generic ones, not instead. Every `/api/0/*` request first
+  needs `event:read` (any GET outside the metadata reads) or `event:write` (any write); the erasure and alert routes then
+  check their own scope (`alerts:read` for reading rules, `alerts:write` for creating, replacing and deleting them). So a
+  token that manages alert rules carries `event:read`, `event:write`, `alerts:read` and `alerts:write`.
+
+The default scopes of a minted token are `event:read` and `event:write`.
+
+## Where the organization and scopes come from
+
+| The caller signed in with | Decided by | Configure |
+| --- | --- | --- |
+| A provider's token (OIDC, GitHub Actions, GitLab CI, Supabase, workload identity) | The first-matching `grants` of the `issuers` entry, from the token's claims. | [Issuers](/docs/auth/issuers#grants) |
+| A proxy assertion (IAP, ALB, Cloudflare Access, ...) | The `grants` of `proxyAuth`, from the asserted claims. | [Proxy authentication](/docs/auth/proxy-auth) |
+| An Errtraq-signed JWT | The token itself: an `org` claim and a space separated `scope` claim. | [errtraq-signed JWTs](/docs/auth/errtraq-keys) |
+| A token from the token issuer, for a machine | The client's `org` and `scopes` ceiling, narrowed by the request's `scope`. | [Token issuer](/docs/auth/token-issuer#clients) |
+| A token from the built-in sign-in, for a person | The matching `rules` of `tokenIssuer.signin`. | [Built-in sign-in](/docs/auth/signin#rules) |
+
+The last three produce an Errtraq token, which the API accepts through the `errtraq` entry of `issuers`. The scopes of
+that token are the ones checked on each request.
+
+## How grants combine
+
+For `issuers` and `proxyAuth`:
+
+1. Every grant whose conditions hold for the verified claims matches. Grants are alternatives: a `repository` grant
+   next to a `ref` grant admits both.
+2. All matching grants must name the same `org`. Two organizations at once is refused (the API is single-organization per
+   caller), and so is an organization that does not exist.
+3. The caller gets the union of the scopes of every match.
+
+A grant's conditions are `claim` and `value`, and optionally `all`: more `{ claim, value }` conditions that must hold
+too. Within a condition:
+
+- `claim` is a top-level claim name, or a list that walks nested objects (`["kubernetes.io", "namespace"]`, at most 5
+  segments). There is no dotted syntax.
+- `value` matches when equal to the claim, or when the claim is an array containing it. The comparison is type-strict, and
+  a string may not contain `*` or `?`.
+- A claim named `email` matches case-insensitively, and only when the token says `email_verified: true` (or the issuer is
+  marked as trusted, as the IAP, Access and Pomerium presets are).
+
+```ts
+grants: [
+  // Everyone in the group reads.
+  { claim: "groups", value: "errtraq-eng", org: "my-org", scopes: ["event:read"] },
+  // The release workflow on main also writes.
+  {
+    claim: "repository", value: "acme/web",
+    all: [{ claim: "ref", value: "refs/heads/main" }],
+    org: "my-org",
+    scopes: ["event:write"],
+  },
+],
+```
+
+More examples, including Kubernetes and GCP claims: [machine clients](/docs/auth/machine-clients#grants-conjunctions-and-nested-claims).
+
+## Per request
+
+Scopes are checked on each request against the endpoint. A missing scope is a 403. A caller with no valid token is a 401.
+Writes by a proxy-authenticated browser also need the `X-Errtraq-Csrf: 1` header, which the UI sends.

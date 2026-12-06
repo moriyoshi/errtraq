@@ -1,0 +1,134 @@
+---
+title: "Configuration: proxyAuth"
+description: Every setting of proxyAuth, the signed assertion (or plain headers) from an identity-aware proxy, with presets and per-platform support.
+---
+
+`proxyAuth` lets an identity-aware proxy in front of the API sign users in. The proxy authenticates the person and
+forwards an assertion, normally a signed JWT in a header. The API verifies it and maps its claims to an organization and
+scopes with `grants`, exactly as for [issuers](/docs/auth/issuers#grants). It is a setting of the platform, next to
+`issuers`.
+
+The assertion source is tried first. A request that carries the assertion header and fails verification is refused; it
+does not fall back to a Bearer token. A request with no assertion header goes on to the Bearer JWT check. Proxy
+authentication pairs with the web UI in proxy mode: see [UI build settings](/docs/auth/ui-build#proxy-mode).
+
+## Signed assertions
+
+Set `kind: "signed"`. Unknown settings are refused.
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `"signed"` | required | |
+| `preset` | `"google-iap"`, `"cloudflare-access"`, `"aws-alb"`, `"pomerium"` or `"generic"` | `"generic"` (`"aws-alb"` with the AWS `alb` option) | See [presets](#presets). |
+| `header` | string | the preset's | Lowercase name: letters, digits and `-`, at most 64. Not `authorization` or `cookie`. Required for `generic`. |
+| `issuer` | string | the preset's | Exact `iss`. A URL (HTTPS, or HTTP on loopback), except for `pomerium` (a hostname). Checked on `aws-alb` only when you set it. |
+| `audience` | string, at most 512 | none | Required unless a `signer` is set. Not checked on `aws-alb` (the assertion has none). |
+| `signer` | string, at most 512 | none | `aws-alb`: the ARN of the load balancer the assertion must come from. Required for `aws-alb`. |
+| `team` | string, at most 63 | none | `cloudflare-access`: the team name (the part before `.cloudflareaccess.com`). Required unless `issuer` is set. |
+| `jwksUri` | HTTPS URL | the preset's | Key set URL. Set it or `jwks`, not both. |
+| `jwks` | `{ keys: [...] }` | none | Inline key set. |
+| `keyUrl` | HTTPS URL with a `{kid}` placeholder | the preset's (`aws-alb`) | One PEM public key per `kid`. |
+| `algorithms` | list of `"RS256"`, `"ES256"`, `"PS256"` | the preset's | |
+| `tokenUse` | `{ claim, value }` | none | A claim the assertion must carry. |
+| `typ` | list of strings | any | Accepted `typ` header values. |
+| `maxLifetimeSec` | integer, 60 to 2592000 | the preset's, else 86400 | Cap on `exp - iat`. |
+| `assumeEmailVerified` | boolean | the preset's | Treat the asserted `email` as verified, so an `email` grant matches it. |
+| `grants` | list of 1 to 50 [grants](/docs/auth/issuers#grants) | required | |
+
+Every signed proxy must bind the assertion to this deployment: set `audience`, or for `aws-alb` the `signer`.
+
+### Presets
+
+| Preset | Header | Keys | Defaults | Also needs |
+| --- | --- | --- | --- | --- |
+| `google-iap` | `x-goog-iap-jwt-assertion` | `https://www.gstatic.com/iap/verify/public_key-jwk` | `issuer` is `https://cloud.google.com/iap`; ES256; `maxLifetimeSec` 660; email assumed verified | `audience`: `/projects/<number>/global/backendServices/<id>`, or `/projects/<number>/locations/<region>/services/<service>` on Cloud Run |
+| `cloudflare-access` | `cf-access-jwt-assertion` | `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` | `issuer` is `https://<team>.cloudflareaccess.com`; RS256; email assumed verified | `audience` (the Access application's AUD tag) and `team` (or `issuer`) |
+| `aws-alb` | `x-amzn-oidc-data` | `https://public-keys.auth.elb.<region>.amazonaws.com/{kid}`, the region taken from the `signer` ARN | ES256; `maxLifetimeSec` 600; the issuer is not checked unless set | `signer` (the ALB ARN). Outside the commercial regions, set `keyUrl` too |
+| `pomerium` | `x-pomerium-jwt-assertion` | `https://<audience>/.well-known/pomerium/jwks.json` | `issuer` is the `audience`; ES256 or RS256; email assumed verified | `audience`: the route host |
+| `generic` | `header` (yours) | `jwks`, `jwksUri`, `keyUrl` or discovery from `issuer` | Nothing | `header`, one key source or an `issuer`, and `audience` |
+
+The ALB assertion is only trusted on requests that came through the load balancer, not on the function URL.
+
+## A complete minimal example
+
+Cloud Run behind Identity-Aware Proxy:
+
+```ts
+cloudRun({
+  // roles, split ("api" in its own service) and the rest as in any stack
+  iap: { members: ["group:eng@example.com"] },
+  proxyAuth: {
+    kind: "signed",
+    preset: "google-iap",
+    // audience: left out, the stack fills in the service's IAP audience
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+});
+```
+
+Behind a proxy you run yourself:
+
+```ts
+standalone({
+  proxyAuth: {
+    kind: "signed",
+    preset: "generic",
+    header: "x-auth-assertion",
+    issuer: "https://proxy.example.com",
+    audience: "errtraq",
+    grants: [{ claim: "groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read"] }],
+  },
+});
+```
+
+## Plain headers (standalone only)
+
+`kind: "unsigned"` trusts identity headers the proxy sets. Anyone who can reach the origin can forge them, so it needs
+`trustUnsignedHeaders: true` and a shared secret the proxy injects on every request.
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | `"unsigned"` | required | |
+| `trustUnsignedHeaders` | `true` | required | An explicit acknowledgement. |
+| `preset` | `"oauth2-proxy"`, `"azure-app-service"` or `"custom"` | `"custom"` | `oauth2-proxy` maps `x-forwarded-user`, `-email`, `-groups` and `-preferred-username`; `azure-app-service` reads `x-ms-client-principal*`. |
+| `secretHeader` | string | required | Header the proxy sets to the secret. |
+| `secret` | string, 16 to 512 characters | required | A config reference (`env` or `variable`) in the stack file, never a literal. Compared in constant time. |
+| `mapping` | list of 1 to 20 `{ header, claim, list? }` | none | Header to claim. `list: true` splits a comma-separated value. Required for `custom`. Must not map the secret header. |
+| `emailVerified` | boolean | `false` | Treat `email` as verified. |
+| `grants` | list of 1 to 50 grants | required | |
+
+AWS Lambda, Cloud Run, Cloudflare and Kubernetes refuse unsigned headers: the origin is reachable without the proxy and
+the shared secret would sit in the environment.
+
+## Per platform
+
+| Platform | Support |
+| --- | --- |
+| Standalone | Signed (every preset) and unsigned. You provision the proxy. |
+| AWS Lambda | Signed only. The `alb` option attaches the API to an Application Load Balancer you run and can create its sign-in rules; the preset then defaults to `aws-alb` and the signer to the listener's load balancer, so `proxyAuth` needs only `grants`. With `alb.auth: "none"`, `proxyAuth` is refused. See [behind an Application Load Balancer](/docs/aws/alb). |
+| Cloud Run | Signed only. `iap: { members }` puts Identity-Aware Proxy in front of the API service and needs `proxyAuth` with `preset: "google-iap"`; the audience defaults to the service's. The API must be in a service of its own. See [web UI hosting on Google Cloud](/docs/gcp/build-and-push#web-ui-hosting). |
+| Cloudflare | Signed only. The `cloudflare-access` preset needs `exposure.api` to be a custom domain (`hostname` and `zoneId`) covered by the Access application; a `workers.dev` host is refused. Set `maxLifetimeSec` to the Access session length. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| Kubernetes | Signed only. Literals only: no references. |
+
+Size and reference rules are the same as for [issuers](/docs/auth/issuers#per-platform): `variable` references only, and
+only for `proxyAuth.issuer`, `audience`, `signer` and `team`.
+
+## Errors you will see
+
+| Message | Cause |
+| --- | --- |
+| `proxy.kind must be "signed" or "unsigned"` | Missing or unknown `kind`. |
+| `proxy: audience (or, for aws-alb, signer) is required` | No binding to this deployment. |
+| `proxy.signer is required for aws-alb` | |
+| `proxy.team (or issuer) is required for cloudflare-access` | |
+| `proxy.header is required for the generic preset` | |
+| `proxy: the generic preset needs jwks, jwksUri, keyUrl or an issuer` | No key source. |
+| `proxy.keyUrl needs a {kid} placeholder` | |
+| `proxy: unsigned identity headers need trustUnsignedHeaders: true` | |
+| `proxy.secret must be a config reference (env or variable), not a literal` | Unsigned secret written into the stack file. |
+| `proxy.secret must be at least 16 characters` | |
+| `proxy.mapping is required for the custom preset` | |
+| `Unsigned identity headers are not supported on <platform>` | Unsigned headers outside standalone. |
+| `iap needs proxyAuth with the "google-iap" preset` | Cloud Run `iap` without the matching `proxyAuth`. |
+
+State-changing requests authenticated by a proxy must carry `X-Errtraq-Csrf: 1`; the UI sends it.

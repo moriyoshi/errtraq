@@ -1,0 +1,166 @@
+---
+title: "Configuration: tokenIssuer"
+description: Every setting of tokenIssuer, Errtraq's own token endpoint for machine clients, with signers, lifetimes, client authentication methods and per-platform rules.
+---
+
+`tokenIssuer` turns on the token issuer: a small endpoint of your stack that gives machine clients short-lived Errtraq
+JWTs, and optionally hosts the [built-in sign-in](/docs/auth/signin) for people. It is a setting of the platform. The
+API never calls the issuer. It trusts the tokens through the `errtraq` entry of [`issuers`](/docs/auth/issuers#presets).
+
+This page is the reference. The guide, with the endpoint, the helper library and the AWS and workload identity recipes,
+is [machine clients](/docs/auth/machine-clients).
+
+## Settings
+
+Unknown settings are refused. Settings marked "platform" are not core policy: see [per platform](#per-platform).
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `publicUrl` | URL | required | The issuer's own origin: the base of the token endpoint, and the exact audience of every client assertion. HTTPS (HTTP on loopback), no path or query. Must differ from the API's and the UI's. A literal or, on the cloud platforms, a stack `variable`. |
+| `lifetimeSec` | integer, 60 to `maxLifetimeSec` | 43200 (12 hours), never above the cap | Default lifetime of a token. |
+| `maxLifetimeSec` | integer, 60 to 7776000 | 86400 (24 hours), never above the API's | Hard cap on every token. Must not exceed `maxLifetimeSec` of the `errtraq` entry in `issuers` (24 hours when that is not set). |
+| `clients` | list of 1 to 200 [clients](#clients) | required | May be left out when `signin` is set: an issuer that only signs people in has no machine clients. |
+| `awsIam` | `{ stsRegions }` | none | Required with an `aws-iam` client and refused without one. See [AWS IAM bridge](#aws-iam-bridge). |
+| `signin` | object | none | The built-in sign-in for the web UI: [its own page](/docs/auth/signin). |
+| `host` | string | the platform's `host` | Platform (standalone): the listener's address. |
+| `port` | integer, 0 to 65535 | 8788 | Platform (standalone): the issuer's own listener. Must differ from the API's port. |
+| `signer` | see [signers](#signers) | required | Platform: where the signing key lives. |
+| `tls` | object | none | Platform: the issuer terminates TLS itself, for [mTLS clients](#client-certificates-mtls). |
+
+The `errtraq` entry in `issuers` must exist and its `jwks` must list the signer's `kid`; the server refuses to start
+otherwise (a `kid` is the key's thumbprint, so you never write it by hand). Without such an entry stack validation
+fails: `tokenIssuer needs an issuers entry with preset "errtraq"`.
+
+## A complete minimal example
+
+```ts
+import { readFileSync } from "node:fs";
+
+standalone({
+  issuers: [
+    {
+      preset: "errtraq",
+      issuer: "errtraq:my-stack",
+      jwks: JSON.parse(readFileSync("issuer-keys/errtraq-public.jwks.json", "utf8")),
+    },
+  ],
+  tokenIssuer: {
+    publicUrl: "https://tokens.example.com",
+    signer: { keyFile: "issuer-keys/errtraq-private.jwk" },
+    clients: [
+      {
+        id: "release-bot",
+        org: "my-org",
+        scopes: ["event:read", "event:write"],
+        auth: { method: "private_key_jwt", jwks: JSON.parse(readFileSync("release-bot-keys/errtraq-public.jwks.json", "utf8")) },
+      },
+    ],
+  },
+});
+```
+
+## Clients
+
+Each client is one application with one organization and a scope ceiling.
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `id` | string | required | The `client_id`. Letters, digits, `.`, `_` and `-`, at most 100, starting with a letter or digit. Unique. Never starts with `errtraq:`. |
+| `org` | string | required | The one organization slug every token of this client acts in. |
+| `scopes` | non-empty list | required | The ceiling, from the [scope list](/docs/auth/scopes-and-grants#scopes). Explicit: `erasure:*` and `alerts:*` only when named. A request may ask for fewer scopes, or for one the ceiling implies, never more. |
+| `lifetimeSec` | integer, 60 to the issuer's `maxLifetimeSec` | the issuer's | This client's default lifetime. |
+| `maxLifetimeSec` | integer, 60 to the issuer's `maxLifetimeSec` | the issuer's | This client's cap. `lifetimeSec` must not exceed it. |
+| `auth` | one [method](#client-authentication) | required | |
+
+### Client authentication
+
+| `auth.method` | Settings | Notes |
+| --- | --- | --- |
+| `private_key_jwt` | `jwks: { keys }`: 1 to 5 ES256 public keys (`kty` `EC`, `crv` `P-256`, `x`, `y`; optional `kid`, `alg` `ES256`, `use` `sig`) | Public keys only: a key with a private part (`d`) is refused. With several keys every one needs a distinct `kid`. The recommended method. |
+| `client_secret` | `secretHash`: `sha256:` and 64 lowercase hex digits | Off unless named. The weakest method: a long-lived bearer secret. Make both with `errtraq token secret generate`. |
+| `aws-iam` | `account` (12 digits), exactly one of `role` or `user`, optional `sessionName` | No stored key. See below. |
+| `tls_client_auth` | one of `subjectDn`, `sanDns`, `sanUri` or `sanEmail`; optional `issuerDn` | mTLS with a CA. Standalone, Kubernetes and Cloudflare only. |
+| `self_signed_tls_client_auth` | `certificateSha256`: 1 to 5 thumbprints, 64 lowercase hex digits | mTLS pinned to certificates. Same platforms. |
+
+### AWS IAM bridge
+
+An `aws-iam` client matches an IAM identity from a signed `sts:GetCallerIdentity` request.
+
+| Setting | Type | Notes |
+| --- | --- | --- |
+| `account` | string | 12-digit AWS account id. |
+| `role` | string | Role name, not an ARN, no path: letters, digits and `+=,.@_-`, at most 64. Exactly one of `role` and `user`. |
+| `user` | string | IAM user name with its path, if any. Matches only when written out. |
+| `sessionName` | string | One exact role session name, 2 to 64 characters. No wildcards. Roles only. Absent means any session of the role. |
+
+One IAM identity maps to one client. A role may have one role-wide client and, beside it, clients pinned to distinct
+session names. `tokenIssuer.awsIam.stsRegions` is the explicit list of regions (such as `"eu-west-1"`, 1 to 40) whose
+STS endpoint the issuer may call, and no other URL is ever called.
+
+```ts
+tokenIssuer: {
+  publicUrl: "https://tokens.example.com",
+  awsIam: { stsRegions: ["eu-west-1"] },
+  clients: [{ id: "ci", org: "my-org", scopes: ["event:write"], auth: { method: "aws-iam", account: "123456789012", role: "ci-deploy" } }],
+},
+```
+
+### Client certificates (mTLS)
+
+mTLS is available where Errtraq can see a verified certificate: standalone (`tls: { certFile, keyFile, clientCaFile }`),
+Kubernetes (`tls: { clientCa, expose }`) and Cloudflare (the edge verifies it). AWS Lambda and Cloud Run refuse it,
+because a certificate forwarded in a header is never trusted. Details and the thumbprint command are in
+[machine clients](/docs/auth/machine-clients#client-certificates-mtls-opt-in).
+
+### Workload identity
+
+A GCP service account, a Kubernetes pod, an Azure managed identity, GitHub Actions or GitLab CI needs no client here:
+list its provider in [`issuers`](/docs/auth/issuers) with `grants`. See
+[workload identity](/docs/auth/machine-clients#workload-identity-trusted-directly).
+
+## Signers
+
+The signer is the key the issuer signs with. Whoever holds it can mint a token for any organization and scope the
+`errtraq` entry accepts, so keep it where only the issuer can use it.
+
+| Platform | Signer | Notes |
+| --- | --- | --- |
+| Standalone | `tokenIssuer.signer: { keyFile }` or `{ secretId }` | A private JWK file (mode 0600, relative to the working directory) or a secret of the platform's secret source. |
+| AWS Lambda | `signer: awsKmsSigner()` | Selection beside `store` and `queue`. The stack creates the KMS key (`ECC_NIST_P256`). |
+| Cloud Run | `signer: gcpKmsSigner({ projectId, location })` | Optional `protectionLevel` (`"SOFTWARE"` or `"HSM"`) and `destroyScheduledDuration`. The stack creates the key. |
+| Cloudflare | `signer: secretSigner({ secret })` | A Worker secret; Workers have no KMS. |
+| Kubernetes | `secretSigner({ secret })`, `existingAwsKmsSigner()` or `existingGcpKmsSigner()` | The existing-key forms use a key you created and granted to the pod's identity. |
+
+With a KMS signer the `errtraq` entry takes the key's public half with `jwks: signerPublicJwks()`. Elsewhere you write
+the public key set out (`errtraq keys public`). For the keys, see [errtraq-signed JWTs](/docs/auth/errtraq-keys).
+
+## Per platform
+
+| Platform | Notes |
+| --- | --- |
+| Standalone | Its own listener (`host`, `port`). `publicUrl` may use `env` and `variable` references. |
+| AWS Lambda | The `issuer` role is a function of its own with its own URL, in `roles` and `split`. `publicUrl` is usually a stack variable (the URL is known after the first apply). The settings travel as `ERRTRAQ_ISSUER_CONFIG`, about 3072 bytes at most. See [token issuer on AWS Lambda](/docs/aws/token-issuer). |
+| Cloud Run | A service of its own, public (`iap` applies to the API service only). The serialized settings may use about 3072 bytes. See [token issuer on Cloud Run](/docs/gcp/token-issuer). |
+| Cloudflare | A Worker of its own on `exposure.issuer`; `publicUrl` must be `https://<that hostname>`. The settings may use 3072 bytes. See [token issuer on Cloudflare](/docs/cloudflare/token-issuer). |
+| Kubernetes | A Deployment of its own on `exposure.issuerHost`; `publicUrl` must be on that host. Literals only: no references. See [token issuer on Kubernetes](/docs/kubernetes/token-issuer). |
+
+On every platform except standalone the role is required with `tokenIssuer` and refused without it, and it never
+shares a function with another role.
+
+## Errors you will see
+
+| Message | Cause |
+| --- | --- |
+| `tokenIssuer needs an issuers entry with preset "errtraq"` | The API would reject every token the issuer signs. |
+| `tokenIssuer.publicUrl is required: the issuer's own origin` | |
+| `tokenIssuer.publicUrl must not have a path` | Only an origin. |
+| `tokenIssuer.clients must be a non-empty list` | No clients and no `signin`. |
+| `tokenIssuer.clients[0].scopes must name at least one of ...` | Empty or unknown scopes. |
+| `tokenIssuer.clients[0].id must not start with errtraq:` | It would impersonate the issuer. |
+| `tokenIssuer.clients: id <id> appears twice` | |
+| `tokenIssuer.clients[0].auth.jwks.keys[0] carries private key material (d)` | Register the public half. |
+| `tokenIssuer.clients[0].lifetimeSec must not exceed ...maxLifetimeSec` | |
+| `tokenIssuer.maxLifetimeSec (n) exceeds the errtraq issuer's maxLifetimeSec` | The API would refuse the longer tokens. |
+| `tokenIssuer.awsIam.stsRegions is required with an aws-iam client` | Or `awsIam is only for stacks with an aws-iam client`. |
+| `tokenIssuer client <id>: <method> is not available on this platform` | mTLS on Lambda or Cloud Run. |
+| `The signer's key id <kid> is not listed in the jwks of the API's errtraq issuer entry` | Start-up check: the signer is not in `jwks`. |

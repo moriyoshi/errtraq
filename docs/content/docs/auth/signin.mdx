@@ -1,0 +1,159 @@
+---
+title: "Configuration: built-in sign-in"
+description: Every setting of tokenIssuer.signin, the GitHub and Google sign-in for the web UI, with rules, secrets, the provider field and per-platform status.
+---
+
+People can sign in to the web UI with GitHub, Google or both, without you running an identity provider. The
+[token issuer](/docs/auth/token-issuer) serves a small OpenID provider at `<publicUrl>/signin`, signs the user in with the
+upstream provider, applies your rules and issues an ordinary Errtraq token. The API needs no extra `issuers` entry: it
+already trusts the issuer through the `errtraq` entry.
+
+This page is the reference. For registering the apps and the walk-through see
+[Signing in to the web UI](/docs/auth/web-ui#github-built-in).
+
+## Settings
+
+`signin` is a setting of `tokenIssuer`. Unknown settings are refused.
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `clientId` | string | required | The UI's `client_id` at the sign-in provider: letters, digits, `.`, `_` and `-`, at most 100. The UI is built with the same value (`VITE_ERRTRAQ_OIDC_CLIENT_ID`). |
+| `uiOrigins` | list of 1 to 10 origins | required | Origins of the UI, scheme and host only, HTTPS (HTTP on loopback). The redirect URI is `<origin>/auth/callback` exactly, and CORS on the token endpoint is allowed from these origins only. |
+| `lifetimeSec` | integer, 300 to the issuer's `maxLifetimeSec` | 28800 (8 hours), never above the cap | Lifetime of a sign-in token. |
+| `github` | [GitHub settings](#github) | none | At least one of `github` and `google` is required. |
+| `google` | [Google settings](#google) | none | |
+| `sealingKey` | config reference | required | base64url of 32 random bytes (43 characters). Seals the round trip through the provider. |
+| `rules` | list of 1 to 100 [rules](#rules) | required | Nobody signs in without a matching rule. |
+
+The two provider secrets and `sealingKey` must be config references (`env` or `variable`) in a stack file, never
+literals. Make the sealing key with `pnpm exec errtraq token secret generate` and keep the secret, not the hash.
+
+### GitHub
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `clientId` | string | required | The GitHub App's client id. |
+| `clientSecret` | config reference | required | The GitHub App's client secret. |
+| `baseUrl` | URL | `https://github.com` | GitHub Enterprise Server: `https://<host>`. |
+| `apiUrl` | URL | `https://api.github.com` | GitHub Enterprise Server: `https://<host>/api/v3`. |
+
+The GitHub App's callback URL is `<tokenIssuer.publicUrl>/signin/callback`.
+
+### Google
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `clientId` | string | required | The OAuth client id of a "Web application" client (`<number>-<id>.apps.googleusercontent.com`). |
+| `clientSecret` | config reference | required | Its client secret. |
+| `issuer` | URL | `https://accounts.google.com` | Endpoints and keys come from its discovery document. |
+
+The authorized redirect URI is `<tokenIssuer.publicUrl>/signin/callback`.
+
+## Rules
+
+A rule admits people and gives them one Errtraq organization and explicit scopes. Each rule names exactly one matcher.
+
+| Setting | Type | Provider | Matches |
+| --- | --- | --- | --- |
+| `user` | GitHub login | GitHub | A login, compared case-insensitively. |
+| `userId` | positive integer | GitHub | A user id. It survives a rename, a login does not. |
+| `githubOrg` | GitHub organization login | GitHub | Active members of the organization. |
+| `team` | `<organization>/<team slug>` | GitHub | Active members of the team. |
+| `email` | one address, no wildcard | either | A verified address, compared case-insensitively. |
+| `domain` | a domain such as `example.com` | Google | Google Workspace accounts of the domain (the ID token's `hd`). A personal account with an address at the domain is not admitted. |
+| `provider` | `"github"` or `"google"` | | Optional: pins the rule to one provider. See below. |
+| `org` | string | | The Errtraq organization slug the token acts in. |
+| `scopes` | non-empty list | | From the [scope list](/docs/auth/scopes-and-grants#scopes). Never implied; `erasure:*` and `alerts:*` only when named. |
+
+How rules combine:
+
+- The scopes of every matching rule are combined, within one organization. Nobody gets in without a match, and an
+  account that matches rules for two organizations is refused.
+- `user`, `userId`, `githubOrg` and `team` can only match GitHub, so the stack must configure GitHub. `domain` can only
+  match Google.
+- `email` can match either provider. With both configured it needs `provider`, because the address could belong to
+  either. Errtraq refuses the stack otherwise.
+- `provider` is optional everywhere else, and a rule with it matches only identities from that provider. It must name a
+  provider that is configured.
+- A person who signs in with both providers is two users (`github:<id>` and `google:<sub>`), each with their own rules.
+- The issuer asks GitHub only about the organizations and teams your rules name. Google Groups are not supported.
+
+## One button per provider
+
+The UI shows one sign-in button for each configured provider, "Sign in with GitHub" and "Sign in with Google", from one
+build pointed at `<publicUrl>/signin`. It learns the providers from the issuer's discovery document
+(`errtraq_signin_providers`, an Errtraq extension) and sends the one pressed as `provider` on the authorization request,
+so the browser goes straight to that provider. A client that reaches `/signin/authorize` with two providers configured
+and no `provider` gets the issuer's own page, "Sign in to Errtraq", with a link for each. Any other OpenID provider lists
+none, and the UI keeps its one "Sign in with single sign-on" button.
+
+## A complete minimal example
+
+Both providers; drop either block for one.
+
+```ts
+tokenIssuer: {
+  publicUrl: "https://tokens.example.com",
+  signer: { keyFile: "issuer-keys/errtraq-private.jwk" }, // as for any issuer; clients may be left out
+  signin: {
+    clientId: "errtraq-ui",
+    uiOrigins: ["https://errtraq.example.com"],
+    github: { clientId: "Iv1.0123456789abcdef", clientSecret: variable("GITHUB_CLIENT_SECRET") },
+    google: {
+      clientId: "1234567890-abc.apps.googleusercontent.com",
+      clientSecret: variable("GOOGLE_CLIENT_SECRET"),
+    },
+    sealingKey: variable("SIGNIN_SEALING_KEY"),
+    rules: [
+      { githubOrg: "acme", org: "default", scopes: ["event:read", "event:write"] },
+      { team: "acme/oncall", org: "default", scopes: ["event:read", "event:write", "alerts:read", "alerts:write"] },
+      { domain: "example.com", org: "default", scopes: ["event:read"] },
+      { provider: "google", email: "contractor@gmail.com", org: "default", scopes: ["event:read"] },
+    ],
+  },
+},
+```
+
+Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
+`VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui` ([UI build settings](/docs/auth/ui-build)).
+
+## How it behaves
+
+- Nothing is stored. The round trip is sealed with `sealingKey` and bound to the browser by a cookie on the issuer's
+  origin. The one-time code the UI exchanges expires after 60 seconds and works only with that browser's PKCE verifier,
+  but it is not strictly single-use. The upstream token is used once to read the user and then dropped.
+- A rule change applies at the next sign-in. To cut everyone off at once, rotate the issuer's key or set `notBefore` on
+  the `errtraq` entry of [`issuers`](/docs/auth/issuers).
+- The token's subject is `github:<id>` or `google:<sub>`. The email in the token is the verified one only.
+- There are no refresh tokens: when the token expires the UI returns to the sign-in page, and the provider normally
+  signs the user in again without a prompt.
+
+## Per platform
+
+| Platform | Status |
+| --- | --- |
+| Standalone | Tested end to end. Secrets are `env` or `variable` references, resolved at start from the environment. |
+| AWS Lambda, Cloud Run, Cloudflare | The issuer carries the same code, but this sign-in has not been run there yet. The settings travel in `ERRTRAQ_ISSUER_CONFIG` (3072 bytes at most), so keep the rule list short. The issuer needs outbound HTTPS to the provider. |
+| Kubernetes | Not usable from a stack today: `tokenIssuer` must hold literals there, and the sign-in secrets must be references. |
+
+The issuer's own `signin` secrets cannot be literals in a stack file, which keeps them out of source control. On the cloud
+platforms check how references are rendered before you rely on this.
+
+## Errors you will see
+
+| Message | Cause |
+| --- | --- |
+| `tokenIssuer.signin needs at least one of github and google` | |
+| `tokenIssuer.signin.rules must be a non-empty list: nobody signs in without a rule` | |
+| `tokenIssuer.signin.sealingKey must be base64url of 32 random bytes` | Use `errtraq token secret generate`. |
+| `tokenIssuer.signin.<name> must be a config reference (env or variable), not a literal` | A secret written into the stack file. |
+| `tokenIssuer.signin.uiOrigins must list 1 to 10 origins of the UI` | |
+| `tokenIssuer.signin.lifetimeSec must be an integer number of seconds from 300 to <cap>` | Above the issuer's `maxLifetimeSec`. |
+| `...rules[0] needs exactly one of user, userId, githubOrg, team, email` | Zero or several matchers. |
+| `...rules[0].domain does not apply to GitHub sign-in` | A matcher for a provider that is not configured. |
+| `...rules[0].provider is required with email when both github and google are configured` | |
+| `...rules[0].provider is google, which is not configured in this sign-in` | |
+| `...rules[0].team must be "<organization>/<team slug>"` | |
+| `...rules[0].domain must be a Google Workspace domain such as "example.com"` | |
+
+At run time a refused sign-in returns to the UI as `access_denied`, which shows its normal sign-in error.

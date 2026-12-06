@@ -46,16 +46,9 @@ error instead of looping. "Sign out" goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and
 
 ### Build variables
 
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `VITE_ERRTRAQ_AUTH` | `token` or `proxy`. Any other value fails. | `token` |
-| `VITE_ERRTRAQ_OIDC_ISSUER` | Issuer URL, exactly as the provider reports it. Unset means no single sign-on. Ignored in proxy mode. | unset |
-| `VITE_ERRTRAQ_OIDC_CLIENT_ID` | The SPA (public) client ID. Required when an issuer is set. | unset |
-| `VITE_ERRTRAQ_OIDC_SCOPES` | Scopes to request. | `openid email profile` |
-| `VITE_ERRTRAQ_OIDC_TOKEN` | `access` or `id`: which token is sent as the Bearer token. | `access` |
-| `VITE_ERRTRAQ_OIDC_CONNECT_SRC` | Extra origins for the CSP `connect-src`, space or comma separated (a token endpoint on another host). The issuer origin is added automatically. | none |
-| `VITE_ERRTRAQ_PROXY_LOGOUT_URL` | The proxy's sign-out URL (proxy mode). | none |
-| `VITE_ERRTRAQ_API_BASE` | Origin of an API on another origin; also added to `connect-src`. | same origin |
+The variables are `VITE_ERRTRAQ_AUTH` (`token` or `proxy`), `VITE_ERRTRAQ_OIDC_ISSUER`, `VITE_ERRTRAQ_OIDC_CLIENT_ID`,
+`VITE_ERRTRAQ_OIDC_SCOPES`, `VITE_ERRTRAQ_OIDC_TOKEN`, `VITE_ERRTRAQ_OIDC_CONNECT_SRC`, `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and
+`VITE_ERRTRAQ_API_BASE`. Their types, defaults and rules are in [UI build settings](/docs/auth/ui-build).
 
 The CSP is written into `index.html` at build time, so the build has no inline script or style. Register
 `<origin>/auth/callback` as the redirect URI and `<origin>/login` as the post-logout URI, and create a public client (no
@@ -179,7 +172,7 @@ entry.
 4. Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
    `VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui`.
 
-How the rules work:
+How the rules work (the full list of settings is in [Built-in sign-in](/docs/auth/signin)):
 
 - Each rule names exactly one of `user` (a login, any case), `userId`, `githubOrg` (active members) or `team`
   (`<organization>/<team slug>`, active members), and grants one Errtraq organization and explicit scopes.
@@ -276,16 +269,9 @@ A client that reaches `/signin/authorize` without `provider` while two are confi
 to Errtraq", with "Continue with GitHub" and "Continue with Google". The choice rides on the same checked request, so the
 request is validated again and the rest of the flow is unchanged.
 
-Rules and providers:
-
-- `user`, `userId`, `githubOrg` and `team` can only match GitHub. `domain` can only match Google. They need that
-  provider to be configured.
-- `email` can match either provider, so with both configured it needs `provider: "github"` or `provider: "google"`.
-  Errtraq refuses the stack otherwise.
-- `provider` is optional everywhere else, and a rule with it matches only identities from that provider. With one
-  provider configured it defaults to that provider.
-- A person who signs in with both providers is two users (`github:<id>` and `google:<sub>`). If their rules reach two
-  organizations the sign-in is refused, as for one provider.
+Which rule matchers apply to which provider, and why `email` needs `provider` with both configured, is in
+[Built-in sign-in](/docs/auth/signin#rules). A person who signs in with both providers is two users (`github:<id>` and
+`google:<sub>`).
 
 ## Local development
 

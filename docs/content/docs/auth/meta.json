@@ -6,6 +6,13 @@
     "ci",
     "errtraq-keys",
     "machine-clients",
-    "development"
+    "development",
+    "---Configuration---",
+    "issuers",
+    "proxy-auth",
+    "token-issuer",
+    "signin",
+    "scopes-and-grants",
+    "ui-build"
   ]
 }

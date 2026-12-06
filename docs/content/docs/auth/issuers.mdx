@@ -1,0 +1,181 @@
+---
+title: "Configuration: issuers"
+description: Every setting of the issuers list, the JWT issuers the API trusts, with presets, grants, validation rules and examples.
+---
+
+`issuers` is a list of the JWT issuers your API trusts. It is a setting of the platform (`standalone`, `awsLambda`,
+`cloudRun`, `cloudflare`, `kubernetes`). A Bearer token is verified by the one entry whose `issuer` equals the token's
+`iss`, with that entry's keys and rules and no other's. An unknown `iss` is a 401.
+
+This page is the reference. For the overall picture see [Signing in to the API](/docs/auth); for GitHub Actions and
+GitLab see [CI providers](/docs/auth/ci).
+
+## Settings
+
+Every entry of the list takes these settings. Unknown settings are refused.
+
+| Setting | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `preset` | `"github-actions"`, `"gitlab"`, `"supabase"` or `"errtraq"` | none | Defaults and stricter rules for a family of issuers. See [presets](#presets). |
+| `issuer` | string | the preset's, when it has one | Exact `iss`. HTTPS only (plain HTTP for `localhost`, `127.0.0.1` and `[::1]`); no credentials, query, fragment or `*`. Errtraq preset: `errtraq:<stack name>`. |
+| `projectRef` | string | none | `supabase` preset only: the project reference (lowercase letters and digits). Set it or `issuer`, not both. |
+| `audience` | string, at most 512 characters | `"errtraq"` for the Errtraq preset | Required value of the audience claim. Required for every other entry. |
+| `audienceClaim` | string | `aud` | The claim that holds the audience. Cognito access tokens use `client_id`. Not allowed with the Errtraq preset. |
+| `jwksUri` | HTTPS URL | OpenID discovery from `issuer` | Where the key set lives. Set it or `jwks`, not both. |
+| `jwks` | `{ keys: [...] }`, at least one key | none | An inline key set, for a function without egress to the provider. Required by the Errtraq preset. |
+| `algorithms` | list of `"RS256"`, `"ES256"`, `"PS256"` | see below | Accepted `alg` values. Non-empty. |
+| `tokenUse` | `{ claim, value }` | none | A claim the token must carry, such as `{ claim: "token_use", value: "access" }`. Not allowed with the Errtraq preset. |
+| `typ` | list of strings | any | Accepted `typ` header values, such as `["at+jwt"]`. |
+| `maxLifetimeSec` | integer, 60 to 2592000 (30 days); 7776000 (90 days) for the Errtraq preset | 86400 (24 hours) | Cap on `exp - iat`. A longer token is refused. |
+| `clockSkewSec` | integer, 0 to 300 | 60 | Clock difference tolerated for `exp`, `nbf` and `iat`. 0 means none. |
+| `notBefore` | positive integer (seconds since the epoch) or ISO 8601 string | none | Tokens whose `iat` is earlier are refused. |
+| `grants` | list of 1 to 50 [grants](#grants) | none | Maps claims to an organization and scopes. Required except for the Errtraq preset, which refuses it. |
+
+Defaults of `algorithms`: `["RS256"]` for `github-actions` and `gitlab`, `["ES256", "RS256"]` for `supabase`,
+`["ES256"]` for `errtraq` (the only value it accepts), and `["RS256", "ES256"]` for an entry without a preset. `PS256` is
+accepted only when you list it.
+
+At most 20 issuers, all distinct. The earlier single `oidc` object is accepted as a one-element list and is deprecated.
+
+### Grants
+
+A grant says which tokens get which access:
+
+| Setting | Type | Notes |
+| --- | --- | --- |
+| `claim` | string or list of 1 to 5 strings | The claim to read. A string is one top-level claim, matched by its exact key (`kubernetes.io` is one key, never a path). A list is a path into nested objects: `["kubernetes.io", "namespace"]`. At most 100 characters each. |
+| `value` | string (at most 256 characters), finite number or boolean | Matches when the claim equals it, or is an array that contains it. The comparison is type-strict (`"true"` is not `true`), with no wildcards: `*` and `?` in a string are refused. |
+| `all` | list of 1 to 10 `{ claim, value }` | More conditions that must all hold. |
+| `org` | string | The organization slug the token acts in. Letters, digits, `.`, `_` and `-`, at most 100. Resolved at request time. |
+| `scopes` | non-empty list | From the [scope list](/docs/auth/scopes-and-grants#scopes). Scopes are explicit; only `event:read` implies others. |
+
+`claim` and `value` go together, and a grant needs them or `all`. A grant with no condition never matches. When several
+grants match, the token gets the union of their scopes within one organization.
+
+A claim named `email` is compared case-insensitively and only when the token says `email_verified: true`.
+
+More on conjunctions and nested claims: [machine clients](/docs/auth/machine-clients#grants-conjunctions-and-nested-claims).
+
+## Presets
+
+| Preset | What it fills in | What it requires |
+| --- | --- | --- |
+| `github-actions` | `issuer` is `https://token.actions.githubusercontent.com`; `algorithms` is `["RS256"]`. | `audience` and `grants`. For GitHub Enterprise Server set `issuer` to `https://<host>/_services/token`. |
+| `gitlab` | `algorithms` is `["RS256"]`. | `issuer` (your GitLab URL), `audience` and `grants`. |
+| `supabase` | `issuer` derives from `projectRef` as `https://<ref>.supabase.co/auth/v1`; the key set URL is fixed to `<issuer>/.well-known/jwks.json`; `algorithms` is `["ES256", "RS256"]`. | `projectRef` (or a matching `issuer`), `audience` (Supabase tokens carry `authenticated` for every project, so name the one you check) and `grants`. `HS256` is refused: migrate the project to asymmetric signing keys. A custom domain: use an entry without the preset. |
+| `errtraq` | `audience` is `"errtraq"`; `algorithms` is `["ES256"]`. | `issuer` as `errtraq:<stack name>` and `jwks`. No `grants` (they come from the token's `org` and `scope` claims), no `audienceClaim`, no `tokenUse`. |
+
+Without a preset an entry is a generic OpenID issuer. Keys come from discovery at `<issuer>/.well-known/openid-configuration`
+unless you give `jwksUri` or `jwks`. The API caches a fetched key set for the response's `Cache-Control: max-age`
+(clamped to 5 minutes to 24 hours, 1 hour when absent) and refetches no more often than every 60 seconds. A key fetch
+times out after 5 seconds and the key set may be at most 256 KB. A token may be at most 16 KB.
+
+## A complete minimal example
+
+```ts
+import { awsLambda } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
+
+awsLambda({
+  // roles, http, split and the rest as in any stack
+  issuers: [
+    {
+      issuer: "https://login.example.com/",
+      audience: "errtraq",
+      grants: [
+        { claim: "groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read", "event:write"] },
+      ],
+    },
+  ],
+});
+```
+
+## Examples by provider
+
+```ts
+issuers: [
+  // GitHub Actions: grant by repository.
+  {
+    preset: "github-actions",
+    audience: "https://errtraq.example.com",
+    grants: [{ claim: "repository", value: "acme/web", org: "my-org", scopes: ["event:write"] }],
+  },
+  // GitLab CI: grant by project path.
+  {
+    preset: "gitlab",
+    issuer: "https://gitlab.example.com",
+    audience: "https://errtraq.example.com",
+    grants: [{ claim: "project_path", value: "acme/web", org: "my-org", scopes: ["event:write"] }],
+  },
+  // Cognito access tokens: the audience is in client_id, and groups are in cognito:groups.
+  {
+    issuer: "https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_AbCdEfGhI",
+    audience: "1a2b3c4d5e6f7g8h9i0j1k2l3m",
+    audienceClaim: "client_id",
+    tokenUse: { claim: "token_use", value: "access" },
+    grants: [{ claim: "cognito:groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+  // Entra ID v2.0, Keycloak, Auth0 and similar: a generic entry.
+  {
+    issuer: "https://login.microsoftonline.com/<tenant-id>/v2.0",
+    audience: "api://errtraq",
+    grants: [{ claim: "groups", value: "<group object id>", org: "my-org", scopes: ["event:read"] }],
+  },
+  // Supabase Auth.
+  {
+    preset: "supabase",
+    projectRef: "abcdefghijklmnopqrst",
+    audience: "authenticated",
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read"] }],
+  },
+  // Your own key (see errtraq-signed JWTs).
+  { preset: "errtraq", issuer: "errtraq:my-stack", jwks: publicKeys },
+],
+```
+
+The identity provider recipes for the web UI (Cognito, Entra ID, Auth0, Keycloak) are in
+[Signing in to the web UI](/docs/auth/web-ui#identity-providers-for-token-mode). Workload identities (GCP, Kubernetes,
+Azure, AWS) are in [machine clients](/docs/auth/machine-clients#workload-identity-trusted-directly).
+
+## Key rotation and revocation
+
+| To do this | Change |
+| --- | --- |
+| Rotate a provider's keys | Nothing: discovery and `jwksUri` follow the provider. |
+| Rotate an Errtraq key | List the new public key beside the old in `jwks`, mint with the new key, drop the old key after its tokens expire. Every key needs a distinct `kid`. See [rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets). |
+| Cut off tokens issued before a moment | Set `notBefore`. |
+| Shorten what the API accepts | Lower `maxLifetimeSec`. |
+
+## Per platform
+
+| Platform | Notes |
+| --- | --- |
+| Standalone | Settings may use `env` and `variable` references. |
+| AWS Lambda | Delivered as `ERRTRAQ_AUTH_CONFIG`. Only `variable` references, and only for `issuers[].issuer`, `audience` and `jwks`. The serialized `issuers` and `proxyAuth` together may use 3072 bytes (Lambda limits all variables together to 4 KB). |
+| Cloud Run | Delivered as `ERRTRAQ_AUTH_CONFIG`. Only `variable` references, in the same fields. 30720 bytes. |
+| Cloudflare | Only `variable` references, in the same fields. 5120 bytes (one Worker variable). |
+| Kubernetes | A values file holds literals, so no references: write the key set out (it is public). |
+
+All of them need the `api` role exposed over HTTP, and the API function needs egress to the provider unless the key
+set is inline. A list that does not fit fails stack validation naming the limit, not at deploy time.
+
+## Errors you will see
+
+Messages from stack validation. Each names the path of the setting.
+
+| Message | Cause |
+| --- | --- |
+| `issuers[0].audience must be a non-empty string` | An entry without `audience`. Presets say `is required for the <preset> preset`. |
+| `issuers must be distinct: <issuer> appears twice` | Two entries with the same `issuer`. |
+| `issuers[0].issuer must be an HTTPS URL` | Plain HTTP on a host that is not loopback. |
+| `issuers[0]: set jwksUri or jwks, not both` | Both key sources given. |
+| `issuers[0].grants must be a non-empty list` | No grants outside the Errtraq preset. |
+| `issuers[0].grants[0].claim and issuers[0].grants[0].value go together` | One of them is missing. |
+| `issuers[0].grants[0].value must not contain wildcards` | `*` or `?` in a value: grants match exactly. |
+| `issuers[0].grants[0].scopes must be a non-empty subset of ...` | An unknown scope. |
+| `issuers[0].jwks is required for the errtraq preset (the public keys)` | The Errtraq preset without keys. |
+| `issuers[0].grants is not allowed for the errtraq preset` | Grants on an Errtraq entry. |
+| `issuers[0].clockSkewSec must be an integer number of seconds from 0 to 300` | Out of range. |
+| `issuers[0]: unknown setting <name>` | A misspelt or unsupported setting. |
+| `issuers[0].algorithms: HS256 ... is not supported` | `supabase` on the legacy JWT secret. |
+
+At run time a refused token is a 401.

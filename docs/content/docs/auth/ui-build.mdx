@@ -1,0 +1,100 @@
+---
+title: "Configuration: UI build settings"
+description: The VITE_ERRTRAQ_* variables that fix the web UI's sign-in, API origin and content security policy when it is built.
+---
+
+The web UI reads its sign-in settings from `VITE_ERRTRAQ_*` variables when it is built
+(`pnpm --filter @moriyoshi/errtraq-ui build`). One build has one mode and there is no runtime switch. Set the variables in
+the environment of the build, or in an env file Vite reads.
+
+The build and the stack must be a pair. See [which UI build goes with which stack](/docs/auth/web-ui#which-ui-build-goes-with-which-stack);
+hosting is covered in [Hosting the web UI](/docs/getting-started/web-ui).
+
+## Settings
+
+| Variable | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `VITE_ERRTRAQ_AUTH` | `token` or `proxy` | `token` | The mode. Any other value fails the build. |
+| `VITE_ERRTRAQ_OIDC_ISSUER` | URL | unset | The issuer exactly as its discovery document reports it. Unset means no single sign-on: the sign-in page takes a pasted JWT. Ignored in proxy mode. Added to the CSP `connect-src`. |
+| `VITE_ERRTRAQ_OIDC_CLIENT_ID` | string | unset | The public (secret-less) client id. Required when an issuer is set; the build fails without it. |
+| `VITE_ERRTRAQ_OIDC_SCOPES` | space-separated scopes | `openid email profile` | Scopes requested at the provider. Not Errtraq scopes. |
+| `VITE_ERRTRAQ_OIDC_TOKEN` | `access` or `id` | `access` | Which token is sent as the Bearer token. Any other value fails. |
+| `VITE_ERRTRAQ_OIDC_CONNECT_SRC` | origins, space or comma separated | none | Extra origins for `connect-src`, such as a token endpoint on another host. |
+| `VITE_ERRTRAQ_PROXY_LOGOUT_URL` | URL | none | Proxy mode: where "Sign out" goes. The button is hidden when unset. |
+| `VITE_ERRTRAQ_API_BASE` | origin | same origin | An API on another origin. Added to `connect-src`. The stack then needs [`apiCorsOrigins`](#cors-for-another-origin). |
+
+The content security policy is written into `index.html` at build time, so the page has no inline script or style. A
+value that is not a valid origin fails the build.
+
+## Token mode
+
+The default. The UI sends a Bearer JWT.
+
+- With the OIDC variables, the sign-in page offers single sign-on with Authorization Code and PKCE (S256). Register
+  `<ui origin>/auth/callback` as the redirect URI and `<ui origin>/login` as the post-logout URI, and create a public client.
+- Without them, the page takes a pasted JWT, for example from `errtraq token mint`.
+- The token lives in `sessionStorage` and dies with the tab. There are no refresh tokens: on expiry or a 401 the UI
+  returns to the sign-in page.
+
+Minimal build for an external provider:
+
+```sh
+VITE_ERRTRAQ_OIDC_ISSUER=https://login.example.com/ \
+VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui \
+pnpm --filter @moriyoshi/errtraq-ui build
+```
+
+| Sign-in | Issuer variable | Client id variable | Stack |
+| --- | --- | --- | --- |
+| An external provider | its issuer URL | its SPA client | [`issuers`](/docs/auth/issuers) entry with the provider's `issuer`, `audience` and `grants` |
+| The built-in sign-in | `<tokenIssuer.publicUrl>/signin` | `tokenIssuer.signin.clientId` | [`tokenIssuer.signin`](/docs/auth/signin) |
+| `errtraq dev` | the development issuer | `errtraq-dev` | written by `errtraq dev --write-env`, see [local development](/docs/auth/development) |
+| Pasted JWT | unset | unset | `issuers` with the `errtraq` preset |
+
+Provider-specific advice (Cognito's `connect-src` and `client_id` audience, Entra's `access` token, Keycloak's mappers)
+is in [identity providers for token mode](/docs/auth/web-ui#identity-providers-for-token-mode).
+
+## Proxy mode
+
+`VITE_ERRTRAQ_AUTH=proxy`. There is no sign-in page and no token. The identity-aware proxy authenticates the user, and the
+UI sends the proxy's session cookie to the same origin. Writes carry `X-Errtraq-Csrf: 1`. On a 401 the page reloads once
+so the proxy can sign in; a second 401 within a minute shows an error instead of looping. The stack needs
+[`proxyAuth`](/docs/auth/proxy-auth).
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy \
+VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://myteam.cloudflareaccess.com/cdn-cgi/access/logout \
+pnpm --filter @moriyoshi/errtraq-ui build
+```
+
+## CORS for another origin
+
+By default the API serves the UI on its own origin and calls `/api/0/` with relative URLs, so no CORS is needed. For a UI
+on another origin, build with `VITE_ERRTRAQ_API_BASE` set to the API origin and list the UI's origin in the platform's
+`apiCorsOrigins`.
+
+| Setting | Type | Notes |
+| --- | --- | --- |
+| `apiCorsOrigins` | list of 1 to 20 exact origins | Scheme, host and optional port, no path, no wildcard. Absent means no CORS headers. Needs the `api` role exposed over HTTP. On the cloud platforms it may be a `variable` reference. |
+
+## Per platform
+
+| Platform | How the build is used |
+| --- | --- |
+| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`) is served at `/`. |
+| AWS Lambda | `ui` serves it from the API function or, with `cdn`, from S3 behind CloudFront. |
+| Cloud Run | In the container image. |
+| Cloudflare | As the static assets of the API Worker. |
+| Kubernetes | In the image at `/app/ui`. |
+
+The variables are baked into the build on every platform; changing one means building the UI again. See
+[web UI hosting](/docs/auth/web-ui#hosting) for the links.
+
+## Errors you will see
+
+| Message | Cause |
+| --- | --- |
+| `VITE_ERRTRAQ_AUTH must be token or proxy` | |
+| `VITE_ERRTRAQ_OIDC_CLIENT_ID is required with an issuer` | An issuer without a client id. |
+| `VITE_ERRTRAQ_OIDC_TOKEN must be access or id` | |
+| `401` on every call | The build and the stack are not a pair: a proxy-mode UI against a stack with only `issuers`, or a token UI whose provider is not in `issuers`. Nothing checks this at build time. |
