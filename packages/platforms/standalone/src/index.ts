@@ -23,6 +23,7 @@ import {
   createLevelLogger,
   createParquetSubjectIndex,
   createSubjectRuntime,
+  cronMatches,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   ERRTRAQ_DEFAULT_AUDIENCE,
   ERRTRAQ_DEFAULT_MAX_LIFETIME_SEC,
@@ -97,6 +98,8 @@ export const DEV_ERRTRAQ_ISSUER = "errtraq:dev";
 const DEV_TOKEN_TTL_SEC = 12 * 3600;
 /** The Vite dev server of the UI, which the development issuer accepts as a UI origin. */
 const VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+
+export { cronMatches };
 export interface Bindings {
   store: ActiveStore;
   queue: Queue;
@@ -110,63 +113,6 @@ export interface Bindings {
   /** Selected archive; hosts the `archive.project` worker in this single process. */
   archive?: ArchiveStore;
   maxEnvelopeBytes?: number;
-}
-/** Five-field UTC cron matching: wildcards, steps, comma lists and integer values. */
-export function cronMatches(schedule: string, date: Date): boolean {
-  const fields = schedule.trim().split(/\s+/);
-  const ranges = [
-    [0, 59],
-    [0, 23],
-    [1, 31],
-    [1, 12],
-    [0, 6],
-  ] as const;
-  if (
-    fields.length !== 5 ||
-    fields.some(
-      (field, index) =>
-        !field ||
-        field.split(",").some((part) => {
-          if (part === "*") return false;
-          if (/^\*\/\d+$/.test(part)) return Number(part.slice(2)) < 1;
-          if (!/^\d+$/.test(part)) return true;
-          const bounds = ranges[index];
-          return (
-            !bounds || Number(part) < bounds[0] || Number(part) > bounds[1]
-          );
-        }),
-    )
-  )
-    throw new RangeError("Unsupported cron expression");
-  const values = [
-    date.getUTCMinutes(),
-    date.getUTCHours(),
-    date.getUTCDate(),
-    date.getUTCMonth() + 1,
-    date.getUTCDay(),
-  ];
-  const matches = fields.map((field, i) =>
-    field
-      ?.split(",")
-      .some(
-        (part) =>
-          part === "*" ||
-          (/^\*\/\d+$/.test(part) &&
-            Number(part.slice(2)) > 0 &&
-            ((values[i] ?? 0) - (ranges[i]?.[0] ?? 0)) %
-              Number(part.slice(2)) ===
-              0) ||
-          (/^\d+$/.test(part) && Number(part) === values[i]),
-      ),
-  );
-  if (!fields[2]?.startsWith("*") && !fields[4]?.startsWith("*"))
-    return !!(
-      matches[0] &&
-      matches[1] &&
-      matches[3] &&
-      (matches[2] || matches[4])
-    );
-  return matches.every(Boolean);
 }
 export function create({
   config,

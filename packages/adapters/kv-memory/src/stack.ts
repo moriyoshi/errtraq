@@ -10,7 +10,7 @@ export const manifest: AdapterManifest<KvConfig> = {
   id: "kv-memory",
   kind: "kv",
   configSchema,
-  runtimes: ["node"],
+  runtimes: ["node", "browser"],
   requires: ["long-lived-process", "shared-process-state"],
   // Process memory: gone on a restart (KV_MANAGED_PLAN section 16).
   capabilities: { kvPersistence: "volatile" },

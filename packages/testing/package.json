@@ -22,7 +22,9 @@
     "node": "^22.18.0 || >=23.6.0"
   },
   "dependencies": {
-    "@moriyoshi/errtraq-core": "workspace:*"
+    "@moriyoshi/errtraq-core": "workspace:*",
+    "@moriyoshi/errtraq-store-memory": "workspace:*",
+    "@moriyoshi/errtraq-blob-memory": "workspace:*"
   },
   "peerDependencies": {
     "vitest": "^5.0.5"

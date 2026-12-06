@@ -1,3 +1,5 @@
+export { MemoryBlobStore } from "@moriyoshi/errtraq-blob-memory";
+
 import type {
   ArchiveStore,
   BatchHandler,
@@ -26,74 +28,6 @@ import {
   page,
   stream,
 } from "./shared.js";
-
-export class MemoryBlobStore implements BlobStore {
-  private objects = new Map<
-    string,
-    { data: Uint8Array; contentType?: string }
-  >();
-  async put(
-    key: string,
-    body: Uint8Array | ReadableStream<Uint8Array>,
-    metadata?: { contentType?: string; size?: number },
-  ): Promise<void> {
-    validateBlobKey(key);
-    const data = await bytes(body);
-    if (metadata?.size !== undefined && metadata.size !== data.length)
-      throw new Error("Size mismatch");
-    this.objects.set(key, { data, contentType: metadata?.contentType });
-  }
-  async get(
-    key: string,
-    options?: { range?: { offset: number; length?: number } },
-  ) {
-    validateBlobKey(key);
-    const obj = this.objects.get(key);
-    if (!obj) return null;
-    const range = options?.range;
-    if (!range) return stream(obj.data);
-    if (range.offset < 0 || (range.length !== undefined && range.length < 0))
-      throw new RangeError("Invalid range");
-    return stream(
-      obj.data.slice(
-        range.offset,
-        range.length === undefined ? undefined : range.offset + range.length,
-      ),
-    );
-  }
-  async head(key: string) {
-    validateBlobKey(key);
-    const obj = this.objects.get(key);
-    return obj
-      ? {
-          size: obj.data.length,
-          ...(obj.contentType === undefined
-            ? {}
-            : { contentType: obj.contentType }),
-        }
-      : null;
-  }
-  async list(
-    prefix: string,
-    cursor?: import("@moriyoshi/errtraq-core").Cursor,
-    limit?: number,
-  ) {
-    return page(
-      [...this.objects.keys()]
-        .filter((k) => k.startsWith(prefix))
-        .sort(compareUtf8),
-      cursor,
-      limit,
-      (key) => [key],
-      JSON.stringify(["blob", prefix]),
-      (a, b) => compareUtf8(String(a[0]), String(b[0])),
-    );
-  }
-  async delete(key: string): Promise<void> {
-    validateBlobKey(key);
-    this.objects.delete(key);
-  }
-}
 
 export class MemoryKV implements KV {
   private values = new Map<string, { value: string; expires?: number }>();

@@ -20,7 +20,7 @@ export const manifest: AdapterManifest = {
   id: "queue-memory",
   kind: "queue",
   configSchema,
-  runtimes: ["node"],
+  runtimes: ["node", "browser"],
   requires: ["long-lived-process", "shared-process-state"],
   capabilities: {
     delivery: "pull",

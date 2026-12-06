@@ -42,3 +42,6 @@ archiveStoreContract(() => new MemoryArchiveStore(), {
   scan: async (store, needle) => (store as MemoryArchiveStore).scan(needle),
 });
 subjectIndexContract("memory", () => new InMemorySubjectIndex());
+activeStoreContract(
+  () => new MemoryActiveStore(undefined, "explicit", { textSearch: true }),
+);

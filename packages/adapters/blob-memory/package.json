@@ -43,7 +43,6 @@
     "@moriyoshi/errtraq-core": "workspace:^"
   },
   "devDependencies": {
-    "@moriyoshi/errtraq-testing": "workspace:*",
     "@moriyoshi/errtraq-core": "workspace:*"
   },
   "repository": {

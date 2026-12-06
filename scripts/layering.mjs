@@ -23,6 +23,13 @@ const coreDependencies = [
 ];
 /** Third-party packages that Workers-reachable adapter code may import (the bundle check reads inside them). */
 const workersDependencies = ["kysely"];
+/** The in-memory adapters the browser platform composes (they are Web-standard; no other platform may reach them this way). */
+const browserPlatformAdapters = [
+  "@moriyoshi/errtraq-store-memory",
+  "@moriyoshi/errtraq-blob-memory",
+  "@moriyoshi/errtraq-kv-memory",
+  "@moriyoshi/errtraq-queue-memory",
+];
 const isPackage = (specifier, name) =>
   specifier === name || specifier.startsWith(`${name}/`);
 
@@ -100,6 +107,8 @@ export function findLayeringViolations(
             (workersDependencies.some((name) => isPackage(specifier, name)) ||
               specifier === "@libsql/client/http" ||
               specifier === "@moriyoshi/errtraq-http" ||
+              (platform === "browser" &&
+                browserPlatformAdapters.includes(specifier)) ||
               specifier === "@moriyoshi/errtraq-aws-signing" ||
               specifier === "@moriyoshi/errtraq-gcp-auth" ||
               specifier === "@moriyoshi/errtraq-firestore-rest" ||

@@ -405,9 +405,6 @@ importers:
       '@moriyoshi/errtraq-core':
         specifier: workspace:*
         version: link:../../core
-      '@moriyoshi/errtraq-testing':
-        specifier: workspace:*
-        version: link:../../testing
 
   packages/adapters/blob-r2-binding:
     dependencies:
@@ -697,9 +694,6 @@ importers:
       '@moriyoshi/errtraq-core':
         specifier: workspace:*
         version: link:../../core
-      '@moriyoshi/errtraq-testing':
-        specifier: workspace:*
-        version: link:../../testing
 
   packages/adapters/store-sql:
     dependencies:
@@ -1103,9 +1097,15 @@ importers:
 
   packages/testing:
     dependencies:
+      '@moriyoshi/errtraq-blob-memory':
+        specifier: workspace:*
+        version: link:../adapters/blob-memory
       '@moriyoshi/errtraq-core':
         specifier: workspace:*
         version: link:../core
+      '@moriyoshi/errtraq-store-memory':
+        specifier: workspace:*
+        version: link:../adapters/store-memory
       vitest:
         specifier: ^5.0.5
         version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
