@@ -1,0 +1,117 @@
+---
+title: Redis-compatible KV
+description: Keep the KV in Redis, Valkey or an Upstash-style endpoint, with the plain helper and the managed ElastiCache, MemoryDB and Memorystore helpers.
+---
+
+The KV port can live in a Redis-compatible server: Redis 7 or later, Valkey 7.2 or later, or an Upstash-style REST
+endpoint. One package has four helpers. `redisKv` connects to a server you run. The other three create or attach to a
+managed cache on a cloud and authenticate with short-lived IAM tokens, so no password exists.
+
+| Helper | Import | Server | Runtime |
+| --- | --- | --- | --- |
+| `redisKv` | `@moriyoshi/errtraq-kv-redis/stack` | Any Redis-compatible server or REST endpoint | Node.js and Workers (REST), Node.js (TCP) |
+| `elasticacheKv` | `@moriyoshi/errtraq-kv-redis/elasticache/stack` | ElastiCache Serverless (Valkey) | Node.js |
+| `memorydbKv` | `@moriyoshi/errtraq-kv-redis/memorydb/stack` | MemoryDB (Valkey) | Node.js |
+| `memorystoreKv` | `@moriyoshi/errtraq-kv-redis/memorystore/stack` | Memorystore for Valkey | Node.js |
+
+## `redisKv`: a server you run
+
+```ts
+kv: redisKv({ transport: "tcp", secret: variable("redis_url") }),
+```
+
+Nothing is provisioned (the module is `local/kv-redis`). The one secret is the only access control Errtraq sees: the
+server's own ACL decides what the credential may do, and the selection declares the `secret-binding` authorization. The
+secret reaches the roles as `ERRTRAQ_KV_REDIS_SECRET`. `kvPersistence` is `unknown`, because only your server knows whether it
+persists. `errtraq validate` warns when such a selection is the explicit `durableKv`.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `transport` | `rest` or `tcp` | required | `rest` speaks the Upstash REST API over `fetch`; the secret is the REST token. `tcp` uses a Redis connection; the secret is the `redis://` or `rediss://` URL. |
+| `endpoint` | `http(s)` URL | required with `rest` | Base URL of the REST endpoint. Not a secret. |
+| `secret` | `variable(...)` or runtime `env(...)` | required | A variable delivers a secret-store identifier, an `env` reference the value itself. |
+| `keyPrefix` | string, up to 256 characters | none | Prepended to every key, so one server can hold several stacks. |
+| `requestTimeoutMs` | integer 1 to 60000 | `5000` | Time limit of one request. On TCP a timeout drops the connection, and a write is not retried. |
+| `openTimeoutMs` | integer 1 to 120000 | `10000` | `tcp` only: time limit of opening a connection (socket, `AUTH`, `HELLO` and cluster discovery together). |
+
+Runtimes: `rest` runs on Node.js and Workers. `tcp` runs on Node.js only, so Cloudflare Workers accept only `rest`.
+
+## The managed helpers
+
+All three create the cache and its IAM grant, or attach to one that exists (`existing`). Each needs the functions to run in
+the cache's network, so the platform must be given the same VPC or network. They are Node.js only, and the function's own
+cloud credentials sign the login token. The full walk-through is in the guides:
+[ElastiCache and MemoryDB on AWS](/docs/aws/valkey-kv) and [Memorystore on Google Cloud](/docs/gcp/memorystore-kv).
+
+Options common to the three: `keyPrefix` (up to 64 characters from `A-Za-z0-9:_./-`, which also narrows the IAM user's key
+pattern on AWS), `requestTimeoutMs` and `openTimeoutMs` as above.
+
+### `elasticacheKv`
+
+Creates an ElastiCache Serverless cache (Valkey). `kvPersistence` is `volatile`: scheduled snapshots only.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | required | AWS region. |
+| `vpc` | object | required | Either the operator's VPC, `{ vpcId, subnetIds, securityGroupIds }` (each may be a `variable(...)`; give the same values to the platform's `vpcSubnetIds` and `vpcSecurityGroupIds`), or `{ created: { cidr?, nat? } }` for a VPC the stack creates. |
+| `vpc.created.cidr` | IPv4 range, /16 to /20 | `10.42.0.0/16` | Range of the created VPC. |
+| `vpc.created.nat` | boolean | `false` | Add one NAT gateway (about 33 USD a month plus traffic). Without it, functions in the VPC reach only AWS, through the endpoints the stack creates. |
+| `name` | string, up to 29 characters | the stack name | Prefix of the cache, user and group names. |
+| `roleUsers` | object | none | An IAM user per role, with an ACL limited to that role's commands. A function hosting exactly one role connects as that user. |
+| `kmsKeyId` | string or `variable(...)` | AWS-owned key | Customer-managed key that encrypts the cache. |
+| `maxDataGb` | integer 1 to 5000 | none | Cost cap on stored data. |
+| `maxEcpuPerSecond` | integer 1000 to 15000000 | none | Cost cap on compute. |
+
+Pass `{ existing: { host, cacheName, user, region, port?, keyPrefix? } }` for a cache you already have. Only the connect
+policy is generated, and `roleUsers` is not accepted. The roles hold `elasticache:Connect`, and the endpoint reaches them as
+`ERRTRAQ_KV_REDIS_HOST`, `_PORT`, `_CACHE_NAME` and `_USER`.
+
+### `memorydbKv`
+
+Creates a MemoryDB cluster (Valkey). `kvPersistence` is `persistent`, through the Multi-AZ transaction log, so it can be the
+`durableKv`. It takes the same `region`, `vpc`, `name`, `roleUsers` and `keyPrefix` as `elasticacheKv`, plus:
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `kmsKeyArn` | string or `variable(...)` | AWS-owned key | Customer-managed key that encrypts the cluster. |
+| `nodeType` | string like `db.t4g.small` | module default | Node type of every node. |
+| `numShards` | integer 1 to 500 | `1` | Shards. |
+| `numReplicasPerShard` | integer 0 to 5 | `1` | Replicas per shard. |
+| `snapshotRetentionLimit` | integer 0 to 35 | `1` | Days of automatic snapshots. `0` disables them. |
+
+`existing` takes `{ host, clusterName, user, region, port?, keyPrefix? }`, and the roles hold `memorydb:Connect`.
+
+### `memorystoreKv`
+
+Creates Memorystore for Valkey, for [Cloud Run](/docs/gcp). The access token of the service's account is the password. Every
+service that holds the KV gets `roles/memorystore.dbConnectionUser` on the instance. IAM is the only gate: Errtraq cannot
+narrow commands or keys.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | required | Region of the instance. |
+| `network`, `subnetwork` | string or `variable(...)` | none | The operator's network, the same values as `cloudRun({ vpc })`. Give these, or `vpc`, never both. |
+| `vpc` | `{ created: { cidr?, nat? } }` | none | A network the stack creates. `cidr` is /16 to /26, default `10.43.0.0/24`. `nat` adds Cloud NAT, billed by the hour, default `false`. |
+| `name` | string, up to 40 characters | the stack name | Prefix of the instance id (`<name>-kv`). |
+| `project` | string | the provider's project | Project of the instance and the grants. |
+| `createConnectionPolicy` | boolean | `true` | Set `false` if a `gcp-memorystore` service connection policy already exists on the network. |
+| `shards` | integer 1 to 250 | `1` | Shard count. |
+| `replicas` | integer 0 to 5 | `0` | Replicas per shard. |
+| `nodeType` | `SHARED_CORE_NANO`, `STANDARD_SMALL`, `HIGHMEM_MEDIUM` or `HIGHMEM_XLARGE` | `SHARED_CORE_NANO` | Node type. |
+| `persistence` | `{ mode: "rdb", snapshotPeriod? }` or `{ mode: "aof", appendFsync? }` | none | Without it the instance is a cache and the selection is `volatile`. With a mode it keeps data across a restart and is `persistent`, so it can be the `durableKv`. |
+| `servername` | string | none | The name the certificate carries when it does not carry the endpoint's IP address. |
+
+`existing` takes `{ host, project, region, instanceId, caPem or caPath (exactly one), port?, servername?, keyPrefix? }`.
+The instance's CA is not in Node's store, so you must supply it. The endpoint and CA reach the services as
+`ERRTRAQ_KV_REDIS_HOST`, `_PORT` and `ERRTRAQ_KV_REDIS_CA`.
+
+## Used in
+
+- [ElastiCache and MemoryDB KV](/docs/aws/valkey-kv) on AWS Lambda.
+- [Memorystore KV](/docs/gcp/memorystore-kv) on Cloud Run.
+- [Kubernetes](/docs/kubernetes), where Redis or Valkey is a service you run.
+
+## See also
+
+[Adapters overview](/docs/adapters). For the durable group, see
+[the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups).

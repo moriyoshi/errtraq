@@ -36,4 +36,4 @@ jobs:
         run: |
           zip="packages/grafana-datasource/release/moriyoshi-errtraq-datasource-${ERRTRAQ_PLUGIN_VERSION}.zip"
           gh release create "$TAG" "$zip" --title "Grafana plugin ${ERRTRAQ_PLUGIN_VERSION}" \
-            --notes "Errtraq's Grafana data source ${ERRTRAQ_PLUGIN_VERSION} (unsigned). See https://errtraq.dev/docs/grafana-plugin"
+            --notes "Errtraq's Grafana data source ${ERRTRAQ_PLUGIN_VERSION} (unsigned). See https://errtraq.dev/docs/grafana#errtraq-data-source-plugin"

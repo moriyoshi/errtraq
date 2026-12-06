@@ -1,1 +1,34 @@
-{ "title": "Adapters" }
+{
+  "title": "Adapters",
+  "pages": [
+    "index",
+    "---Stores---",
+    "store-sql",
+    "store-dynamodb",
+    "store-firestore",
+    "---Queues---",
+    "queue-memory",
+    "queue-sqs",
+    "queue-pubsub",
+    "queue-nats",
+    "queue-cf",
+    "---Blob stores---",
+    "blob-fs",
+    "blob-s3",
+    "blob-gcs",
+    "blob-r2-binding",
+    "---Archive---",
+    "archive-iceberg",
+    "---KV---",
+    "kv-memory",
+    "kv-dynamodb",
+    "kv-firestore",
+    "kv-d1",
+    "kv-redis",
+    "kv-nats",
+    "---Signers---",
+    "signer-aws-kms",
+    "signer-gcp-kms",
+    "signer-secret"
+  ]
+}

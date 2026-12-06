@@ -1,0 +1,86 @@
+---
+title: NATS JetStream queue
+description: Run the queue on streams of a NATS server you operate, with every option, the credential rules and the grouped record mode.
+---
+
+The queue port can run on JetStream streams of a NATS server you already operate. Errtraq pulls from durable consumers, so
+it needs a process that stays alive. It creates no NATS server and generates no Terraform for it. It is the queue of the
+[Kubernetes](/docs/kubernetes) platform and an option for standalone.
+
+```ts
+import { natsQueue } from "@moriyoshi/errtraq-queue-nats/stack";
+```
+
+## Requirements
+
+- A NATS server **2.12 or later** with JetStream enabled (message scheduling and delayed `nak` need it).
+- Runtime: Node.js, with a long-lived process. Lambda, Cloud Run and Workers reject it.
+- The account of the credential may create streams and consumers, or, with `provision: false`, use the ones you created.
+
+## The helper and its options
+
+```ts
+queue: natsQueue({
+  servers: [variable("nats_url")],
+  auth: "token",
+  secret: variable("nats_credentials"),
+}),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `servers` | array of `nats://` or `tls://` URLs, at least one | required | The servers. |
+| `streamPrefix` | string, up to 32 characters | `errtraq` | Prepended to every stream, consumer and subject, so one account can hold several stacks. Streams are `<prefix>_<physical>`, consumers `<prefix>_<physical>_pull`, dead letters `<prefix>_<physical>_dlq`. |
+| `mode` | `shared` or `per-topic` | `shared` | One stream for `ingest`, `archive.project` and `notifications`, or one each. The `record` queue is always its own stream. |
+| `auth` | `none`, `token`, `userpass` or `creds` | `none` | The secret is the token, `user:password`, or the content of a `.creds` file. |
+| `secret` | `variable(...)` or runtime `env(...)` | none | Required for every `auth` but `none`, and rejected with `none`. A variable delivers a secret-store identifier, an `env` reference the value itself. |
+| `provision` | boolean | `true` | Create absent streams and consumers. Existing ones are never modified. Set `false` when you provision them. |
+| `storage` | `file` or `memory` | `file` | Stream storage. |
+| `replicas` | integer 1 to 5 | `1` | Stream replicas. |
+| `retentionSec` | integer 60 to 31536000 | `604800` (7 days) | Stream `max_age`. It is also declared as `capabilities.retentionSec` for the erasure drain. |
+| `ackWaitSec` | integer 5 to 3600 | `60` | Consumer `ack_wait`: how long after a consumer stops its messages return. Running handlers extend it with in-progress acks, so it does not bound handler time. |
+| `maxDeliveryAttempts` | integer 1 to 1000 | `5` | Consumer `max_deliver`, and the attempt at which a failing message is dead-lettered. |
+| `dlq` | boolean | `true` | A dead-letter stream per queue. The `record` queue always has one. |
+| `dlqRetentionSec` | integer 60 to 31536000 | `1209600` (14 days) | Retention of dead-lettered messages. |
+| `groupPartitions` | integer 1 to 256 | `16` | Partitions of the grouped `record` queue. Fixed once the queue holds messages: changing it re-maps keys, so drain it first. |
+| `batchSize` | integer 1 to 256 | `10` | Most messages handed to a handler in one call. |
+| `shutdownGraceMs` | integer 0 to 300000 | `30000` | After an abort, how long to wait for an in-flight handler. |
+
+## Grouped record mode
+
+The `record` queue is serialized per group key. A message goes to partition `fnv1a(groupKey) mod groupPartitions`, and each
+partition has one consumer with `max_ack_pending: 1`. Concurrency of the grouped stage is therefore at most
+`groupPartitions`. It always has a dead-letter stream, which is what unblocks a key stuck behind a poison message.
+
+With `provision: false` you must create those partition consumers yourself with `max_ack_pending: 1`. The adapter checks
+them at start and refuses a changed `groupPartitions` while messages are stored. See [Kubernetes](/docs/kubernetes).
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `delivery` | `pull` |
+| `maxBytes` | 1040384: the default 1 MiB `max_payload` less 8192 bytes for the subject, headers and envelope. The runtime lowers it to the connected server's value. |
+| `delay` | yes, through message scheduling and `nak` with a delay |
+| `dlq` | yes |
+| `visibilityTimeout` | no fixed bound |
+| `grouping` | `per-key-serial` on `record`, unordered elsewhere |
+
+With a credential, the selection declares the `secret-binding` authorization: the server's account permissions, not
+Errtraq, decide what each role may do. The credential is delivered once per physical queue as
+`ERRTRAQ_QUEUE_<KEY>_NATS_CREDENTIALS`.
+
+## What the infra descriptor provisions
+
+Nothing: the module is `local/queue-nats`. The descriptor only delivers, per physical queue, the stream name as
+`ERRTRAQ_QUEUE_<KEY>_NATS_STREAM`. The server URLs travel in the config, not in a binding.
+
+## Used in
+
+- [Kubernetes deployment](/docs/kubernetes).
+- [Run it locally](/docs/getting-started/local), for the standalone platform with a NATS server.
+
+## See also
+
+[NATS JetStream KV](/docs/adapters/kv-nats) uses the same kind of server for the KV port. [Adapters
+overview](/docs/adapters).

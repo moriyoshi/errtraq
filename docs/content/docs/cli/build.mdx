@@ -1,0 +1,42 @@
+---
+title: errtraq build
+description: Bundle a stack into role-scoped deployment artifacts.
+---
+
+```text
+errtraq build --stack <file> [--out <dir>] [--root <dir>]
+```
+
+## What it does
+
+Bundles the stack into role-scoped artifacts. For a standalone stack the output is a container context. It prints a
+summary with the stack name, the output directory (relative to the project root), the platform and the artifact count.
+The output directory must be inside the project root.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--out <dir>` | path | `dist/<stack name>` under the project root | Output directory. |
+| `--root <dir>` | path | detected from the stack file | Project root. |
+
+Each option may be given once.
+
+## Exit codes
+
+`0` on success, `1` on any error. Error messages have the project root replaced by `.` and the home directory by `~`.
+
+## Example
+
+```sh
+errtraq build --stack stack.ts
+errtraq infra generate --stack stack.ts
+```
+
+## Used in
+
+- [AWS build and generate](/docs/aws/build-and-generate)
+- [Google Cloud build and push](/docs/gcp/build-and-push)
+- [Cloudflare build and apply](/docs/cloudflare/build-and-apply)
+- [Kubernetes build and install](/docs/kubernetes/build-and-install)

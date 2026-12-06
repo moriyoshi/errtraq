@@ -213,12 +213,49 @@ const alertsFlow: DiagramProps = {
   },
 };
 
+const issueLifecycle: DiagramProps = {
+  title: "The lifecycle of an issue",
+  description:
+    "An event arrives and is given a grouping fingerprint. A fingerprint with no issue creates a new unresolved issue. A known fingerprint bumps the existing issue: its count and last seen time change. A user can mark an issue resolved or ignored and set it back to unresolved. A new event on a resolved issue reopens it as unresolved (a regression); an ignored issue stays ignored.",
+  legend: { service: "what the consumer does", entry: "trigger" },
+  note: "Statuses are changed by people (web UI, API). The only automatic change is the regression: a resolved issue goes back to unresolved when an event arrives that was received after it was resolved.",
+  spec: {
+    columns: [
+      { title: "Arrives", width: 92 },
+      { title: "Grouping", width: 92 },
+      { title: "Recorded as", width: 104 },
+      { title: "Open", width: 100 },
+      { title: "Closed", width: 92 },
+    ],
+    gap: 64,
+    nodes: [
+      n("ev", "entry", "Event", "from the consumer", 0, 0, { rowSpan: 3 }),
+      n("fp", "compute", "Fingerprint", "group key", 1, 0, { rowSpan: 3 }),
+      n("new", "service", "New issue", "no match", 2, 0),
+      n("bump", "service", "Bump issue", "match: count + 1", 2, 2),
+      n("unres", "store", "unresolved", undefined, 3, 0, { rowSpan: 3 }),
+      n("res", "store", "resolved", undefined, 4, 0),
+      n("ign", "store", "ignored", undefined, 4, 2),
+    ],
+    edges: [
+      { from: "ev", to: "fp" },
+      { from: "fp", to: "new" },
+      { from: "fp", to: "bump" },
+      { from: "new", to: "unres" },
+      { from: "bump", to: "unres", label: "regression" },
+      { from: "unres", to: "res", label: "resolve", both: true },
+      { from: "unres", to: "ign", label: "ignore", both: true },
+    ],
+  },
+};
+
 export const conceptDiagrams = {
   layers,
   ports,
   pipeline,
   "rate-rejection": rateRejection,
   "alerts-flow": alertsFlow,
+  "issue-lifecycle": issueLifecycle,
 } as const;
 
 export type ConceptDiagramName = keyof typeof conceptDiagrams;

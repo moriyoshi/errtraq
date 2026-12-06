@@ -1,0 +1,52 @@
+---
+title: errtraq keys
+description: Generate an ES256 key pair and print the public key set.
+---
+
+```text
+errtraq keys generate --out <dir>
+errtraq keys public (--key <private.jwk> | --signer <spec>)
+```
+
+`<spec>` is `aws-kms:<key ARN>` or `gcp-kms:<key version name>`. Neither subcommand reads a stack file.
+
+## keys generate
+
+Writes an ES256 key pair into `<dir>`: the private JWK (mode 0600, never printed) and the public JWKS. It prints the
+two paths and the key id. An existing key file is never overwritten.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--out <dir>` | path | required | Directory for the key files. |
+
+## keys public
+
+Prints the public JWKS of a private key, for rotation or for `issuers[].jwks`. A KMS key prints its public JWK with the
+thumbprint as key id.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--key <file>` | path | none | The private JWK file. |
+| `--signer <spec>` | `aws-kms:<ARN>` or `gcp-kms:<name>` | none | A KMS key instead of a file. |
+
+Give exactly one of `--key` and `--signer`.
+
+## Environment
+
+`--signer` uses the AWS or Google credentials of the environment (see [`token`](/docs/cli/token)).
+
+## Exit codes
+
+`0` on success, `1` on any error.
+
+## Example
+
+```sh
+errtraq keys generate --out ./keys
+errtraq keys public --key ./keys/private.jwk
+```
+
+## Used in
+
+- [Errtraq keys](/docs/auth/errtraq-keys)
+- [Rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets)

@@ -1,4 +1,11 @@
 {
   "title": "Deploying to Kubernetes",
-  "pages": ["index", "build-and-install", "archive", "token-issuer"]
+  "pages": [
+    "index",
+    "build-and-install",
+    "archive",
+    "token-issuer",
+    "oauth2-proxy",
+    "mtls"
+  ]
 }

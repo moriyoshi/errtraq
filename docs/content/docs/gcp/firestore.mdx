@@ -1,0 +1,91 @@
+---
+title: Firestore
+description: Use Firestore as the store on Google Cloud, with the database, indexes and IAM that Terraform creates and what it cannot query.
+---
+
+Firestore is the default store of the Google Cloud example stacks. Errtraq creates the database, so there is nothing to
+provision beforehand and no instance to size. Choose [Cloud SQL](/docs/gcp/cloud-sql) instead when you already run an
+instance, or want the SQL store (and, with MySQL, free-text issue search).
+
+```ts
+import { firestoreStore } from "@moriyoshi/errtraq-store-firestore/stack";
+
+store: firestoreStore({ projectId, location: region }),
+```
+
+`projectId` and `location` are required. `location` has no default because a Firestore location cannot be changed after
+the database exists. Optional settings: `databaseId` (defaults to `<stack>-store`), `requestTimeoutMs` and
+`transactionTimeoutMs`. `stacks/gcp-firestore.ts` is the example, and `firestoreKv({ projectId, location })` puts the KV
+(rate counters) in Firestore too. Enable `firestore.googleapis.com` first; see the
+[API list](/docs/gcp#prerequisites).
+
+## What Terraform creates
+
+The module `infra/modules/google/firestore` creates, per purpose (the store and the KV each get a database of their own, so
+their grants cannot reach each other):
+
+- A Firestore database in native mode, Standard edition, with point-in-time recovery off. Named `<stack>-store` and
+  `<stack>-kv` unless you set `databaseId`. With the stack's `protection` at `production` (the default) delete
+  protection is on and `terraform destroy` abandons the database; with `disposable` it is deleted.
+- Composite indexes, generated from the adapter's own declarations so they cannot drift from its queries: 11 for the
+  store (the issue list by status and by `lastSeen`, `firstSeen` or `count`, events of an issue in either direction, the
+  pending release bundles, erasure requests by project and state, and the facet counters).
+- Single-field exemptions on the JSON body and payload fields of every collection, which are never queried.
+- TTL policies on `statsHours.expiresAt` and, for the durable KV, `kv.expireAt`.
+
+Index builds are slow: the first real apply took about 880 s, mostly composite indexes that build for 6 to 7 minutes
+each, and destroy took about 740 s. Firestore TTL deletes late (about 14 hours after expiry in one measurement), so treat
+it as a backstop and not as a retention mechanism. Errtraq's own retention does not depend on it.
+
+## IAM
+
+Terraform creates three custom roles per database, each bound at the project with a condition that names exactly that
+database:
+
+| Role | Permissions |
+| --- | --- |
+| read | `datastore.databases.get`, `datastore.entities.get`, `datastore.entities.list` |
+| write | `datastore.databases.get`, `datastore.entities.create`, `datastore.entities.update` |
+| delete | `datastore.entities.delete` |
+
+Each function's service account receives only the roles its Errtraq roles need. Firestore cannot narrow access to a key prefix or a collection, so the narrower read
+capabilities of other stores (key, project and release reads) all resolve to the same database-wide read. The same
+holds for the KV: the alert notifier gets a database-wide write on the KV database.
+
+## What it cannot serve
+
+A store that cannot serve a query rejects it; it never scans a collection. The adapter declares these capabilities:
+
+| Capability | Firestore | Cloud SQL (PostgreSQL) | Cloud SQL (MySQL) |
+| --- | --- | --- | --- |
+| Free-text issue search (`query=`) | No, answered with 400 | No | Yes, see [MySQL on Cloud SQL](/docs/gcp/cloud-sql-mysql) |
+| A `lastSeen` range with another sort | No | No | No |
+| Per-issue statistics, tag facets, grouped recording | Yes | Yes | Yes |
+| Delete by subject | No, a subject lookup would scan the collection | Yes | Yes |
+
+The `lastSeen` range works with the `lastSeen` sort only, as on the SQL stores. Erasure by subject goes through the
+subject index and the archive instead of a scan; see [erasure requests](/docs/runbook/erasure-requests). The search box
+in the UI appears only when the API reports the capability; see [issue search](/docs/adapters#issue-search).
+
+## Limits to know
+
+- A record group is measured against Firestore's request size before it is sent (9 MiB), and a group that cannot fit is
+  retried until the dead-letter queue, not dropped.
+- Statistics, facets and per-key totals are updated in the event's own transaction. Hot issues serialize on their
+  documents; measure ingest throughput on your own load.
+- Raw envelopes over the inline size go to Cloud Storage; an envelope over 1 MiB is refused with 413.
+
+## Cost
+
+Firestore bills per document read, write and delete plus storage, and Errtraq has no fixed idle cost for it (unlike a
+Cloud SQL instance or a [Memorystore](/docs/gcp/memorystore-kv) node). Each ingested event writes the event, its issue
+and the statistics documents, so the write count per event is several documents, not one. This site does not publish
+prices; check the current Firestore pricing for your location.
+
+## Verification status
+
+The Firestore stack has passed real deployments in a disposable project (apply, ingest through recording, every API list
+query served by the generated indexes, IAM probes, destroy), plus a separate TTL check, and it runs under the emulator
+suite (`pnpm test:gcp-emulated`). The emulator checks neither indexes nor TTL nor IAM, so those were proven only on the
+real runs. Errtraq is pre-release software: try your own configuration in a non-production project first. After a
+destroy, the database ids and custom role ids stay blocked for a while, so a re-run needs another stack name.

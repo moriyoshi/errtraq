@@ -1,0 +1,50 @@
+---
+title: DynamoDB KV
+description: Keep the KV in a DynamoDB table of its own, with the options, the capabilities and what the stack provisions.
+---
+
+The KV port can live in a DynamoDB table that the stack creates. It holds the volatile group (rate windows,
+rate-rejection counters, alert throttles) and, if you name it as `durableKv`, the
+[durable group](/docs/stack-config/define-stack#the-two-kv-groups). It is the KV of the [AWS Lambda](/docs/aws) stacks that
+do not need a VPC.
+
+```ts
+import { dynamoKv } from "@moriyoshi/errtraq-kv-dynamodb/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`).
+- The AWS provider and credentials for the generated Terraform.
+
+## The helper and its options
+
+```ts
+kv: dynamoKv(),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | the platform's region | AWS region of the table. |
+| `endpoint` | URL | AWS | Alternative DynamoDB endpoint, for an emulator. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+| `overallTimeoutMs` | integer 1 to 300000 | adapter default | Bound on the retries of one increment under contention. |
+
+## Capabilities and limits
+
+`kvPersistence` is `persistent`: DynamoDB is durable, so the adapter can be the `durableKv`. Entries can carry an expiry
+and the adapter checks it on read.
+
+## What the infra descriptor provisions
+
+The `dynamodb` module for AWS (`infra/modules/aws/dynamodb`, purpose `kv`) creates a table of its own, separate from the
+[DynamoDB store](/docs/adapters/store-dynamodb) table, and outputs its name, ARN and IAM policy documents. The functions
+receive the name as `ERRTRAQ_KV_TABLE`. The stack grants `read`, `write` and `delete` per role.
+
+## Used in
+
+- [AWS Lambda deployment](/docs/aws). For a VPC-only cache see [ElastiCache and MemoryDB KV](/docs/aws/valkey-kv).
+
+## See also
+
+[Adapters overview](/docs/adapters).

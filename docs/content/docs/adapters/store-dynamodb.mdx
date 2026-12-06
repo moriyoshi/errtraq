@@ -1,0 +1,66 @@
+---
+title: DynamoDB store
+description: Keep issues, events and metadata in one DynamoDB table, with the option, the capabilities and what the stack provisions.
+---
+
+The active store port can live in a single DynamoDB table that the stack creates. It is the store of the
+[AWS Lambda](/docs/aws) stacks. The same table also serves as the store's durable KV facet (`KV|*` items), so a stack that
+names no `durableKv` still has one.
+
+```ts
+import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
+```
+
+## Requirements
+
+- Runtime: Node.js (`node`). The manifest lists no other runtime.
+- The AWS provider and credentials for the generated Terraform. No database server to run.
+
+## The helper and its options
+
+```ts
+store: dynamoStore({ indexShards: 4 }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `indexShards` | integer 1 to 4 | `4` | Number of shards of the issue index. It is passed to the module as `index_shards`. |
+
+The helper takes no other key. Region and credentials come from the Lambda platform and the generated Terraform.
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `recordEvents`, `issueStats`, `tagFacets` | yes |
+| `textSearch` | no. Free text in the issue list is rejected with a 400. |
+| `lastSeenRangeOnOtherSort` | no. A last-seen range filter works only with the matching sort. |
+| `deleteStrategy` | `explicit`: erasure deletes items itself, not through a database feature. |
+| `deleteBySubject` | no |
+
+A query the table has no index for is rejected, never scanned. See [issue search](/docs/adapters#issue-search).
+
+## What the infra descriptor provisions
+
+The `dynamodb` module for AWS (`infra/modules/aws/dynamodb`, purpose `store`) creates the table. It outputs the table name,
+its ARN and one IAM policy document per capability. The descriptor delivers the table name to the functions as the
+environment binding `ERRTRAQ_STORE_TABLE`.
+
+The capabilities the stack grants to each role, as separate policies on the one table:
+
+- `read`, `write`, `delete` and `metadata-delete`.
+- `key-read`, `project-read` and `release-read`: reads narrowed by key prefix.
+- `bundle-cleanup`: only what the cron `bundle-cleanup` job needs (project and pending-bundle listing, writes to the
+  `BUNDLE|*` and `DEBUG|*` items). The cron role holds no generic `write`.
+- `kv-write` and `kv-delete`: writes and deletes limited to the `KV|*` items, so a role that only touches the durable KV
+  does not hold the metadata deletes.
+
+## Used in
+
+- [AWS Lambda deployment](/docs/aws), and the [private database](/docs/aws/private-database) page for the SQL alternative.
+- [Typical stacks](/docs/stack-config/typical-stacks).
+
+## See also
+
+[Adapters overview](/docs/adapters) for every store and which platforms run it. The DynamoDB KV adapter is
+[DynamoDB KV](/docs/adapters/kv-dynamodb).

@@ -1,0 +1,112 @@
+---
+title: errtraq token
+description: Mint or fetch API tokens, generate client secrets, purge legacy records.
+---
+
+```text
+errtraq token mint (--key <private.jwk> | --signer <spec>) --stack <file> --org <slug>
+  [--scope <scope>]... [--ttl <duration>] [--subject <name>]
+errtraq token fetch --token-url <url> --client-id <id> (--key <private.jwk> | --signer <spec>) [--scope <scope>]...
+errtraq token fetch --method aws-iam --token-url <url> [--region <region>] [--scope <scope>]...
+errtraq token fetch --method client-secret --token-url <url> --client-id <id> --secret-env <NAME> [--scope <scope>]...
+errtraq token secret generate
+errtraq token purge-legacy --stack <file> --org <slug> [--execute]
+```
+
+`<spec>` is `aws-kms:<key ARN>` or `gcp-kms:<key version name>`: the key stays in the KMS and the CLI signs through it.
+Each option may be given once, except `--scope`, which is repeatable (each value may also hold several scopes separated
+by spaces or commas).
+
+## token mint
+
+Prints an Errtraq-signed JWT for the stack's `errtraq` issuer. Only the token goes to stdout, so
+`TOKEN=$(errtraq token mint ...)` works. The expiry (and any warning, such as a lifetime over 7 days) goes to stderr.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--org <slug>` | string | required | Organization slug (the `org` claim). |
+| `--key <file>` | path | none | The private JWK file; it must not be readable by others. |
+| `--signer <spec>` | KMS spec | none | A KMS key instead of a file. Give exactly one of `--key` and `--signer`. |
+| `--scope <scope>` | scope | `event:read`, `event:write` | One of `event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`. Only `event:read` implies another scope (`org:read` and `project:read`); the erasure and alerts scopes are never implied. |
+| `--ttl <duration>` | `30m`, `12h`, `7d` or seconds | 1 hour | Lifetime. At least 60 seconds, and capped by the issuer's `maxLifetimeSec`. |
+| `--subject <name>` | string | `errtraq` | The `sub` claim. |
+
+## token fetch
+
+Fetches a fresh token from a [token issuer](/docs/auth/machine-clients) and prints only the token to stdout (so
+`export SENTRY_AUTH_TOKEN=$(errtraq token fetch ...)` works). `Expires <time>` goes to stderr. It reads no stack file.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--token-url <url>` | URL | required | The issuer's token endpoint (HTTPS, or HTTP on localhost). It is also the assertion's audience. |
+| `--method <m>` | `private_key_jwt`, `aws-iam` or `client-secret` | `private_key_jwt` | How to authenticate. |
+| `--client-id <id>` | string | required except with `aws-iam` | The registered client id. Rejected with `aws-iam` (the issuer maps the IAM role to a client). |
+| `--key <file>` | path | none | `private_key_jwt` only: the private JWK. |
+| `--signer <spec>` | KMS spec | none | `private_key_jwt` only: a KMS key. Give exactly one of `--key` and `--signer`. |
+| `--secret-env <NAME>` | env var name | required with `client-secret` | The variable holding the client secret, sent as HTTP Basic. There is deliberately no flag for the secret. The weakest method; prefer a key. |
+| `--region <region>` | string | `AWS_REGION`, then the profile's region | `aws-iam` only: the STS region to sign for. It must be one the issuer lists in `awsIam.stsRegions`. |
+| `--scope <scope>` | scope, repeatable | the client's whole ceiling | Scopes to request (a subset of the client's). |
+
+`aws-iam` signs an `sts:GetCallerIdentity` request with the AWS SDK credential chain (environment, container,
+instance, SSO, profile) and needs no key.
+
+## token secret generate
+
+Prints a new random client secret (shown once) and the `secretHash` for `tokenIssuer.clients[].auth` with the
+`client_secret` method. Nothing is written to disk. It takes no options.
+
+## token purge-legacy
+
+The API accepts JWTs only. DynamoDB and Firestore stores written before that change still hold inert API-token
+records. This command lists them, or deletes them with `--execute`. It uses the operator credentials (as
+[`project rate-limits`](/docs/cli/project) does), needs delete permission on the store, and does not scan.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--org <slug>` | string | required | Organization slug. |
+| `--execute` | switch, no value | off | Delete the listed records. Without it the command only lists (counts and token ids, never hashes). |
+
+```text
+Legacy API token records for organization "acme": 2
+  <token id>
+  <token id>
+Nothing deleted. Run again with --execute to delete them.
+```
+
+DynamoDB deletes the `TOKEN|` items in the `tokens:<orgId>` index partition and their `KEYID|token|` markers (25
+deletes per `BatchWriteItem`); items written before that index existed cannot be enumerated and stay. Firestore deletes
+the `tokens/*` documents whose `orgId` matches, and their `markers/token-id|<id>` markers, in commits of at most 500
+writes. SQL stores (including D1) dropped the table in schema version 7, so the command prints "Nothing to purge". It is
+idempotent.
+
+## Environment
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `fetch --method aws-iam`, `purge-legacy` on AWS, `--signer aws-kms:` | AWS credentials. |
+| Google application default credentials | `--signer gcp-kms:`, `purge-legacy` on Firestore | Google credentials. |
+| The variable named by `--secret-env` | `fetch --method client-secret` | The client secret. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | `purge-legacy` | Deployed binding names. |
+
+## Exit codes
+
+`0` on success, `1` on any error (including an invalid option combination, with a message naming it).
+
+## Examples
+
+```sh
+errtraq token mint --key ./keys/private.jwk --stack stack.ts --org acme --scope event:read --ttl 12h
+export SENTRY_AUTH_TOKEN=$(errtraq token fetch --token-url https://auth.example.com/token \
+  --client-id ci --key ./ci.jwk)
+errtraq token purge-legacy --stack stack.ts --org acme --execute
+```
+
+## Used in
+
+- [Machine clients](/docs/auth/machine-clients)
+- [Token issuer](/docs/auth/token-issuer)
+- [CI](/docs/auth/ci)
+- [Scopes and grants](/docs/auth/scopes-and-grants)
+- [Rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets)

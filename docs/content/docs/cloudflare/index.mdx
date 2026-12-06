@@ -14,7 +14,7 @@ KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled 
 The base stack with the bootstrap role has been applied to a real Cloudflare account on `workers.dev` routes: ingest,
 queue delivery, recording in D1, R2 overflow, cron and the API worked end to end, under load and with queue delivery
 paused. The UI behind Cloudflare Access has run there too (then on a `workers.dev` hostname; the stack now requires a
-custom domain for Access, see [UI and archive](/docs/cloudflare/ui-and-archive)), and so have the archive on R2 Data
+custom domain for Access, see [Cloudflare Access](/docs/cloudflare/access)), and so have the archive on R2 Data
 Catalog and erasure by subject across both tiers. Custom domains have not yet run on a real account, and Errtraq is
 pre-release software. Use a disposable account or zone first.
 </Callout>
@@ -32,7 +32,7 @@ pre-release software. Use a disposable account or zone first.
   enters generated files or state.
 - **Alerts.** A stack with an `alerts` section runs the notifier as a Worker of its own. See
   [define a stack](/docs/stack-config/define-stack).
-- **Archive.** An optional native Iceberg archive on R2 Data Catalog; see [UI and archive](/docs/cloudflare/ui-and-archive).
+- **Archive.** An optional native Iceberg archive on R2 Data Catalog; see [the archive](/docs/cloudflare/archive). The web UI and Access are on [the web UI](/docs/cloudflare/ui) and [Cloudflare Access](/docs/cloudflare/access).
 
 ## The flow
 

@@ -1,0 +1,47 @@
+---
+title: errtraq migrate
+description: Migrate the active store of a standalone or Cloudflare stack.
+---
+
+```text
+errtraq migrate --stack <file> [--service-url <url>]
+```
+
+## What it does
+
+- Standalone stack: migrates the active store, then creates the archive table when the stack has an archive. It prints
+  `Active store migrated` and `Archive table created` or `Archive table already exists`.
+- Cloudflare stack: D1 is reachable only from inside Cloudflare, so the command calls the bootstrap Worker, which
+  migrates the store and the KV. It prints `Active store and KV migrated`.
+- Other platforms: refused (`migrate supports standalone stacks only`). Use [`bootstrap`](/docs/cli/bootstrap), which
+  migrates as part of the first setup.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--service-url <url>` | URL | none | Cloudflare only, and required there: the deployed `bootstrap_url` output. Rejected for other stacks. |
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `ERRTRAQ_BOOTSTRAP_TOKEN` | Cloudflare: the bearer token for the bootstrap Worker. |
+| The stack's own bindings | Standalone: the store and archive settings. `errtraq validate` lists them. |
+
+## Exit codes
+
+`0` on success, `1` on any error.
+
+## Example
+
+```sh
+errtraq migrate --stack stack.ts
+errtraq migrate --stack stack.ts --service-url https://errtraq-bootstrap.example.workers.dev
+```
+
+## Used in
+
+- [Cloudflare bootstrap](/docs/cloudflare/bootstrap)
+- [Cloudflare runbook](/docs/runbook/cloudflare)

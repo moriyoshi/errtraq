@@ -47,3 +47,8 @@ verifies the ID token itself (RS256 signature, audience, issuer, its own nonce).
 `google:<sub>`. Everything under [behaviour to know](/docs/web-ui/github-sign-in#behaviour-to-know) for GitHub applies here too. On Google Cloud, Identity-Aware Proxy
 in proxy mode remains an alternative that needs no issuer.
 
+On Google Cloud, the two differ in who authenticates and who decides access: this page makes Errtraq the OIDC client and
+applies your `rules`, and keeps Bearer JWT access for scripts. IAP lets Google sign people in in front of the API
+service, but blocks JWT clients such as `sentry-cli` on that service and cannot be combined with the issuer. For which to
+choose, see [web UI sign-in on Google Cloud](/docs/gcp/web-ui-sign-in).
+

@@ -1,0 +1,60 @@
+---
+title: AWS KMS signer
+description: Sign Errtraq's own access tokens with an AWS KMS key, created by the stack or an existing one, with the options and grants.
+---
+
+The token signer port can sign with an AWS KMS key, so the private key never leaves KMS. The signer belongs to the
+[token issuer](/docs/auth/machine-clients): the stack's `signer` selection, used by the `issuer` role only.
+
+```ts
+import { awsKmsSigner, existingAwsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`), and `awsKmsSigner` requires AWS credentials in the function
+  ([AWS Lambda](/docs/aws)).
+- `existingAwsKmsSigner` requires no platform credentials in the manifest. On [Kubernetes](/docs/kubernetes) the pod signs
+  with its own credentials (static keys, EKS Pod Identity or IRSA), and a pod without them fails at start-up.
+
+## `awsKmsSigner`: a key the stack creates
+
+```ts
+signer: awsKmsSigner(),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | the platform's region | AWS region of the key. |
+| `endpoint` | URL | AWS | Alternative KMS endpoint. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+| `overallTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of a call including retries. |
+| `deletionWindowDays` | integer 7 to 30 | module default | Days KMS waits before deleting a key scheduled for deletion. |
+
+The `kms-signing-key` module (`infra/modules/aws/kms-signing-key`) creates one `ECC_NIST_P256` signing key. It outputs the
+key ARN, the public key, `public_jwks` (the key set for the API's `errtraq` issuer entry) and the `sign` policy, which is
+`kms:Sign` and `kms:GetPublicKey` on that one key, granted to the issuer function only. The issuer receives the ARN as
+`ERRTRAQ_SIGNER_KEY_ID`.
+
+## `existingAwsKmsSigner`: a key you have
+
+```ts
+signer: existingAwsKmsSigner({ region: "eu-west-1" }),
+```
+
+Takes the same `region`, `endpoint`, `requestTimeoutMs` and `overallTimeoutMs`, but no `deletionWindowDays`: nothing is
+provisioned. The key must be `ECC_NIST_P256` with usage `SIGN_VERIFY`. You grant `kms:Sign` and `kms:GetPublicKey` on it to
+the issuer's identity yourself, and you supply the API's `jwks`, for example with
+`errtraq keys public --signer aws-kms:<key ARN>`. The key's ARN is not in the stack file. It is the key
+`ERRTRAQ_SIGNER_KEY_ID` of the Secret you create, delivered to the issuer pod only. The value is not sensitive; it is a
+secret binding because that is how this platform states "only this role holds it".
+
+## Used in
+
+- [Token issuer on AWS](/docs/aws/token-issuer).
+- [Token issuer on Kubernetes](/docs/kubernetes/token-issuer).
+
+## See also
+
+[Adapters overview](/docs/adapters). Other signers: [Cloud KMS signer](/docs/adapters/signer-gcp-kms) and
+[secret signer](/docs/adapters/signer-secret).

@@ -1,0 +1,61 @@
+---
+title: Cloud KMS signer
+description: Sign Errtraq's own access tokens with a Cloud KMS key, created by the stack or an existing one, with the options and grants.
+---
+
+The token signer port can sign with a Google Cloud KMS key, so the private key never leaves KMS. The signer belongs to the
+[token issuer](/docs/auth/machine-clients): the stack's `signer` selection, used by the `issuer` role only.
+
+```ts
+import { existingGcpKmsSigner, gcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`). `gcpKmsSigner` requires ambient credentials: the metadata server of
+  [Cloud Run](/docs/gcp).
+- `existingGcpKmsSigner` requires no platform credentials in the manifest. On [Kubernetes](/docs/kubernetes) the pod signs
+  with the access token its metadata server gives it (GKE Workload Identity), and a pod without ambient credentials fails
+  at start-up.
+
+## `gcpKmsSigner`: a key the stack creates
+
+```ts
+signer: gcpKmsSigner({ projectId: "my-project", location: "europe-west1" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `projectId` | string | required | The project that owns the key ring. |
+| `location` | string | required | Key ring location, a region or multi-region. |
+| `protectionLevel` | `SOFTWARE` or `HSM` | module default | Protection level of the key. |
+| `destroyScheduledDuration` | string such as `86400s` | module default | Seconds with an `s` suffix, at least `86400s`. Fixed when the key is created. |
+| `endpoint` | URL | Google | Alternative KMS endpoint. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+
+The `kms-signing-key` module (`infra/modules/google/kms-signing-key`) creates a key ring and one `EC_SIGN_P256_SHA256` key.
+It outputs the key version, the public key, `public_jwks` (the key set for the API's `errtraq` issuer entry) and the `sign`
+policy: `roles/cloudkms.signerVerifier` on that one key, bound to the issuer service account only. The issuer receives the
+key version name as `ERRTRAQ_SIGNER_KEY_VERSION`.
+
+## `existingGcpKmsSigner`: a key you have
+
+```ts
+signer: existingGcpKmsSigner(),
+```
+
+Takes only `endpoint` and `requestTimeoutMs`: nothing is provisioned. The key version must be `EC_SIGN_P256_SHA256`. You
+grant `roles/cloudkms.signerVerifier` on the key to the issuer's identity (the Kubernetes ServiceAccount, or the Google
+service account it impersonates), and you supply the API's `jwks`, for example with
+`errtraq keys public --signer gcp-kms:<key version>`. The key version name carries the project, so it is not in the stack
+file. It is the key `ERRTRAQ_SIGNER_KEY_VERSION` of the Secret you create, delivered to the issuer pod only.
+
+## Used in
+
+- [Token issuer on Google Cloud](/docs/gcp/token-issuer).
+- [Token issuer on Kubernetes](/docs/kubernetes/token-issuer).
+
+## See also
+
+[Adapters overview](/docs/adapters). Other signers: [AWS KMS signer](/docs/adapters/signer-aws-kms) and
+[secret signer](/docs/adapters/signer-secret).

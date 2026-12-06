@@ -1,0 +1,271 @@
+---
+title: Certificates and mTLS with cert-manager
+description: Use cert-manager to issue the certificates Errtraq can use on Kubernetes today, with a plain account of which links support TLS and mutual TLS and which do not.
+---
+
+[cert-manager](https://cert-manager.io/) issues and renews certificates as Kubernetes Secrets. This page shows where
+Errtraq can use them and, just as important, where it cannot yet. cert-manager is not part of the Errtraq chart: you
+install it and create its `Issuer` and `Certificate` objects yourself. Errtraq tests none of the cert-manager manifests on
+this page; they are examples of the standard resources.
+
+## What works today
+
+| Link | TLS | mTLS (client certificate) |
+| --- | --- | --- |
+| Browser or SDK to the Ingress | Yes. The Ingress terminates it with a Secret you name (`exposure.tlsSecretName`), which cert-manager can create. See [the ingress certificate](#the-ingress-certificate). | No. Errtraq does not ask these callers for a certificate. See [client certificates at the Ingress](#client-certificates-at-the-ingress). |
+| Machine client to the token issuer | Yes, the issuer pod terminates it. | **Yes.** The issuer verifies the client certificate itself, with a server certificate and a client CA that cert-manager can issue. See [mTLS for the token issuer](#mtls-for-the-token-issuer). |
+| Errtraq to PostgreSQL or MySQL | Only with a server certificate that Node already trusts (a public CA), through the connection URL. | No. A private CA or a client certificate needs files in the pod, and the chart cannot mount them. |
+| Errtraq to Redis or Valkey | Only with a server certificate that Node already trusts, through a `rediss://` URL. | No. |
+| Errtraq to NATS JetStream | Only with a server certificate that Node already trusts, through a `tls://` server URL. | No. |
+| Errtraq to the S3-compatible store | An `https://` endpoint, verified against Node's trust store. | No. |
+
+The last four rows are the gap. The chart mounts a Secret into exactly one kind of pod, the token issuer's, and nothing
+else. See [backing services](#backing-services).
+
+## The ingress certificate
+
+This is the common case and needs nothing special from Errtraq. The chart's Ingress lists the ingest and API hosts under
+`tls` with the Secret named by the stack's `exposure.tlsSecretName`, and passes `exposure.annotations` through to the
+Ingress.
+
+An `Issuer` or `ClusterIssuer` first. For a public ACME CA with an HTTP-01 solver:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ops@example.com
+    privateKeySecretRef:
+      name: letsencrypt-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx
+```
+
+Then ask cert-manager's ingress integration to fill the Secret, from your `cluster.values.yaml`:
+
+```yaml
+exposure:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+```
+
+With `tlsSecretName: "errtraq-tls"` in the stack, cert-manager sees the Ingress's `tls` block, creates a `Certificate` for
+its hosts and stores the result in `errtraq-tls`. It renews the Secret before it expires, and the ingress controller
+reloads it.
+
+Or create the `Certificate` yourself, and name the same Secret in the stack:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: errtraq-tls
+  namespace: errtraq
+spec:
+  secretName: errtraq-tls
+  issuerRef: { name: letsencrypt, kind: ClusterIssuer }
+  dnsNames: [ingest.example.com, errtraq.example.com]
+```
+
+This also covers the Ingress objects you write for [oauth2-proxy](/docs/kubernetes/oauth2-proxy#routes). On a Gateway API
+cluster the certificate belongs to the Gateway's listener (`certificateRefs`), which the chart does not create.
+
+## mTLS for the token issuer
+
+The [token issuer](/docs/kubernetes/token-issuer#client-certificates) is the one Errtraq component that accepts client
+certificates. It terminates TLS in its own pod and verifies the client's certificate against a CA you give it, so the
+connection must reach the pod without anything terminating TLS on the way (a Gateway API `TLSRoute` on a Passthrough
+listener, a `LoadBalancer` or a `NodePort`; an Ingress is refused). The client then trades the certificate for a
+short-lived token ([machine clients](/docs/auth/machine-clients#client-certificates-mtls-opt-in)).
+
+cert-manager supplies the three things the pod mounts: its server certificate, the client CA and (for the clients) their
+certificates.
+
+<Steps>
+<Step>
+### A CA for the clients
+
+A self-signed bootstrap issuer, a CA certificate from it, and an `Issuer` that signs with that CA:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: errtraq-selfsigned, namespace: errtraq }
+spec: { selfSigned: {} }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: errtraq-client-ca, namespace: errtraq }
+spec:
+  isCA: true
+  commonName: Errtraq client CA
+  secretName: errtraq-client-ca
+  duration: 87600h
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: errtraq-selfsigned, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: errtraq-clients, namespace: errtraq }
+spec:
+  ca: { secretName: errtraq-client-ca }
+```
+</Step>
+<Step>
+### The issuer's server certificate
+
+Clients must trust it. Use an issuer they already trust (a public CA through an ACME `ClusterIssuer`; use a DNS-01 solver,
+because the issuer host has no Ingress for an HTTP-01 challenge to cross), or a private CA that you give to the clients.
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: errtraq-issuer-tls, namespace: errtraq }
+spec:
+  secretName: errtraq-issuer-tls          # a kubernetes.io/tls Secret: tls.crt, tls.key
+  dnsNames: [tokens.example.com]          # the host of tokenIssuer.publicUrl
+  usages: [digital signature, key encipherment, server auth]
+  issuerRef: { name: letsencrypt-dns, kind: ClusterIssuer }
+```
+</Step>
+<Step>
+### Give the issuer the client CA
+
+The pod needs the CA's public certificate only. Put it in a ConfigMap, so the CA's private key never sits in a Secret the
+pod can name:
+
+```sh
+kubectl -n errtraq get secret errtraq-client-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+kubectl -n errtraq create configmap errtraq-client-ca --from-file=ca.crt
+```
+
+If you run trust-manager, a `Bundle` can keep such a ConfigMap in step with the CA Secret instead. The chart mounts the
+one key you name (`ca.crt` by default), and only that.
+</Step>
+<Step>
+### The stack and the values
+
+In the stack, as on the [token issuer page](/docs/kubernetes/token-issuer#client-certificates). Identify the client by
+`sanDns` (or `sanUri`) rather than `subjectDn`: the SAN is what the next step puts in the certificate, and it does not
+depend on the order in which a DN is written.
+
+```ts
+tokenIssuer: {
+  publicUrl: "https://tokens.example.com",
+  clients: [
+    { id: "ci", org: "my-org", scopes: ["event:write"],
+      auth: { method: "tls_client_auth", sanDns: "ci.clients.example.com" } },
+  ],
+  tls: { clientCa: true, expose: "tls-route" }, // or "load-balancer" or "node-port"
+},
+```
+
+At install, name the Secret and the ConfigMap:
+
+```yaml
+issuer:
+  tls:
+    secretName: errtraq-issuer-tls
+    clientCa:
+      configMapName: errtraq-client-ca
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:                 # the gateway or load balancer sources that reach the issuer pod
+        matchLabels:
+          kubernetes.io/metadata.name: gateway-system
+```
+</Step>
+<Step>
+### A certificate for each client
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: errtraq-client-ci, namespace: errtraq }
+spec:
+  secretName: errtraq-client-ci
+  dnsNames: [ci.clients.example.com]     # matches sanDns above
+  usages: [digital signature, key encipherment, client auth]
+  duration: 720h
+  renewBefore: 240h
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: errtraq-clients, kind: Issuer }
+```
+
+Give the client its `tls.crt` and `tls.key` (and the CA that signed the issuer's server certificate if it is private)
+through your own secret handling. Then:
+
+```sh
+curl --cert tls.crt --key tls.key -d grant_type=client_credentials -d client_id=ci https://tokens.example.com/token
+```
+</Step>
+</Steps>
+
+Renewal is hands-off for the issuer. cert-manager rewrites the Secret, the kubelet refreshes the mounted files within about
+a minute, and the issuer re-reads `tls.crt`, `tls.key` and `ca.crt` every minute and swaps them in without a restart. A
+renewed client certificate keeps its SAN, so a `tls_client_auth` entry needs no change. (A `self_signed_tls_client_auth`
+entry pins a thumbprint, so cert-manager renewals would each need a new thumbprint; use the CA form with cert-manager.)
+
+Revoking one client is removing its entry from `clients` and redeploying. Revoking the CA is replacing it and the
+ConfigMap, then reissuing the client certificates.
+
+## Backing services
+
+Errtraq's connections to PostgreSQL, MySQL, Redis or Valkey, NATS and the S3-compatible store are configured by a
+connection URL in a Secret, plus the adapter settings in the stack. What the code accepts today:
+
+| Service | In the stack | TLS to a public-CA server | Private CA, or a client certificate |
+| --- | --- | --- | --- |
+| PostgreSQL | `postgres({ mode: "secret" })`, the URL is the secret | The URL goes to the `pg` driver unchanged, so `?sslmode=verify-full` works when the server's certificate chains to a root Node trusts. | The driver reads `sslrootcert`, `sslcert` and `sslkey` from file paths in the URL. The chart cannot put a file in the pod, so this is not supported. |
+| MySQL | `mysql({ mode: "secret" })`, the URL is the secret | The URL goes to `mysql2`, which verifies a public-CA certificate. | Same as PostgreSQL: no files in the pod. |
+| Redis or Valkey | `redisKv({ transport: "tcp", secret })`, a `rediss://` URL | Yes, with certificate and host name verification. | The `tls.caPath`, `tls.caPem` options are valid only with the managed-cloud `auth` forms (ElastiCache, Memorystore), not with a URL. No client certificate in any form. |
+| NATS queue (`natsQueue`) | `servers: ["tls://..."]` | Yes, with Node's roots. | No CA or client certificate option. |
+| NATS KV (`natsKv`) | `servers: ["tls://..."]` | Yes. | `tlsCaPath` names a CA file, but nothing mounts one. No client certificate option. |
+| S3-compatible store | `existingS3Blob({ endpoint: "https://..." })` | Yes. | No CA or client certificate option. |
+
+So, for a database, cache or queue that you reach inside the cluster with a certificate from your own cert-manager CA,
+Errtraq cannot verify it today. What you can do now:
+
+- Use a server certificate from a CA that Node trusts for that link (a public CA, or a managed service whose certificate
+  chains to a public root), and select verified TLS in the URL.
+- Keep the link inside the cluster on a private network and protect it with the chart's NetworkPolicy and egress control
+  (`networkPolicy.egress`), and, if you need encryption, with a service mesh or CNI encryption (WireGuard or IPsec) that is
+  outside Errtraq.
+- Do not use the vendored quick-start PostgreSQL, Valkey and NATS charts for this: they have no TLS and are not for
+  production.
+
+Supporting a private CA for these links needs a chart value that mounts a Secret or ConfigMap into the workloads, and the
+adapters to read the CA (and, for mTLS, a client certificate and key) from it. Neither exists yet, so nothing here
+describes a setting you can turn on.
+
+## Client certificates at the Ingress
+
+An Ingress controller can ask browsers or callers for a client certificate (the ingress-nginx `auth-tls-*` annotations are
+an example), and `exposure.annotations` passes annotations through. Errtraq does not support this as a way to
+authenticate, for these reasons:
+
+- The chart renders one Ingress for all hosts, and controller annotations apply to the whole Ingress. A client certificate
+  requirement would apply to the ingest host too, where Sentry SDKs authenticate by the DSN key and are not set up to
+  present one.
+- Errtraq does not read the certificate or the controller's forwarded copy of it (a certificate in a header is never
+  trusted), so the caller still needs a token or a [proxy assertion](/docs/auth/identity-aware-proxies). The certificate
+  would be an extra gate, not an identity.
+- The token issuer is the exception, because it verifies the certificate itself. See above.
+
+If you want a client-certificate gate in front of the API for machines, route a separate host to it with your own
+Ingress objects, as on the [oauth2-proxy page](/docs/kubernetes/oauth2-proxy#routes), and configure the controller on that
+Ingress alone. Errtraq neither tests nor documents that setup.
+
+## Not supported today
+
+- A private CA, or a client certificate, on the connections from Errtraq to PostgreSQL, MySQL, Redis or Valkey, NATS and
+  S3. The chart has no value that mounts a Secret or ConfigMap into the workloads other than the issuer's, and the
+  adapters have no setting for a client certificate.
+- Client-certificate authentication of people or SDKs at the Ingress as an identity.
+- Chart-managed cert-manager resources: the chart creates no `Certificate`, `Issuer` or CRD.

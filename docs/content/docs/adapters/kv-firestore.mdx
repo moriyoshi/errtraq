@@ -1,0 +1,54 @@
+---
+title: Firestore KV
+description: Keep the KV in a Firestore database of its own, with every option, the TTL policy and what the stack provisions.
+---
+
+The KV port can live in a Firestore database that the stack creates. It holds the volatile group (rate windows,
+rate-rejection counters, alert throttles) and, if you name it as `durableKv`, the
+[durable group](/docs/stack-config/define-stack#the-two-kv-groups). It is the KV of the [Google Cloud Run](/docs/gcp)
+stacks that do not need a VPC.
+
+```ts
+import { firestoreKv } from "@moriyoshi/errtraq-kv-firestore/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`).
+- The Google provider and credentials for the generated Terraform, and the Firestore API enabled.
+- A location. There is no default: it cannot be changed after the database is created.
+
+## The helper and its options
+
+```ts
+kv: firestoreKv({ projectId: "my-project", location: "europe-west1" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `projectId` | string | required | The GCP project that owns the database. |
+| `location` | string | required | Firestore location. Immutable after creation. |
+| `databaseId` | string | a database named after the stack | Use another database id. It reaches the services as `ERRTRAQ_KV_DATABASE`. |
+| `emulatorEndpoint` | URL | none | Emulator or other endpoint origin. Without it, `FIRESTORE_EMULATOR_HOST` is honored. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+| `overallTimeoutMs` | integer 1 to 300000 | adapter default | Bound on the retries of one increment under contention. |
+
+## Capabilities and limits
+
+`kvPersistence` is `persistent`, so the adapter can be the `durableKv`. Entries live in the `kv` collection as documents with
+the fields `v`, `n`, `c` and `expireAt`. Firestore's TTL deletes expired documents up to a day late; reads check the expiry.
+
+## What the infra descriptor provisions
+
+The `firestore` module for Google (`infra/modules/google/firestore`, purpose `kv`) creates a database of its own, with a TTL
+policy on `kv.expireAt` and an index exemption on every field of the document. The KV reads by key and never queries, and a
+monotonic timestamp such as `expireAt` must not have an index, because it would create a hotspot. The stack grants `read`,
+`write` and `delete` per role.
+
+## Used in
+
+- [Google Cloud Run deployment](/docs/gcp). For a VPC-only cache see [Memorystore KV](/docs/gcp/memorystore-kv).
+
+## See also
+
+[Adapters overview](/docs/adapters). The store has its own database: [Firestore store](/docs/adapters/store-firestore).

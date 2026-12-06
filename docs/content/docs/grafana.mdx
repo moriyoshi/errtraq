@@ -1,15 +1,27 @@
 ---
 title: Grafana
-description: Show Errtraq issues, events and per-issue event counts on Grafana dashboards with Grafana's official Sentry data source.
+description: Show Errtraq issues, events and per-issue event counts on Grafana dashboards, with Grafana's Sentry data source or Errtraq's own plugin.
 ---
+
+Errtraq works with Grafana in two ways. Pick one per data source:
+
+| | Sentry data source | Errtraq data source plugin |
+| --- | --- | --- |
+| Plugin | Grafana's official `grafana-sentry-datasource` | Errtraq's own `moriyoshi-errtraq-datasource` |
+| Credential | One stored read-only token, shared by every viewer | The signed-in Grafana user's own token, or an API token as a fallback |
+| Query types | Issues, Events, Events Stats | Issues, Events, Event counts |
+| Install | From the Grafana plugin catalog | An unsigned zip from the GitHub releases |
+
+Use the Sentry data source when one shared token is fine and you want nothing Errtraq-specific in Grafana. Use
+[Errtraq's own plugin](#errtraq-data-source-plugin) when each user should see only what their grants allow.
+
+## Sentry data source
 
 Errtraq answers the requests of Grafana's official **Sentry** data source plugin (`grafana-sentry-datasource`), so a
 dashboard can show issues, events and event counts over time with nothing Errtraq-specific installed in Grafana.
-To query Errtraq as the signed-in Grafana user instead of with one shared token, use Errtraq's own
-[Grafana plugin](/docs/grafana-plugin): the Sentry plugin always sends its one stored token.
 Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Docker against `errtraq dev`).
 
-## Set up
+### Set up
 
 1. Install the plugin: in Grafana, Administration, Plugins, search for "Sentry", or start Grafana with
    `GF_INSTALL_PLUGINS=grafana-sentry-datasource`.
@@ -47,7 +59,7 @@ Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Dock
 
 Pick exactly one project in each query: Errtraq answers one project at a time.
 
-## Query types
+### Query types
 
 | Query type | What Errtraq answers |
 | --- | --- |
@@ -59,7 +71,7 @@ Pick exactly one project in each query: Errtraq answers one project at a time.
 A refused query shows Errtraq's reason in the panel, for example "A project-wide count is not supported; group by
 issue, or query one issue with issue:&lt;id&gt;". Nothing is answered approximately.
 
-## Example dashboard
+### Example dashboard
 
 Import this in Grafana (Dashboards, New, Import) after replacing each `"1"` in `projectIds` with your project's id
 (the `id` field of `GET /api/0/organizations/<org>/projects/`), then choose the data source.
@@ -127,3 +139,88 @@ Import this in Grafana (Dashboards, New, Import) after replacing each `"1"` in `
   ]
 }
 ```
+
+## Errtraq data source plugin
+
+Errtraq's Grafana data source (`moriyoshi-errtraq-datasource`) shows issues, events and per-issue event counts, and,
+unlike the [Sentry data source](#sentry-data-source) above, it can query Errtraq **as the signed-in Grafana user**:
+each user sees what their own grants allow, and Errtraq knows who asked. It has a backend, so alert rules, recorded
+queries and expressions work on its data. Tested with Grafana 11.6 (`pnpm e2e:grafana-plugin` runs it in Docker
+against `errtraq dev`, including the forwarded identity).
+
+### Install
+
+The plugin is not signed yet. Download `moriyoshi-errtraq-datasource-<version>.zip` from the repository's GitHub
+releases (tags `grafana-plugin-v*`), then either unzip it into Grafana's plugins directory or install it with
+`grafana cli --pluginUrl <zip url> plugins install moriyoshi-errtraq-datasource`, and allow it:
+
+```ini
+[plugins]
+allow_loading_unsigned_plugins = moriyoshi-errtraq-datasource
+```
+
+To build it yourself (Node, pnpm and Go 1.27): `pnpm --filter @moriyoshi/errtraq-grafana-datasource package` writes
+the zip under `packages/grafana-datasource/release/`.
+
+### Configure
+
+| Setting | Value |
+| --- | --- |
+| Errtraq URL | Your Errtraq API origin, such as `https://errtraq.example.com` |
+| Organization | The organization slug |
+| Forward OAuth Identity | On to query as the signed-in user (see below) |
+| Forwarded token | Which of the user's tokens Errtraq verifies: the access token (default) or the ID token |
+| API token | A read-only Errtraq JWT (`errtraq token mint --scope event:read`). Required without forwarding; with forwarding, used only when no user is signed in (alert rules, reports, public dashboards) |
+
+**Save & test** says whom Errtraq takes the caller to be, the organization and the scopes, for example "Connected to
+Errtraq as Jane Doe (oidc) in acme, scopes [event:read]".
+
+As a provisioning file:
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Errtraq
+    type: moriyoshi-errtraq-datasource
+    access: proxy
+    jsonData:
+      url: https://errtraq.example.com
+      orgSlug: acme
+      oauthPassThru: true
+      forwardedToken: access
+    secureJsonData:
+      apiToken: $ERRTRAQ_GRAFANA_TOKEN
+```
+
+### Query as the signed-in user
+
+1. Grafana signs users in through your identity provider (Grafana's generic OAuth, Azure AD, Keycloak and so on).
+2. Errtraq trusts the same provider: add it to the stack's [`issuers`](/docs/auth#issuers) with the audience of the
+   token you forward (the access token's audience, or Grafana's client id for the ID token) and `grants` from its
+   claims (groups, email) to an organization and scopes.
+3. Turn on **Forward OAuth Identity** on the data source and pick the token.
+
+Each query then carries that user's token. The plugin never mixes identities:
+
+- A signed-in OAuth user's request uses their token only. If Errtraq rejects it (an audience mismatch, an expired
+  token, no grant), the panel shows Errtraq's error; the API token is not used instead.
+- A request with no OAuth user behind it (an alert rule, a report, a public dashboard, or a Grafana-local user such
+  as `admin`) uses the API token, or fails with "no credential" when there is none.
+
+The forwarded access token must be a JWT Errtraq can verify; some providers issue opaque access tokens, and then the
+ID token is the one to forward. Whether Grafana renews a user's token before it expires depends on your provider and
+Grafana's refresh-token settings; an expired token shows as Errtraq's 401 in the panel until the user signs in again.
+
+### Query types
+
+Each query reads one project, picked from a list (a dashboard variable such as `$project` also works there and in the
+query text).
+
+| Query type | What it returns |
+| --- | --- |
+| **Issues** | A table: id, title, culprit, level, status, count, first and last seen, link. The query takes `is:unresolved`, `is:resolved`, `is:ignored` and, on stores with a text index, free text. Sorted by last seen, first seen or count; up to 1000 rows. By default only issues **last seen** in the dashboard's time range; "Any time" lists them regardless. |
+| **Events** | A table of the chosen columns (event fields such as `timestamp`, `title`, `level`, `environment`, `release`, `issue`, or tag keys) for the events in the time range, newest first, up to 100. The query takes the issue page's filter grammar plus `issue:<id>`. |
+| **Event counts** | A time series per issue: the top 1 to 10 issues by events in the range (series named by issue id or title), or one issue with `issue:<id>`. Hourly buckets or wider, at most 31 days. Use it for graphs, thresholds and alert rules (for example, a reduce and a threshold expression on the sum). |
+
+What Errtraq cannot answer exactly (a project-wide count, another aggregate, an unsupported filter) is refused, and
+the panel shows Errtraq's reason.

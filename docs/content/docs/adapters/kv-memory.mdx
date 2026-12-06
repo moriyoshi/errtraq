@@ -1,0 +1,43 @@
+---
+title: In-memory KV
+description: A KV that lives in the process, for local runs and tests, with its limits.
+---
+
+The KV port can live in process memory. It holds the volatile group (rate windows, rate-rejection counters, alert
+throttles). It is for the standalone platform on one machine and for tests.
+
+```ts
+import { memoryKv } from "@moriyoshi/errtraq-kv-memory/stack";
+```
+
+## Requirements
+
+- Runtime: Node.js. The manifest requires a long-lived process and shared process state, so only the standalone platform
+  accepts it, in one process.
+
+## The helper and its options
+
+```ts
+kv: memoryKv(),
+```
+
+The configuration is empty: the helper takes no option, and any key is rejected.
+
+## Capabilities and limits
+
+`kvPersistence` is `volatile`: everything is lost when the process restarts. Do not name it as the `durableKv`: that group holds
+the erasure suppression list and other state that must survive, and `errtraq validate` warns about a non-persistent
+explicit `durableKv`. Without a `durableKv`, the active store keeps the durable group. See
+[the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups).
+
+## What the infra descriptor provisions
+
+Nothing. The module is `local/kv-memory`, and `read`, `write` and `delete` need no grant.
+
+## Used in
+
+- [Run it locally](/docs/getting-started/local).
+
+## See also
+
+[Adapters overview](/docs/adapters) lists every KV adapter.

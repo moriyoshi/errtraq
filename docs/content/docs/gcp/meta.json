@@ -5,9 +5,11 @@
     "build-and-push",
     "apply",
     "bootstrap",
+    "firestore",
     "cloud-sql",
     "cloud-sql-mysql",
     "memorystore-kv",
+    "web-ui-sign-in",
     "archive",
     "token-issuer"
   ]

@@ -107,7 +107,7 @@ the shared secret would sit in the environment.
 | Standalone | Signed (every preset) and unsigned. You provision the proxy. |
 | AWS Lambda | Signed only. The `alb` option attaches the API to an Application Load Balancer you run and can create its sign-in rules; the preset then defaults to `aws-alb` and the signer to the listener's load balancer, so `proxyAuth` needs only `grants`. With `alb.auth: "none"`, `proxyAuth` is refused. See [behind an Application Load Balancer](/docs/aws/alb). |
 | Cloud Run | Signed only. `iap: { members }` puts Identity-Aware Proxy in front of the API service and needs `proxyAuth` with `preset: "google-iap"`; the audience defaults to the service's. The API must be in a service of its own. See [web UI hosting on Google Cloud](/docs/gcp/build-and-push#web-ui-hosting). |
-| Cloudflare | Signed only. The `cloudflare-access` preset needs `exposure.api` to be a custom domain (`hostname` and `zoneId`) covered by the Access application; a `workers.dev` host is refused. Set `maxLifetimeSec` to the Access session length. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| Cloudflare | Signed only. The `cloudflare-access` preset needs `exposure.api` to be a custom domain (`hostname` and `zoneId`) covered by the Access application; a `workers.dev` host is refused. Set `maxLifetimeSec` to the Access session length. See [Cloudflare Access](/docs/cloudflare/access). |
 | Kubernetes | Signed only. Literals only: no references. |
 
 Size and reference rules are the same as for [issuers](/docs/auth/issuers#per-platform): `variable` references only, and

@@ -1,0 +1,53 @@
+---
+title: errtraq infra generate
+description: Generate the Terraform root, or Helm values, for a stack.
+---
+
+```text
+errtraq infra generate --stack <file> [--out <dir>] [--root <dir>] [--build-dir <dir>]
+  [--module-source <relative|vendor|remote>] [--module-base <prefix>]
+  [--allow-missing-artifacts]
+  [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>]
+```
+
+## What it does
+
+Writes a Terraform root for the stack. For a Kubernetes stack it writes the Helm values (`values.generated.yaml`) and a
+README instead. It reads the build output, so run [`errtraq build`](/docs/cli/build) first unless you pass
+`--allow-missing-artifacts`. Output under `infra/generated/` is git-ignored.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--out <dir>` | path | `infra/generated/<stack name>` under the project root | Output directory. |
+| `--root <dir>` | path | detected from the stack file | Project root. |
+| `--build-dir <dir>` | path | `dist/<stack name>` under the project root | Where the build output is. |
+| `--module-source <mode>` | `relative`, `vendor` or `remote` | `relative` when the modules are inside the project root and not under `node_modules`, else `vendor` | How generated Terraform references the modules. |
+| `--module-base <prefix>` | string | none | Git source prefix. Required with `remote`, rejected otherwise. |
+| `--allow-missing-artifacts` | switch, no value | off | Generate without a build. |
+| `--image-digest sha256:<digest>` | string | the stack's `imageDigest` | Kubernetes stacks: the digest of the pushed image, written into the Helm values. |
+| `--archive-image-digest sha256:<digest>` | string | none | Kubernetes stacks with an archive: the digest of the archive image (`Dockerfile.archive`). |
+
+Each option may be given once.
+
+## Exit codes
+
+`0` on success, `1` on any error.
+
+## Example
+
+```sh
+errtraq infra generate --stack stack.ts --module-source vendor
+errtraq infra generate --stack stack.ts --image-digest sha256:0123...
+```
+
+## Used in
+
+- [AWS build and generate](/docs/aws/build-and-generate)
+- [Google Cloud build and push](/docs/gcp/build-and-push)
+- [Cloudflare build and apply](/docs/cloudflare/build-and-apply)
+- [Kubernetes build and install](/docs/kubernetes/build-and-install)
+- [Kubernetes archive](/docs/kubernetes/archive)
+- [Installing packages](/docs/getting-started/installing)

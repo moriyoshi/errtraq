@@ -1,0 +1,51 @@
+---
+title: Cloudflare D1 KV
+description: Keep the KV in a D1 database of its own, with every option and what the stack provisions.
+---
+
+The KV port can live in a Cloudflare D1 database that the stack creates. It holds the volatile group (rate windows,
+rate-rejection counters, alert throttles) and, if you name it as `durableKv`, the
+[durable group](/docs/stack-config/define-stack#the-two-kv-groups). It is the KV of the
+[Cloudflare Workers](/docs/cloudflare) stacks.
+
+```ts
+import { d1Kv } from "@moriyoshi/errtraq-kv-d1/stack";
+```
+
+## Requirements
+
+- Runtime: Workers only.
+- The Cloudflare provider and an API token for the generated Terraform.
+
+## The helper and its options
+
+```ts
+kv: d1Kv({ accountId: ACCOUNT_ID }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `primaryLocationHint` | `wnam`, `enam`, `weur`, `eeur`, `apac` or `oc` | none | Region hint for the primary database. Effectively immutable. |
+| `jurisdiction` | `eu`, `fedramp` or `us` | none | Restricts where the database runs and stores data. The location hint is then ignored. |
+
+## Capabilities and limits
+
+`kvPersistence` is `persistent`, and D1 is strongly consistent (unlike Workers KV, which is only eventually consistent).
+The adapter can therefore be the `durableKv`. The manifest sets `kvMigratedByBootstrap`: the table is created by
+`kv.migrate()` in the bootstrap role, not by Terraform.
+
+## What the infra descriptor provisions
+
+The `d1` module for Cloudflare (`infra/modules/cloudflare/d1`, purpose `kv`) creates a database of its own, so counter
+traffic never contends with the [SQL store](/docs/adapters/store-sql) database. It outputs the database id and name.
+The platform delivers it as the binding `ERRTRAQ_KV_D1`. A Worker either has the binding or not, so `read`, `write` and
+`delete` are whole-database access.
+
+## Used in
+
+- [Cloudflare Workers deployment](/docs/cloudflare) and [bootstrap](/docs/cloudflare/bootstrap).
+
+## See also
+
+[Adapters overview](/docs/adapters).

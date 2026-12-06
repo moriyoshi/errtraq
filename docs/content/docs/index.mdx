@@ -3,9 +3,32 @@ title: What is Errtraq
 description: A Sentry-compatible, serverless-first issue tracker with pluggable storage, queues and compute.
 ---
 
-Errtraq is an issue tracker written in TypeScript, in the spirit of GlitchTip and Bugsink. Existing Sentry SDKs
-point at an Errtraq DSN unchanged. It is designed to run on serverless platforms, and it also runs locally as one
-standalone Node.js process.
+Errtraq is an error tracker, in the spirit of Sentry, GlitchTip and Bugsink. Existing Sentry SDKs point at an Errtraq
+DSN unchanged. It is designed to run on serverless platforms, and it also runs locally as one standalone Node.js process.
+
+## What kind of issue tracker
+
+An "issue" here is a group of crash reports, not a ticket. Your applications send exceptions and other error events
+through a Sentry SDK. Errtraq groups the events that share a cause into one issue, so a failure that happens a
+million times shows up as one row with a count, a first and last seen time, and the latest event with its stack trace.
+
+Errtraq is not a ticket or bug tracker such as Redmine, Bugzilla or Jira. It has no assignees, milestones, comments or
+workflows. It can complement one: an alert rule can post to a [webhook](/docs/alerts/webhooks), so a new or regressed
+issue can open a ticket in the tracker your team already uses.
+
+### The lifecycle of an issue
+
+<ConceptDiagram name="issue-lifecycle" />
+
+1. **An event arrives.** The consumer normalizes it and computes a grouping fingerprint.
+2. **New or known.** A fingerprint that has no issue creates one, with the status `unresolved`. A known fingerprint
+   bumps its issue: the count goes up, and the last seen time and latest event are updated.
+3. **Status.** An issue is `unresolved`, `resolved` or `ignored`. People change it in the web UI or through the API
+   (`is:unresolved`, `is:resolved` and `is:ignored` filter the list).
+4. **Regression.** If an event is received after a resolved issue was resolved, the issue goes back to `unresolved`.
+   An alert rule can fire on this. An event on an ignored issue is recorded and the issue stays ignored.
+5. **Old events.** Retention deletes events older than the project's retention period, or archives them to Iceberg
+   where an archive is configured. The issue stays, and its count is never decreased.
 
 ## What it does
 
@@ -27,14 +50,14 @@ Errtraq is under active development and pre-release. The platforms differ in how
 | --- | --- |
 | Standalone (one Node.js process, or a container) | Implemented and used for local development |
 | AWS Lambda (DynamoDB or PostgreSQL, SQS, S3) | Implemented; the runtime adapters have passed real deployments |
-| Google Cloud Run (Firestore or Cloud SQL, Pub/Sub, Cloud Storage) | Implemented; four real runs, the archive tier (Lakekeeper on Cloud Run) included |
-| Cloudflare Workers (D1, Queues, R2) | Implemented and tested on emulators only; not yet applied to a real account |
+| Google Cloud Run (Firestore or Cloud SQL, Pub/Sub, Cloud Storage) | Implemented; the runtime adapters have passed real deployments, and the archive tier (Lakekeeper on Cloud Run) has been verified in a real project: archival, archived reads and erasure across both tiers |
+| Cloudflare Workers (D1, Queues, R2) | Implemented; applied to a real account on `workers.dev` routes, the archive tier (R2 Data Catalog) and erasure included; custom domains not yet verified |
 | Kubernetes (Helm chart; services you run) | Implemented; verified offline and on a local single-node cluster, not on a managed cluster |
 
 Also implemented: releases and JavaScript sourcemap symbolication, the web UI, alert rules with webhook, Slack, Discord
 and Teams notifications, a [token issuer](/docs/auth/machine-clients) for machine clients, and one database user per role
-on the cloud platforms and Kubernetes. Archiving older events to Iceberg works on the standalone, AWS, Cloudflare and
-Kubernetes platforms, and on Google Cloud, and PII erasure is available where an archive exists. Azure and Vercel are
+on the cloud platforms and Kubernetes. Archiving older events to Iceberg works on every platform (standalone, AWS, Google Cloud, Cloudflare and
+Kubernetes), and PII erasure is available where an archive exists. Azure and Vercel are
 not built. Each page marks what is not yet available, and the [adapter table](/docs/adapters) lists what exists today.
 
 ## Where to go next

@@ -1,0 +1,68 @@
+---
+title: errtraq bootstrap
+description: Migrate a deployed stack and create its first organization, project and DSN.
+---
+
+```text
+errtraq bootstrap --stack <file> --secret-name <name> --ingest-url <url> --org <slug> --project <slug>
+  [--issue-events <n>] [--new-issues <n>]
+errtraq bootstrap --remote --stack <file> --ingest-url <url> --org <slug> --project <slug>
+  [--service-url <url>] [--function-name <name>] [--issue-events <n>] [--new-issues <n>]
+```
+
+## What it does
+
+Migrates the stack's store and creates the first organization, project and DSN.
+
+- Direct (no `--remote`): connects to the store from your machine and stores the DSN in a secret. It prints where to
+  read it (Secrets Manager on AWS, Secret Manager on Cloud Run). Cloudflare stacks cannot run it directly.
+- `--remote`: calls the in-network bootstrap function instead.
+  - AWS: invokes the bootstrap Lambda. The DSN goes to the secret the deployment names.
+  - Cloud Run: calls the bootstrap service at `--service-url` with Google credentials. The DSN goes to Secret Manager.
+  - Cloudflare: calls the bootstrap Worker at `--service-url` with `ERRTRAQ_BOOTSTRAP_TOKEN`. The DSN is printed.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--remote` | switch, no value | off | Use the in-network bootstrap function. |
+| `--ingest-url <url>` | URL | required | The deployed ingest URL, without a DSN key. |
+| `--org <slug>` | string | required | Organization slug. |
+| `--project <slug>` | string | required | Project slug. |
+| `--secret-name <name>` | string | required without `--remote` | Secret name for the DSN. Rejected with `--remote`. |
+| `--service-url <url>` | URL | required for Cloud Run and Cloudflare with `--remote` | The deployed `bootstrap_url` output. Rejected otherwise. |
+| `--function-name <name>` | string | the deployment's name | Override the bootstrap Lambda name. AWS `--remote` only. |
+| `--issue-events <n>` | positive integer | stack limit | Per-issue event limit for the project. |
+| `--new-issues <n>` | positive integer | stack limit | New-issue cap for the project. |
+
+Each option may be given once. `none` is not accepted for the limits here; use
+[`project rate-limits`](/docs/cli/project) to clear them.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS stacks: operator credentials. |
+| Google application default credentials | Cloud Run stacks. |
+| `ERRTRAQ_BOOTSTRAP_TOKEN` | Cloudflare: bearer token for the bootstrap Worker. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | Direct runs: deployed binding names. `errtraq validate` lists the ones a stack needs. |
+
+## Exit codes
+
+`0` on success. `1` on a usage error or when the bootstrap reports a failure (`Bootstrap failed (<code>): <message>`).
+
+## Example
+
+```sh
+errtraq bootstrap --stack stack.ts --secret-name acme/dsn \
+  --ingest-url https://ingest.example.com --org acme --project web
+errtraq bootstrap --remote --stack stack.ts --service-url "$BOOTSTRAP_URL" \
+  --ingest-url https://ingest.example.com --org acme --project web
+```
+
+## Used in
+
+- [AWS bootstrap](/docs/aws/bootstrap)
+- [Google Cloud bootstrap](/docs/gcp/bootstrap)
+- [Cloudflare bootstrap](/docs/cloudflare/bootstrap)

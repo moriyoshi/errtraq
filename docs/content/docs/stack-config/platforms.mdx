@@ -98,7 +98,7 @@ direct only: there is no `record` role and grouped mode is rejected.
 | `settings` | `{}` | Per-role `cpuMs` (1 to 300000; above 10 ms needs a paid plan) and `subrequests`. |
 | `publicIngestUrl`, `publicApiUrl` | none | Public origins of ingest and the API; used for the DSN host and for links in alerts. |
 | `apiCorsOrigins` | none | Exact origins allowed to call the API from a browser. The bundled UI is same origin and needs none. |
-| `ui` | none | `{ directory }`: serve the built UI as static assets of the API Worker. The API role needs its own Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| `ui` | none | `{ directory }`: serve the built UI as static assets of the API Worker. The API role needs its own Worker. See [the web UI on Cloudflare](/docs/cloudflare/ui). |
 | `issuers`, `proxyAuth` | none | Sign-in settings (see [signing in](/docs/auth)). `proxyAuth` takes signed assertions such as the `cloudflare-access` preset; unsigned identity headers are refused. Together they must serialize to at most 5 KB. |
 | `tokenIssuer` | none | The [token issuer](/docs/cloudflare/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; needs `exposure.issuer` and a `signer`. |
 | `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |

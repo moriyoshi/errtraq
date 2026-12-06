@@ -1,0 +1,67 @@
+---
+title: Amazon SQS queue
+description: Run the queue on SQS, with every option, the capabilities, the queues and alarms the stack creates.
+---
+
+The queue port can run on Amazon SQS. It is the queue of the [AWS Lambda](/docs/aws) stacks: the platform triggers the functions from the
+queues, so delivery is `push`.
+
+```ts
+import { sqsQueue } from "@moriyoshi/errtraq-queue-sqs/stack";
+```
+
+## Requirements
+
+- Runtime: Node.js.
+- The AWS provider and credentials for the generated Terraform.
+
+## The helper and its options
+
+```ts
+queue: sqsQueue({ mode: "per-topic", visibilityTimeoutSec: 180 }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | `shared` or `per-topic` | `shared` | `shared` uses one queue for `ingest`, `archive.project` and `notifications`. `per-topic` gives each its own queue. Alerts need `per-topic`. |
+| `visibilityTimeoutSec` | integer 1 to 43200 | `180` | Visibility timeout of the queues, in seconds. |
+| `batchSize` | integer 1 to 10 | `10` | Messages per Lambda invocation. |
+| `maxConcurrency` | integer 2 to 1000 | none | Cap on concurrent invocations per queue. |
+| `dlq` | boolean | `true` | Create a dead-letter queue per queue. The `record` queue always has one. |
+| `maxReceiveCount` | integer 1 to 1000 | `5` | Receives before a message moves to the dead-letter queue. |
+| `archiveVisibilityTimeoutSec` | integer 1 to 43200 | `1800` | `per-topic` only: visibility timeout of the `archive.project` queue. |
+| `archiveMaxConcurrency` | integer 2 to 1000 | `5` | `per-topic` only: concurrency of the archive queue, which bounds Iceberg commit contention. The archive queue delivers one message per invocation. |
+| `alarmTopicArn` | SNS topic ARN | none | An existing SNS topic that the queue alarms notify. It is never created. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one SQS request. |
+| `overallTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of a call including retries. |
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `delivery` | `push` |
+| `maxBytes` | 262144 (the whole encoded body counts, so the envelope reduces the room for an event) |
+| `delay` | yes |
+| `dlq` | yes |
+| `visibilityTimeout` | yes |
+| `grouping` | `per-key-serial` |
+
+Grouped recording (the `record` topic) runs on a FIFO queue, which exists even when `mode` is `shared`.
+
+## What the infra descriptor provisions
+
+The `sqs` module for AWS (`infra/modules/aws/sqs`) creates one queue per physical key that a role actually triggers on, with
+its dead-letter queue and alarms, and outputs the queue URLs, ARNs and IAM policy documents. The physical keys are `shared`
+(or `ingest`, `archive_project` and `notifications` in `per-topic` mode) plus `record`.
+
+The functions receive the queue URL of each queue they produce to, as the environment bindings
+`ERRTRAQ_QUEUE_<KEY>_URL` (for example `ERRTRAQ_QUEUE_SHARED_URL`). The stack grants `produce` and `consume` per queue.
+
+## Used in
+
+- [AWS Lambda deployment](/docs/aws) and [alerts](/docs/alerts) (which need a per-topic queue).
+- [Dead-letter queues runbook](/docs/runbook/dead-letter-queues).
+
+## See also
+
+[Adapters overview](/docs/adapters).

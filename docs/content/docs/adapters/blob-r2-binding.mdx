@@ -1,0 +1,57 @@
+---
+title: Cloudflare R2 blob store
+description: Keep blobs in an R2 bucket through a Worker binding, with every option, the prefixes and the no-presign limit.
+---
+
+The blob store port can use a Cloudflare R2 bucket that the stack creates, reached through a binding from the Worker. It
+is the blob store of the [Cloudflare Workers](/docs/cloudflare) stacks.
+
+```ts
+import { r2Blob } from "@moriyoshi/errtraq-blob-r2-binding/stack";
+```
+
+## Requirements
+
+- Runtime: Workers only.
+- The Cloudflare provider and an API token for the generated Terraform.
+
+## The helper and its options
+
+```ts
+blob: r2Blob({ accountId: ACCOUNT_ID }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `location` | `apac`, `eeur`, `enam`, `weur`, `wnam` or `oc` | none | Best-effort location hint, honored only when the bucket is created. |
+| `jurisdiction` | `default`, `eu`, `fedramp` or `us` | none | Jurisdiction in which objects are guaranteed to be stored. |
+| `storageClass` | `Standard` or `InfrequentAccess` | provider default | Storage class of the bucket. |
+| `rawRetentionDays` | integer 1 to 3650 | `14` | Days before abandoned raw envelopes (`envelopes/`) expire. |
+| `artifactChunkRetentionDays` | integer 1 to 3650 | `7` | Days before never-assembled sourcemap chunks (`artifacts/chunks/`) expire. |
+| `recordClaimRetentionDays` | integer 15 to 3650 | `30` | Days before grouped-record claim checks (`payloads/records/`) expire. |
+| `maxEventRetentionDays` | integer 1 to 3650 | `30` | The longest per-project event retention in the stack. Orphaned payloads outlive it. |
+| `overflowOrphanMarginDays` | integer 1 to 3650 | `7` | Days added to `maxEventRetentionDays` before orphaned overflow payloads expire. |
+
+## Capabilities and limits
+
+- **No presigned URLs.** A binding cannot sign. If you need them, use [S3 blob store](/docs/adapters/blob-s3) against the R2
+  S3 endpoint.
+- **Whole-bucket access.** A Worker either has the binding or not. The adapter itself keeps to the purpose prefixes:
+  `envelopes/`, `payloads/`, `artifacts/`, `archive-overflow/`, `cron/`, `subject-index/` and `erasure/`.
+
+## What the infra descriptor provisions
+
+The `r2` module for Cloudflare (`infra/modules/cloudflare/r2`) creates the bucket with lifecycle rules for the retentions
+above, and outputs its name. The platform delivers the bucket as two bindings to the same bucket: `ERRTRAQ_BLOB_R2`
+(`primary`) and `ERRTRAQ_BLOB_R2_SUBJECT_INDEX` (`subject-index`). The second exists because a platform that authorizes by
+binding delivers a purpose only through a binding that names it, and erasure needs the subject index.
+
+## Used in
+
+- [Cloudflare Workers deployment](/docs/cloudflare).
+- [Orphaned blobs runbook](/docs/runbook/orphaned-blobs).
+
+## See also
+
+[Adapters overview](/docs/adapters).

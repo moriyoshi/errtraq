@@ -1,0 +1,35 @@
+---
+title: errtraq validate
+description: Check a stack and print its resolved bindings and grants.
+---
+
+```text
+errtraq validate --stack <file>
+```
+
+## What it does
+
+Loads and resolves the stack, then prints its bindings and grants. It does not build, connect to or change anything.
+Warnings that do not fail validation (for example a non-persistent durable KV group) go to stderr as
+`Warning: <path>: <message>`. Use it to see which environment variables a stack needs.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+
+## Exit codes
+
+`0` when the stack is valid. `1` when it fails validation or cannot be loaded.
+
+## Example
+
+```sh
+errtraq validate --stack stack.ts
+```
+
+## Used in
+
+- [Define a stack](/docs/stack-config/define-stack)
+- [Stack as source of truth](/docs/concepts/stack-as-source-of-truth)

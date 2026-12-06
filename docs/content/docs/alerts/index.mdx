@@ -7,7 +7,7 @@ Errtraq can notify a webhook, Slack, Discord or Microsoft Teams when an issue ne
 steps, and each has its own page.
 
 1. **Define channels** in the stack: the destinations. See [Channels](/docs/alerts/channels) and
-   [Slack, Discord and Teams](/docs/alerts/slack-discord-teams).
+   [Slack](/docs/alerts/slack), [Discord](/docs/alerts/discord) and [Microsoft Teams](/docs/alerts/teams).
 2. **Create rules** per project: when to fire and which channels to notify. See [Rules](/docs/alerts/rules).
 3. **Receive** the message. A generic webhook gets a signed JSON body, see
    [Webhook payload and signatures](/docs/alerts/webhooks).
@@ -43,7 +43,7 @@ Each channel of the rule receives one message with the trigger, the project, the
 count), and the event's environment and release when there is one. Links to the issue are included when the stack gives
 the deployment's public URL (`publicApiUrl` on the function platforms). A webhook gets a JSON body; Slack, Discord and
 Teams get a short text summary. See the [payload](/docs/alerts/webhooks) and
-[what each service shows](/docs/alerts/slack-discord-teams#what-the-message-looks-like).
+what each service shows ([Slack](/docs/alerts/slack#what-the-message-looks-like), [Discord](/docs/alerts/discord#what-the-message-looks-like), [Teams](/docs/alerts/teams#what-the-message-looks-like)).
 
 ## Scopes
 

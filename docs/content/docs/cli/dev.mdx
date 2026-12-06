@@ -1,0 +1,50 @@
+---
+title: errtraq dev
+description: Run a standalone stack in one process for local development.
+---
+
+```text
+errtraq dev --stack <file> [--write-env <path>]
+```
+
+## What it does
+
+Loads the stack, starts it in one process, and keeps running until you press Ctrl-C (SIGINT or SIGTERM). It needs a
+platform that supports local development (the standalone platform) and a stack with exactly one physical function.
+
+On start it prints:
+
+- `DSN: ...` for your Sentry SDK. The host is `localhost` when the stack has no public host; a note says so.
+- `JWT: ...` and a note that it is signed by Errtraq, for `sentry-cli` and scripts (`SENTRY_AUTH_TOKEN`).
+- `Sign-in: ...` with the development issuer and client, or a note that no development issuer is available.
+- `Listening: http://<host>:<port>`.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--write-env <path>` | path | none | Also write the DSN, JWT and dev issuer to a dotenv file. The file has mode 0600 and is replaced on every run. It holds `ERRTRAQ_DSN`, `ERRTRAQ_TOKEN`, `ERRTRAQ_API_TARGET`, and `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID` when a dev issuer exists. Do not commit it. |
+
+Each option may be given once.
+
+## Environment
+
+The CLI itself reads no environment variables for `dev`. The listen address and data location come from the stack:
+the example stacks read `ERRTRAQ_HOST`, `ERRTRAQ_PORT` and `ERRTRAQ_DATA_DIR`. The stack's own bindings are read from
+the environment as well (`errtraq validate` lists them).
+
+## Exit codes
+
+`0` after a clean shutdown. `1` on any error, or when closing the server fails.
+
+## Example
+
+```sh
+errtraq dev --stack stack.ts --write-env .env.local
+```
+
+## Used in
+
+- [Run locally](/docs/getting-started/local)
+- [Web UI local development](/docs/web-ui/local-development)

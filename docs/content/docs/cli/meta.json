@@ -1,1 +1,17 @@
-{ "title": "CLI reference" }
+{
+  "title": "CLI reference",
+  "pages": [
+    "index",
+    "dev",
+    "validate",
+    "build",
+    "infra",
+    "migrate",
+    "bootstrap",
+    "project",
+    "keys",
+    "token",
+    "queue",
+    "cloudsql"
+  ]
+}

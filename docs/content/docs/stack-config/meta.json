@@ -1,6 +1,7 @@
 {
   "title": "Stack configuration",
   "pages": [
+    "index",
     "define-stack",
     "platforms",
     "typical-stacks",

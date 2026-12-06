@@ -1,0 +1,53 @@
+---
+title: In-memory queue
+description: A queue that lives in the process, for local runs and tests, with its options and limits.
+---
+
+The queue port can live in process memory. Messages are lost when the process stops. It is for the standalone platform on
+one machine, for tests and for trying Errtraq out.
+
+```ts
+import { memoryQueue } from "@moriyoshi/errtraq-queue-memory/stack";
+```
+
+## Requirements
+
+- Runtime: Node.js. The manifest requires a long-lived process and shared process state, so only the standalone platform
+  accepts it, in one process. Functions on Lambda or Cloud Run do not share memory.
+
+## The helper and its options
+
+```ts
+queue: memoryQueue({ maxAttempts: 10 }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `maxAttempts` | positive integer | `10` | Deliveries of one message before it is given up. |
+| `retentionSec` | positive integer | none | Drop a message that is still undelivered this long after it was sent. The value is also declared as `capabilities.retentionSec`. Without it messages never expire, and the erasure drain waits for an operator confirmation. |
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `delivery` | `pull` |
+| `maxBytes` | 262144 (256 KiB) |
+| `delay` | yes |
+| `dlq` | no |
+| `visibilityTimeout` | no |
+| `grouping` | `per-key-serial`: the `record` queue delivers one message at a time per group key |
+
+## What the infra descriptor provisions
+
+Nothing. The module is `local/queue-memory` with no outputs. The descriptor routes `ingest`, `archive.project` and
+`notifications` to one physical queue named `memory`, and `record` to a second one, `memory_record`, with per-key serial
+grouping.
+
+## Used in
+
+- [Run it locally](/docs/getting-started/local).
+
+## See also
+
+For a queue that survives restarts, see [NATS JetStream queue](/docs/adapters/queue-nats). The [adapters
+overview](/docs/adapters) lists every queue.

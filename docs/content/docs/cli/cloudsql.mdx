@@ -1,0 +1,56 @@
+---
+title: errtraq cloudsql
+description: Retire a Cloud SQL IAM database user before Terraform deletes it.
+---
+
+```text
+errtraq cloudsql retire-user --instance <project:region:instance> --user <name>@<project>.iam
+  --owner <role> --host <host> [--port <n>] [--maintenance-database <name>]
+  [--ca-file <pem> --server-name <name>] [--keep-user] [--execute]
+```
+
+## What it does
+
+Retires a Cloud SQL IAM database user: reassigns what it owns to `--owner`, revokes its grants, then deletes the user.
+It is a dry run unless you pass `--execute`: without it the command prints the inventory and the plan and changes
+nothing. It reads no stack file.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--instance <project:region:instance>` | string | required | The Cloud SQL instance (its connection name). |
+| `--user <name>@<project>.iam` | string | required | The IAM database user to retire. |
+| `--owner <role>` | string | required, no default | The existing role that takes over the user's objects. |
+| `--host <host>` | string | required | Where the administrator connects: `127.0.0.1` for the Cloud SQL Auth Proxy, else the instance's address or DNS name. |
+| `--port <n>` | TCP port | 5432 | The port to connect to. |
+| `--ca-file <pem>` | path | none | The instance's server CA. Required unless the host is loopback. |
+| `--server-name <name>` | string | none | The name to verify in the server certificate. Required unless the host is loopback. |
+| `--maintenance-database <name>` | string | `postgres` | The database for the instance-wide inventory. |
+| `--keep-user` | switch, no value | off | Do not delete the Cloud SQL user at the end; leave it to Terraform. |
+| `--execute` | switch, no value | off | Apply the plan. |
+
+Each option may be given once. TLS is verified unless the host is loopback.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `ERRTRAQ_CLOUDSQL_ADMIN_USER`, `ERRTRAQ_CLOUDSQL_ADMIN_PASSWORD` | A built-in Cloud SQL administrator (a member of `cloudsqlsuperuser`). Both are required. There is deliberately no flag for the password. |
+| Google application default credentials | The Cloud SQL Admin API calls. |
+
+## Exit codes
+
+`0` on success, including a dry run with no refusals. `1` on a usage error, or when the plan has refusals (something
+the command will not do).
+
+## Example
+
+```sh
+errtraq cloudsql retire-user --instance proj:europe-west1:db --user app@proj.iam \
+  --owner errtraq_owner --host 127.0.0.1
+```
+
+## Used in
+
+- [Cloud SQL, removing a stack](/docs/gcp/cloud-sql#removing-a-stack)

@@ -1,6 +1,7 @@
 {
   "title": "Concepts",
   "pages": [
+    "index",
     "architecture",
     "ports-and-adapters",
     "stack-as-source-of-truth",

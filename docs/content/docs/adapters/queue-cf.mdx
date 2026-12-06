@@ -1,0 +1,69 @@
+---
+title: Cloudflare Queues
+description: Run the queue on Cloudflare Queues, with every option, why grouped recording is unavailable and what the stack creates.
+---
+
+The queue port can run on Cloudflare Queues. It is the queue of the [Cloudflare Workers](/docs/cloudflare) stacks: a
+consumer Worker receives batches of messages.
+
+```ts
+import { cloudflareQueue } from "@moriyoshi/errtraq-queue-cf/stack";
+```
+
+## Requirements
+
+- Runtime: Workers only.
+- The Cloudflare provider and an API token for the generated Terraform. Retention of dead letters above one day needs a
+  paid plan.
+
+## The helper and its options
+
+```ts
+queue: cloudflareQueue({ accountId: ACCOUNT_ID, mode: "shared" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `jurisdiction` | `eu` or `fedramp` | none | Restricts where the queues run and store data. |
+| `mode` | `shared` or `per-topic` | `shared` | One queue for `ingest`, `archive.project` and `notifications`, or one each. Alerts need `per-topic`. |
+| `batchSize` | integer 1 to 100 | `10` | Messages per consumer invocation. The `archive.project` queue in `per-topic` mode uses 1. |
+| `maxBatchWaitSec` | integer 0 to 60 | `5` | Longest wait to fill a batch. |
+| `maxConcurrency` | integer 1 to 250 | Cloudflare scales | Concurrent consumer invocations. |
+| `maxDeliveryAttempts` | integer 1 to 101 | `5` | Total deliveries before a message is dead-lettered. Cloudflare counts retries, so the module receives this value minus one. |
+| `retryDelaySec` | integer from 0 | none | Default delay before a retried message is redelivered. A per-retry delay overrides it. |
+| `dlq` | boolean | `true` | Create a dead-letter queue per queue. Without it an exhausted message is deleted. |
+| `dlqPull` | boolean | `true` | Attach an HTTP pull consumer to each dead-letter queue. `errtraq queue replay-dlq` needs it: it reads the queue through the Queues API. |
+| `dlqRetentionSec` | integer 60 to 1209600 | Cloudflare default | Retention of dead-lettered messages. |
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `delivery` | `push` |
+| `maxBytes` | the Cloudflare message limit, exported as `CF_QUEUE_MAX_BYTES` |
+| `delay` | yes |
+| `dlq` | yes |
+| `visibilityTimeout` | no |
+| `grouping` | `none` |
+
+Cloudflare Queues gives no ordering guarantee, so the adapter has no `record` queue and the grouped record mode is never
+selectable. `errtraq validate` rejects a stack that asks for it. See [record modes](/docs/concepts/record-modes).
+
+## What the infra descriptor provisions
+
+The `queues` module for Cloudflare (`infra/modules/cloudflare/queues`) creates one queue per physical key that a role
+triggers on, with its dead-letter queue and the optional pull consumer. It does not attach the consumers: the Workers
+platform does that beside the script, because a consumer needs an existing script.
+
+Each queue reaches the Workers as a platform binding named `ERRTRAQ_QUEUE_<KEY>`. A Worker either has the binding or not,
+so `produce` and `consume` are whole-binding access.
+
+## Used in
+
+- [Cloudflare Workers deployment](/docs/cloudflare) and the [Cloudflare runbook](/docs/runbook/cloudflare).
+- [Dead-letter queues runbook](/docs/runbook/dead-letter-queues).
+
+## See also
+
+[Adapters overview](/docs/adapters).

@@ -1,0 +1,32 @@
+---
+title: The web UI
+description: Serve the web UI from the API Worker as static assets, on the same origin as the API.
+---
+
+Set `ui: { directory }` on `cloudflare(...)`, with the path of the built UI relative to the stack file. `errtraq build`
+copies the UI next to the bundles and Terraform uploads it as the API Worker's static assets, so the UI and the API share
+one origin and need no CORS. The `api` role must be in a Worker of its own (the `split` setting). Build the UI first:
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
+```
+
+`stacks/cloudflare-ui.ts` is the example. Cloudflare serves a file request from the assets without running the Worker,
+so asset requests are not billed as Worker invocations. A changed UI file with an unchanged bundle is picked up because
+the module hashes the asset directory (and the provider also tracks the directory itself).
+
+## Signing in
+
+The example signs users in through Cloudflare Access, which is why it builds the UI with `VITE_ERRTRAQ_AUTH=proxy`. That
+build must be paired with `proxyAuth` in the stack; see [signing in to the web UI](/docs/web-ui/signing-in) and
+[signing in to the API](/docs/auth). The Access setup is on [Cloudflare Access](/docs/cloudflare/access).
+
+If you serve the UI from a different origin, list every browser origin in `apiCorsOrigins`. See
+[Cloudflare Access](/docs/cloudflare/access#without-access-or-from-another-origin) for what Access adds to that.
+
+## Related
+
+- [Cloudflare Access](/docs/cloudflare/access): sign people in to the UI and the API hostname.
+- [The archive](/docs/cloudflare/archive): the R2 Data Catalog tier for old events.
+- [Hosting the web UI](/docs/web-ui/hosting): the serving rules on every platform.

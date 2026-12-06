@@ -60,6 +60,13 @@ Upgrades, rollbacks, secret rotation and the security model: see [Kubernetes ope
 </Step>
 </Steps>
 
+## Scenarios
+
+- [Behind oauth2-proxy](/docs/kubernetes/oauth2-proxy): sign people in to the web UI and API with oauth2-proxy, while SDKs
+  and machine clients keep their own routes.
+- [Certificates and mTLS with cert-manager](/docs/kubernetes/mtls): issue the ingress certificate and the token issuer's
+  mTLS certificates with cert-manager, and which links cannot use a private CA or client certificates yet.
+
 ## Quick start on a laptop cluster
 
 The chart vendors small Postgres, Valkey and NATS charts as dependencies for trying Errtraq out. They are off by

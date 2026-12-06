@@ -1,0 +1,47 @@
+---
+title: Filesystem blob store
+description: Keep blobs in a local directory, with its one option and its limits.
+---
+
+The blob store port can keep envelopes, payloads, sourcemap artifacts and the erasure subject index as files in a
+directory. It is for the standalone platform on one machine.
+
+```ts
+import { fsBlob } from "@moriyoshi/errtraq-blob-fs/stack";
+```
+
+## Requirements
+
+- Runtime: Node.js. The manifest requires a writable filesystem, a long-lived process and shared process state, so only
+  the standalone platform accepts it.
+- The directory must be writable by the process, and on persistent storage if you want the blobs to survive.
+
+## The helper and its options
+
+```ts
+blob: fsBlob({ root: "./data/blobs" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `root` | string, `variable(...)` or `env(...)` | required | The directory that holds the blobs. |
+
+## Capabilities and limits
+
+The manifest declares no optional capabilities. In particular it cannot presign URLs.
+
+The key index is kept in memory by one process. If something else changes the directory, restart the process (reopen the
+store) so that the index is read again. Run one Errtraq process per directory.
+
+## What the infra descriptor provisions
+
+Nothing: the module is `local/blob-fs`. The `primary`, `staging` and `subject-index` purposes all map to the one directory,
+and every capability (`read`, `write`, `delete`, `list`) is plain filesystem access.
+
+## Used in
+
+- [Run it locally](/docs/getting-started/local).
+
+## See also
+
+[Adapters overview](/docs/adapters) for the blob stores on other platforms.

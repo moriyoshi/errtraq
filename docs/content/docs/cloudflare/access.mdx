@@ -1,0 +1,47 @@
+---
+title: Cloudflare Access
+description: Sign users in to the web UI and the API through a Cloudflare Access application in front of the API hostname.
+---
+
+The example stack in `stacks/cloudflare-ui.ts` signs users in through a Cloudflare Access application in front of the API
+hostname. It serves [the web UI](/docs/cloudflare/ui) from the same Worker.
+
+1. Create the Access application for the API hostname in Zero Trust.
+2. Copy its audience (AUD) tag and your team name into the stack variables `access_audience` and `access_team`.
+3. Set `proxyAuth.maxLifetimeSec` to the Access session length. Access sessions can last a month, and the limit is 30
+   days. Do not set it lower: an Access token lives exactly as long as the session, and the Worker refuses any token that
+   lives longer than `maxLifetimeSec`, so every request would fail.
+4. Apply again.
+
+## What the Worker checks
+
+The Worker verifies `Cf-Access-Jwt-Assertion` against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, and
+only on the API's own hostname: the stack's `exposure.api.hostname` is the hostname your Access application must cover,
+and the platform delivers it to the API Worker as `ERRTRAQ_PROXY_HOSTNAMES`. A genuine Access token replayed to any other
+host of the Worker (a `workers.dev` route you enabled by hand, a second custom domain no Access application covers) is
+ignored, so that request can sign in with an `issuers` Bearer JWT only. The stack is refused when `exposure.api` is a
+`workersDevSubdomain` (`proxyAuth` with `cloudflare-access` needs a custom domain), and a Worker that receives no
+hostnames trusts no host, so a stack applied before this variable existed needs one more `errtraq infra generate` and
+apply. Other proxy presets are not gated by host.
+
+## Without Access, or from another origin
+
+Unsigned identity headers are refused on Cloudflare because a Worker is reachable without the proxy. Without Access,
+drop `proxyAuth` and sign in with a JWT issuer. List every browser origin in `apiCorsOrigins` if you serve the UI from a
+different origin, and turn on "Bypass options requests to origin" in the Access application's CORS settings: otherwise
+Access answers every CORS preflight with its own 403.
+
+## Programmatic clients
+
+Programmatic API clients behind an Access application need an Access service token or a bypass policy. A service token's
+token carries no `email`; grant it with `claim: "common_name"` and the token's client id as the value.
+
+## Key rotation
+
+Rotating the Access signing key signs everyone out: Access sends the old session to its sign-in page, and the UI reloads
+into it. For about a minute after a rotation, new sign-ins can get 401 while Cloudflare publishes the new key; they recover
+on their own.
+
+See [signing in to the API](/docs/auth). The `VITE_ERRTRAQ_AUTH=proxy` build must be paired with `proxyAuth`; see
+[signing in to the web UI](/docs/web-ui/signing-in). The proxy-side scenarios are in
+[behind an identity-aware proxy](/docs/auth/identity-aware-proxies).

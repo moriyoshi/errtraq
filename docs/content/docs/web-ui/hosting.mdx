@@ -18,7 +18,7 @@ pnpm --filter @moriyoshi/errtraq-ui build   # packages/ui/dist
 | Standalone | `uiDirectory` or `ERRTRAQ_UI_DIR` | By the same HTTP server, at `/`. See [standalone](#standalone). |
 | AWS Lambda | `ui: { directory }` | By the API function, or from S3 behind CloudFront with `cdn: true`. See [web UI hosting](/docs/aws/build-and-generate#web-ui-hosting). |
 | Google Cloud | `ui: { directory }` on `cloudRun` | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
-| Cloudflare | `ui: { directory }` | As the static assets of the API Worker. See [UI, Access and archive](/docs/cloudflare/ui-and-archive). |
+| Cloudflare | `ui: { directory }` | As the static assets of the API Worker. See [the web UI on Cloudflare](/docs/cloudflare/ui). |
 | Kubernetes | `ui: { directory }` | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
 
 On AWS Lambda and Cloud Run the API role must be in a function or service of its own, without ingest, and the platform

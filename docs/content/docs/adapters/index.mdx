@@ -1,5 +1,5 @@
 ---
-title: Adapters
+title: Adapters overview
 description: What exists today and what is planned.
 ---
 
@@ -9,39 +9,41 @@ All packages are named `@moriyoshi/errtraq-<name>`. Selection helpers come from 
 
 | Port | Adapter | Package | Helper |
 | --- | --- | --- | --- |
-| Active store | SQLite | `store-sql` | `sqlite` |
-| Active store | PostgreSQL (password secret, RDS IAM or Cloud SQL IAM; also Supabase, see [Using Supabase](/docs/supabase)) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
-| Active store | MySQL 8.4 or later (password in a secret, RDS or Aurora IAM, Cloud SQL IAM, or, on Cloudflare Workers, a Hyperdrive configuration; direct or session-pooled connections otherwise; issue search through a FULLTEXT index; see [private MySQL](/docs/aws/private-mysql), [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql) and [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
-| Active store | Cloudflare D1 (binding) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
-| Active store | libSQL (Turso or sqld, over HTTP; external database) | `store-sql` | `libsql` from `store-sql/libsql/stack` |
-| Active store | DynamoDB | `store-dynamodb` | `dynamoStore` |
-| Active store | Firestore | `store-firestore` | `firestoreStore` |
-| Queue | In-memory | `queue-memory` | `memoryQueue` |
-| Queue | Amazon SQS | `queue-sqs` | `sqsQueue` |
-| Queue | Google Pub/Sub (push) | `queue-pubsub` | `pubsubQueue` |
-| Queue | NATS JetStream (pull, durable consumer; an existing server, 2.12 or later; grouped mode on its own `record` queue, whose partition consumers an operator-provisioned setup must create with `max_ack_pending: 1`: the adapter checks them at start and refuses a changed `groupPartitions` while messages are stored, see [Kubernetes](/docs/kubernetes)) | `queue-nats` | `natsQueue` from `queue-nats/stack` |
-| Queue | Cloudflare Queues (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
-| Blob store | Filesystem | `blob-fs` | `fsBlob` |
-| Blob store | Amazon S3 (and S3-compatible endpoints) | `blob-s3` | `s3Blob` (provisions an AWS bucket), `existingS3Blob` (an existing S3-compatible bucket, key pair as secrets) |
-| Blob store | Cloudflare R2 binding (no presign; use `blob-s3` for presigned URLs) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
-| Blob store | Google Cloud Storage | `blob-gcs` | `gcsBlob` |
-| Archive | Iceberg (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |
-| Archive | Iceberg on Cloudflare R2 Data Catalog (native engine, Workers only) | `archive-iceberg` | `r2CatalogArchive` |
-| KV | In-memory | `kv-memory` | `memoryKv` |
-| KV | DynamoDB | `kv-dynamodb` | `dynamoKv` |
-| KV | Firestore | `kv-firestore` | `firestoreKv` |
-| KV | Cloudflare D1 (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
-| KV | Redis-compatible (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret, or short-lived IAM tokens for ElastiCache Serverless, MemoryDB and Memorystore for Valkey; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack`, `elasticacheKv` from `kv-redis/elasticache/stack` (created in your VPC, or an existing cache), `memorystoreKv` from `kv-redis/memorystore/stack` (created on your network, or an existing instance), `memorydbKv` from `kv-redis/memorydb/stack` (created in your VPC, or an existing cluster; durable) |
+| Active store | [SQLite](/docs/adapters/store-sql#sqlite) | `store-sql` | `sqlite` |
+| Active store | [PostgreSQL](/docs/adapters/store-sql#postgresql) (password secret, RDS IAM or Cloud SQL IAM; also Supabase, see [Using Supabase](/docs/supabase)) | `store-sql` | `postgres` from `store-sql/postgres/stack` |
+| Active store | [MySQL 8.4 or later](/docs/adapters/store-sql#mysql) (password in a secret, RDS or Aurora IAM, Cloud SQL IAM, or, on Cloudflare Workers, a Hyperdrive configuration; direct or session-pooled connections otherwise; issue search through a FULLTEXT index; see [private MySQL](/docs/aws/private-mysql), [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql) and [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) | `store-sql` | `mysql` from `store-sql/mysql/stack` |
+| Active store | [Cloudflare D1](/docs/adapters/store-sql#cloudflare-d1) (binding) | `store-sql` | `d1Store` from `store-sql/d1/stack` |
+| Active store | [libSQL](/docs/adapters/store-sql#libsql) (Turso or sqld, over HTTP; external database) | `store-sql` | `libsql` from `store-sql/libsql/stack` |
+| Active store | [DynamoDB](/docs/adapters/store-dynamodb) | `store-dynamodb` | `dynamoStore` |
+| Active store | [Firestore](/docs/adapters/store-firestore) | `store-firestore` | `firestoreStore` |
+| Queue | [In-memory](/docs/adapters/queue-memory) | `queue-memory` | `memoryQueue` |
+| Queue | [Amazon SQS](/docs/adapters/queue-sqs) | `queue-sqs` | `sqsQueue` |
+| Queue | [Google Pub/Sub](/docs/adapters/queue-pubsub) (push) | `queue-pubsub` | `pubsubQueue` |
+| Queue | [NATS JetStream](/docs/adapters/queue-nats) (pull, durable consumer; an existing server, 2.12 or later; grouped mode on its own `record` queue, whose partition consumers an operator-provisioned setup must create with `max_ack_pending: 1`: the adapter checks them at start and refuses a changed `groupPartitions` while messages are stored, see [Kubernetes](/docs/kubernetes)) | `queue-nats` | `natsQueue` from `queue-nats/stack` |
+| Queue | [Cloudflare Queues](/docs/adapters/queue-cf) (push, unordered; no grouped mode) | `queue-cf` | `cloudflareQueue` from `queue-cf/stack` |
+| Blob store | [Filesystem](/docs/adapters/blob-fs) | `blob-fs` | `fsBlob` |
+| Blob store | [Amazon S3](/docs/adapters/blob-s3) (and S3-compatible endpoints) | `blob-s3` | `s3Blob` (provisions an AWS bucket), `existingS3Blob` (an existing S3-compatible bucket, key pair as secrets) |
+| Blob store | [Cloudflare R2 binding](/docs/adapters/blob-r2-binding) (no presign; use `blob-s3` for presigned URLs) | `blob-r2-binding` | `r2Blob` from `blob-r2-binding/stack` |
+| Blob store | [Google Cloud Storage](/docs/adapters/blob-gcs) | `blob-gcs` | `gcsBlob` |
+| Archive | [Iceberg](/docs/adapters/archive-iceberg#icebergarchive-a-catalog-you-run) (REST catalog, DuckDB engine) | `archive-iceberg` | `icebergArchive` |
+| Archive | [Iceberg on AWS S3 Tables](/docs/adapters/archive-iceberg#s3tablesarchive-aws) (DuckDB engine, AWS Lambda) | `archive-iceberg` | `s3TablesArchive` |
+| Archive | [Iceberg on Lakekeeper over Firestore](/docs/adapters/archive-iceberg#gcscatalogarchive-google-cloud) (native engine, Cloud Run) | `archive-iceberg` | `gcsCatalogArchive` |
+| Archive | [Iceberg on Cloudflare R2 Data Catalog](/docs/adapters/archive-iceberg#r2catalogarchive-cloudflare) (native engine, Workers only) | `archive-iceberg` | `r2CatalogArchive` |
+| KV | [In-memory](/docs/adapters/kv-memory) | `kv-memory` | `memoryKv` |
+| KV | [DynamoDB](/docs/adapters/kv-dynamodb) | `kv-dynamodb` | `dynamoKv` |
+| KV | [Firestore](/docs/adapters/kv-firestore) | `kv-firestore` | `firestoreKv` |
+| KV | [Cloudflare D1](/docs/adapters/kv-d1) (own database) | `kv-d1` | `d1Kv` from `kv-d1/stack` |
+| KV | [Redis-compatible](/docs/adapters/kv-redis) (Upstash-style REST over fetch, or TCP on Node.js, with a URL secret, or short-lived IAM tokens for ElastiCache Serverless, MemoryDB and Memorystore for Valkey; Redis 7 or Valkey 7.2 or later) | `kv-redis` | `redisKv` from `kv-redis/stack`, `elasticacheKv` from `kv-redis/elasticache/stack` (created in your VPC, or an existing cache), `memorystoreKv` from `kv-redis/memorystore/stack` (created on your network, or an existing instance), `memorydbKv` from `kv-redis/memorydb/stack` (created in your VPC, or an existing cluster; durable) |
 | KV | NATS JetStream KV bucket (an existing server, 2.11 or later; function platforms with a declared reachable server and a credential; not Workers; see [NATS JetStream KV](/docs/adapters/kv-nats)) | `kv-nats` | `natsKv` from `kv-nats/stack` |
 | Platform | Standalone Node.js | `platform-standalone` | `standalone` |
 | Platform | AWS Lambda | `platform-aws-lambda` | `awsLambda` |
 | Platform | Google Cloud Run | `platform-cloud-run` | `cloudRun` |
 | Platform | Cloudflare Workers | `platform-cloudflare` | `cloudflare` from `platform-cloudflare/stack` |
 | Platform | Kubernetes (Helm chart, one workload per role) | `platform-kubernetes` | `kubernetes` from `platform-kubernetes/stack` |
-| Signer | AWS KMS key | `signer-aws-kms` | `awsKmsSigner` from `signer-aws-kms/stack` (AWS Lambda) |
-| Signer | Cloud KMS key | `signer-gcp-kms` | `gcpKmsSigner` from `signer-gcp-kms/stack` (Cloud Run) |
-| Signer | A private key held as a secret | `signer-secret` | `secretSigner` from `signer-secret/stack` (Cloudflare Workers, Kubernetes) |
-| Signer | An existing KMS key (Kubernetes) | `signer-aws-kms`, `signer-gcp-kms` | `existingAwsKmsSigner`, `existingGcpKmsSigner` |
+| Signer | [AWS KMS key](/docs/adapters/signer-aws-kms) | `signer-aws-kms` | `awsKmsSigner` from `signer-aws-kms/stack` (AWS Lambda) |
+| Signer | [Cloud KMS key](/docs/adapters/signer-gcp-kms) | `signer-gcp-kms` | `gcpKmsSigner` from `signer-gcp-kms/stack` (Cloud Run) |
+| Signer | [A private key held as a secret](/docs/adapters/signer-secret) | `signer-secret` | `secretSigner` from `signer-secret/stack` (Cloudflare Workers, Kubernetes) |
+| Signer | An existing KMS key (Kubernetes; see [AWS KMS](/docs/adapters/signer-aws-kms#existingawskmssigner-a-key-you-have) and [Cloud KMS](/docs/adapters/signer-gcp-kms#existinggcpkmssigner-a-key-you-have)) | `signer-aws-kms`, `signer-gcp-kms` | `existingAwsKmsSigner`, `existingGcpKmsSigner` |
 
 The signers belong to the [token issuer](/docs/auth/machine-clients): the stack's `signer` selection, used by the `issuer`
 role only.

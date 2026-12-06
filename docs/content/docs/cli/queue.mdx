@@ -1,0 +1,52 @@
+---
+title: errtraq queue
+description: Replay dead-lettered messages back to their source queue.
+---
+
+```text
+errtraq queue replay-dlq --stack <file> --queue <name> [--max <n>] [--execute]
+```
+
+## What it does
+
+Moves dead-lettered messages of one queue back to the queue they came from. It is a dry run unless you pass
+`--execute`: without it, the command prints the queue it resolved and how many messages it found, and changes
+nothing. A message leaves the dead-letter queue only after the source queue accepted it.
+
+It works for SQS, Pub/Sub, Cloudflare Queues and NATS stacks.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--queue <name>` | string | required | A topic (`ingest`, `archive.project`, `notifications`, `record`) or a physical queue of the stack (`shared`, `ingest`, `archive_project`, `notifications`, `record`). |
+| `--max <n>` | integer 1 to 1000000 | 1000 | Move (or, in a dry run, count) at most this many messages. |
+| `--execute` | switch, no value | off | Move the messages. |
+
+Each option may be given once.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | SQS stacks: operator credentials. |
+| Google application default credentials | Pub/Sub stacks. |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare stacks: an API token with Queues Write (the Terraform token works). Never printed. |
+| `ERRTRAQ_NATS_CREDENTIALS` | NATS stacks with `auth`: the token, `user:password` or `.creds` content. There is deliberately no flag for it. |
+
+## Exit codes
+
+`0` on success (including a dry run). `1` on a usage error, when the queue cannot be resolved, or when the replay
+stopped early with a failure.
+
+## Example
+
+```sh
+errtraq queue replay-dlq --stack stack.ts --queue ingest
+errtraq queue replay-dlq --stack stack.ts --queue ingest --max 200 --execute
+```
+
+## Used in
+
+- [Dead-letter queues](/docs/runbook/dead-letter-queues)

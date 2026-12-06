@@ -1,0 +1,67 @@
+---
+title: Firestore store
+description: Keep issues, events and metadata in a Firestore database, with every option, the capabilities and what the stack provisions.
+---
+
+The active store port can live in a Firestore database (Native mode) that the stack creates. It is the store of the
+[Google Cloud Run](/docs/gcp) stacks. The database also holds the store's durable KV facet (the `kv` collection).
+
+```ts
+import { firestoreStore } from "@moriyoshi/errtraq-store-firestore/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`).
+- The Google provider and credentials for the generated Terraform. The Firestore API must be enabled in the project.
+- A location. There is no default: a Firestore location cannot be changed after the database is created.
+
+## The helper and its options
+
+```ts
+store: firestoreStore({ projectId: "my-project", location: "europe-west1" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `projectId` | string | required | The GCP project that owns the database. |
+| `location` | string | required | Firestore location, for example `europe-west1` or `nam5`. Immutable after creation. |
+| `databaseId` | string | a database named after the stack | Use another database id. The id reaches the services as `ERRTRAQ_STORE_DATABASE`. |
+| `emulatorEndpoint` | URL | none | Origin of an emulator or other endpoint. Without it, `FIRESTORE_EMULATOR_HOST` is honored. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+| `transactionTimeoutMs` | integer 1 to 270000 | adapter default | Time limit of one transaction. |
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `recordEvents`, `issueStats`, `tagFacets` | yes |
+| `textSearch` | no. Free text in the issue list is rejected with a 400. |
+| `lastSeenRangeOnOtherSort` | no |
+| `deleteStrategy` | `explicit` |
+| `deleteBySubject` | no |
+
+Queries run on composite indexes that the stack creates. A query without an index is rejected, never scanned.
+
+## What the infra descriptor provisions
+
+The `firestore` module for Google (`infra/modules/google/firestore`, purpose `store`) creates:
+
+- the database, in the location you chose;
+- the composite indexes the store's queries need, and single-field exemptions for fields that must not be indexed;
+- TTL policies on `statsHours.expiresAt` and `kv.expireAt`. Firestore deletes expired documents up to a day late; reads
+  check the expiry themselves.
+
+It outputs the database id, the project id and IAM policy documents. Firestore cannot narrow access by key prefix, so
+`key-read`, `project-read` and `release-read` resolve to the same read grant as `read`. The other grants are `write`,
+`delete` and `metadata-delete`.
+
+## Used in
+
+- [Google Cloud Run deployment](/docs/gcp).
+- [Typical stacks](/docs/stack-config/typical-stacks).
+
+## See also
+
+[Adapters overview](/docs/adapters). The Firestore KV adapter is [Firestore KV](/docs/adapters/kv-firestore), which uses a
+database of its own.

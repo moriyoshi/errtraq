@@ -1,0 +1,278 @@
+---
+title: Behind oauth2-proxy
+description: Put oauth2-proxy in front of the Errtraq web UI and API on Kubernetes, with the stack settings that trust it, the routes that bypass it and the network policy.
+---
+
+[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) signs people in with your OpenID Connect provider (Keycloak,
+Entra ID, Okta, Google and so on) and keeps the session in a cookie. This page puts it in front of the Errtraq web UI and
+API on Kubernetes. The general model (what Errtraq trusts, grants, the UI build) is in
+[behind an identity-aware proxy](/docs/auth/identity-aware-proxies); this page is the Kubernetes wiring.
+
+<Callout type="warn">
+Nothing here has been run against a real oauth2-proxy. The Errtraq side (signed assertion or Bearer JWT, grants, network
+policy, routes) is the documented and tested behaviour; the oauth2-proxy flags are as its documentation describes them.
+Try the setup in a scratch namespace and check each header as shown in [Verify](#verify).
+</Callout>
+
+## The shape
+
+```text
+people ──> Ingress (errtraq.example.com) ──> oauth2-proxy ──> Errtraq API Service (UI and /api/0/)
+SDKs   ──> Ingress (ingest.example.com)  ──────────────────> Errtraq ingest Service (/api/)
+scripts ─> Ingress (api.errtraq.example.com) ──────────────> Errtraq API Service (Bearer JWT)
+```
+
+- **People** reach the UI and `/api/0/` through oauth2-proxy. It authenticates them and adds a signed token to each
+  request. Errtraq verifies that token and maps its claims to an organization and scopes with `grants`.
+- **SDKs** send events to the ingest host. They authenticate by the DSN key, cannot sign in, and must never pass through
+  the proxy.
+- **Machine clients** (`sentry-cli`, CI jobs) call the API with a Bearer JWT from the
+  [token issuer](/docs/kubernetes/token-issuer) or another entry of [`issuers`](/docs/auth/issuers). oauth2-proxy would
+  stop them, so they get a second host that goes to the API Service directly.
+
+The chart's own Ingress always routes the API host straight to the API Service, which is what you do not want for the
+people's host. So with oauth2-proxy you leave `exposure` out of the stack and write the Ingress objects yourself (below).
+The chart still renders the Deployments, Services and NetworkPolicy.
+
+## What Errtraq can verify
+
+Errtraq on Kubernetes accepts signed tokens only. The plain-header `oauth2-proxy` preset (`x-forwarded-user` and friends)
+is standalone only and is refused here: anything that can reach the pod could forge those headers. See
+[plain headers](/docs/auth/proxy-auth#plain-headers-standalone-only).
+
+oauth2-proxy can hand the upstream two kinds of signed token. Pick the one your provider supports:
+
+| | A: access token in `X-Forwarded-Access-Token` | B: ID token in `Authorization: Bearer` |
+| --- | --- | --- |
+| oauth2-proxy flag | `--pass-access-token` | `--pass-authorization-header` |
+| Errtraq setting | `proxyAuth` with `preset: "generic"` and `header: "x-forwarded-access-token"` | an entry of `issuers` |
+| Needs | The provider issues the access token as a JWT whose `aud` you control (a Keycloak audience mapper, an Auth0 API audience, an Entra API scope). | Nothing special: an ID token is always a JWT, and its `aud` is the oauth2-proxy client id. |
+| CSRF check on writes | Yes: `X-Errtraq-Csrf: 1` is required, which the UI sends. | No. Errtraq treats it as a Bearer token, so the cookie is protected only by oauth2-proxy and the browser's `SameSite` rules. |
+
+Prefer A when your provider issues JWT access tokens: it is the path built for proxies and keeps the CSRF check. Use B
+otherwise, and keep the oauth2-proxy cookie `SameSite=Lax` (its default is `lax`) or stricter. Errtraq reads the raw token
+from the header: for A there is no `Bearer` prefix, for B the standard one.
+
+If your oauth2-proxy version can inject the ID token into a header of its own (the alpha configuration's
+`injectRequestHeaders`), you can use `proxyAuth` with that header instead and get A's CSRF check with B's token. Check your
+version's documentation for the exact field. The header name must be lowercase letters, digits and `-`, and cannot be
+`authorization` or `cookie`.
+
+## The Errtraq stack
+
+Leave out `exposure`. Set the public URLs yourself: the bootstrap role records the DSN from `publicIngestUrl`, and
+`publicApiUrl` is the address people use.
+
+### A: access token
+
+```ts
+platform: kubernetes({
+  image: "registry.example.com/errtraq/errtraq",
+  roles: ["ingest", "api", "consumer", "cron", "bootstrap"],
+  split: ["ingest", "api", "consumer", "cron", "bootstrap"], // "api" must be in its own workload
+  publicApiUrl: "https://errtraq.example.com",
+  publicIngestUrl: "https://ingest.example.com",
+  ui: { directory: "../packages/ui/dist" },
+  proxyAuth: {
+    kind: "signed",
+    preset: "generic",
+    header: "x-forwarded-access-token",
+    issuer: "https://idp.example.com/realms/ops", // the provider's issuer; keys come from its discovery document
+    audience: "errtraq",                           // the aud your provider puts in the access token
+    grants: [
+      { claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] },
+      { claim: "groups", value: "errtraq-readers", org: "my-org", scopes: ["event:read"] },
+    ],
+  },
+}),
+```
+
+An `email` grant matches only when the email counts as verified. The `generic` preset does not assume it, so either grant
+on `sub` or `groups`, or make sure the token carries `email_verified: true` and set `assumeEmailVerified: true`. Set
+`maxLifetimeSec` if your provider's access tokens live longer than 24 hours.
+
+### B: ID token
+
+```ts
+issuers: [
+  {
+    issuer: "https://idp.example.com/realms/ops",
+    audience: "<the oauth2-proxy client id>",
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+],
+```
+
+For B an `email` grant works as long as the ID token says `email_verified: true`.
+
+Both forms take literals only on Kubernetes (the values file holds no `variable` or `env` reference), and the API must be
+in a workload of its own: the stack is refused otherwise. Settings are in [proxyAuth](/docs/auth/proxy-auth) and
+[issuers](/docs/auth/issuers).
+
+Build the UI in proxy mode, with oauth2-proxy's sign-out URL ([build settings](/docs/web-ui/build-settings#proxy-mode)):
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy \
+VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://errtraq.example.com/oauth2/sign_out \
+pnpm --filter @moriyoshi/errtraq-ui build
+```
+
+Then build and generate the values as in [build and install](/docs/kubernetes/build-and-install).
+
+## Deploy oauth2-proxy
+
+These values are for the [oauth2-proxy Helm chart](https://github.com/oauth2-proxy/manifests). The key names follow its
+`config` and `extraArgs` values; check them against the chart version you install. Create the Secret first
+(`client-id`, `client-secret`, `cookie-secret`, where the cookie secret is 32 random bytes, base64 encoded); no value goes
+in a values file.
+
+```yaml
+config:
+  existingSecret: oauth2-proxy
+extraArgs:
+  provider: oidc
+  oidc-issuer-url: https://idp.example.com/realms/ops
+  redirect-url: https://errtraq.example.com/oauth2/callback
+  # The upstream is the Errtraq API Service: <release>-api, port 8080 (see the generated values).
+  upstream: http://errtraq-api.errtraq.svc.cluster.local:8080
+  reverse-proxy: "true"
+  email-domain: "example.com"      # who may sign in at all; Errtraq's grants decide what they can do
+  skip-provider-button: "true"
+  cookie-secure: "true"
+  cookie-samesite: lax
+  cookie-refresh: 30m              # refresh before the token expires
+  code-challenge-method: S256
+  pass-access-token: "true"        # A: X-Forwarded-Access-Token
+  # pass-authorization-header: "true"   # B: Authorization: Bearer <ID token>
+```
+
+Notes:
+
+- `upstream` is the API Service only. oauth2-proxy never fronts ingest.
+- Turn on one of the two pass flags, not both, so the request carries one source of identity. With A, a request that also
+  carries an `Authorization: Bearer` token is decided by the proxy token first: the Bearer token is not looked at.
+- Errtraq refuses an expired token (it allows 60 seconds of skew). If people see a 401 a while after signing in, raise the
+  token lifetime at the provider or lower `cookie-refresh`. The UI reloads once on a 401 so oauth2-proxy can refresh.
+- Run at least two replicas of oauth2-proxy if the API matters to you. The cookie session is stateless, so any replica can
+  serve any request, as long as every replica has the same `cookie-secret`.
+
+## Routes
+
+The people's host goes to oauth2-proxy, ingest and the machine API host go straight to Errtraq. `<release>` is your Helm
+release name (the chart names Services `<release>-<workload>`, and each HTTP Service has the port name `http`).
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: errtraq-people
+  namespace: errtraq
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt   # optional, see below
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [errtraq.example.com]
+      secretName: errtraq-people-tls
+  rules:
+    - host: errtraq.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: oauth2-proxy, port: { number: 80 } } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: errtraq-direct
+  namespace: errtraq
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [ingest.example.com, api.errtraq.example.com]
+      secretName: errtraq-direct-tls
+  rules:
+    - host: ingest.example.com           # SDKs: DSN key, never the proxy
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend: { service: { name: errtraq-ingest, port: { name: http } } }
+    - host: api.errtraq.example.com      # machine clients: Bearer JWT, never the proxy
+      http:
+        paths:
+          - path: /api/0/
+            pathType: Prefix
+            backend: { service: { name: errtraq-api, port: { name: http } } }
+```
+
+| Surface | Host | Goes to | Why |
+| --- | --- | --- | --- |
+| Web UI and `/api/0/` for people | `errtraq.example.com` | oauth2-proxy | The sign-in. |
+| Sentry SDK endpoints (`/api/<project>/envelope/` and the other `/api/` paths) | `ingest.example.com` | ingest Service | SDKs cannot sign in. The DSN key authenticates the event. |
+| API for `sentry-cli`, CI and scripts | `api.errtraq.example.com` | API Service | They hold a Bearer JWT. oauth2-proxy would redirect them to a sign-in page. |
+
+The machine host serves only `/api/0/`, not the UI. A client points `sentry-cli --url` (or its equivalent) at it.
+
+On a Gateway API cluster the same three routes are `HTTPRoute` objects that you write; the chart's HTTPRoutes would again
+send the API host to the API Service. cert-manager can issue the certificates for these Ingress objects: see
+[certificates with cert-manager](/docs/kubernetes/mtls#the-ingress-certificate).
+
+## Network policy and the origin
+
+The point of the proxy is that nothing else can speak to the API as a person. Errtraq enforces that by verifying the
+signature, not by trusting the network, so a forged header gains nothing. The network policy still matters, because it keeps
+the unproxied path from being the easy one.
+
+```yaml
+# cluster.values.yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:                       # the ingress controller: ingest, and the machine API host
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    - podSelector:                             # oauth2-proxy, in the same namespace as Errtraq
+        matchLabels:
+          app.kubernetes.io/name: oauth2-proxy
+```
+
+- **Never expose an Errtraq Service directly** (a `LoadBalancer` or `NodePort`, or an Ingress rule you did not intend)
+  on the people's host. With signed tokens a direct request without a token is a 401, but the surface is larger than it
+  needs to be.
+- **The chart's `ingressFrom` is one list for every HTTP workload.** It cannot say "oauth2-proxy may reach the API but not
+  ingest". With the list above, the ingress controller can reach the API pods, and oauth2-proxy can reach ingest. That is
+  intended here (the machine API host needs the first), and the only route to the API from the controller is the Ingress
+  that you wrote. Keep the Ingress objects of that namespace under review. A second `NetworkPolicy` of your own does not
+  narrow this: policies add up.
+- Turn on egress control with `networkPolicy.egress.enabled` and `networkPolicy.egress.to` so a compromised pod cannot
+  reach arbitrary addresses. oauth2-proxy and the Errtraq API need to reach the provider's discovery and key endpoints
+  (the API fetches the keys of `issuer`, from its OpenID discovery); a NetworkPolicy matches addresses, so allow the
+  provider's addresses or keep egress control off for the API and enforce it at a proxy.
+- oauth2-proxy's own pod should be reachable only from the ingress controller, and its Secret only by it.
+- Keep `networkPolicy.enabled: true`. The chart refuses to render with no source, so nothing is open by default.
+
+## Verify
+
+1. Open `https://errtraq.example.com/` in a private window. oauth2-proxy sends you to the provider, and after sign-in the UI
+   loads.
+2. `curl -i https://errtraq.example.com/api/0/` without a cookie is a redirect (or 401) from oauth2-proxy, not from Errtraq.
+3. `curl -i https://api.errtraq.example.com/api/0/` without a token is `401 Authentication required` from Errtraq.
+4. With A, from a pod in the namespace, `curl -i http://errtraq-api:8080/api/0/ -H 'X-Forwarded-Access-Token: x'` is
+   `401 Invalid token`: a header is never trusted on its own.
+5. Send a test event to the DSN: it must arrive without any sign-in.
+6. To see what Errtraq receives, point oauth2-proxy's `upstream` at a header-echo service for a minute, sign in, and decode
+   the payload of the token it shows: `iss`, `aud` and `email` must equal your settings.
+
+Errors (401 `Invalid token`, 403 `No access is granted to this identity`, `CSRF check failed`) and their causes are in the
+[troubleshooting table](/docs/auth/identity-aware-proxies#troubleshooting). The most common cause is an `aud` that does not
+equal `audience`.
+
+## Not supported today
+
+- The plain-header oauth2-proxy preset (`x-forwarded-user`, a shared secret) on Kubernetes. It needs the shared secret as a
+  per-role Secret and a network policy coupling that are not built yet.
+- Per-workload `networkPolicy.ingressFrom`, and a chart Ingress that sends the API host to something other than the API
+  Service. Both are why this page has you write the routes.
+- Reading the identity from oauth2-proxy's `X-Auth-Request-*` headers. They are not signed, so Errtraq cannot verify them.

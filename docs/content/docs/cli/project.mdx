@@ -1,0 +1,56 @@
+---
+title: errtraq project rate-limits
+description: Show or tighten a project's rate limits.
+---
+
+```text
+errtraq project rate-limits --stack <file> --org <slug> --project <slug>
+  [--issue-events <n|none>] [--new-issues <n|none>]
+```
+
+## What it does
+
+Reads the project from the deployed store with your operator credentials, applies the limits you give, and prints the
+result:
+
+```text
+issue events per window: 100
+new issues per window: stack limit
+```
+
+Without a limit option it only shows the current values. A limit you omit keeps its stored value. A value the stack
+cannot honour (above the stack's limit, or for a limit the stack leaves disabled) is rejected.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--org <slug>` | string | required | Organization slug. |
+| `--project <slug>` | string | required | Project slug. |
+| `--issue-events <n>` | positive integer or `none` | unchanged | Per-issue event limit. `none` clears the override. |
+| `--new-issues <n>` | positive integer or `none` | unchanged | New-issue cap. `none` clears the override. |
+
+Each option may be given once.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS stacks: operator credentials. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | Deployed binding names. |
+
+## Exit codes
+
+`0` on success. `1` on a usage error, an unknown organization or project, or a rejected limit.
+
+## Example
+
+```sh
+errtraq project rate-limits --stack stack.ts --org acme --project web --issue-events 50 --new-issues none
+```
+
+## Used in
+
+- [Project limits runbook](/docs/runbook/project-limits)
+- [Rate rejection](/docs/concepts/rate-rejection)

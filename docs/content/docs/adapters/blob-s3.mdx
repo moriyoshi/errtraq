@@ -1,0 +1,82 @@
+---
+title: Amazon S3 blob store
+description: Keep blobs in an S3 bucket the stack creates, or in an existing S3-compatible bucket, with the options and the access model.
+---
+
+The blob store port can use an Amazon S3 bucket, or any S3-compatible service. Two helpers share one package.
+
+```ts
+import { existingS3Blob, s3Blob } from "@moriyoshi/errtraq-blob-s3/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`).
+- `s3Blob`: the AWS provider and credentials for the generated Terraform.
+- `existingS3Blob`: a bucket and an access key pair. Path-style addressing is supported (`forcePathStyle`).
+
+## `s3Blob`: a bucket the stack creates
+
+```ts
+blob: s3Blob({ maxEventRetentionDays: 90 }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | the platform's region | AWS region of the bucket. |
+| `endpoint` | URL | AWS | Alternative S3 endpoint. |
+| `forcePathStyle` | boolean | adapter default | Use path-style addressing. |
+| `recordClaimRetentionDays` | integer 15 to 3650 | `30` | Days before grouped-record claim checks (`payloads/records/`) expire. It must exceed SQS's 14-day maximum retention: a message redriven after expiry fails as poison and lands in the dead-letter queue. |
+| `maxEventRetentionDays` | integer 1 to 3650 | `30` | The longest per-project event retention in the stack. Do not configure a project with a longer one: orphaned overflow payloads expire after this plus the margin. |
+| `overflowOrphanMarginDays` | integer 1 to 3650 | `7` | Days added to `maxEventRetentionDays` before orphaned overflow payloads expire. |
+| `requestTimeoutMs`, `overallTimeoutMs`, `bodyIdleTimeoutMs` | integer 1 to 300000 | adapter defaults | Time limits of one request, of a call with retries, and of an idle body stream. |
+
+The `s3` module for AWS (`infra/modules/aws/s3`) creates the bucket with lifecycle rules for the retentions above. It
+outputs the bucket name, its ARN and one IAM policy document per capability. The functions receive the name as
+`ERRTRAQ_BLOB_BUCKET`.
+
+One bucket serves three purposes: `primary`, `subject-index` (the erasure index) and `cron` (the cron jobs' state under
+`cron/`). Each has its own `read`, `write`, `delete` and `list` policy, so the cron role holds no write on the primary
+prefixes.
+
+## `existingS3Blob`: a bucket that exists
+
+```ts
+blob: existingS3Blob({
+  bucket: env("BLOB_BUCKET"),
+  region: "us-east-1",
+  endpoint: "https://example.storage.supabase.co/storage/v1/s3",
+  accessKeyId: variable("blob_access_key_id"),
+  secretAccessKey: variable("blob_secret_access_key"),
+}),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `bucket` | string or `env(...)` | required | The bucket name. |
+| `region` | string | required | Region the service signs for. |
+| `endpoint` | URL | required | The service's S3 endpoint. |
+| `accessKeyId`, `secretAccessKey` | `variable(...)` or runtime `env(...)` | required | The key pair. All given references must be the same kind: variables (secret-store identifiers, read at first use) or `env` references (the values themselves). |
+| `sessionToken` | `variable(...)` or runtime `env(...)` | none | Optional session token, same kind as the others. |
+| `forcePathStyle` | boolean | adapter default | Path-style addressing, for emulators such as winterbaume and for services that need it. |
+| `withholdKeysFrom` | `["archive"]` | none | Roles that never receive the key pair. They reach the bucket through the platform's workload identity (the Kubernetes archive role). |
+| timeouts | integers | adapter defaults | `requestTimeoutMs`, `overallTimeoutMs`, `bodyIdleTimeoutMs`. |
+
+The retention options of `s3Blob` are not accepted, because nothing is provisioned: lifecycle rules are yours to set. The
+module is `local/blob-s3-existing`. The bucket's own access control is the only one: one key pair serves every role, and
+the selection declares the `secret-binding` authorization.
+
+## Capabilities and limits
+
+The manifest declares no optional capabilities. Presigned URLs are available through this adapter, which is why it is also
+the choice for R2 when you need them (see [R2 binding blob store](/docs/adapters/blob-r2-binding)).
+
+## Used in
+
+- [AWS Lambda deployment](/docs/aws) for `s3Blob`.
+- [Supabase](/docs/supabase), [typical stacks](/docs/stack-config/typical-stacks) and [archive on Kubernetes](/docs/kubernetes/archive) for `existingS3Blob`.
+- [Orphaned blobs runbook](/docs/runbook/orphaned-blobs).
+
+## See also
+
+[Adapters overview](/docs/adapters).

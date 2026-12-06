@@ -1,0 +1,76 @@
+---
+title: Google Pub/Sub queue
+description: Run the queue on Pub/Sub push subscriptions, with every option, the push authentication modes and what the stack creates.
+---
+
+The queue port can run on Google Pub/Sub. It is the queue of the [Google Cloud Run](/docs/gcp) stacks: each subscription
+pushes one message per HTTP request to the service that consumes it.
+
+```ts
+import { pubsubQueue } from "@moriyoshi/errtraq-queue-pubsub/stack";
+```
+
+## Requirements
+
+- Runtimes: Node.js and Workers (`node`, `workers`).
+- The Google provider and credentials for the generated Terraform. `monitoring.googleapis.com` must be enabled unless you
+  set `dlqAlert: false`.
+
+## The helper and its options
+
+```ts
+queue: pubsubQueue({ projectId: "my-project", region: "europe-west1", mode: "shared" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `projectId` | string | required | The GCP project that owns the topics. |
+| `region` | string | required | Region of the regional endpoint used for ordered publishes. It must match the subscriptions. |
+| `mode` | `shared` or `per-topic` | `shared` | One topic for `ingest`, `archive.project` and `notifications`, or one each. Alerts need `per-topic`. |
+| `ackDeadlineSec` | integer 10 to 600 | `180` | Push ack deadline. Validation requires it to be six times the consumer timeout. |
+| `archiveAckDeadlineSec` | integer 10 to 600 | `600` | `per-topic` only: ack deadline of the `archive.project` queue. |
+| `minBackoffSec` | integer 0 to 600 | `10` | Minimum retry backoff. It must not exceed `maxBackoffSec`. |
+| `maxBackoffSec` | integer 0 to 600 | `600` | Maximum retry backoff. |
+| `maxDeliveryAttempts` | integer 5 to 100 | `5` | Deliveries before a message goes to the dead-letter topic. Approximate; Pub/Sub accepts 5 to 100. |
+| `dlq` | boolean | `true` | Create a dead-letter topic. The `record` queue always has one. |
+| `dlqAlert` | boolean | `true` | A Cloud Monitoring alert policy per dead-letter subscription, open on any undelivered message. |
+| `alertNotificationChannels` | array of strings, up to 16 | `[]` | Existing channels (`projects/<project>/notificationChannels/<id>`) the alert notifies. They are never created. |
+| `pushAuth` | `verifier`, `platform` or `none` | `verifier` | How a push request is authenticated; see below. |
+| `endpoint` | URL | none | Pub/Sub emulator endpoint. Never set it in production. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
+| `overallTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of a call including retries. |
+
+**Push authentication.** `verifier` requires an injected `verifyPush` function and rejects unauthenticated pushes.
+`platform` means the hosting platform authenticates the request before it reaches the adapter, as Cloud Run does with
+`run.invoker` and an OIDC token. `none` accepts every request; it exists for tests, needs a loopback `endpoint` (or
+`PUBSUB_EMULATOR_HOST`) and is refused on Cloud Run.
+
+## Capabilities and limits
+
+| Capability | Value |
+| --- | --- |
+| `delivery` | `push` |
+| `maxBytes` | the Pub/Sub limit exported as `PUBSUB_MAX_BYTES` |
+| `delay` | no. The subscription's retry policy decides the delay; a producer `delaySec` is rejected. |
+| `dlq` | yes |
+| `visibilityTimeout` | yes (the ack deadline), at most 600 s, so a consumer timeout is at most 100 s |
+| `grouping` | `per-key-serial` (ordered publishes on the `record` topic) |
+
+## What the infra descriptor provisions
+
+The `pubsub` module for Google (`infra/modules/google/pubsub`) creates the topics, the dead-letter topics and the
+dead-letter alert policies. It only reserves the subscription names
+(`projects/<project>/subscriptions/<stack>-<physical>`): the Cloud Run platform module creates the subscriptions under
+those names, because a subscription needs the service URL.
+
+The services receive each topic as `ERRTRAQ_QUEUE_<KEY>_TOPIC` (the full resource name), and the platform delivers the
+subscription names as `ERRTRAQ_QUEUE_SOURCE_<KEY>` event-source bindings. The stack grants `produce` and `consume` per queue.
+
+## Used in
+
+- [Google Cloud Run deployment](/docs/gcp) and [alerts](/docs/alerts), which need a per-topic queue.
+- [Dead-letter queues runbook](/docs/runbook/dead-letter-queues).
+
+## See also
+
+[Adapters overview](/docs/adapters).

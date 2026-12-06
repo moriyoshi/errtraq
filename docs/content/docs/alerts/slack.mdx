@@ -1,0 +1,65 @@
+---
+title: Slack
+description: Create a Slack incoming webhook, connect it to an Errtraq channel, and see what the message looks like.
+---
+
+You create an incoming webhook in Slack, store its URL as a secret, and name the secret in a channel. The
+[Channels](/docs/alerts/channels) page covers the stack and the secret stores; this page covers the Slack side.
+
+The URL of the webhook is a credential: anyone who has it can post to the channel. Never write it in the stack, a rule or
+a ticket. If it leaks, delete the webhook in Slack and create another.
+
+## Set up Slack
+
+1. Create a Slack app (or open one) at `api.slack.com/apps` and turn on **Incoming Webhooks**.
+2. Choose **Add New Webhook to Workspace** and pick the Slack channel.
+3. Copy the URL, which looks like `https://hooks.slack.com/services/T.../B.../...`.
+4. Store it in the secret that `urlRef` names, see [where the references point](/docs/alerts/channels#where-the-references-point).
+
+A webhook posts to the Slack channel it was created for. To notify two Slack channels, create two webhooks and two Errtraq
+channels.
+
+## Configure Errtraq
+
+```ts
+alerts: {
+  channels: {
+    ops: { type: "slack", urlRef: "ERRTRAQ_SECRET_ALERTS_OPS" },
+  },
+},
+```
+
+Then name `ops` in a [rule](/docs/alerts/rules).
+
+## What the message looks like
+
+Errtraq posts `{"text": "..."}`, with `&`, `<` and `>` escaped so a title cannot form a link or a mention. The text is
+plain lines. Lines for the environment, release, culprit and the link appear only when there is something to show:
+
+```text
+New issue in Web: TypeError: Cannot read properties of undefined
+Level: error, rule: New production errors
+Culprit: app/checkout.js in submit
+Environment: production
+Release: 2026.12.1
+Events: 1
+https://errtraq.example.com/acme/web/issues/1042
+```
+
+The first line starts with the trigger: "New issue", "Regression", "Issue resolved" or "Frequency threshold reached". The
+link needs the deployment's public URL (`publicApiUrl` on the function platforms).
+
+Slack does not deduplicate, so a person sees each retry. See [delivery semantics](/docs/alerts#delivery-semantics).
+
+## Troubleshooting
+
+- A `client-error` with HTTP 404 in the logs usually means the webhook was revoked or deleted. Create a new one and replace
+  the secret.
+- `policy` means the stored value is not an acceptable URL, for example it has stray quotes or is not `https`. Leading and
+  trailing whitespace is trimmed.
+- Nothing arrives and nothing is logged: check the rule is active and names the channel, see
+  [Troubleshooting](/docs/alerts#troubleshooting) for the log messages and the other checks.
+- There is no test button. Create a `new-issue` rule that names only this channel and send an event for a new issue.
+
+See also [Discord](/docs/alerts/discord), [Microsoft Teams](/docs/alerts/teams) and
+[Webhook payload and signatures](/docs/alerts/webhooks) (any other service).

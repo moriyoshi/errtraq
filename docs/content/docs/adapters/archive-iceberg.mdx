@@ -1,0 +1,161 @@
+---
+title: Iceberg archive
+description: Archive old events to Apache Iceberg tables, with the four helpers, their options, the engines and what each provisions.
+---
+
+The archive port moves old events out of the active store into an Apache Iceberg table and reads them back for federated
+queries. One package has four helpers, one per place it runs. They share the table layout: format version 3, so row
+deletes (erasure) are deletion vectors, a namespace `errtraq` and a table `events`.
+
+| Helper | Where | Engine | Catalog |
+| --- | --- | --- | --- |
+| `icebergArchive` | Standalone, Kubernetes, or any platform with a catalog you run | DuckDB | REST catalog you operate, such as Lakekeeper |
+| `s3TablesArchive` | AWS Lambda | DuckDB | S3 Tables, which the stack creates |
+| `gcsCatalogArchive` | Google Cloud Run | Errtraq's own committer | Lakekeeper on Firestore (Cloud Run), which the stack creates |
+| `r2CatalogArchive` | Cloudflare Workers | Errtraq's own committer | R2 Data Catalog, which the stack creates |
+
+```ts
+import {
+  gcsCatalogArchive,
+  icebergArchive,
+  r2CatalogArchive,
+  s3TablesArchive,
+} from "@moriyoshi/errtraq-archive-iceberg/stack";
+```
+
+All four report `rowDelete: deletion-vector`. The exception is `icebergArchive` with `engine.formatVersion: 2`, which uses
+position deletes. The archive runs from the `archive` role (read, write and delete) and the `api` role reads it.
+
+## `icebergArchive`: a catalog you run
+
+```ts
+archive: icebergArchive({
+  catalog: { uri: "http://localhost:8181/catalog", warehouse: "errtraq" },
+}),
+```
+
+Runtime: Node.js. Under the standalone platform nothing is provisioned. On AWS, pass the second argument
+`{ existing: { ... } }`: an operator promise that the catalog and storage exist. It must supply every output the AWS
+descriptor references (`table_bucket_arn`, `catalog_uri`, `region`, and one IAM policy document per
+`policies.<read|write|delete>.primary`), and no module is generated. On Kubernetes pass `{ workloadIdentity: true }`: the
+pod's cloud identity reaches the catalog and object store, and the grant is yours (IRSA or Pod Identity), see
+[archive on Kubernetes](/docs/kubernetes/archive).
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `catalog.uri` | URL | required | REST base URI of the catalog. |
+| `catalog.warehouse` | string | none | Lakekeeper warehouse name, or the table bucket ARN on S3 Tables. |
+| `catalog.auth` | object | `{ type: "none" }` | `none`; `bearer` (`tokenSecret`); `oauth2` (`clientId`, `clientSecretSecret`, optional `tokenEndpoint` and `scope`); `google-id-token` (optional `audience`, for a private Cloud Run catalog); or `sigv4` (`region`, optional `signingName`, `s3tables` by default, `glue` for Glue). Secrets are identifiers resolved through the secret source, never values. |
+| `catalog.requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one catalog request. |
+| `catalog.ignoreServerUri` | boolean | `false` | Ignore a server-advertised `overrides.uri` and keep calling `uri`. Needed behind a proxy, because Lakekeeper derives the URI from the Host header. |
+| `namespace` | string | `errtraq` | Iceberg namespace of the `events` table. |
+| `engine.catalogType` | `lakekeeper` or `s3_tables` | `lakekeeper` | How DuckDB attaches the catalog. |
+| `engine.formatVersion` | `2` or `3` | `3` | Format of a new table. `3` gives deletion vectors. |
+| `engine.memoryLimit` | string such as `768MB` | DuckDB default | DuckDB `memory_limit`. |
+| `engine.threads` | integer 1 to 256 | DuckDB default | DuckDB threads. |
+| `engine.homeDirectory` | string | `/tmp/errtraq-duckdb` | DuckDB `home_directory`. It must be writable (on Lambda only `/tmp` is). |
+| `engine.extensionDirectory` | string | none | DuckDB `extension_directory`. |
+| `engine.extensionMode` | `runtime-install` or `preinstalled` | `runtime-install` | `preinstalled` is container mode: extensions (`httpfs`, `avro`, `iceberg`) are loaded from the directory and never installed. |
+| `engine.s3.region`, `endpoint`, `urlStyle`, `useSsl` | | `urlStyle: vhost`, `useSsl: true` | S3 settings of the DuckDB `httpfs` secret. `endpoint` is `host[:port]` without a scheme. |
+| `engine.s3.accessKeyIdSecret`, `secretAccessKeySecret`, `sessionTokenSecret` | string | none | Secret identifiers. Without them, credentials come from the `awsCredentials` binding, then from the `AWS_*` variables. |
+| `engine.orphanGraceMinutes` | integer 1 to 10080 | `60` | An unreferenced file is deleted once it is this old. |
+| `engine.retry` | `{ maxAttempts, baseDelayMs, maxDelayMs }` | `8`, `100`, `5000` | Commit-conflict retry: attempts including the first, and the jittered backoff bounds. |
+
+## `s3TablesArchive`: AWS
+
+```ts
+archive: s3TablesArchive({ region: "us-east-1" }),
+```
+
+Runtime: Node.js, from the container image (the DuckDB extensions are baked in, with `memoryLimit` `704MB` and two
+threads unless you override them). The helper fills in the catalog (`https://s3tables.<region>.amazonaws.com/iceberg`,
+`sigv4`) and `catalogType: s3_tables`. SigV4 credentials come from the function role.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `region` | string | required | AWS region of the stack. |
+| `namespace` | string | `errtraq` | Iceberg namespace. |
+| `engine` | as `icebergArchive` | container defaults | Engine overrides. |
+| `requestTimeoutMs` | integer | adapter default | Catalog request timeout. |
+| `s3Tables.kmsKeyArn` | string | SSE-S3 | Customer-managed key for the table bucket. |
+| `s3Tables.unreferencedDays` | integer | `3` | Days before an unreferenced file is marked noncurrent. |
+| `s3Tables.nonCurrentDays` | integer | `10` | Days a noncurrent file is kept before deletion. |
+| `s3Tables.compaction` | `{ targetFileSizeMb (64 to 512), strategy (auto, binpack, sort, z-order) }` | service default | Table compaction. |
+| `s3Tables.snapshots` | `{ maxAgeHours, minToKeep }` | service default | Snapshot expiry. |
+
+The `s3tables` module creates the table bucket and namespace and outputs the bucket ARN, the catalog URI, the region and
+IAM policies. It does not create the `events` table: the engine's `ensureTable` does, because Terraform cannot set the
+format version, partition spec and sort order. The warehouse, catalog URI and region reach the functions as
+`ERRTRAQ_ARCHIVE_WAREHOUSE`, `ERRTRAQ_ARCHIVE_CATALOG_URI` and `ERRTRAQ_ARCHIVE_REGION`. Guide: [archive on AWS](/docs/aws/archive).
+
+## `gcsCatalogArchive`: Google Cloud
+
+```ts
+archive: gcsCatalogArchive({ projectId, location: "europe-west1", image: "<registry>/lakekeeper-firestore@sha256:..." }),
+```
+
+Runtime: Node.js. Errtraq's own Iceberg committer writes the table. The catalog is a private Lakekeeper-on-Firestore
+service on Cloud Run, called with a Cloud Run ID token, and the warehouse is a GCS bucket reached with the role's own
+access token.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `projectId` | string | required | GCP project. |
+| `location` | string | required | Region of the catalog service and bucket. |
+| `image` | string | required | The released `lakekeeper-firestore` image in your Artifact Registry: a sha256 digest, or a tag that is not `latest`. Nothing here builds it. |
+| `warehouse` | string | `errtraq` | Lakekeeper warehouse. The archive role creates it at first use. |
+| `keyPrefix` | string | `warehouse` | Object key prefix of the warehouse in the bucket. |
+| `namespace`, `table` | string | `errtraq`, `events` | Iceberg namespace and table. |
+| `formatVersion` | `3` | `3` | Only 3: the committer writes deletion vectors. |
+| `ingress` | `all` or `internal` | module default | `all` is gated by `run.invoker`. `internal` requires callers to have Direct VPC egress. |
+| `invokers` | array of strings, up to 50 | none | Principals that may call the catalog besides the archive and api service accounts. |
+| `minInstances`, `maxInstances` | integer 1 to 100 | module default | Catalog instance bounds. |
+| `databaseId` | string | `<stack>-catalog` | Firestore database id of the catalog. |
+| `requestTimeoutMs` | integer 1 to 300000 | adapter default | Catalog request timeout. |
+| `ignoreServerUri` | boolean | `false` | As for `icebergArchive`. |
+| `batchLimits` | `{ maxRows (1 to 100000), maxBytes (1 MiB to 64 MiB) }` | measured bound | Bound of one append and of the batches the archive worker selects. |
+| `orphanGraceMinutes` | integer 1 to 10080 | `60` | As for `icebergArchive`. |
+| `retry` | as for `icebergArchive` | as above | Commit-conflict retry. |
+| `existing` | object | none | An operator promise that the catalog and bucket exist: no module is generated. Supply `catalog_uri`, `warehouse`, `bucket_name`, `key_prefix` and the `policies.read.primary`, `policies.write.primary` and `policies.delete.primary` documents. |
+
+The `lakekeeper-firestore` module creates the catalog service, its Firestore database, the warehouse bucket and the
+policies. `read` also carries `roles/run.invoker` on the catalog, since every read of the archive goes through it. Guide:
+[archive on Google Cloud](/docs/gcp/archive). The guide notes that this has not yet run on a real project.
+
+## `r2CatalogArchive`: Cloudflare
+
+```ts
+archive: r2CatalogArchive({ accountId: ACCOUNT_ID }),
+```
+
+Runtimes: Workers (and Node.js over another blob store). The `archive` Worker is the queue consumer for `archive.project`
+and the planner and housekeeper on cron; the `api` Worker reads for federated queries.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `location` | `apac`, `eeur`, `enam`, `weur`, `wnam` or `oc` | none | Best-effort location hint for the bucket. |
+| `catalogUri`, `warehouse` | string | derived | Terraform inputs for when the defaults (`https://catalog.cloudflarestorage.com/<account>/<bucket>`, `<account>_<bucket>`) do not hold. Unverified forms. |
+| `namespace`, `table` | string | `errtraq`, `events` | Iceberg namespace and table. |
+| `formatVersion` | `3` | `3` | Only 3. |
+| `locationBucket` | string | the R2 bucket name | The bucket name in table locations when the catalog hands out another one. |
+| `requestTimeoutMs`, `ignoreServerUri`, `batchLimits`, `orphanGraceMinutes`, `retry` | | as for `gcsCatalogArchive` | |
+| `existing` | object | none | An operator promise that the bucket and catalog exist: `bucket_name`, `catalog_uri` and `warehouse` are used as given. |
+
+The `r2-data-catalog` module creates the warehouse R2 bucket with an R2 Data Catalog on it. The Workers receive the bucket
+as the bindings `ERRTRAQ_ARCHIVE_R2` and `ERRTRAQ_ARCHIVE_BUCKET`, and the catalog URI and warehouse as
+`ERRTRAQ_ARCHIVE_CATALOG_URI` and `ERRTRAQ_ARCHIVE_WAREHOUSE`. The catalog token is a `secret_text` binding named
+`ERRTRAQ_ARCHIVE_CATALOG_TOKEN` that you set on each Worker yourself, outside Terraform. The archive Worker needs a token that can
+write the catalog; give the API Worker a read-only token under the same name. Guide: [archive on
+Cloudflare](/docs/cloudflare/archive).
+
+## Used in
+
+[Archive on AWS](/docs/aws/archive), [on Google Cloud](/docs/gcp/archive),
+[on Cloudflare](/docs/cloudflare/archive), [on Kubernetes](/docs/kubernetes/archive), and
+[archive retention](/docs/stack-config/define-stack#archive-retention). To try it locally, see
+[run it locally](/docs/getting-started/local).
+
+## See also
+
+[Adapters overview](/docs/adapters).

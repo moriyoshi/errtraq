@@ -1,0 +1,146 @@
+---
+title: SQL stores
+description: SQLite, PostgreSQL, MySQL, Cloudflare D1 and libSQL as the active store, with each helper, its modes and options.
+---
+
+One package, `store-sql`, implements the active store port on five databases through Kysely. Each database has its own
+helper. The package also provides the store's durable KV facet on every one of them.
+
+| Helper | Import | Database | Runtime |
+| --- | --- | --- | --- |
+| `sqlite` | `@moriyoshi/errtraq-store-sql/stack` | A SQLite file | Node.js |
+| `postgres` | `@moriyoshi/errtraq-store-sql/postgres/stack` | An existing PostgreSQL | Node.js |
+| `mysql` | `@moriyoshi/errtraq-store-sql/mysql/stack` | An existing MySQL 8.4 or later | Node.js; Workers in `hyperdrive` mode |
+| `d1Store` | `@moriyoshi/errtraq-store-sql/d1/stack` | Cloudflare D1 | Workers |
+| `libsql` | `@moriyoshi/errtraq-store-sql/libsql/stack` | Turso or sqld over HTTP | Node.js and Workers |
+
+Errtraq creates the database server for none of them except D1 (a D1 database). For PostgreSQL, MySQL and libSQL you bring
+the server; the stack only delivers the connection and, on AWS and Google Cloud, the IAM grants. Schema migrations run
+through the bootstrap role.
+
+## Capabilities and limits
+
+All five report `recordEvents`, `issueStats` and `tagFacets`, and `deleteStrategy: explicit`. None reports
+`lastSeenRangeOnOtherSort`.
+
+| Database | `textSearch` |
+| --- | --- |
+| SQLite, PostgreSQL, D1, libSQL | no |
+| MySQL | yes, through a FULLTEXT index on the issue title and culprit (migration 11) |
+
+A store rejects a query it cannot serve with an index; it never scans. See [issue search](/docs/adapters#issue-search)
+for what the MySQL index accepts.
+
+## SQLite
+
+```ts
+store: sqlite({ path: "./data/errtraq.db" }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string, `variable(...)` or `env(...)` | required | Path of the database file. |
+
+The manifest requires a writable filesystem, a long-lived process and shared process state, so only the standalone
+platform accepts it. Nothing is provisioned. See [run it locally](/docs/getting-started/local).
+
+## PostgreSQL
+
+`postgres(input)` takes one of three shapes. All connect to a database that already exists; nothing is provisioned. The
+runtime is Node.js.
+
+**Secret.** Pass a `variable(...)`, or `{ mode: "secret", secret, roleUsers? }`. The secret holds the connection URL and is
+delivered as a secret binding. `roleUsers` maps a role (`ingest`, `consumer`, `record`, `notifier`, `api`, `cron`,
+`archive`) to a second secret naming its own database user, so a function that hosts exactly that role connects with
+narrower privileges. Every secret must be distinct. Supabase uses this mode; see [Using Supabase](/docs/supabase).
+
+**RDS or Aurora IAM** (`mode: "iam"`), for [AWS Lambda](/docs/aws/private-database):
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `host` | string | required | Endpoint host name. |
+| `port` | integer | `5432` | Port. |
+| `database` | string | required | Database name. |
+| `user` | string | required | The IAM database user, which owns the schema. |
+| `region` | string | required | AWS region of the database. |
+| `resourceId` | string | required | The `db-...`, `cluster-...` or `prx-...` resource id (an RDS Proxy is supported). |
+| `sslRootCert` | string or reference | the Lambda RDS bundle, or the system bundle for a proxy | Path of the CA bundle. |
+| `adminSecret` | `variable(...)` | none | A Secrets Manager secret with `username` and `password`. Only the optional bootstrap role receives it, to create the IAM users. |
+| `roleUsers` | role to user name | none | One IAM database user per role. Names must differ from each other and from `user`. |
+
+The generated `rds-iam-access` module outputs one `rds-db:connect` policy per capability.
+
+**Cloud SQL IAM** (`mode: "cloudsql-iam"`), for [Cloud Run](/docs/gcp/cloud-sql):
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `instanceConnectionName` | string | required | `project:region:instance`. |
+| `region` | string | required | Region of the instance. |
+| `database` | string | required | Database name. |
+| `connection` | object | unix socket in the default socket directory | `{ kind: "unix-socket", socketDir? }` or `{ kind: "tcp", host, port?, serverCa, serverName? }`. |
+| `adminSecret` | `variable(...)` | none | A Secret Manager secret with `username` and `password` of a `cloudsqlsuperuser`. Bootstrap role only. |
+
+`serviceAccountEmail` is rejected: each function logs in as the IAM database user of its own service account. The
+platform module creates those users. The generated `cloudsql-iam-access` module grants the login.
+
+## MySQL
+
+`mysql(input)` connects to MySQL 8.4 or later (8.x, or a 9.x LTS). MariaDB is not supported. Only this adapter reports
+`textSearch`. Four shapes, all against an existing database:
+
+| Shape | Input | Runtime | Guide |
+| --- | --- | --- | --- |
+| Secret | a `variable(...)` holding `mysql://user:password@host/db`, or `{ mode: "secret", secret, roleUsers? }` | Node.js | [Private MySQL on AWS](/docs/aws/private-mysql) |
+| RDS or Aurora IAM | `{ mode: "iam", host, port, database, user, region, resourceId, sslRootCert?, adminSecret?, roleUsers? }`, as for PostgreSQL but the port defaults to `3306` and `database` is at most 64 characters | Node.js | [Private MySQL on AWS](/docs/aws/private-mysql) |
+| Cloud SQL IAM | `{ mode: "cloudsql-iam", instanceConnectionName, region, database, connection?, adminSecret? }` | Node.js | [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql) |
+| Hyperdrive | see below | Workers | [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive) |
+
+The Hyperdrive mode is the only one that provisions anything:
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `origin.host` | string | required | Host of the publicly reachable MySQL. |
+| `origin.port` | integer | `3306` | Port. |
+| `origin.database` | string | required | Database name. |
+| `origin.user` | string | required | User name, at most 32 characters. |
+| `origin.password` | `variable(...)` | required | A sensitive Terraform variable. The password is never a literal in the stack file. |
+| `originConnectionLimit` | integer, at least 5 | provider default | Most connections Hyperdrive opens to the origin. Keep it below the server's `max_connections`. |
+
+The `hyperdrive` module creates the Hyperdrive configuration and delivers it as the platform binding
+`ERRTRAQ_STORE_HYPERDRIVE`. One MySQL user serves every Worker, so MySQL privileges apply to all roles alike.
+
+## Cloudflare D1
+
+```ts
+store: d1Store({ accountId: ACCOUNT_ID }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `accountId` | string | required | Cloudflare account id (32 lowercase hexadecimal characters). |
+| `primaryLocationHint` | `wnam`, `enam`, `weur`, `eeur`, `apac` or `oc` | none | Region hint for the primary database. Effectively immutable. |
+| `jurisdiction` | `eu`, `fedramp` or `us` | none | Restricts where the database runs. The location hint is then ignored. |
+
+Runtime: Workers only. The `d1` module (purpose `store`) creates the database, and the platform delivers it as the binding
+`ERRTRAQ_STORE_D1`. A Worker either has the binding or not, so every capability is whole-database access. See
+[Cloudflare Workers](/docs/cloudflare).
+
+## libSQL
+
+```ts
+store: libsql({ url: "libsql://my-db.turso.io", authToken: variable("libsql_token") }),
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | required | A `libsql://`, `https://` or `http://` URL (HTTP only, no WebSocket). It must not carry credentials. |
+| `authToken` | `variable(...)` or runtime `env(...)` | none | The token. A variable delivers a secret-store identifier; an `env` reference delivers the value itself (a Worker `secret_text`). Leave it out for an unauthenticated local sqld. |
+
+Runtimes: Node.js and Workers. Nothing is provisioned. The token is the only access control; the server decides what it may
+do. It is supported on [Kubernetes](/docs/kubernetes) and standalone.
+
+## See also
+
+[Adapters overview](/docs/adapters) for which platform runs which store. The D1 KV adapter is
+[D1 KV](/docs/adapters/kv-d1).
