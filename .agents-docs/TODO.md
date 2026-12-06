@@ -507,3 +507,9 @@ Open items found in JOURNAL entries that were not yet tracked here; each names i
 - [ ] Community signing for Grafana's catalog (owner's Grafana account), then drop `allow_loading_unsigned_plugins` from the docs.
 - [ ] Not checked: whether Grafana renews a forwarded user's token before it expires (provider and refresh-token settings); the lane's tokens live an hour. The docs say an expired token shows as a 401 until the user signs in again.
 - [ ] The CI job `Grafana plugin and lanes` runs both Grafana lanes on the hosted runner for the first time with the next push; the official plugin lane downloads the plugin from grafana.com.
+
+## Kubernetes TLS follow-ups (2026-12-07, docs review; `docs/content/docs/kubernetes/mtls.mdx`)
+
+- [ ] mTLS to backing services: no adapter accepts a private CA or a client certificate for PostgreSQL (`store-sql/src/postgres.ts` passes the URL to `pg`), MySQL (`mysql2`), Redis/Valkey (`kv-redis` `tls.caPath`/`caPem` only with the managed-cloud `auth` forms), NATS (`queue-nats` connects with `tls: {}`; `kv-nats` has `tlsCaPath` only) or S3. Add per-adapter `tls: { caPath, certPath, keyPath }` options (paths, so cert-manager Secrets can rotate under the pod) and extend the contract/config tests.
+- [ ] The Helm chart has no `extraVolumes` / `extraVolumeMounts` / `extraEnv` (the only Secret mount is the token issuer's TLS), so a cert-manager Secret cannot reach the API, consumer or cron pods; add a way to mount one per workload, then update `kubernetes/mtls.mdx`.
+- [ ] Client-certificate authentication at the Ingress: the chart renders one Ingress for every host, so mTLS annotations would also apply to ingest; consider one Ingress per exposure host. Errtraq itself does not read the client certificate.
