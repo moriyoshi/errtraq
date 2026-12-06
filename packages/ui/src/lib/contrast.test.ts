@@ -97,7 +97,41 @@ const GRAPHICS: [string, string][] = [
   ["muted", "surface"],
 ];
 
+/** `color-mix(in srgb, a p%, b)` on hex tokens, channel by channel as the browser mixes in sRGB. */
+function mix(a: string, p: number, b: string): string {
+  return `#${[1, 3, 5]
+    .map((i) => {
+      const x = Number.parseInt(a.slice(i, i + 2), 16);
+      const y = Number.parseInt(b.slice(i, i + 2), 16);
+      return Math.round((x * p + y * (100 - p)) / 100)
+        .toString(16)
+        .padStart(2, "0");
+    })
+    .join("")}`;
+}
+
+/** The text each shaded background carries: buttons on hover and press. */
+const SHADE_TEXT: Record<string, string> = {
+  surface: "ink",
+  accent: "accent-ink",
+};
+const SHADES = [
+  ...css.matchAll(
+    /color-mix\(in srgb, var\(--([a-z-]+)\) (\d+)%, var\(--([a-z-]+)\)\)/g,
+  ),
+]
+  .map((m) => ({
+    base: m[1] as string,
+    p: Number(m[2]),
+    toward: m[3] as string,
+  }))
+  .filter((shade) => shade.base in SHADE_TEXT);
+
 describe("colour tokens", () => {
+  it("finds the button shades in the stylesheet", () => {
+    expect(SHADES.length).toBeGreaterThanOrEqual(4);
+  });
+
   it("defines the same tokens in every theme", () => {
     expect(Object.keys(darkExplicit).sort()).toEqual(Object.keys(light).sort());
   });
@@ -114,6 +148,17 @@ describe("colour tokens", () => {
       for (const [fg, bg] of TEXT) {
         const value = ratio(theme[fg] as string, theme[bg] as string);
         expect(value, `${name}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+    it(`keeps text readable on the hover and press shades in the ${name} theme`, () => {
+      for (const { base, p, toward } of SHADES) {
+        const fg = SHADE_TEXT[base] as string;
+        const bg = mix(theme[base] as string, p, theme[toward] as string);
+        const value = ratio(theme[fg] as string, bg);
+        expect(
+          value,
+          `${name}: ${fg} on ${base} ${p}% + ${toward}`,
+        ).toBeGreaterThanOrEqual(4.5);
       }
     });
     it(`meets 3:1 for focus rings and chart marks in the ${name} theme`, () => {

@@ -257,10 +257,17 @@ button,
   cursor: pointer;
 }
 
+/* Hover and press shade the background: a touch of the text colour darkens it in the light theme
+   and lightens it in the dark one. The border stays as it is. */
 button:hover:not(:disabled),
 .btn:hover {
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 92%, var(--ink));
   text-decoration: none;
+}
+
+button:active:not(:disabled),
+.btn:active {
+  background: color-mix(in srgb, var(--surface) 86%, var(--ink));
 }
 
 button:disabled,
@@ -275,11 +282,29 @@ button.primary {
   color: var(--accent-ink);
 }
 
+/* The accent shades the same way, toward the text colour, which keeps it apart from its ink. */
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+button.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 78%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent) 78%, var(--ink));
+}
+
 button.link {
   border: 0;
   background: none;
   padding: 0;
   color: var(--accent);
+}
+
+/* Text, not a control surface: a link-style button underlines like a link. */
+button.link:hover:not(:disabled),
+button.link:active:not(:disabled) {
+  background: none;
+  text-decoration: underline;
 }
 
 :focus-visible {
@@ -323,17 +348,6 @@ button.provider-signin {
   gap: 0.6rem;
   padding: 0.55rem 0.8rem;
   font-weight: 600;
-}
-
-/* Hover shades the background instead of the accent border: a touch of the text colour darkens it
-   in the light theme and lightens it in the dark one. */
-button.provider-signin:hover:not(:disabled) {
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--surface) 92%, var(--ink));
-}
-
-button.provider-signin:active:not(:disabled) {
-  background: color-mix(in srgb, var(--surface) 86%, var(--ink));
 }
 
 .provider-icon {
@@ -932,6 +946,15 @@ button.provider-signin:active:not(:disabled) {
   color: var(--accent-ink);
   font-weight: 700;
   text-decoration: underline;
+}
+
+.toggle button[aria-pressed="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  text-decoration: underline;
+}
+
+.toggle button[aria-pressed="true"]:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 78%, var(--ink));
 }
 
 .bar-chart {
