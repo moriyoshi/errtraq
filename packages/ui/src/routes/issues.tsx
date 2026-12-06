@@ -18,7 +18,7 @@ import {
 import type { IssueStatus } from "../api/schemas";
 import { Sparkline } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
-import { TimeRangeFilter } from "../components/PeriodFilter";
+import { PeriodFilter } from "../components/PeriodFilter";
 import { ProjectTabs } from "../components/ProjectTabs";
 import {
   type IssueSearch,
@@ -223,12 +223,11 @@ function Issues() {
             </For>
           </select>
         </label>
-        <TimeRangeFilter
-          legend="Last seen"
-          titled
-          start={search().start}
-          end={search().end}
-          onApply={(range) => {
+        <PeriodFilter
+          label="Last seen"
+          relative={false}
+          period={{ start: search().start, end: search().end }}
+          onChange={(range) => {
             const { start: _s, end: _e, ...rest } = search();
             void navigate({
               to: "/$org/$project/issues",

@@ -3,6 +3,7 @@ import {
   EVENT_RANGES,
   type EventRange,
   type EventsSearch,
+  rangeStart,
   type TimeRange,
 } from "../lib/search";
 import { instantOfZonedInput, zonedInputValue } from "../lib/time";
@@ -15,10 +16,9 @@ import { DateTimeField } from "./DateTimeField";
  * UTC. Either bound may stay empty (open-ended). Nothing applies until the user says so, so a
  * half-typed date never refetches the list.
  */
-export function TimeRangeFilter(props: {
-  /** Names the pair, such as "Last seen"; shown when `titled`, else for assistive technology only. */
+function TimeRangeFilter(props: {
+  /** Names the pair, such as "Last seen", for assistive technology. */
   legend: string;
-  titled?: boolean;
   start: string | undefined;
   end: string | undefined;
   onApply: (range: TimeRange) => void;
@@ -35,6 +35,8 @@ export function TimeRangeFilter(props: {
     }),
   );
   const apply = () => {
+    // Nothing typed and nothing applied: a preset is in force, and stays.
+    if (!from() && !to() && !active()) return;
     const start = from() ? instantOfZonedInput(from(), timeZone()) : undefined;
     const end = to() ? instantOfZonedInput(to(), timeZone()) : undefined;
     if ((from() && !start) || (to() && !end)) {
@@ -53,15 +55,13 @@ export function TimeRangeFilter(props: {
   return (
     <form
       class="time-range"
+      classList={{ active: active() }}
       aria-label={props.legend}
       onSubmit={(e) => {
         e.preventDefault();
         apply();
       }}
     >
-      <Show when={props.titled}>
-        <span class="time-range-legend">{props.legend}</span>
-      </Show>
       <div class="time-range-field">
         <span>From</span>
         <DateTimeField
@@ -118,61 +118,63 @@ export function TimeRangeFilter(props: {
   );
 }
 
-const CUSTOM = "custom";
+/** The selector's value while an absolute range is in force: no preset is. */
+const ABSOLUTE = "";
 
 /**
- * A list's window: a period ending now (`1h` to `30d`, or all time) or, under "Custom range", an
- * absolute range. The two never apply together.
+ * A list's time window, the same on every page: a preset selector (a period ending now, or all
+ * time) and, always beside it, the absolute range (From / To fields, the range calendar, Apply).
+ * Exactly one of the two is in force, and it is the marked one (an accent border; the selector
+ * reads "Custom" while a range is). Picking a preset drops any absolute range from the URL
+ * (`range` replaces `start` / `end`) and leaves the From / To fields empty: a span resolved at
+ * pick time would go stale and be mistaken for the filter. Applying an absolute range drops the
+ * preset; Apply with both fields empty while a preset is in force does nothing, so a stray click
+ * keeps the preset. A page whose URL cannot hold a period (`relative={false}`, the issue list)
+ * still offers the presets, as shortcuts that resolve to an absolute start (now minus the span,
+ * no end) at pick time.
  */
 export function PeriodFilter(props: {
   label: string;
   period: EventsSearch;
   onChange: (period: EventsSearch) => void;
+  /** False when the page's URL holds only `start` / `end`: presets then apply as absolute starts. */
+  relative?: boolean;
+  /** The smaller size, for filter bars. */
+  compact?: boolean;
 }) {
   const absolute = () =>
     props.period.start !== undefined || props.period.end !== undefined;
-  // "Custom range" stays open after it is picked, before any bound is applied.
-  const [custom, setCustom] = createSignal(absolute());
-  createEffect(() => {
-    if (absolute()) setCustom(true);
-  });
   const value = () =>
-    custom() ? CUSTOM : ((props.period.range ?? "all") as EventRange);
+    absolute() ? ABSOLUTE : ((props.period.range ?? "all") as EventRange);
   return (
-    <div class="period-filter">
-      <label class="sort">
+    <div class="period-filter" classList={{ compact: props.compact }}>
+      <label class="sort period-preset" classList={{ active: !absolute() }}>
         {props.label}
         <select
           aria-label={props.label}
           value={value()}
           onChange={(e) => {
-            const next = e.currentTarget.value;
-            if (next === CUSTOM) {
-              setCustom(true);
-              return;
-            }
-            setCustom(false);
-            props.onChange(
-              next === "all"
-                ? {}
-                : { range: next as Exclude<EventRange, "all"> },
-            );
+            const next = e.currentTarget.value as EventRange;
+            if (next === "all") props.onChange({});
+            else if (props.relative === false)
+              props.onChange({ start: rangeStart(next, new Date()) });
+            else props.onChange({ range: next });
           }}
         >
+          <option value={ABSOLUTE} hidden disabled>
+            Custom
+          </option>
           <For each={EVENT_RANGES}>
             {(r) => <option value={r}>{r === "all" ? "All time" : r}</option>}
           </For>
-          <option value={CUSTOM}>Custom range…</option>
         </select>
       </label>
-      <Show when={custom()}>
-        <TimeRangeFilter
-          legend={props.label}
-          start={props.period.start}
-          end={props.period.end}
-          onApply={(range) => props.onChange(range)}
-        />
-      </Show>
+      <TimeRangeFilter
+        legend={props.label}
+        start={props.period.start}
+        end={props.period.end}
+        onApply={(range) => props.onChange(range)}
+      />
     </div>
   );
 }

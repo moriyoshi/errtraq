@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const ui = () => process.env.ERRTRAQ_UI_URL ?? "";
 const token = () => process.env.ERRTRAQ_TOKEN ?? "";
@@ -61,28 +61,83 @@ test("issues: a last-seen range narrows the list, goes in the URL, and clears", 
   ).toBeVisible();
 });
 
-test("events: a custom range replaces the period", async ({ page }) => {
+test("events: presets and the absolute range sit side by side, and the one in force is marked", async ({
+  page,
+}) => {
   await signIn(page);
   await page.getByRole("tab", { name: "Events" }).click();
   await expect(page).toHaveURL(/\/events/);
   const rows = page.locator(".project-events-table time");
   await expect(rows.first()).toBeVisible();
-  await page.getByLabel("Time range").first().selectOption("24h");
-  await expect(page).toHaveURL(/range=24h/);
-  await page.getByLabel("Time range").first().selectOption("custom");
+  const preset = page.getByRole("combobox", {
+    name: "Time range",
+    exact: true,
+  });
   const range = page.getByRole("form", { name: "Time range" });
-  await range
-    .getByLabel("Time range from", { exact: true })
-    .fill(await localInput(page, 1));
+  const from = range.getByLabel("Time range from", { exact: true });
+  // Both are always there; with nothing applied the preset (All time) is the marked one.
+  await expect(preset).toHaveValue("all");
+  await expect(from).toBeVisible();
+  await expect(range).not.toHaveClass(/active/);
+  await preset.selectOption("24h");
+  await expect(page).toHaveURL(/range=24h/);
+  // A preset leaves the absolute fields empty, and Apply with nothing typed keeps the preset.
+  await expect(from).toHaveValue("");
+  await range.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/range=24h/);
+  await expect(preset).toHaveValue("24h");
+  // An absolute range replaces the preset: the selector reads Custom and the range is marked.
+  await from.fill(await localInput(page, 1));
   await range.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(/start=/);
   await expect(page).not.toHaveURL(/range=/);
+  await expect(preset).toHaveValue("");
+  await expect(preset).toHaveText(/Custom/);
+  await expect(range).toHaveClass(/active/);
   await expect(page.getByText(/No events/)).toBeVisible();
-  await range
-    .getByLabel("Time range from", { exact: true })
-    .fill(await localInput(page, -1));
+  await from.fill(await localInput(page, -1));
   await range.getByRole("button", { name: "Apply" }).click();
   await expect(rows.first()).toBeVisible();
+  // A preset in turn drops the absolute range and empties the fields.
+  await preset.selectOption("7d");
+  await expect(page).toHaveURL(/range=7d/);
+  await expect(page).not.toHaveURL(/start=/);
+  await expect(from).toHaveValue("");
+  await expect(range).not.toHaveClass(/active/);
+});
+
+test("issues: a preset is a shortcut to an absolute start", async ({
+  page,
+}) => {
+  await signIn(page);
+  const preset = page.getByRole("combobox", { name: "Last seen", exact: true });
+  const range = page.getByRole("form", { name: "Last seen" });
+  await expect(preset).toHaveValue("all");
+  await preset.selectOption("24h");
+  await expect(page).toHaveURL(/start=/);
+  await expect(page).not.toHaveURL(/range=|end=/);
+  await expect(preset).toHaveValue("");
+  await expect(
+    range.getByLabel("Last seen from", { exact: true }),
+  ).not.toHaveValue("");
+  await preset.selectOption("all");
+  await expect(page).not.toHaveURL(/start=/);
+});
+
+test("the range picker keeps its height from month to month", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const height = async () => (await dialog.boundingBox())?.height ?? 0;
+  const first = await height();
+  // February 2027 has four rows' worth of its own days; the popover stays as tall.
+  const next = dialog.getByRole("button", { name: "Next month" });
+  for (let i = 0; i < 3; i++) {
+    await next.click();
+    expect(Math.abs((await height()) - first)).toBeLessThan(1);
+  }
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+  expect(Math.abs((await height()) - first)).toBeLessThan(1);
 });
 
 test("level labels take the theme's earth tones in both themes", async ({
@@ -165,9 +220,13 @@ test("the range picker: keyboard picks a start and an end across a month, times,
   const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
   await expect(dialog).toBeVisible();
   // Two months side by side, the range's month on the left; the keyboard is on the start day.
-  await expect(dialog.locator(".drp-month")).toHaveCount(2);
-  await expect(dialog.getByText("November 2026")).toBeVisible();
-  await expect(dialog.getByText("December 2026")).toBeVisible();
+  await expect(dialog.locator(".mt-month:not([inert])")).toHaveCount(2);
+  await expect(
+    dialog.getByText("November 2026", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("December 2026", { exact: true }),
+  ).toBeVisible();
   const cursor = dialog.locator('[role="gridcell"] button[tabindex="0"]');
   await expect(cursor).toBeFocused();
   await expect(cursor).toHaveAccessibleName(
@@ -330,13 +389,13 @@ test("the range picker shows one month at phone width and two on a desktop", asy
   const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
   await page.setViewportSize({ width: 390, height: 800 });
   await button.click();
-  await expect(dialog.locator(".drp-month")).toHaveCount(1);
+  await expect(dialog.locator(".mt-month:not([inert])")).toHaveCount(1);
   const box = await dialog.boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
   // Widening the window while it is open brings the second month.
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expect(dialog.locator(".drp-month")).toHaveCount(2);
+  await expect(dialog.locator(".mt-month:not([inert])")).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
@@ -386,4 +445,366 @@ test("the range picker's time field: typed forms, an invalid entry, arrow steps"
   await start.press("ArrowUp");
   await expect(start).toHaveValue("15:46");
   await page.keyboard.press("Escape");
+});
+
+/** The titles of the months on show (the buffer months on each side are inert). */
+const shownMonths = (dialog: Locator) =>
+  dialog.locator(".mt-month:not([inert]) .mt-title");
+const trackTransform = (dialog: Locator) =>
+  dialog
+    .locator(".mt-track")
+    .evaluate((el) => (el as HTMLElement).style.transform);
+
+async function openRange(page: Page) {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  await range
+    .getByLabel("Last seen from", { exact: true })
+    .fill("2026-11-25 08:00");
+  await range
+    .getByLabel("Last seen to", { exact: true })
+    .fill("2026-11-26 09:00");
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test("the month track: it slides, recentres, and keeps only the shown months and one buffer each side", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  // Two shown, one buffer on each side; the buffers are out of the accessibility tree.
+  await expect(dialog.locator(".mt-month")).toHaveCount(4);
+  await expect(shownMonths(dialog)).toHaveText([
+    "November 2026",
+    "December 2026",
+  ]);
+  await expect(
+    dialog.locator('.mt-month[inert][aria-hidden="true"]'),
+  ).toHaveCount(2);
+  await expect(dialog.getByRole("grid")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Next month" }).click();
+  // The track is on its way (one month along) before it recentres.
+  expect(await trackTransform(dialog)).toBe("translateX(-50%)");
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+  await expect(dialog.locator(".mt-month")).toHaveCount(4);
+  await dialog.getByRole("button", { name: "Previous month" }).click();
+  await expect(shownMonths(dialog)).toHaveText([
+    "November 2026",
+    "December 2026",
+  ]);
+  // A year jump switches at once.
+  await dialog.locator('[role="gridcell"] button[tabindex="0"]').focus();
+  await page.keyboard.press("Shift+PageDown");
+  await expect(shownMonths(dialog)).toHaveText([
+    "November 2027",
+    "December 2027",
+  ]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+});
+
+test("the month track: two quick clicks on next land on the right month", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const next = dialog.getByRole("button", { name: "Next month" });
+  await next.click();
+  await next.click({ delay: 0, noWaitAfter: true });
+  await next.click({ delay: 0, noWaitAfter: true });
+  await expect(shownMonths(dialog)).toHaveText(["February 2027", "March 2027"]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+  await expect(dialog.locator(".mt-month")).toHaveCount(4);
+  await expect(dialog.getByRole("grid")).toHaveCount(2);
+  // Back the other way, mid-slide.
+  const prev = dialog.getByRole("button", { name: "Previous month" });
+  await prev.click();
+  await prev.click();
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+});
+
+test("the month track: PageDown across a month keeps focus on the right day", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const cursor = dialog.locator('[role="gridcell"] button[tabindex="0"]');
+  await expect(cursor).toBeFocused();
+  await page.keyboard.press("PageDown");
+  await expect(cursor).toBeFocused();
+  await expect(cursor).toHaveAccessibleName(/^Friday, 25 December 2026/);
+  // January is the buffer month: the view slides to it with focus on its day.
+  await page.keyboard.press("PageDown");
+  await expect(cursor).toHaveAccessibleName(/^Monday, 25 January 2027/);
+  await expect(cursor).toBeFocused();
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+  await expect(cursor).toBeFocused();
+  // An arrow step over the month's edge does the same, and back again.
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("ArrowLeft");
+  await expect(cursor).toBeFocused();
+  await expect(cursor).toHaveAccessibleName(/^Wednesday, 24 February 2027/);
+  await page.keyboard.press("PageUp");
+  await expect(cursor).toHaveAccessibleName(/^Sunday, 24 January 2027/);
+  await page.keyboard.press("PageUp");
+  await expect(cursor).toHaveAccessibleName(/^Thursday, 24 December 2026/);
+  await expect(cursor).toBeFocused();
+});
+
+test("the month track: with reduced motion the switch is immediate", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const dialog = await openRange(page);
+  await dialog.getByRole("button", { name: "Next month" }).click();
+  expect(await trackTransform(dialog)).toBe("translateX(0%)");
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  await expect(dialog.locator(".mt-track")).toHaveCSS(
+    "transition-duration",
+    "0s",
+  );
+  await page.keyboard.press("PageDown");
+  expect(await trackTransform(dialog)).toBe("translateX(0%)");
+});
+
+test("the month track: a horizontal swipe moves a month, a short or vertical one does not", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 390, height: 800 },
+  });
+  const page = await context.newPage();
+  try {
+    const dialog = await openRange(page);
+    await expect(dialog.getByRole("grid")).toHaveCount(1);
+    await expect(shownMonths(dialog)).toHaveText(["November 2026"]);
+    const box = await dialog.locator(".mt-viewport").boundingBox();
+    if (!box) throw new Error("no viewport");
+    const y = box.y + box.height / 2;
+    const cdp = await context.newCDPSession(page);
+    const touch = async (from: number, to: number, dy = 0) => {
+      const at = (x: number, k: number) => [{ x, y: y + dy * k, id: 1 }];
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: at(from, 0),
+      });
+      for (let k = 1; k <= 6; k++)
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: at(from + ((to - from) * k) / 6, k / 6),
+        });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    };
+    const mid = box.x + box.width / 2;
+    // A short drag snaps back.
+    await touch(mid, mid - 20);
+    await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+    await expect(shownMonths(dialog)).toHaveText(["November 2026"]);
+    // A drag to the left past a quarter of the width goes to the next month.
+    await touch(mid + 80, mid - 80);
+    await expect(shownMonths(dialog)).toHaveText(["December 2026"]);
+    await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+    // A drag to the right goes back; it must not pick the day under the finger.
+    await touch(mid - 80, mid + 80);
+    await expect(shownMonths(dialog)).toHaveText(["November 2026"]);
+    await expect(dialog.locator(".drp-span")).toHaveText(
+      "2026-11-25 08:00 → 2026-11-26 09:00",
+    );
+    // A vertical drag is left to the page.
+    await touch(mid, mid + 10, 120);
+    await expect(shownMonths(dialog)).toHaveText(["November 2026"]);
+  } finally {
+    await context.close();
+  }
+});
+
+const dayButton = (dialog: Locator, date: string) =>
+  dialog.locator(`.mt-month:not([inert]) button[data-date="${date}"]`);
+async function centre(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("no box");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test("drag selection: a click still starts and ends, a drag within a month picks both days, either way round", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const span = dialog.locator(".drp-span");
+  // A plain click starts a range; the next click ends it.
+  await dayButton(dialog, "2026-12-10").click();
+  await expect(span).toHaveText("2026-12-10 08:00 → pick the last day");
+  await dayButton(dialog, "2026-12-12").click();
+  await expect(span).toHaveText("2026-12-10 08:00 → 2026-12-12 09:00");
+  // Press, move, release: the span follows the pointer and the release sets the end.
+  const from = await centre(dayButton(dialog, "2026-12-14"));
+  const to = await centre(dayButton(dialog, "2026-12-18"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await expect(span).toHaveText("2026-12-14 08:00 → 2026-12-18 09:00");
+  await expect(dialog.locator(".drp-cell.band")).not.toHaveCount(0);
+  await page.mouse.up();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "End: Friday, 18 December 2026",
+  );
+  await expect(span).toHaveText("2026-12-14 08:00 → 2026-12-18 09:00");
+  // Backwards: the earlier day becomes the start.
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y, { steps: 6 });
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-12-14 08:00 → 2026-12-18 09:00");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Range: Monday, 14 December 2026 to Friday, 18 December 2026",
+  );
+  // A press and release on one day is a click.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 2, from.y + 1);
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-12-14 08:00 → pick the last day");
+});
+
+test("drag selection: held at the edge it turns the month and keeps extending", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const box = await dialog.locator(".mt-viewport").boundingBox();
+  if (!box) throw new Error("no viewport");
+  const from = await centre(dayButton(dialog, "2026-12-20"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 10, from.y, { steps: 3 });
+  // Into the right-hand edge strip and held: after the dwell the track slides on.
+  await page.mouse.move(box.x + box.width - 6, from.y, { steps: 6 });
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  await expect.poll(() => trackTransform(dialog)).toBe("translateX(0%)");
+  const to = await centre(dayButton(dialog, "2027-01-05"));
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(dialog.locator(".drp-span")).toHaveText(
+    "2026-12-20 08:00 → 2027-01-05 09:00",
+  );
+  // Held at the left edge it goes back.
+  const back = await centre(dayButton(dialog, "2026-12-20"));
+  await page.mouse.move(back.x, back.y);
+  await page.mouse.down();
+  await page.mouse.move(back.x - 10, back.y, { steps: 3 });
+  await page.mouse.move(box.x + 6, back.y, { steps: 6 });
+  await expect(shownMonths(dialog)).toHaveText([
+    "November 2026",
+    "December 2026",
+  ]);
+  await page.mouse.up();
+});
+
+test("drag selection: Escape cancels the drag and restores the draft", async ({
+  page,
+}) => {
+  const dialog = await openRange(page);
+  const span = dialog.locator(".drp-span");
+  const from = await centre(dayButton(dialog, "2026-12-10"));
+  const to = await centre(dayButton(dialog, "2026-12-15"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await expect(span).toHaveText("2026-12-10 08:00 → 2026-12-15 09:00");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(span).toHaveText("2026-11-25 08:00 → 2026-11-26 09:00");
+  await expect(dialog.getByRole("status")).toHaveText("Selection cancelled");
+  // The release that follows picks nothing.
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-11-25 08:00 → 2026-11-26 09:00");
+});
+
+test("drag selection: with reduced motion the edge turns the month at once", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const dialog = await openRange(page);
+  const box = await dialog.locator(".mt-viewport").boundingBox();
+  if (!box) throw new Error("no viewport");
+  const from = await centre(dayButton(dialog, "2026-12-20"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 10, from.y, { steps: 3 });
+  await page.mouse.move(box.x + box.width - 6, from.y, { steps: 4 });
+  await expect(shownMonths(dialog)).toHaveText([
+    "December 2026",
+    "January 2027",
+  ]);
+  expect(await trackTransform(dialog)).toBe("translateX(0%)");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});
+
+test("drag selection: on touch a long press starts the drag, a quick move still swipes", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 390, height: 800 },
+  });
+  const page = await context.newPage();
+  try {
+    const dialog = await openRange(page);
+    const cdp = await context.newCDPSession(page);
+    const send = (
+      type: "touchStart" | "touchMove" | "touchEnd",
+      p?: { x: number; y: number },
+    ) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: p ? [{ x: p.x, y: p.y, id: 1 }] : [],
+      });
+    const from = await centre(dayButton(dialog, "2026-11-10"));
+    const to = await centre(dayButton(dialog, "2026-11-14"));
+    await send("touchStart", from);
+    await page.waitForTimeout(550);
+    for (let k = 1; k <= 5; k++)
+      await send("touchMove", {
+        x: from.x + ((to.x - from.x) * k) / 5,
+        y: from.y + ((to.y - from.y) * k) / 5,
+      });
+    await send("touchEnd");
+    await expect(dialog.locator(".drp-span")).toHaveText(
+      "2026-11-10 08:00 → 2026-11-14 09:00",
+    );
+    await expect(shownMonths(dialog)).toHaveText(["November 2026"]);
+    // Without the long press the same move is a swipe to the next month.
+    const y = from.y;
+    await send("touchStart", { x: 300, y });
+    for (let k = 1; k <= 6; k++)
+      await send("touchMove", { x: 300 - k * 30, y });
+    await send("touchEnd");
+    await expect(shownMonths(dialog)).toHaveText(["December 2026"]);
+    await expect(dialog.locator(".drp-span")).toHaveText(
+      "2026-11-10 08:00 → 2026-11-14 09:00",
+    );
+  } finally {
+    await context.close();
+  }
 });

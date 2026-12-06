@@ -15,7 +15,6 @@ import {
   gridKeyTarget,
   isValidDate,
   joinValue,
-  MONTHS,
   monthGrid,
   parseTyped,
   sameDate,
@@ -26,6 +25,7 @@ import {
   weekdayOrder,
 } from "../lib/calendar";
 import { Icon } from "./Icons";
+import { MonthTrack } from "./MonthTrack";
 import { placePopover } from "./popover";
 import { TimeOfDayInput } from "./TimeOfDayInput";
 
@@ -56,7 +56,6 @@ export function DateTimeField(props: {
 }) {
   const id = createUniqueId();
   const dialogId = `dtf-dialog-${id}`;
-  const titleId = `dtf-title-${id}`;
   const defaultTime = () => props.defaultTime ?? { hour: 0, minute: 0 };
   const [open, setOpen] = createSignal(false);
   const [draft, setDraft] = createSignal(displayValue(props.value));
@@ -89,7 +88,6 @@ export function DateTimeField(props: {
 
   const selected = () => splitValue(props.value);
   const today = () => splitValue(props.now())?.date;
-  const grid = () => monthGrid(cursor().year, cursor().month, FIRST_WEEKDAY);
   const headers = () => weekdayOrder(FIRST_WEEKDAY);
 
   const setValue = (date: CalendarDate, time: TimeOfDay) =>
@@ -112,7 +110,7 @@ export function DateTimeField(props: {
   const focusCursor = () =>
     popover
       ?.querySelector<HTMLElement>('[role="gridcell"] button[tabindex="0"]')
-      ?.focus();
+      ?.focus({ preventScroll: true });
 
   const place = () => {
     if (popover && root) placePopover(popover, root);
@@ -218,92 +216,84 @@ export function DateTimeField(props: {
           aria-modal="false"
           aria-label={`Calendar, ${props["aria-label"]}`}
         >
-          <div class="dtf-head">
-            <button
-              type="button"
-              class="icon-btn"
-              aria-label="Previous month"
-              onClick={() => setCursor(addMonths(cursor(), -1))}
-            >
-              <Icon name="chevronLeft" />
-            </button>
-            <div class="dtf-title" id={titleId} aria-live="polite">
-              {MONTHS[cursor().month - 1]} {cursor().year}
-            </div>
-            <button
-              type="button"
-              class="icon-btn"
-              aria-label="Next month"
-              onClick={() => setCursor(addMonths(cursor(), 1))}
-            >
-              <Icon name="chevronRight" />
-            </button>
-          </div>
-          <table
-            class="dtf-grid"
-            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the date picker pattern's grid
-            role="grid"
-            aria-labelledby={titleId}
-            onKeyDown={onGridKey}
-          >
-            <thead>
-              <tr>
-                <For each={headers()}>
-                  {(weekday) => (
-                    <th
-                      class="dtf-weekday"
-                      scope="col"
-                      abbr={WEEKDAYS[weekday]}
-                    >
-                      {(WEEKDAYS[weekday] as string).slice(0, 2)}
-                    </th>
-                  )}
-                </For>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={grid()}>
-                {(week) => (
-                  <tr>
-                    <For each={week}>
-                      {(day) => {
-                        const isSelected = () =>
-                          sameDate(day, selected()?.date);
-                        const isCursor = () => sameDate(day, cursor());
-                        return (
-                          // biome-ignore lint/a11y/useFocusableInteractive: its button inside takes the focus
-                          <td
-                            class="dtf-cell"
-                            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the grid's cell
-                            role="gridcell"
-                            aria-selected={isSelected()}
+          <MonthTrack
+            first={{ year: cursor().year, month: cursor().month }}
+            count={1}
+            onShift={(by) => setCursor(addMonths(cursor(), by))}
+            grid={(month, titleId) => {
+              const grid = () =>
+                monthGrid(month.year, month.month, FIRST_WEEKDAY);
+              return (
+                <table
+                  class="dtf-grid"
+                  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the date picker pattern's grid
+                  role="grid"
+                  aria-labelledby={titleId}
+                  onKeyDown={onGridKey}
+                >
+                  <thead>
+                    <tr>
+                      <For each={headers()}>
+                        {(weekday) => (
+                          <th
+                            class="dtf-weekday"
+                            scope="col"
+                            abbr={WEEKDAYS[weekday]}
                           >
-                            <button
-                              type="button"
-                              class="dtf-day"
-                              classList={{
-                                outside: day.outside,
-                                today: sameDate(day, today()),
-                                selected: isSelected(),
-                              }}
-                              tabindex={isCursor() ? 0 : -1}
-                              aria-label={dayName(day)}
-                              aria-current={
-                                sameDate(day, today()) ? "date" : undefined
-                              }
-                              onClick={() => pick(day)}
-                            >
-                              {day.day}
-                            </button>
-                          </td>
-                        );
-                      }}
+                            {(WEEKDAYS[weekday] as string).slice(0, 2)}
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={grid()}>
+                      {(week) => (
+                        <tr>
+                          <For each={week}>
+                            {(day) => {
+                              const isSelected = () =>
+                                sameDate(day, selected()?.date);
+                              const isCursor = () => sameDate(day, cursor());
+                              return (
+                                // biome-ignore lint/a11y/useFocusableInteractive: its button inside takes the focus
+                                <td
+                                  class="dtf-cell"
+                                  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the grid's cell
+                                  role="gridcell"
+                                  aria-selected={isSelected()}
+                                >
+                                  <button
+                                    type="button"
+                                    class="dtf-day"
+                                    classList={{
+                                      outside: day.outside,
+                                      today: sameDate(day, today()),
+                                      selected: isSelected(),
+                                    }}
+                                    tabindex={isCursor() ? 0 : -1}
+                                    aria-label={dayName(day)}
+                                    aria-current={
+                                      sameDate(day, today())
+                                        ? "date"
+                                        : undefined
+                                    }
+                                    onClick={() => pick(day)}
+                                  >
+                                    {day.day}
+                                  </button>
+                                </td>
+                              );
+                            }}
+                          </For>
+                        </tr>
+                      )}
                     </For>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
+                  </tbody>
+                </table>
+              );
+            }}
+          />
           <TimeOfDayInput
             label="Time"
             time={selected()?.time}

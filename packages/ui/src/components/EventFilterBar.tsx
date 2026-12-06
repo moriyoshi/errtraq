@@ -65,11 +65,12 @@ export function EventFilterBar(props: {
     setValue("");
   };
   return (
-    <div class="event-filters">
+    <div class="event-filters compact">
       <PeriodFilter
         label="Period"
         period={props.period}
         onChange={props.onPeriod}
+        compact
       />
       <form class="event-filter-add" onSubmit={submit}>
         <select

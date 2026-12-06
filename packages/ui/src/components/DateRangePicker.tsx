@@ -12,11 +12,12 @@ import {
   type CalendarDate,
   compareDates,
   dayName,
+  formatDate,
   gridKeyTarget,
   isValidDate,
   joinValue,
-  MONTHS,
   monthGrid,
+  parseDate,
   sameDate,
   splitValue,
   type TimeOfDay,
@@ -25,9 +26,19 @@ import {
   weekdayOrder,
 } from "../lib/calendar";
 import {
+  dragStarts,
+  type EdgeState,
+  edgeStep,
+  edgeZone,
+  freshEdge,
+  LONG_PRESS_MS,
+  pressSlips,
+} from "../lib/drag";
+import {
   type DayRange,
   inRange,
   type MonthView,
+  normalizeRange,
   pickDay,
   previewRange,
   rangeDayName,
@@ -37,6 +48,7 @@ import {
   visibleMonths,
 } from "../lib/range";
 import { Icon } from "./Icons";
+import { MonthTrack } from "./MonthTrack";
 import { placePopover } from "./popover";
 import { TimeOfDayInput } from "./TimeOfDayInput";
 
@@ -87,9 +99,15 @@ export function DateRangePicker(props: {
 
   const count = (): 1 | 2 => (wide() ? 2 : 1);
   const today = () => splitValue(props.now())?.date;
-  const months = () => visibleMonths(view(), count());
   const headers = () => weekdayOrder(FIRST_WEEKDAY);
-  const span = () => previewRange(range(), hover());
+  // While a drag is on, the span is the one from the pressed day to the pointer's, either way round.
+  const [dragFrom, setDragFrom] = createSignal<CalendarDate | undefined>();
+  const span = () => {
+    const from = dragFrom();
+    return from
+      ? normalizeRange(from, hover() ?? from)
+      : previewRange(range(), hover());
+  };
   const ordered = () => {
     const r = range();
     return !(
@@ -158,7 +176,7 @@ export function DateRangePicker(props: {
   const focusCursor = () =>
     popover
       ?.querySelector<HTMLElement>('[role="gridcell"] button[tabindex="0"]')
-      ?.focus();
+      ?.focus({ preventScroll: true });
   const place = () => {
     if (popover && root) placePopover(popover, root);
   };
@@ -231,6 +249,176 @@ export function DateRangePicker(props: {
     if (open() && to && root && !root.contains(to)) close(false);
   };
 
+  // Drag selection (see lib/drag.ts): press a day, move (or long-press on touch), release on the
+  // end. A drag held at an edge of the track turns the month. Escape cancels the drag.
+  interface Press {
+    id: number;
+    type: string;
+    x: number;
+    y: number;
+    from: CalendarDate;
+    timer?: ReturnType<typeof setTimeout>;
+  }
+  let press: Press | undefined;
+  let draft:
+    | { range: DayRange; cursor: CalendarDate; said: string }
+    | undefined;
+  let last = { x: 0, y: 0 };
+  let edge: EdgeState = freshEdge();
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  let swallow = false;
+  let swallowTimer: ReturnType<typeof setTimeout> | undefined;
+  const dragging = () => dragFrom() !== undefined;
+  /** The click that follows a drag's release is not a pick. */
+  const swallowClick = () => {
+    swallow = true;
+    clearTimeout(swallowTimer);
+    swallowTimer = setTimeout(() => {
+      swallow = false;
+    }, 400);
+  };
+  const dayAt = (x: number, y: number): CalendarDate | undefined => {
+    const el = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("button.dtf-day[data-date]");
+    return el ? parseDate(el.dataset.date ?? "") : undefined;
+  };
+  const follow = (x: number, y: number) => {
+    last = { x, y };
+    const day = dayAt(x, y);
+    if (day) setHover(day);
+  };
+  const tick = () => {
+    const box = popover
+      ?.querySelector<HTMLElement>(".mt-viewport")
+      ?.getBoundingClientRect();
+    if (!box) return;
+    const step = edgeStep(
+      edge,
+      edgeZone(last.x, box.left, box.right),
+      performance.now(),
+    );
+    edge = step.state;
+    if (step.shift) shiftMonths(step.shift);
+    // The month under a held pointer changes as the track moves.
+    follow(last.x, last.y);
+  };
+  const onDragKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancelDrag();
+  };
+  const unlisten = () => {
+    clearTimeout(press?.timer);
+    press = undefined;
+    document.removeEventListener("pointermove", onDocMove);
+    document.removeEventListener("pointerup", onDocUp);
+    document.removeEventListener("pointercancel", onDocCancel);
+    document.removeEventListener("keydown", onDragKey, true);
+    clearInterval(ticker);
+    ticker = undefined;
+    setDragFrom(undefined);
+  };
+  const beginDrag = () => {
+    if (!press || dragging()) return;
+    clearTimeout(press.timer);
+    const from = press.from;
+    draft = { range: range(), cursor: cursor(), said: said() };
+    setRange({ start: from });
+    setHover(from);
+    setDragFrom(from);
+    setSaid(`Start: ${dayName(from)}`);
+    edge = freshEdge();
+    ticker = setInterval(tick, 60);
+    document.addEventListener("keydown", onDragKey, true);
+  };
+  const cancelDrag = () => {
+    const saved = draft;
+    draft = undefined;
+    unlisten();
+    swallowClick();
+    if (!saved) return;
+    setRange(saved.range);
+    setCursor(saved.cursor);
+    setHover(undefined);
+    setSaid("Selection cancelled");
+  };
+  const onDayDown = (e: PointerEvent, day: CalendarDate) => {
+    swallow = false;
+    if (e.button !== 0 || !e.isPrimary) return;
+    unlisten();
+    press = {
+      id: e.pointerId,
+      type: e.pointerType,
+      x: e.clientX,
+      y: e.clientY,
+      from: day,
+    };
+    last = { x: e.clientX, y: e.clientY };
+    // A touch becomes a drag by a long press; a quicker move is the swipe.
+    if (e.pointerType === "touch")
+      press.timer = setTimeout(beginDrag, LONG_PRESS_MS);
+    document.addEventListener("pointermove", onDocMove);
+    document.addEventListener("pointerup", onDocUp);
+    document.addEventListener("pointercancel", onDocCancel);
+  };
+  function onDocMove(e: PointerEvent) {
+    if (!press || e.pointerId !== press.id) return;
+    const dx = e.clientX - press.x;
+    const dy = e.clientY - press.y;
+    if (!dragging()) {
+      if (press.type === "touch") {
+        if (pressSlips(dx, dy)) unlisten();
+        return;
+      }
+      if (!dragStarts(dx, dy)) return;
+      beginDrag();
+    }
+    follow(e.clientX, e.clientY);
+  }
+  function onDocUp(e: PointerEvent) {
+    if (!press || e.pointerId !== press.id) return;
+    if (!dragging()) {
+      unlisten();
+      return;
+    }
+    const from = press.from;
+    const saved = draft;
+    const hit = dayAt(e.clientX, e.clientY) ?? hover();
+    draft = undefined;
+    unlisten();
+    swallowClick();
+    if (!saved) return;
+    if (!hit || sameDate(hit, from)) {
+      // It ended where it began: a click after all.
+      setRange(saved.range);
+      setSaid(saved.said);
+      pick(from);
+      return;
+    }
+    const next = normalizeRange(from, hit);
+    setRange(next);
+    setCursor(hit);
+    setSaid(
+      compareDates(hit, from) > 0
+        ? `End: ${dayName(hit)}`
+        : `Range: ${dayName(next.start)} to ${dayName(next.end)}`,
+    );
+  }
+  function onDocCancel(e: PointerEvent) {
+    if (!press || e.pointerId !== press.id) return;
+    if (dragging()) cancelDrag();
+    else unlisten();
+  }
+  onCleanup(() => {
+    clearTimeout(swallowTimer);
+    unlisten();
+  });
+  createEffect(() => {
+    if (!open()) unlisten();
+  });
+
   const pick = (day: CalendarDate) => {
     const next = pickDay(range(), day);
     setRange(next);
@@ -244,8 +432,6 @@ export function DateRangePicker(props: {
     setSaid("Range cleared");
     focusCursor();
   };
-
-  const monthTitle = (m: MonthView) => `${MONTHS[m.month - 1]} ${m.year}`;
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: handles Escape for the popover inside
@@ -273,152 +459,136 @@ export function DateRangePicker(props: {
         >
           <div
             class="drp-months"
-            classList={{ single: count() === 1 }}
+            ref={(el) => {
+              // A held touch that has become a drag must not also scroll the page.
+              el.addEventListener("contextmenu", (e) => {
+                if (press || dragging()) e.preventDefault();
+              });
+              el.addEventListener(
+                "touchmove",
+                (e) => {
+                  if (dragging()) e.preventDefault();
+                },
+                { passive: false },
+              );
+            }}
             onPointerLeave={() => setHover(undefined)}
             onFocusOut={(e) => {
               const to = e.relatedTarget as Node | null;
               if (!to || !e.currentTarget.contains(to)) setHover(undefined);
             }}
           >
-            <For each={months()}>
-              {(month, index) => {
-                const titleId = `drp-title-${id}-${index()}`;
+            <MonthTrack
+              first={view()}
+              count={count()}
+              onShift={shiftMonths}
+              locked={dragging}
+              grid={(month, titleId) => {
                 const grid = () =>
                   monthGrid(month.year, month.month, FIRST_WEEKDAY);
                 return (
-                  <div class="drp-month">
-                    <div class="dtf-head">
-                      <button
-                        type="button"
-                        class="icon-btn"
-                        classList={{ ghost: index() > 0 }}
-                        aria-label="Previous month"
-                        tabindex={index() > 0 ? -1 : undefined}
-                        onClick={() => shiftMonths(-1)}
-                      >
-                        <Icon name="chevronLeft" />
-                      </button>
-                      <div class="dtf-title" id={titleId} aria-live="polite">
-                        {monthTitle(month)}
-                      </div>
-                      <button
-                        type="button"
-                        class="icon-btn"
-                        classList={{ ghost: index() < months().length - 1 }}
-                        aria-label="Next month"
-                        tabindex={
-                          index() < months().length - 1 ? -1 : undefined
-                        }
-                        onClick={() => shiftMonths(1)}
-                      >
-                        <Icon name="chevronRight" />
-                      </button>
-                    </div>
-                    <table
-                      class="dtf-grid"
-                      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the date picker pattern's grid
-                      role="grid"
-                      aria-labelledby={titleId}
-                      onKeyDown={onGridKey}
-                    >
-                      <thead>
-                        <tr>
-                          <For each={headers()}>
-                            {(weekday) => (
-                              <th
-                                class="dtf-weekday"
-                                scope="col"
-                                abbr={WEEKDAYS[weekday]}
-                              >
-                                {(WEEKDAYS[weekday] as string).slice(0, 2)}
-                              </th>
-                            )}
-                          </For>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <For each={grid()}>
-                          {(week) => (
-                            <tr>
-                              <For each={week}>
-                                {(day) => {
-                                  // Side by side, the days of the neighbouring month are in its own
-                                  // grid: left blank here rather than named twice.
-                                  const shown = () =>
-                                    !day.outside || count() === 1;
-                                  const role = () =>
-                                    shown()
-                                      ? rangeRole(day, range())
-                                      : undefined;
-                                  const edge = () =>
-                                    shown()
-                                      ? rangeRole(day, span())
-                                      : undefined;
-                                  const isEnd = () =>
-                                    role() === "start" ||
-                                    role() === "end" ||
-                                    role() === "only";
-                                  return (
-                                    // biome-ignore lint/a11y/useFocusableInteractive: its button inside takes the focus
-                                    <td
-                                      class="dtf-cell drp-cell"
-                                      classList={{
-                                        band: shown() && inRange(day, span()),
-                                        "band-start":
-                                          edge() === "start" ||
-                                          (edge() === "only" && !!span()?.end),
-                                        "band-end":
-                                          edge() === "end" ||
-                                          (edge() === "only" && !!span()?.end),
-                                      }}
-                                      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the grid's cell
-                                      role="gridcell"
-                                      aria-selected={isEnd()}
-                                    >
-                                      <Show when={shown()}>
-                                        <button
-                                          type="button"
-                                          class="dtf-day"
-                                          classList={{
-                                            outside: day.outside,
-                                            today: sameDate(day, today()),
-                                            selected: isEnd(),
-                                          }}
-                                          tabindex={
-                                            !day.outside &&
-                                            sameDate(day, cursor())
-                                              ? 0
-                                              : -1
-                                          }
-                                          aria-label={rangeDayName(
-                                            day,
-                                            range(),
-                                          )}
-                                          aria-current={
-                                            sameDate(day, today())
-                                              ? "date"
-                                              : undefined
-                                          }
-                                          onPointerEnter={() => setHover(day)}
-                                          onFocus={() => setHover(day)}
-                                          onClick={() => pick(day)}
-                                        >
-                                          {day.day}
-                                        </button>
-                                      </Show>
-                                    </td>
-                                  );
-                                }}
-                              </For>
-                            </tr>
+                  <table
+                    class="dtf-grid"
+                    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the date picker pattern's grid
+                    role="grid"
+                    aria-labelledby={titleId}
+                    onKeyDown={onGridKey}
+                  >
+                    <thead>
+                      <tr>
+                        <For each={headers()}>
+                          {(weekday) => (
+                            <th
+                              class="dtf-weekday"
+                              scope="col"
+                              abbr={WEEKDAYS[weekday]}
+                            >
+                              {(WEEKDAYS[weekday] as string).slice(0, 2)}
+                            </th>
                           )}
                         </For>
-                      </tbody>
-                    </table>
-                  </div>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <For each={grid()}>
+                        {(week) => (
+                          <tr>
+                            <For each={week}>
+                              {(day) => {
+                                // Side by side, the days of the neighbouring month are in its own
+                                // grid: left blank here rather than named twice.
+                                const shown = () =>
+                                  !day.outside || count() === 1;
+                                const role = () =>
+                                  shown() ? rangeRole(day, range()) : undefined;
+                                const edge = () =>
+                                  shown() ? rangeRole(day, span()) : undefined;
+                                const isEnd = () =>
+                                  role() === "start" ||
+                                  role() === "end" ||
+                                  role() === "only";
+                                return (
+                                  // biome-ignore lint/a11y/useFocusableInteractive: its button inside takes the focus
+                                  <td
+                                    class="dtf-cell drp-cell"
+                                    classList={{
+                                      band: shown() && inRange(day, span()),
+                                      "band-start":
+                                        edge() === "start" ||
+                                        (edge() === "only" && !!span()?.end),
+                                      "band-end":
+                                        edge() === "end" ||
+                                        (edge() === "only" && !!span()?.end),
+                                    }}
+                                    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the grid's cell
+                                    role="gridcell"
+                                    aria-selected={isEnd()}
+                                  >
+                                    <Show when={shown()}>
+                                      <button
+                                        type="button"
+                                        class="dtf-day"
+                                        classList={{
+                                          outside: day.outside,
+                                          today: sameDate(day, today()),
+                                          selected: isEnd(),
+                                        }}
+                                        tabindex={
+                                          !day.outside &&
+                                          sameDate(day, cursor())
+                                            ? 0
+                                            : -1
+                                        }
+                                        aria-label={rangeDayName(day, range())}
+                                        aria-current={
+                                          sameDate(day, today())
+                                            ? "date"
+                                            : undefined
+                                        }
+                                        onPointerEnter={() => setHover(day)}
+                                        onFocus={() => setHover(day)}
+                                        data-date={formatDate(day)}
+                                        onPointerDown={(e) => onDayDown(e, day)}
+                                        onClick={() => {
+                                          if (swallow) swallow = false;
+                                          else pick(day);
+                                        }}
+                                      >
+                                        {day.day}
+                                      </button>
+                                    </Show>
+                                  </td>
+                                );
+                              }}
+                            </For>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
                 );
               }}
-            </For>
+            />
           </div>
           <div class="drp-times">
             <div class="drp-time">
@@ -444,7 +614,11 @@ export function DateRangePicker(props: {
           </div>
           <p class="drp-summary">
             <span class="drp-span">
-              {rangeSummary(range(), startTime(), endTime())}
+              {rangeSummary(
+                dragFrom() ? (span() ?? range()) : range(),
+                startTime(),
+                endTime(),
+              )}
             </span>
             <Show when={problem()}>
               <span class="small error">{problem()}</span>

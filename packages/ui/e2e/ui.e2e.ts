@@ -132,7 +132,9 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
     "aria-label",
     /Last 30 days: 3 events/,
   );
-  const period = events.getByLabel("Period");
+  const period = events.getByRole("combobox", { name: "Period", exact: true });
+  // The absolute range is always there beside the preset.
+  await expect(events.getByLabel("Period from", { exact: true })).toBeVisible();
   // The filters sit above the chart, and drive it as well as the list.
   expect((await period.boundingBox())?.y ?? 1e9).toBeLessThan(
     (await chart.boundingBox())?.y ?? -1,
@@ -565,11 +567,15 @@ test("filters the issue's events by environment, with removable chips and a peri
   await add.click();
   await expect(events.getByRole("alert")).toContainText("cannot be used");
   // The period is kept in the URL and survives a reload.
-  await events.getByLabel("Period").selectOption("24h");
+  await events
+    .getByRole("combobox", { name: "Period", exact: true })
+    .selectOption("24h");
   await expect(page).toHaveURL(/[?&]range=24h/);
   await expect(rows).toHaveCount(3);
   await page.reload();
-  await expect(events.getByLabel("Period")).toHaveValue("24h");
+  await expect(
+    events.getByRole("combobox", { name: "Period", exact: true }),
+  ).toHaveValue("24h");
   await expect(rows).toHaveCount(3);
   // Clicking a value in the Facets panel adds it as a filter, and the panel shows it.
   const facets = page.getByTestId("tags-panel");
@@ -652,14 +658,20 @@ test("narrows the project's events with the time range, kept in the URL", async 
       /\/projects\/default\/default\/events\//.test(r.url()) &&
       new URL(r.url()).searchParams.get("statsPeriod") === "24h",
   );
-  await page.getByLabel("Time range").selectOption("24h");
+  await page
+    .getByRole("combobox", { name: "Time range", exact: true })
+    .selectOption("24h");
   await request;
   await expect(page).toHaveURL(/\/default\/default\/events\?range=24h$/);
   // The seeded events were just received, so they all fall within 24 hours.
   await expect(rows).toHaveCount(4);
   await page.reload();
-  await expect(page.getByLabel("Time range")).toHaveValue("24h");
-  await page.getByLabel("Time range").selectOption("all");
+  await expect(
+    page.getByRole("combobox", { name: "Time range", exact: true }),
+  ).toHaveValue("24h");
+  await page
+    .getByRole("combobox", { name: "Time range", exact: true })
+    .selectOption("all");
   await expect(page).toHaveURL(/\/default\/default\/events$/);
   await expect(rows).toHaveCount(4);
 });

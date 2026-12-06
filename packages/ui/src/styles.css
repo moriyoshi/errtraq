@@ -1334,13 +1334,21 @@ button.link.tag-value.active {
   gap: 0.4rem;
 }
 
-/* A period select with its custom range, and the From / To pair on its own (the issue list). */
+/* The time window of every list: a preset select and, always beside it, the absolute range. The one
+   in force is marked with the accent border. */
 .period-filter,
 .time-range {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 0.75rem;
+}
+
+.time-range-field {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
 }
 
 .time-range-field {
@@ -1387,15 +1395,79 @@ button.link.tag-value.active {
   bottom: calc(100% + 0.35rem);
 }
 
-.dtf-head {
+/* The month track: a viewport clips a track of month grids that slides sideways. Months sit at
+   fixed offsets from the track's origin (set from script), so the window can grow and be
+   recentred without anything moving. */
+.mt {
+  --mt-n: 2;
+  --mt-pad: 0.5rem;
+  position: relative;
+}
+
+.mt.single {
+  --mt-n: 1;
+}
+
+.drp-popover .mt {
+  width: calc(var(--mt-n) * (16.1rem + 2 * var(--mt-pad)));
+}
+
+.mt-viewport {
+  overflow: clip;
+  /* Vertical panning stays the page's; a horizontal drag is the calendar's. */
+  touch-action: pan-y;
+}
+
+.mt-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  transition: transform 200ms ease-out;
+}
+
+.mt-month {
+  -webkit-touch-callout: none;
+  user-select: none;
+  grid-area: 1 / 1;
+  position: relative;
+  box-sizing: border-box;
+  width: calc(100% / var(--mt-n));
+  padding: 0 var(--mt-pad);
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+/* The previous / next buttons stay put over the months' titles' row. */
+.mt-nav {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 2.1rem;
+  padding: 0 var(--mt-pad);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  pointer-events: none;
 }
 
-.dtf-title {
+.mt-nav > * {
+  pointer-events: auto;
+}
+
+.mt-title {
+  min-height: 2.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-track {
+    transition: none;
+  }
 }
 
 .dtf-grid {
@@ -1411,7 +1483,10 @@ button.link.tag-value.active {
   color: var(--muted);
 }
 
+/* A row of blank cells (days of the neighbouring month in the two-month view) keeps its height,
+   so a month never changes the popover's. */
 .dtf-cell {
+  height: 2.3rem;
   padding: 0;
   text-align: center;
 }
@@ -1489,28 +1564,6 @@ button.dtf-day.selected:active:not(:disabled) {
   width: auto;
 }
 
-.drp-months {
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 0.5rem 1.25rem;
-  justify-content: center;
-}
-
-.drp-months.single {
-  grid-template-columns: auto;
-}
-
-.drp-month {
-  display: grid;
-  gap: 0.5rem;
-  align-content: start;
-}
-
-/* The previous / next buttons keep their room on the months that do not carry them. */
-.drp-month .icon-btn.ghost {
-  visibility: hidden;
-}
-
 /* The days inside the range sit on a soft accent band that runs unbroken from cell to cell,
    rounded at its ends and at the week's edges; the two end days are filled with the accent. */
 .drp-cell.band {
@@ -1554,10 +1607,6 @@ button.dtf-day.selected:active:not(:disabled) {
 .drp-span {
   font-family: var(--mono);
   font-size: 0.9rem;
-}
-
-.time-range-legend {
-  color: var(--muted);
 }
 
 .filter-chips {
@@ -1989,4 +2038,40 @@ dialog.event-modal[open] {
   .event-modal-content {
     padding: 0.75rem;
   }
+}
+
+/* The smaller size of a filter bar: a little less type and padding; coarse pointers keep the room. */
+.compact select,
+.compact input:not([type="checkbox"]),
+.compact button:not(.dtf-day) {
+  font-size: 0.85rem;
+  padding: 0.2rem 0.5rem;
+}
+
+.compact .icon-btn {
+  padding: 0.2rem 0.35rem;
+}
+
+.compact .dtf-input {
+  width: 9.5rem;
+  font-size: 0.82rem;
+}
+
+.compact .sort,
+.compact .time-range-field {
+  font-size: 0.85rem;
+}
+
+@media (pointer: coarse) {
+  .compact select,
+  .compact input:not([type="checkbox"]),
+  .compact button:not(.dtf-day) {
+    min-height: 2.5rem;
+  }
+}
+
+/* The period or range in force wears the accent border. */
+.period-preset.active select,
+.time-range.active .dtf-input {
+  border-color: var(--accent);
 }
