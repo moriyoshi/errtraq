@@ -280,7 +280,7 @@ export function DateTimeField(props: {
         autocomplete="off"
         spellcheck={false}
         placeholder="YYYY-MM-DD HH:mm"
-        title="Also Dec 6, 2026 or 6 Dec (the latest such date when the year is left out), with a time such as 15:30 or 3:30 pm; a date alone takes the default time"
+        title="Also Dec 6, 2026, 6 Dec or 12/6 (month first; the latest such date when the year is left out), with a time such as 15:30 or 3:30 pm; a date alone takes the default time"
         aria-label={props["aria-label"]}
         value={draft()}
         onInput={(e) => typed(e.currentTarget.value)}

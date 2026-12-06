@@ -134,6 +134,9 @@ test("the date-time picker: keyboard navigation picks a day and a time", async (
   await field.fill("Jan 1 9:00");
   await field.blur();
   await expect(field).toHaveValue(`${new Date().getFullYear()}-01-01 09:00`);
+  await field.fill("1/1 3:00PM");
+  await field.blur();
+  await expect(field).toHaveValue(`${new Date().getFullYear()}-01-01 15:00`);
   await field.fill("2026-01-31 10:00");
   await range
     .getByRole("button", { name: /^Choose date, Last seen to/ })

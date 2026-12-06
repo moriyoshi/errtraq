@@ -269,7 +269,8 @@ function latestYear(
  * A date as people write it: `YYYY-MM-DD`, or with the month named, either way round:
  * `Dec 6, 2026`, `December 6 2026`, `6 Dec, 2026`, `6th December 2026` (a dot after an
  * abbreviation and the comma are optional; case does not matter). Given `today`, the year may be
- * left out (`Dec 6`, `6th December`) and is the latest one not after it (`latestYear`).
+ * left out (`Dec 6`, `6th December`, or in numbers month first: `12-06`, `12/6`) and is the
+ * latest one not after it (`latestYear`).
  */
 export function parseLooseDate(
   text: string,
@@ -278,6 +279,12 @@ export function parseLooseDate(
   const t = text.trim();
   const iso = parseDate(t);
   if (iso) return iso;
+  // Month and day in numbers, month first, without a year: `12-06`, `12/6`.
+  const numeric = /^(\d{1,2})[-/](\d{1,2})$/.exec(t);
+  if (numeric)
+    return today
+      ? latestYear(Number(numeric[1]), Number(numeric[2]), today)
+      : undefined;
   const day = String.raw`(\d{1,2})(?:st|nd|rd|th)?`;
   const month = String.raw`([a-z]+)\.?`;
   const year = String.raw`(?:,?\s+(\d{4}))?`;

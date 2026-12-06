@@ -304,8 +304,23 @@ describe("dates and times as text", () => {
     expect(parseTyped("Feb 29 10:00", { today: d(2028, 2, 28) })).toBe(
       "2024-02-29T10:00",
     );
+    // Month and day in numbers, month first.
+    expect(at("12-06 10:00")).toBe("2025-12-06T10:00");
+    expect(at("12/6 3:00PM")).toBe("2025-12-06T15:00");
+    expect(at("1/5, 9:30 am")).toBe("2026-01-05T09:30");
+    expect(parseTyped("1/5", { today, time: { hour: 0, minute: 0 } })).toBe(
+      "2026-01-05T00:00",
+    );
+    for (const bad of [
+      "13/1 10:00",
+      "2/30 10:00",
+      "0/5 10:00",
+      "12-6-26 10:00",
+    ])
+      expect(at(bad), bad).toBeUndefined();
     // Without today a year is required.
     expect(parseTyped("Dec 6 10:00")).toBeUndefined();
+    expect(parseTyped("12/6 10:00")).toBeUndefined();
   });
 
   it("rejects month names and times it cannot read", () => {
