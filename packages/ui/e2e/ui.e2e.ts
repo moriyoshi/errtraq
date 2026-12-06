@@ -548,6 +548,16 @@ test("filters the issue's events by environment, with removable chips and a peri
   await events.getByRole("button", { name: "Clear" }).click();
   await expect(page).not.toHaveURL(/[?&]q=/);
   await expect(rows).toHaveCount(3);
+  // A leading `!` in the value excludes what matches.
+  await key.selectOption("environment");
+  await value.fill("!e2e");
+  await add.click();
+  await expect(
+    events.getByRole("listitem").filter({ hasText: "!environment:e2e" }),
+  ).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await events.getByRole("button", { name: "Clear" }).click();
+  await expect(rows).toHaveCount(3);
   // A value the server would refuse (an unclosed list; `a*` is a valid wildcard now) is caught
   // before the request.
   await key.selectOption("release");

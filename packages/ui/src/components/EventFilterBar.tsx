@@ -3,11 +3,12 @@ import type { Tag } from "../api/schemas";
 import {
   type EventsSearch,
   type EventTerm,
-  escapeEventValue,
   formatEventTerms,
+  formatEventValue,
   MAX_EVENT_TERMS,
   parseEventTerms,
 } from "../lib/search";
+import { Icon } from "./Icons";
 import { PeriodFilter } from "./PeriodFilter";
 
 /** Event fields the server filters on besides tags. */
@@ -31,7 +32,6 @@ export function EventFilterBar(props: {
 }) {
   const [key, setKey] = createSignal("");
   const [value, setValue] = createSignal("");
-  const [exclude, setExclude] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
   const keys = createMemo(() => {
     const fromTags = (props.tags ?? []).map((t) => t.key);
@@ -43,17 +43,18 @@ export function EventFilterBar(props: {
   const full = () => props.terms.length >= MAX_EVENT_TERMS;
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
+    // The value is read as the query grammar reads `key:value`: a leading `!` excludes what
+    // matches, `*` wildcards, `[a,b]` lists, quotes. Plain text with spaces is quoted for the
+    // user. Say here what the server would reject.
     const text = value().trim();
-    if (!key() || !text) {
+    const negate = text.startsWith("!");
+    const body = negate ? text.slice(1).trimStart() : text;
+    if (!key() || !body) {
       setProblem("Pick a key and give a value.");
       return;
     }
-    // The value is read as the query grammar does: `*` wildcards, `[a,b]` lists, quotes. Plain text
-    // with spaces is quoted for the user. Say here what the server would reject.
-    const written = /^[["]/.test(text) || !/\s/.test(text) ? text : `"${text}"`;
-    const parsed = parseEventTerms(
-      `${exclude() ? "!" : ""}${key()}:${written}`,
-    );
+    const written = /^[["]/.test(body) || !/\s/.test(body) ? body : `"${body}"`;
+    const parsed = parseEventTerms(`${key()}:${negate ? "!" : ""}${written}`);
     const term = parsed?.length === 1 ? parsed[0] : undefined;
     if (!term) {
       setProblem("That value cannot be used in a filter.");
@@ -81,19 +82,12 @@ export function EventFilterBar(props: {
             {(k) => <option value={k}>{label(k)}</option>}
           </For>
         </select>
-        <label class="small">
-          <input
-            type="checkbox"
-            aria-label="Exclude matching events"
-            checked={exclude()}
-            onChange={(e) => setExclude(e.currentTarget.checked)}
-          />{" "}
-          Not
-        </label>
         <input
           aria-label="Filter value"
-          placeholder="value, 1.*, or [a,b]"
-          title="Use * as a wildcard and [a,b] for any of; \* is a literal star."
+          placeholder="value, 1.*, [a,b] or !value"
+          title={
+            'Use * as a wildcard, [a,b] for any of and a leading ! to exclude what matches. \\* is a literal star; quote a value that starts with ! ("!x").'
+          }
           list="event-filter-values"
           autocomplete="off"
           value={value()}
@@ -101,7 +95,7 @@ export function EventFilterBar(props: {
         />
         <datalist id="event-filter-values">
           <For each={suggestions()}>
-            {(v) => <option value={escapeEventValue(v.value)} />}
+            {(v) => <option value={formatEventValue(v.value)} />}
           </For>
         </datalist>
         <button type="submit" disabled={full()}>
@@ -121,11 +115,11 @@ export function EventFilterBar(props: {
                 <span class="mono">{formatEventTerms([term])}</span>
                 <button
                   type="button"
-                  class="link"
+                  class="chip-remove"
                   aria-label={`Remove filter ${formatEventTerms([term])}`}
                   onClick={() => props.onRemove(term)}
                 >
-                  ×
+                  <Icon name="close" />
                 </button>
               </li>
             )}

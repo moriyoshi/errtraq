@@ -63,13 +63,31 @@ describe("parseEventFilter", () => {
     ]);
   });
 
+  it("reads key:!value as the same negation as !key:value", () => {
+    for (const [short, long] of [
+      ["a:!b", "!a:b"],
+      ["a:!1.*", "!a:1.*"],
+      ['a:!"b c"', '!a:"b c"'],
+      ['a:![b,"c d"]', '!a:[b,"c d"]'],
+      ["a:!*", "!a:*"],
+    ])
+      expect(parseEventFilter(short as string)).toEqual(
+        parseEventFilter(long as string),
+      );
+    // A quoted value that starts with `!` stays a literal value.
+    expect(parseEventFilter('a:"!b"')).toEqual([{ key: "a", value: "!b" }]);
+  });
+
   it("rejects free text, bad keys, empties and malformed values with a message", () => {
     for (const text of [
       "boom",
       "environment:prod boom",
       "!",
       "!!a:b",
-      "a:!b",
+      "!a:!b",
+      "a:!!b",
+      "a:!",
+      "a:![]",
       "*:x",
       '"a":x',
       ":prod",
@@ -192,6 +210,8 @@ describe("matchesEventFilter patterns", () => {
     expect(matches("!release:*", event({ release: "" }))).toBe(true);
     expect(matches("!release:*")).toBe(false);
     expect(matches("!environment:staging release:1.* url:*cart")).toBe(true);
+    expect(matches("environment:!prod")).toBe(false);
+    expect(matches("level:![warning,fatal]")).toBe(true);
     expect(matches("!environment:staging release:2.*")).toBe(false);
   });
 

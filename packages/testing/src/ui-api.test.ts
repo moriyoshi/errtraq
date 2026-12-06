@@ -831,7 +831,8 @@ describe("issue events filter", () => {
       "boom",
       "environment:prod boom",
       "!boom",
-      "environment:!prod",
+      "!environment:!prod",
+      "environment:!!prod",
       "!!environment:prod",
       "*:x",
       "!*:x",
@@ -873,6 +874,7 @@ describe("issue events filter", () => {
     expect(await count("missing:*")).toBe(0);
     // Negation, wildcards and lists (see also "filters by negation, wildcards and lists").
     expect(await count("!environment:prod")).toBe(6);
+    expect(await count("environment:!prod")).toBe(6);
     expect(await count("browser:Fire*")).toBe(4);
     expect(await count("browser:[Firefox,Chrome]")).toBe(12);
     const ten = Array.from({ length: 10 }, (_, i) => `k${i}:v`).join(" ");

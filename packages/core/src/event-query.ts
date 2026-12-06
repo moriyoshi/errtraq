@@ -185,12 +185,14 @@ const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c);
 
 /**
  * The issue events `query=`, after Sentry's search syntax: space-separated terms (ANDed), each
- * `key:value` with an optional leading `!` (negation), where the value is
+ * `key:value` with an optional `!` (negation) before the key or the value (`!key:value` or
+ * `key:!value`, not both), where the value is
  * - a bare word or a double-quoted string (so it can hold spaces), either with `*` wildcards;
  * - or a list `[a,b,"c d"]`, any of (none of when negated).
- * Inside a value `\*` is a literal star, `\\` a backslash and, in quotes, `\"` a quote. Free text,
- * empty keys, values or list items, malformed lists and quotes, and limits exceeded (terms, list
- * items, pattern length) throw `UnsupportedQueryError`; nothing is ignored.
+ * A value that itself starts with `!` is quoted (`key:"!x"`). Inside a value `\*` is a literal
+ * star, `\\` a backslash and, in quotes, `\"` a quote. Free text, empty keys, values or list
+ * items, malformed lists and quotes, double negation, and limits exceeded (terms, list items,
+ * pattern length) throw `UnsupportedQueryError`; nothing is ignored.
  */
 export function parseEventFilter(text: string): EventFilterTerm[] {
   const fail = (why: string): never => {
@@ -260,6 +262,12 @@ export function parseEventFilter(text: string): EventFilterTerm[] {
     if (key.startsWith("!") || key.includes("*") || key.includes('"'))
       return fail(`malformed key in ${text.slice(start, colon + 1)}`);
     i = colon + 1;
+    // `key:!value` negates as `!key:value` does (one `!`, on either side).
+    const valueNegate = text[i] === "!";
+    if (valueNegate) {
+      if (negate) return fail(`double negation in ${text.slice(start, i + 1)}`);
+      i++;
+    }
     let value: string | string[];
     if (text[i] === "[") {
       const items: string[] = [];
@@ -292,7 +300,9 @@ export function parseEventFilter(text: string): EventFilterTerm[] {
     } else {
       value = bare("");
       if (value.startsWith("!"))
-        return fail(`negation in ${text.slice(start, i)} (write !key:value)`);
+        return fail(
+          `double negation in ${text.slice(start, i)} (quote a value that starts with !)`,
+        );
       if (value.includes('"'))
         return fail(`malformed term ${text.slice(start, i)}`);
     }
@@ -300,7 +310,11 @@ export function parseEventFilter(text: string): EventFilterTerm[] {
       return fail(`malformed term ${text.slice(start, i + 1)}`);
     const term = text.slice(start, i);
     if (typeof value === "string") value = pattern(value, term);
-    terms.push({ key, value, ...(negate ? { negate } : {}) });
+    terms.push({
+      key,
+      value,
+      ...(negate || valueNegate ? { negate: true } : {}),
+    });
     if (terms.length > EVENT_QUERY_MAX_TERMS)
       return fail(`more than ${EVENT_QUERY_MAX_TERMS} terms`);
   }

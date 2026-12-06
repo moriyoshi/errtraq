@@ -113,11 +113,26 @@ describe("issue events filter search", () => {
     expect(term?.value).toBe("a\\*b");
   });
 
+  it("reads key:!value as the same negation as !key:value", () => {
+    for (const [short, long] of [
+      ["a:!b", "!a:b"],
+      ["a:!1.*", "!a:1.*"],
+      ['a:!"b c"', '!a:"b c"'],
+      ["a:![b,c]", "!a:[b,c]"],
+    ])
+      expect(parseEventTerms(short as string)).toEqual(
+        parseEventTerms(long as string),
+      );
+    expect(parseEventTerms('a:"!b"')).toEqual([{ key: "a", value: "!b" }]);
+  });
+
   it("rejects what the server would reject", () => {
     for (const text of [
       "boom",
       "!a",
-      "a:!b",
+      "!a:!b",
+      "a:!!b",
+      "a:!",
       "!!a:b",
       "*:b",
       "a:[b,c",

@@ -1374,6 +1374,31 @@ button.link.tag-value.active {
   font-size: 0.82rem;
 }
 
+/* The chip's remove control: a round target the size of the chip's line, shaded on hover like
+   every button. */
+button.chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: -0.3rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+}
+
+button.chip-remove:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+button.chip-remove .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
 /*
  * The virtualized list: every row is one line of a fixed height (EVENT_ROW_HEIGHT in issue.tsx),
  * so the spacer rows can stand in for the rows that are not rendered.

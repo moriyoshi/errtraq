@@ -106,6 +106,14 @@ export function escapeEventValue(literal: string): string {
   return literal.replace(/[\\*]/g, "\\$&");
 }
 
+/**
+ * A literal value (a facet value, say) as the filter box's value expression: escaped, and quoted
+ * when it would otherwise read as something else (a leading `!` or `[`, whitespace, a quote).
+ */
+export function formatEventValue(literal: string): string {
+  return formatPattern(escapeEventValue(literal), false);
+}
+
 /** Whether two terms filter alike (arrays by item). */
 export function sameEventTerm(a: EventTerm, b: EventTerm): boolean {
   const same =
@@ -226,6 +234,12 @@ function readTerms(text: string): EventTerm[] {
     const key = text.slice(i, colon);
     if (!key || /^!|[*"]/.test(key)) fail();
     i = colon + 1;
+    // `key:!value` negates as `!key:value` does (one `!`, on either side).
+    const valueNegate = text[i] === "!";
+    if (valueNegate) {
+      if (negate) fail();
+      i++;
+    }
     let value: string | string[];
     if (text[i] === "[") {
       const items: string[] = [];
@@ -252,7 +266,11 @@ function readTerms(text: string): EventTerm[] {
       if (value.startsWith("!") || value.includes('"')) fail();
     }
     if (i < text.length && !space(text[i])) fail();
-    terms.push({ key, value, ...(negate ? { negate } : {}) });
+    terms.push({
+      key,
+      value,
+      ...(negate || valueNegate ? { negate: true } : {}),
+    });
     if (terms.length > MAX_EVENT_TERMS) fail();
   }
   return terms;
