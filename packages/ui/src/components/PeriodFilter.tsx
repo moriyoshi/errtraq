@@ -7,6 +7,7 @@ import {
 } from "../lib/search";
 import { instantOfZonedInput, zonedInputValue } from "../lib/time";
 import { timeZone } from "../lib/time-settings";
+import { DateTimeField } from "./DateTimeField";
 
 /**
  * Absolute bounds, entered as wall times in the chosen display time zone and kept as ISO 8601
@@ -47,30 +48,33 @@ export function TimeRangeFilter(props: {
     setProblem(null);
     props.onApply({ ...(start ? { start } : {}), ...(end ? { end } : {}) });
   };
+  const now = () => zonedInputValue(new Date().toISOString(), timeZone());
   const active = () => props.start !== undefined || props.end !== undefined;
   return (
     <form class="time-range" aria-label={props.legend} onSubmit={apply}>
       <Show when={props.titled}>
         <span class="time-range-legend">{props.legend}</span>
       </Show>
-      <label>
-        From
-        <input
-          type="datetime-local"
+      <div class="time-range-field">
+        <span>From</span>
+        <DateTimeField
           aria-label={`${props.legend} from`}
           value={from()}
-          onInput={(e) => setFrom(e.currentTarget.value)}
+          onInput={setFrom}
+          now={now}
         />
-      </label>
-      <label>
-        To
-        <input
-          type="datetime-local"
+      </div>
+      <div class="time-range-field">
+        <span>To</span>
+        {/* A picked day ends at 23:59 here, so "to that day" takes the whole day in. */}
+        <DateTimeField
           aria-label={`${props.legend} to`}
           value={to()}
-          onInput={(e) => setTo(e.currentTarget.value)}
+          onInput={setTo}
+          now={now}
+          defaultTime={{ hour: 23, minute: 59 }}
         />
-      </label>
+      </div>
       <span
         class="muted small"
         title="Times are read in the time zone chosen in the header"

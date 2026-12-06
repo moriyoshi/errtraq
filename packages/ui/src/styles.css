@@ -1343,11 +1343,133 @@ button.link.tag-value.active {
   gap: 0.4rem 0.75rem;
 }
 
-.time-range label {
+.time-range-field {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   color: var(--muted);
+}
+
+/* Date-time field: a monospace text entry beside a calendar button; the popover hangs below. */
+.dtf {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.dtf-input {
+  width: 10.5rem;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+}
+
+.dtf-popover {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 30;
+  width: 18.5rem;
+  max-width: calc(100vw - 1rem);
+  box-sizing: border-box;
+  padding: 0.6rem;
+  display: grid;
+  gap: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.dtf-popover.above {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+.dtf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dtf-title {
+  font-weight: 600;
+}
+
+.dtf-grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dtf-weekday {
+  padding: 0.25rem 0;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.dtf-cell {
+  padding: 0;
+  text-align: center;
+}
+
+button.dtf-day {
+  width: 2.3rem;
+  height: 2.3rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+button.dtf-day.outside {
+  color: var(--muted);
+}
+
+/* Today wears a ring; the picked day fills with the accent. */
+button.dtf-day.today {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+button.dtf-day.selected {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+button.dtf-day.selected:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+button.dtf-day.selected:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 78%, var(--ink));
+}
+
+.dtf-time {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.dtf-time input {
+  width: 3rem;
+  text-align: center;
+  font-family: var(--mono);
+}
+
+.dtf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .time-range-legend {
