@@ -1,0 +1,229 @@
+---
+title: Rules
+description: Create, edit and delete alert rules in the web UI and through the Sentry-shaped rules API.
+---
+
+A rule says when to fire and which channels to notify. Rules belong to a project (up to 20 per project, 16 KiB in all) and
+can only name channels that the stack defines, see [Channels](/docs/alerts/channels).
+
+## In the web UI
+
+Open a project's settings and find **Alert rules**. You need a token with `event:read` and `alerts:read` to see the rules, and
+`event:write` and `alerts:write` to change them; the page says which one is missing. If the stack has no `alerts` section the page tells you to define
+`alerts.channels`.
+
+| Field | Meaning |
+| --- | --- |
+| Name | Up to 100 characters. |
+| Fires when | A new issue is created, a resolved issue comes back, an issue is resolved, or an issue is seen more than N times in an interval (`1m`, `5m`, `15m`, `1h` or `1d`). |
+| Minimum level | Fire only for events at or above this level. |
+| Environment | Fire only for this environment. Empty means any. |
+| Notify at most once per issue every | The throttle, from 1 to 43200 minutes (30 days). |
+| Send to | One or more channels, shown with their type. At least one is required. |
+| Enabled | A disabled rule never fires. |
+
+Filters the form cannot show (tags, releases, several environments, a minimum issue age, a non-contiguous set of levels)
+are listed under "Kept as they are" and are carried through unchanged when you save. Set them through the API. The UI
+does not show `lastTriggered` yet.
+
+## Through the API
+
+The routes are a Sentry-shaped subset of the legacy issue alert rules endpoints, so existing clients and the Terraform
+provider can send the same bodies. Send a Bearer token (see [Signing in](/docs/auth)); the examples use `$TOKEN`. The Scope column is the alerts scope; every
+read also needs `event:read` and every change `event:write`, which the API checks first.
+
+| Route | Scope | Does |
+| --- | --- | --- |
+| `GET /api/0/projects/{org}/{project}/rules/` | `alerts:read` | List the rules. |
+| `GET /api/0/projects/{org}/{project}/rules/{id}/` | `alerts:read` | Read one rule. |
+| `GET /api/0/projects/{org}/{project}/rules/configuration/` | `alerts:read` | The supported condition, filter and action ids, the channels (name and type, never the reference) and the limits. |
+| `POST /api/0/projects/{org}/{project}/rules/` | `alerts:write` | Create a rule. The server mints the id. Answers `201`. |
+| `PUT /api/0/projects/{org}/{project}/rules/{id}/` | `alerts:write` | Replace a rule. |
+| `DELETE /api/0/projects/{org}/{project}/rules/{id}/` | `alerts:write` | Delete a rule. Answers `204`. |
+
+Without an `alerts` stack section every route answers `501`.
+
+### Versions: `ETag` and `If-Match`
+
+A write replaces the project's whole rule set, so the set has one version. Every rules response carries it as an `ETag`
+(for example `"3"`). **Every write must send it back as `If-Match`.**
+
+| Status | Meaning |
+| --- | --- |
+| `428` | `If-Match` is missing. |
+| `409` | The rules changed since you read them. Read again and retry. |
+
+Two writers from the same version cannot both win: the loser gets the `409`.
+
+### Create a rule
+
+First read the version and the channel names:
+
+```sh
+curl -si -H "Authorization: Bearer $TOKEN" \
+  https://errtraq.example.com/api/0/projects/acme/web/rules/ | grep -i '^etag'
+# etag: "0"
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  https://errtraq.example.com/api/0/projects/acme/web/rules/configuration/
+```
+
+Then create a rule that notifies the `ops` channel about new production issues of level `error` or higher, at most once an
+hour per issue:
+
+```sh
+curl -s -X POST https://errtraq.example.com/api/0/projects/acme/web/rules/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'If-Match: "0"' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "New production errors",
+    "status": "active",
+    "frequency": 60,
+    "environment": "production",
+    "conditions": [
+      { "id": "sentry.rules.conditions.first_seen_event.FirstSeenEventCondition" }
+    ],
+    "filters": [
+      { "id": "sentry.rules.filters.level.LevelFilter", "match": "gte", "level": "40" }
+    ],
+    "actions": [
+      { "id": "sentry.rules.actions.notify_event_service.NotifyEventServiceAction", "service": "ops" }
+    ]
+  }'
+```
+
+The response is the rule as the API shows it (`201`, with the new `ETag`):
+
+```json
+{
+  "id": "r_8hK2",
+  "name": "New production errors",
+  "status": "active",
+  "conditions": [
+    { "id": "sentry.rules.conditions.first_seen_event.FirstSeenEventCondition" }
+  ],
+  "filters": [
+    { "id": "sentry.rules.filters.level.LevelFilter", "match": "gte", "level": "40" }
+  ],
+  "actions": [
+    {
+      "id": "sentry.rules.actions.notify_event_service.NotifyEventServiceAction",
+      "service": "ops"
+    }
+  ],
+  "actionMatch": "all",
+  "filterMatch": "all",
+  "frequency": 60,
+  "environment": "production",
+  "owner": null,
+  "projects": ["web"],
+  "createdBy": null,
+  "snooze": false,
+  "lastTriggered": null
+}
+```
+
+### Update and delete
+
+`PUT` takes the same body as `POST` and replaces the rule. Read-only fields of the response (`id`, `dateCreated`,
+`createdBy`, `projects`, `snooze`, `lastTriggered`, `errtraq`) may be sent back and are ignored, so you can edit the JSON
+you read.
+
+```sh
+curl -s -X PUT https://errtraq.example.com/api/0/projects/acme/web/rules/r_8hK2/ \
+  -H "Authorization: Bearer $TOKEN" -H 'If-Match: "1"' -H 'Content-Type: application/json' \
+  -d '{ "name": "New production errors", "status": "disabled", "frequency": 60,
+        "environment": "production",
+        "conditions": [{ "id": "sentry.rules.conditions.first_seen_event.FirstSeenEventCondition" }],
+        "filters": [],
+        "actions": [{ "id": "sentry.rules.actions.notify_event_service.NotifyEventServiceAction", "service": "ops" }] }'
+
+curl -s -X DELETE https://errtraq.example.com/api/0/projects/acme/web/rules/r_8hK2/ \
+  -H "Authorization: Bearer $TOKEN" -H 'If-Match: "2"'
+```
+
+### Request fields
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | 1 to 100 characters. |
+| `frequency` | yes | The throttle in minutes, from 1 to 43200: the rule notifies at most once per issue in that time. |
+| `conditions` | yes | Exactly one condition, see below. |
+| `actions` | yes | At least one `NotifyEventServiceAction`; `service` is a channel name. At most 8, no duplicates. |
+| `filters` | no | A list of filters, see below. |
+| `status` | no | `active` (default) or `disabled`. |
+| `environment` | no | One environment, up to 64 characters. |
+| `actionMatch`, `filterMatch` | no | `all`. `actionMatch` may also be `any`, because a rule has one condition. |
+| `owner` | no | Must be `null`: rules have no owner. |
+
+An unknown field, condition id, filter id or channel answers `400` and lists the supported values.
+
+### Conditions
+
+| Condition id | Trigger | Parameters |
+| --- | --- | --- |
+| `sentry.rules.conditions.first_seen_event.FirstSeenEventCondition` | `new-issue` | None. |
+| `sentry.rules.conditions.regression_event.RegressionEventCondition` | `regression` | None. |
+| `sentry.rules.conditions.event_frequency.EventFrequencyCondition` | `frequency` | `value` (0 to 999999) and `interval` (`<n>m`, `<n>h` or `<n>d`, from `1m` to `1d`). It fires when the count is **more than** `value`, so it fires once, on event `value + 1`. |
+| `errtraq.rules.conditions.resolved.ResolvedIssueCondition` | `resolved` | None. Errtraq's own id: Sentry has no such condition. |
+
+### Filters
+
+Each filter id may appear once, except `TaggedEventFilter` (once per tag key). Filters are combined with AND.
+
+| Filter id | Parameters |
+| --- | --- |
+| `sentry.rules.filters.level.LevelFilter` | `match`: `eq`, `gte` or `lte`; `level`: `"10"` debug, `"20"` info, `"30"` warning, `"40"` error, `"50"` fatal. |
+| `sentry.rules.filters.age_comparison.AgeComparisonFilter` | `comparison_type: "older"`, `value`, `time`: `minute`, `hour`, `day` or `week`. The issue must be older than that. |
+| `sentry.rules.filters.tagged_event.TaggedEventFilter` | `key`, `match: "eq"`, `value`. Up to 10 tags. |
+| `errtraq.rules.filters.levels.LevelsFilter` | `levels`: a list of level names. For sets `LevelFilter` cannot say. |
+| `errtraq.rules.filters.environments.EnvironmentsFilter` | `environments`: a list. Use it instead of the top-level `environment` for several. |
+| `errtraq.rules.filters.releases.ReleasesFilter` | `releases`: a list. |
+
+Lists hold up to 20 values. A `resolved` rule has no event, so it accepts only level and age filters; environments,
+releases and tags answer `400`.
+
+### Frequency example
+
+Notify `ops` and the `hook` webhook when one issue gets more than 100 events in 15 minutes, and stay quiet for that issue
+for 6 hours:
+
+```json
+{
+  "name": "Spike",
+  "frequency": 360,
+  "conditions": [
+    {
+      "id": "sentry.rules.conditions.event_frequency.EventFrequencyCondition",
+      "value": 100,
+      "interval": "15m"
+    }
+  ],
+  "filters": [],
+  "actions": [
+    { "id": "sentry.rules.actions.notify_event_service.NotifyEventServiceAction", "service": "ops" },
+    { "id": "sentry.rules.actions.notify_event_service.NotifyEventServiceAction", "service": "hook" }
+  ]
+}
+```
+
+Because this rule names two channels, a retry on one repeats the message on the other. See
+[delivery semantics](/docs/alerts#delivery-semantics).
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Rules per project | 20 |
+| Serialized rules | 16 KiB |
+| Request body | 64 KiB |
+| Channels per rule | 8 |
+| Name | 100 characters |
+| Throttle | 1 minute to 30 days |
+| Frequency window | 1 minute to 1 day |
+| Values per list filter | 20 |
+| Tags per rule | 10 |
+
+A rule that names a channel the stack has since removed does not block writes to other rules, and you can still edit or
+delete it. It does not deliver to the missing channel.

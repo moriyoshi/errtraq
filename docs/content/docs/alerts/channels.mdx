@@ -1,0 +1,189 @@
+---
+title: Channels
+description: Define alert destinations in the stack's alerts.channels setting, and point their secrets at the platform's secret store.
+---
+
+A channel is a named destination: a webhook, a Slack, Discord or Teams incoming webhook. Channels are defined by the
+operator in the stack, and rules choose among them by name. The destination URL is a secret, so the stack holds only a
+**reference** to it, never the URL.
+
+Alerts need a platform that can run the notifier: standalone, AWS Lambda, Cloud Run, Cloudflare Workers and Kubernetes
+all can. The stack must also give the notifier its role; the platform adds it for you on function platforms.
+
+## The `alerts` setting
+
+```ts
+alerts: {
+  channels: {
+    ops: { type: "slack", urlRef: "ERRTRAQ_SECRET_ALERTS_OPS" },
+    hook: {
+      type: "webhook",
+      urlRef: "ERRTRAQ_SECRET_ALERTS_HOOK",
+      signingSecretRef: "ERRTRAQ_SECRET_ALERTS_HOOK_SIGNING",
+    },
+  },
+},
+```
+
+| Setting | Required | Meaning |
+| --- | --- | --- |
+| `channels` | yes | A map from channel name to channel. From 1 to 32 channels. |
+| `channels.<name>.type` | yes | `webhook`, `slack`, `discord` or `teams`. |
+| `channels.<name>.urlRef` | yes | The identifier of the secret that holds the destination URL. |
+| `channels.<name>.signingSecretRef` | no | The identifier of the secret that signs the body. A `webhook` channel only. |
+| `lastTriggered` | no | `"when-reachable"` (default) or `"always"`. Only matters when the durable KV lives in a VPC. See [Alert delivery](/docs/concepts/alerts#when-a-rule-last-fired). |
+
+The schema is strict: unknown fields are rejected.
+
+### Validation rules
+
+`errtraq validate --stack <file>` reports these with their paths.
+
+- A channel name starts with a lower-case letter and has up to 32 lower-case letters, digits, `_` or `-`.
+- `urlRef` and `signingSecretRef` are 1 to 512 characters, with no whitespace or control characters.
+- A reference that looks like a URL (`https://...`) is rejected: "the destination URL is a secret and is never written in the
+  stack".
+- `signingSecretRef` on any type but `webhook` is rejected: "Only a webhook channel can sign its body".
+- The reference must match what the platform reads (the table below). Names the platform reserves are refused.
+- A stack with `alerts` on a platform that cannot run the notifier is rejected, not ignored. So is a `notifier` role without
+  `alerts`, and `features.notifications` without `alerts`.
+- On a function platform the `notifications` queue must be its own (a per-topic queue); a shared queue is rejected.
+
+A rule may name at most 8 channels. A channel that a rule names but the stack no longer defines is not delivered: Errtraq
+logs `Alert channel is not defined in the stack` and delivers to the rest.
+
+### The destination URL policy
+
+Whatever the secret holds, the notifier checks it on every send and refuses anything else:
+
+- the scheme is `https`, with no user name or password;
+- the host is not an IP literal, not `localhost`, not a cloud metadata host, and does not end in `.local`, `.internal`,
+  `.localhost`, `.localdomain`, `.intranet` or `.home.arpa`;
+- the host has at least one dot;
+- redirects are never followed (a 3xx is a permanent failure).
+
+A refusal is logged as `reason: "policy"` without the URL. The sender waits at most 5 seconds for the response headers and
+sends at most 64 KiB (28 KiB for Teams).
+
+## Where the references point
+
+The notifier reads each reference through the platform's secret source, and it is the only role that can: on function
+platforms only the `notifier` function is granted the secrets. Leading and trailing whitespace of a URL secret is trimmed.
+
+| Platform | The reference is | You create the secret |
+| --- | --- | --- |
+| Standalone | The name of an environment variable (`^[A-Za-z_][A-Za-z0-9_]*$`). | Export it in the process environment. |
+| AWS Lambda | A Secrets Manager secret ARN, including its 6-character suffix. | `aws secretsmanager create-secret`; the secret is a plain string. |
+| Cloud Run | A Secret Manager name, `projects/<project>/secrets/<id>`, optionally `/versions/<n\|latest>`. | `gcloud secrets create`. |
+| Cloudflare Workers | A Worker secret name: a letter, then letters, digits and `_`, up to 64 characters. | `wrangler secret put` on the `notifier` Worker. |
+| Kubernetes | A Secret key, delivered as an environment variable: upper case letters, digits and `_`, starting with a letter. | Add the key to the Secret the chart reads. |
+
+Terraform never holds a value. The stack names the reference, you store the URL there, and the platform's infrastructure
+grants the notifier read access to exactly those identifiers.
+
+<br />
+
+**Standalone.** Set the variables before starting Errtraq:
+
+```sh
+export ERRTRAQ_SECRET_ALERTS_OPS='https://hooks.slack.com/services/T000/B000/XXXX'
+export ERRTRAQ_SECRET_ALERTS_HOOK='https://alerts.example.com/errtraq'
+export ERRTRAQ_SECRET_ALERTS_HOOK_SIGNING="$(openssl rand -hex 32)"
+```
+
+**AWS Lambda.** The ARN comes back from the command; put it in `urlRef`:
+
+```sh
+aws secretsmanager create-secret --name errtraq/alerts-ops \
+  --secret-string 'https://hooks.slack.com/services/T000/B000/XXXX' \
+  --query ARN --output text
+```
+
+**Cloud Run.**
+
+```sh
+printf %s 'https://hooks.slack.com/services/T000/B000/XXXX' | \
+  gcloud secrets create errtraq-alerts-ops --data-file=-
+# urlRef: "projects/my-project/secrets/errtraq-alerts-ops"
+```
+
+**Cloudflare Workers.** After `terraform apply`, set each binding on the notifier Worker only. The `secret_names` output
+lists the bindings for every Worker. See [build and apply](/docs/cloudflare/build-and-apply).
+
+```sh
+# Workers are named <stack>-<function id>; `terraform output script_names` lists them.
+wrangler secret put ERRTRAQ_SECRET_ALERTS_OPS --name <stack>-<notifier function id>
+```
+
+**Kubernetes.** The reference is the key of the Secret and the name of the environment variable in the notifier pod. The
+generated chart `README.md` lists the keys and the workloads that receive them. See [Kubernetes](/docs/kubernetes).
+
+```sh
+# The chart reads <stackName>-secrets unless secrets.defaultSecretName or secrets.refs says otherwise.
+kubectl create secret generic <stackName>-secrets \
+  --from-literal=ERRTRAQ_SECRET_ALERTS_OPS='https://hooks.slack.com/services/T000/B000/XXXX'
+```
+
+To rotate a destination, replace the secret's value. The notifier reads secrets per send and caches them for one
+invocation, so a long-lived process may need a restart on platforms that deliver the value as an environment variable.
+See [Rotating keys and secrets](/docs/runbook/rotating-keys-and-secrets).
+
+## An example stack
+
+A stack with a Slack channel for people and a signed webhook for a pager integration, on Cloudflare Workers:
+
+```ts
+export default defineStack({
+  name: "cloudflare-alerts",
+  platform: cloudflare({
+    accountId: ACCOUNT_ID,
+    exposure,
+    publicIngestUrl: variable("public_ingest_url"),
+    // Reaches the notifier too, so messages carry issue links.
+    publicApiUrl: "https://errtraq.example.com",
+  }),
+  store: d1Store({ accountId: ACCOUNT_ID }),
+  queue: cloudflareQueue({ accountId: ACCOUNT_ID, mode: "per-topic" }),
+  blob: r2Blob({ accountId: ACCOUNT_ID }),
+  kv: d1Kv({ accountId: ACCOUNT_ID }),
+  alerts: {
+    channels: {
+      ops: { type: "slack", urlRef: "ERRTRAQ_SECRET_ALERTS_OPS" },
+      hook: {
+        type: "webhook",
+        urlRef: "ERRTRAQ_SECRET_ALERTS_HOOK",
+        signingSecretRef: "ERRTRAQ_SECRET_ALERTS_HOOK_SIGNING",
+      },
+    },
+  },
+});
+```
+
+The same channels on AWS Lambda use ARNs:
+
+```ts
+alerts: {
+  channels: {
+    ops: {
+      type: "slack",
+      urlRef:
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:errtraq/alerts-ops-AbCdEf",
+    },
+  },
+},
+```
+
+The example stacks `stacks/cloudflare-alerts.ts`, `stacks/aws-dynamodb-alerts.ts` and `stacks/local-oidc.ts` in the
+repository show each platform.
+
+## Network and VPC
+
+The notifier calls the channel hosts, so it needs outbound internet access. A function attached to a VPC loses it without
+a NAT gateway (Cloud NAT on Cloud Run with `vpcEgress: "all-traffic"`). The Lambda Terraform module does not create the
+NAT for you.
+
+## Next
+
+- [Slack, Discord and Teams](/docs/alerts/slack-discord-teams): get the URL.
+- [Webhook payload and signatures](/docs/alerts/webhooks): receive and verify.
+- [Rules](/docs/alerts/rules): choose which channels a rule notifies.

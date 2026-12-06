@@ -1,0 +1,109 @@
+---
+title: Alerts overview
+description: What fires an alert in Errtraq, where it goes, how delivery behaves and how to troubleshoot it.
+---
+
+Errtraq can notify a webhook, Slack, Discord or Microsoft Teams when an issue needs attention. You set it up in three
+steps, and each has its own page.
+
+1. **Define channels** in the stack: the destinations. See [Channels](/docs/alerts/channels) and
+   [Slack, Discord and Teams](/docs/alerts/slack-discord-teams).
+2. **Create rules** per project: when to fire and which channels to notify. See [Rules](/docs/alerts/rules).
+3. **Receive** the message. A generic webhook gets a signed JSON body, see
+   [Webhook payload and signatures](/docs/alerts/webhooks).
+
+For the design behind delivery, see the concept page [Alert delivery](/docs/concepts/alerts).
+
+## What fires an alert
+
+A rule has one trigger. The role that records an event (or the API, for a status change) evaluates the project's enabled
+rules and publishes one message per rule that fires.
+
+| Trigger | Fires when |
+| --- | --- |
+| `new-issue` | An event creates a new issue. |
+| `regression` | An event reopens an issue that was resolved. |
+| `resolved` | An issue's status changes to `resolved`. |
+| `frequency` | An issue receives `events` events inside a fixed window of `windowSec` seconds. It fires once, on the event that reaches the count. |
+
+A rule can narrow this with filters: event levels, environments, releases, tags, and a minimum issue age. A `resolved`
+rule has no event, so only the level and the minimum age apply.
+
+Two things hold back a firing rule:
+
+- **Throttle.** A rule notifies at most once per issue every `throttleSec` seconds (from 60 seconds to 30 days). In the
+  API and the UI this is the rule's `frequency`, in minutes.
+- **Ignored issues.** A `frequency` or `regression` rule neither fires nor counts for an issue whose status is `ignored`.
+
+A redelivered event (one the store already holds) fires nothing.
+
+## What gets notified
+
+Each channel of the rule receives one message with the trigger, the project, the issue (title, level, culprit, event
+count), and the event's environment and release when there is one. Links to the issue are included when the stack gives
+the deployment's public URL (`publicApiUrl` on the function platforms). A webhook gets a JSON body; Slack, Discord and
+Teams get a short text summary. See the [payload](/docs/alerts/webhooks) and
+[what each service shows](/docs/alerts/slack-discord-teams#what-the-message-looks-like).
+
+## Scopes
+
+The rules API checks two scopes on every call: the API-wide one (`event:read` for a read, `event:write` for a change)
+and an alerts scope, which no other scope implies:
+
+| Call | Needs |
+| --- | --- |
+| List and read rules, and `rules/configuration/` | `event:read` and `alerts:read` |
+| Create, update and delete rules | `event:write` and `alerts:write` |
+
+Grant them in the stack's auth grants; see [Scopes and grants](/docs/auth/scopes-and-grants). The web UI shows the rules under the project's
+settings, and tells you when your token lacks a scope.
+
+## Delivery semantics
+
+- **At least once.** An alert can arrive more than once and is not lost between a send and its acknowledgement. The
+  header `X-Errtraq-Delivery` is the same on every repeat; receivers can use it to deduplicate.
+- **What is retried.** A 429 (honouring `Retry-After`, up to 900 seconds, where the queue can delay), a 5xx, a timeout
+  after 5 seconds, a network error, or a secret that cannot be read. The queue's own delivery attempts apply: 5 on AWS SQS
+  by default, `maxDeliveryAttempts` on Pub/Sub and Cloudflare.
+- **What is not retried.** A 3xx (redirects are never followed), any other 4xx, a destination the URL policy refuses and a
+  body that is too large are logged as a permanent failure and acknowledged.
+- **Several channels.** One fired rule is one message. When any channel needs a retry the whole message is retried, so the
+  channels that already accepted it can receive it again. Put a flaky channel in a rule of its own.
+- **A lost alert is possible in one window.** If the process crashes after an event is stored and before the notification
+  is published, that alert is lost: a redelivered event finds the event stored and sees no transition. There is no
+  transactional outbox yet (a later milestone). Errtraq logs a failed publish, and does not fail ingestion for it.
+- **Rule removed in the meantime.** A queued message whose rule was deleted or disabled, or whose issue is gone, is dropped
+  quietly.
+
+## Troubleshooting
+
+Logs carry the rule id, the project id, the channel name and the failure class. They never contain the destination URL,
+a secret or a response body.
+
+| Log message | Level | Meaning and fix |
+| --- | --- | --- |
+| `Alert delivered` | info | The channel answered 2xx. |
+| `Alert delivery will be retried` | warn | A transient failure (`reason`: `rate-limited`, `server-error`, `timeout`, `network`). Nothing to do unless it keeps repeating. |
+| `Alert delivery failed permanently` | error | `reason` is `policy` (the URL is not https, is an IP literal, a `localhost` or `.internal` name, or has credentials), `redirect`, `client-error` (for example a revoked Slack webhook returns 404) or `too-large`. Fix the secret value; the alert is not retried. |
+| `Alert secret could not be read` | warn | The secret does not exist, or the notifier has no access to it. It is retried. Check the reference and the grant, see [Channels](/docs/alerts/channels#where-the-references-point). |
+| `Alert channel is not defined in the stack` | warn | A rule names a channel that the stack no longer defines. Edit the rule. |
+| `Dropped a malformed notification` | warn | A message that is not an alert. It is dropped. |
+| `Alert evaluation failed` | error | Publishing the notification failed. This alert is lost, see above. |
+| `Alert last-fired time could not be recorded` | warn | Only the `lastTriggered` display value is affected. |
+
+Messages that the queue gives up on land in the `notifications` dead-letter queue. Nothing reads it by itself; the
+platform alarms on it and `errtraq queue replay-dlq` replays it. See
+[Dead-letter queues](/docs/runbook/dead-letter-queues).
+
+Other things to check when nothing arrives:
+
+- The rule is `active` and names at least one channel.
+- The stack has an `alerts` section. Without it the rules API answers `501`.
+- The notifier can reach the internet. A function attached to a VPC needs a NAT gateway (Cloud NAT on Cloud Run with
+  `vpcEgress: "all-traffic"`).
+- The throttle: a rule that fired for an issue stays quiet for that issue until `throttleSec` has passed.
+- `lastTriggered` on the rule (in `GET .../rules/`) shows when it last delivered. See
+  [Alert delivery](/docs/concepts/alerts#when-a-rule-last-fired).
+
+Errtraq has no "send a test notification" call. To test a channel, create a `new-issue` rule that names only that channel
+and send an event for a new issue.

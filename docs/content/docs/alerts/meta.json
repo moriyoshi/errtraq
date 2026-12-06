@@ -1,0 +1,4 @@
+{
+  "title": "Alerts",
+  "pages": ["index", "channels", "slack-discord-teams", "webhooks", "rules"]
+}

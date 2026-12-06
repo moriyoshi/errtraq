@@ -12,6 +12,8 @@
     "stack-config",
     "---Signing in---",
     "auth",
+    "---Alerts---",
+    "alerts",
     "---Deploying---",
     "aws",
     "gcp",

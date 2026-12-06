@@ -1,0 +1,80 @@
+---
+title: Slack, Discord and Teams
+description: Create an incoming webhook in Slack, Discord or Microsoft Teams, connect it to an Errtraq channel, and see what the message looks like.
+---
+
+For each service you create an incoming webhook, store its URL as a secret, and name the secret in a channel. The
+[Channels](/docs/alerts/channels) page covers the stack and the secret stores; this page covers the service side.
+
+The URL of each webhook is a credential: anyone who has it can post to the destination. Never write it in the stack, a
+rule or a ticket. If it leaks, delete the webhook at the service and create another.
+
+## Slack
+
+1. Create a Slack app (or open one) at `api.slack.com/apps` and turn on **Incoming Webhooks**.
+2. Choose **Add New Webhook to Workspace** and pick the channel.
+3. Copy the URL, which looks like `https://hooks.slack.com/services/T.../B.../...`.
+4. Store it in the secret that `urlRef` names.
+
+```ts
+ops: { type: "slack", urlRef: "ERRTRAQ_SECRET_ALERTS_OPS" },
+```
+
+Errtraq posts `{"text": "..."}`, with `&`, `<` and `>` escaped so a title cannot form a link or a mention. A webhook posts
+to the channel it was created for.
+
+## Discord
+
+1. Open the channel's settings, then **Integrations**, then **Webhooks**, and choose **New Webhook**.
+2. Copy the webhook URL, which looks like `https://discord.com/api/webhooks/<id>/<token>`.
+3. Store it in the secret that `urlRef` names.
+
+```ts
+ops: { type: "discord", urlRef: "ERRTRAQ_SECRET_ALERTS_DISCORD" },
+```
+
+Errtraq posts `{"content": "...", "allowed_mentions": {"parse": []}}`. The empty `allowed_mentions` means an event title
+or tag value can never ping `@everyone` or a role. The content is cut to Discord's limit of 2000 characters.
+
+## Microsoft Teams
+
+Teams uses a **Workflows** webhook (Power Automate), the replacement of the retired Office 365 connectors.
+
+1. In the channel, open **Workflows** (from the channel's `...` menu) and choose a template such as **Post to a channel
+   when a webhook request is received**.
+2. Finish the setup and copy the generated URL.
+3. Store it in the secret that `urlRef` names.
+
+```ts
+oncall: { type: "teams", urlRef: "ERRTRAQ_SECRET_ALERTS_TEAMS" },
+```
+
+Errtraq posts a `message` with one Adaptive Card attachment (version 1.4). The body is capped at 28 KiB, the limit of a
+Workflows webhook message. Exact menu names change as Microsoft changes the product; the contract is a URL that accepts
+this JSON over HTTPS.
+
+## What the message looks like
+
+Slack, Discord and Teams show the same lines. Teams puts the first line in bold. Lines for the environment, release,
+culprit and the link appear only when there is something to show:
+
+```text
+New issue in Web: TypeError: Cannot read properties of undefined
+Level: error, rule: New production errors
+Culprit: app/checkout.js in submit
+Environment: production
+Release: 2026.12.1
+Events: 1
+https://errtraq.example.com/acme/web/issues/1042
+```
+
+The first line starts with the trigger: "New issue", "Regression", "Issue resolved" or "Frequency threshold reached".
+The link needs the deployment's public URL (`publicApiUrl` on the function platforms).
+
+These services do not deduplicate, so a person sees each retry. See
+[delivery semantics](/docs/alerts#delivery-semantics): put a channel that is often rate limited in a rule of its own.
+
+## Other chat services
+
+Any service that accepts a JSON `POST` at an HTTPS URL can use a `webhook` channel. Its body is Errtraq's own JSON, not a
+chat message: see [Webhook payload and signatures](/docs/alerts/webhooks). Use a small relay to reshape it.

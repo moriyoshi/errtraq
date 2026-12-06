@@ -1,0 +1,138 @@
+---
+title: Webhook payload and signatures
+description: The JSON body, headers and HMAC signature of a webhook channel, and how to verify and deduplicate it.
+---
+
+A `webhook` channel sends an HTTPS `POST` with a JSON body. The body is shaped after Sentry's issue-alert webhook, so a
+consumer that parses Sentry's payload also parses this one, plus an `errtraq` block with what Sentry's does not carry.
+
+## Headers
+
+| Header | Value |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `User-Agent` | `errtraq-alerts` |
+| `Sentry-Hook-Resource` | `event_alert` |
+| `Sentry-Hook-Signature` | The hex HMAC-SHA256 of the raw body. Present only when the channel has a `signingSecretRef`. |
+| `X-Errtraq-Delivery` | The delivery key, for deduplication. |
+
+Slack, Discord and Teams channels send `Content-Type`, `User-Agent` and `X-Errtraq-Delivery` only.
+
+## Body
+
+```json
+{
+  "action": "triggered",
+  "data": {
+    "event": {
+      "event_id": "9f2c0b6e5a1d4c7f8e3b2a1d0c9b8a7f",
+      "issue_id": "1042",
+      "project": "7",
+      "project_slug": "web",
+      "title": "TypeError: Cannot read properties of undefined",
+      "culprit": "app/checkout.js in submit",
+      "level": "error",
+      "platform": "javascript",
+      "environment": "production",
+      "release": "2026.12.1",
+      "timestamp": "2026-12-06T09:30:12.000Z",
+      "tags": [["browser", "Firefox 130"], ["server_name", "web-3"]],
+      "issue_url": "https://errtraq.example.com/api/0/issues/1042/",
+      "url": "https://errtraq.example.com/api/0/issues/1042/",
+      "web_url": "https://errtraq.example.com/acme/web/issues/1042"
+    },
+    "triggered_rule": "Production errors",
+    "issue_alert": { "id": "r_8hK2", "title": "Production errors" }
+  },
+  "actor": { "type": "application", "id": "errtraq", "name": "errtraq" },
+  "errtraq": {
+    "version": 1,
+    "trigger": "new-issue",
+    "firedAt": "2026-12-06T09:30:12.431Z",
+    "deliveryId": "alert/r_8hK2/1042/new-issue/9f2c0b6e5a1d4c7f8e3b2a1d0c9b8a7f",
+    "issue": {
+      "id": "1042",
+      "status": "unresolved",
+      "count": 1,
+      "firstSeen": "2026-12-06T09:30:12.000Z",
+      "lastSeen": "2026-12-06T09:30:12.000Z"
+    }
+  }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `data.event.event_id`, `environment`, `release`, `platform`, `timestamp`, `tags` | Present when the alert has an event. A `resolved` alert has none, and neither does one whose event was erased or has aged out of retention. Up to 50 tags. |
+| `data.event.issue_url`, `url` | The API URL of the issue. Present only when the deployment's public URL is known. |
+| `data.event.web_url` | The UI URL of the issue. Present when the public URL and the organization are known. |
+| `data.triggered_rule`, `data.issue_alert` | The rule's name and id. |
+| `errtraq.trigger` | `new-issue`, `regression`, `resolved` or `frequency`. |
+| `errtraq.firedAt` | When the rule fired. The same on every retry. |
+| `errtraq.deliveryId` | The same value as the `X-Errtraq-Delivery` header. |
+| `errtraq.version` | The version of the `errtraq` block: `1`. |
+
+Long strings are truncated: titles and culprits to 300 characters, other fields to 200. Treat every field as optional
+except `action`, `data.event.issue_id`, `data.triggered_rule` and `errtraq`.
+
+## Verify the signature
+
+Set `signingSecretRef` on the channel, and Errtraq signs the **exact bytes** of the body with HMAC-SHA256 using the secret
+as the key. The result, in lower-case hex, is the `Sentry-Hook-Signature` header (the same scheme as Sentry's webhooks).
+Verify against the raw request body, before parsing it, with a constant-time comparison.
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function verify(rawBody: string, signature: string, secret: string): boolean {
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+```
+
+In an Express or Hono handler read the body as text first:
+
+```ts
+app.post("/errtraq", async (c) => {
+  const raw = await c.req.text();
+  const signature = c.req.header("sentry-hook-signature") ?? "";
+  if (!verify(raw, signature, process.env.ERRTRAQ_HOOK_SECRET ?? ""))
+    return c.text("bad signature", 401);
+  const alert = JSON.parse(raw);
+  // ...
+  return c.text("ok");
+});
+```
+
+The signature covers the body only. It carries no timestamp, so it does not stop a replay of a captured message; use the
+delivery key for that. Without `signingSecretRef` the channel sends no signature, so anyone who finds the URL can post to
+it: keep the URL secret or set a signing secret.
+
+## Deduplicate and retry
+
+Delivery is at least once, so a receiver sees the same alert again after a retry. The key is
+`X-Errtraq-Delivery`:
+
+```text
+alert/<ruleId>/<issueId>/<trigger>/<eventId>
+```
+
+`<eventId>` is replaced by the firing time when the alert has no event (a `resolved` alert). The key is the same on every
+retry of one message, so remember the keys you handled and drop a repeat. Keep them for as long as the queue can retry,
+a day is generous.
+
+Answer quickly. Errtraq waits 5 seconds for the response headers.
+
+| Your answer | What Errtraq does |
+| --- | --- |
+| `2xx` | Done. Any body is ignored. |
+| `429` | Retries. A `Retry-After` header (seconds or an HTTP date, clamped from 1 to 900 seconds) sets the delay when the queue can delay. |
+| `5xx`, a timeout, a network error | Retries by the queue's policy. |
+| `3xx` | Permanent failure. Redirects are not followed. |
+| Any other `4xx` | Permanent failure, logged and not retried. |
+
+Return `2xx` for a duplicate you have already handled, and `5xx` only for a failure that should be retried. See
+[delivery semantics](/docs/alerts#delivery-semantics) and, for several channels on one rule,
+[Alert delivery](/docs/concepts/alerts).
