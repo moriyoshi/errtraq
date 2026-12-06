@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFlags } from "./lib.mjs";
@@ -56,6 +56,29 @@ export function planImage(options) {
     throw new Error("Invalid tag");
   const reference = `${region}-docker.pkg.dev/${project}/${repo}/${name}`;
   const tagged = `${reference}:${resolvedTag}`;
+  // Under a user-specified service account Cloud Build cannot write to its default (Google-owned)
+  // logs bucket and refuses the build, and `builds submit` has no flag for the logging option: a
+  // config with `logging: CLOUD_LOGGING_ONLY` replaces `--tag`. It sits beside the build
+  // directory, so it is not uploaded.
+  const config = serviceAccount
+    ? {
+        path: `${buildDir.replace(/\/+$/, "")}.cloudbuild.json`,
+        content: `${JSON.stringify(
+          {
+            steps: [
+              {
+                name: "gcr.io/cloud-builders/docker",
+                args: ["build", "--platform", "linux/amd64", "-t", tagged, "."],
+              },
+            ],
+            images: [tagged],
+            options: { logging: "CLOUD_LOGGING_ONLY" },
+          },
+          null,
+          2,
+        )}\n`,
+      }
+    : undefined;
   const commands =
     builder === "docker"
       ? [
@@ -81,8 +104,7 @@ export function planImage(options) {
               "builds",
               "submit",
               buildDir,
-              "--tag",
-              tagged,
+              ...(config ? ["--config", config.path] : ["--tag", tagged]),
               "--project",
               project,
               "--region",
@@ -92,7 +114,14 @@ export function planImage(options) {
             ],
           },
         ];
-  return { reference, tagged, tag: resolvedTag, builder, commands };
+  return {
+    reference,
+    tagged,
+    tag: resolvedTag,
+    builder,
+    commands,
+    files: config ? [config] : [],
+  };
 }
 
 /** The digest out of `docker push` output or the JSON `gcloud builds submit --format=json` prints. */
@@ -120,6 +149,7 @@ export function runImage(
         maxBuffer: 64 * 1024 * 1024,
       }),
     print = console.log,
+    write,
   } = {},
 ) {
   const plan = planImage(options);
@@ -128,6 +158,8 @@ export function runImage(
       print(
         "note: the build directory has no Dockerfile yet; run `errtraq build` first",
       );
+    for (const file of plan.files)
+      print(`Would write ${file.path}:\n${file.content}`);
     print(`Dry run (${plan.builder}). Commands, in order:`);
     for (const command of plan.commands)
       print(`  ${command.argv.join(" ")}    # ${command.label}`);
@@ -136,6 +168,8 @@ export function runImage(
     );
     return { plan, executed: false };
   }
+  for (const file of plan.files)
+    (write ?? writeFileSync)(file.path, file.content);
   let digest;
   for (const command of plan.commands) {
     const result = run(command.argv);

@@ -39,6 +39,53 @@ describe("image publishing", () => {
     expect(command.argv).toContain("--service-account");
     expect(command.argv).toContain("--format=json");
   });
+  it("logs to Cloud Logging only under a service account, through a config beside the build", () => {
+    const plan = planImage({
+      ...base,
+      builder: "cloud-build",
+      serviceAccount: "projects/p/serviceAccounts/x",
+    });
+    const [command] = plan.commands;
+    const [file] = plan.files;
+    expect(file.path).toBe(`${base.buildDir}.cloudbuild.json`);
+    expect(command.argv).toEqual(
+      expect.arrayContaining(["--config", file.path]),
+    );
+    expect(command.argv).not.toContain("--tag");
+    const config = JSON.parse(file.content);
+    expect(config.options.logging).toBe("CLOUD_LOGGING_ONLY");
+    expect(config.images).toEqual([plan.tagged]);
+    expect(config.steps[0].args).toContain(plan.tagged);
+    // Without one, the plain --tag submit and nothing to write.
+    const plain = planImage({ ...base, builder: "cloud-build" });
+    expect(plain.files).toEqual([]);
+    expect(plain.commands[0].argv).toContain("--tag");
+  });
+  it("writes the config before it submits", () => {
+    const order = [];
+    runImage(
+      {
+        ...base,
+        builder: "cloud-build",
+        serviceAccount: "projects/p/serviceAccounts/x",
+        execute: true,
+      },
+      {
+        write: (path) => order.push(`write ${path}`),
+        run: (argv) => {
+          order.push(argv[1]);
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              results: { images: [{ digest: `sha256:${"a".repeat(64)}` }] },
+            }),
+          };
+        },
+        print: () => {},
+      },
+    );
+    expect(order).toEqual([`write ${base.buildDir}.cloudbuild.json`, "builds"]);
+  });
   it("derives a stable tag from the build manifest", () => {
     const tag = imageTag("/b", () => "{}");
     expect(tag).toMatch(/^g8-[0-9a-f]{12}$/);
