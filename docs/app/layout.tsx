@@ -7,6 +7,7 @@ import "./global.css";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { DocsLink } from "@/components/docs-link";
 
 export const metadata: Metadata = {
   title: { default: "Errtraq", template: "%s | Errtraq" },
@@ -21,6 +22,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <body className="flex min-h-screen flex-col">
         <RootProvider
+          components={{ Link: DocsLink }}
           search={{
             options: { type: "static", api: `${basePath}/api/search` },
           }}
