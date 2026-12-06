@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import mascot from "@/assets/mascot.svg";
 import { Wordmark } from "@/components/wordmark";
+import { demoLink, demoUrl } from "@/lib/demo";
 
 export const metadata: Metadata = { title: "Documentation" };
 
@@ -39,7 +40,7 @@ export default function Home() {
   return (
     <HomeLayout
       nav={{ title: <Wordmark className="h-5 w-auto" /> }}
-      links={[{ text: "Documentation", url: "/docs" }]}
+      links={[{ text: "Documentation", url: "/docs" }, demoLink]}
       githubUrl="https://github.com/moriyoshi/errtraq"
     >
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
@@ -53,11 +54,18 @@ export default function Home() {
               Start with SQLite on your laptop, then choose where to run it.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4">
+              {/* A plain link: the demo is a static app beside the docs, not a Next route. */}
+              <a
+                href={demoUrl}
+                className="rounded-lg border border-[#c2401f] bg-[#c2401f] px-4 py-2.5 font-semibold text-[#fffaf2] hover:border-[#26261c] hover:bg-[#26261c]"
+              >
+                Try the live demo <span aria-hidden="true">→</span>
+              </a>
               <Link
                 href="/docs/getting-started/local"
-                className="rounded-lg bg-[#c2401f] px-4 py-2.5 font-semibold text-[#fffaf2] hover:bg-[#26261c]"
+                className="rounded-lg border border-[#c2401f] px-4 py-2.5 font-semibold text-[#c2401f] hover:bg-[#c2401f] hover:text-[#fffaf2]"
               >
-                Run locally <span aria-hidden="true">→</span>
+                Run locally
               </Link>
               <Link
                 href="/docs"
