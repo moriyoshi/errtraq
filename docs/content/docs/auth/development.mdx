@@ -28,3 +28,34 @@ Vite dev server, issues single-use codes that expire after 60 seconds, and signs
 **Safety.** It signs anyone in, so the standalone setting `devIssuer: true` (which `errtraq dev` implies) is refused
 unless the server binds to a loopback host (`127.0.0.1`, `localhost`, `::1`) with a fixed port; with another binding
 `errtraq dev` still prints the minted JWT but serves no sign-in issuer. AWS Lambda and Cloud Run reject `devIssuer`.
+
+## Trying the GitHub or Google sign-in locally
+
+To see how the sign-in flow and the signed-in UI render, run Errtraq with a fake GitHub or Google beside it:
+
+```sh
+pnpm dev:signin                      # fake GitHub
+pnpm dev:signin --provider google    # fake Google
+```
+
+The command builds the packages, then starts the fake provider, `errtraq dev --stack stacks/local-signin.ts` with the
+token issuer's built-in sign-in, a few seeded issues, and the UI dev server (with hot reload) built to sign in through
+the issuer's `/signin`. It prints the UI address. `--port` sets the UI port (default 5173). Press Ctrl-C to stop
+everything. Nothing leaves your machine: no real GitHub or Google is contacted.
+
+Pressing the single sign-on button leads to a page titled "Fake GitHub — local development only" (or "Fake Google").
+Unlike the end-to-end test fakes, it does not approve at once: it lists accounts and you pick one, or press "Cancel" to
+get `access_denied` and see how the UI shows a failed sign-in.
+
+| Provider | Account | Result |
+| --- | --- | --- |
+| GitHub | `octo-member`, a member of `acme` | Signed in: the `githubOrg: "acme"` rule grants `event:read` and `event:write`. |
+| GitHub | `octo-outsider`, no organization | Denied by the rules. |
+| Google | `alice@example.com`, a Workspace account of `example.com` | Signed in: the `domain: "example.com"` rule grants `event:read` and `event:write`. |
+| Google | `bob@gmail.com`, a personal account | Denied: no `hd` claim. |
+| Google | `carol@example.com`, unverified address | Denied: no `hd` claim, and the email is not verified. |
+
+The fake signs anyone in and keeps its codes and tokens in memory, so it is for local rendering checks only. The secrets
+(client secret, sealing key, the issuer's signing key) are generated again on every run; the data directory is
+`.errtraq/dev-signin-<provider>/`, which is git-ignored. The setup is in `scripts/dev-signin/` and
+`stacks/local-signin.ts`.

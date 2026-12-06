@@ -19,6 +19,7 @@
     "aws-emulator:install": "node scripts/aws-emulated/install.mjs",
     "archive:smoke": "node scripts/archive-local/smoke.mjs",
     "e2e:ui": "pnpm build && pnpm --filter @moriyoshi/errtraq-ui build && pnpm --filter @moriyoshi/errtraq-ui e2e",
+    "dev:signin": "pnpm build && node scripts/dev-signin/run.mjs",
     "dev:local": "node packages/cli/dist/bin.js dev --stack stacks/local.ts --write-env .env.local",
     "seed:ui": "node --env-file-if-exists=.env.local scripts/seed-ui-smoke.mjs",
     "e2e:keycloak": "pnpm build && pnpm --filter @moriyoshi/errtraq-ui build && pnpm --filter @moriyoshi/errtraq-ui e2e:keycloak",
