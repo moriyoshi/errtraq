@@ -746,3 +746,23 @@ Findings:
   (`docs/content/docs/kubernetes/mtls.mdx`). The plain-header oauth2-proxy preset is refused on Kubernetes (`TODO(K8s-e)`).
 - `/docs/grafana-plugin` no longer exists (folded into `/docs/grafana#errtraq-data-source-plugin`); the static export
   cannot redirect, so links in already published plugin release notes break.
+
+## 2026-12-07 — In-browser demo (B1 to B5)
+
+Built per `.agents-docs/BROWSER_DEMO_PLAN.md` (backend and front end by two Sonnet subagents in parallel against a fixed
+`DemoBackend` interface; reviewed, gated and committed by Claude): store-memory and blob-memory adapters,
+`platform-browser`'s `createBrowserBackend`, and `packages/demo` (UI iframe, Sentry-instrumented shop, xterm + just-bash
+terminal), published at `/demo/` by the docs workflow. Findings worth keeping:
+
+- The Sentry browser SDK looks for a pristine `fetch` and bypasses a patched global one; the shop passes the shimmed fetch
+  to `makeFetchTransport` and drops the Dedupe integration so a burst of identical errors is not collapsed.
+- Requests and responses crossing a same-origin iframe boundary misbehave with Hono (`instanceof` across realms): the shim
+  rebuilds the Request in the parent and the Response in the iframe.
+- just-bash resets env and cwd on every `exec()` (only the filesystem persists) and has no `curl` without network
+  configuration; the terminal carries env/cwd from each result and registers its own `curl` that only reaches the backend.
+- Behind a base path the outer Hono app needs `strict: false`; `publicApiUrl` must be a bare origin while `ingestUrl` may
+  carry the path; posting alert rules needs the `If-Match` ETag even from a seed.
+- GitHub Pages takes one artifact per site and honours only a root `404.html`, so the demo is copied into the docs export
+  and a deep-link reload inside the UI iframe is not served there (the shell shows a notice instead of nesting).
+- just-bash 3.6.1's two native compression builds (`@mongodb-js/zstd`, `node-liblzma`) are denied in
+  `pnpm-workspace.yaml`; the browser never loads them.
