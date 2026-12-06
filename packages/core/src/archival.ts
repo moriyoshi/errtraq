@@ -146,7 +146,17 @@ export class ArchiveWorker {
   constructor(private readonly options: ArchivalOptions) {
     this.timeoutMs =
       options.invocationTimeoutMs ?? DEFAULT_ARCHIVE_INVOCATION_TIMEOUT_MS;
-    this.limits = options.batchLimits ?? DEFAULT_BATCH_LIMITS;
+    // Batches stay within what the archive store accepts (`ArchiveStore.batchLimits`) whatever
+    // the platform passes: a larger worker bound made every run of a big backlog fail with the
+    // store's BatchTooLargeError (the GCP archive run, 2026-12-06).
+    const own = options.batchLimits ?? DEFAULT_BATCH_LIMITS;
+    const declared = options.archive.batchLimits;
+    this.limits = declared
+      ? {
+          maxRows: Math.min(own.maxRows, declared.maxRows),
+          maxBytes: Math.min(own.maxBytes, declared.maxBytes),
+        }
+      : own;
     this.chunk = options.deleteChunk ?? DEFAULT_DELETE_CHUNK;
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1)
       throw new RangeError("invocationTimeoutMs must be a positive integer");

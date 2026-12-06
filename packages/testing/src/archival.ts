@@ -333,6 +333,39 @@ export function archivalSuite(
 ) {
   const fresh = () => freshScenario(factory, suiteOptions.archive);
   describe("archival worker (M4b)", () => {
+    it("keeps its batches within the limits the archive store declares", async () => {
+      // Regression (GCP archive run, 2026-12-06): the worker took its own 50,000-row default while
+      // the native store accepted 10,000, so a backlog of 20,000 failed every run with
+      // BatchTooLargeError. A worker given larger limits must still select within the store's.
+      const s = await fresh();
+      const declared = { maxRows: 2, maxBytes: 1 << 26 };
+      const sizes: number[] = [];
+      const capped = new Proxy(s.archive, {
+        get(target, key) {
+          if (key === "batchLimits") return declared;
+          if (key === "append")
+            return (batch: Parameters<ArchiveStore["append"]>[0]) => {
+              sizes.push(batch.rows.length);
+              if (batch.rows.length > declared.maxRows)
+                throw new Error(`batch of ${batch.rows.length} rows`);
+              return target.append(batch);
+            };
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const result = await s
+        .worker({ archive: capped, maxRows: 50 })
+        .run(projectId);
+      expect(result).toMatchObject({ status: "done", rows: 5 });
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(declared.maxRows);
+      await expectArchivedExactlyOnce(
+        s,
+        s.fixture.old.map((e) => e.eventId),
+      );
+    });
+
     it("archives everything below the cutoff, re-inlines and deletes overflow payloads", async () => {
       const s = await fresh();
       const result = await s.worker().run(projectId);
