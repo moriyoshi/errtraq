@@ -3,6 +3,8 @@ title: Ingest, queue, consumer
 description: How an event travels from an SDK to an issue.
 ---
 
+<ConceptDiagram name="pipeline" />
+
 1. **Ingest.** Authenticates the DSN key, enforces size limits and the per-key rate limit (backed by the KV), decodes
    gzip, deflate or br, writes the raw envelope to the blob store and enqueues a small reference
    (project, blob key, receive time). It returns the event ID to the SDK.
@@ -21,4 +23,3 @@ lets queues with strict size limits work.
 On AWS the roles ingest, api, consumer, cron and, optionally, record and bootstrap map to Lambda functions. By default
 the four main roles are separate functions. See [AWS overview](/docs/aws).
 
-{/* TODO(docs): add a sequence diagram of the pipeline. */}

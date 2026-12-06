@@ -16,6 +16,8 @@ per port.
 | Signer | The token issuer's signing key | AWS KMS, Cloud KMS, a key held as a secret |
 | Platform | Where the code runs | Standalone Node process, AWS Lambda, Cloud Run, Cloudflare Workers, Kubernetes |
 
+<ConceptDiagram name="ports" />
+
 Every adapter package exports exactly three things:
 
 - `manifest`, which states what the adapter is and which capabilities it offers;

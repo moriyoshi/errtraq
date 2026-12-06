@@ -14,6 +14,8 @@ description: Five layers, each depending only on the one below.
 `@moriyoshi/errtraq-core` and the HTTP package use only Web-standard APIs (fetch, WebCrypto, streams, URL). They contain
 no Node.js imports and no cloud SDKs, so they bundle for edge runtimes such as Cloudflare Workers.
 
+<ConceptDiagram name="layers" />
+
 Adapters depend on core and never on each other. Platforms compose adapters, and nothing imports from a platform.
 
 ## Semantics that matter to operators

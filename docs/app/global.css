@@ -59,6 +59,8 @@
   --dg-queue: 0.62 0.14 70;
   --dg-store: 0.55 0.13 160;
   --dg-service: 0.55 0.02 260;
+  --dg-package: 0.55 0.1 200;
+  --dg-port: 0.58 0.15 350;
 }
 .dark .dg-svg,
 .dark .dg-swatch {
@@ -68,6 +70,8 @@
   --dg-queue: 0.8 0.12 80;
   --dg-store: 0.76 0.12 160;
   --dg-service: 0.75 0.02 260;
+  --dg-package: 0.76 0.09 200;
+  --dg-port: 0.78 0.12 350;
 }
 .dg-svg {
   font-family: inherit;
@@ -98,6 +102,14 @@
 .dg-node.dg-service {
   fill: oklch(var(--dg-service) / 0.1);
   stroke: oklch(var(--dg-service));
+}
+.dg-node.dg-package {
+  fill: oklch(var(--dg-package) / 0.13);
+  stroke: oklch(var(--dg-package));
+}
+.dg-node.dg-port {
+  fill: oklch(var(--dg-port) / 0.13);
+  stroke: oklch(var(--dg-port));
 }
 .dg-node.dg-lid {
   fill: none;
@@ -162,6 +174,19 @@
 .dg-swatch.dg-store {
   background: oklch(var(--dg-store) / 0.14);
   border-color: oklch(var(--dg-store));
+}
+.dg-swatch.dg-package {
+  background: oklch(var(--dg-package) / 0.13);
+  border-color: oklch(var(--dg-package));
+}
+.dg-swatch.dg-port {
+  background: oklch(var(--dg-port) / 0.13);
+  border-color: oklch(var(--dg-port));
+  border-radius: 2px;
+}
+.dg-swatch.dg-service {
+  background: oklch(var(--dg-service) / 0.1);
+  border-color: oklch(var(--dg-service));
 }
 .dg-swatch.dg-optional {
   border-style: dashed;

@@ -10,6 +10,14 @@ The `recordMode` field of the stack controls how normalized events become issues
 | `direct` | The consumer calls the store's atomic record operation itself. |
 | `grouped` | The consumer hands normalized records to a separate, issue-keyed `record` stage, so all events of one issue are applied in order by one writer. |
 
+### Direct
+
+<StackDiagram name="record-direct" />
+
+### Grouped
+
+<StackDiagram name="record-grouped" />
+
 Grouped mode needs a queue that delivers one key at a time: the memory queue, SQS (FIFO), Pub/Sub (ordering keys) and
 NATS JetStream (partitioned subjects) do; Cloudflare Queues do not and are rejected.
 

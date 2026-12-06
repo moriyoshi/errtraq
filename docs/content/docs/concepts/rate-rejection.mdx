@@ -17,6 +17,8 @@ export default defineStack({
 });
 ```
 
+<ConceptDiagram name="rate-rejection" />
+
 - `issueRateLimit` caps events per issue in a fixed window.
 - `newIssueCap` caps how many new issues a project can create in a fixed window.
 - `onKvFailure` decides what happens when the KV is unavailable. `allow` (the default) admits the event, `retry`

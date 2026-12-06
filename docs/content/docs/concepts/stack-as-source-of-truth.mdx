@@ -11,6 +11,8 @@ adapter per port. The `errtraq` CLI then does three things with it:
 2. **build** bundles only the selected adapters into per-role artifacts (Lambda ZIPs, or a standalone container context).
 3. **infra generate** writes a Terraform root (`main.tf.json` plus tfvars) that composes hand-written HCL modules.
 
+<StackDiagram name="config-flow" />
+
 Terraform supplies the deployed function's environment from module outputs, and the runtime constructs each adapter
 from those named bindings. Because both sides read the same config, the application cannot disagree with the
 infrastructure about table names, queue URLs or permissions.

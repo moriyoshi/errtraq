@@ -13,7 +13,9 @@ export type NodeKind =
   | "compute"
   | "queue"
   | "store"
-  | "service";
+  | "service"
+  | "package"
+  | "port";
 
 export interface DiagramNode {
   id: string;
@@ -532,6 +534,20 @@ function NodeShape({ n, b }: { n: DiagramNode; b: Box }) {
         rx={b.h / 2}
       />
     );
+  } else if (kind === "port") {
+    shape = (
+      <>
+        <rect className={cls} x={b.x} y={b.y} width={b.w} height={b.h} rx={3} />
+        <rect
+          className={`${cls} dg-lid`}
+          x={b.x + 4}
+          y={b.y + 4}
+          width={b.w - 8}
+          height={b.h - 8}
+          rx={2}
+        />
+      </>
+    );
   } else if (kind === "actor") {
     shape = (
       <rect className={cls} x={b.x} y={b.y} width={b.w} height={b.h} rx={4} />
@@ -556,7 +572,24 @@ const LEGEND: { kind: NodeKind; text: string }[] = [
   { kind: "compute", text: "role (compute)" },
   { kind: "queue", text: "queue topic" },
   { kind: "store", text: "store" },
+  { kind: "package", text: "package" },
+  { kind: "port", text: "port (interface)" },
+  { kind: "service", text: "service" },
 ];
+
+/**
+ * The legend entries of a diagram: the kinds it uses, in a fixed order. A `service` entry is
+ * listed only when the diagram supplies a `legend` (the stack diagrams leave it unlisted), and
+ * `legend` can rename any kind for the diagram, so a shape says what it shows there.
+ */
+export function legendEntries(
+  kinds: Set<NodeKind>,
+  legend?: Partial<Record<NodeKind, string>>,
+): { kind: NodeKind; text: string }[] {
+  return LEGEND.filter((l) =>
+    l.kind === "service" ? legend?.service !== undefined : kinds.has(l.kind),
+  ).map((l) => ({ kind: l.kind, text: legend?.[l.kind] ?? l.text }));
+}
 
 export interface DiagramProps {
   spec: DiagramSpec;
@@ -568,6 +601,8 @@ export interface DiagramProps {
   stack?: string;
   /** Extra text under the diagram, such as what the dashed parts need. */
   note?: string;
+  /** Renames legend entries for this diagram (and lists `service` when given). */
+  legend?: Partial<Record<NodeKind, string>>;
 }
 
 export function Diagram({
@@ -576,6 +611,7 @@ export function Diagram({
   description,
   stack,
   note,
+  legend,
 }: DiagramProps) {
   const uid = useId();
   const { width, height, boxes, colX, widths } = layout(spec);
@@ -677,7 +713,7 @@ export function Diagram({
         className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fd-muted-foreground"
         aria-hidden="true"
       >
-        {LEGEND.filter((l) => kinds.has(l.kind)).map((l) => (
+        {legendEntries(kinds, legend).map((l) => (
           <li key={l.kind} className="flex items-center gap-1.5">
             <span className={`dg-swatch dg-${l.kind}`} />
             {l.text}

@@ -6,6 +6,8 @@ description: What at-least-once delivery means for rules with several channels.
 A stack defines alert channels (`webhook`, `slack`, `discord` and `teams`, see the `alerts` row of
 [Define a stack](/docs/stack-config/define-stack)); rules choose which channels they notify. Delivery is **at least
 once**: an alert can arrive more than once, and is not lost to a crash between a send and its acknowledgement.
+To set alerts up, see the [Alerts](/docs/alerts) section: [channels](/docs/alerts/channels),
+[rules](/docs/alerts/rules) and [webhook signatures](/docs/alerts/webhooks).
 
 ## Rules with several channels
 
@@ -15,6 +17,8 @@ secret), **the whole message is retried**, so the channels that already accepted
 until the queue gives up on the message: up to the queue's delivery attempts (5 on AWS SQS by default, the
 `maxDeliveryAttempts` setting on Pub/Sub and Cloudflare). A rule with one channel is not affected, and nothing is repeated
 while every channel answers.
+
+<ConceptDiagram name="alerts-flow" />
 
 ## What a receiver can do
 

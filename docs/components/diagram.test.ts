@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { conceptDiagrams } from "./concept-diagrams";
 import {
   type Box,
   type DiagramSpec,
   junctions,
   LABEL_CHAR_W,
   layout,
+  legendEntries,
   type Pt,
   placeLabel,
   route,
@@ -275,12 +277,49 @@ export function checkDiagram(spec: DiagramSpec) {
   return problems;
 }
 
+describe("diagram legend", () => {
+  it("lists the kinds a diagram uses, with the default text", () => {
+    expect(legendEntries(new Set(["compute", "store"]))).toEqual([
+      { kind: "compute", text: "role (compute)" },
+      { kind: "store", text: "store" },
+    ]);
+  });
+  it("leaves service unlisted unless the diagram supplies a legend", () => {
+    const kinds = new Set<"service" | "package">(["service", "package"]);
+    expect(legendEntries(kinds).map((l) => l.kind)).toEqual(["package"]);
+    expect(legendEntries(kinds, { service: "outcome" })).toEqual([
+      { kind: "package", text: "package" },
+      { kind: "service", text: "outcome" },
+    ]);
+  });
+  it("renames entries for a diagram", () => {
+    expect(
+      legendEntries(new Set(["package", "port"]), {
+        package: "adapter package",
+      }),
+    ).toEqual([
+      { kind: "package", text: "adapter package" },
+      { kind: "port", text: "port (interface)" },
+    ]);
+  });
+  it("labels every kind the concept diagrams use", () => {
+    for (const [name, props] of Object.entries(conceptDiagrams)) {
+      const kinds = new Set(props.spec.nodes.map((n) => n.kind ?? "compute"));
+      const listed = legendEntries(kinds, props.legend).map((l) => l.kind);
+      for (const k of kinds) expect(listed, `${name}: ${k}`).toContain(k);
+    }
+  });
+});
+
 describe("docs diagram layout", () => {
   it("estimates labels at 5.8 units a character", () => {
     expect(LABEL_CHAR_W).toBe(5.8);
   });
 
-  for (const [name, props] of Object.entries(stackDiagrams)) {
+  for (const [name, props] of Object.entries({
+    ...stackDiagrams,
+    ...conceptDiagrams,
+  })) {
     describe(`diagram "${name}"`, () => {
       const problems = checkDiagram(props.spec);
       for (const [rule, found] of Object.entries(problems))
