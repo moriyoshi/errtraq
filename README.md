@@ -31,6 +31,12 @@ replay (`errtraq queue replay-dlq`); per-role database users on the cloud platfo
 delivery and MySQL on managed services are not yet verified either. Everything not run on a real account rests on the
 default gate and the emulated lanes; `.agents-docs/TODO.md` lists the owner-run verifications that remain.
 
+## Try it in the browser
+
+The [in-browser demo](https://errtraq.dev/demo/) runs the real Errtraq (API, ingest, pipeline, web UI) in one tab, in
+memory, with an instrumented sample app and a bash terminal with `curl` and the `errtraq` CLI. Build it locally with
+`pnpm --filter @moriyoshi/errtraq-demo build` (or `dev`).
+
 ## Try it locally
 
 ```sh

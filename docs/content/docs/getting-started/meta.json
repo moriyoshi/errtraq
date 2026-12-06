@@ -1,4 +1,10 @@
 {
   "title": "Getting started",
-  "pages": ["local", "send-an-event", "sourcemaps", "installing"]
+  "pages": [
+    "try-in-the-browser",
+    "local",
+    "send-an-event",
+    "sourcemaps",
+    "installing"
+  ]
 }

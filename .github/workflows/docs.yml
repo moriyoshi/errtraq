@@ -1,5 +1,6 @@
-# Builds the user-facing docs site (docs/, a static Next.js export) and publishes it to GitHub Pages
-# on every push to main that touches it. Pages must be set to "GitHub Actions" as its source.
+# Builds the user-facing docs site (docs/, a static Next.js export) and the in-browser demo (packages/demo, served under
+# /demo/), and publishes both to GitHub Pages on every push to main that touches them. Pages must be set to "GitHub
+# Actions" as its source; it takes one artifact per site, so the demo is copied into the docs export.
 name: Docs
 
 on:
@@ -7,6 +8,8 @@ on:
     branches: [main]
     paths:
       - docs/**
+      # The demo is built from the packages (the UI, the API and ingest apps, the memory adapters).
+      - packages/**
       - pnpm-lock.yaml
       - .github/workflows/docs.yml
   workflow_dispatch:
@@ -34,6 +37,11 @@ jobs:
         env:
           DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
           NEXT_TELEMETRY_DISABLED: "1"
+      # The demo is static and runs entirely in the browser; it shares the site's base path.
+      - run: pnpm --filter @moriyoshi/errtraq-demo build
+        env:
+          DEMO_BASE: ${{ steps.pages.outputs.base_path }}/demo/
+      - run: cp -R packages/demo/dist docs/out/demo
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/out

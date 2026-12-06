@@ -1,0 +1,39 @@
+---
+title: Try it in the browser
+description: "A complete Errtraq running inside one browser tab: the web UI, an instrumented sample shop and a bash terminal with the errtraq CLI and curl, all in memory."
+---
+
+Open the demo: **<a href="https://errtraq.dev/demo/">errtraq.dev/demo</a>**.
+
+Nothing is installed and nothing leaves the tab. The real Errtraq code runs in the page: the ingest and API apps, the
+queue consumer, cron, the alert notifier and an in-memory store, with a seeded history of issues, releases and an
+alert rule. Everything is in memory, so a reload (or "Reset demo") starts over.
+
+| Pane | What it is |
+| --- | --- |
+| Errtraq UI (left) | The same web UI you deploy, signed in to the demo's organization. |
+| Sample app | A small shop instrumented with the Sentry browser SDK. Its buttons raise a TypeError, an unhandled rejection, a failed request, a warning, a burst of 30 errors, and a redeploy you can roll back to see a regression. |
+| Terminal | A bash-compatible shell with `curl` and the `errtraq` CLI, pointed at the in-page API. |
+
+## In the terminal
+
+`help` lists the commands and a short tour. The environment carries `$ERRTRAQ_URL`, `$ERRTRAQ_DSN` and `$ERRTRAQ_TOKEN`,
+and `~/.errtraq/keys/` holds the demo issuer's key:
+
+```sh
+curl -s -H "authorization: Bearer $ERRTRAQ_TOKEN" $ERRTRAQ_URL/api/0/projects/default/default/issues/ | head -c 300
+errtraq token mint --key ~/.errtraq/keys/errtraq-private.jwk --stack ~/stack.ts --org default --scope event:read
+errtraq project rate-limits --stack ~/stack.ts --org default --project default
+```
+
+`curl` reaches only the demo's API (there is no network), and the `errtraq` command covers what makes sense in a browser:
+`keys`, `token mint`, `token secret generate`, `validate`, `project rate-limits` and `bootstrap`. The rest of the CLI
+(deploying, `dev`, `infra`, queues) needs a machine; see [the CLI reference](/docs/cli).
+
+## What differs from a deployment
+
+- One project, one organization and one demo token; there is no sign-in provider.
+- Alerts go to an in-memory channel and show in the terminal instead of a webhook.
+- No archive tier, no erasure, and no persistence: state lives only in the tab.
+
+To run Errtraq for real, start with [running it locally](/docs/getting-started/local).
