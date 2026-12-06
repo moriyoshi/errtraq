@@ -97,7 +97,7 @@ export const fillerOf = (bytes) => "x".repeat(bytes);
 // ----------------------------------------------------------- real adapters
 
 /** The Firestore store and the GCS blob store of the stack, with the operator's access token. */
-async function openStore(ctx) {
+export async function openStore(ctx) {
   if (ctx.deps.openStore) return ctx.deps.openStore(ctx);
   const { create } = await import("@moriyoshi/errtraq-store-firestore");
   const { GcsBlobStore } = await import("@moriyoshi/errtraq-blob-gcs/runtime");
@@ -113,6 +113,9 @@ async function openStore(ctx) {
   });
   const blobs = new GcsBlobStore({
     bucket: ctx.names.bucket,
+    // The adapter refuses every key outside its delivered purposes (an empty list allows
+    // nothing); the seed and the gone-check touch overflow payloads only.
+    allowedPrefixes: ["payloads/"],
     tokens: {
       getAccessToken: () => accessToken(),
       getIdToken: async () => {
@@ -169,7 +172,7 @@ async function openCatalog(ctx) {
 }
 
 /** The warehouse bucket as the reader service account sees it, with the `gs://` location mapping. */
-async function openWarehouseBlobs(ctx) {
+export async function openWarehouseBlobs(ctx) {
   if (ctx.deps.openWarehouseBlobs) return ctx.deps.openWarehouseBlobs(ctx);
   const { GcsBlobStore } = await import("@moriyoshi/errtraq-blob-gcs/runtime");
   const { gsLocationMapper } = await import(
@@ -185,6 +188,8 @@ async function openWarehouseBlobs(ctx) {
   return {
     blobs: new GcsBlobStore({
       bucket,
+      // Every object of the warehouse is read and listed (`files` decodes the whole table).
+      allowedPrefixes: [""],
       tokens: {
         getAccessToken: () => token(),
         getIdToken: async () => {

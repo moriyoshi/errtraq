@@ -10,6 +10,8 @@ import {
   files,
   fillerOf,
   OVERFLOW_THRESHOLD_BYTES,
+  openStore,
+  openWarehouseBlobs,
   probeFor,
   read,
   seed,
@@ -678,5 +680,28 @@ describe("archive entry point", () => {
       "known: seed, state, read, catalog, files",
     );
     expect(() => probeFor(undefined)).toThrow("Unknown subcommand");
+  });
+});
+
+describe("the real blob stores", () => {
+  // Regression (GA run, 2026-12-06): the adapter refuses every key when no purposes are
+  // delivered, and the seed aborted with "GCS key is outside delivered blob purposes".
+  it("may touch overflow payloads and the whole warehouse", async () => {
+    const seen = [];
+    const fetch = async (input) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ items: [] }), {
+        status: String(input).includes("/o/") ? 404 : 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const { ctx } = await testContext({ fetch, deps: { fetch } });
+    const { blobs } = await openStore(ctx);
+    await expect(blobs.head("payloads/1/abc")).resolves.toBeNull();
+    const warehouse = await openWarehouseBlobs(ctx);
+    await expect(
+      warehouse.blobs.list("warehouse/", undefined, 10),
+    ).resolves.toBeDefined();
+    expect(seen.length).toBe(2);
   });
 });
