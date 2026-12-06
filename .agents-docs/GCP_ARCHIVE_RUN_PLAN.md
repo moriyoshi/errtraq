@@ -30,8 +30,8 @@ Not covered: several catalog instances at once (the module keeps one, `min_insta
 
 ## 1. Before the run: tooling to build (GA-a, offline, agent work)
 
-The G8 tooling (`scripts/gcp-verify/`) knows nothing about the archive. Build and test these first; a check whose
-tooling is missing is reported **not run**, never passed.
+Built and tested offline on 2026-12-06 (see "Tooling as built" below). A check whose tooling is missing is reported
+**not run**, never passed.
 
 1. `stack.mjs --archive [--erasure]`: generate the run stack from `stacks/gcp-firestore-archive.ts` with the run's name,
    disposable protection, the operator member and the JWT issuer; `--erasure` adds a `subjectIndex` whose suppression
@@ -54,6 +54,31 @@ tooling is missing is reported **not run**, never passed.
    subscriptions and Scheduler jobs to the `--expect empty` categories.
 4. `logs.mjs --only archive`: per archive run, rows, wall time and the final status from the archive service's logs;
    memory from Cloud Run's container memory utilisation metric.
+
+### Tooling as built (2026-12-06)
+
+What differs from the list above, or what the run must know:
+
+- `node scripts/gcp-verify/stack.mjs --archive [--erasure] [--stack-name <name>]` writes to `.agents-workspace/tmp/ga`.
+  The stack adds the `record` and `bootstrap` roles (grouped recording is the platform default) and a `catalog_url`
+  output. `--erasure` reads the secret resource names from `ERRTRAQ_GCP_ERASURE_SECRET` and
+  `ERRTRAQ_GCP_PEPPER_SECRET`. The `subjectIndex` alone schedules `erasure-worker` on the archive service; the
+  `erasure:*` scopes come from the minted token (`ctx.apiToken(scope)`), not the stack.
+- Run `pnpm build` first: outside vitest the scripts resolve the workspace packages to `dist`.
+- Pass the same `--run-id` to `seed`, `read` and `state --check-gone --count <n> [--overflow]`; event ids derive from
+  it. The overflow event is event 0 and counts inside `--count`.
+- `state`, `files` and the catalog calls act as the api service account by default (`--as` overrides). The operator
+  therefore needs `roles/iam.serviceAccountTokenCreator` on the `api` and `archive` accounts (and on `consumer` for
+  the catalog denial check, skipped without it): a temporary grant, approved and removed in teardown like the others.
+- `files --erased <values> --kept <values>` decodes every object under the table location with the repository's
+  `scanTableForSubject` and reports objects holding each value (not row counts); a kept value must be found, so the
+  scan is shown to see rows.
+- The archive worker logs only `Archival run finished {projectId, batches, rows, lagMs, continued}` (plus lease lost
+  and failed). `logs.mjs --only archive` takes wall time and status from the Cloud Run request log, matched by trace or
+  by instance and time, and memory from Monitoring at one-minute resolution. Matching without a `trace` is untested
+  against real Cloud Run; an unmatched run is reported as not determined.
+- Unknown until the run: whether the catalog answers `/catalog/v1/config` without `?warehouse=` (the probe retries
+  with it on 400 or 404), and whether Monitoring accepts the p99 aligner as written.
 
 ## 2. Setup
 

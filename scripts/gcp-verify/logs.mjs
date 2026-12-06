@@ -679,6 +679,311 @@ export async function auditUsage(ctx) {
   );
 }
 
+// ---------------------------------------------------------------- archive runs (A7)
+
+const ARCHIVE_LINES = [
+  ["Archival run finished", "finished"],
+  ["Archival lease lost", "lost"],
+  ["Archival run failed", "failed"],
+  ["Archival skipped an unknown project", "missing-project"],
+];
+const LATENCY = /^(\d+(?:\.\d+)?)s$/;
+
+/**
+ * One archive worker log line (`packages/core/src/archival.ts`), from a structured payload or from
+ * the text Node's console prints (`message { projectId: 'p', batches: 3, rows: 1000, ... }`).
+ * What the worker logs is `projectId`, `batches`, `rows`, `lagMs` and `continued`, nothing else:
+ * no wall time and no memory. Returns null for any other line.
+ */
+export function archiveLine(entry) {
+  const line = text(entry);
+  const found = ARCHIVE_LINES.find(([message]) => line.includes(message));
+  if (!found) return null;
+  const fields = entry.jsonPayload ?? {};
+  const number = (name) => {
+    if (Number.isFinite(fields[name])) return Number(fields[name]);
+    const match = new RegExp(`\\b${name}\\s*:\\s*(\\d+)`).exec(line);
+    return match ? Number(match[1]) : undefined;
+  };
+  const flag = (name) => {
+    if (typeof fields[name] === "boolean") return fields[name];
+    const match = new RegExp(`\\b${name}\\s*:\\s*(true|false)`).exec(line);
+    return match ? match[1] === "true" : undefined;
+  };
+  const project =
+    typeof fields.projectId === "string"
+      ? fields.projectId
+      : /\bprojectId\s*:\s*['"]([A-Za-z0-9_-]{1,64})['"]/.exec(line)?.[1];
+  const outcome = found[1];
+  return {
+    outcome,
+    projectId: project,
+    rows: number("rows"),
+    batches: number("batches"),
+    lagMs: number("lagMs"),
+    continued: flag("continued"),
+    status:
+      outcome === "finished"
+        ? flag("continued")
+          ? "continued"
+          : "done"
+        : outcome,
+    time: Date.parse(entry.timestamp ?? ""),
+    trace: entry.trace,
+    instance: entry.labels?.instanceId,
+  };
+}
+
+/** Cloud Run request log entries of a push delivery (a POST that is not a Scheduler call). */
+function pushRequest(entry) {
+  const request = entry.httpRequest;
+  if (request?.requestMethod !== "POST") return null;
+  const url = String(request.requestUrl ?? "");
+  if (url.includes("/_errtraq/cron/")) return null;
+  const latency = LATENCY.exec(request.latency ?? "");
+  const start = Date.parse(entry.timestamp ?? "");
+  if (!latency || !Number.isFinite(start)) return null;
+  return {
+    start,
+    wallMs: Math.round(Number(latency[1]) * 1000),
+    status: Number(request.status),
+    trace: entry.trace,
+    instance: entry.labels?.instanceId,
+  };
+}
+
+/**
+ * Pair each worker line with the request it ran in: by `trace` when both carry one, else by
+ * instance and time (the archive service takes one request at a time per instance, so the line of
+ * a run falls inside exactly one request interval). Slack of one second covers clock skew between
+ * the request log and the container's stdout.
+ */
+export function matchRuns(lines, requests) {
+  const slack = 1000;
+  const used = new Set();
+  const runs = lines.map((line) => {
+    const byTrace = line.trace
+      ? requests.find((r) => r.trace === line.trace && !used.has(r))
+      : undefined;
+    const byTime = requests
+      .filter(
+        (r) =>
+          !used.has(r) &&
+          (!line.instance || !r.instance || r.instance === line.instance) &&
+          line.time >= r.start - slack &&
+          line.time <= r.start + r.wallMs + slack,
+      )
+      .sort(
+        (a, b) =>
+          Math.abs(line.time - (a.start + a.wallMs)) -
+          Math.abs(line.time - (b.start + b.wallMs)),
+      )[0];
+    const request = byTrace ?? byTime;
+    if (request) used.add(request);
+    return { line, request };
+  });
+  return { runs, unmatched: requests.filter((r) => !used.has(r)) };
+}
+
+/** `1Gi`, `512Mi`, `1024M` and plain bytes to MiB; undefined when unreadable. */
+function memoryMiB(value) {
+  const match = /^(\d+(?:\.\d+)?)\s*(Gi|Mi|Ki|G|M|K)?$/.exec(
+    String(value ?? ""),
+  );
+  if (!match) return undefined;
+  const unit = {
+    Gi: 1024,
+    Mi: 1,
+    Ki: 1 / 1024,
+    G: 1000 ** 3 / 1048576,
+    M: 1000 ** 2 / 1048576,
+    K: 1000 / 1048576,
+  }[match[2] ?? ""];
+  return Number(match[1]) * (unit ?? 1 / 1048576);
+}
+
+/**
+ * Memory utilisation per minute of the archive service: the highest 99th percentile of
+ * `run.googleapis.com/container/memory/utilizations` over its instances (a fraction of the memory
+ * limit). Resolution is the 60 second alignment period, coarser than a short run.
+ */
+async function memorySeries(ctx, startMs, endMs) {
+  const service = `${ctx.config.stack}-archive`;
+  const filter = [
+    'metric.type="run.googleapis.com/container/memory/utilizations"',
+    'resource.type="cloud_run_revision"',
+    `resource.labels.service_name="${service}"`,
+  ].join(" AND ");
+  const points = [];
+  let pageToken = "";
+  for (let page = 0; page < 5; page++) {
+    const query = new URLSearchParams({
+      filter,
+      "interval.startTime": new Date(startMs).toISOString(),
+      "interval.endTime": new Date(endMs).toISOString(),
+      "aggregation.alignmentPeriod": "60s",
+      "aggregation.perSeriesAligner": "ALIGN_PERCENTILE_99",
+      "aggregation.crossSeriesReducer": "REDUCE_MAX",
+      view: "FULL",
+      ...(pageToken ? { pageToken } : {}),
+    });
+    const response = await ctx.http(
+      "GET",
+      `https://monitoring.googleapis.com/v3/projects/${ctx.config.project}/timeSeries?${query}`,
+    );
+    if (!ok(response)) return { status: response.status, points: [] };
+    for (const series of response.json?.timeSeries ?? [])
+      for (const point of series.points ?? []) {
+        const value = point.value?.doubleValue;
+        const end = Date.parse(point.interval?.endTime ?? "");
+        const start =
+          Date.parse(point.interval?.startTime ?? "") || end - 60_000;
+        if (Number.isFinite(value) && Number.isFinite(end))
+          points.push({ start, end, value });
+      }
+    pageToken = response.json?.nextPageToken ?? "";
+    if (!pageToken) break;
+  }
+  return { status: 200, points };
+}
+
+export async function archiveRuns(ctx) {
+  const { report } = ctx;
+  const wait = secondsFlag(ctx.flags, "settle", 60);
+  const timeoutSec = secondsFlag(ctx.flags, "timeout-sec", 100, { min: 1 });
+  report.info(
+    "archive run fields",
+    "the worker logs rows, batches, lagMs and continued; wall time is the request's latency and memory comes from Cloud Monitoring",
+  );
+  if (wait) await ctx.clock.sleep(wait * 1000);
+  const listed = await listEntries(
+    ctx,
+    ["archive"],
+    '(logName:"run.googleapis.com%2Frequests" OR logName:"%2Fstdout" OR logName:"%2Fstderr")',
+    500,
+    true,
+  );
+  if (!reportCheckReadable(listed, report)) return;
+  if (listed.incomplete)
+    report.fail(
+      "archive runs: Cloud Logging results complete",
+      "pagination did not finish; narrow --since and retry",
+    );
+  const entries = assembleEntries(listed.entries);
+  const lines = entries.map(archiveLine).filter(Boolean);
+  const requests = entries.map(pushRequest).filter(Boolean);
+  lines.sort((a, b) => a.time - b.time);
+  const finished = lines.filter((line) => line.outcome === "finished");
+  if (!finished.length) {
+    report.fail(
+      "archive runs logged",
+      `no "Archival run finished" line in the window (${lines.length} other worker lines, ${requests.length} push requests); widen --since, or the planner has not run`,
+    );
+    return;
+  }
+  const { runs, unmatched } = matchRuns(lines, requests);
+  const memory = await memorySeries(
+    ctx,
+    Math.min(...runs.map((r) => r.request?.start ?? r.line.time)) - 60_000,
+    Math.max(
+      ...runs.map((r) =>
+        r.request ? r.request.start + r.request.wallMs : r.line.time,
+      ),
+    ) + 120_000,
+  );
+  let limitMiB;
+  try {
+    limitMiB = memoryMiB(
+      (await ctx.service("archive")).template?.containers?.[0]?.resources
+        ?.limits?.memory,
+    );
+  } catch {
+    limitMiB = undefined;
+  }
+  let index = 0;
+  let uncorrelated = 0;
+  let slowest = 0;
+  let rows = 0;
+  for (const { line, request } of runs) {
+    index++;
+    if (line.outcome === "finished") rows += line.rows ?? 0;
+    const parts = [
+      `project ${line.projectId ?? "unknown"}`,
+      `${line.rows ?? "unknown"} rows in ${line.batches ?? "unknown"} batches`,
+      `lag ${line.lagMs ?? "unknown"} ms`,
+      `status ${line.status}`,
+    ];
+    if (request) {
+      slowest = Math.max(slowest, request.wallMs);
+      parts.push(
+        `wall ${(request.wallMs / 1000).toFixed(1)} s`,
+        `HTTP ${request.status}`,
+      );
+      if (memory.status !== 200)
+        parts.push(`memory not read (${memory.status})`);
+      else {
+        const inside = memory.points.filter(
+          (p) =>
+            p.end >= request.start && p.start <= request.start + request.wallMs,
+        );
+        if (!inside.length)
+          parts.push("memory: no sample in the run's minutes");
+        else {
+          const top = Math.max(...inside.map((p) => p.value));
+          parts.push(
+            `memory ${(top * 100).toFixed(0)} percent${limitMiB ? ` of ${Math.round(limitMiB)} MiB` : ""} (p99, 60 s resolution)`,
+          );
+        }
+      }
+    } else {
+      uncorrelated++;
+      parts.push("wall time and memory not determined (no request matched)");
+    }
+    report.info(`archive run ${index}`, parts.join(", "));
+  }
+  for (const request of unmatched)
+    report.info(
+      "archive push request without a finished line",
+      `HTTP ${request.status}, wall ${(request.wallMs / 1000).toFixed(1)} s (a timeout, a crash or a run that logs nothing)`,
+    );
+  const bad = unmatched.filter((r) => r.status >= 500 || r.status === 0);
+  report.check(
+    "archive push requests all answered",
+    bad.length === 0,
+    `${bad.length} failed requests without a finished line`,
+  );
+  const failed = lines.filter(
+    (line) => line.outcome === "failed" || line.outcome === "lost",
+  );
+  report.check(
+    "archive runs ended without error or lost lease",
+    failed.length === 0,
+    `${failed.length} failed or lost`,
+  );
+  report.info(
+    "archive totals",
+    `${finished.length} finished runs, ${rows} rows`,
+  );
+  if (uncorrelated === runs.length)
+    report.skip(
+      `archive wall time inside ${timeoutSec} s`,
+      "no run could be matched to its request",
+    );
+  else {
+    report.check(
+      `archive runs well inside the ${timeoutSec} s service timeout`,
+      slowest < 0.8 * timeoutSec * 1000,
+      () =>
+        `slowest ${(slowest / 1000).toFixed(1)} s; a run past 80 percent stops the timing part (TODO M7g2 (1))`,
+    );
+    if (uncorrelated)
+      report.skip(
+        "archive wall time of every run",
+        `${uncorrelated} runs not matched to a request`,
+      );
+  }
+}
+
 async function run(ctx) {
   const steps = {
     envelope: envelopeFields,
@@ -686,6 +991,7 @@ async function run(ctx) {
     token: pushTokenAge,
     cold: coldStarts,
     audit: auditUsage,
+    archive: archiveRuns,
   };
   for (const name of String(ctx.flags.only ?? "errors,envelope").split(","))
     if (steps[name]) await steps[name](ctx);

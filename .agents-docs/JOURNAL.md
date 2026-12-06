@@ -679,3 +679,17 @@ stored `authToken`, and it never enables the SDK's header forwarding), so the ow
 - Grafana's generic OAuth in a container needs two views of the provider: `auth_url` on the host's loopback (the
   browser) and `token_url` / `api_url` through `host.docker.internal` (Grafana's server); the issuer stays the loopback
   URL, which Errtraq on the host verifies.
+
+## 2026-12-06 — GA-a: the GCP archive run tooling
+
+Built offline (implemented by a Sonnet subagent, reviewed and gated by Claude): `scripts/gcp-verify/archive.mjs`
+(`seed`, `state`, `read`, `catalog`, `files`), `stack.mjs --archive [--erasure]`, the archive categories in
+`inventory.mjs` and `logs.mjs --only archive`. Nothing ran against Google Cloud. Findings:
+
+- The archive worker logs no wall time or memory, only `Archival run finished {projectId, batches, rows, lagMs,
+  continued}`; A7 takes wall time from Cloud Run's request log and memory from Monitoring. If the matching proves
+  unreliable in the run, add a duration field to that log line rather than refining the matching.
+- The probes impersonate the api and archive service accounts, a grant `GCP_ARCHIVE_RUN_PLAN.md` did not list; the
+  plan's "Tooling as built" section now names it.
+- `GcsWarehouseBlobStore` is not exported from `archive-iceberg`; the tooling reads the warehouse through
+  `GcsBlobStore` with `gsLocationMapper` instead of widening the package's exports.

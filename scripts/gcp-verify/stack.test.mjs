@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  renderArchiveRunStack,
   renderRunStack,
   renderSqlRunStack,
+  writeArchiveRunStack,
   writeRunStack,
   writeSqlRunStack,
 } from "./stack.mjs";
@@ -96,5 +99,147 @@ describe("Cloud SQL run stack (run 2)", () => {
     expect(readFileSync(join(directory, "gcp-env.ts"), "utf8")).toContain(
       "requiredEnv",
     );
+  });
+});
+
+describe("archive run stack (GCP archive run)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const scratch = (prefix) => {
+    mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+    return mkdtempSync(join(resolve(".agents-workspace/tmp"), prefix));
+  };
+  /** Write the stack and its example beside it, set the environment, and load it as the generator would. */
+  async function load(options) {
+    const directory = scratch("ga-stack-");
+    const file = await writeArchiveRunStack(resolve("."), directory, options);
+    const jwks = join(directory, "jwks.json");
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    writeFileSync(
+      jwks,
+      JSON.stringify({
+        keys: [
+          {
+            ...publicKey.export({ format: "jwk" }),
+            kid: "k1",
+            alg: "ES256",
+            use: "sig",
+          },
+        ],
+      }),
+    );
+    for (const [key, value] of Object.entries({
+      ERRTRAQ_GCP_PROJECT: "example-project",
+      ERRTRAQ_GCP_REGION: "europe-west1",
+      ERRTRAQ_GCP_OPERATOR_MEMBER: "user:operator@example.com",
+      ERRTRAQ_GCP_ERRTRAQ_JWKS_FILE: jwks,
+      ERRTRAQ_GCP_CATALOG_IMAGE: `europe-west1-docker.pkg.dev/example-project/errtraq/lakekeeper-firestore@sha256:${"a".repeat(64)}`,
+      ERRTRAQ_GCP_ERASURE_SECRET: "projects/example-project/secrets/ga-erasure",
+      ERRTRAQ_GCP_PEPPER_SECRET: "projects/example-project/secrets/ga-pepper-1",
+    }))
+      vi.stubEnv(key, value);
+    vi.resetModules();
+    const core = await import("@moriyoshi/errtraq-core");
+    const { generate } = await import("../../packages/infra-gen/src/index.ts");
+    const stack = (await import(/* @vite-ignore */ file)).default;
+    return { core, generate, stack };
+  }
+  const options = {
+    outputDirectory: "infra/generated/example",
+    modulesDirectory: "infra/modules",
+    generationEnv: {},
+    artifactPaths: {},
+  };
+
+  it("derives from the archive example with the run's name, disposable protection, the operator and the issuer", () => {
+    const text = renderArchiveRunStack({ stackName: "ga-run" });
+    expect(text).toContain('from "./gcp-firestore-archive.ts"');
+    expect(text).toContain('name: "ga-run"');
+    expect(text).toContain('protection: "disposable"');
+    expect(text).toContain('requiredEnv("ERRTRAQ_GCP_OPERATOR_MEMBER")');
+    expect(text).toContain('issuer: "errtraq:ga-run"');
+    expect(text).toContain('"errtraq-bootstrap-ga-run"');
+    expect(text).toContain('catalog_url: output("archive", "service_url")');
+    expect(text).not.toContain("subjectIndex");
+  });
+  it("names the erasure secrets by environment variable only", () => {
+    const text = renderArchiveRunStack({ erasure: true });
+    expect(text).toContain('requiredEnv("ERRTRAQ_GCP_ERASURE_SECRET")');
+    expect(text).toContain('requiredEnv("ERRTRAQ_GCP_PEPPER_SECRET")');
+    expect(text).toContain('writePepper: "p1"');
+    expect(text).not.toMatch(/projects\/[a-z0-9-]+\/secrets/);
+  });
+  it("rejects names that would not fit the service account ids", () => {
+    expect(() =>
+      renderArchiveRunStack({ stackName: "this-name-is-way-too-long-for-us" }),
+    ).toThrow("20");
+    expect(() => renderArchiveRunStack({ bootstrapSecretName: "a b" })).toThrow(
+      "secret",
+    );
+  });
+  it("copies the example files beside the stack", async () => {
+    const directory = scratch("ga-stack-copy-");
+    await writeArchiveRunStack(resolve("."), directory);
+    expect(
+      readFileSync(join(directory, "gcp-firestore-archive.ts"), "utf8"),
+    ).toContain("gcsCatalogArchive");
+    expect(readFileSync(join(directory, "gcp-env.ts"), "utf8")).toContain(
+      "requiredEnv",
+    );
+  });
+  it("the base variant loads, keeps the archive service and generates Terraform with the catalog", async () => {
+    const { core, generate, stack } = await load({ stackName: "ga-run" });
+    expect(stack.name).toBe("ga-run");
+    expect(stack.protection).toBe("disposable");
+    expect(stack.subjectIndex).toBeUndefined();
+    const view = core.deriveDeployment(stack);
+    expect(view.functions.map((fn) => fn.id).sort()).toEqual([
+      "api",
+      "archive",
+      "bootstrap",
+      "consumer",
+      "cron",
+      "ingest",
+      "record",
+    ]);
+    const cron = view.triggers
+      .flatMap((trigger) =>
+        trigger.kind === "cron"
+          ? [`${trigger.functionId}:${trigger.name}`]
+          : [],
+      )
+      .sort();
+    expect(cron).toContain("archive:archive-planner");
+    expect(cron).toContain("archive:retention");
+    expect(cron).not.toContain("archive:erasure-worker");
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const root = JSON.parse(result.files["main.tf.json"] ?? "{}");
+    expect(root.module.archive.source).toMatch(/lakekeeper-firestore$/);
+    expect(root.module.archive.protection).toBe("disposable");
+    const outputs = JSON.parse(result.files["outputs.tf.json"] ?? "{}");
+    expect(outputs.output.catalog_url.value).toBe(
+      `\${module.archive.service_url}`,
+    );
+    expect(outputs.output.bootstrap_url).toBeDefined();
+  });
+  it("the erasure variant loads with a subject index and schedules the erasure worker", async () => {
+    const { core, generate, stack } = await load({ erasure: true });
+    expect(core.validateStack(stack)).toEqual([]);
+    expect(stack.subjectIndex.writePepper).toBe("p1");
+    const view = core.deriveDeployment(stack);
+    expect(
+      view.triggers.filter(
+        (trigger) =>
+          trigger.kind === "cron" && trigger.name === "erasure-worker",
+      ),
+    ).toEqual([expect.objectContaining({ functionId: "archive" })]);
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const platform = JSON.parse(result.files["main.tf.json"] ?? "{}").module
+      .platform;
+    expect(platform.functions.archive.secret_reads).toContain(
+      "projects/example-project/secrets/ga-erasure",
+    );
+    expect(platform.functions.ingest.secret_reads).toEqual([]);
   });
 });

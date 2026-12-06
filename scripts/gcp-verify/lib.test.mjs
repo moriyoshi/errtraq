@@ -251,11 +251,39 @@ describe("minting the probe JWT", () => {
           Buffer.from(signature, "base64url"),
         ),
       ).toBe(true);
+      const erasure = await mintErrtraqToken(
+        loaded,
+        1_700_000_000_000,
+        "event:read erasure:read erasure:write",
+      );
+      expect(
+        JSON.parse(Buffer.from(erasure.split(".")[1], "base64url")).scope,
+      ).toBe("event:read erasure:read erasure:write");
       await expect(
         mintErrtraqToken(loadConfig({ project: PROJECT, region: REGION }, {})),
       ).rejects.toThrow("--errtraq-key");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("archive tier names", () => {
+  it("derives the catalog, the warehouse bucket and the archive queue from the stack name", () => {
+    const config = loadConfig(
+      { project: PROJECT, region: REGION, stack: "ga-run" },
+      {},
+    );
+    expect(names(config)).toMatchObject({
+      catalogService: "ga-run-catalog",
+      catalogDatabaseId: "ga-run-catalog",
+      archiveBucket: `ga-run-${PROJECT}-archive`,
+      archiveTopic: "ga-run-archive_project",
+      archiveJobs: [
+        "ga-run-archive-planner",
+        "ga-run-retention",
+        "ga-run-erasure-worker",
+      ],
+    });
   });
 });

@@ -155,4 +155,138 @@ describe("inventory probe", () => {
     expect(listed).toHaveLength(4);
     expect(listed.every((entry) => !entry.url.includes("pageSize"))).toBe(true);
   });
+  describe("the archive categories", () => {
+    const stack = "ga-run";
+    const left = routerFetch([
+      [
+        "GET",
+        /run\.googleapis/,
+        () => ({
+          body: {
+            services: [
+              {
+                name: `projects/${PROJECT}/locations/x/services/ga-run-catalog`,
+              },
+              {
+                name: `projects/${PROJECT}/locations/x/services/ga-run-archive`,
+              },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /firestore\.googleapis/,
+        () => ({
+          body: {
+            databases: [
+              { name: `projects/${PROJECT}/databases/ga-run-catalog` },
+              { name: `projects/${PROJECT}/databases/ga-run-store` },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /storage\.googleapis/,
+        () => ({
+          body: {
+            items: [
+              { name: `ga-run-${PROJECT}-archive` },
+              { name: `ga-run-${PROJECT}-blob` },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /pubsub\.googleapis.*\/topics/,
+        () => ({
+          body: {
+            topics: [
+              { name: `projects/${PROJECT}/topics/ga-run-archive_project` },
+              { name: `projects/${PROJECT}/topics/ga-run-archive_project-dlq` },
+              { name: `projects/${PROJECT}/topics/ga-run-shared` },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /pubsub\.googleapis.*\/subscriptions/,
+        () => ({
+          body: {
+            subscriptions: [
+              {
+                name: `projects/${PROJECT}/subscriptions/ga-run-archive_project`,
+              },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /cloudscheduler/,
+        () => ({
+          body: {
+            jobs: [
+              {
+                name: `projects/${PROJECT}/locations/x/jobs/ga-run-archive-planner`,
+              },
+              { name: `projects/${PROJECT}/locations/x/jobs/ga-run-retention` },
+              {
+                name: `projects/${PROJECT}/locations/x/jobs/ga-run-erasure-worker`,
+              },
+              {
+                name: `projects/${PROJECT}/locations/x/jobs/ga-run-bundle-cleanup`,
+              },
+            ],
+          },
+        }),
+      ],
+      ["GET", /./, () => ({ body: {} })],
+    ]);
+    it("names each leftover under its own category and counts it once", async () => {
+      const { ctx, output } = await testContext({
+        fetch: left,
+        flags: { stack },
+      });
+      const result = await inventory(ctx);
+      const text = output();
+      expect(text).toContain(
+        "FAIL Archive: catalog Cloud Run service: 1 left (ga-run-catalog)",
+      );
+      expect(text).toContain(
+        "FAIL Archive: catalog Firestore database: 1 left (ga-run-catalog)",
+      );
+      expect(text).toContain("FAIL Archive: warehouse bucket: 1 left");
+      expect(text).toContain("FAIL Archive: Pub/Sub topics: 2 left");
+      expect(text).toContain("FAIL Archive: Pub/Sub subscriptions: 1 left");
+      expect(text).toContain(
+        "FAIL Archive: Scheduler jobs: 3 left (ga-run-archive-planner, ga-run-retention, ga-run-erasure-worker)",
+      );
+      // The generic categories keep only what is not archive tier.
+      expect(text).toContain(
+        "FAIL Cloud Run services: 1 left (ga-run-archive)",
+      );
+      expect(text).toContain("FAIL Firestore databases: 1 left (ga-run-store)");
+      expect(text).toContain("FAIL GCS buckets: 1 left (ga-run-");
+      expect(text).toContain("FAIL Pub/Sub topics: 1 left (ga-run-shared)");
+      expect(text).toContain(
+        "FAIL Scheduler jobs: 1 left (ga-run-bundle-cleanup)",
+      );
+      // 2 + 2 + 2 + 3 + 1 + 4 = 14 (services, databases, buckets, topics, subscriptions, jobs).
+      expect(result.owned).toBe(14);
+    });
+    it("passes the archive categories when nothing is left", async () => {
+      const { ctx, output } = await testContext({
+        fetch: routerFetch([["GET", /./, () => ({ body: {} })]]),
+        flags: { stack },
+      });
+      await inventory(ctx);
+      expect(ctx.report.summary().fail).toBe(0);
+      expect(output()).toContain("PASS Archive: warehouse bucket: 0 left");
+      expect(output()).not.toContain(PROJECT);
+    });
+  });
 });

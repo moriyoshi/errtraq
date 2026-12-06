@@ -114,7 +114,11 @@ const b64url = (value) => Buffer.from(value).toString("base64url");
  * An errtraq-signed JWT (ES256, one hour) for the stack's `errtraq` issuer, from the private JWK
  * in `config.errtraqKeyFile`. The same shape `errtraq token mint` issues.
  */
-export async function mintErrtraqToken(config, now = Date.now()) {
+export async function mintErrtraqToken(
+  config,
+  now = Date.now(),
+  scope = "event:read event:write",
+) {
   if (!config.errtraqKeyFile)
     throw new Error(
       "Set --errtraq-key or ERRTRAQ_GCP_ERRTRAQ_KEY (the private key file from `errtraq keys generate`; the stack's errtraq issuer must carry its public key)",
@@ -132,7 +136,7 @@ export async function mintErrtraqToken(config, now = Date.now()) {
       aud: "errtraq",
       sub: "g8-verify",
       org: config.org,
-      scope: "event:read event:write",
+      scope,
       iat: at,
       exp: at + 3600,
       jti: randomBytes(8).toString("hex"),
@@ -164,6 +168,18 @@ export function names(config) {
     pushServiceAccount: `${config.pushServiceAccountId ?? `${stack}-push`}@${project}.iam.gserviceaccount.com`,
     schedulerServiceAccount: `${config.schedulerServiceAccountId ?? `${stack}-scheduler`}@${project}.iam.gserviceaccount.com`,
     database: (purpose) => `projects/${project}/databases/${stack}-${purpose}`,
+    // The archive tier (`infra/modules/google/lakekeeper-firestore`): the catalog service, its
+    // Firestore database and the warehouse bucket are named after the stack; the Pub/Sub topic
+    // and push subscription of the `archive.project` queue and the Scheduler jobs likewise.
+    catalogService: `${stack}-catalog`,
+    catalogDatabaseId: `${stack}-catalog`,
+    archiveBucket: `${stack}-${project}-archive`,
+    archiveTopic: `${stack}-archive_project`,
+    archiveJobs: [
+      `${stack}-archive-planner`,
+      `${stack}-retention`,
+      `${stack}-erasure-worker`,
+    ],
     databaseId: (purpose) => `${stack}-${purpose}`,
     job: (name) =>
       `projects/${project}/locations/${config.region}/jobs/${stack}-${name}`,
@@ -534,8 +550,12 @@ export async function createContext(config, deps = {}) {
    */
   // A fresh errtraq JWT. It lives one hour, so a probe that runs longer mints again rather than
   // reusing the one cached with the bootstrap result.
-  ctx.apiToken = async () => {
-    const token = await (deps.mintToken ?? mintErrtraqToken)(config);
+  ctx.apiToken = async (scope) => {
+    const token = await (deps.mintToken ?? mintErrtraqToken)(
+      config,
+      Date.now(),
+      scope,
+    );
     scrubber.addSecret(token, "<jwt>");
     return token;
   };

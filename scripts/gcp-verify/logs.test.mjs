@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  archiveLine,
+  archiveRuns,
   assembleEntries,
   auditUsage,
   classify,
   coldStarts,
   envelopeFields,
   fieldNames,
+  matchRuns,
   pushTokenAge,
   sqlErrors,
   tokenAge,
@@ -766,3 +769,202 @@ it("accepts complete single-line JSON and reconstructed split inspect output", a
     "record: deliveryAttempt in the push body: present",
   );
 });
+
+describe("archive runs (A7)", () => {
+  const T0 = Date.parse("2026-12-06T10:00:00.000Z");
+  const iso = (ms) => new Date(T0 + ms).toISOString();
+  const finished = (ms, rows, extra = {}) => ({
+    timestamp: iso(ms),
+    labels: { instanceId: "i1" },
+    textPayload: `Archival run finished {\n  projectId: 'p_1',\n  batches: ${Math.ceil(rows / 1000)},\n  rows: ${rows},\n  lagMs: 2764800000,\n  continued: false\n}`,
+    ...extra,
+  });
+  const request = (ms, latency, status = 200, extra = {}) => ({
+    timestamp: iso(ms),
+    labels: { instanceId: "i1" },
+    httpRequest: {
+      requestMethod: "POST",
+      requestUrl: "https://archive.test/_errtraq/queue/archive_project",
+      status,
+      latency,
+    },
+    ...extra,
+  });
+  const world = ({ entries, series, memory = "1Gi", seriesStatus = 200 }) =>
+    routerFetch([
+      ["POST", /entries:list/, () => ({ body: { entries } })],
+      [
+        "GET",
+        /monitoring\.googleapis\.com.*timeSeries/,
+        () => ({
+          status: seriesStatus,
+          body: {
+            timeSeries: [
+              {
+                points: (series ?? []).map(([end, value]) => ({
+                  interval: { startTime: iso(end - 60_000), endTime: iso(end) },
+                  value: { doubleValue: value },
+                })),
+              },
+            ],
+          },
+        }),
+      ],
+      [
+        "GET",
+        /run\.googleapis\.com\/v2/,
+        () => ({
+          body: {
+            template: { containers: [{ resources: { limits: { memory } } }] },
+          },
+        }),
+      ],
+    ]);
+  const run = (fetch, flags = {}) =>
+    testContext({ fetch, flags: { settle: "0", ...flags } });
+
+  it("reads the worker's finished line from the console text and from a structured payload", () => {
+    expect(archiveLine(finished(0, 2500))).toMatchObject({
+      status: "done",
+      projectId: "p_1",
+      rows: 2500,
+      batches: 3,
+      lagMs: 2764800000,
+      continued: false,
+    });
+    expect(
+      archiveLine({
+        timestamp: iso(0),
+        jsonPayload: {
+          message: "Archival run finished",
+          projectId: "p_2",
+          rows: 7,
+          batches: 1,
+          lagMs: 0,
+          continued: true,
+        },
+      }),
+    ).toMatchObject({ status: "continued", rows: 7 });
+    expect(
+      archiveLine({ textPayload: "Archival lease lost { projectId: 'p_1' }" }),
+    ).toMatchObject({ status: "lost", projectId: "p_1" });
+    expect(archiveLine({ textPayload: "something else" })).toBeNull();
+  });
+  it("matches a line to the request that contains it, by trace first", () => {
+    const a = { start: T0, wallMs: 12_000, status: 200, instance: "i1" };
+    const b = { start: T0 + 60_000, wallMs: 5000, status: 200, instance: "i1" };
+    const lines = [
+      { time: T0 + 11_500, instance: "i1" },
+      { time: T0 + 64_000, instance: "i1" },
+    ];
+    const { runs, unmatched } = matchRuns(lines, [b, a]);
+    expect(runs.map((r) => r.request)).toEqual([a, b]);
+    expect(unmatched).toEqual([]);
+    const traced = matchRuns(
+      [{ time: T0 + 1, trace: "t2" }],
+      [
+        { start: T0, wallMs: 10, trace: "t1" },
+        { start: T0 + 500_000, wallMs: 10, trace: "t2" },
+      ],
+    );
+    expect(traced.runs[0].request.trace).toBe("t2");
+  });
+  it("reports rows, wall time, status and memory per run, and passes inside the timeout", async () => {
+    const t = await run(
+      world({
+        entries: [
+          request(0, "41.250s"),
+          finished(40_000, 1000),
+          request(200_000, "9.100s"),
+          finished(208_000, 20_000),
+        ],
+        series: [
+          [60_000, 0.52],
+          [240_000, 0.71],
+          [300_000, 0.99],
+        ],
+      }),
+    );
+    await archiveRuns(t.ctx);
+    const out = t.output();
+    expect(out).toContain(
+      "INFO archive run 1: project p_1, 1000 rows in 1 batches, lag 2764800000 ms, status done, wall 41.3 s, HTTP 200, memory 52 percent of 1024 MiB (p99, 60 s resolution)",
+    );
+    expect(out).toContain("20000 rows in 20 batches");
+    expect(out).toContain("memory 71 percent");
+    expect(out).not.toContain("99 percent");
+    expect(out).toContain("INFO archive totals: 2 finished runs, 21000 rows");
+    expect(out).toContain(
+      "PASS archive runs well inside the 100 s service timeout",
+    );
+    expect(t.ctx.report.summary().fail).toBe(0);
+  });
+  it("fails a run that nears the timeout and a request that died without a finished line", async () => {
+    const t = await run(
+      world({
+        entries: [
+          request(0, "85.000s"),
+          finished(84_000, 5000),
+          request(300_000, "100.000s", 504),
+        ],
+      }),
+    );
+    await archiveRuns(t.ctx);
+    const out = t.output();
+    expect(out).toContain(
+      "FAIL archive runs well inside the 100 s service timeout: slowest 85.0 s",
+    );
+    expect(out).toContain(
+      "INFO archive push request without a finished line: HTTP 504, wall 100.0 s",
+    );
+    expect(out).toContain("FAIL archive push requests all answered");
+  });
+  it("does not invent wall time or memory when no request matches, nor when Monitoring refuses", async () => {
+    const t = await run(
+      world({ entries: [finished(0, 10)], seriesStatus: 403 }),
+    );
+    await archiveRuns(t.ctx);
+    const out = t.output();
+    expect(out).toContain(
+      "wall time and memory not determined (no request matched)",
+    );
+    expect(out).toContain("SKIP archive wall time inside 100 s");
+    expect(out).not.toMatch(/PASS archive runs well inside/);
+    const refused = await run(
+      world({
+        entries: [request(0, "3.000s"), finished(2_000, 10)],
+        seriesStatus: 403,
+      }),
+    );
+    await archiveRuns(refused.ctx);
+    expect(refused.output()).toContain("memory not read (403)");
+  });
+  it("fails with no archive run logged, and fails a lost lease", async () => {
+    const none = await run(world({ entries: [] }));
+    await archiveRuns(none.ctx);
+    expect(none.output()).toContain("FAIL archive runs logged");
+    const lost = await run(
+      world({
+        entries: [
+          finished(0, 10),
+          {
+            timestamp: iso(5000),
+            textPayload: "Archival lease lost { projectId: 'p_1' }",
+          },
+        ],
+      }),
+    );
+    await archiveRuns(lost.ctx);
+    expect(lost.output()).toContain(
+      "FAIL archive runs ended without error or lost lease: 1 failed or lost",
+    );
+  });
+  it("prints no project, region or URL of the environment", async () => {
+    const t = await run(
+      world({ entries: [request(0, "3.000s"), finished(2_000, 10)] }),
+    );
+    await archiveRuns(t.ctx);
+    expect(t.output()).not.toContain(PROJECT_ID_GUARD);
+  });
+});
+const PROJECT_ID_GUARD = "example-project";

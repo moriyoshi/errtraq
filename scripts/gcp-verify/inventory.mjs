@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { main, ok } from "./lib.mjs";
+import { main, names, ok } from "./lib.mjs";
 
 /**
  * Lists the errtraq-named resources left in the project, for the post-destroy check
@@ -36,34 +36,48 @@ export function categories(ctx) {
   const compute = `https://compute.googleapis.com/compute/v1/projects/${project}`;
   const mine = (name) => short(name).startsWith(`${stack}-`);
   const roleStem = `${stack.replaceAll("-", "_")}_`;
+  // The archive tier (`infra/modules/google/lakekeeper-firestore` and the `archive` role of
+  // cloud-run-app): listed under their own categories so a leftover names its tier, and left out of
+  // the generic ones so nothing is counted twice.
+  const archive = names(ctx.config);
+  const isArchive = {
+    service: (name) => short(name) === archive.catalogService,
+    database: (name) => short(name) === archive.catalogDatabaseId,
+    bucket: (name) => short(name) === archive.archiveBucket,
+    pubsub: (name) =>
+      [archive.archiveTopic, `${archive.archiveTopic}-dlq`].includes(
+        short(name),
+      ),
+    job: (name) => archive.archiveJobs.includes(short(name)),
+  };
   return [
     {
       id: "Cloud Run services",
       owned: true,
       url: `https://run.googleapis.com/v2/projects/${project}/locations/${region}/services`,
       key: "services",
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.service(name),
     },
     {
       id: "Pub/Sub topics",
       owned: true,
       url: `https://pubsub.googleapis.com/v1/projects/${project}/topics`,
       key: "topics",
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.pubsub(name),
     },
     {
       id: "Pub/Sub subscriptions",
       owned: true,
       url: `https://pubsub.googleapis.com/v1/projects/${project}/subscriptions`,
       key: "subscriptions",
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.pubsub(name),
     },
     {
       id: "GCS buckets",
       owned: true,
       url: `https://storage.googleapis.com/storage/v1/b?project=${project}&prefix=${stack}-`,
       key: "items",
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.bucket(name),
     },
     {
       id: "Firestore databases",
@@ -72,14 +86,57 @@ export function categories(ctx) {
       key: "databases",
       // The databases list takes no page size (400 with one) and returns every database.
       pageSize: null,
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.database(name),
     },
     {
       id: "Scheduler jobs",
       owned: true,
       url: `https://cloudscheduler.googleapis.com/v1/projects/${project}/locations/${region}/jobs`,
       key: "jobs",
-      pick: mine,
+      pick: (name) => mine(name) && !isArchive.job(name),
+    },
+    {
+      id: "Archive: catalog Cloud Run service",
+      owned: true,
+      url: `https://run.googleapis.com/v2/projects/${project}/locations/${region}/services`,
+      key: "services",
+      pick: isArchive.service,
+    },
+    {
+      id: "Archive: catalog Firestore database",
+      owned: true,
+      url: `https://firestore.googleapis.com/v1/projects/${project}/databases`,
+      key: "databases",
+      pageSize: null,
+      pick: isArchive.database,
+    },
+    {
+      id: "Archive: warehouse bucket",
+      owned: true,
+      url: `https://storage.googleapis.com/storage/v1/b?project=${project}&prefix=${archive.archiveBucket}`,
+      key: "items",
+      pick: isArchive.bucket,
+    },
+    {
+      id: "Archive: Pub/Sub topics",
+      owned: true,
+      url: `https://pubsub.googleapis.com/v1/projects/${project}/topics`,
+      key: "topics",
+      pick: isArchive.pubsub,
+    },
+    {
+      id: "Archive: Pub/Sub subscriptions",
+      owned: true,
+      url: `https://pubsub.googleapis.com/v1/projects/${project}/subscriptions`,
+      key: "subscriptions",
+      pick: isArchive.pubsub,
+    },
+    {
+      id: "Archive: Scheduler jobs",
+      owned: true,
+      url: `https://cloudscheduler.googleapis.com/v1/projects/${project}/locations/${region}/jobs`,
+      key: "jobs",
+      pick: isArchive.job,
     },
     {
       id: "Service accounts",
