@@ -49,7 +49,7 @@ import {
 } from "../lib/range";
 import { Icon } from "./Icons";
 import { MonthTrack } from "./MonthTrack";
-import { placePopover } from "./popover";
+import { holdFocus, placePopover } from "./popover";
 import { TimeOfDayInput } from "./TimeOfDayInput";
 
 /** Monday first, as ISO 8601 and most of the world. */
@@ -171,7 +171,7 @@ export function DateRangePicker(props: {
   const close = (refocus: boolean) => {
     setOpen(false);
     setHover(undefined);
-    if (refocus) toggle?.focus();
+    if (refocus && toggle) holdFocus(toggle);
   };
   const focusCursor = () =>
     popover

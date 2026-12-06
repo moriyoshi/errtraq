@@ -20,3 +20,29 @@ export function placePopover(popover: HTMLElement, anchor: HTMLElement): void {
       field.top >= box.height + margin,
   );
 }
+
+/**
+ * Gives `el` the focus and keeps it there against a late re-render: applying a picked range
+ * navigates, and when the page re-renders after the focus has moved (a slow device), the browser
+ * drops the focus of an element its framework moved in the DOM. For a second, a focus lost to no
+ * element (not to another control) goes back to `el`; any key or press ends the hold.
+ */
+export function holdFocus(el: HTMLElement, ms = 1500): void {
+  el.focus();
+  const stop = () => {
+    clearTimeout(timer);
+    el.removeEventListener("focusout", lost);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
+  };
+  const lost = (e: FocusEvent) => {
+    if (e.relatedTarget) return stop();
+    requestAnimationFrame(() => {
+      if (el.isConnected && !el.matches(":focus")) el.focus();
+    });
+  };
+  const timer = setTimeout(stop, ms);
+  el.addEventListener("focusout", lost);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
+}
