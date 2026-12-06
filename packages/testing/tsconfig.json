@@ -9,6 +9,12 @@
   "references": [
     {
       "path": "../core"
+    },
+    {
+      "path": "../adapters/store-memory"
+    },
+    {
+      "path": "../adapters/blob-memory"
     }
   ]
 }
