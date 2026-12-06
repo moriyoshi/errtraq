@@ -11,6 +11,41 @@ import { defineWorker } from "./worker.js";
 
 const NOW = Math.floor(Date.now() / 1000);
 const ORIGIN = "https://tokens.example.com";
+
+const BOTH_PROVIDERS_CONFIG = JSON.stringify({
+  issuer: "errtraq:test",
+  audience: "errtraq",
+  apiMaxLifetimeSec: 86_400,
+  tokenIssuer: {
+    publicUrl: ORIGIN,
+    signin: {
+      clientId: "errtraq-ui",
+      uiOrigins: ["https://errtraq.example.com"],
+      github: { clientId: "Iv1.test", clientSecret: "gh-secret" },
+      google: {
+        clientId: "123-abc.apps.googleusercontent.com",
+        clientSecret: "g-secret",
+      },
+      sealingKey: "k".repeat(43),
+      rules: [
+        { githubOrg: "acme", org: "acme", scopes: ["event:read"] },
+        {
+          provider: "google",
+          email: "a@example.com",
+          org: "acme",
+          scopes: ["event:read"],
+        },
+      ],
+    },
+  },
+});
+const CHOOSER_URL = `${ORIGIN}/signin/authorize?${new URLSearchParams({
+  client_id: "errtraq-ui",
+  redirect_uri: "https://errtraq.example.com/auth/callback",
+  response_type: "code",
+  code_challenge: "c".repeat(43),
+  code_challenge_method: "S256",
+})}`;
 const ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
 async function setup() {
@@ -139,5 +174,16 @@ describe("the Cloudflare issuer Worker", () => {
     );
     expect(response.status).toBe(503);
     expect(await response.text()).toBe("");
+  });
+  it("serves the provider chooser when both sign-in providers are configured", async () => {
+    const { worker, env } = await setup();
+    const response = await worker.fetch(new Request(CHOOSER_URL), {
+      ...env,
+      ERRTRAQ_ISSUER_CONFIG: BOTH_PROVIDERS_CONFIG,
+    });
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    expect(page).toContain("Continue with GitHub");
+    expect(page).toContain("Continue with Google");
   });
 });

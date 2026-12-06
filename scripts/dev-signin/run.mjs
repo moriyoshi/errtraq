@@ -1,7 +1,7 @@
 // Local sign-in development mode: Errtraq, a fake GitHub or Google beside it, and the UI dev
 // server (HMR) wired to sign in through the token issuer's /signin. Offline, loopback only.
 //
-//   pnpm dev:signin [--provider github|google] [--port <ui port>]
+//   pnpm dev:signin [--provider github|google|both] [--port <ui port>]
 //
 // Run `pnpm build` first (the package script does). Ctrl-C stops everything.
 import { spawn } from "node:child_process";
@@ -26,8 +26,8 @@ export function parseArgs(argv) {
     else if (flag === "--port") options.port = Number(value());
     else throw new Error(`unknown argument ${arg}`);
   }
-  if (options.provider !== "github" && options.provider !== "google")
-    throw new Error("--provider must be github or google");
+  if (!["github", "google", "both"].includes(options.provider))
+    throw new Error("--provider must be github, google or both");
   if (
     options.port !== undefined &&
     !(
@@ -86,13 +86,23 @@ async function main() {
   const issuerKeyFile = join(dataDir, "issuer-signer.jwk");
   await writeFile(issuerKeyFile, JSON.stringify(privateJwk), { mode: 0o600 });
 
-  const fake =
-    provider === "github"
-      ? await startFakeGitHub({ clientSecret })
-      : await startFakeGoogle({
-          clientId: "fake-local-dev.apps.googleusercontent.com",
-          clientSecret,
-        });
+  // One fake per provider; the same client secret for both, which is only a local convenience.
+  const fakes = {
+    ...(provider === "google"
+      ? {}
+      : { github: await startFakeGitHub({ clientSecret }) }),
+    ...(provider === "github"
+      ? {}
+      : {
+          google: await startFakeGoogle({
+            clientId: "fake-local-dev.apps.googleusercontent.com",
+            clientSecret,
+          }),
+        }),
+  };
+  const fake = {
+    close: () => Promise.all(Object.values(fakes).map((f) => f.close())),
+  };
   const serverPort = await freePort();
   const issuerPort = await freePort();
   const uiPort = await freePort(wantedUiPort ?? 5173);
@@ -122,7 +132,8 @@ async function main() {
         ERRTRAQ_HOST: "127.0.0.1",
         ERRTRAQ_PUBLIC_URL: apiOrigin,
         ERRTRAQ_DEV_SIGNIN_PROVIDER: provider,
-        ERRTRAQ_DEV_SIGNIN_FAKE_URL: fake.url,
+        ERRTRAQ_DEV_SIGNIN_GITHUB_URL: fakes.github?.url ?? "",
+        ERRTRAQ_DEV_SIGNIN_GOOGLE_URL: fakes.google?.url ?? "",
         ERRTRAQ_DEV_SIGNIN_CLIENT_SECRET: clientSecret,
         ERRTRAQ_DEV_SIGNIN_SEALING_KEY: sealingKey,
         ERRTRAQ_DEV_SIGNIN_UI_ORIGIN: uiOrigin,
@@ -209,17 +220,29 @@ async function main() {
     });
     await vite.listen();
 
-    const label = provider === "github" ? "GitHub" : "Google";
+    const names = { github: "GitHub", google: "Google" };
+    const label = provider === "both" ? "GitHub and Google" : names[provider];
+    const fakeLines = Object.entries(fakes)
+      .map(([name, f]) => `  ${`Fake ${names[name]}:`.padEnd(16)}${f.url}`)
+      .join("\n");
+    const accountLines = Object.entries(fakes)
+      .flatMap(([name, f]) =>
+        f.accounts.map(
+          (a) =>
+            `  - ${provider === "both" ? `${names[name]}: ` : ""}${a.login ?? a.email}: ${a.note}`,
+        ),
+      )
+      .join("\n");
     console.log(`
-Errtraq local sign-in development (${label}, fake provider, offline)
+Errtraq local sign-in development (${label}, fake provider${provider === "both" ? "s" : ""}, offline)
 
   UI:             ${uiOrigin}
-  ${`Fake ${label}:`.padEnd(16)}${fake.url}
+${fakeLines}
   Token issuer:   ${issuerUrl}/signin
   Errtraq API:    ${apiOrigin}
 
-Open the UI and press the single sign-on button. The fake ${label} shows an account chooser:
-${fake.accounts.map((a) => `  - ${a.login ?? a.email}: ${a.note}`).join("\n")}
+Open the UI and press the single sign-on button.${provider === "both" ? " The issuer shows a chooser: Continue with GitHub or Google." : ""} The fake provider shows an account chooser:
+${accountLines}
   - Cancel: returns access_denied, to check the error rendering
 
 Seeded a few issues so the signed-in pages have content. The UI reloads on edits.

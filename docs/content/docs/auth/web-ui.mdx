@@ -206,8 +206,8 @@ Behaviour to know:
 
 The UI cannot sign in with Google directly: Google issues opaque access tokens, and its "Web application" clients
 exchange codes with a client secret, which a single-page app cannot hold. The token issuer's built-in sign-in holds the
-secret instead, exactly as for [GitHub](#github-built-in): `tokenIssuer.signin.google` in place of `signin.github`
-(one provider per stack).
+secret instead, exactly as for [GitHub](#github-built-in): `tokenIssuer.signin.google` in place of `signin.github`,
+or beside it ([both providers](#both-providers)).
 
 1. In the Google Cloud console (APIs and services, Credentials), create an OAuth client of type "Web application" with
    the authorized redirect URI `<issuer publicUrl>/signin/callback`. Keep its client secret.
@@ -242,6 +242,44 @@ The issuer reads Google's endpoints and keys from `https://accounts.google.com/.
 verifies the ID token itself (RS256 signature, audience, issuer, its own nonce). The user's id in Errtraq is
 `google:<sub>`. Everything under "Behaviour to know" for GitHub applies here too. On Google Cloud, Identity-Aware Proxy
 in proxy mode remains an alternative that needs no issuer.
+
+### Both providers
+
+A stack can offer GitHub and Google together. Configure `signin.github` and `signin.google` side by side. The UI still
+shows one single sign-on button pointed at `<issuer publicUrl>/signin`.
+
+```ts
+signin: {
+  clientId: "errtraq-ui",
+  uiOrigins: ["https://errtraq.example.com"],
+  github: { clientId: "Iv1.0123456789abcdef", clientSecret: variable("GITHUB_CLIENT_SECRET") },
+  google: {
+    clientId: "1234567890-abc.apps.googleusercontent.com",
+    clientSecret: variable("GOOGLE_CLIENT_SECRET"),
+  },
+  sealingKey: variable("SIGNIN_SEALING_KEY"),
+  rules: [
+    { githubOrg: "acme", org: "default", scopes: ["event:read", "event:write"] },
+    { domain: "example.com", org: "default", scopes: ["event:read"] },
+    { provider: "google", email: "contractor@gmail.com", org: "default", scopes: ["event:read"] },
+  ],
+},
+```
+
+With two providers the issuer shows its own page, "Sign in to Errtraq", with a button for each: "Continue with GitHub" and
+"Continue with Google". The choice rides on the same checked request, so the request is validated again and the rest of
+the flow is unchanged. With one provider there is no page: the browser goes straight to the provider.
+
+Rules and providers:
+
+- `user`, `userId`, `githubOrg` and `team` can only match GitHub. `domain` can only match Google. They need that
+  provider to be configured.
+- `email` can match either provider, so with both configured it needs `provider: "github"` or `provider: "google"`.
+  Errtraq refuses the stack otherwise.
+- `provider` is optional everywhere else, and a rule with it matches only identities from that provider. With one
+  provider configured it defaults to that provider.
+- A person who signs in with both providers is two users (`github:<id>` and `google:<sub>`). If their rules reach two
+  organizations the sign-in is refused, as for one provider.
 
 ## Local development
 

@@ -5,18 +5,19 @@ import {
   type PublicKeyTokenSigner,
   resolveSignin,
   type SigninIdentity,
+  type SigninProvider,
   type SigninSettings,
   seal,
-  signinProvider,
+  signinProviders,
   signJwtWithSigner,
   unseal,
 } from "@moriyoshi/errtraq-core/runtime";
 import { Hono } from "hono";
-import { UpstreamError, upstreamFor } from "./signin-upstream.js";
+import { UpstreamError, upstreamsFor } from "./signin-upstream.js";
 
 /**
  * The web UI's sign-in (GITHUB_SIGNIN_PLAN.md): a minimal OpenID provider mounted at
- * `{publicUrl}/signin` that signs the user in with GitHub or Google (one per stack), applies the
+ * `{publicUrl}/signin` that signs the user in with GitHub, Google or either (a chooser page when both are configured), applies the
  * `signin.rules`, and issues an Errtraq access token (the API's `errtraq` issuer) and an ID token
  * for the UI's `nonce` check.
  *
@@ -86,6 +87,51 @@ function cookieValue(header: string | undefined, name: string) {
   }
   return undefined;
 }
+const escapeHtml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+
+const CHOOSER_STYLE = `body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px/1.5 system-ui,sans-serif;background:#f6f7f9;color:#1b1f24}main{box-sizing:border-box;width:100%;max-width:22rem;margin:1rem;padding:2rem;border-radius:.75rem;background:#fff;box-shadow:0 1px 3px #0003}h1{margin:0 0 1.5rem;font-size:1.25rem}a{display:block;margin:.75rem 0 0;padding:.65rem 1rem;border:1px solid #c5cad1;border-radius:.5rem;text-align:center;text-decoration:none;color:inherit;font-weight:600}a:hover,a:focus-visible{background:#eef0f3}@media(prefers-color-scheme:dark){body{background:#14171a;color:#e8eaed}main{background:#1e2227}a{border-color:#4a5058}a:hover,a:focus-visible{background:#2a3036}}`;
+let chooserStyleHash: Promise<string> | undefined;
+const styleHash = () => {
+  chooserStyleHash ??= crypto.subtle
+    .digest("SHA-256", new TextEncoder().encode(CHOOSER_STYLE))
+    .then((digest) => {
+      let binary = "";
+      for (const byte of new Uint8Array(digest))
+        binary += String.fromCharCode(byte);
+      return btoa(binary);
+    });
+  return chooserStyleHash;
+};
+
+/** The issuer-hosted provider chooser: links only, no script, one hashed style block. */
+async function chooserPage(choices: { label: string; href: string }[]) {
+  const buttons = choices
+    .map(
+      ({ label, href }) =>
+        `<a href="${escapeHtml(href)}">Continue with ${escapeHtml(label)}</a>`,
+    )
+    .join("");
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sign in to Errtraq</title><style>${CHOOSER_STYLE}</style></head><body><main><h1>Sign in to Errtraq</h1>${buttons}</main></body></html>`,
+    {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; style-src 'sha256-${await styleHash()}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
+    },
+  );
+}
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
 export function createSigninApp(options: SigninAppOptions): Hono {
@@ -94,12 +140,12 @@ export function createSigninApp(options: SigninAppOptions): Hono {
   const fetcher = options.fetch ?? fetch;
   const issuer = `${options.publicUrl}/signin`;
   const upstreamCallback = `${issuer}/callback`;
-  const provider = signinProvider(settings);
+  const providers = signinProviders(settings);
   const redirectUris = new Set(
     settings.uiOrigins.map((origin) => `${origin}${SIGNIN_UI_CALLBACK_PATH}`),
   );
   const origins = new Set(settings.uiOrigins);
-  const upstream = upstreamFor(settings, fetcher, now);
+  const upstreams = upstreamsFor(settings, fetcher, now);
   // Imported on first use: the settings parser has already checked its shape.
   let sealingKey: Promise<CryptoKey> | undefined;
   const key = () => {
@@ -185,6 +231,41 @@ export function createSigninApp(options: SigninAppOptions): Hono {
         error_description: "PKCE with S256 is required",
       });
     const nonce = q("nonce");
+    // The provider: the only one, or the one named by `provider` (the chooser's links and an
+    // optional hint), which must be configured. With two and none named, the chooser decides.
+    const hint = q("provider");
+    const chosen =
+      providers.length === 1
+        ? (providers[0] as SigninProvider)
+        : providers.find((p) => p === hint);
+    const upstream = chosen ? upstreams[chosen] : undefined;
+    if (!chosen || !upstream) {
+      // Each link re-enters this handler with the request as validated here plus `provider`, so
+      // the whole check runs again; the page carries no sealed value and no state of its own.
+      const request = new URLSearchParams();
+      for (const name of [
+        "client_id",
+        "redirect_uri",
+        "response_type",
+        "code_challenge",
+        "code_challenge_method",
+        "state",
+        "nonce",
+      ] as const) {
+        const value = q(name);
+        if (value !== undefined) request.set(name, value);
+      }
+      return chooserPage(
+        providers.map((p) => {
+          const next = new URLSearchParams(request);
+          next.set("provider", p);
+          return {
+            label: upstreams[p]?.label ?? p,
+            href: `${issuer}/authorize?${next.toString()}`,
+          };
+        }),
+      );
+    }
     const binding = randomText();
     // The issuer's own PKCE pair and nonce for the provider, kept inside the sealed state.
     const verifier = randomText();
@@ -200,6 +281,7 @@ export function createSigninApp(options: SigninAppOptions): Hono {
         b: await s256(binding),
         v: verifier,
         un: upstreamNonce,
+        p: chosen,
       },
       now() + STATE_TTL_SEC,
     );
@@ -241,8 +323,15 @@ export function createSigninApp(options: SigninAppOptions): Hono {
       `${SIGNIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
     );
     const redirectUri = str(opened?.r);
+    // A state without a provider predates the chooser: it can only mean the sole provider.
+    const provider =
+      str(opened?.p) ?? (providers.length === 1 ? providers[0] : "");
+    const upstream = (providers as string[]).includes(provider ?? "")
+      ? upstreams[provider as SigninProvider]
+      : undefined;
     if (
       !opened ||
+      !upstream ||
       !redirectUri ||
       !redirectUris.has(redirectUri) ||
       !binding ||
@@ -299,7 +388,7 @@ export function createSigninApp(options: SigninAppOptions): Hono {
     if (!grant.ok) {
       logger?.warn("Sign-in refused", {
         reason: grant.reason,
-        sub: `${provider}:${identity.id}`,
+        sub: `${identity.provider}:${identity.id}`,
         ...(identity.login ? { login: identity.login } : {}),
       });
       return back({
@@ -317,7 +406,7 @@ export function createSigninApp(options: SigninAppOptions): Hono {
         r: redirectUri,
         c: opened.c,
         ...(opened.n === undefined ? {} : { n: opened.n }),
-        sub: `${provider}:${identity.id}`,
+        sub: `${identity.provider}:${identity.id}`,
         ...(identity.login ? { login: identity.login } : {}),
         ...(identity.name ? { name: identity.name } : {}),
         ...(identity.email ? { email: identity.email } : {}),

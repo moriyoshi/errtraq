@@ -590,12 +590,18 @@ export function tokenIssuerProblem(
 /** The sign-in's two secrets must be config references in a stack file, never literals. */
 function signinSecretsAreReferences(signin: unknown): void {
   if (!isRecord(signin)) return;
-  const provider = isRecord(signin.google) ? "google" : "github";
-  const upstream = isRecord(signin[provider]) ? signin[provider] : {};
-  for (const [value, at] of [
-    [upstream.clientSecret, `tokenIssuer.signin.${provider}.clientSecret`],
-    [signin.sealingKey, "tokenIssuer.signin.sealingKey"],
-  ] as const)
+  const checks: (readonly [unknown, string])[] = [];
+  for (const provider of ["github", "google"] as const)
+    if (isRecord(signin[provider]))
+      checks.push([
+        signin[provider].clientSecret,
+        `tokenIssuer.signin.${provider}.clientSecret`,
+      ]);
+  // Neither provider named: the parser reports it; the missing secret must not hide that.
+  if (checks.length === 0)
+    checks.push([undefined, "tokenIssuer.signin.github.clientSecret"]);
+  checks.push([signin.sealingKey, "tokenIssuer.signin.sealingKey"]);
+  for (const [value, at] of checks)
     if (!isEnvRef(value) && !isVariableRef(value))
       fail(`${at} must be a config reference (env or variable), not a literal`);
 }

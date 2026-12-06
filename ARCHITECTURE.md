@@ -1507,11 +1507,15 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   unchanged. Stateless: the UI's request crosses GitHub's round trip AES-GCM sealed (`sealingKey`) in GitHub's
   `state` and bound to the browser by a `__Host-` cookie, and the authorization code is a sealed, PKCE-bound value
   that lives 60 s (not single-use without a store). The GitHub token is dropped in the callback. The machine
-  endpoints keep their rules. Google (`signin.google`, one provider per stack) works the same way behind the
+  endpoints keep their rules. Google (`signin.google`, alone or beside `signin.github`) works the same way behind the
   `Upstream` seam: endpoints and keys from Google's discovery document, the user from its ID token verified by the
   API's own verifier (RS256, audience, `iss` with or without the scheme, the issuer's own nonce), and rules on
   `domain` (the `hd` claim, Workspace accounts only) or a verified `email`. Plan and remaining slices:
-  `.agents-docs/GITHUB_SIGNIN_PLAN.md`.
+  `.agents-docs/GITHUB_SIGNIN_PLAN.md`. With both providers `/signin/authorize` validates the request as always and
+  then serves an issuer-hosted chooser (no script, hashed style, `no-store`, `frame-ancestors 'none'`) whose links
+  re-enter `/signin/authorize` with the validated request plus `provider=<configured provider>`, so nothing new is
+  trusted; the choice is sealed into the state (`p`) and the callback completes with that upstream. A rule's optional
+  `provider` pins it; it is required with `email` when both are configured.
 
 ### Deployed bootstrap
 

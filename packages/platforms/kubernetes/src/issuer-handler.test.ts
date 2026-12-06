@@ -11,6 +11,41 @@ import { createIssuerHandler } from "./issuer-handler.js";
 
 const NOW = 1_800_000_000;
 const ORIGIN = "https://tokens.example.com";
+
+const BOTH_PROVIDERS_CONFIG = JSON.stringify({
+  issuer: "errtraq:test",
+  audience: "errtraq",
+  apiMaxLifetimeSec: 86_400,
+  tokenIssuer: {
+    publicUrl: ORIGIN,
+    signin: {
+      clientId: "errtraq-ui",
+      uiOrigins: ["https://errtraq.example.com"],
+      github: { clientId: "Iv1.test", clientSecret: "gh-secret" },
+      google: {
+        clientId: "123-abc.apps.googleusercontent.com",
+        clientSecret: "g-secret",
+      },
+      sealingKey: "k".repeat(43),
+      rules: [
+        { githubOrg: "acme", org: "acme", scopes: ["event:read"] },
+        {
+          provider: "google",
+          email: "a@example.com",
+          org: "acme",
+          scopes: ["event:read"],
+        },
+      ],
+    },
+  },
+});
+const CHOOSER_URL = `${ORIGIN}/signin/authorize?${new URLSearchParams({
+  client_id: "errtraq-ui",
+  redirect_uri: "https://errtraq.example.com/auth/callback",
+  response_type: "code",
+  code_challenge: "c".repeat(43),
+  code_challenge_method: "S256",
+})}`;
 const ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 const logger = {
   debug() {},
@@ -156,5 +191,18 @@ describe("the issuer workload runtime", () => {
         logger,
       }),
     ).toThrow(/needs its signer/);
+  });
+  it("serves the provider chooser when both sign-in providers are configured", async () => {
+    const { signer } = await setup();
+    const handler = createIssuerHandler({
+      signer,
+      config: BOTH_PROVIDERS_CONFIG,
+      now: () => NOW,
+    });
+    const response = await handler(new Request(CHOOSER_URL));
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    expect(page).toContain("Continue with GitHub");
+    expect(page).toContain("Continue with Google");
   });
 });

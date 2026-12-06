@@ -94,7 +94,7 @@ afterEach(async () => {
   for (const step of cleanup.splice(0)) await step();
 });
 
-async function setup() {
+async function setup(options: { both?: boolean } = {}) {
   const root = resolve(".agents-workspace/tmp");
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, "signin-"));
@@ -135,8 +135,27 @@ async function setup() {
           baseUrl: github.url,
           apiUrl: github.url,
         },
+        ...(options.both
+          ? {
+              google: {
+                clientId: "123-abc.apps.googleusercontent.com",
+                clientSecret: "g-secret",
+              },
+            }
+          : {}),
         sealingKey: (await generateClientSecret()).secret,
-        rules: [{ githubOrg: "acme", org: "default", scopes: ["event:read"] }],
+        rules: [
+          { githubOrg: "acme", org: "default", scopes: ["event:read"] },
+          ...(options.both
+            ? [
+                {
+                  domain: "example.com",
+                  org: "default",
+                  scopes: ["event:read"],
+                },
+              ]
+            : []),
+        ],
       },
     },
   };
@@ -264,5 +283,45 @@ describe("GitHub sign-in on the standalone platform", () => {
       },
     );
     expect(write.status).toBe(403);
+  });
+
+  it("puts a chooser in front of GitHub and Google when both are configured", async () => {
+    const t = await setup({ both: true });
+    const verifier = "v".repeat(43);
+    const authorize = new URL(`${t.publicUrl}/signin/authorize`);
+    for (const [name, value] of Object.entries({
+      client_id: "errtraq-ui",
+      redirect_uri: `${t.ui}/auth/callback`,
+      response_type: "code",
+      code_challenge: await s256(verifier),
+      code_challenge_method: "S256",
+      state: "ui-state",
+    }))
+      authorize.searchParams.set(name, value);
+    const chooser = await fetch(authorize, { redirect: "manual" });
+    expect(chooser.status).toBe(200);
+    expect(chooser.headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'none'",
+    );
+    const page = await chooser.text();
+    expect(page).toContain("Continue with Google");
+    const href = /href="([^"]*provider=github[^"]*)"/.exec(page)?.[1] ?? "";
+    const toGitHub = await fetch(href.replaceAll("&amp;", "&"), {
+      redirect: "manual",
+    });
+    expect(toGitHub.status).toBe(302);
+    const cookie = /^([^;]+)/.exec(
+      toGitHub.headers.get("set-cookie") ?? "",
+    )?.[1];
+    const approved = await fetch(toGitHub.headers.get("location") ?? "", {
+      redirect: "manual",
+    });
+    const toUi = await fetch(approved.headers.get("location") ?? "", {
+      redirect: "manual",
+      headers: { cookie: cookie ?? "" },
+    });
+    const back = new URL(toUi.headers.get("location") ?? "");
+    expect(back.searchParams.get("code")).toBeTruthy();
+    expect(back.searchParams.get("state")).toBe("ui-state");
   });
 });

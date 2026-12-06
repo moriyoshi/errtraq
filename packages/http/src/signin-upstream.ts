@@ -2,6 +2,7 @@ import {
   type GitHubSigninSettings,
   type GoogleSigninSettings,
   type SigninIdentity,
+  type SigninProvider,
   type SigninRule,
   type SigninSettings,
   signinMemberships,
@@ -307,14 +308,18 @@ export function googleUpstream(
   };
 }
 
-/** The provider the settings name. */
-export function upstreamFor(
+/** The providers the settings name, keyed by provider. Never empty for parsed settings. */
+export function upstreamsFor(
   settings: SigninSettings,
   fetcher: typeof fetch,
   now?: () => number,
-): Upstream {
-  if (settings.google) return googleUpstream(settings.google, fetcher, now);
+): Partial<Record<SigninProvider, Upstream>> {
+  const upstreams: Partial<Record<SigninProvider, Upstream>> = {};
   if (settings.github)
-    return gitHubUpstream(settings.github, settings.rules, fetcher);
-  throw new Error("The sign-in names no provider");
+    upstreams.github = gitHubUpstream(settings.github, settings.rules, fetcher);
+  if (settings.google)
+    upstreams.google = googleUpstream(settings.google, fetcher, now);
+  if (!upstreams.github && !upstreams.google)
+    throw new Error("The sign-in names no provider");
+  return upstreams;
 }

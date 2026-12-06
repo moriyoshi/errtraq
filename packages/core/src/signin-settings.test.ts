@@ -229,17 +229,18 @@ describe("Google sign-in settings and rules", () => {
     expect(parsed.rules[0]?.domain).toBe("example.com");
   });
 
-  it("takes exactly one provider", () => {
-    expect(() =>
-      parse(
-        google({
-          github: { clientId: "Iv1.abc", clientSecret: "s" },
-        }),
-      ),
-    ).toThrow(/exactly one of github and google/);
+  it("needs at least one provider, and takes both", () => {
     expect(() => parse(signin({ github: undefined }))).toThrow(
-      /exactly one of github and google/,
+      /at least one of github and google/,
     );
+    const both = parse(
+      google({
+        github: { clientId: "Iv1.abc", clientSecret: "s" },
+        rules: [{ githubOrg: "acme", org: "acme", scopes: ["event:read"] }],
+      }),
+    );
+    expect(both.github).toBeDefined();
+    expect(both.google).toBeDefined();
   });
 
   it("refuses matchers of the other provider", () => {
@@ -324,5 +325,151 @@ describe("Google sign-in settings and rules", () => {
         issuers,
       }),
     ).toBe(undefined);
+  });
+});
+
+describe("sign-in with both providers", () => {
+  const both = (rules: unknown[]) =>
+    signin({
+      google: {
+        clientId: "123-abc.apps.googleusercontent.com",
+        clientSecret: "g",
+      },
+      rules,
+    });
+  const ev = ["event:read"];
+
+  it("takes rules of either provider and pins the provider where it is ambiguous", () => {
+    const parsed = parse(
+      both([
+        { githubOrg: "acme", org: "acme", scopes: ev },
+        { user: "octocat", org: "acme", scopes: ev },
+        { domain: "example.com", org: "acme", scopes: ev },
+        { provider: "github", email: "a@example.com", org: "acme", scopes: ev },
+        { provider: "google", email: "b@example.com", org: "acme", scopes: ev },
+      ]),
+    );
+    expect(parsed.rules.map((r) => r.provider)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "github",
+      "google",
+    ]);
+  });
+
+  it("refuses an email rule that names no provider", () => {
+    expect(() =>
+      parse(both([{ email: "a@example.com", org: "acme", scopes: ev }])),
+    ).toThrow(/provider is required with email/);
+  });
+
+  it("refuses a provider that is not configured and a matcher of the other provider", () => {
+    expect(() =>
+      parse(
+        signin({
+          rules: [
+            {
+              provider: "google",
+              email: "a@example.com",
+              org: "acme",
+              scopes: ev,
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/provider is google, which is not configured/);
+    expect(() =>
+      parse(
+        both([
+          { provider: "google", githubOrg: "acme", org: "acme", scopes: ev },
+        ]),
+      ),
+    ).toThrow(/githubOrg does not apply to Google/);
+    expect(() =>
+      parse(both([{ provider: "gitlab", user: "a", org: "acme", scopes: ev }])),
+    ).toThrow(/provider must be/);
+    // A provider-specific matcher without its provider stays refused.
+    expect(() =>
+      parse(
+        signin({ rules: [{ domain: "example.com", org: "acme", scopes: ev }] }),
+      ),
+    ).toThrow(/does not apply to GitHub/);
+  });
+
+  it("keeps single-provider rules as they were: no provider added, email optional", () => {
+    expect(parse(signin()).rules[0]).toEqual({
+      githubOrg: "acme",
+      org: "acme",
+      scopes: ev,
+    });
+    const g = parse(
+      signin({
+        github: undefined,
+        google: {
+          clientId: "123-abc.apps.googleusercontent.com",
+          clientSecret: "g",
+        },
+        rules: [{ email: "a@example.com", org: "acme", scopes: ev }],
+      }),
+    );
+    expect(g.rules[0]?.provider).toBeUndefined();
+  });
+
+  it("matches a pinned email rule against its provider only", () => {
+    const rules = parse(
+      both([
+        { provider: "google", email: "a@example.com", org: "acme", scopes: ev },
+      ]),
+    ).rules;
+    const who = (provider: "github" | "google") => ({
+      provider,
+      id: "1",
+      email: "a@example.com",
+      orgs: [],
+      teams: [],
+    });
+    expect(resolveSignin(rules, who("google")).ok).toBe(true);
+    expect(resolveSignin(rules, who("github")).ok).toBe(false);
+  });
+
+  it("needs both client secrets as references in a stack file", () => {
+    const issuers = [
+      {
+        preset: "errtraq",
+        issuer: "errtraq:prod",
+        jwks: { keys: [{ kty: "EC", crv: "P-256", x: "A", y: "B", kid: "k" }] },
+      },
+    ];
+    const tokenIssuer = (github: unknown, googleSecret: unknown) => ({
+      publicUrl: "https://tokens.example.com",
+      signin: {
+        ...both([{ githubOrg: "acme", org: "acme", scopes: ev }]),
+        github: { clientId: "Iv1.abc", clientSecret: github },
+        google: {
+          clientId: "123-abc.apps.googleusercontent.com",
+          clientSecret: googleSecret,
+        },
+        sealingKey: env("ERRTRAQ_SIGNIN_SEALING_KEY"),
+      },
+    });
+    expect(
+      tokenIssuerProblem({
+        tokenIssuer: tokenIssuer(variable("gh"), variable("g")),
+        issuers,
+      }),
+    ).toBe(undefined);
+    expect(
+      tokenIssuerProblem({
+        tokenIssuer: tokenIssuer(variable("gh"), "literal"),
+        issuers,
+      }),
+    ).toMatch(/google.clientSecret must be a config reference/);
+    expect(
+      tokenIssuerProblem({
+        tokenIssuer: tokenIssuer("literal", variable("g")),
+        issuers,
+      }),
+    ).toMatch(/github.clientSecret must be a config reference/);
   });
 });

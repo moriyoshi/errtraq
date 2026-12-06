@@ -6,18 +6,28 @@ import { memoryQueue } from "@moriyoshi/errtraq-queue-memory/stack";
 import { sqlite } from "@moriyoshi/errtraq-store-sql/stack";
 
 /**
- * `stacks/local.ts` plus the token issuer with the GitHub or the Google sign-in, for
+ * `stacks/local.ts` plus the token issuer with the GitHub sign-in, the Google sign-in or both, for
  * `pnpm dev:signin` (scripts/dev-signin): a developer opens the web UI in a browser and signs in
  * through a fake provider. Offline; never use it anywhere but a developer machine.
  *
- * `ERRTRAQ_DEV_SIGNIN_PROVIDER` is `github` or `google` (unset: no token issuer, the plain local
- * stack). The runner sets the rest: the fake provider's origin, the token issuer's address, signer
- * key file and public JWKS, and the origin of the UI dev server.
+ * `ERRTRAQ_DEV_SIGNIN_PROVIDER` is `github`, `google` or `both` (unset: no token issuer, the plain
+ * local stack). The runner sets the rest: the fake provider's origin (`..._FAKE_URL`, or
+ * `..._GITHUB_URL` and `..._GOOGLE_URL` for both), the token issuer's address, signer key file and
+ * public JWKS, and the origin of the UI dev server.
  */
 const provider = process.env.ERRTRAQ_DEV_SIGNIN_PROVIDER || undefined;
-if (provider !== undefined && provider !== "github" && provider !== "google")
-  throw new Error("ERRTRAQ_DEV_SIGNIN_PROVIDER must be github or google");
+if (
+  provider !== undefined &&
+  provider !== "github" &&
+  provider !== "google" &&
+  provider !== "both"
+)
+  throw new Error("ERRTRAQ_DEV_SIGNIN_PROVIDER must be github, google or both");
+const withGitHub = provider === "github" || provider === "both";
+const withGoogle = provider === "google" || provider === "both";
 const fake = process.env.ERRTRAQ_DEV_SIGNIN_FAKE_URL ?? "";
+const githubUrl = process.env.ERRTRAQ_DEV_SIGNIN_GITHUB_URL ?? fake;
+const googleUrl = process.env.ERRTRAQ_DEV_SIGNIN_GOOGLE_URL ?? fake;
 const uiOrigin =
   process.env.ERRTRAQ_DEV_SIGNIN_UI_ORIGIN ?? "http://127.0.0.1:5173";
 const scopes = ["event:read", "event:write"] as const;
@@ -42,27 +52,33 @@ const signin = provider
         signin: {
           clientId: "errtraq-ui",
           uiOrigins: [uiOrigin],
-          ...(provider === "github"
+          ...(withGitHub
             ? {
                 github: {
                   clientId: "Iv1.fake-local-dev",
                   clientSecret: env("ERRTRAQ_DEV_SIGNIN_CLIENT_SECRET"),
-                  baseUrl: fake,
-                  apiUrl: fake,
+                  baseUrl: githubUrl,
+                  apiUrl: githubUrl,
                 },
               }
-            : {
+            : {}),
+          ...(withGoogle
+            ? {
                 google: {
                   clientId: "fake-local-dev.apps.googleusercontent.com",
                   clientSecret: env("ERRTRAQ_DEV_SIGNIN_CLIENT_SECRET"),
-                  issuer: fake,
+                  issuer: googleUrl,
                 },
-              }),
+              }
+            : {}),
           sealingKey: env("ERRTRAQ_DEV_SIGNIN_SEALING_KEY"),
           rules: [
-            provider === "github"
-              ? { githubOrg: "acme", org: "default", scopes: [...scopes] }
-              : { domain: "example.com", org: "default", scopes: [...scopes] },
+            ...(withGitHub
+              ? [{ githubOrg: "acme", org: "default", scopes: [...scopes] }]
+              : []),
+            ...(withGoogle
+              ? [{ domain: "example.com", org: "default", scopes: [...scopes] }]
+              : []),
           ],
         },
       },

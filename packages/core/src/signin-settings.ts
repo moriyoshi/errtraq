@@ -1,6 +1,6 @@
 /**
  * Settings and policy of the token issuer's sign-in for the web UI (GITHUB_SIGNIN_PLAN.md): the
- * `tokenIssuer.signin` block with one upstream provider (GitHub or Google), and the rules from the
+ * `tokenIssuer.signin` block with one or both upstream providers (GitHub, Google), and the rules from the
  * signed-in identity to one organization and its scopes. Plain data and pure functions (no I/O);
  * the provider calls live in `http`.
  */
@@ -54,9 +54,12 @@ export type SigninProvider = "github" | "google";
 
 /**
  * Exactly one matcher says whom the rule admits: `user`, `userId`, `githubOrg` and `team` with
- * GitHub, `domain` with Google, `email` with either.
+ * GitHub, `domain` with Google, `email` with either. `provider` pins the rule to one provider;
+ * it is required with `email` when both providers are configured.
  */
 export interface SigninRule {
+  /** Only identities of this provider match. Implied by every matcher but `email`. */
+  provider?: SigninProvider;
   /** A GitHub login, compared case-insensitively. */
   user?: string;
   /** A GitHub user id: unlike the login, it survives a rename. */
@@ -82,7 +85,7 @@ export interface SigninSettings {
   uiOrigins: string[];
   /** Lifetime of sign-in tokens, within the issuer's cap. */
   lifetimeSec: number;
-  /** Exactly one of `github` and `google`. */
+  /** At least one of `github` and `google`; both put a chooser in front of the providers. */
   github?: GitHubSigninSettings;
   google?: GoogleSigninSettings;
   /** base64url of 32 random bytes; a config reference in the stack file. */
@@ -108,9 +111,17 @@ export interface SigninIdentity {
   teams: string[];
 }
 
-/** Which provider the settings sign in with. */
-export function signinProvider(settings: SigninSettings): SigninProvider {
-  return settings.google ? "google" : "github";
+/** The providers the settings sign in with, GitHub first. Never empty in parsed settings. */
+export function signinProviders(settings: SigninSettings): SigninProvider[] {
+  return [
+    ...(settings.github ? (["github"] as const) : []),
+    ...(settings.google ? (["google"] as const) : []),
+  ];
+}
+
+/** The provider's name for people. */
+export function signinProviderLabel(provider: SigninProvider): string {
+  return provider === "github" ? "GitHub" : "Google";
 }
 
 function fail(message: string): never {
@@ -162,22 +173,57 @@ const MATCHERS: Record<SigninProvider, readonly string[]> = {
 function rule(
   value: unknown,
   at: string,
-  provider: SigninProvider,
+  providers: readonly SigninProvider[],
 ): SigninRule {
   if (!isRecord(value)) return fail(`${at} must be an object`);
   exactKeys(
     value,
-    ["user", "userId", "githubOrg", "team", "email", "domain", "org", "scopes"],
+    [
+      "provider",
+      "user",
+      "userId",
+      "githubOrg",
+      "team",
+      "email",
+      "domain",
+      "org",
+      "scopes",
+    ],
     at,
   );
-  const allowed = MATCHERS[provider];
+  let pinned: SigninProvider | undefined;
+  if (value.provider !== undefined) {
+    if (value.provider !== "github" && value.provider !== "google")
+      fail(`${at}.provider must be "github" or "google"`);
+    if (!providers.includes(value.provider))
+      fail(
+        `${at}.provider is ${value.provider}, which is not configured in this sign-in`,
+      );
+    pinned = value.provider;
+  }
+  // The providers the rule may match: the pinned one, or every configured one.
+  const scope = pinned ? [pinned] : providers;
+  const allowed = [...new Set(scope.flatMap((p) => MATCHERS[p]))];
   const matchers = Object.keys(value).filter(
-    (key) => key !== "org" && key !== "scopes",
+    (key) => key !== "org" && key !== "scopes" && key !== "provider",
   );
   const foreign = matchers.find((key) => !allowed.includes(key));
-  if (foreign)
+  if (foreign) {
+    const only = scope.length === 1 ? (scope[0] as SigninProvider) : undefined;
     fail(
-      `${at}.${foreign} does not apply to ${provider === "github" ? "GitHub" : "Google"} sign-in (use ${allowed.join(", ")})`,
+      only
+        ? `${at}.${foreign} does not apply to ${signinProviderLabel(only)} sign-in (use ${allowed.join(", ")})`
+        : `${at}.${foreign} does not apply to any configured provider (use ${allowed.join(", ")})`,
+    );
+  }
+  if (
+    matchers.length === 1 &&
+    matchers[0] === "email" &&
+    !pinned &&
+    providers.length > 1
+  )
+    fail(
+      `${at}.provider is required with email when both github and google are configured (the address could belong to either)`,
     );
   if (matchers.length !== 1)
     fail(`${at} needs exactly one of ${allowed.join(", ")}`);
@@ -236,6 +282,7 @@ function rule(
       `${at}.scopes must name at least one of ${API_SCOPES.join(", ")} (scopes are never implied)`,
     );
   return {
+    ...(pinned ? { provider: pinned } : {}),
     ...(value.user === undefined ? {} : { user: value.user as string }),
     ...(value.userId === undefined ? {} : { userId: value.userId as number }),
     ...(value.githubOrg === undefined
@@ -332,10 +379,13 @@ export function parseSigninSettings(
       );
     lifetimeSec = raw.lifetimeSec;
   }
-  // One provider per stack: the UI build names one sign-in provider and shows one button.
-  if ((raw.github === undefined) === (raw.google === undefined))
-    fail(`${at} needs exactly one of github and google`);
-  const provider: SigninProvider = raw.google ? "google" : "github";
+  // The UI shows one sign-on button either way: with both providers the issuer hosts the chooser.
+  const providers: SigninProvider[] = [
+    ...(raw.github === undefined ? [] : (["github"] as const)),
+    ...(raw.google === undefined ? [] : (["google"] as const)),
+  ];
+  if (providers.length === 0)
+    fail(`${at} needs at least one of github and google`);
   const sealingKey = secretText(raw.sealingKey, `${at}.sealingKey`);
   if (
     sealingKey !== REFERENCE_PLACEHOLDER &&
@@ -354,12 +404,15 @@ export function parseSigninSettings(
     clientId: raw.clientId,
     uiOrigins,
     lifetimeSec,
-    ...(provider === "github"
-      ? { github: githubSettings(raw.github, `${at}.github`) }
+    ...(raw.github === undefined
+      ? {}
+      : { github: githubSettings(raw.github, `${at}.github`) }),
+    ...(raw.google === undefined
+      ? {}
       : { google: googleSettings(raw.google, `${at}.google`) }),
     sealingKey,
     rules: raw.rules.map((value, i) =>
-      rule(value, `${at}.rules[${i}]`, provider),
+      rule(value, `${at}.rules[${i}]`, providers),
     ),
   };
 }
@@ -384,6 +437,8 @@ export type SigninGrant =
 
 /** Whether `r` admits `identity`. */
 function admits(r: SigninRule, identity: SigninIdentity): boolean {
+  if (r.provider !== undefined && r.provider !== identity.provider)
+    return false;
   if (r.email !== undefined)
     return identity.email?.toLowerCase() === r.email.toLowerCase();
   if (r.domain !== undefined)

@@ -64,7 +64,7 @@ const providers = {
 };
 
 async function setup(provider) {
-  const p = providers[provider];
+  const which = provider === "both" ? ["github", "google"] : [provider];
   const { create } = await import(
     "../../packages/platforms/standalone/src/index.ts"
   );
@@ -73,8 +73,11 @@ async function setup(provider) {
   const dir = await mkdtemp(join(root, "dev-signin-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const secret = randomBytes(8).toString("hex");
-  const fake = await p.start(secret);
-  cleanup.push(() => fake.close());
+  const fakes = {};
+  for (const name of which) {
+    fakes[name] = await providers[name].start(secret);
+    cleanup.push(() => fakes[name].close());
+  }
   const signer = await generateErrtraqKeyPair();
   const keyFile = join(dir, "signer.jwk");
   await writeFile(keyFile, JSON.stringify(signer.privateJwk), { mode: 0o600 });
@@ -102,9 +105,14 @@ async function setup(provider) {
         signin: {
           clientId: "errtraq-ui",
           uiOrigins: [ui],
-          ...p.settings(fake, secret),
+          ...Object.assign(
+            {},
+            ...which.map((name) =>
+              providers[name].settings(fakes[name], secret),
+            ),
+          ),
           sealingKey: randomBytes(32).toString("base64url"),
-          rules: [p.rule],
+          rules: which.map((name) => providers[name].rule),
         },
       },
     },
@@ -121,11 +129,11 @@ async function setup(provider) {
   cleanup.push(() => platform.close());
   await platform.prepare();
   const server = await platform.start();
-  return { publicUrl, ui, api: `http://127.0.0.1:${server.port}`, p };
+  return { publicUrl, ui, api: `http://127.0.0.1:${server.port}`, providers };
 }
 
 /** The browser through /signin: the chooser's account link, then back to the issuer. */
-async function signIn(t, choose) {
+async function signIn(t, choose, via) {
   const verifier = "v".repeat(43);
   const authorize = new URL(`${t.publicUrl}/signin/authorize`);
   for (const [k, v] of Object.entries({
@@ -138,7 +146,20 @@ async function signIn(t, choose) {
     nonce: "ui-nonce",
   }))
     authorize.searchParams.set(k, v);
-  const toFake = await fetch(authorize, { redirect: "manual" });
+  let start = authorize;
+  if (via) {
+    // Both providers: the issuer's own chooser comes first.
+    const page = await fetch(authorize, { redirect: "manual" });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Sign in to Errtraq");
+    const link = new RegExp(`href="([^"]*provider=${via}[^"]*)"`).exec(
+      html,
+    )?.[1];
+    expect(link).toBeTruthy();
+    start = new URL(link.replaceAll("&amp;", "&"));
+  }
+  const toFake = await fetch(start, { redirect: "manual" });
   expect(toFake.status).toBe(302);
   const cookie = /^([^;]+)/.exec(toFake.headers.get("set-cookie") ?? "")?.[1];
   const chooser = new URL(toFake.headers.get("location"));
@@ -156,38 +177,42 @@ async function signIn(t, choose) {
   return { back, verifier };
 }
 
+async function exchangeAndCallApi(t, ok) {
+  const code = ok.back.searchParams.get("code");
+  expect(code).toBeTruthy();
+  const response = await fetch(`${t.publicUrl}/signin/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      origin: t.ui,
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: "errtraq-ui",
+      redirect_uri: `${t.ui}/auth/callback`,
+      code_verifier: ok.verifier,
+    }),
+  });
+  expect(response.status).toBe(200);
+  const { access_token } = await response.json();
+  const whoami = await fetch(`${t.api}/api/0/`, {
+    headers: { authorization: `Bearer ${access_token}` },
+  });
+  expect(whoami.status).toBe(200);
+}
+
 describe.each(["github", "google"])(
   "%s sign-in through the fake",
   (provider) => {
     it("signs the allowed account in and refuses the denied one", async () => {
       const t = await setup(provider);
-      const ok = await signIn(t, ["account", t.p.allowed]);
+      const p = t.providers[provider];
+      const ok = await signIn(t, ["account", p.allowed]);
       expect(ok.back.searchParams.get("state")).toBe("ui-state");
-      const code = ok.back.searchParams.get("code");
-      expect(code).toBeTruthy();
-      const tokenEndpoint = `${t.publicUrl}/signin/token`;
-      const response = await fetch(tokenEndpoint, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          origin: t.ui,
-        },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          client_id: "errtraq-ui",
-          redirect_uri: `${t.ui}/auth/callback`,
-          code_verifier: ok.verifier,
-        }),
-      });
-      expect(response.status).toBe(200);
-      const { access_token } = await response.json();
-      const whoami = await fetch(`${t.api}/api/0/`, {
-        headers: { authorization: `Bearer ${access_token}` },
-      });
-      expect(whoami.status).toBe(200);
+      await exchangeAndCallApi(t, ok);
 
-      const no = await signIn(t, ["account", t.p.denied]);
+      const no = await signIn(t, ["account", p.denied]);
       expect(no.back.searchParams.get("error")).toBe("access_denied");
       expect(no.back.searchParams.get("code")).toBeNull();
 
@@ -197,12 +222,27 @@ describe.each(["github", "google"])(
   },
 );
 
+describe("both providers through the issuer's chooser", () => {
+  it("signs a GitHub account and a Google account in, and refuses the denied ones", async () => {
+    const t = await setup("both");
+    for (const name of ["github", "google"]) {
+      const p = t.providers[name];
+      const ok = await signIn(t, ["account", p.allowed], name);
+      await exchangeAndCallApi(t, ok);
+      const no = await signIn(t, ["account", p.denied], name);
+      expect(no.back.searchParams.get("error")).toBe("access_denied");
+    }
+  });
+});
+
 describe("stacks/local-signin.ts", () => {
   async function load(provider) {
     vi.resetModules();
     const env = {
       ERRTRAQ_DEV_SIGNIN_PROVIDER: provider,
       ERRTRAQ_DEV_SIGNIN_FAKE_URL: "http://127.0.0.1:9100",
+      ERRTRAQ_DEV_SIGNIN_GITHUB_URL: "http://127.0.0.1:9100",
+      ERRTRAQ_DEV_SIGNIN_GOOGLE_URL: "http://127.0.0.1:9102",
       ERRTRAQ_DEV_SIGNIN_UI_ORIGIN: "http://127.0.0.1:5173",
       ERRTRAQ_DEV_SIGNIN_ISSUER_URL: "http://127.0.0.1:9101",
       ERRTRAQ_DEV_SIGNIN_ISSUER_PORT: "9101",
@@ -216,14 +256,29 @@ describe("stacks/local-signin.ts", () => {
     const stack = (await import("../../stacks/local-signin.ts")).default;
     return { core, stack };
   }
-  it.each(["github", "google"])("validates for %s", async (provider) => {
-    const { core, stack } = await load(provider);
-    expect(core.validateStack(stack)).toEqual([]);
-  });
+  it.each(["github", "google", "both"])(
+    "validates for %s",
+    async (provider) => {
+      const { core, stack } = await load(provider);
+      expect(core.validateStack(stack)).toEqual([]);
+    },
+  );
   it("is the plain local stack when no provider is chosen", async () => {
     vi.resetModules();
     vi.stubEnv("ERRTRAQ_DEV_SIGNIN_PROVIDER", "");
     const { default: stack } = await import("../../stacks/local-signin.ts");
     expect(Object.keys(stack.platform.config)).not.toContain("tokenIssuer");
+  });
+});
+
+describe("pnpm dev:signin arguments", () => {
+  it("takes github (the default), google and both", async () => {
+    const { parseArgs } = await import("./run.mjs");
+    expect(parseArgs([]).provider).toBe("github");
+    expect(parseArgs(["--provider", "google"]).provider).toBe("google");
+    expect(parseArgs(["--provider=both"]).provider).toBe("both");
+    expect(() => parseArgs(["--provider", "gitlab"])).toThrow(
+      /github, google or both/,
+    );
   });
 });

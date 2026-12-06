@@ -201,3 +201,9 @@ other questions were answered with the recommendations:
   on the issuer is later work if a stack needs both). Rules: `domain` (the ID token's `hd`, Workspace accounts only),
   `email` (verified only, for either provider). Google Groups are out: they need the Cloud Identity or Admin SDK APIs
   with administrator consent. The seam is `Upstream` in `packages/http/src/signin-upstream.ts`.
+
+- **Both providers at once (2026-12-06).** `signin.github` and `signin.google` may be configured together. With two
+  providers `/signin/authorize` renders an issuer-hosted chooser whose links re-enter authorize with `provider=...`
+  (validated against the configured list; also usable as a hint to skip the page). The provider is sealed into the
+  state; a callback naming an unconfigured provider is refused. Rules gain an optional `provider`, required with
+  `email` when both are configured.
