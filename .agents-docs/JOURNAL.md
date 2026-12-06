@@ -734,3 +734,15 @@ Findings:
   worktree it was built in (two core copies otherwise). `errtraq infra generate` only writes inside its repository, so
   moving to a new worktree meant carrying the Terraform state over (backup kept, old copy retired).
 - Process: the owner had to ask for a reschedule decision; see memory "flag a shrinking run window".
+
+## 2026-12-07 — Docs review: flattened sidebar, per-adapter and per-command pages
+
+- Fumadocs `"...folder"` in the root `meta.json` lists a folder's pages under the section separator instead of a nested
+  folder of the same name; the folder's `index` page then shows as its own entry, so those index titles read "... overview".
+- A `|` inside inline code in a GFM table cell still splits the cell; in MDX the remainder (`<read|...`) then fails as a
+  JSX tag ("Unexpected end of file in name"). Spell out alternatives instead of `<a|b>` in table cells.
+- Kubernetes mTLS: only the token issuer accepts client certificates today. No adapter takes a private CA or client
+  certificate for PostgreSQL, MySQL, Redis/Valkey, NATS or S3, and the chart has no extra volumes/env to mount one
+  (`docs/content/docs/kubernetes/mtls.mdx`). The plain-header oauth2-proxy preset is refused on Kubernetes (`TODO(K8s-e)`).
+- `/docs/grafana-plugin` no longer exists (folded into `/docs/grafana#errtraq-data-source-plugin`); the static export
+  cannot redirect, so links in already published plugin release notes break.
