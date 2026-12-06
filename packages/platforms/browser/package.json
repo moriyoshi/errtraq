@@ -1,0 +1,48 @@
+{
+  "name": "@moriyoshi/errtraq-platform-browser",
+  "version": "0.0.0",
+  "type": "module",
+  "errtraqWorkersRuntime": "./src/index.ts",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prepack": "pnpm --workspace-root run build"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  },
+  "dependencies": {
+    "@moriyoshi/errtraq-core": "workspace:*",
+    "@moriyoshi/errtraq-http": "workspace:*",
+    "@moriyoshi/errtraq-store-memory": "workspace:*",
+    "@moriyoshi/errtraq-blob-memory": "workspace:*",
+    "@moriyoshi/errtraq-kv-memory": "workspace:*",
+    "@moriyoshi/errtraq-queue-memory": "workspace:*",
+    "hono": "^4.13.19"
+  },
+  "devDependencies": {
+    "@moriyoshi/errtraq-testing": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moriyoshi/errtraq.git",
+    "directory": "packages/platforms/browser"
+  }
+}

@@ -314,6 +314,21 @@
       ],
       "@moriyoshi/errtraq-queue-pubsub/runtime": [
         "packages/adapters/queue-pubsub/src/runtime.ts"
+      ],
+      "@moriyoshi/errtraq-store-memory": [
+        "packages/adapters/store-memory/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-store-memory/stack": [
+        "packages/adapters/store-memory/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-blob-memory": [
+        "packages/adapters/blob-memory/src/index.ts"
+      ],
+      "@moriyoshi/errtraq-blob-memory/stack": [
+        "packages/adapters/blob-memory/src/stack.ts"
+      ],
+      "@moriyoshi/errtraq-platform-browser": [
+        "packages/platforms/browser/src/index.ts"
       ]
     }
   },

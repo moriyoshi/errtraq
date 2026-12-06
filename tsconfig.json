@@ -111,6 +111,15 @@
     },
     {
       "path": "./packages/adapters/kv-redis"
+    },
+    {
+      "path": "./packages/adapters/store-memory"
+    },
+    {
+      "path": "./packages/adapters/blob-memory"
+    },
+    {
+      "path": "./packages/platforms/browser"
     }
   ]
 }

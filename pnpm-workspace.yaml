@@ -7,4 +7,8 @@ allowBuilds:
   esbuild: true
   # A transitive dependency of @grafana/* (the Grafana plugin's editors); its install script is not needed.
   protobufjs: false
+  # Transitive dependencies of just-bash (the browser demo's shell) for Node-side compression commands; the browser build
+  # never loads them.
+  "@mongodb-js/zstd": false
+  node-liblzma: false
   workerd: true

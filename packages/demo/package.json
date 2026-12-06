@@ -1,0 +1,25 @@
+{
+  "name": "@moriyoshi/errtraq-demo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@moriyoshi/errtraq-platform-browser": "workspace:*",
+    "@moriyoshi/errtraq-core": "workspace:*",
+    "@moriyoshi/errtraq-ui": "workspace:*",
+    "just-bash": "3.6.1",
+    "@xterm/xterm": "6.0.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@sentry/browser": "11.15.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.8",
+    "vite-plugin-solid": "2.11.15",
+    "@playwright/test": "1.65.0"
+  }
+}
