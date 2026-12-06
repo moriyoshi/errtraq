@@ -20,6 +20,7 @@ import {
   scratch,
   startErrtraq,
   startGrafana,
+  until,
 } from "./grafana-lane.mjs";
 
 const image = process.env.ERRTRAQ_GRAFANA_IMAGE ?? "grafana/grafana:11.6.0";
@@ -117,13 +118,35 @@ ${source("errtraq", {}, token)}${source("errtraq-user", { oauthPassThru: true },
     loaded.status === 200 && loaded.body.type === "datasource",
     "Grafana loaded the unsigned plugin",
   );
+  // Grafana provisions the three data sources into its SQLite database at startup; until it is
+  // done ("database is locked" in its log) a health check can answer "Unable to load datasource
+  // metadata" (seen on CI). Wait until every source loads, and retry only that transient answer.
+  for (const uid of ["errtraq", "errtraq-user", "errtraq-idtoken"])
+    await until(
+      `data source ${uid}`,
+      async () => (await call(`/api/datasources/uid/${uid}`)).status === 200,
+      60_000,
+    );
+  const settledHealth = (uid) =>
+    until(
+      `health of ${uid}`,
+      async () => {
+        const answer = await call(`/api/datasources/uid/${uid}/health`);
+        return /Unable to load datasource metadata/.test(
+          answer.body?.message ?? "",
+        )
+          ? undefined
+          : answer;
+      },
+      60_000,
+    );
   // No OAuth user behind an admin's API request: the forwarding data source uses its API token.
-  const fallback = await call("/api/datasources/uid/errtraq-user/health");
+  const fallback = await settledHealth("errtraq-user");
   check(
     /\(errtraq\)/.test(fallback.body.message ?? ""),
     `without a user, the API token: ${fallback.body.message}`,
   );
-  const health = await call("/api/datasources/uid/errtraq/health");
+  const health = await settledHealth("errtraq");
   check(
     health.status === 200 &&
       /Connected to Errtraq as .* in default/.test(health.body.message),
