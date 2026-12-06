@@ -8,58 +8,29 @@ import {
   Show,
 } from "solid-js";
 import {
-  addDays,
   addMonths,
-  addYears,
   type CalendarDate,
+  dayName,
   displayValue,
-  endOfWeek,
+  gridKeyTarget,
   isValidDate,
   joinValue,
+  MONTHS,
   monthGrid,
   parseTyped,
   sameDate,
   splitValue,
-  startOfWeek,
   type TimeOfDay,
+  WEEKDAYS,
   type Weekday,
   weekdayOrder,
 } from "../lib/calendar";
 import { Icon } from "./Icons";
+import { placePopover } from "./popover";
+import { TimeOfDayInput } from "./TimeOfDayInput";
 
 /** Monday first, as ISO 8601 and most of the world. */
 const FIRST_WEEKDAY: Weekday = 1;
-
-const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
-const WEEKDAYS = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
-
-const two = (n: number) => String(n).padStart(2, "0");
-
-/** "Monday, 7 December 2026": the day button's name for assistive technology. */
-function dayName(date: CalendarDate, weekday: Weekday): string {
-  return `${WEEKDAYS[weekday]}, ${date.day} ${MONTHS[date.month - 1]} ${date.year}`;
-}
 
 /**
  * One bound of a time range: a text field (`YYYY-MM-DD HH:mm`, typed or filled in) and a calendar
@@ -80,6 +51,8 @@ export function DateTimeField(props: {
    * for an end. Once the field has a time, picking a day keeps it.
    */
   defaultTime?: TimeOfDay;
+  /** False leaves out the calendar button and its popover: a range picker beside it does that job. */
+  calendar?: boolean;
 }) {
   const id = createUniqueId();
   const dialogId = `dtf-dialog-${id}`;
@@ -93,8 +66,6 @@ export function DateTimeField(props: {
     month: 1,
     day: 1,
   });
-  const [hourDraft, setHourDraft] = createSignal<string | null>(null);
-  const [minuteDraft, setMinuteDraft] = createSignal<string | null>(null);
   let root: HTMLDivElement | undefined;
   let toggle: HTMLButtonElement | undefined;
   let popover: HTMLDivElement | undefined;
@@ -136,8 +107,6 @@ export function DateTimeField(props: {
   };
   const close = (refocus: boolean) => {
     setOpen(false);
-    setHourDraft(null);
-    setMinuteDraft(null);
     if (refocus) toggle?.focus();
   };
   const focusCursor = () =>
@@ -145,23 +114,8 @@ export function DateTimeField(props: {
       ?.querySelector<HTMLElement>('[role="gridcell"] button[tabindex="0"]')
       ?.focus();
 
-  // Below the field, left edges aligned; moved left to stay inside the window, and above the
-  // field when there is no room below and more above.
   const place = () => {
-    if (!popover || !root) return;
-    popover.style.left = "0px";
-    popover.classList.remove("above");
-    const box = popover.getBoundingClientRect();
-    const field = root.getBoundingClientRect();
-    const margin = 8;
-    const width = document.documentElement.clientWidth;
-    const shift = Math.min(0, width - margin - box.right);
-    popover.style.left = `${Math.max(shift, margin - field.left)}px`;
-    const room = window.innerHeight - field.bottom;
-    popover.classList.toggle(
-      "above",
-      box.height + margin > room && field.top > room,
-    );
+    if (popover && root) placePopover(popover, root);
   };
 
   // Closes on a press elsewhere and when focus moves on by keyboard.
@@ -184,36 +138,8 @@ export function DateTimeField(props: {
   };
   const onGridKey = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const c = cursor();
-    let next: CalendarDate | undefined;
-    switch (e.key) {
-      case "ArrowLeft":
-        next = addDays(c, -1);
-        break;
-      case "ArrowRight":
-        next = addDays(c, 1);
-        break;
-      case "ArrowUp":
-        next = addDays(c, -7);
-        break;
-      case "ArrowDown":
-        next = addDays(c, 7);
-        break;
-      case "Home":
-        next = startOfWeek(c, FIRST_WEEKDAY);
-        break;
-      case "End":
-        next = endOfWeek(c, FIRST_WEEKDAY);
-        break;
-      case "PageUp":
-        next = e.shiftKey ? addYears(c, -1) : addMonths(c, -1);
-        break;
-      case "PageDown":
-        next = e.shiftKey ? addYears(c, 1) : addMonths(c, 1);
-        break;
-      default:
-        return;
-    }
+    const next = gridKeyTarget(e.key, e.shiftKey, cursor(), FIRST_WEEKDAY);
+    if (!next) return;
     e.preventDefault();
     move(next);
   };
@@ -244,27 +170,6 @@ export function DateTimeField(props: {
     close(true);
   };
 
-  // The hour and minute boxes: a valid number applies at once; a half-typed one waits.
-  const editTime = (part: "hour" | "minute", text: string) => {
-    const set = part === "hour" ? setHourDraft : setMinuteDraft;
-    set(text);
-    const current = selected();
-    if (!current || !/^\d{1,2}$/.test(text)) return;
-    const n = Number(text);
-    if (n > (part === "hour" ? 23 : 59)) return;
-    setValue(current.date, { ...current.time, [part]: n });
-  };
-  const stepTime = (part: "hour" | "minute", e: KeyboardEvent) => {
-    const step = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
-    const current = selected();
-    if (!step || !current) return;
-    e.preventDefault();
-    const size = part === "hour" ? 24 : 60;
-    const n = (current.time[part] + step + size) % size;
-    (part === "hour" ? setHourDraft : setMinuteDraft)(null);
-    setValue(current.date, { ...current.time, [part]: n });
-  };
-
   const typed = (text: string) => {
     setDraft(text);
     props.onInput(emitted(text));
@@ -290,18 +195,20 @@ export function DateTimeField(props: {
           if (full) setDraft(displayValue(full));
         }}
       />
-      <button
-        type="button"
-        class="icon-btn dtf-toggle"
-        ref={toggle}
-        aria-label={`Choose date, ${props["aria-label"]}`}
-        aria-haspopup="dialog"
-        aria-expanded={open()}
-        aria-controls={open() ? dialogId : undefined}
-        onClick={() => (open() ? close(true) : openPopover())}
-      >
-        <Icon name="calendarMonth" />
-      </button>
+      <Show when={props.calendar !== false}>
+        <button
+          type="button"
+          class="icon-btn dtf-toggle"
+          ref={toggle}
+          aria-label={`Choose date, ${props["aria-label"]}`}
+          aria-haspopup="dialog"
+          aria-expanded={open()}
+          aria-controls={open() ? dialogId : undefined}
+          onClick={() => (open() ? close(true) : openPopover())}
+        >
+          <Icon name="calendarMonth" />
+        </button>
+      </Show>
       <Show when={open()}>
         <div
           class="dtf-popover"
@@ -359,7 +266,7 @@ export function DateTimeField(props: {
                 {(week) => (
                   <tr>
                     <For each={week}>
-                      {(day, index) => {
+                      {(day) => {
                         const isSelected = () =>
                           sameDate(day, selected()?.date);
                         const isCursor = () => sameDate(day, cursor());
@@ -380,10 +287,7 @@ export function DateTimeField(props: {
                                 selected: isSelected(),
                               }}
                               tabindex={isCursor() ? 0 : -1}
-                              aria-label={dayName(
-                                day,
-                                headers()[index()] as Weekday,
-                              )}
+                              aria-label={dayName(day)}
                               aria-current={
                                 sameDate(day, today()) ? "date" : undefined
                               }
@@ -400,34 +304,17 @@ export function DateTimeField(props: {
               </For>
             </tbody>
           </table>
-          <fieldset class="dtf-time" aria-label="Time of day">
-            <input
-              type="text"
-              inputmode="numeric"
-              maxlength={2}
-              aria-label="Hour"
-              disabled={!selected()}
-              value={hourDraft() ?? two(selected()?.time.hour ?? 0)}
-              onInput={(e) => editTime("hour", e.currentTarget.value)}
-              onKeyDown={(e) => stepTime("hour", e)}
-              onBlur={() => setHourDraft(null)}
-            />
-            <span aria-hidden="true">:</span>
-            <input
-              type="text"
-              inputmode="numeric"
-              maxlength={2}
-              aria-label="Minute"
-              disabled={!selected()}
-              value={minuteDraft() ?? two(selected()?.time.minute ?? 0)}
-              onInput={(e) => editTime("minute", e.currentTarget.value)}
-              onKeyDown={(e) => stepTime("minute", e)}
-              onBlur={() => setMinuteDraft(null)}
-            />
-            <Show when={!selected()}>
-              <span class="muted small">Pick a day first</span>
-            </Show>
-          </fieldset>
+          <TimeOfDayInput
+            label="Time of day"
+            hourLabel="Hour"
+            minuteLabel="Minute"
+            time={selected()?.time}
+            hint="Pick a day first"
+            onChange={(time) => {
+              const current = selected();
+              if (current) setValue(current.date, time);
+            }}
+          />
           <div class="dtf-actions">
             <button type="button" onClick={setNow}>
               Now

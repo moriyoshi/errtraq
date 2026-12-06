@@ -1472,6 +1472,84 @@ button.dtf-day.selected:active:not(:disabled) {
   gap: 0.5rem;
 }
 
+/* The range picker: one calendar button for a From / To pair, and a popover of two months. */
+.drp {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.drp-popover {
+  width: auto;
+}
+
+.drp-months {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 0.5rem 1.25rem;
+  justify-content: center;
+}
+
+.drp-months.single {
+  grid-template-columns: auto;
+}
+
+.drp-month {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+/* The previous / next buttons keep their room on the months that do not carry them. */
+.drp-month .icon-btn.ghost {
+  visibility: hidden;
+}
+
+/* The days inside the range sit on a soft accent band that runs unbroken from cell to cell,
+   rounded at its ends and at the week's edges; the two end days are filled with the accent. */
+.drp-cell.band {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.drp-cell.band-start,
+.drp-cell.band:first-child {
+  border-top-left-radius: var(--radius);
+  border-bottom-left-radius: var(--radius);
+}
+
+.drp-cell.band-end,
+.drp-cell.band:last-child {
+  border-top-right-radius: var(--radius);
+  border-bottom-right-radius: var(--radius);
+}
+
+.drp-times {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 1.5rem;
+}
+
+.drp-time {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.drp-summary {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.5rem;
+  text-align: center;
+}
+
+.drp-span {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+}
+
 .time-range-legend {
   color: var(--muted);
 }

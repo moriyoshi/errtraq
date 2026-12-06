@@ -125,11 +125,26 @@ const SHADES = [
     p: Number(m[2]),
     toward: m[3] as string,
   }))
-  .filter((shade) => shade.base in SHADE_TEXT);
+  .filter((shade) => shade.base in SHADE_TEXT)
+  // The accent thinned out toward the surface is the range band, which carries ink text.
+  .map((shade) => ({
+    ...shade,
+    fg:
+      shade.base === "accent" && shade.toward === "surface"
+        ? "ink"
+        : (SHADE_TEXT[shade.base] as string),
+  }));
 
 describe("colour tokens", () => {
   it("finds the button shades in the stylesheet", () => {
     expect(SHADES.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("finds the range band tints in the stylesheet", () => {
+    expect(
+      SHADES.filter((s) => s.base === "accent" && s.toward === "surface")
+        .length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it("defines the same tokens in every theme", () => {
@@ -151,14 +166,24 @@ describe("colour tokens", () => {
       }
     });
     it(`keeps text readable on the hover and press shades in the ${name} theme`, () => {
-      for (const { base, p, toward } of SHADES) {
-        const fg = SHADE_TEXT[base] as string;
+      for (const { base, p, toward, fg } of SHADES) {
         const bg = mix(theme[base] as string, p, theme[toward] as string);
         const value = ratio(theme[fg] as string, bg);
         expect(
           value,
           `${name}: ${fg} on ${base} ${p}% + ${toward}`,
         ).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+    it(`keeps the muted outside days readable on the range band in the ${name} theme`, () => {
+      for (const { base, p, toward } of SHADES.filter(
+        (s) => s.base === "accent" && s.toward === "surface",
+      )) {
+        const bg = mix(theme[base] as string, p, theme[toward] as string);
+        const value = ratio(theme.muted as string, bg);
+        expect(value, `${name}: muted on ${p}% band`).toBeGreaterThanOrEqual(
+          4.5,
+        );
       }
     });
     it(`meets 3:1 for focus rings and chart marks in the ${name} theme`, () => {

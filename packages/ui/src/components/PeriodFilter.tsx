@@ -7,6 +7,7 @@ import {
 } from "../lib/search";
 import { instantOfZonedInput, zonedInputValue } from "../lib/time";
 import { timeZone } from "../lib/time-settings";
+import { DateRangePicker } from "./DateRangePicker";
 import { DateTimeField } from "./DateTimeField";
 
 /**
@@ -33,8 +34,7 @@ export function TimeRangeFilter(props: {
       setProblem(null);
     }),
   );
-  const apply = (e: SubmitEvent) => {
-    e.preventDefault();
+  const apply = () => {
     const start = from() ? instantOfZonedInput(from(), timeZone()) : undefined;
     const end = to() ? instantOfZonedInput(to(), timeZone()) : undefined;
     if ((from() && !start) || (to() && !end)) {
@@ -51,7 +51,14 @@ export function TimeRangeFilter(props: {
   const now = () => zonedInputValue(new Date().toISOString(), timeZone());
   const active = () => props.start !== undefined || props.end !== undefined;
   return (
-    <form class="time-range" aria-label={props.legend} onSubmit={apply}>
+    <form
+      class="time-range"
+      aria-label={props.legend}
+      onSubmit={(e) => {
+        e.preventDefault();
+        apply();
+      }}
+    >
       <Show when={props.titled}>
         <span class="time-range-legend">{props.legend}</span>
       </Show>
@@ -62,6 +69,7 @@ export function TimeRangeFilter(props: {
           value={from()}
           onInput={setFrom}
           now={now}
+          calendar={false}
         />
       </div>
       <div class="time-range-field">
@@ -73,8 +81,22 @@ export function TimeRangeFilter(props: {
           onInput={setTo}
           now={now}
           defaultTime={{ hour: 23, minute: 59 }}
+          calendar={false}
         />
       </div>
+      {/* One calendar for the pair: it fills both fields and applies, the same way Apply does. */}
+      <DateRangePicker
+        label={props.legend}
+        start={from()}
+        end={to()}
+        now={now}
+        zone={timeZone()}
+        onApply={(start, end) => {
+          setFrom(start);
+          setTo(end);
+          apply();
+        }}
+      />
       <span
         class="muted small"
         title="Times are read in the time zone chosen in the header"

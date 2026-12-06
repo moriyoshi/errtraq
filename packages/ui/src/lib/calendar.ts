@@ -353,3 +353,64 @@ export function parseTyped(
   const alone = defaults.time && parseLooseDate(t, defaults.today);
   return alone && defaults.time ? joinValue(alone, defaults.time) : undefined;
 }
+
+export const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+export const WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/** "Monday, 7 December 2026": a day's name for assistive technology. */
+export function dayName(date: CalendarDate): string {
+  return `${WEEKDAYS[weekdayOf(date)]}, ${date.day} ${MONTHS[date.month - 1]} ${date.year}`;
+}
+
+/**
+ * Where a grid key moves the day the keyboard is on: arrows by a day or a week, Home and End to
+ * the week's ends, PageUp and PageDown by a month (a year with Shift). Undefined for any other key.
+ */
+export function gridKeyTarget(
+  key: string,
+  shift: boolean,
+  from: CalendarDate,
+  firstWeekday: Weekday,
+): CalendarDate | undefined {
+  switch (key) {
+    case "ArrowLeft":
+      return addDays(from, -1);
+    case "ArrowRight":
+      return addDays(from, 1);
+    case "ArrowUp":
+      return addDays(from, -7);
+    case "ArrowDown":
+      return addDays(from, 7);
+    case "Home":
+      return startOfWeek(from, firstWeekday);
+    case "End":
+      return endOfWeek(from, firstWeekday);
+    case "PageUp":
+      return shift ? addYears(from, -1) : addMonths(from, -1);
+    case "PageDown":
+      return shift ? addYears(from, 1) : addMonths(from, 1);
+    default:
+      return undefined;
+  }
+}

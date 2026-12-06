@@ -116,7 +116,7 @@ test("level labels take the theme's earth tones in both themes", async ({
   await page.getByRole("button", { name: "Light theme" }).click();
 });
 
-test("the date-time picker: keyboard navigation picks a day and a time", async ({
+test("the From / To fields take typed dates in the forgiving formats", async ({
   page,
 }) => {
   await signIn(page);
@@ -137,57 +137,204 @@ test("the date-time picker: keyboard navigation picks a day and a time", async (
   await field.fill("1/1 3:00PM");
   await field.blur();
   await expect(field).toHaveValue(`${new Date().getFullYear()}-01-01 15:00`);
-  await field.fill("2026-01-31 10:00");
-  await range
-    .getByRole("button", { name: /^Choose date, Last seen to/ })
-    .click();
-  const dialog = page.getByRole("dialog", { name: /^Calendar, Last seen to/ });
-  await expect(dialog).toBeVisible();
-  // The keyboard starts on the picked day, in its month.
-  await expect(dialog.getByText("January 2026")).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "Saturday, 31 January 2026" }),
-  ).toBeFocused();
-  // PageDown clamps 31 January to the end of February; ArrowLeft goes one day back.
-  await page.keyboard.press("PageDown");
-  await expect(dialog.getByText("February 2026")).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "Saturday, 28 February 2026" }),
-  ).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowUp");
-  await expect(
-    dialog.getByRole("button", { name: "Friday, 20 February 2026" }),
-  ).toBeFocused();
-  await page.keyboard.press("Enter");
-  // The picked day keeps the time the field already had.
-  await expect(field).toHaveValue("2026-02-20 10:00");
-  await expect(dialog.getByRole("gridcell", { selected: true })).toHaveCount(1);
-  await dialog.getByLabel("Hour").fill("7");
-  await dialog.getByLabel("Minute").fill("45");
-  await expect(field).toHaveValue("2026-02-20 07:45");
-  // Escape closes and hands focus back to the calendar button.
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(
-    range.getByRole("button", { name: /^Choose date, Last seen to/ }),
-  ).toBeFocused();
-  // An empty field takes the bound's default time: the end of the day for "to".
-  await field.fill("");
-  await range
-    .getByRole("button", { name: /^Choose date, Last seen to/ })
-    .click();
-  await dialog
-    .getByRole("button", { name: /^\w+, 15 \w+ \d{4}$/ })
-    .first()
-    .click();
-  await expect(field).toHaveValue(/ 23:59$/);
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(dialog).toBeHidden();
   // A half-typed entry is refused on apply.
   await field.fill("2026-02-2");
   await range.getByRole("button", { name: "Apply" }).click();
   await expect(range.getByRole("alert")).toHaveText(
     "Give a full date and time.",
   );
+  // One calendar button serves the pair; the fields have none of their own.
+  await expect(
+    range.getByRole("button", { name: "Choose range, Last seen" }),
+  ).toHaveCount(1);
+  await expect(range.getByRole("button", { name: /^Choose date/ })).toHaveCount(
+    0,
+  );
+});
+
+test("the range picker: keyboard picks a start and an end across a month, times, Apply", async ({
+  page,
+}) => {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  const from = range.getByLabel("Last seen from", { exact: true });
+  const to = range.getByLabel("Last seen to", { exact: true });
+  await from.fill("2026-11-25 08:00");
+  await to.fill("2026-11-26 09:00");
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  await expect(dialog).toBeVisible();
+  // Two months side by side, the range's month on the left; the keyboard is on the start day.
+  await expect(dialog.locator(".drp-month")).toHaveCount(2);
+  await expect(dialog.getByText("November 2026")).toBeVisible();
+  await expect(dialog.getByText("December 2026")).toBeVisible();
+  const cursor = dialog.locator('[role="gridcell"] button[tabindex="0"]');
+  await expect(cursor).toBeFocused();
+  await expect(cursor).toHaveAccessibleName(
+    "Wednesday, 25 November 2026, start of the range",
+  );
+  await expect(
+    dialog.getByRole("button", {
+      name: /, 26 November 2026, end of the range/,
+    }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("gridcell", { selected: true })).toHaveCount(2);
+  // Enter starts over on the focused day; a week down is 2 December, in the other month.
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Start: Wednesday, 25 November 2026",
+  );
+  await expect(dialog.locator(".drp-span")).toHaveText(
+    "2026-11-25 08:00 → pick the last day",
+  );
+  await page.keyboard.press("ArrowDown");
+  await expect(cursor).toHaveAccessibleName(/^Wednesday, 2 December 2026/);
+  // The span from the start to the focused day is previewed before the end is picked.
+  await expect(dialog.locator(".drp-cell.band")).not.toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "End: Wednesday, 2 December 2026",
+  );
+  await expect(cursor).toHaveAccessibleName(
+    "Wednesday, 2 December 2026, end of the range",
+  );
+  await expect(
+    dialog.getByRole("button", {
+      name: /, 30 November 2026, within the range/,
+    }),
+  ).toBeVisible();
+  // Times: the start defaults to 00:00 and the end to 23:59 once a day is picked.
+  await dialog.getByLabel("Start hour").fill("6");
+  await dialog.getByLabel("Start minute").fill("30");
+  await dialog.getByLabel("End hour").fill("18");
+  await dialog.getByLabel("End minute").fill("45");
+  await expect(dialog.locator(".drp-span")).toHaveText(
+    "2026-11-25 06:30 → 2026-12-02 18:45",
+  );
+  // Nothing has applied yet.
+  await expect(from).toHaveValue("2026-11-25 08:00");
+  await expect(page).not.toHaveURL(/start=/);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    range.getByRole("button", { name: "Choose range, Last seen" }),
+  ).toBeFocused();
+  await expect(from).toHaveValue("2026-11-25 06:30");
+  await expect(to).toHaveValue("2026-12-02 18:45");
+  await expect(page).toHaveURL(/start=/);
+  await expect(page).toHaveURL(/end=/);
+  // Nothing was last seen back then.
+  await expect(page.getByText(/last seen in this range/)).toBeVisible();
+});
+
+test("the range picker: Escape and Cancel keep the previous range; a pick before the start restarts", async ({
+  page,
+}) => {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  const from = range.getByLabel("Last seen from", { exact: true });
+  const to = range.getByLabel("Last seen to", { exact: true });
+  await from.fill("2026-11-25 08:00");
+  await to.fill("2026-11-26 09:00");
+  const button = range.getByRole("button", { name: "Choose range, Last seen" });
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  const cursor = dialog.locator('[role="gridcell"] button[tabindex="0"]');
+  await button.click();
+  // A second pick before the first becomes the new start, and the end is still to pick.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await expect(cursor).toHaveAccessibleName(/^Wednesday, 18 November 2026/);
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Start: Wednesday, 18 November 2026",
+  );
+  await expect(dialog.locator(".drp-span")).toHaveText(
+    "2026-11-18 08:00 → pick the last day",
+  );
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  // Escape closes without applying and hands focus back.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+  await expect(from).toHaveValue("2026-11-25 08:00");
+  await expect(to).toHaveValue("2026-11-26 09:00");
+  // The draft is gone: the picker opens on the fields' range again. Cancel does the same.
+  await button.click();
+  await expect(cursor).toHaveAccessibleName(
+    "Wednesday, 25 November 2026, start of the range",
+  );
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(from).toHaveValue("2026-11-25 08:00");
+  await expect(to).toHaveValue("2026-11-26 09:00");
+  await expect(page).not.toHaveURL(/start=/);
+  // A one-day range whose end time is not after its start is refused in the popover.
+  await button.click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await dialog.getByLabel("End hour").fill("0");
+  await dialog.getByLabel("End minute").fill("0");
+  await expect(
+    dialog.getByText("The start must be before the end."),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+});
+
+test("the range picker: Apply fills both fields and applies the range", async ({
+  page,
+}) => {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  await expect(
+    page.getByRole("link", { name: /checkout failed/ }),
+  ).toBeVisible();
+  await range
+    .getByLabel("Last seen from", { exact: true })
+    .fill(await localInput(page, -1));
+  await range
+    .getByLabel("Last seen to", { exact: true })
+    .fill(await localInput(page, 1));
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  await page
+    .getByRole("dialog", { name: "Calendar, Last seen" })
+    .getByRole("button", { name: "Apply" })
+    .click();
+  await expect(page).toHaveURL(/start=.*end=|end=.*start=/);
+  await expect(
+    page.getByRole("link", { name: /checkout failed/ }),
+  ).toBeVisible();
+  // Clear in the popover empties the draft; Apply then lifts the range.
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  await dialog.getByRole("button", { name: "Clear" }).click();
+  await expect(dialog.locator(".drp-span")).toHaveText("Pick the first day");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(page).not.toHaveURL(/start=|end=/);
+  await expect(range.getByLabel("Last seen from", { exact: true })).toHaveValue(
+    "",
+  );
+});
+
+test("the range picker shows one month at phone width and two on a desktop", async ({
+  page,
+}) => {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  const button = range.getByRole("button", { name: "Choose range, Last seen" });
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await button.click();
+  await expect(dialog.locator(".drp-month")).toHaveCount(1);
+  const box = await dialog.boundingBox();
+  expect(box?.x).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  // Widening the window while it is open brings the second month.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect(dialog.locator(".drp-month")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });
