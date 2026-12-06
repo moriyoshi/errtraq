@@ -277,12 +277,35 @@ describe("dates and times as text", () => {
 
   it("gives a date alone the default time, when there is one", () => {
     const end = { hour: 23, minute: 59 };
-    expect(parseTyped("Dec 6, 2026", end)).toBe("2026-12-06T23:59");
-    expect(parseTyped("6 Dec 2026", end)).toBe("2026-12-06T23:59");
-    expect(parseTyped("2026-12-06", { hour: 0, minute: 0 })).toBe(
+    expect(parseTyped("Dec 6, 2026", { time: end })).toBe("2026-12-06T23:59");
+    expect(parseTyped("6 Dec 2026", { time: end })).toBe("2026-12-06T23:59");
+    expect(parseTyped("2026-12-06", { time: { hour: 0, minute: 0 } })).toBe(
       "2026-12-06T00:00",
     );
     expect(parseTyped("Dec 6, 2026")).toBeUndefined();
+  });
+
+  it("takes the latest year that is not ahead of today when it is left out", () => {
+    const today = d(2026, 1, 10);
+    const at = (text: string) => parseTyped(text, { today });
+    expect(at("Jan 10 10:00")).toBe("2026-01-10T10:00");
+    expect(at("Jan 5 10:00")).toBe("2026-01-05T10:00");
+    expect(at("Jan 11 10:00")).toBe("2025-01-11T10:00");
+    expect(at("Dec 6 3:30 pm")).toBe("2025-12-06T15:30");
+    expect(at("6th December, 9:05")).toBe("2025-12-06T09:05");
+    expect(at("Jun 30 10:00")).toBe("2025-06-30T10:00");
+    expect(parseTyped("Dec 6", { today, time: { hour: 23, minute: 59 } })).toBe(
+      "2025-12-06T23:59",
+    );
+    // February 29 is the last leap day that has passed.
+    expect(parseTyped("Feb 29 10:00", { today: d(2028, 3, 1) })).toBe(
+      "2028-02-29T10:00",
+    );
+    expect(parseTyped("Feb 29 10:00", { today: d(2028, 2, 28) })).toBe(
+      "2024-02-29T10:00",
+    );
+    // Without today a year is required.
+    expect(parseTyped("Dec 6 10:00")).toBeUndefined();
   });
 
   it("rejects month names and times it cannot read", () => {
@@ -293,13 +316,12 @@ describe("dates and times as text", () => {
       "Feb 30, 2026",
       "Feb 29, 2026",
       "6 Dec 26",
-      "Dec 6",
       "Dec 6, 2026 13:00 pm",
       "Dec 6, 2026 0:30 am",
       "Dec 6, 2026 3",
       "6/12/2026",
     ])
-      expect(parseTyped(bad, end), bad).toBeUndefined();
+      expect(parseTyped(bad, { time: end }), bad).toBeUndefined();
   });
 
   it("rejects incomplete or invalid entries", () => {

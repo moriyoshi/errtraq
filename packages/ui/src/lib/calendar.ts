@@ -248,24 +248,46 @@ function monthNamed(word: string): number | undefined {
 }
 
 /**
+ * The year a year-less day and month mean: the latest occurrence on or before `today`, since the
+ * fields look back at what has happened (in January, "Dec 6" is last December; "Feb 29" is the
+ * last leap day).
+ */
+function latestYear(
+  month: number,
+  day: number,
+  today: CalendarDate,
+): CalendarDate | undefined {
+  // Eight years back always reaches a leap year's February 29.
+  for (let year = today.year; year >= today.year - 8; year--) {
+    const date = { year, month, day };
+    if (isValidDate(date) && compareDates(date, today) <= 0) return date;
+  }
+  return undefined;
+}
+
+/**
  * A date as people write it: `YYYY-MM-DD`, or with the month named, either way round:
  * `Dec 6, 2026`, `December 6 2026`, `6 Dec, 2026`, `6th December 2026` (a dot after an
- * abbreviation and the comma are optional; case does not matter).
+ * abbreviation and the comma are optional; case does not matter). Given `today`, the year may be
+ * left out (`Dec 6`, `6th December`) and is the latest one not after it (`latestYear`).
  */
-export function parseLooseDate(text: string): CalendarDate | undefined {
+export function parseLooseDate(
+  text: string,
+  today?: CalendarDate,
+): CalendarDate | undefined {
   const t = text.trim();
   const iso = parseDate(t);
   if (iso) return iso;
   const day = String.raw`(\d{1,2})(?:st|nd|rd|th)?`;
   const month = String.raw`([a-z]+)\.?`;
+  const year = String.raw`(?:,?\s+(\d{4}))?`;
   const monthFirst = new RegExp(
-    String.raw`^${month}\s+${day},?\s+(\d{4})$`,
+    String.raw`^${month}\s+${day}${year}$`,
     "i",
   ).exec(t);
-  const dayFirst = new RegExp(
-    String.raw`^${day}\s+${month},?\s+(\d{4})$`,
-    "i",
-  ).exec(t);
+  const dayFirst = new RegExp(String.raw`^${day}\s+${month}${year}$`, "i").exec(
+    t,
+  );
   const parts = monthFirst
     ? { month: monthFirst[1], day: monthFirst[2], year: monthFirst[3] }
     : dayFirst
@@ -273,6 +295,8 @@ export function parseLooseDate(text: string): CalendarDate | undefined {
       : undefined;
   const m = parts && monthNamed(parts.month as string);
   if (!parts || !m) return undefined;
+  if (parts.year === undefined)
+    return today ? latestYear(m, Number(parts.day), today) : undefined;
   const date = { year: Number(parts.year), month: m, day: Number(parts.day) };
   return isValidDate(date) ? date : undefined;
 }
@@ -291,14 +315,21 @@ export function parseLooseTime(text: string): TimeOfDay | undefined {
   return { hour: (hour % 12) + (pm ? 12 : 0), minute };
 }
 
+/** What a typed entry may leave out: the time of a date alone, and the year (the latest not after `today`). */
+export interface TypedDefaults {
+  time?: TimeOfDay;
+  today?: CalendarDate;
+}
+
 /**
  * A typed entry as a value (`YYYY-MM-DDTHH:mm`): a date (`parseLooseDate`) and a time
  * (`parseLooseTime`) separated by a space, a comma, ` at ` or, for an ISO date, `T`. A date alone
- * takes `defaultTime` when one is given. Undefined when it is incomplete or invalid.
+ * takes `defaults.time` and a missing year is the latest not after `defaults.today`, when given.
+ * Undefined when it is incomplete or invalid.
  */
 export function parseTyped(
   text: string,
-  defaultTime?: TimeOfDay,
+  defaults: TypedDefaults = {},
 ): string | undefined {
   const t = text.trim();
   const iso = /^(\d{4}-\d{2}-\d{2})T(.+)$/.exec(t);
@@ -308,10 +339,10 @@ export function parseTyped(
       t,
     );
   if (split) {
-    const date = parseLooseDate(split[1] as string);
+    const date = parseLooseDate(split[1] as string, defaults.today);
     const time = parseLooseTime(split[2] as string);
     if (date && time) return joinValue(date, time);
   }
-  const alone = defaultTime && parseLooseDate(t);
-  return alone ? joinValue(alone, defaultTime) : undefined;
+  const alone = defaults.time && parseLooseDate(t, defaults.today);
+  return alone && defaults.time ? joinValue(alone, defaults.time) : undefined;
 }

@@ -99,8 +99,13 @@ export function DateTimeField(props: {
   let toggle: HTMLButtonElement | undefined;
   let popover: HTMLDivElement | undefined;
 
+  // A typed date alone takes the default time; a missing year is the latest that is not ahead of today.
+  const typedDefaults = () => ({
+    time: defaultTime(),
+    today: splitValue(props.now())?.date,
+  });
   const emitted = (text: string) =>
-    text.trim() === "" ? "" : (parseTyped(text, defaultTime()) ?? text);
+    text.trim() === "" ? "" : (parseTyped(text, typedDefaults()) ?? text);
   // Follow the value when something else changes it (a zone change, Clear, a picked day).
   createEffect(
     on(
@@ -275,13 +280,13 @@ export function DateTimeField(props: {
         autocomplete="off"
         spellcheck={false}
         placeholder="YYYY-MM-DD HH:mm"
-        title="Also Dec 6, 2026 or 6 Dec 2026, with a time such as 15:30 or 3:30 pm; a date alone takes the default time"
+        title="Also Dec 6, 2026 or 6 Dec (the latest such date when the year is left out), with a time such as 15:30 or 3:30 pm; a date alone takes the default time"
         aria-label={props["aria-label"]}
         value={draft()}
         onInput={(e) => typed(e.currentTarget.value)}
         onBlur={() => {
           // A complete entry settles into the canonical look.
-          const full = parseTyped(draft(), defaultTime());
+          const full = parseTyped(draft(), typedDefaults());
           if (full) setDraft(displayValue(full));
         }}
       />
