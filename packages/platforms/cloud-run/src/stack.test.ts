@@ -454,6 +454,63 @@ describe("cloud-run UI hosting and API settings", () => {
     expect(inputs.functions.ingest?.public).toBe(true);
     expect(inputs.functions.api?.public).toBe(true);
   });
+  it("moves the UI and IAP to a web front and keeps the API service public", () => {
+    const inputs = run({
+      ui: { directory: "dist", service: "web" },
+      iap: { members: ["user:a@example.com"] },
+      proxyAuth: iapProxy(),
+    });
+    expect(inputs.web).toEqual({
+      memory_mb: 256,
+      cpu: 1,
+      timeout_sec: 30,
+      concurrency: 80,
+      min_instances: 0,
+      max_instances: 20,
+      log_level: "info",
+    });
+    expect(inputs.iap).toEqual({ members: ["user:a@example.com"] });
+    // Bearer JWT clients reach the API service; IAP guards the web front.
+    expect(inputs.functions.api?.public).toBe(true);
+    expect(inputs.functions.api?.environment).not.toHaveProperty(
+      "ERRTRAQ_UI_DIR",
+    );
+    expect(manifest.reservedBindings).toContain("ERRTRAQ_WEB_API_URL");
+  });
+  it("sizes the web front and takes its public URL for links meant for people", () => {
+    const inputs = run({
+      ui: {
+        directory: "dist",
+        service: "web",
+        publicUrl: variable("web_url"),
+        settings: { memoryMb: 512, maxInstances: 4 },
+      },
+    });
+    expect(inputs.web).toMatchObject({
+      memory_mb: 512,
+      max_instances: 4,
+      public_url: variable("web_url"),
+    });
+    // Without iap the API service is public as before, and nothing is guarded.
+    expect(inputs).not.toHaveProperty("iap");
+    expect(inputs.functions.api?.public).toBe(true);
+  });
+  it("refuses web front settings without a web front", () => {
+    for (const ui of [
+      { directory: "dist", publicUrl: "https://errtraq.example.com" },
+      { directory: "dist", service: "api", settings: { memoryMb: 512 } },
+      {
+        directory: "dist",
+        service: "web",
+        publicUrl: "https://x.example.com/ui",
+      },
+      { directory: "dist", service: "elsewhere" },
+    ])
+      expect(
+        () => cloudRun({ ...base, ui } as never),
+        JSON.stringify(ui),
+      ).toThrow();
+  });
   it("delivers public URLs, CORS origins and sign-in settings as module inputs", () => {
     const inputs = run({
       publicIngestUrl: "https://ingest.example.com/prefix",

@@ -13,6 +13,10 @@ output "api_url" {
   value       = local.role_urls["api"] == null ? "" : local.role_urls["api"]
   description = "errtraq-type=string; errtraq-keys=; Public API service URL, empty without an API function"
 }
+output "web_url" {
+  value       = try(google_cloud_run_v2_service.web["web"].uri, "")
+  description = "errtraq-type=string; errtraq-keys=; Web front service URL (the UI and the forwarded API, behind IAP when iap is set), empty without a web front"
+}
 output "issuer_url" {
   value       = local.role_urls["issuer"] == null ? "" : local.role_urls["issuer"]
   description = "errtraq-type=string; errtraq-keys=; Public token issuer service URL, empty without an issuer function"

@@ -1324,10 +1324,25 @@ UI, and is the only one IAP and the accessor grants apply to; the ingest service
 invoker.
 
 **IAP also gates non-browser API clients.** Cloud Run enforces IAP before the application sees a
-request, so with `iap` on, a Bearer JWT alone no longer reaches the API service. That
+request, so with `iap` on the API service, a Bearer JWT alone no longer reaches it. That
 includes `sentry-cli` release, chunk-upload and artifact-bundle calls, which use the same service.
-Until a split exists (`TODO.md`), a stack that uploads sourcemaps from CI either leaves `iap` off
-and relies on in-app sign-in, or gives the CI caller IAP programmatic access in addition to its JWT.
+
+**The web front (`ui.service: "web"`).** The split for that case is a platform setting, not a
+core role: a web front is a UI server and a forwarder with no adapter, no grant and no queue.
+The module adds `<stack>-web`, which runs `/app/web/index.mjs` from the same image (its service
+account has no grants), serves the UI and forwards `/api/0/*` to the API service's run.app URL
+(`ERRTRAQ_WEB_API_URL`), passing the caller's headers including `x-goog-iap-jwt-assertion` (it drops
+the hop's own headers and IAP's `x-serverless-authorization`). `iap` then guards the web front, and
+the API service keeps `invoker_iam_disabled` and stops serving the UI. The `google-iap` proxy's
+audience defaults to the web front's (`/projects/<number>/locations/<region>/services/<stack>-web`),
+so the API trusts assertions that passed IAP on the front, and Bearer JWT clients call the API
+service directly. A Google-signed assertion for that audience is minted only by IAP, so the public
+API service accepts no more than before. Origins: `publicApiUrl` stays the API's own (the
+chunk-upload URL must be reachable without IAP; the UI reads only the cursor of `Link` headers),
+while the notifier links to the web front (`ui.publicUrl`, else its deterministic run.app URL,
+`https://<service>-<project number>.<region>.run.app`, computed so the API and notifier services do
+not depend on the web front's resource). Issue permalinks in API responses still carry the API's
+origin. No function may be called `web`.
 
 ### Sign-in (UI-e, AUTH-a)
 

@@ -15,11 +15,20 @@ locals {
   # Stack names are at most 20 characters, so both suffixes fit the 30-character IAM limit.
   push_account_id      = coalesce(var.push_service_account_id, "${var.name}-push")
   scheduler_account_id = coalesce(var.scheduler_service_account_id, "${var.name}-scheduler")
-  # The API service, when IAP is enabled on it; IAP signs assertions for this audience
-  # (https://docs.cloud.google.com/iap/docs/signed-headers-howto).
-  iap_services = var.iap == null ? {} : { for id, fn in var.functions : id => "/projects/${data.google_project.this.number}/locations/${var.region}/services/${var.name}-${id}" if contains(fn.http, "api") }
+  # The web front (var.web): it serves the UI and forwards /api/0/* to the API service.
+  web    = var.web != null
+  api_id = one([for id, fn in var.functions : id if contains(fn.http, "api")])
+  # The web front as a one-entry map, so its service reads the public flag and the IAP selection the
+  # way every other service does: public only without IAP.
+  web_services = local.web ? { web = { public = var.iap == null } } : {}
+  # Its run.app URL is deterministic (https://<service>-<project number>.<region>.run.app), so the
+  # notifier can link to it without depending on the service resource.
+  web_url = "https://${var.name}-web-${data.google_project.this.number}.${var.region}.run.app"
+  # The service IAP guards: the web front when there is one, else the API service. IAP signs
+  # assertions for this audience (https://docs.cloud.google.com/iap/docs/signed-headers-howto).
+  iap_services = var.iap == null ? {} : (local.web ? { web = "/projects/${data.google_project.this.number}/locations/${var.region}/services/${var.name}-web" } : { for id, fn in var.functions : id => "/projects/${data.google_project.this.number}/locations/${var.region}/services/${var.name}-${id}" if contains(fn.http, "api") })
   iap_agent    = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-iap.iam.gserviceaccount.com"
-  # A google-iap proxy without an audience gets the IAP audience of the API service.
+  # A google-iap proxy without an audience gets the IAP audience of the guarded service.
   # (Both branches are JSON strings: object types of the two shapes would not unify.)
   auth_config_json = var.auth_config == null ? null : (length(local.iap_services) == 0 ? jsonencode(var.auth_config) : try(
     jsonencode(merge(var.auth_config, { proxy = merge({ audience = one(values(local.iap_services)) }, var.auth_config.proxy) })),
@@ -72,10 +81,15 @@ resource "google_service_account" "function" {
   display_name = "${var.name} ${each.key} (${join(", ", each.value.roles)})"
 }
 # Settings only the API service receives, delivered like the Lambda module does. The public API
-# origin also reaches the notifier, which builds issue links with it.
+# origin also reaches the notifier, which builds issue links with it; behind a web front those links
+# are for people, so the notifier gets the web front's origin instead.
 locals {
+  people_url = local.web ? coalesce(var.web.public_url, local.web_url) : var.public_api_url
   public_api_env = {
-    for id, fn in var.functions : id => (contains(fn.http, "api") || contains(fn.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}
+    for id, fn in var.functions : id => (
+      contains(fn.http, "api") && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } :
+      contains(fn.roles, "notifier") && local.people_url != null ? { ERRTRAQ_PUBLIC_API_URL = local.people_url } : {}
+    )
   }
   # The issuer settings reach the issuer service only.
   issuer_env = {
@@ -171,6 +185,67 @@ resource "google_cloud_run_v2_service" "function" {
   }
 }
 
+# The web front: the UI from the image and a forwarder for /api/0/* to the API service. It holds no
+# adapter, so its service account gets no grant; the API service authenticates what it forwards.
+resource "google_service_account" "web" {
+  for_each     = local.web_services
+  project      = var.project_id
+  account_id   = "${var.name}-${each.key}"
+  display_name = "${var.name} web front (no grants)"
+}
+resource "google_cloud_run_v2_service" "web" {
+  for_each = local.web_services
+  project  = var.project_id
+  location = var.region
+  name     = "${var.name}-${each.key}"
+  labels   = var.labels
+  # IAP is enforced at the run.app URL, so ingress stays open; without IAP the front is public.
+  ingress              = "INGRESS_TRAFFIC_ALL"
+  invoker_iam_disabled = each.value.public
+  iap_enabled          = contains(keys(local.iap_services), each.key) ? true : null
+  deletion_protection  = var.deletion_protection
+  template {
+    service_account                  = google_service_account.web[each.key].email
+    timeout                          = "${var.web.timeout_sec}s"
+    max_instance_request_concurrency = var.web.concurrency
+    scaling {
+      min_instance_count = var.web.min_instances
+      max_instance_count = var.web.max_instances
+    }
+    containers {
+      image   = var.image
+      command = ["node", "/app/web/index.mjs"]
+      resources {
+        limits = {
+          cpu    = "${floor(var.web.cpu * 1000)}m"
+          memory = "${var.web.memory_mb}Mi"
+        }
+      }
+      ports {
+        container_port = 8080
+      }
+      env {
+        name  = "ERRTRAQ_WEB_API_URL"
+        value = try(google_cloud_run_v2_service.function[local.api_id].uri, "")
+      }
+      env {
+        name  = "ERRTRAQ_UI_DIR"
+        value = "/app/ui"
+      }
+      env {
+        name  = "ERRTRAQ_LOG_LEVEL"
+        value = var.web.log_level
+      }
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = local.api_id != null
+      error_message = "The web front needs a function with the api role exposed over HTTP."
+    }
+  }
+}
+
 # Invocation. HTTP ingest and API are public through invoker_iam_disabled on the service (the app
 # authenticates DSN keys and tokens, the posture of a Lambda URL with auth NONE); every other service
 # accepts only the identities that trigger it.
@@ -199,12 +274,17 @@ resource "google_cloud_run_v2_service_iam_member" "operator" {
   member   = each.value[1]
 }
 
-# IAP on the API service: the IAP service agent invokes it, and only the listed members pass IAP.
+# IAP on the guarded service (the web front, or the API service): the IAP service agent invokes it,
+# and only the listed members pass IAP.
+locals {
+  service_names     = merge({ for id, service in google_cloud_run_v2_service.function : id => service.name }, { for id, service in google_cloud_run_v2_service.web : id => service.name })
+  iap_service_names = { for id in keys(local.iap_services) : id => local.service_names[id] }
+}
 resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
   for_each = local.iap_services
   project  = var.project_id
   location = var.region
-  name     = google_cloud_run_v2_service.function[each.key].name
+  name     = local.iap_service_names[each.key]
   role     = "roles/run.invoker"
   member   = local.iap_agent
 }
@@ -212,7 +292,7 @@ resource "google_iap_web_cloud_run_service_iam_member" "accessor" {
   for_each               = { for pair in setproduct(keys(local.iap_services), var.iap == null ? [] : var.iap.members) : "${pair[0]}|${pair[1]}" => pair }
   project                = var.project_id
   location               = var.region
-  cloud_run_service_name = google_cloud_run_v2_service.function[each.value[0]].name
+  cloud_run_service_name = local.iap_service_names[each.value[0]]
   role                   = "roles/iap.httpsResourceAccessor"
   member                 = each.value[1]
 }

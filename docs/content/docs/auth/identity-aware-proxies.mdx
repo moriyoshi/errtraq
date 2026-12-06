@@ -144,8 +144,36 @@ Set it yourself only for a backend service behind a load balancer
 **Which services sit behind IAP.** Only the API service (the UI and `/api/0/`). Ingest, the consumer and cron run in
 their own services, because IAP also blocks DSN clients, JWT clients such as `sentry-cli`, and the Pub/Sub and
 Scheduler calls. The issuer role is refused together with `iap`. So `sentry-cli` cannot call the API through this
-setup. The supported ways are to run a second, non-IAP API deployment for machines or to sign machines in elsewhere;
-the stacks provide no bypass.
+setup; the stacks provide no bypass. When machines need the API, put IAP on a web front instead (below).
+
+### IAP on a web front, the API open to Bearer JWTs
+
+With `ui: { directory, service: "web" }` the module adds a web front, `<stack>-web`, that serves the UI and forwards
+`/api/0/*` to the API service with IAP's assertion. `iap` then guards the web front, the API service stays public, and the
+`google-iap` audience is filled in with the web front's. People open the web front; `sentry-cli`, CI and scripts call the
+API service with a Bearer JWT from `issuers`.
+
+```ts
+cloudRun({
+  projectId,
+  region,
+  image: variable(IMAGE_VARIABLE),
+  ui: { directory: "../packages/ui/dist", service: "web" },
+  issuers: [{ preset: "errtraq", issuer: "errtraq:my-stack", audience: "errtraq", jwks: variable("ISSUER_JWKS") }],
+  proxyAuth: {
+    kind: "signed",
+    preset: "google-iap",
+    // audience: left out, the stack fills in the web front's IAP audience
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+  iap: { members: ["user:ops@example.com"] },
+});
+```
+
+The complete stack is `stacks/gcp-firestore-web.ts`; the steps above apply with the web front's URL (the stack output
+`web_url`) in place of the API service's. The API service accepts a forged or replayed assertion no more than before: the
+assertion is signed by Google for the web front's audience, and only requests that passed IAP carry one. See
+[web UI sign-in on Google Cloud](/docs/gcp/web-ui-sign-in#on-a-web-front) for the URLs and settings.
 
 **Verify.** Opening the API URL in a private window shows Google's sign-in. A `curl` with no credentials gets a
 redirect or a 401 from IAP. To see the assertion, read the `x-goog-iap-jwt-assertion` header in the browser's request

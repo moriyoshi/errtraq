@@ -104,13 +104,22 @@ describe("Google IAP contract", () => {
     writeFileSync(resolve(directory, "main.tf"), source.replace(find, replace));
     return googleRoleContract(directory);
   }
-  it("flags IAP enabled on every service", () => {
-    expect(
-      mutated(
-        "contains(keys(local.iap_services), each.key) ? true : null",
-        "true",
-      ).join("\n"),
-    ).toContain("iap_enabled not tied");
+  it("flags IAP enabled on every service, on the functions and on the web front", () => {
+    const find = "contains(keys(local.iap_services), each.key) ? true : null";
+    const parts = source.split(find);
+    expect(parts.length, find).toBe(3);
+    for (let index = 1; index < parts.length; index++) {
+      const directory = mkdtempSync(resolve(temp, "m-"));
+      writeFileSync(
+        resolve(directory, "main.tf"),
+        parts.slice(0, index).join(find) +
+          "true" +
+          parts.slice(index).join(find),
+      );
+      expect(googleRoleContract(directory).join("\n")).toContain(
+        "iap_enabled not tied",
+      );
+    }
   });
   it("flags an accessor grant that leaves var.iap.members", () => {
     expect(

@@ -57,6 +57,9 @@ shared with ingest). `stacks/gcp-firestore-ui.ts` is the example. The serving ru
 To put the UI and API behind Identity-Aware Proxy without a load balancer, set `iap: { members: [...] }` together
 with `proxyAuth` using the `google-iap` preset. IAP then also blocks DSN clients, JWT API clients such as
 `sentry-cli`, and Pub/Sub and Scheduler calls, so ingest, consumer and cron must be split away from the API service.
+To keep the API open to `sentry-cli` and other Bearer JWT clients, set `ui: { directory, service: "web" }`: the build
+adds the web front's bundle (`web/index.mjs`) to the image, and IAP guards the web front instead of the API service.
+See [web UI sign-in](/docs/gcp/web-ui-sign-in#on-a-web-front).
 
 Build the UI in proxy mode first, so it sends IAP's session cookie instead of asking for a token:
 

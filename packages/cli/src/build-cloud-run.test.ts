@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import {
@@ -13,6 +14,7 @@ import loaded from "../../../stacks/gcp-firestore.js";
 import archiveStack from "../../../stacks/gcp-firestore-archive.js";
 import issuerStack from "../../../stacks/gcp-firestore-issuer.js";
 import uiStack from "../../../stacks/gcp-firestore-ui.js";
+import webStack from "../../../stacks/gcp-firestore-web.js";
 import { buildStack, cloudRunDockerfile } from "./build.js";
 import { CLOUD_RUN_ARTIFACT, generateInfra } from "./infra.js";
 
@@ -93,6 +95,85 @@ describe("Cloud Run build", () => {
     expect(
       await readFile(resolve(output, "ingest/index.mjs"), "utf8"),
     ).not.toContain("ERRTRAQ_UI_DIR");
+  }, 60000);
+  it("builds the web front into the image, and its bundle serves the UI and forwards /api/0/* with IAP's assertion", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const site = resolve(temp, "web-src/packages/ui/dist");
+    await mkdir(resolve(site, "assets"), { recursive: true });
+    await writeFile(
+      resolve(site, "index.html"),
+      "<!doctype html><title>web</title>",
+    );
+    await writeFile(resolve(site, "assets/app-1.js"), "export {};");
+    const output = resolve(temp, "gcp-web");
+    const manifest = await buildStack(
+      webStack,
+      repo,
+      output,
+      resolve(temp, "web-src/stacks/gcp-firestore-web.ts"),
+    );
+    expect(manifest.artifacts.web).toMatchObject({ packaging: "image" });
+    const dockerfile = await readFile(resolve(output, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain(
+      "COPY --chown=node:node web/index.mjs /app/web/index.mjs",
+    );
+    expect(dockerfile).toContain("COPY --chown=node:node ui/site /app/ui");
+    const bundle = await readFile(resolve(output, "web/index.mjs"), "utf8");
+    // The front constructs no adapter: no store, queue or credential code is bundled.
+    expect(bundle).not.toContain("firestore.googleapis.com");
+    expect(bundle).not.toContain("constructDeployedPlan");
+    expect(containsLocalPath(bundle, repo)).toBe(false);
+
+    // A stand-in API service that echoes what it receives.
+    const seen: { url?: string; assertion?: string } = {};
+    const api = createHttpServer((request, response) => {
+      seen.url = request.url;
+      seen.assertion = String(request.headers["x-goog-iap-jwt-assertion"]);
+      response.setHeader("content-type", "application/json");
+      response.end('[{"slug":"errtraq"}]');
+    });
+    await new Promise<void>((done) => api.listen(0, "127.0.0.1", done));
+    const apiAddress = api.address();
+    const port = await freePort();
+    const child = spawn(process.execPath, [resolve(output, "web/index.mjs")], {
+      env: {
+        PORT: String(port),
+        ERRTRAQ_HOST: "127.0.0.1",
+        ERRTRAQ_UI_DIR: resolve(output, "ui/site"),
+        ERRTRAQ_WEB_API_URL: `http://127.0.0.1:${typeof apiAddress === "object" && apiAddress ? apiAddress.port : 0}`,
+        PATH: process.env.PATH ?? "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    try {
+      let health = 0;
+      for (let attempt = 0; attempt < 50 && !health; attempt++) {
+        try {
+          health = (await fetch(`http://127.0.0.1:${port}/_errtraq/health`))
+            .status;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(health).toBe(200);
+      const page = await fetch(
+        `http://127.0.0.1:${port}/organizations/errtraq/issues/`,
+        { headers: { accept: "text/html" } },
+      );
+      expect(await page.text()).toContain("<title>web</title>");
+      const listed = await fetch(
+        `http://127.0.0.1:${port}/api/0/organizations/?cursor=0:100:0`,
+        { headers: { "x-goog-iap-jwt-assertion": "signed-by-iap" } },
+      );
+      expect(await listed.json()).toEqual([{ slug: "errtraq" }]);
+      expect(seen).toEqual({
+        url: "/api/0/organizations/?cursor=0:100:0",
+        assertion: "signed-by-iap",
+      });
+    } finally {
+      child.kill("SIGTERM");
+      api.close();
+    }
   }, 60000);
   it("builds the archive service on the native engine: no DuckDB, the catalog and bucket code in the archive and api bundles only", async () => {
     const output = resolve(temp, "gcp-archive");

@@ -46,6 +46,13 @@ export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
 export const UI_DIR_ENV = "ERRTRAQ_UI_DIR";
 export const UI_IMAGE_DIRECTORY = "/app/ui";
 /**
+ * The web front (`ui.service: "web"`): a service of its own that serves the UI and forwards
+ * `/api/0/*` to the API service, whose URL it receives here. Its bundle is `/app/web/index.mjs`, so no
+ * function may be called `web`.
+ */
+export const WEB_API_URL_ENV = "ERRTRAQ_WEB_API_URL";
+export const WEB_FRONT_ID = "web";
+/**
  * Cloud Run limits one environment variable to 32 KB and a container to 1000 of them
  * (https://docs.cloud.google.com/run/quotas); there is no total limit, unlike Lambda's 4 KB.
  */
@@ -85,6 +92,8 @@ export const FUNCTION_DEFAULTS = {
   ingress: "all",
   vpcEgress: "private-ranges-only",
 } as const;
+/** The web front serves files and forwards requests: it holds no adapter, so it needs little memory. */
+export const WEB_FRONT_DEFAULTS = { memoryMb: 256 } as const;
 /** Node base image of the container; the Node 22 lineage the standalone image uses. */
 /** Node 26, matching the default Lambda runtime (`nodejs26.x`); bundles target `node26`. */
 export const CLOUD_RUN_NODE_IMAGE = "node:26.13.1-bookworm-slim";
@@ -283,12 +292,42 @@ export const configSchema = z
       z.array(corsOrigin).min(1).max(20),
     ).optional(),
     /**
-     * Serve the built web UI (a directory with `index.html`, relative to the stack file) from the
-     * API service itself: `errtraq build` copies it into the image, and the API container serves it
-     * with the same rules as the standalone server. One origin, no CORS, and scale to zero keeps
-     * the idle cost at nothing.
+     * Serve the built web UI (a directory with `index.html`, relative to the stack file); `errtraq
+     * build` copies it into the image and it is served with the same rules as the standalone server.
+     * `service: "api"` (default): from the API service itself. One origin, no CORS, and scale to zero
+     * keeps the idle cost at nothing. `service: "web"`: from a web front of its own (`<name>-web`)
+     * that forwards `/api/0/*` to the API service. `iap` then guards the web front only, and the API
+     * service stays public, so Bearer JWT clients (`sentry-cli`, CI, machine clients) reach it while
+     * people sign in through IAP; the API trusts IAP's assertion for the web front's audience.
+     * `publicUrl` is the web front's origin for links meant for people (alert notifications);
+     * absent, the module derives its run.app URL. `settings` sizes the web front's container.
      */
-    ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    ui: z
+      .strictObject({
+        directory: z.string().min(1),
+        service: z.enum(["api", "web"]).default("api"),
+        publicUrl: configReference(apiPublicOrigin).optional(),
+        settings: settings
+          .pick({
+            memoryMb: true,
+            cpu: true,
+            timeoutSec: true,
+            concurrency: true,
+            minInstances: true,
+            maxInstances: true,
+          })
+          .optional(),
+      })
+      .refine(
+        (ui) =>
+          ui.service === "web" ||
+          (ui.publicUrl === undefined && ui.settings === undefined),
+        {
+          message:
+            'ui.publicUrl and ui.settings apply to the web front only (service: "web")',
+        },
+      )
+      .optional(),
     /**
      * OIDC Bearer JWT sign-in: claims map to an organization and scopes through `grants`.
      * Delivered as ERRTRAQ_AUTH_CONFIG (JSON); only `variable` references, and only for issuer,
@@ -321,12 +360,14 @@ export const configSchema = z
      */
     proxyAuth: z.custom<AuthSettingsInput["proxy"]>(isObject).optional(),
     /**
-     * Identity-Aware Proxy directly on the API service (no load balancer). The service then
-     * requires IAP and run.invoker for the IAP service agent instead of skipping the invoker check;
-     * `members` get `roles/iap.httpsResourceAccessor`. Needs `proxyAuth` with the `google-iap`
-     * preset, whose audience defaults to `/projects/<number>/locations/<region>/services/<service>`.
-     * IAP in front of the service blocks DSN clients, JWT API clients and Pub/Sub and Scheduler calls, so
-     * the API service must be a service of its own (`split` ingest, consumer and cron away).
+     * Identity-Aware Proxy directly on a Cloud Run service (no load balancer): the API service, or
+     * the web front with `ui.service: "web"`. That service then requires IAP and run.invoker for the
+     * IAP service agent instead of skipping the invoker check; `members` get
+     * `roles/iap.httpsResourceAccessor`. Needs `proxyAuth` with the `google-iap` preset, whose
+     * audience defaults to `/projects/<number>/locations/<region>/services/<service>` of that service.
+     * IAP in front of a service blocks DSN clients, JWT API clients and Pub/Sub and Scheduler calls:
+     * on the API service, the API must be a service of its own (`split` ingest, consumer and cron
+     * away) and Bearer JWT clients cannot reach it; the web front keeps the API open to them.
      */
     iap: z
       .strictObject({
@@ -467,6 +508,11 @@ export const configSchema = z
   }));
 export type Config = z.input<typeof configSchema>;
 type Resolved = z.output<typeof configSchema>;
+/** Whether the UI is served by a web front of its own (`ui.service: "web"`). */
+const webFront = (config: Resolved) => config.ui?.service === "web";
+/** IAP sits on the API service unless a web front takes the UI (and with it IAP). */
+const iapOnApi = (config: Resolved) =>
+  config.iap !== undefined && !webFront(config);
 
 export const manifest: PlatformManifest = {
   id: "cloud-run",
@@ -498,6 +544,7 @@ export const manifest: PlatformManifest = {
     logLevel: "string",
     publicIngestUrl: "string",
     publicApiUrl: "string",
+    "ui.publicUrl": "string",
     "oidc.issuer": "string",
     "oidc.audience": "string",
     "issuers.issuer": "string",
@@ -549,6 +596,7 @@ export const manifest: PlatformManifest = {
     ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
     UI_DIR_ENV,
+    WEB_API_URL_ENV,
   ],
 };
 
@@ -690,16 +738,19 @@ function functionInput(
       config.rateLimit === null ? "disabled" : String(config.rateLimit);
   if (fn.roles.includes("bootstrap") && config.bootstrapSecretName)
     environment[BOOTSTRAP_SECRET_ENV] = config.bootstrapSecretName;
-  // Only the service that serves the API serves the UI (the image carries it for every service).
-  if (config.ui && fn.http.includes("api"))
+  // Only the service that serves the API serves the UI (the image carries it for every service),
+  // unless a web front of its own does.
+  if (config.ui && !webFront(config) && fn.http.includes("api"))
     environment[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
   return {
     roles: fn.roles,
     http: fn.http,
     // `public` services accept unauthenticated requests (the app authenticates DSN keys and
     // tokens, the posture of a Lambda URL with auth NONE); all other services require IAM. The
-    // API service behind IAP is not public: IAP, not the app alone, is its front door.
-    public: fn.http.length > 0 && !(config.iap && fn.http.includes("api")),
+    // API service behind IAP is not public: IAP, not the app alone, is its front door. Behind a
+    // web front, IAP guards the front and the API stays public for Bearer JWT clients.
+    public:
+      fn.http.length > 0 && !(iapOnApi(config) && fn.http.includes("api")),
     command: ["node", `/app/${fn.id}/index.mjs`],
     memory_mb: s.memoryMb ?? FUNCTION_DEFAULTS.memoryMb,
     cpu: s.cpu ?? FUNCTION_DEFAULTS.cpu,
@@ -735,6 +786,23 @@ function functionInput(
     secret_reads: fn.secretReads.map((item) => item.identifier),
   };
 }
+/** The web front's module input: sizing, the log level and the origin of links meant for people. */
+function webFrontInput(
+  config: Resolved,
+  ui: NonNullable<Resolved["ui"]>,
+): Record<string, InfraValue> {
+  const s = ui.settings ?? {};
+  return {
+    memory_mb: s.memoryMb ?? WEB_FRONT_DEFAULTS.memoryMb,
+    cpu: s.cpu ?? FUNCTION_DEFAULTS.cpu,
+    timeout_sec: s.timeoutSec ?? FUNCTION_DEFAULTS.timeoutSec,
+    concurrency: s.concurrency ?? FUNCTION_DEFAULTS.concurrency,
+    min_instances: s.minInstances ?? FUNCTION_DEFAULTS.minInstances,
+    max_instances: s.maxInstances ?? FUNCTION_DEFAULTS.maxInstances,
+    log_level: config.logLevel,
+    ...(ui.publicUrl ? { public_url: ui.publicUrl } : {}),
+  };
+}
 const pushEmail = (config: Resolved, stackName: string) =>
   `${config.pushServiceAccountId ?? `${stackName}-push`}@${config.projectId}.iam.gserviceaccount.com`;
 const schedulerEmail = (config: Resolved, stackName: string) =>
@@ -747,6 +815,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     outputs: {
       ingest_url: "string",
       api_url: "string",
+      web_url: "string",
       issuer_url: "string",
       bootstrap_url: "string",
       service_account_emails: { map: "string" },
@@ -761,7 +830,15 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       throw new Error("ui needs the api role exposed over HTTP");
     if (config.apiCorsOrigins !== undefined && !apiFunction)
       throw new Error("apiCorsOrigins needs the api role exposed over HTTP");
-    if (config.iap) {
+    if (deployment.functions.some((fn) => fn.id === WEB_FRONT_ID))
+      throw new Error(
+        `A function may not be called "${WEB_FRONT_ID}": the web front's bundle and service use that name`,
+      );
+    if (webFront(config) && config.iap) {
+      // The web front serves the UI and forwards the API: IAP goes on it, so its ingress stays open.
+      if (!apiFunction)
+        throw new Error("iap needs the api role exposed over HTTP");
+    } else if (config.iap) {
       if (!apiFunction)
         throw new Error("iap needs the api role exposed over HTTP");
       // IAP checks every request before Cloud Run's IAM, so a DSN client, an API-token client,
@@ -822,6 +899,9 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
           }
         : {}),
       ...(config.iap ? { iap: { members: config.iap.members } } : {}),
+      ...(config.ui && webFront(config)
+        ? { web: webFrontInput(config, config.ui) }
+        : {}),
       oidc_audience: config.oidcAudience,
       operator_members: config.operatorMembers,
       ...(config.pushServiceAccountId

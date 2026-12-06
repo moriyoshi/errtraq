@@ -1,20 +1,20 @@
 ---
 title: Web UI sign-in
-description: Choose between Errtraq's own Sign in with Google and Identity-Aware Proxy for the web UI on Google Cloud.
+description: Choose between Errtraq's own Sign in with Google and Identity-Aware Proxy, on the API service or on a web front, for the web UI on Google Cloud.
 ---
 
-On Google Cloud there are two ways to sign people in to the web UI, and they differ in who does the authentication. This
-page helps you choose. Only the stack settings that exist today are described.
+On Google Cloud there are two ways to sign people in to the web UI, and they differ in who does the authentication. IAP
+also has two layouts. This page helps you choose. Only the stack settings that exist today are described.
 
-| | Sign in with Google | Identity-Aware Proxy (IAP) |
-| --- | --- | --- |
-| Who authenticates | Errtraq's token issuer, as an OIDC client of Google | Google, in front of the API service |
-| Who decides access | `tokenIssuer.signin.rules` in the stack | `iap.members` (IAM) first, then `proxyAuth.grants` |
-| Needs an extra service | Yes, the `issuer` role | No |
-| UI build | A normal build with `VITE_ERRTRAQ_OIDC_ISSUER` | `VITE_ERRTRAQ_AUTH=proxy` |
-| `sentry-cli` and API tokens | Work: callers use Bearer JWTs | Blocked on the API service |
-| Run on Cloud Run | Not yet | Yes |
-| Example | [Sign in with Google](/docs/web-ui/google-sign-in) | `stacks/gcp-firestore-ui.ts` |
+| | Sign in with Google | IAP on the API service | IAP on a web front |
+| --- | --- | --- | --- |
+| Who authenticates | Errtraq's token issuer, as an OIDC client of Google | Google, in front of the API service | Google, in front of a web front of its own |
+| Who decides access | `tokenIssuer.signin.rules` in the stack | `iap.members` (IAM) first, then `proxyAuth.grants` | The same as IAP on the API service |
+| Needs an extra service | Yes, the `issuer` role | No | Yes, `<stack>-web` (no grants of its own) |
+| UI build | A normal build with `VITE_ERRTRAQ_OIDC_ISSUER` | `VITE_ERRTRAQ_AUTH=proxy` | `VITE_ERRTRAQ_AUTH=proxy` |
+| `sentry-cli` and API tokens | Work: callers use Bearer JWTs | Blocked on the API service | Work: the API service stays public |
+| Run on Cloud Run | Not yet | Yes | Not yet |
+| Example | [Sign in with Google](/docs/web-ui/google-sign-in) | `stacks/gcp-firestore-ui.ts` | `stacks/gcp-firestore-web.ts` |
 
 ## Sign in with Google
 
@@ -28,32 +28,75 @@ on Cloud Run yet; see [per platform](/docs/web-ui/built-in-sign-in#per-platform)
 
 ## Identity-Aware Proxy
 
-IAP is enabled directly on the API service (`iap: { members }` on `cloudRun`), so there is no load balancer to pay for and
+IAP is enabled directly on a Cloud Run service (`iap: { members }` on `cloudRun`), so there is no load balancer to pay for and
 no OAuth client of your own. Google signs the person in, IAM decides who may open the service (`roles/iap.httpsResourceAccessor`
 for each member), and the API verifies Google's signed assertion and maps the person to scopes with `proxyAuth.grants`
 (the examples match `email`; a Google group can be an `iap.members` entry to let its members open the service, but the
 grants are what give them scopes inside Errtraq, so every person or claim value needs a grant). The Terraform
-modules wire it: the API runs as a service of its own with the invoker check on, and the audience is filled in for you.
-The stack `stacks/gcp-firestore-ui.ts` runs under the local emulation, which does not prove IAM or IAP; the first use of
-IAP in a project can ask for the OAuth consent screen. Setup: [Google IAP on Cloud Run](/docs/auth/identity-aware-proxies#google-iap-on-cloud-run)
-and [the UI behind a proxy](/docs/web-ui/behind-a-proxy).
+modules wire it, and the assertion's audience is filled in for you. The first use of IAP in a project can ask for the
+OAuth consent screen. Setup: [Google IAP on Cloud Run](/docs/auth/identity-aware-proxies#google-iap-on-cloud-run) and
+[the UI behind a proxy](/docs/web-ui/behind-a-proxy).
 
-The limits are real. IAP blocks everything that cannot sign in through a browser, so only the API service sits behind it,
-and `sentry-cli` and other JWT clients cannot call the API through that setup. The stacks provide no bypass; a second,
-non-IAP API deployment for machines is the supported route. The `issuer` role is refused together with `iap`, so you
-cannot run both sign-ins on one stack. The two are exclusive on one API service.
+IAP checks every request before Cloud Run or Errtraq sees it, and replaces the caller's identity with the person's. Anything
+that cannot sign in through a browser is refused at the service it guards. Where IAP sits decides what that costs you.
+
+### On the API service
+
+With `ui: { directory }`, the API service serves the UI and IAP guards that service. The API runs as a service of its own
+with the invoker check on, and the ingest service stays public for DSN clients. It is the smallest setup, and the stack
+`stacks/gcp-firestore-ui.ts` runs under the local emulation (which does not prove IAM or IAP). But `sentry-cli`, CI and
+any other Bearer JWT caller cannot reach the API through IAP.
+
+### On a web front
+
+With `ui: { directory, service: "web" }`, the module adds a web front, `<stack>-web`: a small service that serves the UI
+and forwards `/api/0/*` to the API service, so the browser still sees one origin. IAP guards the web front instead, and
+the API service stays public. People open the web front and sign in through IAP; the front passes IAP's assertion along,
+and the API trusts it for the web front's audience (`proxyAuth` with the `google-iap` preset, audience filled in). Machines
+call the API service's own URL with a Bearer JWT from `issuers`, for example a key you mint with
+[`errtraq token mint`](/docs/auth/errtraq-keys) or a [CI provider's token](/docs/auth/ci).
+
+```ts
+cloudRun({
+  projectId,
+  region,
+  image: variable("CLOUD_RUN_IMAGE"),
+  ui: { directory: "../packages/ui/dist", service: "web" },
+  // Machines: errtraq-signed JWTs (the public half of the key you mint with).
+  issuers: [{ preset: "errtraq", issuer: "errtraq:my-stack", audience: "errtraq", jwks: variable("ISSUER_JWKS") }],
+  // People: the IAP assertion, for the web front's audience.
+  proxyAuth: { kind: "signed", preset: "google-iap", grants: [/* ... */] },
+  iap: { members: ["group:errtraq-users@example.com"] },
+});
+```
+
+- **What the web front holds:** nothing but the UI files and the API service's URL. Its service account has no grants, it
+  constructs no store or queue, and it authenticates nothing itself; the API service checks every forwarded request.
+- **Which URL is which:** the stack output `web_url` is where people open the UI, `api_url` is what `sentry-cli` and CI
+  use (`SENTRY_URL`), and `ingest_url` is the DSN host as before. Set `publicApiUrl` only to the API's own origin (a
+  custom domain in front of the API service): `sentry-cli` uploads chunks to the URL the API reports.
+- **Links in alerts:** the notifier links to the web front, so the person lands in the UI. `ui.publicUrl` overrides the
+  origin (a custom domain); otherwise it is the web front's run.app URL.
+- **Sizing:** `ui.settings` takes `memoryMb`, `cpu`, `timeoutSec`, `concurrency`, `minInstances` and `maxInstances` for the
+  web front (256 MB by default).
+- **Not yet run:** the web front is covered by the module's Terraform tests and by a test that runs its built bundle, but it
+  has not run in a real project yet.
+
+The `issuer` role is still refused together with `iap`, so you cannot run IAP and Sign in with Google on one stack.
 
 ## Which to choose
 
-- **Choose IAP** when the audience is your own team or Google Workspace, you already manage access with Google
-  groups and IAM, you want the least to set up (no OAuth client, no sealing key, no issuer), and nobody needs to call the
-  API with a token. Its Cloud Run wiring is generated by the Terraform modules and covered by the emulation browser
-  suite, though IAP itself has not been exercised in a real project.
+- **Choose IAP on a web front** when the audience is your own team or Google Workspace and you manage access with Google
+  groups and IAM, but `sentry-cli`, CI or scripts must reach the API too. People sign in through IAP; machines use Bearer
+  JWTs from `issuers` against the API service.
+- **Choose IAP on the API service** when nobody needs to call the API with a token and you want the fewest services. Its
+  Cloud Run wiring is generated by the Terraform modules and covered by the emulation browser suite, though IAP itself
+  has not been exercised in a real project.
 - **Choose Sign in with Google** when you need per-person grants managed in Errtraq (read-only for some, several
-  organizations, a contractor by single email), when scripts or `sentry-cli` must reach the API with Bearer JWTs, or when you want
-  GitHub beside Google. Plan for a longer setup and note that it has not run on Cloud Run yet.
+  organizations, a contractor by single email), or when you want GitHub beside Google. Plan for a longer setup and note
+  that it has not run on Cloud Run yet.
 - **Neither** when you only need machines: use the [token issuer](/docs/gcp/token-issuer) and `issuers`, and no UI sign-in.
 
-If you are unsure, start with IAP for an internal team, and move to Sign in with Google when you need Bearer access
-beside the UI. Changing means dropping `iap` and `proxyAuth`, adding the issuer role, and rebuilding the UI without
-`VITE_ERRTRAQ_AUTH=proxy`.
+Moving IAP from the API service to a web front is a stack change only: add `service: "web"` to `ui`, keep `iap` and
+`proxyAuth`, and add `issuers` for your machines. The UI build stays `VITE_ERRTRAQ_AUTH=proxy`. Moving to Sign in with
+Google means dropping `iap` and `proxyAuth`, adding the issuer role, and rebuilding the UI without `VITE_ERRTRAQ_AUTH=proxy`.

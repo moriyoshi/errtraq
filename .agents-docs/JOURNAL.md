@@ -766,3 +766,25 @@ terminal), published at `/demo/` by the docs workflow. Findings worth keeping:
   and a deep-link reload inside the UI iframe is not served there (the shell shows a notice instead of nesting).
 - just-bash 3.6.1's two native compression builds (`@mongodb-js/zstd`, `node-liblzma`) are denied in
   `pnpm-workspace.yaml`; the browser never loads them.
+
+## 2026-12-07 — Cloud Run web front: IAP for people, Bearer JWTs for machines
+
+Owner request: separate Cloud Run services for the web UI and the API, so the API works with API keys while people
+sign in through IAP. Implemented by Claude (this session), owner-directed; closes the G-ui TODO on IAP blocking JWT clients.
+
+- Cloud Run's only built-in browser sign-in is IAP itself (directly on the service, no load balancer), and it replaces
+  the caller's identity before Cloud Run IAM or the app; the docs describe no bypass for an application Bearer token.
+  So the split is two services, not a header trick. The owner chose forwarding with IAP on the UI service over a static
+  UI service with in-app sign-in (which would drop IAP).
+- Platform setting, not a core role: `ui: { directory, service: "web" }`. A web front holds no adapter, grant or queue,
+  so a new `FunctionRole` would have rippled through every platform for nothing. The module adds `<stack>-web`
+  (`/app/web/index.mjs`, a service account without grants); `errtraq build` bundles it and records it as artifact `web`,
+  so a later build without the front removes it like any other function. Function id `web` is refused.
+- `publicApiUrl` keeps the API's own origin: the chunk-upload URL it builds must be reachable without IAP, and the UI reads
+  only the cursor of `Link` headers. The notifier links to the web front instead; its URL is the deterministic run.app
+  form, computed in the module so the API and notifier do not depend on the web front's resource (a cycle otherwise:
+  the front's environment needs the API's URL). Not yet checked against a real project.
+- The front asks for `identity` encoding: Node's fetch decodes a compressed body but keeps `Content-Encoding`.
+- Found on the way: every CI lane failed since the demo push (7d24c08) because `packages/testing` extends
+  `MemoryBlobStore` from the new `blob-memory` package without a tsconfig reference; `tsc -b` built it before the
+  dependency's `dist` types existed. Local runs passed on stale `dist`; a clean build reproduces it (fixed in d6f1564).

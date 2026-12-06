@@ -133,11 +133,29 @@ variable "iap" {
   type = object({
     members = list(string)
   })
-  description = "Identity-Aware Proxy directly on the API service (iap_enabled, no load balancer). The service stops skipping the invoker check, the IAP service agent gets run.invoker, and members get roles/iap.httpsResourceAccessor. The API must be a service of its own: IAP is enforced before Cloud Run IAM, so Pub/Sub, Cloud Scheduler, DSN clients and API-token clients could not reach a shared service."
+  description = "Identity-Aware Proxy directly on a Cloud Run service (iap_enabled, no load balancer): the API service, or the web front when web is set. That service stops skipping the invoker check, the IAP service agent gets run.invoker, and members get roles/iap.httpsResourceAccessor. On the API service, the API must be a service of its own: IAP is enforced before Cloud Run IAM, so Pub/Sub, Cloud Scheduler, DSN clients and API-token clients could not reach a shared service, and API-token clients cannot reach the API at all; the web front keeps the API service public for them."
   default     = null
   validation {
     condition     = var.iap == null ? true : length(var.iap.members) > 0 && alltrue([for member in var.iap.members : can(regex("^(user|group|serviceAccount):[^@:]+@[^@:]+$|^domain:[A-Za-z0-9.-]+$", member))])
     error_message = "iap.members must name principals (user:, group:, serviceAccount: or domain:); public principals would undo the protection."
+  }
+}
+variable "web" {
+  type = object({
+    memory_mb     = number
+    cpu           = number
+    timeout_sec   = number
+    concurrency   = number
+    min_instances = number
+    max_instances = number
+    log_level     = string
+    public_url    = optional(string)
+  })
+  description = "The web front: a service of its own (<name>-web, runtime service account without grants) that serves the UI from the image and forwards /api/0/* to the API service. iap, when set, guards it instead of the API service, which stays public for Bearer JWT clients. public_url is its origin for links meant for people (the notifier's issue links); absent, its deterministic run.app URL."
+  default     = null
+  validation {
+    condition     = var.web == null ? true : (var.web.public_url == null ? true : can(regex("^https?://[^/?#@]+$", var.web.public_url)))
+    error_message = "web.public_url must be an HTTP(S) origin without a path, credentials, query or fragment."
   }
 }
 variable "functions" {
@@ -203,11 +221,19 @@ variable "functions" {
     error_message = "<name>-<function id> must fit a service account id (30 characters)."
   }
   validation {
-    condition = var.iap == null ? alltrue([for fn in values(var.functions) : !contains(fn.http, "api") || fn.public]) : (
+    condition = var.iap == null || var.web != null ? alltrue([for fn in values(var.functions) : !contains(fn.http, "api") || fn.public]) : (
       length([for fn in values(var.functions) : fn if contains(fn.http, "api")]) == 1 &&
       alltrue([for fn in values(var.functions) : !contains(fn.http, "api") || (!fn.public && length(fn.roles) == 1 && length(fn.http) == 1 && fn.ingress == "all")])
     )
-    error_message = "With iap the API is one non-public service of its own with ingress all; without iap an API service is public."
+    error_message = "With iap on the API service, the API is one non-public service of its own with ingress all; without iap, or with iap on the web front, an API service is public."
+  }
+  validation {
+    condition     = var.web == null || length([for fn in values(var.functions) : fn if contains(fn.http, "api")]) == 1
+    error_message = "The web front forwards to one function with the api role exposed over HTTP."
+  }
+  validation {
+    condition     = var.web == null || !contains(keys(var.functions), "web")
+    error_message = "No function may be called web when the web front is set: its service and account use that name."
   }
   validation {
     condition     = length([for fn in values(var.functions) : fn if contains(fn.roles, "bootstrap")]) <= 1

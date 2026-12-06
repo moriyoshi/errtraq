@@ -14,7 +14,8 @@
       "consumer": "string",
       "cron": "string",
       "ingest": "string"
-    }
+    },
+    "web_url": "string"
   },
   "cloudsql-iam-access": {
     "policies": {

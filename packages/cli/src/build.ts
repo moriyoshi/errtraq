@@ -40,6 +40,7 @@ import {
   CLOUD_RUN_ESBUILD_TARGET,
   CLOUD_RUN_NODE_IMAGE,
   UI_IMAGE_DIRECTORY,
+  WEB_FRONT_ID,
 } from "@moriyoshi/errtraq-platform-cloud-run/stack";
 import {
   WORKERS_ARTIFACT,
@@ -189,6 +190,16 @@ export function lambdaDockerfile(options: {
   ].join("\n");
 }
 /**
+ * The Cloud Run web front's entry: it serves the UI from the image and forwards `/api/0/*` to the API
+ * service. It constructs no adapter, so it needs neither the deployed plan nor credentials.
+ */
+const CLOUD_RUN_WEB_FRONT_ENTRY = `import { cloudRunWebFront, createCloudRunLogger, createServer } from "@moriyoshi/errtraq-platform-cloud-run/handler";
+const logger=createCloudRunLogger(process.env.ERRTRAQ_LOG_LEVEL);
+const handler=await cloudRunWebFront(process.env,logger);
+const server=createServer(async(request)=>{ try { return await handler(request); } catch(error) { logger.error("Request failed",{reason:error instanceof Error?error.name:"Error"}); return new Response(null,{status:500}); } },process.env);
+for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{ void server.close().finally(()=>process.exit(0)); });
+`;
+/**
  * The container image of the Cloud Run functions: one image carries every function's bundle under
  * `/app/<function id>/index.mjs`, and each service's container `command` selects its bundle (the
  * module input `command`). Non-root, Node base image of the standalone lineage (D12, provisional:
@@ -196,7 +207,7 @@ export function lambdaDockerfile(options: {
  */
 export function cloudRunDockerfile(options: {
   functionIds: readonly string[];
-  /** The built web UI (see ui-build.ts) is copied to `/app/ui`; the API service serves it. */
+  /** The built web UI (see ui-build.ts) is copied to `/app/ui`; the API service or the web front serves it. */
   ui?: boolean;
 }): string {
   return [
@@ -208,7 +219,7 @@ export function cloudRunDockerfile(options: {
     ),
     ...(options.ui
       ? [
-          "# The web UI; only the API service reads it (its ERRTRAQ_UI_DIR points here).",
+          "# The web UI; only the API service or the web front reads it (its ERRTRAQ_UI_DIR points here).",
           `COPY --chown=node:node ${UI_BUILD_DIRECTORY}/${UI_SITE_DIRECTORY} ${UI_IMAGE_DIRECTORY}`,
         ]
       : []),
@@ -822,6 +833,64 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
       await writeFile(join(output, EXTENSION_SCRIPT), extensionScript());
       manifest.archiveDockerfile = "Dockerfile.archive";
     }
+  }
+  // The Cloud Run web front (`ui.service: "web"`): the UI and a forwarder for `/api/0/*`, no adapter.
+  if (
+    stack.platform.manifest.id === "cloud-run" &&
+    (stack.platform.config as { ui?: { service?: string } }).ui?.service ===
+      "web"
+  ) {
+    if (view.functions.some((fn) => fn.id === WEB_FRONT_ID))
+      throw new Error(
+        `A function may not be called "${WEB_FRONT_ID}": the web front's bundle uses that name`,
+      );
+    const result = await build({
+      stdin: {
+        contents: CLOUD_RUN_WEB_FRONT_ENTRY,
+        resolveDir: repo,
+        sourcefile: `entry-${WEB_FRONT_ID}.ts`,
+        loader: "ts",
+      },
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      banner: {
+        js: 'import{createRequire as __errtraqCreateRequire}from"node:module";const require=__errtraqCreateRequire(import.meta.url);',
+      },
+      target: CLOUD_RUN_ESBUILD_TARGET,
+      keepNames: true,
+      conditions,
+      write: false,
+      metafile: true,
+      outfile: "index.mjs",
+      logLevel: "silent",
+    });
+    const file = result.outputFiles[0];
+    if (!file) throw new Error("esbuild did not produce a bundle");
+    if (
+      Object.keys(result.metafile.inputs).some((path) => isAbsolute(path)) ||
+      [repo, homedir()].some((path) => containsLocalPath(file.text, path))
+    )
+      throw new Error("Build output contains an absolute repository path");
+    const directory = join(output, WEB_FRONT_ID);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "index.mjs"), file.contents);
+    await writeFile(
+      join(directory, "meta.json"),
+      `${JSON.stringify(result.metafile, null, 2)}\n`,
+    );
+    imageFunctions.push(WEB_FRONT_ID);
+    manifest.artifacts[WEB_FRONT_ID] = {
+      path: relative(repo, join(directory, "index.mjs")).split(sep).join("/"),
+      handler: CLOUD_RUN_ARTIFACT.handler,
+      runtime: CLOUD_RUN_ARTIFACT.runtime,
+      contentHash: createHash("sha256").update(file.contents).digest("base64"),
+      packaging: "image",
+    };
+    await writeFile(
+      join(directory, "manifest.json"),
+      `${JSON.stringify(manifest.artifacts[WEB_FRONT_ID], null, 2)}\n`,
+    );
   }
   if (stack.platform.manifest.id === "cloud-run") {
     await rm(join(output, "Dockerfile"), { force: true });

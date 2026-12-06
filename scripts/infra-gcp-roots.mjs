@@ -54,6 +54,8 @@ export const gcpFixtures = {
   "gcp-fs-bootstrap": await load("gcp-firestore-bootstrap.ts"),
   "gcp-fs-per-topic": await load("gcp-firestore-per-topic.ts"),
   "gcp-fs-ui": await load("gcp-firestore-ui.ts"),
+  // The UI and IAP on a web front of its own; the API service stays public for Bearer JWT clients.
+  "gcp-fs-web": await load("gcp-firestore-web.ts"),
   // M7g2: the archive service, the archive.project queue, Scheduler jobs and the Lakekeeper catalog module.
   "gcp-fs-archive": await load("gcp-firestore-archive.ts"),
   // M7d: alerts add the `notifier` service, its push subscription and the channel secret reads.
@@ -91,6 +93,8 @@ output "test_crons" { value = { for key, job in google_cloud_scheduler_job.cron 
 output "test_service_audiences" { value = { for id, service in google_cloud_run_v2_service.function : id => sort(tolist(service.custom_audiences)) } }
 output "test_vpc" { value = { for id, service in google_cloud_run_v2_service.function : id => flatten([for access in service.template[0].vpc_access : [for interface in access.network_interfaces : "\${interface.network}|\${interface.subnetwork}"]]) } }
 output "test_operators" { value = sort(keys(google_cloud_run_v2_service_iam_member.operator)) }
+output "test_web" { value = { for id, service in google_cloud_run_v2_service.web : id => { iap = service.iap_enabled == true, public = service.invoker_iam_disabled, command = service.template[0].containers[0].command, account = service.template[0].service_account, env = { for env in service.template[0].containers[0].env : env.name => env.value } } } }
+output "test_iap" { value = { invokers = sort(keys(google_cloud_run_v2_service_iam_member.iap_invoker)), accessors = sort(keys(google_iap_web_cloud_run_service_iam_member.accessor)), enabled = sort([for id, service in google_cloud_run_v2_service.function : id if service.iap_enabled == true]) } }
 output "test_sql_users" { value = sort([for key, user in google_sql_user.iam : "\${user.instance}|\${split("|", key)[0]}"]) }
 `;
 const delivered = [
@@ -356,12 +360,17 @@ export function prepareGcpRoot(parent, name, version) {
     expected_queues: queues,
     expected_push_invokers: invokers("queue"),
     expected_scheduler_invokers: invokers("cron"),
-    // The API service behind IAP keeps the invoker check (IAP is its front door).
+    // The API service behind IAP keeps the invoker check (IAP is its front door); behind a web
+    // front, IAP guards the front and the API service stays public.
     expected_public: view.functions
       .filter(
         (fn) =>
           fn.http.length &&
-          !(stack.platform.config.iap && fn.http.includes("api")),
+          !(
+            stack.platform.config.iap &&
+            stack.platform.config.ui?.service !== "web" &&
+            fn.http.includes("api")
+          ),
       )
       .map((fn) => fn.id),
     expected_crons: crons,
@@ -437,6 +446,28 @@ ${view.functions
   }
 `
     : "";
+  // The web front: IAP on it (not on the API service), the API's URL and the UI directory in its
+  // environment, and the API's google-iap proxy trusting the web front's audience.
+  const webAssertion =
+    name === "gcp-fs-web"
+      ? `  assert {
+    condition = module.platform.test_web.web.iap && !module.platform.test_web.web.public && jsonencode(module.platform.test_web.web.command) == jsonencode(["node", "/app/web/index.mjs"]) && module.platform.test_web.web.env.ERRTRAQ_WEB_API_URL == "https://mock-abc123-ew.a.run.app" && module.platform.test_web.web.env.ERRTRAQ_UI_DIR == "/app/ui"
+    error_message = "The web front runs its own bundle behind IAP and forwards to the API service."
+  }
+  assert {
+    condition = jsonencode(module.platform.test_iap) == jsonencode({ invokers = ["web"], accessors = ["web|user:operator@example.com"], enabled = [] }) && contains(module.platform.test_invokers.public, "api")
+    error_message = "IAP guards the web front only; the API service stays public for Bearer JWT clients."
+  }
+  assert {
+    condition = jsondecode(module.platform.test_env.api.ERRTRAQ_AUTH_CONFIG).proxy.audience == "/projects/123456789012/locations/europe-west1/services/${stack.name}-web" && !contains(keys(module.platform.test_env.api), "ERRTRAQ_UI_DIR")
+    error_message = "The API trusts IAP assertions for the web front's audience and does not serve the UI."
+  }
+  assert {
+    condition = output.web_url == "https://mock-abc123-ew.a.run.app"
+    error_message = "The stack's web_url output is the web front's service URL."
+  }
+`
+      : "";
   const withKvAssertion =
     kvAssertion + vpcAssertion
       ? test.replace(
@@ -447,14 +478,14 @@ ${view.functions
   if (kvAssertion + vpcAssertion && withKvAssertion === test)
     throw new Error("The KV assertion has no place in the root test");
   const withRoleAssertion =
-    roleSecretAssertion + archiveAssertion
+    roleSecretAssertion + archiveAssertion + webAssertion
       ? withKvAssertion.replace(
           "  assert {\n    condition = output.ingest_url",
-          `${roleSecretAssertion}${archiveAssertion}  assert {\n    condition = output.ingest_url`,
+          `${roleSecretAssertion}${archiveAssertion}${webAssertion}  assert {\n    condition = output.ingest_url`,
         )
       : withKvAssertion;
   if (
-    roleSecretAssertion + archiveAssertion &&
+    roleSecretAssertion + archiveAssertion + webAssertion &&
     withRoleAssertion === withKvAssertion
   )
     throw new Error("The role secret assertion has no place in the root test");
@@ -464,7 +495,13 @@ ${view.functions
           "  CLOUD_RUN_IMAGE = ",
           '  SQL_ADMIN_SECRET = "projects/example-project/secrets/example-sql-admin"\n  CLOUD_RUN_IMAGE = ',
         )
-      : withRoleAssertion;
+      : name === "gcp-fs-web"
+        ? // The errtraq issuer's public key set is a stack variable of this fixture only.
+          withRoleAssertion.replace(
+            "  CLOUD_RUN_IMAGE = ",
+            '  ISSUER_JWKS = "{\\"keys\\":[{\\"kty\\":\\"EC\\",\\"crv\\":\\"P-256\\",\\"alg\\":\\"ES256\\",\\"use\\":\\"sig\\",\\"kid\\":\\"k\\",\\"x\\":\\"BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w\\",\\"y\\":\\"HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8\\"}]}"\n  CLOUD_RUN_IMAGE = ',
+          )
+        : withRoleAssertion;
   writeFileSync(resolve(target, "tests/root.tftest.hcl"), fixtureTest);
   return target;
 }

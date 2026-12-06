@@ -17,6 +17,7 @@ const stacks = {
   "gcp-firestore-bootstrap": () => import("./gcp-firestore-bootstrap.js"),
   "gcp-firestore-per-topic": () => import("./gcp-firestore-per-topic.js"),
   "gcp-firestore-ui": () => import("./gcp-firestore-ui.js"),
+  "gcp-firestore-web": () => import("./gcp-firestore-web.js"),
   "gcp-firestore-archive": () => import("./gcp-firestore-archive.js"),
 };
 /** A fresh module graph, so the stack file reads the environment this test set. */
@@ -173,6 +174,39 @@ describe("gcp-firestore-ui", () => {
       preset: "google-iap",
     });
     expect(platform.auth_config.proxy.audience).toBeUndefined();
+  });
+});
+describe("gcp-firestore-web", () => {
+  it("puts the UI and IAP on a web front and keeps the API public for Bearer JWT clients", async () => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const { stack, generate } = await fresh("gcp-firestore-web");
+    const result = generate(stack, options);
+    if (result.kind !== "terraform") throw new Error("expected terraform");
+    const platform = JSON.parse(result.files["main.tf.json"] ?? "{}").module
+      .platform;
+    expect(platform.iap).toEqual({ members: ["user:operator@example.com"] });
+    expect(platform.web).toMatchObject({
+      memory_mb: 256,
+      max_instances: 20,
+      log_level: "info",
+    });
+    expect(platform.web.public_url).toBeUndefined();
+    // No function is guarded: the module puts IAP on the web front.
+    expect(platform.functions.api.public).toBe(true);
+    expect(platform.functions.ingest.public).toBe(true);
+    expect(platform.functions.api.environment.ERRTRAQ_UI_DIR).toBeUndefined();
+    // People through IAP (the audience is the web front's, filled in by the module), machines
+    // with errtraq-signed JWTs.
+    expect(platform.auth_config.proxy).toMatchObject({
+      kind: "signed",
+      preset: "google-iap",
+    });
+    expect(platform.auth_config.proxy.audience).toBeUndefined();
+    expect(platform.auth_config.issuers).toMatchObject([
+      { preset: "errtraq", issuer: "errtraq:gcp-firestore-web" },
+    ]);
+    const outputs = JSON.parse(result.files["outputs.tf.json"] ?? "{}").output;
+    expect(outputs.web_url.value).toContain("module.platform.web_url");
   });
 });
 describe("gcp-firestore-archive", () => {
