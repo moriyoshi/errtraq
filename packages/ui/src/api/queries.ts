@@ -252,21 +252,27 @@ export function useEvents(
   issueId: Accessor<string>,
   filter: Accessor<IssueEventsFilter> = () => ({}),
 ) {
-  return useInfiniteQuery(() => ({
-    queryKey: keys.events(issueId(), periodKey(filter()), filter().q),
-    initialPageParam: "",
-    queryFn: ({ pageParam, signal }) =>
-      api.page(`/api/0/issues/${enc(issueId())}/events/`, eventsSchema, {
-        query: {
-          limit: PAGE_SIZE,
-          cursor: pageParam,
-          ...periodQuery(filter()),
-          query: filter().q,
-        },
-        signal,
-      }),
-    getNextPageParam: (last) => last.next,
-  }));
+  return useInfiniteQuery(() => {
+    // Read once, with the key: a page fetched for this key must not see a newer filter, or a
+    // cursor from the old list would be sent with the new query.
+    const id = issueId();
+    const f = filter();
+    return {
+      queryKey: keys.events(id, periodKey(f), f.q),
+      initialPageParam: "",
+      queryFn: ({ pageParam, signal }) =>
+        api.page(`/api/0/issues/${enc(id)}/events/`, eventsSchema, {
+          query: {
+            limit: PAGE_SIZE,
+            cursor: pageParam,
+            ...periodQuery(f),
+            query: f.q,
+          },
+          signal,
+        }),
+      getNextPageParam: (last) => last.next,
+    };
+  });
 }
 
 /** The trend chart's window for a list period: a day hourly, else the last 7, 14 or 30 days. */
