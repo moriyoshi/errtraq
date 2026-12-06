@@ -1461,9 +1461,15 @@ button.dtf-day.selected:active:not(:disabled) {
 }
 
 .dtf-time input {
-  width: 3rem;
+  width: 5.5rem;
   text-align: center;
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dtf-time input[aria-invalid="true"] {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .dtf-actions {

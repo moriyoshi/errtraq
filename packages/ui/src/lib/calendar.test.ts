@@ -19,9 +19,11 @@ import {
   parseDate,
   parseTime,
   parseTyped,
+  parseTypedTime,
   sameDate,
   splitValue,
   startOfWeek,
+  type TimeOfDay,
   type Weekday,
   weekdayOf,
   weekdayOrder,
@@ -224,6 +226,44 @@ describe("dates and times as text", () => {
       "ab:cd",
     ])
       expect(parseTime(bad), bad).toBeUndefined();
+  });
+
+  it("parses the forms people type into a time box", () => {
+    const table: [string, TimeOfDay | undefined][] = [
+      ["15:30", { hour: 15, minute: 30 }],
+      ["9:05", { hour: 9, minute: 5 }],
+      ["1530", { hour: 15, minute: 30 }],
+      ["930", { hour: 9, minute: 30 }],
+      ["0930", { hour: 9, minute: 30 }],
+      ["0", { hour: 0, minute: 0 }],
+      ["9", { hour: 9, minute: 0 }],
+      ["15", { hour: 15, minute: 0 }],
+      [" 15 ", { hour: 15, minute: 0 }],
+      ["3pm", { hour: 15, minute: 0 }],
+      ["3 PM", { hour: 15, minute: 0 }],
+      ["3:30pm", { hour: 15, minute: 30 }],
+      ["3:30 p.m.", { hour: 15, minute: 30 }],
+      ["930pm", { hour: 21, minute: 30 }],
+      ["12am", { hour: 0, minute: 0 }],
+      ["12:15 am", { hour: 0, minute: 15 }],
+      ["12pm", { hour: 12, minute: 0 }],
+      ["", undefined],
+      ["24", undefined],
+      ["24:00", undefined],
+      ["2400", undefined],
+      ["9:5", undefined],
+      ["960", undefined],
+      ["12:60", undefined],
+      ["13pm", undefined],
+      ["0am", undefined],
+      ["12:00:00", undefined],
+      ["-1", undefined],
+      ["123456", undefined],
+      ["noon", undefined],
+      ["pm", undefined],
+    ];
+    for (const [text, want] of table)
+      expect(parseTypedTime(text), text).toEqual(want);
   });
 
   it("joins and splits the field value", () => {

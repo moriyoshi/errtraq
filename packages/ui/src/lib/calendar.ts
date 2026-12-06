@@ -322,6 +322,38 @@ export function parseLooseTime(text: string): TimeOfDay | undefined {
   return { hour: (hour % 12) + (pm ? 12 : 0), minute };
 }
 
+/**
+ * A time as people type it into one box. Accepts everything `parseLooseTime` does, plus the compact
+ * forms: `15` and `9` (hour alone, :00), `930` and `1530` (hour and two minute digits), `3pm`,
+ * `3:30pm`, `930pm`, `12 a.m.`. Without am / pm the hour is 24-hour. A one-digit minute (`9:5`) is
+ * refused as ambiguous (:05 or :50?), as are seconds, `24:00` and 12-hour hours outside 1 to 12.
+ */
+export function parseTypedTime(text: string): TimeOfDay | undefined {
+  const t = text.trim().toLowerCase();
+  const meridiem = /^(.*?)\s*([ap])\.?m\.?$/.exec(t);
+  const body = meridiem ? (meridiem[1] as string) : t;
+  let hour: number;
+  let minute: number;
+  const colon = /^(\d{1,2}):(\d{2})$/.exec(body);
+  const compact = /^(\d{1,2})(\d{2})$/.exec(body);
+  if (colon) {
+    hour = Number(colon[1]);
+    minute = Number(colon[2]);
+  } else if (/^\d{1,2}$/.test(body)) {
+    hour = Number(body);
+    minute = 0;
+  } else if (compact && body.length >= 3) {
+    hour = Number(compact[1]);
+    minute = Number(compact[2]);
+  } else return undefined;
+  if (minute > 59) return undefined;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return undefined;
+    return { hour: (hour % 12) + (meridiem[2] === "p" ? 12 : 0), minute };
+  }
+  return hour <= 23 ? { hour, minute } : undefined;
+}
+
 /** What a typed entry may leave out: the time of a date alone, and the year (the latest not after `today`). */
 export interface TypedDefaults {
   time?: TimeOfDay;

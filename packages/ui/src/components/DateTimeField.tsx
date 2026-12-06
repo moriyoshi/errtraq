@@ -305,9 +305,7 @@ export function DateTimeField(props: {
             </tbody>
           </table>
           <TimeOfDayInput
-            label="Time of day"
-            hourLabel="Hour"
-            minuteLabel="Minute"
+            label="Time"
             time={selected()?.time}
             hint="Pick a day first"
             onChange={(time) => {

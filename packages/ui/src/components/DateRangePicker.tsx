@@ -221,7 +221,9 @@ export function DateRangePicker(props: {
     ) {
       // An Enter in a time box applies the range; it must not submit the form around the popover.
       e.preventDefault();
-      apply();
+      // A time that did not parse is flagged and waits to be fixed instead of applying around it.
+      if ((e.target as HTMLElement).getAttribute("aria-invalid") !== "true")
+        apply();
     }
   };
   const onFocusOut = (e: FocusEvent) => {
@@ -425,8 +427,6 @@ export function DateRangePicker(props: {
               </span>
               <TimeOfDayInput
                 label="Start time"
-                hourLabel="Start hour"
-                minuteLabel="Start minute"
                 time={startTime()}
                 onChange={setStartTime}
               />
@@ -437,8 +437,6 @@ export function DateRangePicker(props: {
               </span>
               <TimeOfDayInput
                 label="End time"
-                hourLabel="End hour"
-                minuteLabel="End minute"
                 time={endTime()}
                 onChange={setEndTime}
               />

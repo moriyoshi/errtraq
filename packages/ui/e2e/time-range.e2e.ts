@@ -204,10 +204,12 @@ test("the range picker: keyboard picks a start and an end across a month, times,
     }),
   ).toBeVisible();
   // Times: the start defaults to 00:00 and the end to 23:59 once a day is picked.
-  await dialog.getByLabel("Start hour").fill("6");
-  await dialog.getByLabel("Start minute").fill("30");
-  await dialog.getByLabel("End hour").fill("18");
-  await dialog.getByLabel("End minute").fill("45");
+  await dialog.getByLabel("Start time").fill("0630");
+  await dialog.getByLabel("Start time").blur();
+  await expect(dialog.getByLabel("Start time")).toHaveValue("06:30");
+  await dialog.getByLabel("End time").fill("6:45 pm");
+  await dialog.getByLabel("End time").blur();
+  await expect(dialog.getByLabel("End time")).toHaveValue("18:45");
   await expect(dialog.locator(".drp-span")).toHaveText(
     "2026-11-25 06:30 → 2026-12-02 18:45",
   );
@@ -275,8 +277,8 @@ test("the range picker: Escape and Cancel keep the previous range; a pick before
   await button.click();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await dialog.getByLabel("End hour").fill("0");
-  await dialog.getByLabel("End minute").fill("0");
+  await dialog.getByLabel("End time").fill("0");
+  await dialog.getByLabel("End time").blur();
   await expect(
     dialog.getByText("The start must be before the end."),
   ).toBeVisible();
@@ -337,4 +339,51 @@ test("the range picker shows one month at phone width and two on a desktop", asy
   await expect(dialog.locator(".drp-month")).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("the range picker's time field: typed forms, an invalid entry, arrow steps", async ({
+  page,
+}) => {
+  await signIn(page);
+  const range = page.getByRole("form", { name: "Last seen" });
+  await range
+    .getByLabel("Last seen from", { exact: true })
+    .fill("2026-11-25 08:00");
+  await range
+    .getByLabel("Last seen to", { exact: true })
+    .fill("2026-11-27 09:00");
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Calendar, Last seen" });
+  const start = dialog.getByLabel("Start time");
+  await start.fill("930");
+  await start.blur();
+  await expect(start).toHaveValue("09:30");
+  await expect(start).not.toHaveAttribute("aria-invalid", "true");
+  // Not a time: flagged, kept as typed, and the previous time stays in the summary.
+  await start.fill("25:99");
+  await start.blur();
+  await expect(start).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.locator(".drp-span")).toHaveText(
+    "2026-11-25 09:30 → 2026-11-27 09:00",
+  );
+  // Back to a valid entry clears the flag; Enter applies it without submitting the form.
+  await start.fill("3pm");
+  await start.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/start=/);
+  await expect(range.getByLabel("Last seen from", { exact: true })).toHaveValue(
+    "2026-11-25 15:00",
+  );
+  // Arrow keys: minutes with the caret after the colon, hours before it, Shift is 15 minutes.
+  await range.getByRole("button", { name: "Choose range, Last seen" }).click();
+  await start.focus();
+  await start.press("End");
+  await start.press("ArrowUp");
+  await expect(start).toHaveValue("15:01");
+  await start.press("Shift+ArrowDown");
+  await expect(start).toHaveValue("14:46");
+  await start.press("Home");
+  await start.press("ArrowUp");
+  await expect(start).toHaveValue("15:46");
+  await page.keyboard.press("Escape");
 });
