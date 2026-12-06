@@ -5,6 +5,7 @@ import {
   formatEventTerms,
   parseEventTerms,
   parseSearch,
+  rangeStart,
   stringifySearch,
   validateEventsSearch,
   validateIssueEventsSearch,
@@ -302,5 +303,15 @@ describe("absolute time ranges in the URL", () => {
         end: "nope",
       }),
     ).toEqual({ sort: "freq", start: "2026-12-01T00:00:00.000Z" });
+  });
+});
+
+describe("rangeStart", () => {
+  it("is the instant a period ending now starts at", () => {
+    const now = new Date("2026-12-06T12:00:00Z");
+    expect(rangeStart("1h", now)).toBe("2026-12-06T11:00:00.000Z");
+    expect(rangeStart("24h", now)).toBe("2026-12-05T12:00:00.000Z");
+    expect(rangeStart("7d", now)).toBe("2026-11-29T12:00:00.000Z");
+    expect(rangeStart("30d", now)).toBe("2026-11-06T12:00:00.000Z");
   });
 });

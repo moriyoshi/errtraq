@@ -63,6 +63,22 @@ export function validateIssueSearch(
 export const EVENT_RANGES = ["1h", "24h", "7d", "14d", "30d", "all"] as const;
 export type EventRange = (typeof EVENT_RANGES)[number];
 
+const RANGE_MS: Record<Exclude<EventRange, "all">, number> = {
+  "1h": 3_600_000,
+  "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
+  "14d": 14 * 86_400_000,
+  "30d": 30 * 86_400_000,
+};
+
+/** The instant (ISO 8601 UTC) a period ending at `now` starts at. */
+export function rangeStart(
+  range: Exclude<EventRange, "all">,
+  now: Date,
+): string {
+  return new Date(now.getTime() - RANGE_MS[range]).toISOString();
+}
+
 export interface EventsSearch extends TimeRange {
   /** A period ending now; never together with `start` / `end`. */
   range?: Exclude<EventRange, "all">;

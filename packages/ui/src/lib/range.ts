@@ -106,6 +106,19 @@ export interface MonthView {
   month: number;
 }
 
+/** A month's place on the calendar's one line of months, so that months can be counted between. */
+export function monthIndex(m: MonthView): number {
+  return m.year * 12 + m.month - 1;
+}
+
+/** The month at `index` (the inverse of `monthIndex`). */
+export function monthAt(index: number): MonthView {
+  return {
+    year: Math.floor(index / 12),
+    month: (((index % 12) + 12) % 12) + 1,
+  };
+}
+
 /** The months on show from `first`: one, or two side by side. */
 export function visibleMonths(first: MonthView, count: 1 | 2): MonthView[] {
   const months = [first];

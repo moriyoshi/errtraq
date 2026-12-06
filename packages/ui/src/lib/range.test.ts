@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { dayName, gridKeyTarget } from "./calendar";
 import {
   inRange,
+  monthAt,
+  monthIndex,
   normalizeRange,
   pickDay,
   previewRange,
@@ -185,5 +187,20 @@ describe("gridKeyTarget", () => {
       d(2025, 12, 6),
     );
     expect(gridKeyTarget("a", false, d(2026, 12, 6), 1)).toBeUndefined();
+  });
+});
+
+describe("monthIndex and monthAt", () => {
+  it("count months across years and back", () => {
+    expect(
+      monthIndex({ year: 2027, month: 1 }) -
+        monthIndex({ year: 2026, month: 12 }),
+    ).toBe(1);
+    for (const m of [
+      { year: 2026, month: 12 },
+      { year: 2027, month: 1 },
+      { year: 1999, month: 7 },
+    ])
+      expect(monthAt(monthIndex(m))).toEqual(m);
   });
 });
