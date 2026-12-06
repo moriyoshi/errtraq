@@ -315,6 +315,22 @@ select {
   margin: 0;
 }
 
+/* One per provider the token issuer lists: neutral, so the providers' marks keep their colours. */
+button.provider-signin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.8rem;
+  font-weight: 600;
+}
+
+.provider-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
 .login-mascot {
   justify-self: center;
   width: 10rem;

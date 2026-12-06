@@ -10,6 +10,7 @@ import { browserOidcDeps } from "../auth/app";
 import { authMode, oidcConfig } from "../auth/config";
 import { beginSignIn, discover } from "../auth/oidc";
 import { isSignedIn, saveToken } from "../auth/session";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { rootRoute } from "./root";
 
 function Login() {
@@ -96,10 +97,11 @@ function Login() {
               {(choice) => (
                 <button
                   type="button"
-                  class="primary"
+                  class="provider-signin"
                   disabled={busy()}
                   onClick={() => sso(choice.id)}
                 >
+                  <ProviderIcon id={choice.id} />
                   Sign in with {choice.label}
                 </button>
               )}
