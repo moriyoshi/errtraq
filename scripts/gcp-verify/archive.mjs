@@ -703,7 +703,10 @@ export async function files(ctx) {
     report.check(
       `erased subject ${index + 1} absent from the warehouse`,
       found.objects === 0,
-      () => `${found.objects} objects still hold it (${found.by})`,
+      () =>
+        found.objects === 0
+          ? "no object holds it"
+          : `${found.objects} objects still hold it (${found.by})`,
     );
   });
   kept.forEach((needle, index) => {
@@ -711,7 +714,10 @@ export async function files(ctx) {
     report.check(
       `kept subject ${index + 1} still found (the scan can see rows)`,
       found.objects > 0,
-      () => "no object holds it; the scan proves nothing, or the rows are gone",
+      () =>
+        found.objects > 0
+          ? `${found.objects} objects hold it`
+          : "no object holds it; the scan proves nothing, or the rows are gone",
     );
     if (found.objects > 0)
       report.info(

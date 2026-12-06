@@ -693,3 +693,44 @@ Built offline (implemented by a Sonnet subagent, reviewed and gated by Claude): 
   plan's "Tooling as built" section now names it.
 - `GcsWarehouseBlobStore` is not exported from `archive-iceberg`; the tooling reads the warehouse through
   `GcsBlobStore` with `gsLocationMapper` instead of widening the package's exports.
+
+## 2026-12-06 — GCP archive run 1 (lakekeeper-firestore, Cloud Run archive role)
+
+First real run of the Google Cloud archive (`GCP_ARCHIVE_RUN_PLAN.md`), project errtraq-sandbox, asia-northeast1, owner
+approving each step; stop time moved to 21:00, no spend limit set (owner's choice). Catalog image from
+lakekeeper-firestore e567dd6 (Cloud Build, 14.5 min); Errtraq images from clean worktrees at b19948c, then 43e1c92 (the
+fix below), then 43e1c92 with `--erasure`. Results, all PASS in the end:
+
+- A1: 34 catalog indexes READY before the first call; the first apply took 54 min, nearly all Firestore index builds.
+  The datastore.user condition holds (archive and api accounts 403 on the catalog database; catalog account 200 there,
+  403 on the store database).
+- A2: catalog 403 for no token, the operator and the consumer account; 200 for archive and api once the warehouse exists
+  (before that 400/404, which the probe first misread as a failure).
+- A3/A4/A5: warehouse and table (v3) created on first use; push to the internal-ingress archive service and Scheduler
+  both work; 1,000 rows archived in one append, hot rows and the overflow blob gone; archived reads ~1 s through the API,
+  the 210 KB overflow payload whole.
+- A7: 20,000 rows in 3 batches in 48 s; runs stop near 60 s and continue (62 % of the 100 s timeout at most); memory
+  10 to 18 % of 1 GiB.
+- A6: erasure by email went received -> active-purged -> archive-erased (the engine rewrote at once, no wait in
+  archive-masked) -> done after confirm-drain; one snapshot left; `files` found the subject in 0 of 297 objects and the
+  kept user in 96.
+- A8: destroy 208 resources in 26 min; secrets, image repository, build and operator accounts, the Cloud Build staging
+  bucket removed; inventory empty. Left on purpose: enabled APIs, the owner's pre-existing project-level token creator.
+
+Findings:
+
+- Product bug, fixed in 43e1c92: the archive worker took its own 50,000-row batch bound unless the platform passed the
+  store's; only Cloudflare did, so on Cloud Run a backlog above the native store's 10,000 rows failed every run
+  (BatchTooLargeError) and wedged the project's archival. The worker now takes the smaller of its limits and
+  `ArchiveStore.batchLimits`; regression test in the archival suite.
+- Archival is not watermark-gated: rows seeded behind `archivedThrough` were still archived (by the scheduled tick that
+  ran while the seed was writing, in 92 small appends); the watermark only moves forward.
+- Secrets read by Cloud Run must be UTF-8 text; 32 raw random bytes failed every read with a bare `SecretReadError` and
+  dead-lettered one ingest envelope before a base64 version fixed it. Docs now say so; the error should carry the cause
+  (TODO).
+- Tooling fixes found by the run: image.mjs needs a CLOUD_LOGGING_ONLY config under a custom build account (a6b1150);
+  archive.mjs must deliver allowedPrefixes to the real GCS stores (c73889b) and read as the api account, not
+  ERRTRAQ_GCP_IMPERSONATE_SA (f4752bd); check details now match PASS/FAIL. The run CLI must load the stack from the same
+  worktree it was built in (two core copies otherwise). `errtraq infra generate` only writes inside its repository, so
+  moving to a new worktree meant carrying the Terraform state over (backup kept, old copy retired).
+- Process: the owner had to ask for a reschedule decision; see memory "flag a shrinking run window".

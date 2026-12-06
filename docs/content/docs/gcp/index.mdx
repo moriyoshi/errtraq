@@ -16,7 +16,8 @@ bucket through a private Lakekeeper catalog on Cloud Run; see [the archive](/doc
 <Callout type="warn">
 The Google Cloud adapters have passed two real deployments (Firestore, and Cloud SQL over the unix socket and private
 IP), but Errtraq is pre-release software. Test your own configuration in a non-production project first. The archive
-tier has not been run in a real project yet: it has passed the local fakes and the Lakekeeper lane only.
+tier (Lakekeeper on Cloud Run) has run once in a real project, archival, erasure and teardown included; see
+[Archive](/docs/gcp/archive).
 </Callout>
 
 ## The flow

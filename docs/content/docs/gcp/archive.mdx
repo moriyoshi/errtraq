@@ -10,9 +10,9 @@ image (Lakekeeper with a Firestore catalog store), which Errtraq deploys as a **
 stack. The example is `stacks/gcp-firestore-archive.ts`.
 
 <Callout type="warn">
-The archive on Google Cloud has been exercised against in-memory fakes, the local Lakekeeper lane and Terraform mock
-providers only. No real project has run it yet. Items that need a real project are marked (verify) below. Do not point it at
-production data before you have run the owner checks at the end of this page.
+The archive on Google Cloud has run once in a real project (December 2026): archival, reads from the archive, erasure
+across both tiers and teardown all passed (see "What the real run showed" below). Errtraq is still pre-release software:
+run your own configuration in a non-production project first, with the owner checks at the end of this page.
 </Callout>
 
 ## What runs
@@ -87,10 +87,31 @@ curl -sS --fail-with-body -X POST "$URL/management/v1/bootstrap" -H "Authorizati
 
 * The native Iceberg engine (not DuckDB) runs here: table format v3 with deletion vectors only, pure JavaScript, in the same
   container image as every other service. There is no second image.
-* Not run against a real project (verify): the IAM condition on `roles/datastore.user`; that the 34 indexes are `READY` on
-  a cold start; `sts-enabled: false` with the services' own bucket grants; that `create` and `delete` suffice for writes
-  and `get` and `list` for reads; that the catalog answers 403 without `run.invoker` and `/catalog/v1/config` with it; a
-  federated query, a row delete (deletion vector), snapshot expiry and `hardErase` end to end.
+* Not covered by the real run: more than one catalog instance at a time, and a catalog with `ingress: "internal"`.
+* Secret values the stack names (the suppression secret and peppers of an erasure stack) must be text, for example
+  `openssl rand -base64 32`. Cloud Run reads secrets as UTF-8; a binary payload fails every read with `SecretReadError`,
+  and the services that need it answer 503 until a text version replaces it.
+
+## What the real run showed
+
+One run in a disposable project (asia-northeast1), with the catalog image built from the catalog repository and pinned by
+digest:
+
+* The catalog's Firestore database: the 34 indexes were `READY` before the first call (the first apply took about 54
+  minutes, nearly all of it index builds). The `roles/datastore.user` condition holds: the archive and api accounts get
+  403 from that database, the catalog's own account gets 200 there and 403 from the store's database.
+* The catalog answers 403 to a caller without `run.invoker` (no token, the operator, the consumer account) and serves
+  `/catalog/v1/config?warehouse=…` to the archive and api accounts once the warehouse exists. The archive service
+  creates the warehouse and table on first use with `sts-enabled: false` and its own bucket grants.
+* Pub/Sub push reaches the archive service with internal ingress, and Scheduler drives the planner and housekeeping.
+* Archival: 1,000 rows in one batch in 6.4 s; 20,000 rows in 3 batches in 48 s; runs stop near 60 s and continue, well
+  inside the 100 s service timeout, with memory at 10 to 18 percent of 1 GiB. The API served archived events in about
+  1 s, an overflowed payload whole.
+* Erasure by email: active rows purged, the archive masked and rewritten by the engine itself, snapshots expired after
+  the drain was confirmed, the request `done`; no data file still held the subject, the other user's rows remained.
+* The run found that the archive worker could select batches larger than the native store accepts (a backlog of 20,000
+  rows failed every run); the worker now keeps to the store's declared limits on every platform.
+* Teardown left nothing behind: the destroy removed the catalog, its database and the warehouse bucket with the rest.
 * The catalog keeps one instance warm (`min_instances = 1`, CPU always allocated), which is billed whether or not events
   are being archived.
 * With `ingress: "internal"` the catalog is reachable only from the VPC, so the archive and api services need Direct VPC

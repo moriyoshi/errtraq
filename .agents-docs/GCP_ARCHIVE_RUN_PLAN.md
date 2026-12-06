@@ -1,6 +1,6 @@
 # GCP archive run 1: the Cloud Run archive role with lakekeeper-firestore
 
-Status: plan only (2026-12-06). Nothing here has run against Google Cloud. The owner approves every resource-creating
+Status: run 1 done 2026-12-06 (results in JOURNAL "GCP archive run 1": A1 to A8 passed after one product fix). Below is the plan as written. The owner approves every resource-creating
 operation, every Terraform plan before its apply, every temporary IAM or service change and every destroy. Agents
 prepare the tooling and review; they do not touch the cloud. Results go in a later JOURNAL entry; a plan or an
 offline test is not a run result.
