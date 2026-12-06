@@ -1,0 +1,320 @@
+---
+title: Behind an identity-aware proxy
+description: Let Cloudflare Access, Google IAP, an AWS ALB, Pomerium or another signed proxy sign people in to Errtraq, with the stack settings, proxy setup and checks for each.
+---
+
+An identity-aware proxy signs people in before a request reaches Errtraq. It then adds a signed assertion (a JWT in a
+header) that says who the person is. Errtraq verifies the assertion and maps its claims to an organization and scopes.
+This is one of the ways callers authenticate, next to Bearer JWTs from [issuers](/docs/auth/issuers).
+
+The settings are in [Configuration: proxyAuth](/docs/auth/proxy-auth). This page walks through the scenarios.
+
+## When to use a proxy
+
+| You want | Use |
+| --- | --- |
+| People to sign in with the identity system you already put in front of internal tools (Access, IAP, an ALB, Pomerium) | A proxy, this page. |
+| People to sign in with a provider of your own choosing, in the UI, with no proxy in the path | OIDC sign-in in the UI, with [`issuers`](/docs/auth/issuers). See [signing in](/docs/web-ui/signing-in). |
+| Scripts, CI jobs and `sentry-cli` to authenticate | Bearer JWTs. A proxy does not help them. See [CI](/docs/auth/ci) and [machine clients](/docs/auth/machine-clients). |
+
+A proxy has a cost: it sits in front of the whole host. Ingest (the DSN) must stay reachable by SDKs that cannot sign
+in, so every scenario below keeps ingest off the proxied host.
+
+## What Errtraq trusts
+
+- **A signed assertion, verified against the proxy's keys.** The signature, the issuer, the audience (or, for an ALB,
+  the load balancer's ARN), the expiry and the lifetime cap are all checked. An assertion without a binding to this
+  deployment (`audience` or `signer`) is refused when the stack is validated.
+- **Never a plain header,** with one exception. `kind: "unsigned"` trusts headers the proxy sets, and only on the
+  standalone platform, with `trustUnsignedHeaders: true` and a shared secret the proxy injects. Every other platform
+  refuses it, because the origin is reachable without the proxy. See [plain headers](/docs/auth/proxy-auth#plain-headers-standalone-only).
+- **The assertion only where the proxy is the front door.** The AWS Lambda platform ignores an ALB assertion on a
+  request that came through the function URL, and Cloudflare honours an Access assertion only on the API's custom
+  domain. Cloud Run with `iap` has no other address to replay to.
+
+The assertion carries claims such as `email`, `sub` or `groups`. Your `grants` turn them into access:
+
+```ts
+grants: [
+  { claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] },
+  { claim: "groups", value: "errtraq-readers", org: "my-org", scopes: ["event:read"] },
+],
+```
+
+Matching, combining and the scope list are in [scopes and grants](/docs/auth/scopes-and-grants). A person no grant
+matches gets 403. An `email` grant matches only when the email counts as verified: the IAP, Access and Pomerium
+presets assume it, and the ALB preset does not (set `assumeEmailVerified: true`, or grant on `sub`).
+
+## Cloudflare Access in front of the Workers
+
+Access protects the API hostname. The API Worker serves the UI and `/api/0/` there. Ingest has its own hostname that
+Access does not cover, so DSN clients are not affected.
+
+```ts
+cloudflare({
+  accountId: ACCOUNT_ID,
+  exposure: {
+    ingest: { hostname: "ingest.example.com", zoneId: ZONE_ID },
+    api: { hostname: "errtraq.example.com", zoneId: ZONE_ID }, // the hostname Access covers
+  },
+  ui: { directory: "../packages/ui/dist" },
+  proxyAuth: {
+    kind: "signed",
+    preset: "cloudflare-access",
+    team: variable("access_team"),          // the part before .cloudflareaccess.com
+    audience: variable("access_audience"), // the Access application's AUD tag
+    maxLifetimeSec: 2592000,                // the Access session length, at most 30 days
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+});
+```
+
+The complete stack is `stacks/cloudflare-ui.ts`. Set it up:
+
+1. In Zero Trust, create a self-hosted Access application for the API hostname, with a policy that admits your people.
+2. Copy its AUD tag and your team name into `access_audience` and `access_team`.
+3. Set `maxLifetimeSec` to the application's session length. An Access token lives as long as the session, and the
+   Worker refuses a token that lives longer than the cap.
+4. Build the UI in proxy mode with the Access logout URL, then build and apply:
+
+   ```sh
+   VITE_ERRTRAQ_AUTH=proxy \
+   VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/logout \
+   pnpm --filter @moriyoshi/errtraq-ui build
+   pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
+   ```
+
+Things the stack enforces:
+
+- `exposure.api` must be a custom domain (`hostname` and `zoneId`). A `workers.dev` host is refused.
+- The Worker honours the assertion only on that hostname. A second route that Access does not cover accepts Bearer JWTs
+  only.
+- Unsigned headers are refused.
+
+**Machine callers.** Ingest needs nothing: it is on its own hostname. For `sentry-cli` or scripts that call the API
+host, Access must let them through before Errtraq sees the request. Errtraq supports two ways:
+
+| Way | How it works |
+| --- | --- |
+| Access service token | Create a service token and a "Service Auth" policy for it. The caller sends the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers, and Access adds an assertion. That assertion has no `email`: grant it with `claim: "common_name"` and the token's client id as `value`. |
+| A bypass policy | Let a path or source through Access, and have the caller send a Bearer JWT that an entry in [`issuers`](/docs/auth/issuers) accepts. The proxy is not consulted, so this relies on the JWT alone. |
+
+Both are Access settings that Errtraq does not create. Whether your client can send the extra headers depends on the
+client.
+
+**Verify.** Open `https://errtraq.example.com/` in a private window: Access shows its sign-in page, and after it the
+UI loads. From a shell, a request with no Access credentials is stopped by Access (a redirect or 403 from Cloudflare,
+not Errtraq). To see what the Worker receives, copy the `Cf-Access-Jwt-Assertion` value from the browser's request
+headers and read its payload: `iss`, `aud` and `email` must match your settings.
+
+## Google IAP on Cloud Run
+
+Identity-Aware Proxy is enabled directly on the Cloud Run API service, so there is no load balancer to pay for.
+
+```ts
+cloudRun({
+  projectId,
+  region,
+  image: variable(IMAGE_VARIABLE),
+  ui: { directory: "../packages/ui/dist" },
+  publicApiUrl: variable("api_public_url"),
+  proxyAuth: {
+    kind: "signed",
+    preset: "google-iap",
+    // audience: left out, the stack fills in the API service's IAP audience
+    grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+  iap: { members: ["user:ops@example.com"] }, // roles/iap.httpsResourceAccessor
+});
+```
+
+The complete stack is `stacks/gcp-firestore-ui.ts`. The `iap` option needs `proxyAuth` with the `google-iap` preset,
+and the stack is refused without it. Set it up:
+
+1. Build the UI in proxy mode, then build and apply the stack as in [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting).
+   IAP's sign-out URL is Google's: set `VITE_ERRTRAQ_PROXY_LOGOUT_URL` to it, or leave it unset to hide "Sign out".
+2. The first time IAP is used in a project, Google may ask you to configure the OAuth consent screen.
+3. Open the API service's `run.app` URL (or your custom domain) and sign in with a member.
+
+**The audience.** IAP signs the assertion for the service. On Cloud Run the audience has the form
+`/projects/<number>/locations/<region>/services/<service>`. With `iap`, leave `audience` out and the module fills it in.
+Set it yourself only for a backend service behind a load balancer
+(`/projects/<number>/global/backendServices/<id>`), which this stack does not create.
+
+**Which services sit behind IAP.** Only the API service (the UI and `/api/0/`). Ingest, the consumer and cron run in
+their own services, because IAP also blocks DSN clients, JWT clients such as `sentry-cli`, and the Pub/Sub and
+Scheduler calls. The issuer role is refused together with `iap`. So `sentry-cli` cannot call the API through this
+setup. The supported ways are to run a second, non-IAP API deployment for machines or to sign machines in elsewhere;
+the stacks provide no bypass.
+
+**Verify.** Opening the API URL in a private window shows Google's sign-in. A `curl` with no credentials gets a
+redirect or a 401 from IAP. To see the assertion, read the `x-goog-iap-jwt-assertion` header in the browser's request
+headers: `iss` is `https://cloud.google.com/iap` and `aud` is the audience above.
+
+## AWS ALB authentication
+
+An Application Load Balancer you already run signs users in with Amazon Cognito or any OpenID Connect provider and adds
+a signed `x-amzn-oidc-data` header. The AWS Lambda platform's `alb` option wires the API function to the load balancer
+and creates the sign-in rules.
+
+```ts
+awsLambda({
+  roles: ["ingest", "api", "consumer", "cron"],
+  split: ["ingest", "api", "consumer", "cron"],
+  http: ["ingest", "api"],
+  alb: {
+    listenerArn: variable("alb_listener_arn"), // an existing HTTPS listener
+    host: "errtraq.example.com",
+    priority: 100, // this and priority + 1 must be free on the listener
+    auth: { cognito: { userPoolArn: variable("alb_user_pool_arn"), clientId: variable("alb_user_pool_client_id"), domain: "auth.example.com" } },
+  },
+  proxyAuth: {
+    kind: "signed",
+    // preset: "aws-alb" and signer: the listener's load balancer, both filled in
+    grants: [{ claim: "sub", value: "<user id>", org: "my-org", scopes: ["event:read", "event:write"] }],
+  },
+  ui: { directory: "../packages/ui/dist" },
+});
+```
+
+The complete stack is `stacks/aws-dynamodb-alb-ui.ts`, and the modes, the two rules and the size limits are on
+[behind an Application Load Balancer](/docs/aws/alb). In short:
+
+- The assertion is ES256. The API fetches the load balancer's public key for the assertion's `kid` from
+  `https://public-keys.auth.elb.<region>.amazonaws.com/{kid}`. The region comes from the signer ARN. Outside the
+  commercial regions, set `keyUrl` yourself.
+- The assertion has no audience, so the binding is the signer: the ARN of the load balancer that signed it. Its issuer
+  (your identity provider) is checked only when you set `issuer`.
+- Grant on `sub` or another claim the provider asserts, or set `assumeEmailVerified: true` to use `email`.
+- **Ingest never goes through the load balancer.** SDKs cannot sign in at an ALB, and envelopes can exceed what a
+  Lambda target accepts. Ingest keeps its function URL, as does the API function for JWT clients.
+- The assertion counts only on requests that came through the load balancer. On the function URL it is ignored, and
+  the request falls through to a Bearer JWT.
+- For a load balancer you configure yourself, write `proxyAuth: { kind: "signed", preset: "aws-alb", signer: "<ALB ARN>", grants }`.
+
+Build the UI with `VITE_ERRTRAQ_AUTH=proxy`. The load balancer's session cookie is its own and Errtraq does not read it.
+
+**Verify.** Open `https://errtraq.example.com/`: the load balancer redirects to Cognito or your provider, and then the
+UI loads. A request to `/api/0/` with no session answers 401 (the API rule denies instead of redirecting). A request
+to the function URL with a Bearer JWT still works.
+
+## Pomerium or another signed proxy
+
+Any proxy that puts a signed JWT in a header works, on Kubernetes (signed assertions, literal settings) and on
+standalone. Pomerium is a preset:
+
+```ts
+proxyAuth: {
+  kind: "signed",
+  preset: "pomerium",
+  audience: "errtraq.example.com", // the route's host
+  grants: [{ claim: "email", value: "ops@example.com", org: "my-org", scopes: ["event:read", "event:write"] }],
+},
+```
+
+Errtraq reads `x-pomerium-jwt-assertion` and verifies it against
+`https://<audience>/.well-known/pomerium/jwks.json`. The issuer defaults to the audience, and the signature may be
+ES256 or RS256.
+
+For any other proxy, use the generic preset and name the header, the keys, the issuer and the audience:
+
+```ts
+proxyAuth: {
+  kind: "signed",
+  preset: "generic",
+  header: "x-auth-assertion",
+  issuer: "https://proxy.example.com",   // keys come from discovery on the issuer, or give jwksUri, jwks or keyUrl
+  audience: "errtraq",
+  grants: [{ claim: "groups", value: "errtraq-admins", org: "my-org", scopes: ["event:read"] }],
+},
+```
+
+Setup on the proxy side:
+
+1. Route the UI and API host (`/` and `/api/0/`) through the proxy with a policy that admits your people.
+2. Keep the ingest host off the proxy, or make that one route public. SDKs cannot sign in.
+3. Make the proxy sign a JWT into the header for each upstream request, with `iss` and `aud` equal to your settings and
+   a short lifetime.
+4. On Kubernetes, keep the API in a workload of its own (`"api"` is in the default `split`; keep it there if you set `split`) and route the Ingress so that the proxy is
+   the only way to the API Service. A network policy that admits only the proxy's namespace keeps the origin closed
+   (the chart refuses to render without one). See [build and install](/docs/kubernetes/build-and-install).
+5. Build the UI in proxy mode.
+
+Settings that are not literal are refused on Kubernetes, so write the values out. On standalone you provision the
+proxy yourself. Plain headers (`oauth2-proxy` and similar) work on standalone only, with a shared secret.
+
+**Verify.** Request the UI through the proxy and sign in, and read the assertion's payload in the browser's request
+headers: `iss` and `aud` must equal your `issuer` and `audience`. A request straight to the API Service with no
+assertion answers 401.
+
+## The UI behind a proxy
+
+Build the UI in proxy mode ([build settings](/docs/web-ui/build-settings#proxy-mode)):
+
+```sh
+VITE_ERRTRAQ_AUTH=proxy \
+VITE_ERRTRAQ_PROXY_LOGOUT_URL=<the proxy's sign-out URL> \
+pnpm --filter @moriyoshi/errtraq-ui build
+```
+
+- **No login page and no token.** The proxy owns the session. The UI's calls go to the same origin with the proxy's
+  cookie (`credentials: "same-origin"`), and the proxy adds the assertion.
+- **A 401 reloads the page once,** so the proxy can run its own sign-in. A second 401 within a minute shows an error
+  instead of looping.
+- **Writes need `X-Errtraq-Csrf: 1`.** The UI sends it. A request authenticated by a proxy that writes
+  (`PUT`, `POST`, `PATCH`, `DELETE`) without it gets `403 CSRF check failed`, because a cookie rides along on a
+  cross-site form. When the write has a body, its `Content-Type` must be JSON (`application/json` or `application/*+json`).
+  Any script that reuses a browser session must send both.
+- **Sign out** goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when it is unset. It ends the proxy's session, not
+  Errtraq's, because Errtraq keeps none. Use the sign-out URL your proxy documents.
+
+The UI build and the stack setting must be a pair. A proxy-mode UI against a stack with only `issuers` gets 401 on every
+call.
+
+## Mixing proxy and JWT callers
+
+Use the proxy for people and JWT issuers for machines on the same API:
+
+```ts
+{
+  proxyAuth: { kind: "signed", preset: "google-iap", grants: [/* people */] },
+  issuers: [
+    { preset: "github-actions", audience: "https://errtraq.example.com", grants: [/* CI */] },
+    { preset: "errtraq", issuer: "errtraq:my-stack", jwks: publicKeys },
+  ],
+}
+```
+
+The proxy source is tried first.
+
+| The request carries | Result |
+| --- | --- |
+| The assertion header, valid | The proxy principal. A Bearer token beside it is not looked at. |
+| The assertion header, invalid or expired | 401. It does not fall back to the Bearer token. |
+| No assertion header, a Bearer JWT | Verified by the issuer named in `iss`. |
+| Neither | 401. |
+| An assertion on an address the proxy does not guard (the ALB function URL, a Cloudflare host Access does not cover) | The assertion is ignored, and the Bearer JWT is checked. |
+
+The machines still have to reach the API. Where the proxy covers the whole host (IAP on Cloud Run, Access on the API
+hostname), a JWT client is stopped by the proxy first, so give machines the route the proxy leaves open (an ALB's
+function URL, an Access service token or bypass). See each scenario above.
+
+## Troubleshooting
+
+| You see | Cause and fix |
+| --- | --- |
+| `401 Authentication required` | No assertion and no Bearer token reached the API. The proxy is not in the path, or it does not forward the header the preset reads (`x-goog-iap-jwt-assertion`, `cf-access-jwt-assertion`, `x-amzn-oidc-data`, `x-pomerium-jwt-assertion`). Check the host and the route. |
+| `401 Invalid token` with an assertion | The assertion failed verification. The API logs the class only, not the reason, so check each item: the audience equals the application's AUD tag, the IAP audience or the route host (the most common cause); the issuer and `team` are right; the ALB `signer` is the load balancer's ARN; the keys are reachable (a failed key fetch is also a 401); the header is the one the preset reads. |
+| 401 right after a key rotation | The proxy signs with a new key before its key set shows it. Access can take about a minute. It recovers on its own. |
+| 401 on every Access request | `maxLifetimeSec` is lower than the Access session length. An Access token lives as long as the session, and Errtraq refuses a lifetime above the cap. Raise it (up to 30 days). |
+| 401 on a request that used to work | The token expired, or the clock is off. Errtraq tolerates 60 seconds of skew for a proxy assertion. Check the host's clock (NTP). An IAP token lives 10 minutes. |
+| 403 `No access is granted to this identity` | The assertion is valid and no grant matches. An `email` grant needs the email to count as verified (on an ALB set `assumeEmailVerified: true`, or grant on `sub`). An Access service token has no `email`: grant `common_name`. See [grants](/docs/auth/scopes-and-grants#how-grants-combine). |
+| 403 `Insufficient scope` | The grant does not carry the scope the route needs, for example `event:write` for a write. |
+| 403 `CSRF check failed` | A write with a proxy session lacks `X-Errtraq-Csrf: 1`, or its body is not JSON. The UI sends both. |
+| 403 from the proxy, not Errtraq | The person is not admitted by the proxy's policy, or a CORS preflight was blocked: turn on Access's "Bypass options requests to origin". |
+| Stack refused: `iap needs proxyAuth with the "google-iap" preset` | `iap` without the matching `proxyAuth`. Add it. |
+| Stack refused: Cloudflare Access needs a custom domain | `exposure.api` is on `workers.dev`. Use a custom domain, or sign in with `issuers`. |
+| Stack refused: unsigned headers not supported | Plain headers work on standalone only. Use a signed preset. |
+| UI shows an error after a reload | The proxy keeps answering 401. Check the build and stack pair, and that `proxyAuth` grants exist. |
+
+The full list of validation messages is on [Configuration: proxyAuth](/docs/auth/proxy-auth#errors-you-will-see).

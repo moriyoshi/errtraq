@@ -5,7 +5,7 @@ description: Serve the API and the web UI through an existing ALB that signs use
 
 The `alb` option puts the API function, and the web UI it serves, behind an Application Load Balancer you already run.
 The load balancer signs users in (Amazon Cognito or any OpenID Connect provider) and adds a signed assertion to every
-request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/web-ui/signing-in#a-proxy-you-bring) preset.
+request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/auth/identity-aware-proxies#aws-alb-authentication) preset.
 Ingest never goes through the load balancer: Sentry SDKs cannot sign in at an ALB, and envelopes can be larger than the
 about 1 MiB a Lambda target accepts. Ingest keeps its function URL.
 
@@ -136,9 +136,8 @@ set by AWS and not by the client, never a header or a query value.
 Other platforms: Cloud Run with IAP has no such exposure, because IAP is enforced in front of the service and the
 service's invoker permission is granted to the IAP service agent only, so there is no unauthenticated address to
 replay to. Cloudflare Access protects the hostname you bind it to: the Workers module turns `workers.dev` off unless you
-name a `workersDevSubdomain`, so a replay needs a second route of the same Worker that Access does not cover. If you
-enable `workers.dev` or bind a second hostname next to Access, cover it with Access too. (A request-level guard for
-that case is on the to-do list.)
+name a `workersDevSubdomain`, and the Worker honours the Access assertion only on the API's custom hostname
+(`ERRTRAQ_PROXY_HOSTNAMES`), so an assertion replayed to another route of the same Worker is not accepted.
 
 
 ## OIDC and the client secret

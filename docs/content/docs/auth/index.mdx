@@ -4,7 +4,7 @@ description: The API accepts JWTs only, from external issuers, CI providers or y
 ---
 
 The API accepts no opaque tokens. Every `/api/0/*` caller (the web UI, `sentry-cli`, CI jobs, scripts) sends
-`Authorization: Bearer <jwt>`; a browser behind an identity-aware proxy can instead send the proxy's signed assertion.
+`Authorization: Bearer <jwt>`; a browser behind an identity-aware proxy (Cloudflare Access, Google IAP, an AWS ALB, Pomerium) can instead send the proxy's signed assertion. A proxy is one of the ways callers authenticate, next to JWT issuers; see [behind an identity-aware proxy](/docs/auth/identity-aware-proxies).
 Releases before this change had `errtraq_...` API tokens, `errtraq token rotate|list|revoke` and token storage in every
 store. They are gone: a Bearer that is not a JWT is a 401, and the SQL migration drops the token table.
 
@@ -65,6 +65,7 @@ variables) are in the [Web UI](/docs/web-ui) section.
 
 ## Where next
 
+- [Behind an identity-aware proxy](/docs/auth/identity-aware-proxies): Cloudflare Access, Google IAP, AWS ALB and Pomerium, with the stack, the proxy setup and troubleshooting.
 - [The web UI](/docs/web-ui/signing-in): how the browser UI signs in, and which UI build pairs with which stack setting.
 - [CI providers](/docs/auth/ci): GitHub Actions and GitLab, with `sentry-cli` examples.
 - [Supabase](/docs/supabase): the `supabase` preset, with Postgres and Storage on the same project.
