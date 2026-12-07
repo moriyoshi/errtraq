@@ -1764,6 +1764,11 @@ button.chip-remove .icon {
   width: 13rem;
 }
 
+/* A pill whose value every listed event shares (the filters pin it) shrinks to an ellipsis. */
+.event-tag.collapsed {
+  min-width: 0;
+}
+
 /* The tags shrink (with an ellipsis) and clip at the cell's content edge, clear of Received. */
 .event-tags {
   display: flex;

@@ -539,6 +539,17 @@ test("filters the issue's events by environment, with removable chips and a peri
   await value.fill("e2e");
   await add.click();
   await expect(rows).toHaveCount(3);
+  // The filter pins the environment and every row shares it: its pill collapses to an ellipsis,
+  // with the value kept for the tooltip and screen readers. The release is not filtered.
+  const pills = rows.first().locator(".event-tag");
+  await expect(pills.first()).toHaveClass(/collapsed/);
+  await expect(pills.first()).toHaveText("…e2e");
+  await expect(pills.first()).toHaveAttribute(
+    "title",
+    "Environment: e2e (the same on every event listed)",
+  );
+  await expect(pills.last()).not.toHaveClass(/collapsed/);
+  await expect(pills.last()).toHaveText("ui-e2e@1.0.0");
   const remove = events.getByRole("button", {
     name: "Remove filter environment:e2e",
   });
@@ -1021,7 +1032,10 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
       { timeout: 60_000 },
     )
     .toBe(String(total / 2 + 1));
-  await expect(rows.last().locator(".event-tag").first()).toHaveText("bulk-a");
+  // Every row listed is a bulk-a one, so the environment pill is collapsed, keeping its value.
+  const pill = rows.last().locator(".event-tag").first();
+  await expect(pill).toHaveClass(/collapsed/);
+  await expect(pill.locator(".sr-only")).toHaveText("bulk-a");
   // The pager in the modal stays inside the filter: every event it reaches is a bulk-a one, and
   // Older goes to the next row of the filtered list, not the next event of the issue.
   await scroller.evaluate((el) => {

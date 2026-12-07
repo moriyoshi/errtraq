@@ -547,6 +547,26 @@ export const issueEventRoute = createRoute({
   component: IssueEvent,
 });
 
+/** An environment or release pill in the events list; `collapsed` shows only an ellipsis. */
+function EventTag(props: { label: string; value: string; collapsed: boolean }) {
+  return (
+    <span
+      class="event-tag"
+      classList={{ collapsed: props.collapsed }}
+      title={
+        props.collapsed
+          ? `${props.label}: ${props.value} (the same on every event listed)`
+          : props.label
+      }
+    >
+      <Show when={props.collapsed} fallback={props.value}>
+        <span aria-hidden="true">…</span>
+        <span class="sr-only">{props.value}</span>
+      </Show>
+    </span>
+  );
+}
+
 /** Height of one row of the events list, in px; the windowing relies on it being fixed. */
 const EVENT_ROW_HEIGHT = 32;
 /** Automatic page fetches in a row, before the list asks the user to "Keep searching". */
@@ -583,6 +603,16 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
     () => terms().length > 0,
   );
   const rows = () => flatten(events.data);
+  // A tag the filters pin to one value, shared by every row listed, adds nothing per row: its
+  // pills collapse to an ellipsis (the value stays in the tooltip and for screen readers).
+  const uniform = createMemo(() => {
+    const same = (key: "environment" | "release") => {
+      if (!terms().some((t) => t.key === key && !t.negate)) return false;
+      const values = new Set(rows().map((r) => r[key] ?? ""));
+      return values.size === 1 && !values.has("");
+    };
+    return { environment: same("environment"), release: same("release") };
+  });
   const navigate = useNavigate();
   const go = (next: IssueEventsSearch) =>
     void navigate({
@@ -779,16 +809,20 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
                     <div class="event-tags">
                       <Show when={event.environment}>
                         {(env) => (
-                          <span class="event-tag" title="Environment">
-                            {env()}
-                          </span>
+                          <EventTag
+                            label="Environment"
+                            value={env()}
+                            collapsed={uniform().environment}
+                          />
                         )}
                       </Show>
                       <Show when={event.release}>
                         {(release) => (
-                          <span class="event-tag" title="Release">
-                            {release()}
-                          </span>
+                          <EventTag
+                            label="Release"
+                            value={release()}
+                            collapsed={uniform().release}
+                          />
                         )}
                       </Show>
                     </div>
