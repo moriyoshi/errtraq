@@ -49,3 +49,32 @@
     --term-bg: #12120c;
   }
 }
+
+/*
+ * The other theme, for one part of the page: the demo's header bar, so it reads as the demo's own
+ * frame rather than as part of the Errtraq UI below it. Dark values in light mode, light values in
+ * dark mode; the tokens the bar uses only.
+ */
+.invert-theme {
+  color-scheme: dark;
+  --bg: #17170f;
+  --surface: #1f1f17;
+  --ink: #ece8dc;
+  --muted: #a7a28f;
+  --line: #3a392c;
+  --accent: #ff7a59;
+  --accent-ink: #17170f;
+}
+
+@media (prefers-color-scheme: dark) {
+  .invert-theme {
+    color-scheme: light;
+    --bg: #f5f2ea;
+    --surface: #fbf9f4;
+    --ink: #26261c;
+    --muted: #66624f;
+    --line: #ddd6c6;
+    --accent: #b83a1b;
+    --accent-ink: #fffaf2;
+  }
+}

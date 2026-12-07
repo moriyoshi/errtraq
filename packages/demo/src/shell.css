@@ -23,6 +23,7 @@ body {
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
+  color: var(--ink);
   flex-wrap: wrap;
 }
 .brand {
