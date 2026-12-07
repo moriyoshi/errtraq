@@ -157,11 +157,14 @@ iframe {
 .terminal {
   flex: 1;
   min-height: 0;
-  padding: 0.5rem 0 0 0.5rem;
+  overflow: hidden;
   background: var(--term-bg);
 }
+/* The inset sits on .xterm, not its container: the fit addon subtracts the element's own padding
+   but reads the container's border-box height, so padding there would buy a row that overflows. */
 .terminal .xterm {
   height: 100%;
+  padding: 0.5rem 0 0 0.5rem;
 }
 
 @media (max-width: 899px) {
