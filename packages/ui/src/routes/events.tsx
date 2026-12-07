@@ -155,8 +155,8 @@ function ProjectEvents() {
             <thead>
               <tr aria-rowindex={1}>
                 <th scope="col">Received</th>
-                <th scope="col">Level</th>
                 <th scope="col">Event</th>
+                <th scope="col">Level</th>
                 <th scope="col">Issue</th>
               </tr>
             </thead>
@@ -171,9 +171,6 @@ function ProjectEvents() {
                   <tr aria-rowindex={win().start + index() + 2}>
                     <td>
                       <Time value={event.dateReceived ?? event.dateCreated} />
-                    </td>
-                    <td>
-                      <Level level={event.level} />
                     </td>
                     <td class="mono">
                       <Show
@@ -190,6 +187,9 @@ function ProjectEvents() {
                           </Link>
                         )}
                       </Show>
+                    </td>
+                    <td>
+                      <Level level={event.level} />
                     </td>
                     <td>
                       <div class="event-title-cell">

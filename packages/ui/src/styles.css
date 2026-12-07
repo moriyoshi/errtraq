@@ -1696,7 +1696,7 @@ button.chip-remove .icon {
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
-   sideways on narrow screens. Received, Level and Event are sized to their content; the Issue
+   sideways on narrow screens. Received, Event and Level are sized to their content; the Issue
    column takes the rest, with the environment and release as tags after the title. */
 .project-events-table {
   table-layout: fixed;
@@ -1708,11 +1708,11 @@ button.chip-remove .icon {
 }
 
 .project-events-table th:nth-child(2) {
-  width: 4.75rem;
+  width: 8rem;
 }
 
 .project-events-table th:nth-child(3) {
-  width: 8rem;
+  width: 4.75rem;
 }
 
 .event-title-cell {
@@ -1750,7 +1750,17 @@ button.chip-remove .icon {
 }
 
 .issue-events-table th:nth-child(3) {
-  width: 12rem;
+  width: 13rem;
+}
+
+/* The message clips at its cell's content edge, and Received keeps a clear gap from it. */
+.issue-events-table td:nth-child(2) .event-title-cell {
+  overflow: hidden;
+}
+
+.issue-events-table th:nth-child(3),
+.issue-events-table td:nth-child(3) {
+  padding-left: 1rem;
 }
 
 .issue-events-table thead th,

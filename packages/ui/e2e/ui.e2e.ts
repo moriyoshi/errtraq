@@ -629,8 +629,8 @@ test("lists the project's events newest first and links into the issue", async (
   // The environment and release are tags after the title, not columns of their own.
   await expect(page.locator(".project-events-table thead th")).toHaveText([
     "Received",
-    "Level",
     "Event",
+    "Level",
     "Issue",
   ]);
   await expect(rows.first().locator(".event-tag")).toHaveText([
