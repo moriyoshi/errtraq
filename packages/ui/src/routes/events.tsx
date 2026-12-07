@@ -34,7 +34,7 @@ import { nearEnd, virtualWindow } from "../lib/virtual";
 import { authedRoute } from "./root";
 
 /** Height of one row, in px; the windowing relies on it being fixed (as on the issue page). */
-const EVENT_ROW_HEIGHT = 36;
+const EVENT_ROW_HEIGHT = 32;
 
 /**
  * Every event of the project across issues, newest received first. The page scrolls as a whole,

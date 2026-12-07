@@ -557,7 +557,7 @@ export const issueEventRoute = createRoute({
 });
 
 /** Height of one row of the events list, in px; the windowing relies on it being fixed. */
-const EVENT_ROW_HEIGHT = 36;
+const EVENT_ROW_HEIGHT = 32;
 /** Automatic page fetches in a row, before the list asks the user to "Keep searching". */
 const AUTO_FETCH_CHAIN = 10;
 

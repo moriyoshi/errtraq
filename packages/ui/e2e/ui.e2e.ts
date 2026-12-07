@@ -961,7 +961,7 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   const heights = await rows.evaluateAll((trs) =>
     trs.map((tr) => tr.getBoundingClientRect().height),
   );
-  expect(new Set(heights.map((h) => Math.round(h)))).toEqual(new Set([36]));
+  expect(new Set(heights.map((h) => Math.round(h)))).toEqual(new Set([32]));
   // Scrolling to the end loads every page, and the DOM still holds a window of rows.
   await expect
     .poll(
@@ -981,7 +981,7 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   await toBottom();
   expect(await rendered()).toBeLessThan(30);
   expect(await scroller.evaluate((el) => el.scrollHeight)).toBeGreaterThan(
-    total * 36,
+    total * 32,
   );
   const last = rows.last();
   await expect(last).toHaveAttribute("aria-rowindex", String(total + 1));
@@ -1053,7 +1053,7 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
     trs.map((tr) => tr.getBoundingClientRect().height),
   );
   expect(new Set(projectHeights.map((h) => Math.round(h)))).toEqual(
-    new Set([36]),
+    new Set([32]),
   );
   // Scrolling the window to the end loads every page; the DOM keeps a window of rows.
   await expect
