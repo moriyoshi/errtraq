@@ -43,7 +43,7 @@ export default defineStack({
 });
 ```
 
-`stacks/gcp-firestore-issuer.ts` in the repository is a complete example. The role is always its own service and
+[`stacks/gcp-firestore-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-issuer.ts) in the repository is a complete example. The role is always its own service and
 exposed over HTTP; its timeout defaults to 10 seconds (`settings.issuer`). Like ingest and the API, it is public through
 the service's own setting (the invoker check is skipped, no grant to `allUsers`), because the application authenticates
 its clients with `private_key_jwt`. `iap` applies to the API service only and is refused together with the issuer role.

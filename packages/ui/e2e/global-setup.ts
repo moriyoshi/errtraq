@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import {
   createServer as createHttpServer,
   type Server as HttpServer,
@@ -8,7 +8,9 @@ import {
 } from "node:http";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { build, createServer as createViteServer, preview } from "vite";
+import { createServer as createViteServer, preview } from "vite";
+// Tooling, not the app: the e2e renders shells the way a deployment does.
+import { renderUiShell, type UiSettings } from "../../core/src/ui-settings.ts";
 import { type FakeGitHub, startFakeGitHub } from "./fake-github.ts";
 import { type FakeIdp, startFakeIdp } from "./fake-idp.ts";
 import { seed } from "./seed.mjs";
@@ -43,6 +45,21 @@ async function until<T>(
     if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
     await new Promise((r) => setTimeout(r, 100));
   }
+}
+
+/**
+ * One prebuilt UI (`dist/`) with its shell rendered for `settings`, in a directory of its own, as
+ * a deployment renders it: the variants differ only in `index.html`.
+ */
+async function uiVariant(directory: string, settings: UiSettings) {
+  await cp(join(uiRoot, "dist"), directory, { recursive: true });
+  const { html, rendered } = renderUiShell(
+    await readFile(join(uiRoot, "dist/index.html"), "utf8"),
+    settings,
+  );
+  if (!rendered) throw new Error("dist/index.html has no placeholders");
+  await writeFile(join(directory, "index.html"), html);
+  return directory;
 }
 
 /**
@@ -169,27 +186,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const port = await freePort();
     previewServer = await preview({
       root: uiRoot,
+      build: {
+        outDir: await uiVariant(join(dataDir, "ui-plain"), { auth: "token" }),
+      },
       preview: { host: "127.0.0.1", port, strictPort: true },
       logLevel: "error",
     });
     process.env.ERRTRAQ_UI_URL = `http://127.0.0.1:${port}`;
-    // A second build of the UI with single sign-on against the fake provider (the settings are
-    // build-time), served beside the plain one. The production CSP is in force there too.
-    const ssoDir = join(dataDir, "ui-sso");
-    Object.assign(process.env, {
-      VITE_ERRTRAQ_OIDC_ISSUER: idp.issuer,
-      VITE_ERRTRAQ_OIDC_CLIENT_ID: "errtraq-ui",
+    // The UI with single sign-on against the fake provider, served beside the plain one. The
+    // production CSP, rendered with the provider's origin, is in force there too.
+    const ssoDir = await uiVariant(join(dataDir, "ui-sso"), {
+      auth: "token",
+      oidc: { issuer: idp.issuer, clientId: "errtraq-ui" },
     });
-    try {
-      await build({
-        root: uiRoot,
-        logLevel: "error",
-        build: { outDir: ssoDir, emptyOutDir: true },
-      });
-    } finally {
-      delete process.env.VITE_ERRTRAQ_OIDC_ISSUER;
-      delete process.env.VITE_ERRTRAQ_OIDC_CLIENT_ID;
-    }
     const ssoPort = await freePort();
     ssoServer = await preview({
       root: uiRoot,
@@ -199,23 +208,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     process.env.ERRTRAQ_SSO_UI_URL = `http://127.0.0.1:${ssoPort}`;
     process.env.ERRTRAQ_IDP_ISSUER = idp.issuer;
-    // GitHub sign-in: a build whose provider is the token issuer's /signin, on the origin the
+    // GitHub sign-in: the UI whose provider is the token issuer's /signin, on the origin the
     // stack lists in signin.uiOrigins.
-    const githubDir = join(dataDir, "ui-github");
-    Object.assign(process.env, {
-      VITE_ERRTRAQ_OIDC_ISSUER: `${issuerUrl}/signin`,
-      VITE_ERRTRAQ_OIDC_CLIENT_ID: "errtraq-ui",
+    const githubDir = await uiVariant(join(dataDir, "ui-github"), {
+      auth: "token",
+      oidc: { issuer: `${issuerUrl}/signin`, clientId: "errtraq-ui" },
     });
-    try {
-      await build({
-        root: uiRoot,
-        logLevel: "error",
-        build: { outDir: githubDir, emptyOutDir: true },
-      });
-    } finally {
-      delete process.env.VITE_ERRTRAQ_OIDC_ISSUER;
-      delete process.env.VITE_ERRTRAQ_OIDC_CLIENT_ID;
-    }
     githubUi = await preview({
       root: uiRoot,
       build: { outDir: githubDir },
@@ -223,19 +221,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       logLevel: "error",
     });
     process.env.ERRTRAQ_GITHUB_UI_URL = `http://127.0.0.1:${githubUiPort}`;
-    // Proxy mode: a third build with no login page, behind a tiny signing proxy that plays the
-    // identity-aware proxy (it adds a signed assertion header and forwards everything else).
-    const proxyDir = join(dataDir, "ui-proxy");
-    process.env.VITE_ERRTRAQ_AUTH = "proxy";
-    try {
-      await build({
-        root: uiRoot,
-        logLevel: "error",
-        build: { outDir: proxyDir, emptyOutDir: true },
-      });
-    } finally {
-      delete process.env.VITE_ERRTRAQ_AUTH;
-    }
+    // Proxy mode: no login page, behind a tiny signing proxy that plays the identity-aware proxy
+    // (it adds a signed assertion header and forwards everything else).
+    const proxyDir = await uiVariant(join(dataDir, "ui-proxy"), {
+      auth: "proxy",
+    });
     const proxyUiPort = await freePort();
     proxyUi = await preview({
       root: uiRoot,

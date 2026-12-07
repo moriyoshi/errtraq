@@ -78,22 +78,24 @@ async function until(label, check, timeout = 30000) {
 }
 try {
   run("pnpm", ["build"]);
-  run(
-    "pnpm",
-    [
-      "--filter",
-      "@moriyoshi/errtraq-ui",
-      "exec",
-      "vite",
-      "build",
-      "--outDir",
-      uiSource,
-      "--emptyOutDir",
-    ],
-    { ...process.env, VITE_ERRTRAQ_AUTH: isIap ? "proxy" : "token" },
-  );
-  const { bootstrapDeployed, generateErrtraqKeyPair, mintErrtraqJwt } =
-    await import("@moriyoshi/errtraq-core");
+  // The prebuilt UI, as published: its settings come from the stack (ui-shell.tf, emulated below).
+  run("pnpm", [
+    "--filter",
+    "@moriyoshi/errtraq-ui",
+    "exec",
+    "vite",
+    "build",
+    "--outDir",
+    uiSource,
+    "--emptyOutDir",
+  ]);
+  const {
+    bootstrapDeployed,
+    generateErrtraqKeyPair,
+    mintErrtraqJwt,
+    renderUiShell,
+    resolveUiConfig,
+  } = await import("@moriyoshi/errtraq-core");
   const { create: createStore } = await import(
     "@moriyoshi/errtraq-store-firestore/runtime"
   );
@@ -221,12 +223,23 @@ try {
     '${module.queue.queues["shared"]["topic"]}': topic,
     '${module.queue.queues["shared"]["subscription"]}': subscription,
   };
+  // What Terraform's ui-shell.tf renders into ERRTRAQ_UI_SHELL (the parity test pins the bytes).
+  const uiShell = renderUiShell(
+    await readFile(join(build, "ui/site/index.html"), "utf8"),
+    resolveUiConfig(platform.ui_config),
+  ).html;
   for (const [id, port] of [
     ["api", apiPort],
     ["ingest", ingestPort],
     ["consumer", consumerPort],
   ]) {
-    const delivered = cloudRunEnvironment(platform, id, outputs, projectNumber);
+    const delivered = cloudRunEnvironment(
+      platform,
+      id,
+      outputs,
+      projectNumber,
+      uiShell,
+    );
     service(id, port, {
       ...localEnv,
       ...mapUiMount(delivered, join(build, "ui/site")),

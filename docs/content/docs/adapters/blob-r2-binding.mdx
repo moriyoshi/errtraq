@@ -42,7 +42,7 @@ blob: r2Blob({ accountId: ACCOUNT_ID }),
 
 ## What the infra descriptor provisions
 
-The `r2` module for Cloudflare (`infra/modules/cloudflare/r2`) creates the bucket with lifecycle rules for the retentions
+The `r2` module for Cloudflare ([`infra/modules/cloudflare/r2`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/cloudflare/r2)) creates the bucket with lifecycle rules for the retentions
 above, and outputs its name. The platform delivers the bucket as two bindings to the same bucket: `ERRTRAQ_BLOB_R2`
 (`primary`) and `ERRTRAQ_BLOB_R2_SUBJECT_INDEX` (`subject-index`). The second exists because a platform that authorizes by
 binding delivers a purpose only through a binding that names it, and erasure needs the subject index.

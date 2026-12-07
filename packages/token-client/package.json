@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-token-client",
   "version": "0.0.0",
+  "license": "MIT",
   "description": "Fetch fresh, short-lived errtraq API tokens from a token issuer (private_key_jwt, or an AWS IAM identity through the ./aws-iam entry); Web-standard only.",
   "type": "module",
   "exports": {

@@ -28,6 +28,8 @@
     "grafana",
     "---Reference---",
     "adapters",
-    "cli"
+    "cli",
+    "---Contributing---",
+    "contributing"
   ]
 }

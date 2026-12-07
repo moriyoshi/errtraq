@@ -16,15 +16,20 @@ On start it prints:
 
 - `DSN: ...` for your Sentry SDK. The host is `localhost` when the stack has no public host; a note says so.
 - `JWT: ...` and a note that it is signed by Errtraq, for `sentry-cli` and scripts (`SENTRY_AUTH_TOKEN`).
-- `Sign-in: ...` with the development issuer and client, or a note that no development issuer is available.
+- `Sign-in: ...` with the address of the UI's login page on the server's own origin (for example
+  `http://127.0.0.1:8787/login`), the development issuer and its client, or a note that no development issuer is available.
 - `Listening: http://<host>:<port>`.
+
+`errtraq dev` serves the web UI itself when `@moriyoshi/errtraq-ui` is installed (`pnpm add -D @moriyoshi/errtraq-ui`),
+or the stack's `ui.directory`, signed in through the development issuer. Without the package it prints a note and runs
+without the UI. See [local development](/docs/web-ui/local-development).
 
 ## Options
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--stack <file>` | path | required | The stack file. |
-| `--write-env <path>` | path | none | Also write the DSN, JWT and dev issuer to a dotenv file. The file has mode 0600 and is replaced on every run. It holds `ERRTRAQ_DSN`, `ERRTRAQ_TOKEN`, `ERRTRAQ_API_TARGET`, and `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID` when a dev issuer exists. Do not commit it. |
+| `--write-env <path>` | path | none | Also write the DSN, JWT and dev issuer to a dotenv file. The file has mode 0600 and is replaced on every run. It holds `ERRTRAQ_DSN`, `ERRTRAQ_TOKEN`, `ERRTRAQ_API_TARGET`, and `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID` when a dev issuer exists. The UI served by `errtraq dev` does not need it; the last two are for contributors running the UI package's Vite dev server. Do not commit it. |
 
 Each option may be given once.
 

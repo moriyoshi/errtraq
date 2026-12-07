@@ -14,7 +14,7 @@ the DynamoDB example, `ERRTRAQ_STORE_TABLE` and `ERRTRAQ_KV_TABLE`) and AWS cred
 [plan and apply](/docs/aws/apply). `errtraq validate` lists the binding names.
 
 ```sh
-pnpm exec errtraq bootstrap --stack stacks/aws-dynamodb.ts \
+errtraq bootstrap --stack stack.ts \
   --secret-name errtraq/bootstrap/example \
   --ingest-url https://<ingest-function-url>/ \
   --org my-org --project my-project
@@ -49,7 +49,7 @@ platform: awsLambda({
 After `terraform apply`, from any machine with AWS credentials and a region:
 
 ```sh
-pnpm exec errtraq bootstrap --remote --stack stacks/aws-dynamodb-bootstrap.ts \
+errtraq bootstrap --remote --stack stack.ts \
   --ingest-url https://<ingest-function-url>/ --org my-org --project my-project
 ```
 

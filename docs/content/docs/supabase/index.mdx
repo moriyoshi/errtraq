@@ -4,7 +4,7 @@ description: "Run Errtraq on a Supabase project: Postgres as the store, Storage 
 ---
 
 Supabase is Postgres plus services, so Errtraq has no Supabase adapter. You combine the existing `postgres` store, the
-`blob-s3` adapter against Supabase Storage's S3 endpoint, and the `supabase` issuer preset. `stacks/supabase.ts` is the
+`blob-s3` adapter against Supabase Storage's S3 endpoint, and the `supabase` issuer preset. [`stacks/supabase.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/supabase.ts) is the
 example; it runs Errtraq as a long-lived process (a VM, Fly.io, an always-on Cloud Run instance). Nothing is
 provisioned: the Supabase project exists already.
 
@@ -50,7 +50,7 @@ string where the store is created, in every role; a string that is not a URL (`k
 not inspected and gets the server-side settings.
 
 What was measured, on 2026-12-04, against the local Supabase stack (`supabase start`, CLI 2.122.1, Supavisor 2.9.13 in
-transaction mode; `pnpm test:supabase`): the complete active store contract, concurrent migration through two pools and
+transaction mode; the repository's opt-in `pnpm test:supabase` lane): the complete active store contract, concurrent migration through two pools and
 grouped writes through two pools all pass through the transaction pooler. The same run showed that the pooler is in
 transaction mode (a session setting made by one client was visible to another, and one client could release the other's
 session-level advisory lock). A hosted project runs Supavisor at a version Supabase chooses, and no hosted project has been checked;

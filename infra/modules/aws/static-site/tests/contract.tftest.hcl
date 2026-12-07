@@ -235,3 +235,13 @@ run "rejects_unknown_manifest_version" {
   variables { assets_directory = "tests/ui-invalid" }
   expect_failures = [var.assets_directory]
 }
+run "a_rendered_shell_replaces_the_index_file" {
+  command = apply
+  variables {
+    index_html = "<!doctype html><title>rendered</title>"
+  }
+  assert {
+    condition     = toset(keys(aws_s3_object.asset)) == toset(["favicon.svg", "assets/index-abc123.js", "assets/index-abc123.css"]) && aws_s3_object.shell[0].key == "index.html" && aws_s3_object.shell[0].content == "<!doctype html><title>rendered</title>" && aws_s3_object.shell[0].cache_control == "no-cache" && aws_s3_object.shell[0].content_type == "text/html; charset=utf-8"
+    error_message = "With index_html the shell is uploaded as index.html in place of the unrendered file."
+  }
+}

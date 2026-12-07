@@ -1226,9 +1226,39 @@ runtime; `pnpm infra:validate` runs every root at 6.32.1 and 6.73.0.
 
 The web UI (`packages/ui`, a static Vite build) is hosted from the **platform** settings, not from
 a stack selection: HTTP exposure (`http`, function URLs) belongs to the platform, and the model has
-no port kind or build-input phase for a static site. Standalone serves a directory at `/` from the
-same HTTP server (`uiDirectory` or `ERRTRAQ_UI_DIR`): files as they are, SPA fallback only for
-requests that accept `text/html` outside `/api/` (the CloudFront Function applies the same rule), immutable caching for hashed `assets/*`, no path traversal. On AWS, `ui: { directory }` serves the UI from the API Lambda function by default; its ZIP or DuckDB image includes the build. The API function URL uses authorization `NONE`, and ingest must use a separate function URL. Builds precompress suitable UI assets with Brotli and gzip; Lambda, Cloud Run and standalone select stored representations with representation-specific ETags, while CloudFront compresses identity assets at the edge. The UI and API share one origin.
+no port kind or build-input phase for a static site. Every platform takes the same `ui` block
+(`uiBlockFields` in core): `ui: {}` serves the installed prebuilt `@moriyoshi/errtraq-ui` (its `dist/`,
+which `errtraq build` copies into `<build>/ui`), `directory` names a UI built elsewhere (a fork),
+and `oidc`, `proxyLogoutUrl` and `connectSrc` are the only browser settings the stack cannot say for
+itself.
+
+**One prebuilt UI, its shell rendered once (UI-r, `UI_BUILD_ERGONOMICS_PLAN.md` 4b).** The UI compiles
+no settings in. Its `index.html` (the shell) carries a JSON data block
+(`<script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>`, which the app reads
+at start; a JSON data element is not script, so the policy stays `script-src 'self'` with no inline
+script) and the CSP `connect-src` placeholder. `uiConfigOf` derives the settings from the platform
+config: `proxyAuth` means proxy mode, `tokenIssuer.signin` single sign-on against `<publicUrl>/signin`,
+`ui.oidc` another provider (it must also be in `issuers`), none a pasted JWT; `uiConfigProblem` refuses
+the combinations that cannot sign in. The shell is rendered **once, by the tool that holds the values,
+before anything serves it**; no server parses settings into HTML, and Lambda never renders on demand.
+Terraform renders it with `ui-shell.tf` (one file copied into `lambda-app`, `cloud-run-app` and
+`worker-app`; `variable()` references work because they are known at plan time) into
+`ERRTRAQ_UI_SHELL` of the function, service or Worker that serves the UI, or into the `index.html`
+object the static site uploads. `errtraq infra generate` renders it into the Kubernetes API workload's
+values (literals only), and the standalone process renders it at start (`errtraq dev` with its
+development issuer). Terraform reads the template from `<build>/ui/site/index.html` at plan time, so
+`infra generate` pins the hash it verified in the root (`buildValue("ui-shell-template-sha256")`, an
+infra reference that `GenerateOptions.buildValues` renders) and `ui-shell.tf` refuses another file, or one
+without each placeholder exactly once, in a `terraform_data` precondition: a rebuild after generate would
+otherwise ship a shell for assets the deployed image may not hold. `renderUiShell` in core is the TypeScript renderer; a test keeps the HCL copies
+identical and their output byte-identical to it (`jsonencode` sorts keys and escapes `<`, `>`, `&`,
+U+2028 and U+2029, and so does `canonicalUiJson`). Container images are therefore settings-free: a
+sign-in change is an apply, and one digest serves every environment. On Lambda the shell counts against
+the 4 KB environment (`uiShellBytes`, a reference counted as a 256-byte URL).
+
+Standalone serves a directory at `/` from the
+same HTTP server (`ERRTRAQ_UI_DIR`, which the image or `errtraq dev` sets): files as they are, SPA fallback only for
+requests that accept `text/html` outside `/api/` (the CloudFront Function applies the same rule), immutable caching for hashed `assets/*`, no path traversal. On AWS, `ui` serves the UI from the API Lambda function by default; its ZIP or DuckDB image includes the build. The API function URL uses authorization `NONE`, and ingest must use a separate function URL. Builds precompress suitable UI assets with Brotli and gzip; Lambda, Cloud Run and standalone select stored representations with representation-specific ETags, while CloudFront compresses identity assets at the edge. The UI and API share one origin.
 
 CloudFront remains available with `ui.cdn: true`; `aliases`, `certificateArn`, `wafAclArn` or `priceClass` also select it. It provides custom domains and TLS (function URLs cannot use them), WAF, edge caching and HTTP/3. The private S3 bucket uses origin access control, and `/api/0/*` forwards to the API function URL with managed caching disabled and viewer headers excluding Host. The API origin read timeout follows the API function timeout up to the 120-second CloudFront default quota; CDN stacks reject longer API timeouts. A viewer-request function performs SPA fallback. `errtraq build` copies the UI into `<build>/ui` with a manifest; `errtraq infra generate` verifies it before Terraform uploads the files in CDN mode.
 
@@ -1267,7 +1297,7 @@ the handler turns a larger ALB response into a logged 502 (`finalizeHttpResult`)
 above `uiFileLimitBytes({ alb })` (737,712 bytes).
 
 On Cloud Run (G-ui) the **API service serves the UI from its own container image**: the platform
-setting `ui: { directory }` makes `errtraq build` copy the build to `<build>/ui` and the image carry
+setting `ui` makes `errtraq build` copy the build to `<build>/ui` and the image carry
 it at `/app/ui`, and the service that exposes the `api` role reads it through `ERRTRAQ_UI_DIR`. The
 file logic is the same as standalone: `packages/http` holds the pure request handling (path
 refusal, `Accept`-based SPA fallback, `/api/**` never falling back, cache and security headers)
@@ -1291,7 +1321,7 @@ a service with `invoker_iam_disabled` is reachable without the proxy), delivered
 (not Lambda's 4 KB total). An optional `iap: { members }` turns on Identity-Aware Proxy directly on
 the API service (`iap_enabled`, provider google 8.0.0 or later, no load balancer).
 
-On Cloudflare (M6h) the **API Worker serves the UI as Workers static assets**: `ui: { directory }` makes
+On Cloudflare (M6h) the **API Worker serves the UI as Workers static assets**: `ui` makes
 `errtraq build` copy the build to `<build>/ui/site` (as for the other platforms) and, additionally, the identity copy
 of every file, with no `.br` / `.gz` variants and no runtime manifest, to `<build>/ui/workers`; the `worker-app`
 module uploads exactly that directory through `cloudflare_workers_script.assets` (provider 5.29: `assets.directory` and
@@ -1300,12 +1330,12 @@ are not billed as Worker invocations, and the edge compresses and caches them), 
 precompressed variants are not used here; the cache policy is the platform's `_headers` text (`UI_ASSET_HEADERS`,
 passed as `assets.config.headers`, never as a file in the upload): `assets/*` immutable, `nosniff`, `Referrer-Policy:
 no-referrer` and `frame-ancestors 'none'` on everything, and Cloudflare's own `ETag` with `max-age=0, must-revalidate`
-for the rest. `run_worker_first` lists `/api`, `/api/*` and `/_errtraq/*`, so no file can shadow the API, the ingest
-SDK routes or the health route; only GET and HEAD are answered from the assets. **`not_found_handling` is `none`,
+for the rest. `run_worker_first` lists `/`, `/index.html`, `/api`, `/api/*` and `/_errtraq/*`, so the Worker sends the
+rendered shell (its `ERRTRAQ_UI_SHELL` variable) instead of the uploaded file with its placeholders, and no file can
+shadow the API, the ingest SDK routes or the health route; only GET and HEAD are answered from the assets. **`not_found_handling` is `none`,
 not `single-page-application`**: with `run_worker_first` rules Cloudflare's asset service answers every unmatched
 request with `index.html` (200), including a missing script (a test pins this against the Miniflare asset service), so
-the Worker takes the unmatched requests and serves the shell, through the `ASSETS` binding (`{ type = "assets" }`),
-only for a GET or HEAD whose `Accept` includes `text/html` outside `/api` and `/_errtraq` (the rule of the shared
+the Worker takes the unmatched requests and sends the shell only for a GET or HEAD whose `Accept` includes `text/html` outside `/api` and `/_errtraq` (the rule of the shared
 handler and the CloudFront function). The provider has no input that detects a changed file, so the module computes a
 content hash of the directory and delivers it as the variable `ERRTRAQ_UI_ASSETS_SHA256` of that script: a changed UI
 changes the script, and the next apply uploads the directory (this relies on the provider re-reading the directory
@@ -1513,8 +1543,8 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   only. This is weaker custody (the issuing code can read the key) and is documented as such.
 * **GitHub or Google sign-in for the web UI (GH, opt-in).** The one human-facing part (decision D14 narrows D3):
   `tokenIssuer.signin` mounts a minimal OpenID provider at `{publicUrl}/signin` (discovery, `authorize`, a GitHub
-  `callback`, `token`; CORS for the configured UI origins only), so the UI signs in with its ordinary OIDC client and
-  `VITE_ERRTRAQ_OIDC_ISSUER={publicUrl}/signin`. The issuer signs in with a GitHub App (client secret and PKCE),
+  `callback`, `token`; CORS for the configured UI origins only), so the UI signs in with its ordinary OIDC client against
+  `{publicUrl}/signin` (the stack implies it: `uiConfigOf`). The issuer signs in with a GitHub App (client secret and PKCE),
   reads the user, the primary verified email and only the organization and team memberships its rules name, and
   turns them into one organization and its scopes (`resolveSignin`: union within one organization, no match or two
   organizations refused). It issues an ordinary Errtraq access token (`sub` `github:<id>`, plus `name`, `email`,

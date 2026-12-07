@@ -5,8 +5,8 @@ description: Build the container image, push it by digest and generate the Terra
 
 ```sh
 export ERRTRAQ_GCP_PROJECT=<project> ERRTRAQ_GCP_REGION=<region>
-pnpm exec errtraq validate --stack stacks/gcp-firestore.ts
-pnpm exec errtraq build --stack stacks/gcp-firestore.ts
+errtraq validate --stack stack.ts
+errtraq build --stack stack.ts
 ```
 
 ## build
@@ -15,7 +15,8 @@ Writes one bundle per function, `<function id>/index.mjs`, and a `Dockerfile` to
 carries every function's bundle; each Cloud Run service sets its container command to its own bundle. The image is
 non-root and Node-based, and needs no build step inside the container.
 
-Build from a clean checkout at a commit: the bundles include the workspace sources as they are on disk.
+Build from a clean install of the project (`pnpm install --frozen-lockfile`): the bundles include the installed packages
+as they are in `node_modules`.
 
 ## Build and push the image
 
@@ -41,7 +42,7 @@ Docker configuration. If you would rather not change it, pipe `gcloud auth print
 ## infra generate
 
 ```sh
-pnpm exec errtraq infra generate --stack stacks/gcp-firestore.ts
+errtraq infra generate --stack stack.ts
 ```
 
 Writes a Terraform root to `infra/generated/<stack name>`, with the same flags as on AWS (see
@@ -49,29 +50,24 @@ Writes a Terraform root to `infra/generated/<stack name>`, with the same flags a
 
 ## Web UI hosting
 
-Set `ui: { directory: "../packages/ui/dist" }` on `cloudRun` and `errtraq build` copies the built UI into the image;
+Set `ui: {}` on `cloudRun` (with `@moriyoshi/errtraq-ui` installed) and `errtraq build` copies the prebuilt UI into the image;
 the API service serves it on the same origin, so no CORS is needed. The api role must be in a service of its own (not
-shared with ingest). `stacks/gcp-firestore-ui.ts` is the example. The serving rules, headers and compression are in
+shared with ingest). [`stacks/gcp-firestore-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-ui.ts) is the
+example. The serving rules, headers and compression are in
 [hosting the web UI](/docs/web-ui/hosting).
 
 To put the UI and API behind Identity-Aware Proxy without a load balancer, set `iap: { members: [...] }` together
 with `proxyAuth` using the `google-iap` preset. IAP then also blocks DSN clients, JWT API clients such as
 `sentry-cli`, and Pub/Sub and Scheduler calls, so ingest, consumer and cron must be split away from the API service.
-To keep the API open to `sentry-cli` and other Bearer JWT clients, set `ui: { directory, service: "web" }`: the build
+To keep the API open to `sentry-cli` and other Bearer JWT clients, set `ui: { service: "web" }`: the build
 adds the web front's bundle (`web/index.mjs`) to the image, and IAP guards the web front instead of the API service.
 See [web UI sign-in](/docs/gcp/web-ui-sign-in#on-a-web-front).
 
-Build the UI in proxy mode first, so it sends IAP's session cookie instead of asking for a token:
+With `proxyAuth` the UI is in proxy mode and sends IAP's session cookie instead of asking for a token; without it, the
+UI takes a JWT from `issuers`. Terraform renders the UI's settings from the stack into `ERRTRAQ_UI_SHELL` of the API
+service (or of the web front), so a sign-in change is an apply and the image digest stays the same. There is no UI to
+build; see [signing in to the web UI](/docs/web-ui/signing-in).
 
 ```sh
-VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
-pnpm exec errtraq build --stack stacks/gcp-firestore-ui.ts
+errtraq build --stack stack.ts
 ```
-
-Without IAP, leave the variable unset and sign in with a JWT from `issuers`. The UI build and the stack setting must
-match; see [signing in to the web UI](/docs/web-ui/signing-in).
-
-## Emulate locally
-
-`pnpm emulate:gcp-ui` builds the generated Cloud Run UI stack and runs it against local emulators. It does not
-prove IAM, IAP, Cloud Run limits or cold starts.

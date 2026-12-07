@@ -47,9 +47,13 @@ import {
   rawAuthSettings,
   recoverStagedEnvelopes,
   releaseReader,
+  renderUiShell,
+  resolveUiConfig,
   runBundleCleanup,
   type Timestamp,
   toTimestamp,
+  type UiSettings,
+  uiConfigOf,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
 import {
@@ -336,9 +340,7 @@ export function create({
                       clientId: DEV_CLIENT_ID,
                       /** Where to sign in: this server when it serves the UI, else the Vite dev server. */
                       signInUrl: `${
-                        environment?.ERRTRAQ_UI_DIR || cfg.uiDirectory
-                          ? origin()
-                          : VITE_ORIGINS[0]
+                        environment?.ERRTRAQ_UI_DIR ? origin() : VITE_ORIGINS[0]
                       }/login`,
                     }
                   : { issuerDisabled: local.oidcDisabled }),
@@ -513,11 +515,30 @@ export function create({
             ...(auth ? { auth } : {}),
           }),
         );
-      // The environment variable wins over the setting so a container image can point at the
-      // assets `errtraq build` copied into it.
-      const uiDirectory = environment?.ERRTRAQ_UI_DIR || cfg.uiDirectory;
+      // `errtraq build` copies the UI into the image and names it here; `errtraq dev` points it at
+      // the installed package. The shell is rendered once, now, and served as it is.
+      const uiDirectory = environment?.ERRTRAQ_UI_DIR;
       if (uiDirectory) {
-        const ui = await createUiHandler(uiDirectory);
+        const local = await dev();
+        const stated = resolveUiConfig(uiConfigOf(cfg));
+        // `errtraq dev` signs the UI in with its development issuer unless the stack says otherwise.
+        const settings: UiSettings =
+          local?.oidcEnabled && stated.auth === "token" && !stated.oidc
+            ? {
+                ...stated,
+                oidc: { issuer: local.issuerUrl, clientId: DEV_CLIENT_ID },
+              }
+            : stated;
+        const ui = await createUiHandler(uiDirectory, {
+          render(template) {
+            const { html, rendered } = renderUiShell(template, settings);
+            if (!rendered)
+              throw new Error(
+                `The UI in ${uiDirectory} has no settings placeholders in its index.html; use @moriyoshi/errtraq-ui at this version`,
+              );
+            return html;
+          },
+        });
         // Registered after every API and ingest route, so those always win.
         app.on(
           ["GET", "HEAD"],

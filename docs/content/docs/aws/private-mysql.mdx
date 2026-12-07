@@ -81,7 +81,8 @@ store: mysql({
 }),
 ```
 
-`stacks/aws-mysql-roles.ts` is the example (and `stacks/gcp-mysql-roles.ts` for Cloud Run, where the secrets are Secret
+[`stacks/aws-mysql-roles.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-mysql-roles.ts) is the example (and
+[`stacks/gcp-mysql-roles.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-mysql-roles.ts) for Cloud Run, where the secrets are Secret
 Manager secrets). Each function's environment holds, and its role may read, only its own secret; the owner's secret
 reaches the bootstrap function alone, which also holds every role secret. A function that hosts several roles keeps
 the owner's. Roles are the same as above; the secrets must be different variables, and `roleUsers` may not name the

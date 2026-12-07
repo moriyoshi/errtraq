@@ -21,6 +21,9 @@ const options = {
   modulesDirectory: "infra/modules",
   generationEnv: {},
   artifactPaths,
+  buildValues: {
+    "ui-shell-template-sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+  },
 };
 const main = (result: ReturnType<typeof generate>) => {
   if (result.kind !== "terraform") throw new Error("expected terraform");

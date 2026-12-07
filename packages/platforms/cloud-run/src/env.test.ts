@@ -15,11 +15,13 @@ import {
   cloudRunIngestUrl,
 } from "./env.js";
 
+/** The shell Terraform rendered into ERRTRAQ_UI_SHELL; the file on disk is the unrendered one. */
+const SHELL = "<title>errtraq</title>";
 let dir: string;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "errtraq-cr-ui-"));
   await mkdir(join(dir, "assets"));
-  await writeFile(join(dir, "index.html"), "<title>errtraq</title>");
+  await writeFile(join(dir, "index.html"), "__ERRTRAQ_CONFIG__");
   await writeFile(join(dir, "assets", "a.js"), "export {};");
 });
 afterAll(async () => {
@@ -47,6 +49,7 @@ describe("Cloud Run API options from the environment", () => {
       ERRTRAQ_PUBLIC_API_URL: "https://errtraq.example.com",
       ERRTRAQ_API_CORS_ORIGINS: '["https://ui.example.com"]',
       ERRTRAQ_UI_DIR: dir,
+      ERRTRAQ_UI_SHELL: SHELL,
       ERRTRAQ_AUTH_CONFIG: JSON.stringify({
         proxy: {
           kind: "signed",
@@ -77,8 +80,14 @@ describe("Cloud Run API options from the environment", () => {
     expect(() => cloudRunApiCors("[]")).toThrow();
     expect(() => cloudRunApiCors('"x"')).toThrow();
     await expect(
-      cloudRunApiOptions({ ERRTRAQ_UI_DIR: join(dir, "assets") }),
+      cloudRunApiOptions({
+        ERRTRAQ_UI_DIR: join(dir, "assets"),
+        ERRTRAQ_UI_SHELL: SHELL,
+      }),
     ).rejects.toThrow("no index.html");
+    await expect(cloudRunApiOptions({ ERRTRAQ_UI_DIR: dir })).rejects.toThrow(
+      "ERRTRAQ_UI_SHELL is not set",
+    );
     await expect(
       cloudRunApiOptions({ ERRTRAQ_PUBLIC_API_URL: "https://x.example.com/p" }),
     ).rejects.toThrow("Invalid public API URL");
@@ -86,7 +95,10 @@ describe("Cloud Run API options from the environment", () => {
 });
 describe("Cloud Run API service hosting the UI", () => {
   it("serves the UI after the API and internal routes, never under /api", async () => {
-    const { ui } = await cloudRunApiOptions({ ERRTRAQ_UI_DIR: dir });
+    const { ui } = await cloudRunApiOptions({
+      ERRTRAQ_UI_DIR: dir,
+      ERRTRAQ_UI_SHELL: SHELL,
+    });
     const handler = createHandler({
       roles: ["api"],
       http: ["api"],
@@ -109,7 +121,10 @@ describe("Cloud Run API service hosting the UI", () => {
     expect((await get(handler, "/api/0/nope", html)).status).not.toBe(200);
   });
   it("is never served by a service without the api role over HTTP", async () => {
-    const { ui } = await cloudRunApiOptions({ ERRTRAQ_UI_DIR: dir });
+    const { ui } = await cloudRunApiOptions({
+      ERRTRAQ_UI_DIR: dir,
+      ERRTRAQ_UI_SHELL: SHELL,
+    });
     const handler = createHandler({
       roles: ["ingest"],
       http: ["ingest"],

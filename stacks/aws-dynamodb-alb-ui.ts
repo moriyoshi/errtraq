@@ -12,8 +12,8 @@ import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
 // invoke permission and two listener rules for the host (the API calls with a 401 for an expired session,
 // and everything else, which signs the user in).
 //
-// Build the UI for the proxy sign-in first, then `errtraq build` copies it into the build output:
-//   VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
+// The UI is the installed @moriyoshi/errtraq-ui (in this repository, `pnpm --filter
+// @moriyoshi/errtraq-ui build` first); the load balancer's sign-in puts it in proxy mode.
 // Ingest keeps its own function URL (SDKs cannot sign in at a load balancer, and envelopes can
 // exceed the 1 MB a Lambda target accepts). The API function URL stays too, for JWT clients such
 // as sentry-cli; add `settings: { api: { urlAuth: "AWS_IAM" } }` to close it.
@@ -54,8 +54,9 @@ export default defineStack({
         },
       ],
     },
-    // Relative to this file; the build copy, not this directory, is what the API function serves.
-    ui: { directory: "../packages/ui/dist" },
+    // The installed @moriyoshi/errtraq-ui; errtraq build copies it, and Terraform renders its shell
+    // with the sign-in the stack implies (here the load balancer's).
+    ui: {},
     // The DSN host shown in the UI's key list (a custom domain in front of the ingest URL).
     publicIngestUrl: variable("ingest_public_url"),
   }),

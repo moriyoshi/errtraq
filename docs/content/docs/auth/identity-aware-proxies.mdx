@@ -57,7 +57,7 @@ cloudflare({
     ingest: { hostname: "ingest.example.com", zoneId: ZONE_ID },
     api: { hostname: "errtraq.example.com", zoneId: ZONE_ID }, // the hostname Access covers
   },
-  ui: { directory: "../packages/ui/dist" },
+  ui: { proxyLogoutUrl: "https://<team>.cloudflareaccess.com/cdn-cgi/access/logout" },
   proxyAuth: {
     kind: "signed",
     preset: "cloudflare-access",
@@ -69,19 +69,19 @@ cloudflare({
 });
 ```
 
-The complete stack is `stacks/cloudflare-ui.ts`. Set it up:
+The complete example stack is
+[`stacks/cloudflare-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-ui.ts); adapt it, because it
+imports repository helpers. Set it up:
 
 1. In Zero Trust, create a self-hosted Access application for the API hostname, with a policy that admits your people.
 2. Copy its AUD tag and your team name into `access_audience` and `access_team`.
 3. Set `maxLifetimeSec` to the application's session length. An Access token lives as long as the session, and the
    Worker refuses a token that lives longer than the cap.
-4. Build the UI in proxy mode with the Access logout URL, then build and apply:
+4. Build and apply. `proxyAuth` puts the UI in proxy mode, and `ui.proxyLogoutUrl` (the Access logout URL, in the stack
+   above) is where "Sign out" goes; there is no UI to build:
 
    ```sh
-   VITE_ERRTRAQ_AUTH=proxy \
-   VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://<team>.cloudflareaccess.com/cdn-cgi/access/logout \
-   pnpm --filter @moriyoshi/errtraq-ui build
-   pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
+   errtraq build --stack stack.ts
    ```
 
 Things the stack enforces:
@@ -116,7 +116,7 @@ cloudRun({
   projectId,
   region,
   image: variable(IMAGE_VARIABLE),
-  ui: { directory: "../packages/ui/dist" },
+  ui: {}, // proxyAuth puts the UI in proxy mode; add proxyLogoutUrl to show "Sign out"
   publicApiUrl: variable("api_public_url"),
   proxyAuth: {
     kind: "signed",
@@ -128,11 +128,12 @@ cloudRun({
 });
 ```
 
-The complete stack is `stacks/gcp-firestore-ui.ts`. The `iap` option needs `proxyAuth` with the `google-iap` preset,
+The complete example stack is
+[`stacks/gcp-firestore-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-ui.ts). The `iap` option needs `proxyAuth` with the `google-iap` preset,
 and the stack is refused without it. Set it up:
 
-1. Build the UI in proxy mode, then build and apply the stack as in [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting).
-   IAP's sign-out URL is Google's: set `VITE_ERRTRAQ_PROXY_LOGOUT_URL` to it, or leave it unset to hide "Sign out".
+1. Build and apply the stack as in [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). `proxyAuth` puts the UI in
+   proxy mode. Set `ui.proxyLogoutUrl` to the sign-out URL Google documents for IAP, or leave it unset to hide "Sign out".
 2. The first time IAP is used in a project, Google may ask you to configure the OAuth consent screen.
 3. Open the API service's `run.app` URL (or your custom domain) and sign in with a member.
 
@@ -148,7 +149,7 @@ setup; the stacks provide no bypass. When machines need the API, put IAP on a we
 
 ### IAP on a web front, the API open to Bearer JWTs
 
-With `ui: { directory, service: "web" }` the module adds a web front, `<stack>-web`, that serves the UI and forwards
+With `ui: { service: "web" }` the module adds a web front, `<stack>-web`, that serves the UI and forwards
 `/api/0/*` to the API service with IAP's assertion. `iap` then guards the web front, the API service stays public, and the
 `google-iap` audience is filled in with the web front's. People open the web front; `sentry-cli`, CI and scripts call the
 API service with a Bearer JWT from `issuers`.
@@ -158,7 +159,7 @@ cloudRun({
   projectId,
   region,
   image: variable(IMAGE_VARIABLE),
-  ui: { directory: "../packages/ui/dist", service: "web" },
+  ui: { service: "web" },
   issuers: [{ preset: "errtraq", issuer: "errtraq:my-stack", audience: "errtraq", jwks: variable("ISSUER_JWKS") }],
   proxyAuth: {
     kind: "signed",
@@ -170,7 +171,8 @@ cloudRun({
 });
 ```
 
-The complete stack is `stacks/gcp-firestore-web.ts`; the steps above apply with the web front's URL (the stack output
+The complete example stack is
+[`stacks/gcp-firestore-web.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-web.ts); the steps above apply with the web front's URL (the stack output
 `web_url`) in place of the API service's. The API service accepts a forged or replayed assertion no more than before: the
 assertion is signed by Google for the web front's audience, and only requests that passed IAP carry one. See
 [web UI sign-in on Google Cloud](/docs/gcp/web-ui-sign-in#on-a-web-front) for the URLs and settings.
@@ -201,11 +203,12 @@ awsLambda({
     // preset: "aws-alb" and signer: the listener's load balancer, both filled in
     grants: [{ claim: "sub", value: "<user id>", org: "my-org", scopes: ["event:read", "event:write"] }],
   },
-  ui: { directory: "../packages/ui/dist" },
+  ui: {},
 });
 ```
 
-The complete stack is `stacks/aws-dynamodb-alb-ui.ts`, and the modes, the two rules and the size limits are on
+The complete example stack is
+[`stacks/aws-dynamodb-alb-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb-alb-ui.ts), and the modes, the two rules and the size limits are on
 [behind an Application Load Balancer](/docs/aws/alb). In short:
 
 - The assertion is ES256. The API fetches the load balancer's public key for the assertion's `kid` from
@@ -220,7 +223,7 @@ The complete stack is `stacks/aws-dynamodb-alb-ui.ts`, and the modes, the two ru
   the request falls through to a Bearer JWT.
 - For a load balancer you configure yourself, write `proxyAuth: { kind: "signed", preset: "aws-alb", signer: "<ALB ARN>", grants }`.
 
-Build the UI with `VITE_ERRTRAQ_AUTH=proxy`. The load balancer's session cookie is its own and Errtraq does not read it.
+`proxyAuth` puts the UI in proxy mode. The load balancer's session cookie is its own and Errtraq does not read it.
 
 **Verify.** Open `https://errtraq.example.com/`: the load balancer redirects to Cognito or your provider, and then the
 UI loads. A request to `/api/0/` with no session answers 401 (the API rule denies instead of redirecting). A request
@@ -266,7 +269,7 @@ Setup on the proxy side:
 4. On Kubernetes, keep the API in a workload of its own (`"api"` is in the default `split`; keep it there if you set `split`) and route the Ingress so that the proxy is
    the only way to the API Service. A network policy that admits only the proxy's namespace keeps the origin closed
    (the chart refuses to render without one). See [build and install](/docs/kubernetes/build-and-install).
-5. Build the UI in proxy mode.
+5. Nothing to build for the UI: `proxyAuth` puts it in proxy mode, and `ui.proxyLogoutUrl` sets where "Sign out" goes.
 
 Settings that are not literal are refused on Kubernetes, so write the values out. On standalone you provision the
 proxy yourself. Plain headers (`oauth2-proxy` and similar) work on standalone only, with a shared secret.
@@ -277,12 +280,11 @@ assertion answers 401.
 
 ## The UI behind a proxy
 
-Build the UI in proxy mode ([build settings](/docs/web-ui/build-settings#proxy-mode)):
+`proxyAuth` in the stack puts the UI in proxy mode, and `ui.proxyLogoutUrl` carries the proxy's sign-out URL
+([UI settings](/docs/web-ui/build-settings)):
 
-```sh
-VITE_ERRTRAQ_AUTH=proxy \
-VITE_ERRTRAQ_PROXY_LOGOUT_URL=<the proxy's sign-out URL> \
-pnpm --filter @moriyoshi/errtraq-ui build
+```ts
+ui: { proxyLogoutUrl: "<the proxy's sign-out URL>" },
 ```
 
 - **No login page and no token.** The proxy owns the session. The UI's calls go to the same origin with the proxy's
@@ -293,11 +295,11 @@ pnpm --filter @moriyoshi/errtraq-ui build
   (`PUT`, `POST`, `PATCH`, `DELETE`) without it gets `403 CSRF check failed`, because a cookie rides along on a
   cross-site form. When the write has a body, its `Content-Type` must be JSON (`application/json` or `application/*+json`).
   Any script that reuses a browser session must send both.
-- **Sign out** goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when it is unset. It ends the proxy's session, not
+- **Sign out** goes to `ui.proxyLogoutUrl` and is hidden when it is unset. It ends the proxy's session, not
   Errtraq's, because Errtraq keeps none. Use the sign-out URL your proxy documents.
 
-The UI build and the stack setting must be a pair. A proxy-mode UI against a stack with only `issuers` gets 401 on every
-call.
+The UI follows the stack: with `proxyAuth` it is in proxy mode, and a stack with only `issuers` gives it a token sign-in
+instead. There is no separate setting to keep in step.
 
 ## Mixing proxy and JWT callers
 
@@ -343,6 +345,6 @@ function URL, an Access service token or bypass). See each scenario above.
 | Stack refused: `iap needs proxyAuth with the "google-iap" preset` | `iap` without the matching `proxyAuth`. Add it. |
 | Stack refused: Cloudflare Access needs a custom domain | `exposure.api` is on `workers.dev`. Use a custom domain, or sign in with `issuers`. |
 | Stack refused: unsigned headers not supported | Plain headers work on standalone only. Use a signed preset. |
-| UI shows an error after a reload | The proxy keeps answering 401. Check the build and stack pair, and that `proxyAuth` grants exist. |
+| UI shows an error after a reload | The proxy keeps answering 401. Check that `proxyAuth` is in the stack and that its grants exist. |
 
 The full list of validation messages is on [Configuration: proxyAuth](/docs/auth/proxy-auth#errors-you-will-see).

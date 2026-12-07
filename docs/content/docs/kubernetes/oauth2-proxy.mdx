@@ -5,7 +5,7 @@ description: Put oauth2-proxy in front of the Errtraq web UI and API on Kubernet
 
 [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) signs people in with your OpenID Connect provider (Keycloak,
 Entra ID, Okta, Google and so on) and keeps the session in a cookie. This page puts it in front of the Errtraq web UI and
-API on Kubernetes. The general model (what Errtraq trusts, grants, the UI build) is in
+API on Kubernetes. The general model (what Errtraq trusts, grants, the UI) is in
 [behind an identity-aware proxy](/docs/auth/identity-aware-proxies); this page is the Kubernetes wiring.
 
 <Callout type="warn">
@@ -72,7 +72,7 @@ platform: kubernetes({
   split: ["ingest", "api", "consumer", "cron", "bootstrap"], // "api" must be in its own workload
   publicApiUrl: "https://errtraq.example.com",
   publicIngestUrl: "https://ingest.example.com",
-  ui: { directory: "../packages/ui/dist" },
+  ui: { proxyLogoutUrl: "https://errtraq.example.com/oauth2/sign_out" }, // literals only on Kubernetes
   proxyAuth: {
     kind: "signed",
     preset: "generic",
@@ -109,15 +109,12 @@ Both forms take literals only on Kubernetes (the values file holds no `variable`
 in a workload of its own: the stack is refused otherwise. Settings are in [proxyAuth](/docs/auth/proxy-auth) and
 [issuers](/docs/auth/issuers).
 
-Build the UI in proxy mode, with oauth2-proxy's sign-out URL ([build settings](/docs/web-ui/build-settings#proxy-mode)):
+The UI needs no build. In A, `proxyAuth` puts it in proxy mode, and `ui.proxyLogoutUrl` (above, oauth2-proxy's sign-out
+URL) is where "Sign out" goes ([UI settings](/docs/web-ui/build-settings)). In B the stack has no `proxyAuth`, so the UI
+would be in token mode and show its sign-in page; B suits API callers more than the UI, so use A for people.
 
-```sh
-VITE_ERRTRAQ_AUTH=proxy \
-VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://errtraq.example.com/oauth2/sign_out \
-pnpm --filter @moriyoshi/errtraq-ui build
-```
-
-Then build and generate the values as in [build and install](/docs/kubernetes/build-and-install).
+Then build and generate the values as in [build and install](/docs/kubernetes/build-and-install). `errtraq infra generate`
+renders the UI's settings into the values file, so run `errtraq build` first.
 
 ## Deploy oauth2-proxy
 

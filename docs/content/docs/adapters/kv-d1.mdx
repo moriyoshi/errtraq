@@ -37,7 +37,7 @@ The adapter can therefore be the `durableKv`. The manifest sets `kvMigratedByBoo
 
 ## What the infra descriptor provisions
 
-The `d1` module for Cloudflare (`infra/modules/cloudflare/d1`, purpose `kv`) creates a database of its own, so counter
+The `d1` module for Cloudflare ([`infra/modules/cloudflare/d1`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/cloudflare/d1), purpose `kv`) creates a database of its own, so counter
 traffic never contends with the [SQL store](/docs/adapters/store-sql) database. It outputs the database id and name.
 The platform delivers it as the binding `ERRTRAQ_KV_D1`. A Worker either has the binding or not, so `read`, `write` and
 `delete` are whole-database access.

@@ -15,13 +15,13 @@ store: firestoreStore({ projectId, location: region }),
 
 `projectId` and `location` are required. `location` has no default because a Firestore location cannot be changed after
 the database exists. Optional settings: `databaseId` (defaults to `<stack>-store`), `requestTimeoutMs` and
-`transactionTimeoutMs`. `stacks/gcp-firestore.ts` is the example, and `firestoreKv({ projectId, location })` puts the KV
+`transactionTimeoutMs`. [`stacks/gcp-firestore.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore.ts) is the example, and `firestoreKv({ projectId, location })` puts the KV
 (rate counters) in Firestore too. Enable `firestore.googleapis.com` first; see the
 [API list](/docs/gcp#prerequisites).
 
 ## What Terraform creates
 
-The module `infra/modules/google/firestore` creates, per purpose (the store and the KV each get a database of their own, so
+The [`firestore` module](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/firestore) creates, per purpose (the store and the KV each get a database of their own, so
 their grants cannot reach each other):
 
 - A Firestore database in native mode, Standard edition, with point-in-time recovery off. Named `<stack>-store` and
@@ -86,6 +86,6 @@ prices; check the current Firestore pricing for your location.
 
 The Firestore stack has passed real deployments in a disposable project (apply, ingest through recording, every API list
 query served by the generated indexes, IAM probes, destroy), plus a separate TTL check, and it runs under the emulator
-suite (`pnpm test:gcp-emulated`). The emulator checks neither indexes nor TTL nor IAM, so those were proven only on the
+suite in the repository (`pnpm test:gcp-emulated`). The emulator checks neither indexes nor TTL nor IAM, so those were proven only on the
 real runs. Errtraq is pre-release software: try your own configuration in a non-production project first. After a
 destroy, the database ids and custom role ids stay blocked for a while, so a re-run needs another stack name.

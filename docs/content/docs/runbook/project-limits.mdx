@@ -14,7 +14,7 @@ there is no token administration: see [signing in to the API](/docs/auth).
 When the stack enables [`rateRejection`](/docs/concepts/rate-rejection), a project can use a lower limit than the stack.
 
 ```sh
-pnpm exec errtraq project rate-limits --stack stacks/aws-dynamodb.ts \
+errtraq project rate-limits --stack stack.ts \
   --org my-org --project my-project [--issue-events <n|none>] [--new-issues <n|none>]
 ```
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   type PlatformSelection,
@@ -55,6 +55,7 @@ import {
   publicKeysOf,
   publicKeysOfSigner,
 } from "./token.js";
+import { locateUiDist } from "./ui-package.js";
 import { formatValidation } from "./validation.js";
 
 interface DevPlatform {
@@ -661,10 +662,27 @@ export async function main(args: string[]): Promise<void> {
   );
   if (functions.length !== 1)
     throw new Error("The dev command requires one physical function");
+  // `errtraq dev` serves the web UI: the stack's ui.directory, else the installed package (when
+  // there is one). `ERRTRAQ_UI_DIR` set by the caller wins.
+  let devUi: string | undefined;
+  if (command === "dev" && !process.env.ERRTRAQ_UI_DIR) {
+    const directory = (
+      platformSelection.config as { ui?: { directory?: string } }
+    ).ui?.directory;
+    try {
+      devUi = directory
+        ? resolve(dirname(file), directory)
+        : locateUiDist(dirname(file));
+    } catch {
+      console.log(
+        "Note: no web UI to serve (pnpm add -D @moriyoshi/errtraq-ui to have errtraq dev serve it).",
+      );
+    }
+  }
   const created = await constructStack(
     stack,
     functions[0]?.roles ?? [],
-    process.env,
+    devUi ? { ...process.env, ERRTRAQ_UI_DIR: devUi } : process.env,
     undefined,
     archiveBindings,
   );

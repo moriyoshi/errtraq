@@ -50,7 +50,7 @@ Grouped recording (the `record` topic) runs on a FIFO queue, which exists even w
 
 ## What the infra descriptor provisions
 
-The `sqs` module for AWS (`infra/modules/aws/sqs`) creates one queue per physical key that a role actually triggers on, with
+The `sqs` module for AWS ([`infra/modules/aws/sqs`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/sqs)) creates one queue per physical key that a role actually triggers on, with
 its dead-letter queue and alarms, and outputs the queue URLs, ARNs and IAM policy documents. The physical keys are `shared`
 (or `ingest`, `archive_project` and `notifications` in `per-topic` mode) plus `record`.
 

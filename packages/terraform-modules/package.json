@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-terraform-modules",
   "version": "0.0.0",
+  "license": "MIT",
   "description": "Terraform modules for errtraq stacks",
   "type": "module",
   "exports": {

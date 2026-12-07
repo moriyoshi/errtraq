@@ -10,7 +10,7 @@ scopes with `grants`, exactly as for [issuers](/docs/auth/issuers#grants). It is
 
 The assertion source is tried first. A request that carries the assertion header and fails verification is refused; it
 does not fall back to a Bearer token. A request with no assertion header goes on to the Bearer JWT check. Proxy
-authentication pairs with the web UI in proxy mode: see [UI build settings](/docs/web-ui/build-settings#proxy-mode).
+authentication puts the web UI in proxy mode: see [UI settings](/docs/web-ui/build-settings#what-the-stack-implies).
 
 ## Signed assertions
 

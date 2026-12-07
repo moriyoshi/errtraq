@@ -10,6 +10,10 @@ const artifactPaths = {
   record: "../../dist/aws-dynamodb-ui/record/bundle.zip",
   cron: "../../dist/aws-dynamodb-ui/cron/bundle.zip",
 };
+// The template hash errtraq infra generate verified; ui-shell.tf refuses any other template.
+const buildValues = {
+  "ui-shell-template-sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+};
 describe("aws-dynamodb-ui", () => {
   it("validates and keeps ingest on its own function URL", () => {
     expect(validateStack(stack)).toEqual([]);
@@ -31,6 +35,7 @@ describe("aws-dynamodb-ui", () => {
       modulesDirectory: "infra/modules",
       generationEnv: {},
       artifactPaths,
+      buildValues,
     });
     if (result.kind !== "terraform") throw new Error("expected terraform");
     const main = JSON.parse(result.files["main.tf.json"] ?? "{}");
@@ -39,6 +44,9 @@ describe("aws-dynamodb-ui", () => {
       price_class: "PriceClass_100",
       cdn: true,
     });
+    expect(main.module.platform.ui_shell_template_sha256).toBe(
+      buildValues["ui-shell-template-sha256"],
+    );
     expect(main.module.platform.ingest_public_url).toBe(
       ["$", "{var.ingest_public_url}"].join(""),
     );

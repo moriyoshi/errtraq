@@ -40,7 +40,7 @@ the fields `v`, `n`, `c` and `expireAt`. Firestore's TTL deletes expired documen
 
 ## What the infra descriptor provisions
 
-The `firestore` module for Google (`infra/modules/google/firestore`, purpose `kv`) creates a database of its own, with a TTL
+The `firestore` module for Google ([`infra/modules/google/firestore`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/firestore), purpose `kv`) creates a database of its own, with a TTL
 policy on `kv.expireAt` and an index exemption on every field of the document. The KV reads by key and never queries, and a
 monotonic timestamp such as `expireAt` must not have an index, because it would create a hotspot. The stack grants `read`,
 `write` and `delete` per role.

@@ -6,7 +6,7 @@ description: Mint your own short-lived JWTs from an operator-held ES256 key.
 You hold an ES256 key; the deployment holds only its public half. No cloud resource ever holds the private key.
 
 ```sh
-pnpm exec errtraq keys generate --out ./errtraq-keys
+errtraq keys generate --out ./errtraq-keys
 # errtraq-private.jwk      mode 0600, never printed: keep it in your secret store
 # errtraq-public.jwks.json the public key set
 ```
@@ -31,8 +31,8 @@ issuers: [
 Mint a token (only the token is printed on stdout):
 
 ```sh
-export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token mint --key errtraq-keys/errtraq-private.jwk \
-  --stack stacks/aws-dynamodb.ts --org my-org --scope event:read --scope event:write --ttl 1h --subject ci)
+export SENTRY_AUTH_TOKEN=$(errtraq token mint --key errtraq-keys/errtraq-private.jwk \
+  --stack stack.ts --org my-org --scope event:read --scope event:write --ttl 1h --subject ci)
 ```
 
 Grants come from the token: an `org` claim (the organization slug) and a space separated `scope` claim of `event:read`,
@@ -47,22 +47,22 @@ A key file on a laptop or in a CI secret store can mint any organization and sco
 
 Create an ES256 (P-256) signing key:
 
-* AWS KMS: key spec `ECC_NIST_P256`, usage `SIGN_VERIFY`. The repository's `infra/modules/aws/kms-signing-key` module creates it and outputs the key ARN and the public key.
-* Cloud KMS: algorithm `EC_SIGN_P256_SHA256`, purpose `ASYMMETRIC_SIGN`. The `infra/modules/google/kms-signing-key` module creates the key ring and key and outputs the key version name (use version `1` or the version you pick) and the public key.
+* AWS KMS: key spec `ECC_NIST_P256`, usage `SIGN_VERIFY`. The [`kms-signing-key` module](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/kms-signing-key) creates it and outputs the key ARN and the public key.
+* Cloud KMS: algorithm `EC_SIGN_P256_SHA256`, purpose `ASYMMETRIC_SIGN`. The [`kms-signing-key` module](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/kms-signing-key) creates the key ring and key and outputs the key version name (use version `1` or the version you pick) and the public key.
 
 Print the public key as a JWK. Its `kid` is the key's thumbprint, and it is what goes into the issuer's `jwks`:
 
 ```sh
-pnpm exec errtraq keys public --signer aws-kms:arn:aws:kms:eu-west-1:123456789012:key/<key id>
-pnpm exec errtraq keys public --signer gcp-kms:projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
+errtraq keys public --signer aws-kms:arn:aws:kms:eu-west-1:123456789012:key/<key id>
+errtraq keys public --signer gcp-kms:projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
 ```
 
 Put the printed key set into the `errtraq` issuer's `jwks` exactly as for a key file, deploy, and mint with `--signer` in place of `--key`:
 
 ```sh
-export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token mint \
+export SENTRY_AUTH_TOKEN=$(errtraq token mint \
   --signer aws-kms:arn:aws:kms:eu-west-1:123456789012:key/<key id> \
-  --stack stacks/aws-dynamodb.ts --org my-org --scope event:read --ttl 1h --subject ci)
+  --stack stack.ts --org my-org --scope event:read --ttl 1h --subject ci)
 ```
 
 The same scopes, lifetime cap and `kid` rules apply as for a key file. Credentials are resolved the way the other operator commands do:

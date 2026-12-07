@@ -7,7 +7,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
-import { containsLocalPath } from "@moriyoshi/errtraq-core";
+import {
+  containsLocalPath,
+  type ResolvedStack,
+  resolveStack,
+} from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import loaded from "../../../stacks/cloudflare.js";
 import bootstrap from "../../../stacks/cloudflare-bootstrap.js";
@@ -17,6 +21,21 @@ import uiStack from "../../../stacks/cloudflare-ui.js";
 import { buildStack } from "./build.js";
 import { generateInfra } from "./infra.js";
 import { formatValidation } from "./validation.js";
+
+/** An unrendered UI shell: the two placeholders the deployment fills. */
+const UI_SHELL =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
+/** The stack with its UI taken from `directory`, a stand-in for the installed package. */
+function uiFrom(stack: ResolvedStack, directory: string): ResolvedStack {
+  const config = stack.platform.config as { ui?: object };
+  return resolveStack({
+    ...Object.fromEntries(Object.entries(stack)),
+    platform: {
+      ...stack.platform,
+      config: { ...config, ui: { ...config.ui, directory } },
+    },
+  } as ResolvedStack);
+}
 
 const repo = process.cwd();
 let temp: string;
@@ -172,10 +191,7 @@ describe("Cloudflare build", () => {
   it("copies the UI for the Workers upload without precompressed variants or the runtime manifest", async () => {
     const site = resolve(temp, "ui-src/packages/ui/dist");
     await mkdir(resolve(site, "assets"), { recursive: true });
-    await writeFile(
-      resolve(site, "index.html"),
-      "<!doctype html><title>x</title>",
-    );
+    await writeFile(resolve(site, "index.html"), UI_SHELL);
     // Large and repetitive: the build writes .br and .gz copies for the other platforms.
     await writeFile(
       resolve(site, "assets/app-1.js"),
@@ -183,7 +199,7 @@ describe("Cloudflare build", () => {
     );
     const build = resolve(temp, "cf-ui-build");
     const manifest = await buildStack(
-      uiStack,
+      uiFrom(uiStack, site),
       repo,
       build,
       resolve(temp, "ui-src/stacks/cloudflare-ui.ts"),
@@ -221,11 +237,15 @@ describe("Cloudflare build", () => {
     // The module finds <build>/ui/workers from the API artifact: ../cf-ui-build/api/index.mjs.
     expect(functions.api.artifact).toBe("../cf-ui-build/api/index.mjs");
     expect(functions.api.assets.run_worker_first).toEqual([
+      "/",
+      "/index.html",
       "/api",
       "/api/*",
       "/_errtraq/*",
     ]);
     expect(functions.ingest.assets).toBeUndefined();
+    // Terraform renders the shell from the settings the stack implies (ui-shell.tf).
+    expect(main.module.platform.ui_config).toEqual({ auth: "proxy" });
     expect(main.module.platform.api_cors_origins).toEqual([
       "https://ui.example.com",
     ]);

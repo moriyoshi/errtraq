@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-blob-r2-binding",
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {

@@ -1,0 +1,103 @@
+---
+title: Working on Errtraq
+description: Build and test Errtraq from a checkout of the repository.
+---
+
+Everything else in these docs works from your own project with the [packages installed](/docs/getting-started/installing).
+This page is for changing Errtraq itself, from a checkout of the
+[repository](https://github.com/moriyoshi/errtraq). The README and the
+[quality gate](https://github.com/moriyoshi/errtraq/blob/main/.agents-docs/QUALITY_GATE.md) on GitHub describe the
+workflow and the checks to run before a change is complete.
+
+## Set up the checkout
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Node.js `^22.18.0` or `>=23.6.0` and pnpm are required. The standard gate is `pnpm typecheck`, `pnpm lint` and
+`pnpm test`; the default `pnpm test` needs no network, daemon or cloud credentials. The opt-in lanes (`pnpm test:*`,
+`pnpm e2e:*`) start emulators or real servers and skip when the service is absent.
+
+## Check the local stack end to end
+
+These scripts run the SDK end-to-end test against the local stack:
+
+```sh
+pnpm e2e              # starts the local stack from source and sends events with a Sentry SDK
+pnpm e2e --bundle     # the same against the built bundle
+pnpm container:check  # builds the container image and runs the SDK e2e against it
+```
+
+`container:check` needs a Docker daemon that can mount the repository's ignored temporary workspace (with Colima, keep
+the repository under your home directory). It skips when Docker is unavailable; otherwise it builds the image and runs
+the e2e on a randomly assigned loopback port. To bump the image minor, update the tag in `packages/cli/src/build.ts`,
+update the Dockerfile assertion in `packages/cli/src/build.test.ts`, then run `pnpm container:check` and the quality
+gate. Builds default to `dist/<stack name>`, which is ignored by Git.
+
+## Emulate deployed UI stacks
+
+`pnpm emulate:aws-ui` runs the Lambda UI against winterbaume; add `--cdn` to exercise the CloudFront rewrite stand-in.
+`pnpm emulate:gcp-ui` runs the Cloud Run UI against local Firestore, Pub/Sub and GCS emulator containers; add `--iap` for
+a locally signed IAP stand-in. Add `--serve` to either command to keep it running and print the local URL, JWT and DSN.
+These local checks do not prove cloud IAM, TLS, cold starts or actual edge and IAP enforcement.
+
+## Verify the packaging
+
+`pnpm verify:packaging` packs every public package and exercises them from a throwaway project. It is opt-in and needs
+npm, the npm registry and Terraform.
+
+## Develop the web UI
+
+The UI is built with Vite from `packages/ui` and published prebuilt; users never build it, and a deployment's settings come
+from the stack. Only the Vite dev server reads the `VITE_ERRTRAQ_*` variables, to render the settings the stack would
+otherwise supply. `pnpm --filter @moriyoshi/errtraq-ui dev` starts the dev server (its
+`.env.development` points at the development issuer of `errtraq dev`), and `pnpm dev:local` runs
+`errtraq dev --stack stacks/local.ts --write-env .env.local`, which writes the DSN, the JWT and the development sign-in
+issuer to `.env.local` in the repository root (mode 0600, git-ignored, replaced on every run). The dev server and
+`pnpm seed:ui` read that file. For the development issuer itself, see [local development](/docs/web-ui/local-development).
+The fake GitHub and Google sign-in is below.
+
+## Emulated lanes
+
+The cloud lanes (`pnpm test:aws-emulated`, `pnpm test:gcp-emulated`, `pnpm test:cloudflare-emulated`,
+`pnpm test:k8s-emulated`, `pnpm infra:validate` and the rest listed in `package.json`) run against local emulators.
+Local S3 emulation uses winterbaume with path-style addressing. None of them proves IAM or edge behaviour on a real
+account.
+
+## Try the GitHub or Google sign-in locally
+
+To see how the sign-in flow and the signed-in UI render, run Errtraq with a fake GitHub or Google beside it:
+
+```sh
+pnpm dev:signin                      # fake GitHub
+pnpm dev:signin --provider google    # fake Google
+pnpm dev:signin --provider both      # both fakes, a button for each
+```
+
+The command builds the packages, then starts the fake provider, `errtraq dev` with the [`stacks/local-signin.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/local-signin.ts) stack with the
+token issuer's built-in sign-in, a few seeded issues, and the UI dev server (with hot reload) built to sign in through
+the issuer's `/signin`. It prints the UI address. `--port` sets the UI port (default 5173). Press Ctrl-C to stop
+everything. Nothing leaves your machine: no real GitHub or Google is contacted.
+
+With `--provider both` both fakes run at once and the stack carries both rules: the sign-in page shows "Sign in with
+GitHub" and "Sign in with Google".
+
+Pressing a sign-in button leads to a page titled "Fake GitHub — local development only" (or "Fake Google").
+Unlike the end-to-end test fakes, it does not approve at once: it lists accounts and you pick one, or press "Cancel" to
+get `access_denied` and see how the UI shows a failed sign-in.
+
+| Provider | Account | Result |
+| --- | --- | --- |
+| GitHub | `octo-member`, a member of `acme` | Signed in: the `githubOrg: "acme"` rule grants `event:read` and `event:write`. |
+| GitHub | `octo-outsider`, no organization | Denied by the rules. |
+| Google | `alice@example.com`, a Workspace account of `example.com` | Signed in: the `domain: "example.com"` rule grants `event:read` and `event:write`. |
+| Google | `bob@gmail.com`, a personal account | Denied: no `hd` claim. |
+| Google | `carol@example.com`, unverified address | Denied: no `hd` claim, and the email is not verified. |
+
+The fake signs anyone in and keeps its codes and tokens in memory, so it is for local rendering checks only. The secrets
+(client secret, sealing key, the issuer's signing key) are generated again on every run; the data directory is
+`.errtraq/dev-signin-<provider>/`, which is git-ignored. The setup is in
+[`scripts/dev-signin/`](https://github.com/moriyoshi/errtraq/tree/main/scripts/dev-signin) and
+`stacks/local-signin.ts`.

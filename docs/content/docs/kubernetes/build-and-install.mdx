@@ -6,7 +6,7 @@ description: Build the image, generate the chart values and install the release.
 ## Build
 
 ```sh
-pnpm exec errtraq build --stack stacks/kubernetes.ts
+errtraq build --stack stack.ts
 docker buildx build --platform linux/amd64,linux/arm64 --push \
   -t registry.example.com/errtraq/errtraq:<version> build/
 ```
@@ -20,16 +20,13 @@ itself.
 ## Generate the values
 
 ```sh
-pnpm exec errtraq infra generate --stack stacks/kubernetes.ts --image-digest sha256:<digest> --out release/
+errtraq infra generate --stack stack.ts --image-digest sha256:<digest> --out release/
 ```
 
 This writes `values.generated.yaml` and `README.md` and nothing else: no templates and no secret value. The values hold
 the image reference, one block per workload (command, replicas, autoscaling, resources, non-secret environment, the
 names of the secret keys it receives), the cron schedules, the bootstrap settings and the exposure. The README lists
 every Secret key, the workloads that receive it, and the install and rollback commands.
-
-In the Errtraq repository, `pnpm helm:check` runs the offline chart checks (lint and template rendering) without a
-cluster.
 
 ## Secrets
 
@@ -49,10 +46,13 @@ rendered values in the release Secret, so the chart and its schema refuse it whe
 ## Install
 
 ```sh
-helm upgrade --install errtraq oci://registry.example.com/charts/errtraq --version <chart version> \
+helm upgrade --install errtraq oci://ghcr.io/moriyoshi/charts/errtraq --version <errtraq version> \
   --namespace errtraq --create-namespace \
   -f release/values.generated.yaml -f cluster.values.yaml --wait --timeout 10m
 ```
+
+The chart is published with every release at the same version as the `@moriyoshi/errtraq-*` packages; install the
+version of the CLI that generated the values.
 
 `cluster.values.yaml` holds what only you know. At minimum, with NetworkPolicy on (the default):
 
@@ -66,7 +66,7 @@ networkPolicy:
 
 The chart has no wildcard default for this: it refuses to render without a source. Set `networkPolicy.enabled: false` to
 opt out, or `networkPolicy.egress.enabled: true` with `networkPolicy.egress.to` to restrict egress as well. The chart
-works from the chart directory (`infra/helm/errtraq`) the same way; it has its own version and `appVersion`.
+works from the chart directory ([`infra/helm/errtraq`](https://github.com/moriyoshi/errtraq/tree/main/infra/helm/errtraq) in the repository) the same way; it has its own version and `appVersion`.
 
 ## Public routes
 

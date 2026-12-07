@@ -43,6 +43,12 @@ variable "assets_directory" {
     error_message = "The UI manifest must be version 1 or 2 and list index.html."
   }
 }
+variable "index_html" {
+  type        = string
+  description = "The rendered shell uploaded as index.html in place of the file in assets_directory (whose settings placeholders are unfilled). Null uploads the file as it is."
+  default     = null
+}
+
 variable "price_class" {
   type        = string
   description = "CloudFront price class."

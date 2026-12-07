@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderUiShell } from "@moriyoshi/errtraq-core";
 import {
   MemoryActiveStore,
   MemoryBlobStore,
@@ -12,7 +13,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { create } from "./index.js";
 import { configSchema } from "./stack.js";
 
-const HTML = "<!doctype html><title>errtraq</title>";
+const HTML =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><title>errtraq</title><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
+/** The shell as the process renders it for a stack with `ui: {}`. */
+const SHELL = renderUiShell(HTML, { auth: "token" }).html;
 let dir: string;
 let ui: string;
 let outside: string;
@@ -67,7 +71,7 @@ beforeAll(async () => {
   await writeFile(join(dir, "sibling.txt"), "TOP-SECRET");
   await symlink(outside, join(ui, "escape"));
   await symlink(join(outside, "token.txt"), join(ui, "assets", "link.js"));
-  platform = start({ port: 0, uiDirectory: ui });
+  platform = start({ port: 0, ui: {} }, { ERRTRAQ_UI_DIR: ui });
   const server = await platform.start();
   base = `http://127.0.0.1:${server.port}`;
 });
@@ -82,7 +86,7 @@ describe("standalone UI hosting", () => {
   it("serves index.html at / with no-cache and the framing headers", async () => {
     const response = await fetch(`${base}/`);
     expect(response.status).toBe(200);
-    expect(await response.text()).toBe(HTML);
+    expect(await response.text()).toBe(SHELL);
     expect(response.headers.get("content-type")).toBe(
       "text/html; charset=utf-8",
     );
@@ -121,14 +125,14 @@ describe("standalone UI hosting", () => {
       headers: html,
     });
     expect(route.status).toBe(200);
-    expect(await route.text()).toBe(HTML);
+    expect(await route.text()).toBe(SHELL);
     expect(route.headers.get("cache-control")).toBe("no-cache");
     // The OIDC redirect URI is a client-side route, with the authorization response in the query.
     const callback = await fetch(`${base}/auth/callback?code=c&state=s`, {
       headers: html,
     });
     expect(callback.status).toBe(200);
-    expect(await callback.text()).toBe(HTML);
+    expect(await callback.text()).toBe(SHELL);
     // A missing script or stylesheet must stay a 404, not an HTML body.
     expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
     expect(
@@ -198,27 +202,37 @@ describe("standalone UI hosting", () => {
       expect(await response.text(), path).not.toContain("TOP-SECRET");
     }
   });
-  it("refuses a missing directory or one without index.html at start", async () => {
+  it("refuses a missing directory, one without index.html, or an unrendered-only shell at start", async () => {
     await expect(
-      start({ port: 0, uiDirectory: join(dir, "nowhere") }).start(),
+      start({ port: 0 }, { ERRTRAQ_UI_DIR: join(dir, "nowhere") }).start(),
     ).rejects.toThrow("not a directory");
     await expect(
-      start({ port: 0, uiDirectory: outside }).start(),
+      start({ port: 0 }, { ERRTRAQ_UI_DIR: outside }).start(),
     ).rejects.toThrow("no index.html");
+    const compiled = join(dir, "compiled");
+    await mkdir(compiled);
+    await writeFile(join(compiled, "index.html"), "<!doctype html>");
+    await expect(
+      start({ port: 0 }, { ERRTRAQ_UI_DIR: compiled }).start(),
+    ).rejects.toThrow("no settings placeholders");
   });
-  it("lets ERRTRAQ_UI_DIR override the setting and serves nothing without either", async () => {
-    const overridden = start(
-      { port: 0, uiDirectory: join(dir, "nowhere") },
+  it("renders the stack's settings into the shell once, and serves nothing without ERRTRAQ_UI_DIR", async () => {
+    const configured = start(
+      { port: 0, ui: { connectSrc: ["https://auth.example/token"] } },
       { ERRTRAQ_UI_DIR: ui },
     );
-    const server = await overridden.start();
+    const server = await configured.start();
     try {
       const response = await fetch(`http://127.0.0.1:${server.port}/x`, {
         headers: html,
       });
-      expect(await response.text()).toBe(HTML);
+      const text = await response.text();
+      expect(text).toContain("connect-src 'self' https://auth.example\"");
+      expect(text).toContain(
+        '{"auth":"token","connectSrc":["https://auth.example/token"]}',
+      );
     } finally {
-      await overridden.close();
+      await configured.close();
     }
     const plain = start({ port: 0 });
     const running = await plain.start();

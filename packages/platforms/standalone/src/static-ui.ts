@@ -63,8 +63,21 @@ export async function directoryUiReader(
 }
 /** The response for a request, or `undefined` when the UI does not serve this path. */
 export type UiHandler = (c: Context) => Promise<Response | undefined>;
-/** Serve a directory of built UI assets (rules: `createUiHandler` of `@moriyoshi/errtraq-http`). */
-export async function createUiHandler(directory: string): Promise<UiHandler> {
-  const handle = createHandler(await directoryUiReader(directory));
+/**
+ * Serve a directory of built UI assets (rules: `createUiHandler` of `@moriyoshi/errtraq-http`).
+ * `render` turns its `index.html` into the shell served in its place, once, here.
+ */
+export async function createUiHandler(
+  directory: string,
+  options: { render?: (template: string) => string } = {},
+): Promise<UiHandler> {
+  const reader = await directoryUiReader(directory);
+  const template = options.render && (await reader.read("index.html"));
+  const handle = createHandler(
+    reader,
+    template && options.render
+      ? { shell: options.render(new TextDecoder().decode(template.body)) }
+      : {},
+  );
   return (c) => handle(c.req.raw);
 }

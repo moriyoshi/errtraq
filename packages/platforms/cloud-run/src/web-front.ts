@@ -1,4 +1,5 @@
 import type { Logger } from "@moriyoshi/errtraq-core";
+import { UI_SHELL_ENV } from "@moriyoshi/errtraq-core/runtime";
 import type { UiHandler } from "@moriyoshi/errtraq-http";
 import { HEALTH_ROUTE, UI_DIR_ENV, WEB_API_URL_ENV } from "./stack.js";
 import { createDirectoryUiHandler } from "./ui-files.js";
@@ -134,7 +135,7 @@ export async function cloudRunWebFront(
   if (!directory) throw new Error(`${UI_DIR_ENV} is not set`);
   return createWebFrontHandler({
     apiUrl: environment[WEB_API_URL_ENV] ?? "",
-    ui: await createDirectoryUiHandler(directory),
+    ui: await createDirectoryUiHandler(directory, environment[UI_SHELL_ENV]),
     ...(logger ? { logger } : {}),
   });
 }

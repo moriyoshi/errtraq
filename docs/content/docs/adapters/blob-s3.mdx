@@ -31,7 +31,7 @@ blob: s3Blob({ maxEventRetentionDays: 90 }),
 | `overflowOrphanMarginDays` | integer 1 to 3650 | `7` | Days added to `maxEventRetentionDays` before orphaned overflow payloads expire. |
 | `requestTimeoutMs`, `overallTimeoutMs`, `bodyIdleTimeoutMs` | integer 1 to 300000 | adapter defaults | Time limits of one request, of a call with retries, and of an idle body stream. |
 
-The `s3` module for AWS (`infra/modules/aws/s3`) creates the bucket with lifecycle rules for the retentions above. It
+The `s3` module for AWS ([`infra/modules/aws/s3`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/s3)) creates the bucket with lifecycle rules for the retentions above. It
 outputs the bucket name, its ARN and one IAM policy document per capability. The functions receive the name as
 `ERRTRAQ_BLOB_BUCKET`.
 

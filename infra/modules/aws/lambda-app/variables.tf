@@ -296,6 +296,25 @@ variable "ui" {
     error_message = "ui.build_anchor must be a relative path."
   }
 }
+variable "ui_config" {
+  type        = any
+  description = "The web UI's settings (UiConfig in @moriyoshi/errtraq-core: auth, oidc or signin, proxyLogoutUrl, connectSrc) rendered into its index.html by ui-shell.tf. With ui, the API function serves the rendered shell from ERRTRAQ_UI_SHELL, or the static site uploads it as index.html."
+  default     = null
+  validation {
+    condition     = var.ui_config == null ? true : contains(["token", "proxy"], try(var.ui_config.auth, "")) && length(setsubtract(keys(var.ui_config), ["auth", "oidc", "signin", "proxyLogoutUrl", "apiBase", "connectSrc"])) == 0
+    error_message = "ui_config is the UI settings document: auth (token or proxy) and optionally oidc or signin, proxyLogoutUrl, apiBase and connectSrc."
+  }
+}
+variable "ui_shell_template_sha256" {
+  type        = string
+  description = "SHA-256 (base64) of the UI shell template (<build>/ui/site/index.html) that errtraq infra generate verified against the build's UI manifest. Required with ui_config: ui-shell.tf refuses a different template."
+  default     = null
+  validation {
+    condition     = var.ui_shell_template_sha256 == null ? true : can(regex("^[A-Za-z0-9+/]{43}=$", var.ui_shell_template_sha256))
+    error_message = "ui_shell_template_sha256 must be a base64 SHA-256 digest."
+  }
+}
+
 variable "alb" {
   type = object({
     listener_arn = string

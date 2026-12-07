@@ -6,7 +6,8 @@ description: Move old events to an Iceberg table in S3 Tables, the Lambda contai
 The archive tier moves events older than a project's retention from the active store to an Iceberg table and serves
 federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On AWS the table lives in an
 [S3 Tables](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables.html) table bucket that Errtraq provisions,
-and the engine is DuckDB inside a Lambda container image. The example is `stacks/aws-dynamodb-archive.ts`.
+and the engine is DuckDB inside a Lambda container image. The example is
+[`stacks/aws-dynamodb-archive.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb-archive.ts).
 
 <Callout type="warn">
 The S3 Tables policies and the commit behaviour against a real account are not fully proven (the table bucket TLS policy
@@ -94,8 +95,8 @@ same Terraform root. So:
 ### Build and generate
 
 ```sh
-pnpm exec errtraq build --stack stacks/aws-dynamodb-archive.ts
-pnpm exec errtraq infra generate --stack stacks/aws-dynamodb-archive.ts --allow-missing-artifacts
+errtraq build --stack stack.ts
+errtraq infra generate --stack stack.ts --allow-missing-artifacts
 ```
 
 `--allow-missing-artifacts` is not needed when the build output is present. See

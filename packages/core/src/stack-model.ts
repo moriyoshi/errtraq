@@ -345,12 +345,19 @@ export interface ArtifactRef {
   readonly [REF]: "artifact";
   readonly functionId: string;
 }
+/** Values of the build output that `errtraq infra generate` verified and pins in the root. */
+export type BuildValueName = "ui-shell-template-sha256";
+export interface BuildValueRef {
+  readonly [REF]: "build";
+  readonly name: BuildValueName;
+}
 export type InfraRef =
   | OutputRef
   | StackRef
   | EnvRef
   | VariableRef
   | ArtifactRef
+  | BuildValueRef
   | ConfigBindingRef;
 function hasTag(value: unknown, tag: InfraRef[typeof REF]): boolean {
   return (
@@ -370,6 +377,8 @@ export const isVariableRef = (value: unknown): value is VariableRef =>
   hasTag(value, "variable");
 export const isArtifactRef = (value: unknown): value is ArtifactRef =>
   hasTag(value, "artifact");
+export const isBuildValueRef = (value: unknown): value is BuildValueRef =>
+  hasTag(value, "build");
 export const isConfigBindingRef = (value: unknown): value is ConfigBindingRef =>
   hasTag(value, "config-binding");
 export const configBinding = (
@@ -385,10 +394,17 @@ export const isInfraRef = (value: unknown): value is InfraRef =>
   isEnvRef(value) ||
   isVariableRef(value) ||
   isArtifactRef(value) ||
+  isBuildValueRef(value) ||
   isConfigBindingRef(value);
 export const artifact = (functionId: string): ArtifactRef => ({
   [REF]: "artifact",
   functionId,
+});
+
+/** A build value (see `BuildValueName`), rendered from the verified build by `infra generate`. */
+export const buildValue = (name: BuildValueName): BuildValueRef => ({
+  [REF]: "build",
+  name,
 });
 
 export const out = (name: string, ...path: string[]): OutputRef => ({
@@ -475,6 +491,7 @@ export type InfraValue =
   | EnvRef
   | VariableRef
   | ArtifactRef
+  | BuildValueRef
   | ConfigBindingRef
   | InfraValue[]
   | { [key: string]: InfraValue };

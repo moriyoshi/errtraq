@@ -13,7 +13,8 @@ import { elasticacheKv } from "@moriyoshi/errtraq-kv-redis/elasticache/stack";
 import { memorydbKv } from "@moriyoshi/errtraq-kv-redis/memorydb/stack";
 ```
 
-The example stacks are:
+The example stacks, in the [`stacks/` directory](https://github.com/moriyoshi/errtraq/tree/main/stacks) of the
+repository, are:
 
 | | ElastiCache Serverless | MemoryDB |
 | --- | --- | --- |
@@ -79,9 +80,9 @@ kv: elasticacheKv({ // or memorydbKv
   when they are missing; it cannot check that they are the KV's own.
 - Both modules create a server security group (port 6379 from the listed function security groups only, never a CIDR)
   and an IAM-authenticated user. Then:
-  - **ElastiCache** (`infra/modules/aws/elasticache`): the serverless cache, a user group, and the disabled `default`
+  - **ElastiCache** ([`infra/modules/aws/elasticache`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/elasticache)): the serverless cache, a user group, and the disabled `default`
     user that a user group requires.
-  - **MemoryDB** (`infra/modules/aws/memorydb`): the cluster (TLS on, one shard with one replica of `db.t4g.small` by
+  - **MemoryDB** ([`infra/modules/aws/memorydb`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/memorydb)): the cluster (TLS on, one shard with one replica of `db.t4g.small` by
     default), a subnet group, and an ACL that lists the user. A cluster must have an ACL, and the built-in `open-access`
     ACL cannot be used with IAM users (verify).
 - The user's access string switches the user on, starts from `-@all` and allows `GET`, `SET`, `DEL`, `EVAL`, `INCRBY`
@@ -159,7 +160,8 @@ kv: elasticacheKv({ // or memorydbKv
   not charged to the `kv` selection): a role that
   needs a capability its entry lacks is rejected, with the role and the capability named, instead of failing at
   runtime with `NOPERM`. `write` includes `read`, since the write ACL includes `GET`. A role listed with more than it
-  needs only widens its own user. The check applies to a function that hosts exactly that role. The requirement rows are in `packages/core/src/stack-requirements.ts` (for example `api` writes the
+  needs only widens its own user. The check applies to a function that hosts exactly that role. The requirement rows are in
+[`packages/core/src/stack-requirements.ts`](https://github.com/moriyoshi/errtraq/blob/main/packages/core/src/stack-requirements.ts) (for example `api` writes the
   erasure suppression list only with `subjectIndex`, and `cron` or `archive` hosts the erasure worker that deletes).
 - It works for the `kv` slot and for `durableKv` alike: the users belong to the selection.
 - The module's `role_users` input creates one user per entry. A user id is `<name>-kv-<role>`, at most 40 characters in
@@ -201,5 +203,6 @@ A real account (ap-northeast-1, 2026-12-02) confirmed the access-string syntax, 
 signing scope and IAM authentication on both engines (ElastiCache Serverless Valkey 8.1, MemoryDB Valkey 7.3). A standalone
 client works on ElastiCache Serverless but gets `MOVED` on MemoryDB, which needs the cluster client. On MemoryDB, IAM is checked
 only at `AUTH`: an open connection keeps working after its policy changes (ElastiCache not tested). What is still unconfirmed is marked `(verify)` in
-`infra/modules/aws/elasticache/README.md` and `infra/modules/aws/memorydb/README.md`. Run `errtraq infra generate`, read
+the [ElastiCache](https://github.com/moriyoshi/errtraq/blob/main/infra/modules/aws/elasticache/README.md) and
+[MemoryDB](https://github.com/moriyoshi/errtraq/blob/main/infra/modules/aws/memorydb/README.md) module READMEs. Run `errtraq infra generate`, read
 the plan, and test an ingest request in a non-production account first.

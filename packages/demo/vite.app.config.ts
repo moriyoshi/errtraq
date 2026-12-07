@@ -5,8 +5,25 @@ import solid from "vite-plugin-solid";
 import { demoBase, devWithoutCsp, resolve } from "./vite.shared.ts";
 
 const base = demoBase();
-// The UI calls `${VITE_ERRTRAQ_API_BASE}/api/0/...`; the page's shim hands those to the backend.
-process.env.VITE_ERRTRAQ_API_BASE ??= base.replace(/\/+$/, "");
+
+/**
+ * The UI's settings: token mode, and its API under the demo base. The UI calls
+ * `<apiBase>/api/0/...` and the page's shim hands those to the in-page backend.
+ */
+function uiSettings(): Plugin {
+  return {
+    name: "errtraq-demo-ui-settings",
+    transformIndexHtml(html) {
+      return html.replace(
+        '"__ERRTRAQ_CONFIG__"',
+        JSON.stringify({
+          auth: "token",
+          apiBase: base.replace(/\/+$/, ""),
+        }).replace(/</g, "\\u003c"),
+      );
+    },
+  };
+}
 
 /** Static hosts serve `404.html` for unknown paths: the SPA shell answers deep links of the UI. */
 function spaFallback(): Plugin {
@@ -24,7 +41,7 @@ function spaFallback(): Plugin {
 export default defineConfig({
   root: resolvePath(import.meta.dirname, "app"),
   base: `${base}app/`,
-  plugins: [solid(), devWithoutCsp(), spaFallback()],
+  plugins: [solid(), devWithoutCsp(), uiSettings(), spaFallback()],
   resolve,
   build: {
     target: "es2022",

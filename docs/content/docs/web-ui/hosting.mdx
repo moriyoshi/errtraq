@@ -1,52 +1,85 @@
 ---
 title: Hosting
-description: Build the web UI and serve it from the API on every platform, with the serving rules, caching, compression and CORS for a UI on another origin.
+description: Serve the prebuilt web UI from the API on every platform, how its settings reach it, and the serving rules, caching and compression.
 ---
 
-The web UI is a static single-page app. The API serves it on the same origin as `/api/0/`, so a deployment needs no CORS
-and no second host. Build it, then point the stack at the output; `errtraq build` copies it into the artifact the
-platform deploys. How users sign in is fixed by the same build; see [signing in to the web UI](/docs/web-ui/signing-in).
+The web UI is one prebuilt static single-page app, published as `@moriyoshi/errtraq-ui` (its package holds only `dist/`).
+The API serves it on the same origin as `/api/0/`, so a deployment needs no CORS and no second host. There is nothing to
+build: install the package at the CLI's version, add `ui: {}` to the platform, and `errtraq build` copies the package's
+`dist/` into the artifact the platform deploys.
 
 ```sh
-pnpm --filter @moriyoshi/errtraq-ui build   # packages/ui/dist
+pnpm add -D @moriyoshi/errtraq-ui
 ```
+
+If the package is missing, `errtraq build` says so and names this command. A UI built elsewhere (a fork) is named with
+`ui.directory`.
+
+## Its settings are rendered once, from the stack
+
+The UI's `index.html` is a shell with two placeholders: a JSON data block for its settings and the `connect-src` of its
+content security policy. Whatever holds the values renders the shell once, and the servers send it as it is. How users
+sign in is implied by the stack ([UI settings](/docs/web-ui/build-settings), [signing in](/docs/web-ui/signing-in)).
+
+| Platform | Who renders the shell | Where it lives |
+| --- | --- | --- |
+| AWS Lambda | Terraform | The API function's `ERRTRAQ_UI_SHELL` environment variable (also behind an ALB). |
+| AWS CloudFront (`ui.cdn`) | Terraform | The uploaded `index.html` object. |
+| Cloud Run | Terraform | `ERRTRAQ_UI_SHELL` of the API service, or of the web front with `ui.service: "web"`. |
+| Cloudflare | Terraform | `ERRTRAQ_UI_SHELL` of the API Worker, which answers `/`, `/index.html` and navigations with it. |
+| Kubernetes | `errtraq infra generate` | The API workload's Helm values (literals only). Run `errtraq build` first, as before. |
+| Standalone (container or `errtraq dev`) | The process, at start | Memory, from its own stack. |
+
+So references in the UI's settings must be Terraform `variable()`s on AWS, Cloud Run and Cloudflare (never runtime
+`env()`), and literals on Kubernetes. On Lambda the shell counts toward the 4 KB environment limit; validation says so
+when a stack does not fit.
+
+Terraform reads the unrendered shell from the build (`<build>/ui/site/index.html`) when it plans. `errtraq infra
+generate` verifies the build against its manifest and writes the shell's hash into the generated root, and the plan
+stops if the file is any other: a build replaced or edited after `infra generate` would otherwise put a shell into
+service whose scripts the deployed function or image may not have. Run `errtraq build` and `errtraq infra generate`
+again, and on Cloud Run push the new image too. `errtraq build` refuses a shell that does not hold each placeholder
+exactly once.
+
+Container images do not depend on sign-in settings. Changing a sign-in setting is a stack change plus an apply (or a Helm
+upgrade), and the image digest stays the same, so one image can serve staging and production.
 
 ## Where each platform serves it
 
 | Platform | Setting | How the UI is served |
 | --- | --- | --- |
-| Standalone | `uiDirectory` or `ERRTRAQ_UI_DIR` | By the same HTTP server, at `/`. See [standalone](#standalone). |
-| AWS Lambda | `ui: { directory }` | By the API function, or from S3 behind CloudFront with `cdn: true`. See [web UI hosting](/docs/aws/build-and-generate#web-ui-hosting). |
-| Google Cloud | `ui: { directory }` on `cloudRun` | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
-| Cloudflare | `ui: { directory }` | As the static assets of the API Worker. See [the web UI on Cloudflare](/docs/cloudflare/ui). |
-| Kubernetes | `ui: { directory }` | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
+| Standalone | `ui: {}` | By the same HTTP server, at `/`. See [standalone](#standalone). |
+| AWS Lambda | `ui: {}` | By the API function, or from S3 behind CloudFront with `cdn: true`. See [web UI hosting](/docs/aws/build-and-generate#web-ui-hosting). |
+| Google Cloud | `ui: {}` on `cloudRun` | In the container image, served by the API service. See [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting). |
+| Cloudflare | `ui: {}` | From the API Worker. See [the web UI on Cloudflare](/docs/cloudflare/ui). |
+| Kubernetes | `ui: {}` | In the image at `/app/ui`; the Ingress routes `/` to the API. See [build and install](/docs/kubernetes/build-and-install). |
 
 On AWS Lambda and Cloud Run the API role must be in a function or service of its own, without ingest, and the platform
 refuses the stack otherwise (on Cloud Run the same holds for `iap`, `proxyAuth`, `oidc`, `issuers` and
-`apiCorsOrigins`). A relative `directory` resolves against the directory of the stack file, and an absolute path or an
-`env()` reference is safer.
+`apiCorsOrigins`). `ui.directory`, when you use it, resolves against the directory of the stack file.
 
 ## Standalone
 
-`errtraq dev` and the standalone container serve the UI from a directory. Name it with the platform setting
-`uiDirectory`, or the environment variable `ERRTRAQ_UI_DIR`. When both are set the variable wins, which is how the
-container image points at the copy it carries.
+`errtraq dev` and the standalone container serve the UI with the `ui` block of the stack. `errtraq dev` serves the
+installed package on its own origin, signed in through its development issuer; see
+[local development](/docs/web-ui/local-development). If the package is not installed, `errtraq dev` prints a note and runs
+without the UI.
 
-```sh
-ERRTRAQ_UI_DIR=packages/ui/dist ERRTRAQ_DATA_DIR=.errtraq node packages/cli/dist/bin.js dev --stack stacks/local.ts
+```ts
+// A stack that serves the installed UI.
+platform: standalone({ /* ... */ ui: {} }),
 ```
 
-`stacks/local.ts` sets no `uiDirectory`, so use the variable with it. In a stack of your own, write
-`uiDirectory: "/abs/path/to/dist"`. At run time a relative path resolves against the working directory. In
-`errtraq build` it resolves against the stack file's directory, so prefer an absolute path or an `env()` reference.
-
-The directory must exist and contain `index.html`. Otherwise the server refuses to start and names the directory.
+The process renders the shell once at start, from its own stack. The environment variable `ERRTRAQ_UI_DIR` names the
+files at run time and wins over the stack; it is how the container image points at the copy it carries. The directory must
+exist and contain `index.html`. Otherwise the server refuses to start and names the directory.
 
 ### The container
 
-When `errtraq build` sees a literal `uiDirectory` it copies the directory into `<build>/ui/site` and adds a
-`COPY --chown=node:node ui/site /app/ui` line to the generated Dockerfile, together with `ERRTRAQ_UI_DIR=/app/ui` in its
-`ENV` line. The container then serves the UI with no further setup (see [as a container](/docs/getting-started/local#as-a-container)).
+When the stack has a `ui` block, `errtraq build` copies the installed package's `dist/` (or `ui.directory`) into
+`<build>/ui/site` and adds a `COPY --chown=node:node ui/site /app/ui` line to the generated Dockerfile, together with
+`ERRTRAQ_UI_DIR=/app/ui` in its `ENV` line. The container then serves the UI with no further setup (see
+[as a container](/docs/getting-started/local#as-a-container)).
 
 The build refuses a directory that has no `index.html`, symbolic links or special files, file names outside
 letters, digits and `. _ ~ @ + = ,` and `-`, `.br` or `.gz` files (the names are reserved for the generated
@@ -84,25 +117,18 @@ Every response carries an `ETag`, and a matching `If-None-Match` gets 304.
 serves the UI (standalone, Lambda, Cloud Run and Kubernetes), the handler picks Brotli, then gzip, from the request's
 `Accept-Encoding`, and falls back to the identity file. A variant has its own `ETag`, `Content-Encoding` names it, and
 compressible files carry `Vary: Accept-Encoding`. The variants are listed in a manifest the server reads
-(`.errtraq-ui-manifest.json`, which is itself never served); a raw directory, such as `packages/ui/dist` itself, or a build that predates the variants
+(`.errtraq-ui-manifest.json`, which is itself never served); a raw directory, or a build that predates the variants,
 serves identity files, with a SHA-256 `ETag` computed from the file. CloudFront and Cloudflare receive identity files and
-compress at the edge.
+compress at the edge. The shell (`index.html`) is the rendered one and goes out as identity, since its bytes differ from
+the packaged file.
 
-## A UI on another origin
+## Other browser origins
 
-Hosting the UI elsewhere, for example on a static site host, needs two settings that go together:
-
-- Build the UI with `VITE_ERRTRAQ_API_BASE=https://api.example.com`. The build lists that origin in the page's
-  `connect-src`.
-- Set `apiCorsOrigins: ["https://ui.example.com"]` on the platform: exact origins, 1 to 20, no paths and no wildcards.
-  Standalone answers the preflight itself, allowing `GET`, `PUT`, `POST`, `DELETE` and `OPTIONS` and the `Authorization`,
-  `Content-Type` and `If-Match` headers. On AWS Lambda the setting goes into the API function URL's CORS block, so the API
-  must be in a function of its own.
-
-A cross-origin request that carries the Bearer token or `Content-Type: application/json` needs a CORS preflight. The UI's
-status changes also ask the browser to keep the request alive when the page closes (`fetch` with `keepalive`), and
-browsers differ in whether that works together with a preflight. The "Using it" section of `packages/ui/README.md` has
-the details; test the browsers your users have against a cross-origin deployment.
+The UI is always served by the API on its own origin; there is no supported way to host it elsewhere. `apiCorsOrigins`
+(1 to 20 exact origins, no paths and no wildcards) stays on the platforms for other browser clients that call the API from
+another origin. Standalone answers the preflight itself, allowing `GET`, `PUT`, `POST`, `DELETE` and `OPTIONS` and the
+`Authorization`, `Content-Type` and `If-Match` headers. On AWS Lambda the setting goes into the API function URL's CORS
+block, so the API must be in a function of its own.
 
 ## AWS Lambda notes
 
@@ -112,14 +138,17 @@ the details; test the browsers your users have against a cross-origin deployment
 - `cdn: true`, or any of `aliases`, `certificateArn`, `wafAclArn` and `priceClass`, serves the UI from a private S3 bucket
   behind CloudFront instead, which adds custom domains, TLS, WAF, edge caching and HTTP/3. `errtraq build` copies the
   files and a manifest to `<build>/ui`, and `errtraq infra generate` verifies the manifest against the files before
-  Terraform is written.
+  Terraform is written. Terraform uploads `index.html` rendered with your settings.
+- Without `cdn`, the rendered shell is in the API function's `ERRTRAQ_UI_SHELL` and counts toward Lambda's 4 KB
+  environment limit.
 - Parallel cold asset requests can start separate Lambda environments; CloudFront avoids that.
 - The ingest role must have a function URL of its own.
 
 ## Cloud Run notes
 
-`ui: { directory: "../packages/ui/dist" }` makes `errtraq build` copy the build into `<build>/ui` and the image carry it
-at `/app/ui`. The API service serves it through `ERRTRAQ_UI_DIR` with the same rules as standalone, on the same origin as
-`/api/0`. Nothing runs while idle, and no load balancer is involved. Sign in with a JWT (`issuers`), or with
+`ui: {}` makes `errtraq build` copy the UI into `<build>/ui` and the image carry it at `/app/ui`. The API service serves
+it through `ERRTRAQ_UI_DIR` with the same rules as standalone, on the same origin as `/api/0`, and sends the shell
+Terraform rendered into its `ERRTRAQ_UI_SHELL`. Nothing runs while idle, and no load balancer is involved. Sign in with a JWT (`issuers`), or with
 Identity-Aware Proxy enabled on the service; see [web UI hosting](/docs/gcp/build-and-push#web-ui-hosting) and
-`stacks/gcp-firestore-ui.ts`.
+[`stacks/gcp-firestore-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-ui.ts) (an example
+to adapt).

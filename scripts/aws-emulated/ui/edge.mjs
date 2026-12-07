@@ -3,8 +3,11 @@ import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
-/** Use the actual deployed CloudFront viewer-request function and build manifest. */
-export async function createEdgeRouter(build, apiOrigin) {
+/**
+ * Use the actual deployed CloudFront viewer-request function and build manifest. `shell` is the
+ * index.html object static-site uploads (rendered by ui-shell.tf) in place of the file.
+ */
+export async function createEdgeRouter(build, apiOrigin, shell) {
   const manifest = JSON.parse(
     await readFile(join(build, "ui/manifest.json"), "utf8"),
   );
@@ -66,7 +69,10 @@ export async function createEdgeRouter(build, apiOrigin) {
       res.writeHead(404).end();
       return;
     }
-    const data = await readFile(join(build, "ui/site", asset.path));
+    const data =
+      asset.path === "index.html" && shell !== undefined
+        ? Buffer.from(shell)
+        : await readFile(join(build, "ui/site", asset.path));
     res.writeHead(200, {
       "content-type": asset.contentType,
       "content-length": data.length,

@@ -139,11 +139,12 @@ describe("cloudRunWebFront", () => {
   afterEach(async () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
-  it("reads the UI directory and the API URL from the environment", async () => {
+  it("reads the UI directory, the rendered shell and the API URL from the environment", async () => {
     directory = await mkdtemp(join(tmpdir(), "errtraq-web-front-"));
-    await writeFile(join(directory, "index.html"), "<!doctype html>");
+    await writeFile(join(directory, "index.html"), "__ERRTRAQ_CONFIG__");
     const handler = await cloudRunWebFront({
       ERRTRAQ_UI_DIR: directory,
+      ERRTRAQ_UI_SHELL: "<!doctype html>",
       ERRTRAQ_WEB_API_URL: API,
     });
     const response = await handler(
@@ -158,7 +159,10 @@ describe("cloudRunWebFront", () => {
     directory = await mkdtemp(join(tmpdir(), "errtraq-web-front-"));
     await writeFile(join(directory, "index.html"), "<!doctype html>");
     await expect(
-      cloudRunWebFront({ ERRTRAQ_UI_DIR: directory }),
+      cloudRunWebFront({ ERRTRAQ_UI_DIR: directory, ERRTRAQ_UI_SHELL: "x" }),
     ).rejects.toThrow("Invalid web front API URL");
+    await expect(
+      cloudRunWebFront({ ERRTRAQ_UI_DIR: directory, ERRTRAQ_WEB_API_URL: API }),
+    ).rejects.toThrow("ERRTRAQ_UI_SHELL is not set");
   });
 });

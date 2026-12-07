@@ -42,7 +42,7 @@ A query the table has no index for is rejected, never scanned. See [issue search
 
 ## What the infra descriptor provisions
 
-The `dynamodb` module for AWS (`infra/modules/aws/dynamodb`, purpose `store`) creates the table. It outputs the table name,
+The `dynamodb` module for AWS ([`infra/modules/aws/dynamodb`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/dynamodb), purpose `store`) creates the table. It outputs the table name,
 its ARN and one IAM policy document per capability. The descriptor delivers the table name to the functions as the
 environment binding `ERRTRAQ_STORE_TABLE`.
 

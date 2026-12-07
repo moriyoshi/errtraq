@@ -393,16 +393,22 @@ run "custom_domain_needs_a_us_east_1_certificate" {
 run "web_ui_served_by_lambda" {
   command = apply
   variables {
-    name           = "test-ui-lambda"
-    ui             = { build_anchor = "tests/ui-build/api/bundle.zip" }
-    tags           = {}
-    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
-    queue_triggers = {}
-    cron_triggers  = {}
+    name                     = "test-ui-lambda"
+    ui                       = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    ui_config                = { auth = "token", signin = { publicUrl = "https://issuer.example.com", clientId = "errtraq-ui" } }
+    ui_shell_template_sha256 = "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE="
+    tags                     = {}
+    functions                = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers           = {}
+    cron_triggers            = {}
   }
   assert {
     condition     = length(module.static_site) == 0 && output.ui_domain_name == output.api_url && output.ui_bucket_name == "" && output.ui_distribution_id == ""
     error_message = "Lambda-hosted UI must use the API URL without CDN resources."
+  }
+  assert {
+    condition     = aws_lambda_function.function["api"].environment[0].variables.ERRTRAQ_UI_SHELL == "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'self' https://issuer.example.com\"><script type=\"application/json\" id=\"errtraq-config\">{\"auth\":\"token\",\"oidc\":{\"clientId\":\"errtraq-ui\",\"issuer\":\"https://issuer.example.com/signin\"}}</script>\n"
+    error_message = "The API function must carry the shell rendered with the UI settings."
   }
 }
 run "no_web_ui_by_default" {
@@ -1159,4 +1165,46 @@ run "alb_cannot_serve_the_cdn_ui" {
     cron_triggers  = {}
   }
   expect_failures = [var.ui]
+}
+run "web_ui_refuses_a_template_other_than_the_verified_one" {
+  command = plan
+  variables {
+    name                     = "test-ui-lambda"
+    ui                       = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    ui_config                = { auth = "token" }
+    ui_shell_template_sha256 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    tags                     = {}
+    functions                = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers           = {}
+    cron_triggers            = {}
+  }
+  expect_failures = [terraform_data.ui_shell]
+}
+run "web_ui_refuses_a_template_without_the_verified_hash" {
+  command = plan
+  variables {
+    name                     = "test-ui-lambda"
+    ui                       = { build_anchor = "tests/ui-build/api/bundle.zip" }
+    ui_config                = { auth = "token" }
+    ui_shell_template_sha256 = null
+    tags                     = {}
+    functions                = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers           = {}
+    cron_triggers            = {}
+  }
+  expect_failures = [terraform_data.ui_shell]
+}
+run "web_ui_refuses_a_template_with_a_placeholder_twice" {
+  command = plan
+  variables {
+    name                     = "test-ui-lambda"
+    ui                       = { build_anchor = "tests/ui-build-twice/api/bundle.zip" }
+    ui_config                = { auth = "token" }
+    ui_shell_template_sha256 = "EEXAWTw6Fh/O4xTvUU23Z0cGgPoK1zKN5jnd3LwB4LY="
+    tags                     = {}
+    functions                = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers           = {}
+    cron_triggers            = {}
+  }
+  expect_failures = [terraform_data.ui_shell]
 }

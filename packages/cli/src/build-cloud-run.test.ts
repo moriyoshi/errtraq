@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import {
   containsLocalPath,
+  type ResolvedStack,
   resolveStack,
   variable,
 } from "@moriyoshi/errtraq-core";
@@ -17,6 +18,21 @@ import uiStack from "../../../stacks/gcp-firestore-ui.js";
 import webStack from "../../../stacks/gcp-firestore-web.js";
 import { buildStack, cloudRunDockerfile } from "./build.js";
 import { CLOUD_RUN_ARTIFACT, generateInfra } from "./infra.js";
+
+/** An unrendered UI shell: the two placeholders the deployment fills. */
+const UI_SHELL =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
+/** The stack with its UI taken from `directory`, a stand-in for the installed package. */
+function uiFrom(stack: ResolvedStack, directory: string): ResolvedStack {
+  const config = stack.platform.config as { ui?: object };
+  return resolveStack({
+    ...Object.fromEntries(Object.entries(stack)),
+    platform: {
+      ...stack.platform,
+      config: { ...config, ui: { ...config.ui, directory } },
+    },
+  } as ResolvedStack);
+}
 
 vi.hoisted(() => {
   // The example stack has no default project or region; set them before it is imported.
@@ -70,14 +86,11 @@ describe("Cloud Run build", () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
     const site = resolve(temp, "ui-src/packages/ui/dist");
     await mkdir(resolve(site, "assets"), { recursive: true });
-    await writeFile(
-      resolve(site, "index.html"),
-      "<!doctype html><title>x</title>",
-    );
+    await writeFile(resolve(site, "index.html"), UI_SHELL);
     await writeFile(resolve(site, "assets/app-1.js"), "export {};");
     const output = resolve(temp, "gcp-ui");
     const manifest = await buildStack(
-      uiStack,
+      uiFrom(uiStack, site),
       repo,
       output,
       resolve(temp, "ui-src/stacks/gcp-firestore-ui.ts"),
@@ -100,14 +113,11 @@ describe("Cloud Run build", () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
     const site = resolve(temp, "web-src/packages/ui/dist");
     await mkdir(resolve(site, "assets"), { recursive: true });
-    await writeFile(
-      resolve(site, "index.html"),
-      "<!doctype html><title>web</title>",
-    );
+    await writeFile(resolve(site, "index.html"), UI_SHELL);
     await writeFile(resolve(site, "assets/app-1.js"), "export {};");
     const output = resolve(temp, "gcp-web");
     const manifest = await buildStack(
-      webStack,
+      uiFrom(webStack, site),
       repo,
       output,
       resolve(temp, "web-src/stacks/gcp-firestore-web.ts"),
@@ -140,6 +150,8 @@ describe("Cloud Run build", () => {
         PORT: String(port),
         ERRTRAQ_HOST: "127.0.0.1",
         ERRTRAQ_UI_DIR: resolve(output, "ui/site"),
+        // As Terraform renders it (ui-shell.tf); the front sends it as it is.
+        ERRTRAQ_UI_SHELL: "<!doctype html><title>web</title>",
         ERRTRAQ_WEB_API_URL: `http://127.0.0.1:${typeof apiAddress === "object" && apiAddress ? apiAddress.port : 0}`,
         PATH: process.env.PATH ?? "",
       },

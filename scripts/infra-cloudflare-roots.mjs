@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,8 +35,9 @@ export const cloudflareFixtures = {
   // its binding, with nodejs_compat, on every Worker that holds the store.
   "cloudflare-hyperdrive": await load("cloudflare-hyperdrive.ts"),
 };
-// The sign-in, CORS and UI-hash variables are compared by name (their values are JSON and a hash).
-const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_ISSUER_CONFIG"]`;
+// The sign-in, CORS, UI-hash and UI-shell variables are compared by name (their values are JSON,
+// a hash and the rendered page; the shell's bytes are pinned by ui-shell-parity.test.ts).
+const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_UI_SHELL", "ERRTRAQ_ISSUER_CONFIG"]`;
 const probe = `
 output "test_bindings" {
   value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" || b.type == "hyperdrive" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
@@ -111,6 +113,9 @@ run "generated_root" {
   }
 }
 `;
+/** The unrendered shell of the fixture build copy (ui/site/index.html), which ui-shell.tf reads. */
+const UI_SHELL_TEMPLATE =
+  '<!doctype html><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>\n';
 export function prepareCloudflareRoot(parent, name, version) {
   const stack = cloudflareFixtures[name];
   if (!stack)
@@ -125,6 +130,9 @@ export function prepareCloudflareRoot(parent, name, version) {
   mkdirSync(resolve(target, "artifacts"), { recursive: true });
   // `errtraq build` writes the upload directory next to the function directories.
   if (stack.platform.config.ui) {
+    // The unrendered shell, which ui-shell.tf reads, beside the upload directory.
+    mkdirSync(resolve(target, "ui/site"), { recursive: true });
+    writeFileSync(resolve(target, "ui/site/index.html"), UI_SHELL_TEMPLATE);
     mkdirSync(resolve(target, "ui/workers/assets"), { recursive: true });
     writeFileSync(
       resolve(target, "ui/workers/index.html"),
@@ -148,6 +156,12 @@ export function prepareCloudflareRoot(parent, name, version) {
     modulesDirectory: modules,
     generationEnv: {},
     artifactPaths,
+    // The hash errtraq infra generate pins from the verified build (ui-shell.tf checks the file).
+    buildValues: {
+      "ui-shell-template-sha256": createHash("sha256")
+        .update(UI_SHELL_TEMPLATE)
+        .digest("base64"),
+    },
   };
   const generated = generate(stack, options);
   if (generated.kind !== "terraform") throw new Error(generated.reason);
@@ -197,9 +211,6 @@ export function prepareCloudflareRoot(parent, name, version) {
           "plain_text",
           render(config.logLevel, "platform"),
         ],
-        ...(fn.http.includes("api") && config.ui
-          ? [["ASSETS", "assets", ""]]
-          : []),
         ...((fn.http.includes("api") || fn.roles.includes("notifier")) &&
         config.publicApiUrl
           ? [
@@ -325,7 +336,7 @@ export function prepareCloudflareRoot(parent, name, version) {
             ? ["ERRTRAQ_API_CORS_ORIGINS"]
             : []),
           ...(fn.http.includes("api") && config.ui
-            ? ["ERRTRAQ_UI_ASSETS_SHA256"]
+            ? ["ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_UI_SHELL"]
             : []),
           ...(fn.roles.includes("issuer") ? ["ERRTRAQ_ISSUER_CONFIG"] : []),
         ].sort(),
@@ -338,7 +349,7 @@ export function prepareCloudflareRoot(parent, name, version) {
           fn.id,
           {
             directory: "./ui/workers",
-            first: ["/api", "/api/*", "/_errtraq/*"],
+            first: ["/", "/index.html", "/api", "/api/*", "/_errtraq/*"],
             not_found: "none",
             headers: UI_ASSET_HEADERS,
           },

@@ -84,12 +84,34 @@ export function parseAcceptEncoding(header: string | null | undefined): {
   };
 }
 /**
+ * The reader with `index.html` replaced by a rendered shell (identity only: the precompressed
+ * variants on disk are of the unrendered file).
+ */
+function withShell(reader: UiFileReader, shell: string): UiFileReader {
+  const body = new TextEncoder().encode(shell) as Uint8Array<ArrayBuffer>;
+  return {
+    read: (path, encoding) =>
+      path === "index.html"
+        ? Promise.resolve(
+            encoding ? undefined : { body, size: body.byteLength },
+          )
+        : reader.read(path, encoding),
+  };
+}
+
+/**
  * Serve built UI assets: real files as they are, and any other `GET` that is not an API path and
  * accepts `text/html` as `index.html` (single-page-app routes). `/api/**` never falls back, so an
  * unknown API route keeps its own 404. Dot segments, NUL and backslashes are refused here; the
- * reader refuses what resolves outside its root.
+ * reader refuses what resolves outside its root. `shell` is the rendered `index.html` (see
+ * `renderUiShell` in core), sent as it is in place of the file.
  */
-export function createUiHandler(reader: UiFileReader): UiHandler {
+export function createUiHandler(
+  source: UiFileReader,
+  options: { shell?: string } = {},
+): UiHandler {
+  const reader =
+    options.shell === undefined ? source : withShell(source, options.shell);
   async function respond(
     request: Request,
     path: string,

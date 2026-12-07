@@ -1,7 +1,17 @@
 import { resolveTerraformValue } from "../../aws-emulated/ui/environment.mjs";
 
-/** Reproduce cloud-run-app's function and API environment merge from its generated inputs. */
-export function cloudRunEnvironment(platform, id, outputs, projectNumber) {
+/**
+ * Reproduce cloud-run-app's function and API environment merge from its generated inputs.
+ * `uiShell` is what the module's ui-shell.tf renders into ERRTRAQ_UI_SHELL (the caller renders it
+ * with `renderUiShell`, which a test keeps byte-identical to the module).
+ */
+export function cloudRunEnvironment(
+  platform,
+  id,
+  outputs,
+  projectNumber,
+  uiShell,
+) {
   const fn = platform.functions[id];
   if (!fn) throw new Error(`Missing generated function ${id}`);
   const result = {};
@@ -41,6 +51,9 @@ export function cloudRunEnvironment(platform, id, outputs, projectNumber) {
       }
       result.ERRTRAQ_AUTH_CONFIG = JSON.stringify(auth);
     }
+    // The API service serves the UI unless a web front does.
+    if (platform.ui_config && !platform.web && uiShell !== undefined)
+      result.ERRTRAQ_UI_SHELL = uiShell;
   }
   return result;
 }

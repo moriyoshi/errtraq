@@ -13,9 +13,10 @@ const iapMember = requiredEnv("ERRTRAQ_GCP_OPERATOR_MEMBER");
 
 /**
  * The Firestore stack with the web UI served by the API service itself, behind Identity-Aware Proxy
- * enabled directly on that service (no load balancer, so nothing costs anything while idle). Build
- * the UI first (`pnpm --filter @moriyoshi/errtraq-ui build`); `errtraq build` copies it into the
- * image, and only the API service reads it. The ingest service stays public for DSN clients.
+ * enabled directly on that service (no load balancer, so nothing costs anything while idle).
+ * `errtraq build` copies the installed @moriyoshi/errtraq-ui into the image (in this repository,
+ * `pnpm --filter @moriyoshi/errtraq-ui build` first), and only the API service reads it. The ingest
+ * service stays public for DSN clients.
  *
  * Without IAP, drop `iap` and `proxyAuth` and sign in with `issuers` (an IdP that issues JWTs, or errtraq-signed JWTs from `errtraq token mint`):
  * the UI and the API are one origin either way, so no CORS is needed.
@@ -51,8 +52,9 @@ export default defineStack({
     projectId,
     region,
     image: variable(IMAGE_VARIABLE),
-    // Relative to this file; the build copy, not this directory, is what the image carries.
-    ui: { directory: "../packages/ui/dist" },
+    // The installed @moriyoshi/errtraq-ui; the image carries the build copy, and Terraform renders
+    // its shell from the stack.
+    ui: {},
     publicIngestUrl: variable("ingest_public_url"),
     publicApiUrl: variable("api_public_url"),
     // The audience defaults to the IAP audience of the API service.

@@ -167,6 +167,10 @@ it("maps the generated module input to Miniflare Workers and the assets of the A
           `build/${id}/index.mjs`,
         ]),
       ),
+      buildValues: {
+        "ui-shell-template-sha256":
+          "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+      },
     });
     if (generated.kind !== "terraform") throw new Error("Expected Terraform");
     const platform = JSON.parse(generated.files["main.tf.json"]).module
@@ -190,6 +194,7 @@ it("maps the generated module input to Miniflare Workers and the assets of the A
       scripts,
       source,
       resolve(temp, "assets"),
+      "<!doctype html><title>rendered</title>",
     );
     const byName = Object.fromEntries(
       workers.map((worker) => [worker.name, worker]),
@@ -197,15 +202,23 @@ it("maps the generated module input to Miniflare Workers and the assets of the A
     // The Worker with assets is first: it is Miniflare's HTTP entry (the router).
     expect(workers[0].name).toBe("api");
     expect(byName.api.assets).toMatchObject({
-      binding: "ASSETS",
       routerConfig: {
         has_user_worker: true,
-        static_routing: { user_worker: ["/api", "/api/*", "/_errtraq/*"] },
+        static_routing: {
+          user_worker: ["/", "/index.html", "/api", "/api/*", "/_errtraq/*"],
+        },
       },
       assetConfig: { not_found_handling: "none" },
     });
-    for (const id of ["ingest", "consumer", "cron", "bootstrap"])
+    expect(byName.api.bindings.ERRTRAQ_UI_SHELL).toBe(
+      "<!doctype html><title>rendered</title>",
+    );
+    // Behind Access the UI is in proxy mode; the module renders the shell from this.
+    expect(platform.ui_config).toEqual({ auth: "proxy" });
+    for (const id of ["ingest", "consumer", "cron", "bootstrap"]) {
       expect(byName[id].assets).toBeUndefined();
+      expect(byName[id].bindings).not.toHaveProperty("ERRTRAQ_UI_SHELL");
+    }
     expect(
       readFileSync(resolve(temp, "assets/api/_headers"), "utf8"),
     ).toContain("frame-ancestors 'none'");

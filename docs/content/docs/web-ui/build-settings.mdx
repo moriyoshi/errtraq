@@ -1,100 +1,111 @@
 ---
-title: Build settings
-description: The VITE_ERRTRAQ_* variables that fix the web UI's sign-in, API origin and content security policy when it is built.
+title: UI settings
+description: The platform's ui block, what the stack implies for the web UI's sign-in, and the settings document the UI reads.
 ---
 
-The web UI reads its sign-in settings from `VITE_ERRTRAQ_*` variables when it is built
-(`pnpm --filter @moriyoshi/errtraq-ui build`). One build has one mode and there is no runtime switch. Set the variables in
-the environment of the build, or in an env file Vite reads.
+The web UI is one prebuilt set of static files, `@moriyoshi/errtraq-ui`. Nothing about your deployment is compiled into
+it. Its `index.html` carries a placeholder for its settings, and whatever deploys the UI fills that placeholder once from
+your stack. You never build the UI, and you set no environment variables for it. How the shell reaches each platform is on
+[hosting the web UI](/docs/web-ui/hosting).
 
-The build and the stack must be a pair. See [which UI build goes with which stack](/docs/web-ui/signing-in#which-ui-build-goes-with-which-stack);
-hosting is covered in [Hosting the web UI](/docs/web-ui/hosting).
-
-## Settings
-
-| Variable | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `VITE_ERRTRAQ_AUTH` | `token` or `proxy` | `token` | The mode. Any other value fails the build. |
-| `VITE_ERRTRAQ_OIDC_ISSUER` | URL | unset | The issuer exactly as its discovery document reports it. Unset means no single sign-on: the sign-in page takes a pasted JWT. Ignored in proxy mode. Added to the CSP `connect-src`. |
-| `VITE_ERRTRAQ_OIDC_CLIENT_ID` | string | unset | The public (secret-less) client id. Required when an issuer is set; the build fails without it. |
-| `VITE_ERRTRAQ_OIDC_SCOPES` | space-separated scopes | `openid email profile` | Scopes requested at the provider. Not Errtraq scopes. |
-| `VITE_ERRTRAQ_OIDC_TOKEN` | `access` or `id` | `access` | Which token is sent as the Bearer token. Any other value fails. |
-| `VITE_ERRTRAQ_OIDC_CONNECT_SRC` | origins, space or comma separated | none | Extra origins for `connect-src`, such as a token endpoint on another host. |
-| `VITE_ERRTRAQ_PROXY_LOGOUT_URL` | URL | none | Proxy mode: where "Sign out" goes. The button is hidden when unset. |
-| `VITE_ERRTRAQ_API_BASE` | origin | same origin | An API on another origin. Added to `connect-src`. The stack then needs [`apiCorsOrigins`](#cors-for-another-origin). |
-
-The content security policy is written into `index.html` at build time, so the page has no inline script or style. A
-value that is not a valid origin fails the build.
-
-## Token mode
-
-The default. The UI sends a Bearer JWT.
-
-- With the OIDC variables, the sign-in page offers single sign-on with Authorization Code and PKCE (S256). Register
-  `<ui origin>/auth/callback` as the redirect URI and `<ui origin>/login` as the post-logout URI, and create a public client.
-- Without them, the page takes a pasted JWT, for example from `errtraq token mint`.
-- The token lives in `sessionStorage` and dies with the tab. There are no refresh tokens: on expiry or a 401 the UI
-  returns to the sign-in page.
-
-Minimal build for an external provider:
+Install the package at the CLI's version:
 
 ```sh
-VITE_ERRTRAQ_OIDC_ISSUER=https://login.example.com/ \
-VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui \
-pnpm --filter @moriyoshi/errtraq-ui build
+pnpm add -D @moriyoshi/errtraq-ui
 ```
 
-| Sign-in | Issuer variable | Client id variable | Stack |
-| --- | --- | --- | --- |
-| An external provider | its issuer URL | its SPA client | [`issuers`](/docs/auth/issuers) entry with the provider's `issuer`, `audience` and `grants` |
-| The built-in sign-in | `<tokenIssuer.publicUrl>/signin` | `tokenIssuer.signin.clientId` | [`tokenIssuer.signin`](/docs/web-ui/built-in-sign-in) |
-| `errtraq dev` | the development issuer | `errtraq-dev` | written by `errtraq dev --write-env`, see [local development](/docs/web-ui/local-development) |
-| Pasted JWT | unset | unset | `issuers` with the `errtraq` preset |
+## What the stack implies
 
-Provider-specific advice (Cognito's `connect-src` and `client_id` audience, Entra's `access` token, Keycloak's mappers)
-is in [your OpenID provider](/docs/web-ui/openid-providers).
+You describe sign-in in the stack, once, and the UI follows. There is nothing to keep paired.
 
-## Proxy mode
-
-`VITE_ERRTRAQ_AUTH=proxy`. There is no sign-in page and no token. The identity-aware proxy authenticates the user, and the
-UI sends the proxy's session cookie to the same origin. Writes carry `X-Errtraq-Csrf: 1`. On a 401 the page reloads once
-so the proxy can sign in; a second 401 within a minute shows an error instead of looping. The stack needs
-[`proxyAuth`](/docs/auth/proxy-auth).
-
-```sh
-VITE_ERRTRAQ_AUTH=proxy \
-VITE_ERRTRAQ_PROXY_LOGOUT_URL=https://myteam.cloudflareaccess.com/cdn-cgi/access/logout \
-pnpm --filter @moriyoshi/errtraq-ui build
-```
-
-## CORS for another origin
-
-By default the API serves the UI on its own origin and calls `/api/0/` with relative URLs, so no CORS is needed. For a UI
-on another origin, build with `VITE_ERRTRAQ_API_BASE` set to the API origin and list the UI's origin in the platform's
-`apiCorsOrigins`.
-
-| Setting | Type | Notes |
-| --- | --- | --- |
-| `apiCorsOrigins` | list of 1 to 20 exact origins | Scheme, host and optional port, no path, no wildcard. Absent means no CORS headers. Needs the `api` role exposed over HTTP. On the cloud platforms it may be a `variable` reference. |
-
-## Per platform
-
-| Platform | How the build is used |
+| The stack has | The UI does |
 | --- | --- |
-| Standalone | `uiDirectory` (or `ERRTRAQ_UI_DIR`) is served at `/`. |
-| AWS Lambda | `ui` serves it from the API function or, with `cdn`, from S3 behind CloudFront. |
-| Cloud Run | In the container image. |
-| Cloudflare | As the static assets of the API Worker. |
-| Kubernetes | In the image at `/app/ui`. |
+| `proxyAuth` | Proxy mode: no sign-in page, the proxy's session cookie goes along. `ui.proxyLogoutUrl` sets where "Sign out" goes. See [behind a proxy](/docs/web-ui/behind-a-proxy). |
+| `tokenIssuer.signin` | Token mode with single sign-on against `<tokenIssuer.publicUrl>/signin`, as the client `tokenIssuer.signin.clientId`. See [built-in sign-in](/docs/web-ui/built-in-sign-in). |
+| `ui.oidc` | Token mode with single sign-on at that OpenID provider. See [your OpenID provider](/docs/web-ui/openid-providers). |
+| none of them | Token mode: the sign-in page takes a pasted JWT, for example from `errtraq token mint`. |
 
-The variables are baked into the build on every platform; changing one means building the UI again. See
-[hosting the web UI](/docs/web-ui/hosting) for the links.
+Combinations that cannot sign in are validation errors, so `errtraq validate` and `errtraq build` refuse them instead of
+the browser getting 401:
+
+- `ui.oidc` together with `proxyAuth` (behind a proxy the UI has no sign-in of its own).
+- `ui.oidc` together with `tokenIssuer.signin` (the UI already signs in through the built-in sign-in).
+- `ui.proxyLogoutUrl` without `proxyAuth`.
+- A literal `ui.oidc.issuer` that is not in `issuers`: the API would refuse the tokens the UI signs in with.
+
+## The ui block
+
+Every platform takes `ui` in its config (on standalone, the same block). `ui: {}` serves the installed prebuilt UI.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `directory` | path | A UI built elsewhere (a fork), relative to the stack file. Absent, the installed `@moriyoshi/errtraq-ui` package's `dist/`. |
+| `oidc` | `{ issuer, clientId, scopes?, token? }` | Single sign-on with an OpenID provider other than the built-in sign-in. `issuer` is exactly what the provider's discovery document reports and `clientId` is a public (secret-less) client. `scopes` are requested at the provider, space separated (default `openid email profile`; they are not Errtraq scopes). `token` is `access` (default) or `id`: which token is sent as the Bearer token. The issuer must also be in `issuers`. |
+| `proxyLogoutUrl` | URL | Proxy mode only: the proxy's own sign-out URL. Without it "Sign out" is hidden. |
+| `connectSrc` | list of 1 to 10 URLs | Extra origins the page may call, added to the content security policy's `connect-src`. For example the token endpoint of a provider on another host, such as Cognito's pool domain. |
+
+The platform adds its own hosting options beside these: on AWS Lambda `cdn`, `aliases`, `certificateArn`, `wafAclArn` and
+`priceClass`; on Cloud Run `service`, `publicUrl` and `settings`. They are on each platform's page.
+
+`issuer`, `clientId`, `proxyLogoutUrl` and the `connectSrc` entries may be configuration references. On AWS Lambda, Cloud
+Run and Cloudflare they must be Terraform `variable()`s, never runtime `env()`: Terraform renders the shell. On Kubernetes
+they must be literals, because Helm values hold literals.
+
+```ts
+// Single sign-on with an external provider.
+ui: {
+  oidc: { issuer: "https://login.example.com/", clientId: "errtraq-ui" },
+},
+issuers: [{ issuer: "https://login.example.com/", audience: "errtraq", grants: [/* ... */] }],
+```
+
+```ts
+// Behind a proxy: proxyAuth implies proxy mode.
+ui: { proxyLogoutUrl: "https://myteam.cloudflareaccess.com/cdn-cgi/access/logout" },
+proxyAuth: { kind: "signed", preset: "cloudflare-access", /* ... */ },
+```
+
+Provider-specific advice (Cognito's `connectSrc` and `client_id` audience, Entra's `access` token, Keycloak's mappers) is
+in [your OpenID provider](/docs/web-ui/openid-providers).
+
+## The settings document
+
+The settings are one JSON document in a data element of `index.html`, not a script, so the page keeps its content
+security policy (`script-src 'self'`, no inline script):
+
+```html
+<script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>
+```
+
+The renderer replaces the placeholder string with the document, and replaces `__ERRTRAQ_CONNECT_SRC__` in the policy's
+`connect-src 'self' __ERRTRAQ_CONNECT_SRC__` with the origins of the issuer and `connectSrc`. You do not write the
+document yourself unless you serve the UI some other way; its shape is:
+
+```ts
+{
+  auth: "token" | "proxy",
+  oidc?: { issuer: string, clientId: string, scopes?: string, token?: "access" | "id" },
+  proxyLogoutUrl?: string,
+  apiBase?: string,
+  connectSrc?: string[],
+}
+```
+
+`apiBase` is an API on another origin, which is not something a stack sets: the UI is served by the API on one origin and
+calls `/api/0/` with relative URLs, so no CORS is needed. `apiCorsOrigins` stays for other browser clients.
+
+## When a setting changes
+
+Changing a sign-in setting is a stack change followed by an apply (on Kubernetes, a Helm upgrade). The bundles and the
+container image are unchanged and keep their digest, so one image can serve staging and production with different
+sign-in. Nothing is rebuilt.
 
 ## Errors you will see
 
 | Message | Cause |
 | --- | --- |
-| `VITE_ERRTRAQ_AUTH must be token or proxy` | |
-| `VITE_ERRTRAQ_OIDC_CLIENT_ID is required with an issuer` | An issuer without a client id. |
-| `VITE_ERRTRAQ_OIDC_TOKEN must be access or id` | |
-| `401` on every call | The build and the stack are not a pair: a proxy-mode UI against a stack with only `issuers`, or a token UI whose provider is not in `issuers`. Nothing checks this at build time. |
+| `ui.oidc cannot be combined with proxyAuth` | The UI behind a proxy has no sign-in of its own. Drop `ui.oidc`. |
+| `ui.oidc cannot be combined with tokenIssuer.signin` | Choose one: the built-in sign-in or another provider. |
+| `ui.proxyLogoutUrl needs proxyAuth` | Only a UI behind a proxy signs out through it. |
+| `ui.oidc.issuer ... is not in issuers` | Add the provider to `issuers` with its `audience` and `grants`. |
+| `401` on every call | The provider's tokens do not satisfy the stack's `issuers` entry (audience, grants), or, behind a proxy, `proxyAuth` has no grant for the person. See [troubleshooting](/docs/auth/identity-aware-proxies#troubleshooting). |

@@ -68,6 +68,7 @@ import {
   UI_SITE_DIRECTORY,
   verifyUiAssets,
 } from "./ui-build.js";
+import { locateUiDist } from "./ui-package.js";
 
 /**
  * A Worker with `nodejs_compat` loads CommonJS dependencies (mysql2) that `require` Node.js
@@ -339,23 +340,17 @@ export async function buildStack(
         await rm(join(output, entry), { recursive: true });
   }
   const conditions = (await isErrtraqWorkspace(repo)) ? ["development"] : [];
-  // The web UI is a build input like the bundles: Terraform (AWS) or the container image
-  // (standalone) reads this copy, never the source directory.
-  const uiSource =
-    stack.platform.manifest.id === "aws-lambda"
-      ? (stack.platform.config as { ui?: { directory: string } }).ui?.directory
-      : stack.platform.manifest.id === "cloud-run"
-        ? (stack.platform.config as { ui?: { directory: string } }).ui
-            ?.directory
-        : stack.platform.manifest.id === "cloudflare"
-          ? (stack.platform.config as { ui?: { directory: string } }).ui
-              ?.directory
-          : stack.platform.manifest.id === "kubernetes"
-            ? (stack.platform.config as { ui?: { directory: string } }).ui
-                ?.directory
-            : stack.platform.manifest.id === "standalone"
-              ? (stack.platform.config as { uiDirectory?: unknown }).uiDirectory
-              : undefined;
+  // The web UI is a build input like the bundles: Terraform or the container image reads this
+  // copy, never the source directory. It is the installed prebuilt package unless the stack names
+  // a directory (a UI built elsewhere); its shell stays unrendered here, for the deployment to fill.
+  const uiBlock = (
+    stack.platform.config as { ui?: { directory?: string } | undefined }
+  ).ui;
+  const uiSource = uiBlock
+    ? uiBlock.directory === undefined
+      ? locateUiDist(dirname(stackFile))
+      : resolve(dirname(stackFile), uiBlock.directory)
+    : undefined;
   const awsUi =
     stack.platform.manifest.id === "aws-lambda"
       ? (
@@ -370,11 +365,8 @@ export async function buildStack(
           }
         ).ui
       : undefined;
-  if (typeof uiSource === "string") {
-    const built = await buildUiAssets(
-      resolve(dirname(stackFile), uiSource),
-      output,
-    );
+  if (uiSource !== undefined) {
+    const built = await buildUiAssets(uiSource, output);
     if (awsUi && !uiServedByCdn(awsUi)) {
       // Behind an ALB the response must fit the load balancer's 1 MB envelope after base64.
       const alb = (stack.platform.config as { alb?: unknown }).alb;
@@ -463,7 +455,7 @@ export async function buildStack(
           : "createHandler, createDirectoryUiHandler";
       const bootstrapOptions = `{stackName:${JSON.stringify(stack.name)},store:adapters.store,kv:adapters.durableKv??adapters.store.kv,vault:awsBootstrapVault(process.env),secretName:bootstrapSecretName(process.env),...${JSON.stringify(bootstrapRetentionPolicy(stack))},rateRejection:plan.rateRejection,logger}`;
       entry = `${imports}\n${indexImport}${engineImport}import { constructDeployedPlan, createLevelLogger, env, variable } from "@moriyoshi/errtraq-core/runtime";\nimport { ${handlerImports}, createSecretsManagerSource, lambdaAwsCredentials, lambdaAuthSettings, lambdaIngestUrl, lambdaPublicApiUrl, lambdaRateLimit, retryableInitialization } from "@moriyoshi/errtraq-platform-aws-lambda/handler";\nconst plan=${sourceValue(plan)}; const modules={${modules}}; const kinds=${JSON.stringify(kinds)}; const logger=createLevelLogger(process.env.ERRTRAQ_LOG_LEVEL,console);\nconst secretSource=createSecretsManagerSource({environment:process.env});
-const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : issuerFn ? "createIssuerHandler({signer:adapters.signer,config:process.env.ERRTRAQ_ISSUER_CONFIG,logger})" : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,stackArchive:plan.archive===true,subjectIndex:plan.subjectIndex,${indexOption}alerts:plan.alerts,secretSource,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui"),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
+const getHandler=retryableInitialization(async()=>{ const built=await constructDeployedPlan(plan,process.env, async (name)=>{ if(!Object.hasOwn(modules,name)) throw new Error("Unknown module "+name); return modules[name]; }, logger, secretSource${engineBindings}); try { const adapters=Object.fromEntries(Object.entries(kinds).map(([kind,path])=>[kind,built.instances.get(path)])); return ${bootstrapFn ? `createBootstrapHandler(${bootstrapOptions})` : issuerFn ? "createIssuerHandler({signer:adapters.signer,config:process.env.ERRTRAQ_ISSUER_CONFIG,logger})" : `createHandler({roles:${JSON.stringify(fn.roles)},http:${JSON.stringify(fn.http)},recordMode:plan.recordMode,rateRejection:plan.rateRejection,rateLimit:lambdaRateLimit(process.env.ERRTRAQ_INGEST_RATE_LIMIT),ingestUrl:lambdaIngestUrl(process.env.ERRTRAQ_PUBLIC_INGEST_URL),publicApiUrl:lambdaPublicApiUrl(process.env.ERRTRAQ_PUBLIC_API_URL),auth:lambdaAuthSettings(process.env.ERRTRAQ_AUTH_CONFIG),archiveRetentionDays:plan.archiveRetentionDays,stackArchive:plan.archive===true,subjectIndex:plan.subjectIndex,${indexOption}alerts:plan.alerts,secretSource,archiveInvocationTimeoutMs:${archiveTimeoutMs},${lambdaUi ? 'ui:await createDirectoryUiHandler(process.env.LAMBDA_TASK_ROOT + "/ui",process.env.ERRTRAQ_UI_SHELL),' : ""}adapters,logger})`}; } catch(error) { try { await built.close(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Handler creation and cleanup failed"); } throw error; } });\nexport async function handler(event){return (await getHandler())(event);}\n`;
     } else if (stack.platform.manifest.id === "cloud-run") {
       const plan = deployedPlan(stack, fn.id);
       const specs = [

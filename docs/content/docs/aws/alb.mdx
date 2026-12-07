@@ -9,7 +9,7 @@ request; the API verifies that assertion with the `aws-alb` [`proxyAuth`](/docs/
 Ingest never goes through the load balancer: Sentry SDKs cannot sign in at an ALB, and envelopes can be larger than the
 about 1 MiB a Lambda target accepts. Ingest keeps its function URL.
 
-`stacks/aws-dynamodb-alb-ui.ts` is a complete example with the Cognito variant.
+[`stacks/aws-dynamodb-alb-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb-alb-ui.ts) is a complete example with the Cognito variant.
 
 <Callout type="warn">
   All four modes have run against a real load balancer: Cognito and OIDC sign-in (headers, the assertion's `exp` and
@@ -42,11 +42,11 @@ The module refuses a listener that is not HTTPS, because the sign-in actions wor
 
 ## The four modes
 
-| Mode | `alb.auth` | Rules Errtraq adds | Secret | UI build |
+| Mode | `alb.auth` | Rules Errtraq adds | Secret | UI mode |
 | --- | --- | --- | --- | --- |
-| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | two, with `authenticate-cognito` | none in Errtraq (the app client still needs its own secret) | `VITE_ERRTRAQ_AUTH=proxy` |
-| OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | two, with `authenticate-oidc` | the client secret, in Terraform state (see below) | `VITE_ERRTRAQ_AUTH=proxy` |
-| Forward only | `"none"` | one, a forward and nothing else | none | the token build (the default) |
+| Cognito | `{ cognito: { userPoolArn, clientId, domain } }` | two, with `authenticate-cognito` | none in Errtraq (the app client still needs its own secret) | proxy (`proxyAuth`) |
+| OIDC | `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }` | two, with `authenticate-oidc` | the client secret, in Terraform state (see below) | proxy (`proxyAuth`) |
+| Forward only | `"none"` | one, a forward and nothing else | none | token (no `proxyAuth`) |
 | Your own rule | omitted | none; you forward to the `alb_target_group_arn` output | none in Terraform | whichever your rule implies |
 
 **When to pick forward only.** The load balancer is the front door but does not sign anyone in: users and CLIs sign in
@@ -79,7 +79,7 @@ awsLambda({
     kind: "signed",
     grants: [{ claim: "sub", value: "<user id>", org: "errtraq", scopes: ["event:read", "event:write"] }],
   },
-  ui: { directory: "../packages/ui/dist" },
+  ui: {},
 })
 ```
 
@@ -198,13 +198,14 @@ setting) and does **not** forward it to the target: a real run showed only `AWSA
 header. Nothing in Errtraq depends on that cookie, and nothing should: the API reads the signed `x-amzn-oidc-data`
 header, not a cookie. The two rules share one cookie, so a session that works for a page also works for the API rule.
 
-## Building the UI in proxy mode
+## The UI in proxy mode
 
-The browser signs in at the load balancer, so build the UI for the proxy sign-in, then run `errtraq build`:
+The browser signs in at the load balancer. `proxyAuth` in the stack puts the UI in proxy mode, and Terraform renders its
+settings into the API function's `ERRTRAQ_UI_SHELL` variable (counted against Lambda's 4 KB environment limit); there is
+nothing to build. Run `errtraq build` as usual:
 
 ```sh
-VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
-pnpm exec errtraq build --stack stacks/aws-dynamodb-alb-ui.ts
+errtraq build --stack stack.ts
 ```
 
 The proxy-mode UI sends no token; when a call answers 401 (an expired session, thanks to [the API rule](#the-two-rules))
@@ -212,8 +213,7 @@ or fails with a network error or an unreadable redirect, it navigates once to th
 loads). That is a top-level navigation the catch-all rule redirects to sign-in, and the page is never answered from a
 cache (`index.html` is `no-cache`). Several calls failing together start one navigation. If the next page still gets a
 401 within a minute, an error asks you to reload manually. For the forward-only and own-rule modes
-with JWT sign-in, build the UI in token mode (no `VITE_ERRTRAQ_AUTH`). See [signing in to the web UI](/docs/web-ui/signing-in) for the pairing of
-UI builds and stack settings.
+with JWT sign-in, leave `proxyAuth` out and the UI is in token mode. See [signing in to the web UI](/docs/web-ui/signing-in#what-the-stack-implies) for what each stack setting gives the UI.
 
 ## Outputs
 

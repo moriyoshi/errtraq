@@ -17,8 +17,10 @@ export function resolveTerraformValue(value, label, outputs) {
 }
 
 /** Resolve the exact environment inputs of the generated lambda-app module. Unknown Terraform
- * expressions are rejected rather than accidentally sending a request to a real service. */
-export function functionEnvironment(platform, id, outputs) {
+ * expressions are rejected rather than accidentally sending a request to a real service.
+ * `uiShell` is what the module's ui-shell.tf renders into ERRTRAQ_UI_SHELL for a function-served
+ * UI (the caller renders it with `renderUiShell`, which a test keeps byte-identical). */
+export function functionEnvironment(platform, id, outputs, uiShell) {
   const fn = platform.functions[id];
   if (!fn) throw new Error(`Missing generated function ${id}`);
   const result = {};
@@ -46,6 +48,8 @@ export function functionEnvironment(platform, id, outputs) {
         "public_api_url",
         outputs,
       );
+    if (platform.ui && !platform.ui.cdn && uiShell !== undefined)
+      result.ERRTRAQ_UI_SHELL = uiShell;
   }
   return result;
 }

@@ -3,23 +3,27 @@ title: The web UI
 description: Serve the web UI from the API Worker as static assets, on the same origin as the API.
 ---
 
-Set `ui: { directory }` on `cloudflare(...)`, with the path of the built UI relative to the stack file. `errtraq build`
-copies the UI next to the bundles and Terraform uploads it as the API Worker's static assets, so the UI and the API share
-one origin and need no CORS. The `api` role must be in a Worker of its own (the `split` setting). Build the UI first:
+Set `ui: {}` on `cloudflare(...)`, with `@moriyoshi/errtraq-ui` installed (`pnpm add -D @moriyoshi/errtraq-ui`).
+`errtraq build` copies the prebuilt UI next to the bundles and Terraform uploads it as the API Worker's static assets, so
+the UI and the API share one origin and need no CORS. The `api` role must be in a Worker of its own (the `split`
+setting). There is nothing to build:
 
 ```sh
-VITE_ERRTRAQ_AUTH=proxy pnpm --filter @moriyoshi/errtraq-ui build
-pnpm exec errtraq build --stack stacks/cloudflare-ui.ts
+errtraq build --stack stack.ts
 ```
 
-`stacks/cloudflare-ui.ts` is the example. Cloudflare serves a file request from the assets without running the Worker,
-so asset requests are not billed as Worker invocations. A changed UI file with an unchanged bundle is picked up because
-the module hashes the asset directory (and the provider also tracks the directory itself).
+[`stacks/cloudflare-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-ui.ts) is the example to
+adapt. Terraform renders the UI's settings, as the stack implies them, into the API Worker's `ERRTRAQ_UI_SHELL` variable.
+The Worker runs first for `/`, `/index.html` and page navigations and answers them with that shell; Cloudflare serves
+the other files (the hashed scripts and styles) from the assets without running the Worker, so those requests are not
+billed as Worker invocations. References in the UI settings must be Terraform `variable()`s. A changed UI file with an
+unchanged bundle is picked up because the module hashes the asset directory (and the provider also tracks the directory
+itself).
 
 ## Signing in
 
-The example signs users in through Cloudflare Access, which is why it builds the UI with `VITE_ERRTRAQ_AUTH=proxy`. That
-build must be paired with `proxyAuth` in the stack; see [signing in to the web UI](/docs/web-ui/signing-in) and
+The example signs users in through Cloudflare Access: `proxyAuth` in the stack puts the UI in proxy mode, and
+`ui.proxyLogoutUrl` is the Access logout URL; see [signing in to the web UI](/docs/web-ui/signing-in) and
 [signing in to the API](/docs/auth). The Access setup is on [Cloudflare Access](/docs/cloudflare/access).
 
 If you serve the UI from a different origin, list every browser origin in `apiCorsOrigins`. See

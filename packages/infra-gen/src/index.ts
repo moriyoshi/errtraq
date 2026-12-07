@@ -1,8 +1,10 @@
 import {
+  type BuildValueName,
   deriveDeployment,
   escapeTerraformLiteral,
   type InfraValue,
   isArtifactRef,
+  isBuildValueRef,
   isConfigBindingRef,
   isEnvRef,
   isInfraRef,
@@ -26,6 +28,8 @@ export interface GenerateOptions {
   generationEnv: Readonly<Record<string, string | undefined>>;
   /** Per-function ZIP paths relative to the generated Terraform root. */
   artifactPaths: Readonly<Record<string, string | undefined>>;
+  /** Values of the verified build (see `BuildValueName`) that platform inputs reference. */
+  buildValues?: Readonly<Partial<Record<BuildValueName, string>>>;
 }
 export type ModuleSourceMode =
   | { mode: "relative" }
@@ -277,6 +281,14 @@ export function renderInfraValue(
           `Artifact path for ${current.functionId} must be relative and POSIX`,
         );
       return escapeTerraformLiteral(path);
+    }
+    if (isBuildValueRef(current)) {
+      const value = options.buildValues?.[current.name];
+      if (value === undefined)
+        throw new Error(
+          `Missing build value ${current.name}; run errtraq build first`,
+        );
+      return escapeTerraformLiteral(value);
     }
     return Object.fromEntries(
       Object.entries(current).map(([key, item]) => [

@@ -17,7 +17,8 @@ store: mysql({
 
 This is the MySQL counterpart of [Cloud SQL for PostgreSQL](/docs/gcp/cloud-sql); read that page for the model. Errtraq
 does not create the instance: it must exist, MySQL 8.4 or later, with the `cloudsql_iam_authentication` flag on, in the
-project you deploy to. `stacks/gcp-cloudsql-mysql.ts` is the example.
+project you deploy to. [`stacks/gcp-cloudsql-mysql.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-cloudsql-mysql.ts) is the
+example.
 
 ## Identity and privileges
 
@@ -44,7 +45,7 @@ instance.
 Not yet proven against a real Cloud SQL instance: the user naming rule, that the server accepts the clear-password plugin
 on the Cloud Run socket, and that the built-in administrator can grant on the database with `GRANT OPTION`.
 
-With a password URI per role instead (`mysql({ mode: "secret", secret, roleUsers })`, `stacks/gcp-mysql-roles.ts`), every
+With a password URI per role instead (`mysql({ mode: "secret", secret, roleUsers })`, [`stacks/gcp-mysql-roles.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-mysql-roles.ts)), every
 service holds, and may access in Secret Manager, only its own `mysql://user:password@host/database` secret; the owner's
 reaches the bootstrap service alone, which creates the users and grants them. The rules (privileges the owner needs,
 passwords set at creation only) are in [private MySQL](/docs/aws/private-mysql#password-secrets-one-per-role). Cloud Run

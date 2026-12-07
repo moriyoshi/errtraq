@@ -47,7 +47,7 @@ import {
 import { Hono } from "hono";
 import { checkDeadLetters, type DeadLetterBinding } from "./dead-letters.js";
 import { HEALTH_ROUTE } from "./stack.js";
-import { type AssetsBinding, uiShell } from "./ui-assets.js";
+import { uiShell } from "./ui-assets.js";
 
 /** The subset of a Workers `MessageBatch` the queue adapter's bridge reads and acts on. */
 export interface QueueBatchLike {
@@ -146,11 +146,11 @@ export interface HandlerOptions {
   /** Exact origins allowed to call `/api/0/*` from a browser; a Worker has no URL-level CORS. */
   cors?: { origins: string[] };
   /**
-   * The `ASSETS` binding of the API Worker's static assets (the web UI). Files are answered by
-   * Cloudflare before this Worker runs; a navigation to an application route that matches no file
-   * gets the shell from here (see `uiShell`). Never served for `/api` or `/_errtraq`.
+   * The web UI's rendered shell (ERRTRAQ_UI_SHELL) on the Worker with its static assets. Files are
+   * answered by Cloudflare before this Worker runs; `/` and a navigation to an application route
+   * that matches no file get this (see `uiShell`). Never served for `/api` or `/_errtraq`.
    */
-  assets?: AssetsBinding;
+  uiShell?: string;
   /** Fetches the keys of a `jwksUri` issuer or proxy (the Worker's own `fetch`); a test injects one. */
   authFetch?: FetchLike;
   clock?: Clock;
@@ -356,8 +356,8 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
     );
   }
   // Last among the routes: the API, the ingest app and health win over the shell.
-  if (options.http.includes("api") && options.assets)
-    app.get("*", uiShell(options.assets));
+  if (options.http.includes("api") && options.uiShell !== undefined)
+    app.get("*", uiShell(options.uiShell));
   // D6: the archive role hosts the per-project worker, which also supplies the lease discipline of
   // the housekeeping and erasure jobs. Its budget is the invocation it runs in (a queue consumer
   // or a scheduled run), never the 30 s of a request.

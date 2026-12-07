@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-cli",
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
@@ -28,7 +29,7 @@
     }
   },
   "bin": {
-    "errtraq": "./dist/bin.js"
+    "errtraq": "./dist/errtraq.js"
   },
   "files": [
     "dist"
@@ -67,12 +68,19 @@
     "pg": "8.16.3"
   },
   "peerDependencies": {
-    "@moriyoshi/errtraq-core": "workspace:^"
+    "@moriyoshi/errtraq-core": "workspace:^",
+    "@moriyoshi/errtraq-ui": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@moriyoshi/errtraq-ui": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@moriyoshi/errtraq-core": "workspace:*",
     "@moriyoshi/errtraq-testing": "workspace:*",
-    "@types/pg": "8.15.6"
+    "@types/pg": "8.15.6",
+    "@moriyoshi/errtraq-ui": "workspace:*"
   },
   "repository": {
     "type": "git",

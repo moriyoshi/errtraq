@@ -5,21 +5,26 @@ description: Sign in to the web UI with Cognito, Entra ID, Auth0, Keycloak or an
 
 In token mode the UI signs people in with Authorization Code and PKCE against an OpenID provider you already run, and
 sends the token it gets to the API. The API accepts it when the stack lists the provider in
-[`issuers`](/docs/auth/issuers). Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID`
-([build settings](/docs/web-ui/build-settings#token-mode)); how the flow works is on [signing in](/docs/web-ui/signing-in#token-mode).
+[`issuers`](/docs/auth/issuers). Tell the UI about the provider in the stack with `ui.oidc` (`issuer` and `clientId`, and
+optionally `scopes` and `token`); the issuer must also be in `issuers`. The UI needs no build for it
+([UI settings](/docs/web-ui/build-settings)); how the flow works is on [signing in](/docs/web-ui/signing-in#token-mode).
+
+```ts
+ui: { oidc: { issuer: "https://login.example.com/", clientId: "errtraq-ui" } },
+issuers: [{ issuer: "https://login.example.com/", audience: "errtraq", grants: [/* ... */] }],
+```
+
+On AWS, Cloud Run and Cloudflare the values in `ui.oidc` that are references must be Terraform `variable()`s.
 
 Create a public client (no client secret) with `<origin>/auth/callback` as the redirect URI and `<origin>/login` as the
 post-logout URI. Each recipe lists the matching `issuers` settings for the stack.
-
-Create a public client, with the redirect URI and post-logout URI above. Each recipe lists the matching `issuers`
-settings for the stack.
 
 ## Cognito
 
 - Create a user pool app client without a secret, with "Authorization code grant" and the scopes `openid email profile`.
 - The issuer is `https://cognito-idp.<region>.amazonaws.com/<pool-id>`.
-- The token endpoint is on the pool domain, so set `VITE_ERRTRAQ_OIDC_CONNECT_SRC` to
-  `https://<domain>.auth.<region>.amazoncognito.com`.
+- The token endpoint is on the pool domain, so add it to `ui.connectSrc`:
+  `connectSrc: ["https://<domain>.auth.<region>.amazoncognito.com"]`.
 - Access tokens carry `client_id`, no `aud`, and `token_use: "access"`. In the stack, set `audienceClaim: "client_id"`,
   `audience` to the client ID and `tokenUse: { claim: "token_use", value: "access" }`, and write group grants on
   `cognito:groups`.
@@ -30,7 +35,7 @@ settings for the stack.
 
 - Register a "Single-page application" platform with the redirect URI.
 - Use the v2.0 issuer `https://login.microsoftonline.com/<tenant-id>/v2.0` and an application ID URI as the API
-  `audience`: expose an API scope and request it in `VITE_ERRTRAQ_OIDC_SCOPES`. Send the `access` token.
+  `audience`: expose an API scope and request it in `ui.oidc.scopes`. Send the `access` token.
 
 ## Auth0
 

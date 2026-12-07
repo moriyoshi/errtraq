@@ -22,8 +22,14 @@ import {
   type PlatformManifest,
   type PlatformSelection,
   rawAuthSettings,
+  renderUiShell,
+  resolveUiConfig,
   type StackConfig,
   tokenIssuerProblem,
+  UI_SHELL_ENV,
+  uiBlockFields,
+  uiConfigOf,
+  uiConfigProblem,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -310,8 +316,12 @@ export const configSchema = z
     publicIngestUrl: ingestPublicUrl.optional(),
     publicApiUrl: apiPublicOrigin.optional(),
     apiCorsOrigins: z.array(corsOrigin).min(1).max(20).optional(),
-    /** Serve the built web UI (a directory relative to the stack file) from the api role. */
-    ui: z.strictObject({ directory: z.string().min(1) }).optional(),
+    /**
+     * Serve the web UI from the api role. `infra generate` renders its shell with the settings the
+     * stack implies (`uiConfigOf`; literals only) into the API workload's ERRTRAQ_UI_SHELL value,
+     * from the UI copy of the build the image was made from.
+     */
+    ui: z.strictObject(uiBlockFields).optional(),
     /** OIDC Bearer JWT sign-in, literals only (a values file holds no references). */
     issuers: z.custom<AuthSettingsInput["issuers"]>(Array.isArray).optional(),
     /** Identity asserted by a proxy in front of the API: signed assertions only. */
@@ -453,6 +463,15 @@ export const configSchema = z
       issue(
         "Unsigned identity headers are not supported on Kubernetes yet: use a signed assertion preset",
       );
+    if (config.ui) {
+      const { value } = withoutReferences(config.ui);
+      if (JSON.stringify(value) !== JSON.stringify(config.ui))
+        issue(
+          "Variable and environment references are not supported in ui on Kubernetes: a values file holds literals",
+        );
+      const ui = uiConfigProblem(config);
+      if (ui) issue(ui);
+    }
     if (
       config.ui &&
       (!config.http.includes("api") || !config.roles.includes("api"))
@@ -791,7 +810,10 @@ export const ARCHIVE_TMP_SIZE_LIMIT = "1Gi";
 function workloadInputs(
   fn: DeploymentFunction<RoleSettings>,
   config: Resolved,
-  stack: Pick<StackConfig, "variables" | "subjectIndex" | "alerts" | "archive">,
+  stack: Pick<
+    StackConfig,
+    "variables" | "subjectIndex" | "alerts" | "archive"
+  > & { uiShellTemplate?: string },
 ): { workload: WorkloadInputs; secretNotes: Record<string, string> } {
   const s = fn.settings;
   const http = fn.http.filter((name) => fn.roles.includes(name));
@@ -818,7 +840,15 @@ function workloadInputs(
       env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
     if (config.apiCorsOrigins)
       env[API_CORS_ORIGINS_ENV] = JSON.stringify(config.apiCorsOrigins);
-    if (config.ui) env[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
+    if (config.ui) {
+      env[UI_DIR_ENV] = UI_IMAGE_DIRECTORY;
+      // Rendered here, once: the pod sends it as it is.
+      if (stack.uiShellTemplate !== undefined)
+        env[UI_SHELL_ENV] = renderUiShell(
+          stack.uiShellTemplate,
+          resolveUiConfig(uiConfigOf(config)),
+        ).html;
+    }
   }
   if (fn.roles.includes("issuer")) {
     const { policy, tls } = splitIssuerSettings(
@@ -999,6 +1029,8 @@ export function valuesInputs(
     "variables" | "subjectIndex" | "archive" | "alerts"
   > & {
     name?: string;
+    /** The build's unrendered `ui/site/index.html`; without it no shell is rendered. */
+    uiShellTemplate?: string;
   },
 ): Record<string, InfraValue> {
   const config = configSchema.parse(input);

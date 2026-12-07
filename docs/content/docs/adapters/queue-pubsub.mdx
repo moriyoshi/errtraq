@@ -58,7 +58,7 @@ queue: pubsubQueue({ projectId: "my-project", region: "europe-west1", mode: "sha
 
 ## What the infra descriptor provisions
 
-The `pubsub` module for Google (`infra/modules/google/pubsub`) creates the topics, the dead-letter topics and the
+The `pubsub` module for Google ([`infra/modules/google/pubsub`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/pubsub)) creates the topics, the dead-letter topics and the
 dead-letter alert policies. It only reserves the subscription names
 (`projects/<project>/subscriptions/<stack>-<physical>`): the Cloud Run platform module creates the subscriptions under
 those names, because a subscription needs the service URL.

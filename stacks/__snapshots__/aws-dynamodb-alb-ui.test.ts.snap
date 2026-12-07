@@ -263,6 +263,10 @@ exports[`aws-dynamodb-alb-ui > passes the listener rule to the module and surfac
         "cdn": false,
         "price_class": "PriceClass_100",
       },
+      "ui_config": {
+        "auth": "proxy",
+      },
+      "ui_shell_template_sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
       "vpc_security_group_ids": [],
       "vpc_subnet_ids": [],
     },

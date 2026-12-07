@@ -9,6 +9,10 @@ import {
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import {
+  UI_CONFIG_PLACEHOLDER,
+  UI_CONNECT_SRC_PLACEHOLDER,
+} from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildUiAssets,
@@ -18,6 +22,9 @@ import {
   verifyUiAssets,
 } from "./ui-build.js";
 
+/** An unrendered shell: the two placeholders the deployment fills. */
+const SHELL =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
 let temp: string;
 beforeAll(async () => {
   await mkdir(resolve(".agents-workspace/tmp"), { recursive: true });
@@ -29,7 +36,7 @@ afterAll(async () => {
 async function site(name: string): Promise<string> {
   const dir = join(temp, name);
   await mkdir(join(dir, "assets"), { recursive: true });
-  await writeFile(join(dir, "index.html"), "<!doctype html>");
+  await writeFile(join(dir, "index.html"), SHELL);
   await writeFile(join(dir, "assets", "index-abc123.js"), "export {};");
   await writeFile(join(dir, "assets", "index-abc123.css"), "body{}");
   await writeFile(join(dir, "favicon.svg"), "<svg/>");
@@ -63,10 +70,8 @@ describe("UI build manifest", () => {
       path: "index.html",
       contentType: "text/html; charset=utf-8",
       cacheControl: "no-cache",
-      contentHash: createHash("sha256")
-        .update("<!doctype html>")
-        .digest("base64"),
-      size: 15,
+      contentHash: createHash("sha256").update(SHELL).digest("base64"),
+      size: SHELL.length,
     });
     expect(
       await readFile(join(output, "ui/site/assets/index-abc123.js"), "utf8"),
@@ -171,6 +176,21 @@ describe("UI build manifest", () => {
     const empty = join(temp, "empty");
     await mkdir(empty);
     await expect(buildUiAssets(empty, output)).rejects.toThrow("no index.html");
+    const compiled = join(temp, "compiled");
+    await mkdir(compiled);
+    await writeFile(join(compiled, "index.html"), "<!doctype html>");
+    await expect(buildUiAssets(compiled, output)).rejects.toThrow(
+      "without the settings placeholders",
+    );
+    const twice = join(temp, "twice");
+    await mkdir(twice);
+    await writeFile(
+      join(twice, "index.html"),
+      `<meta content="${UI_CONNECT_SRC_PLACEHOLDER}">${UI_CONFIG_PLACEHOLDER}${UI_CONFIG_PLACEHOLDER}`,
+    );
+    await expect(buildUiAssets(twice, output)).rejects.toThrow(
+      "each exactly once",
+    );
     const linked = await site("linked");
     await symlink(join(temp, "ok"), join(linked, "escape"));
     await expect(buildUiAssets(linked, output)).rejects.toThrow(

@@ -60,13 +60,13 @@ organization and scopes, is on [Configuration: scopes and grants](/docs/auth/sco
 | [Token issuer](/docs/auth/token-issuer) | `tokenIssuer`: signers, lifetimes and machine clients. |
 | [Scopes and grants](/docs/auth/scopes-and-grants) | The scope list and how callers get an organization and scopes. |
 
-The web UI's own settings (the built-in GitHub and Google sign-in, `tokenIssuer.signin`, and the `VITE_ERRTRAQ_*` build
-variables) are in the [Web UI](/docs/web-ui) section.
+The web UI's own settings (the built-in GitHub and Google sign-in, `tokenIssuer.signin`, and the platform's `ui` block)
+are in the [Web UI](/docs/web-ui) section.
 
 ## Where next
 
 - [Behind an identity-aware proxy](/docs/auth/identity-aware-proxies): Cloudflare Access, Google IAP, AWS ALB and Pomerium, with the stack, the proxy setup and troubleshooting.
-- [The web UI](/docs/web-ui/signing-in): how the browser UI signs in, and which UI build pairs with which stack setting.
+- [The web UI](/docs/web-ui/signing-in): how the browser UI signs in, and which sign-in the stack gives it.
 - [CI providers](/docs/auth/ci): GitHub Actions and GitLab, with `sentry-cli` examples.
 - [Supabase](/docs/supabase): the `supabase` preset, with Postgres and Storage on the same project.
 - [errtraq-signed JWTs](/docs/auth/errtraq-keys): your own key, `errtraq keys generate` and `errtraq token mint`, rotation.

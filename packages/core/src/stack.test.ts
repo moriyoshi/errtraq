@@ -5,6 +5,7 @@ import {
   alertsStackSchema,
   artifact,
   bindingsForRoles,
+  buildValue,
   configReference,
   constructionOrder,
   defineStack,
@@ -1058,6 +1059,22 @@ describe("infrastructure model", () => {
     expect(
       validateStack(v).some((issue) =>
         issue.message.includes("only valid in platform module inputs"),
+      ),
+    ).toBe(true);
+  });
+  it("restricts build values to platform inputs", () => {
+    const v = stack();
+    v.platform.infra.inputs = () => ({
+      sha: buildValue("ui-shell-template-sha256"),
+    });
+    expect(validateStack(v)).toEqual([]);
+    v.platform.infra.inputs = () => ({});
+    v.store.infra.inputs = () => ({
+      sha: buildValue("ui-shell-template-sha256"),
+    });
+    expect(
+      validateStack(v).some((issue) =>
+        issue.message.includes("Build values are only valid"),
       ),
     ).toBe(true);
   });

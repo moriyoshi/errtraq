@@ -1277,23 +1277,9 @@ describe("Cloudflare Access and the browser origins (M6h)", () => {
 });
 
 describe("the web UI shell on the API Worker (M6h)", () => {
-  const SHELL = "<!doctype html><title>errtraq</title>";
-  const seen: Request[] = [];
-  const assets = {
-    fetch: async (request: Request) => {
-      seen.push(request);
-      if (new URL(request.url).pathname !== "/")
-        return new Response("no", { status: 404 });
-      if (request.headers.get("if-none-match") === '"shell"')
-        return new Response(null, {
-          status: 304,
-          headers: { etag: '"shell"' },
-        });
-      return new Response(request.method === "HEAD" ? null : SHELL, {
-        headers: { "content-type": "text/html", etag: '"shell"' },
-      });
-    },
-  };
+  /** As Terraform rendered it into ERRTRAQ_UI_SHELL. */
+  const SHELL =
+    '<!doctype html><title>errtraq</title><script type="application/json" id="errtraq-config">{"auth":"token"}</script>';
   const handler = (extra: Record<string, unknown> = {}) =>
     createHandler({
       roles: ["api"],
@@ -1303,7 +1289,7 @@ describe("the web UI shell on the API Worker (M6h)", () => {
         blob: new MemoryBlobStore(),
         kv: new MemoryKV(),
       },
-      assets,
+      uiShell: SHELL,
       ...extra,
     });
   const get = (
@@ -1315,15 +1301,23 @@ describe("the web UI shell on the API Worker (M6h)", () => {
       new Request(`https://app.example.com${path}`, { method, headers }),
     );
   const html = { accept: "text/html,application/xhtml+xml" };
-  it("answers a navigation to an application route with the shell, and revalidates it", async () => {
-    seen.length = 0;
+  it("answers / and a navigation to an application route with the delivered shell, and revalidates it", async () => {
     const response = await get("/issues/abc123", html);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(SHELL);
-    // The binding is asked for `/`, which the assets serve without the redirect `/index.html` gets.
-    expect(new URL(seen[0]?.url ?? "").pathname).toBe("/");
+    expect(response.headers.get("cache-control")).toBe("no-cache");
+    expect(response.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'none'",
+    );
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    const etag = response.headers.get("etag");
+    expect(etag).toMatch(/^"[0-9a-f]{64}"$/);
     expect((await get("/auth/callback", html)).status).toBe(200);
-    const again = await get("/", { ...html, "if-none-match": '"shell"' });
+    // `/` and `/index.html` run the Worker first: the shell whatever the Accept.
+    for (const path of ["/", "/index.html"])
+      expect(await (await get(path)).text(), path).toBe(SHELL);
+    const again = await get("/", { ...html, "if-none-match": etag ?? "" });
     expect(again.status).toBe(304);
     const head = await get("/issues/1", html, "HEAD");
     expect(head.status).toBe(200);
@@ -1355,7 +1349,7 @@ describe("the web UI shell on the API Worker (M6h)", () => {
     });
     expect((await get("/api/0/", html)).status).toBe(401);
   });
-  it("answers only GET and HEAD, and only while the assets have a shell", async () => {
+  it("answers only GET and HEAD", async () => {
     for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
       const response = await handler().fetch(
         new Request("https://app.example.com/issues/1", {
@@ -1365,25 +1359,8 @@ describe("the web UI shell on the API Worker (M6h)", () => {
       );
       expect(await response.text(), method).not.toContain("<!doctype");
     }
-    const empty = createHandler({
-      roles: ["api"],
-      http: ["api"],
-      adapters: {
-        store: new MemoryActiveStore(),
-        blob: new MemoryBlobStore(),
-        kv: new MemoryKV(),
-      },
-      assets: { fetch: async () => new Response("no", { status: 404 }) },
-    });
-    expect(
-      (
-        await empty.fetch(
-          new Request("https://app.example.com/x", { headers: html }),
-        )
-      ).status,
-    ).toBe(404);
   });
-  it("serves no shell without the binding or on a Worker that does not serve the API", async () => {
+  it("serves no shell without one or on a Worker that does not serve the API", async () => {
     const plain = createHandler({
       roles: ["api"],
       http: ["api"],
@@ -1409,7 +1386,7 @@ describe("the web UI shell on the API Worker (M6h)", () => {
         queue: new MemoryQueue(),
         kv: new MemoryKV(),
       },
-      assets,
+      uiShell: SHELL,
     });
     expect(
       (

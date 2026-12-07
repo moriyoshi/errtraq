@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-signer-gcp-kms",
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {

@@ -14,14 +14,20 @@ import {
   isVariableRef,
   out,
   output,
+  renderUiShell,
   resolveStack,
+  resolveUiConfig,
+  uiConfigOf,
   variable,
 } from "../packages/core/dist/index.js";
 import {
   generate,
   renderInfraValue,
 } from "../packages/infra-gen/dist/index.js";
-import { awsLambda } from "../packages/platforms/aws-lambda/dist/stack.js";
+import {
+  awsLambda,
+  uiServedByCdn,
+} from "../packages/platforms/aws-lambda/dist/stack.js";
 import shared from "../stacks/aws-dynamodb.ts";
 import albExample from "../stacks/aws-dynamodb-alb-ui.ts";
 import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
@@ -40,6 +46,10 @@ import mysqlIamRoles from "../stacks/aws-mysql-iam-roles.ts";
 import mysqlRoles from "../stacks/aws-mysql-roles.ts";
 import postgresIamRoles from "../stacks/aws-postgres-iam-roles.ts";
 import postgresRoles from "../stacks/aws-postgres-roles.ts";
+
+/** The unrendered shell of the fixture build copy (ui/site/index.html). */
+const UI_SHELL_TEMPLATE =
+  '<!doctype html><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
 
 const policy = JSON.stringify({ Version: "2012-10-17", Statement: [] });
 // The signing key's public half the mock KMS data source returns (a real P-256 key): the key set the
@@ -220,7 +230,7 @@ export const fixtures = {
   // Both AWS UI hosting modes are exercised by pnpm emulate:aws-ui.
   "ui-lambda": variant(shared, {
     recordMode: "direct",
-    platform: awsLambda({ ui: { directory: "../packages/ui/dist" } }),
+    platform: awsLambda({ ui: {} }),
     outputs: {
       ...shared.outputs,
       ui_domain_name: output("platform", "ui_domain_name"),
@@ -232,7 +242,7 @@ export const fixtures = {
   ui: variant(shared, {
     recordMode: "direct",
     platform: awsLambda({
-      ui: { directory: "../packages/ui/dist", cdn: true },
+      ui: { cdn: true },
     }),
     outputs: {
       ...shared.outputs,
@@ -247,7 +257,6 @@ export const fixtures = {
     recordMode: "direct",
     platform: awsLambda({
       ui: {
-        directory: "../packages/ui/dist",
         aliases: ["errtraq.example.com"],
         certificateArn:
           "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555",
@@ -949,6 +958,12 @@ export function prepareRoot(parent, name, version) {
     artifactPaths: Object.fromEntries(
       view.functions.map((fn) => [fn.id, `build/${fn.id}.zip`]),
     ),
+    // The hash errtraq infra generate pins from the verified build (ui-shell.tf checks the file).
+    buildValues: {
+      "ui-shell-template-sha256": createHash("sha256")
+        .update(UI_SHELL_TEMPLATE)
+        .digest("base64"),
+    },
   };
   const generated = generate(stack, options);
   if (generated.kind !== "terraform") throw new Error(generated.reason);
@@ -968,7 +983,7 @@ export function prepareRoot(parent, name, version) {
     // `build/<id>.zip`, so the module resolves it to ui/ beside build/).
     mkdirSync(resolve(target, "ui/site/assets"), { recursive: true });
     const files = {
-      "index.html": "<!doctype html>",
+      "index.html": UI_SHELL_TEMPLATE,
       "assets/index-abc123.js": "export {};",
     };
     const assets = Object.entries(files).map(([path, body]) => {
@@ -1082,6 +1097,17 @@ export function prepareRoot(parent, name, version) {
                     }
                   : {}),
               }),
+            }
+          : {}),
+        // The module renders the UI's shell (ui-shell.tf) for the function that serves it.
+        ...(fn.http.includes("api") &&
+        stack.platform.config.ui &&
+        !uiServedByCdn(stack.platform.config.ui)
+          ? {
+              ERRTRAQ_UI_SHELL: renderUiShell(
+                UI_SHELL_TEMPLATE,
+                resolveUiConfig(uiConfigOf(stack.platform.config)),
+              ).html,
             }
           : {}),
         // The module, not an adapter binding, delivers the name of the one secret.

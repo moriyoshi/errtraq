@@ -816,6 +816,9 @@ importers:
       '@moriyoshi/errtraq-testing':
         specifier: workspace:*
         version: link:../testing
+      '@moriyoshi/errtraq-ui':
+        specifier: workspace:*
+        version: link:../ui
       '@types/pg':
         specifier: 8.15.6
         version: 8.15.6
@@ -1124,10 +1127,13 @@ importers:
         version: link:../aws-signing
 
   packages/ui:
-    dependencies:
+    devDependencies:
       '@fontsource/barlow':
         specifier: 5.3.0
         version: 5.3.0
+      '@playwright/test':
+        specifier: 1.65.0
+        version: 1.65.0
       '@tanstack/solid-query':
         specifier: 5.107.1
         version: 5.107.1(solid-js@1.9.19)
@@ -1140,19 +1146,15 @@ importers:
       solid-js:
         specifier: 1.9.19
         version: 1.9.19
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@playwright/test':
-        specifier: 1.65.0
-        version: 1.65.0
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
       vite-plugin-solid:
         specifier: 2.11.15
         version: 2.11.15(solid-js@1.9.19)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
 packages:
 

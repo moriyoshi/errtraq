@@ -73,7 +73,8 @@ export function findLayeringViolations(
   const restricted = coreRestricted || options.workers === true;
   const adapter = path.match(/(?:^|\/)packages\/adapters\/([^/]+)\//)?.[1];
   const platform = path.match(/(?:^|\/)packages\/platforms\/([^/]+)\//)?.[1];
-  const ui = /(?:^|\/)packages\/ui\//.test(path);
+  // The SPA's own code; its tooling (vite.config.ts, e2e/) may use the shell renderer in core.
+  const ui = /(?:^|\/)packages\/ui\/src\//.test(path);
   const cli = /(?:^|\/)packages\/cli\//.test(path);
   const demo = /(?:^|\/)packages\/demo\//.test(path);
   const aliases = new Set();

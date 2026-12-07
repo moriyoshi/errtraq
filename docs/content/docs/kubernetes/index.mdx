@@ -5,9 +5,10 @@ description: Overview of the Kubernetes platform and its Helm chart.
 
 The Kubernetes platform runs Errtraq as one workload per role on any conformant cluster (k3s, kind, EKS, GKE, AKS or
 on-premises), installed with Helm. Every role is a Deployment (ingest, API, consumers, notifier), cron jobs are
-CronJobs, and the first organization, project and DSN come from a Helm hook Job. The shipped examples are
-`stacks/kubernetes.ts` (role-split, Ingress), `stacks/kubernetes-shared.ts` (one shared Deployment, Gateway API) and
-`stacks/kubernetes-issuer.ts` (the role-split release plus the [token issuer](/docs/kubernetes/token-issuer)).
+CronJobs, and the first organization, project and DSN come from a Helm hook Job. The example stacks in the repository are
+[`stacks/kubernetes.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/kubernetes.ts) (role-split, Ingress),
+[`stacks/kubernetes-shared.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/kubernetes-shared.ts) (one shared Deployment, Gateway API) and
+[`stacks/kubernetes-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/kubernetes-issuer.ts) (the role-split release plus the [token issuer](/docs/kubernetes/token-issuer)).
 
 <StackDiagram name="kubernetes" />
 
@@ -71,12 +72,14 @@ Upgrades, rollbacks, secret rotation and the security model: see [Kubernetes ope
 
 The chart vendors small Postgres, Valkey and NATS charts as dependencies for trying Errtraq out. They are off by
 default and they are not for production: one replica, no backups, no TLS. Each reads its password or token from a Secret
-you create first, so no credential is ever in a values file. See `infra/helm/errtraq/ci/quickstart.values.yaml` and the
-chart README.
+you create first, so no credential is ever in a values file. See
+[`quickstart.values.yaml`](https://github.com/moriyoshi/errtraq/blob/main/infra/helm/errtraq/ci/quickstart.values.yaml)
+and the [chart README](https://github.com/moriyoshi/errtraq/blob/main/infra/helm/errtraq/README.md).
 
 For a throwaway development cluster the vendored NATS can also run with no authentication at all: set
 `nats.auth.enabled: false` (and no `nats.auth.existingSecret`), and use `auth: "none"` on `natsQueue` and `natsKv`, so no pod
 holds a NATS credential. This is for development only: anything that can reach the NATS port has full access. The chart
 renders it only with `global.environment: development`, refuses it together with `nats.auth.existingSecret`, and the
 `production` environment refuses the vendored NATS altogether. Leaving authentication on (the default) without the Secret is
-still refused. See `infra/helm/errtraq/ci/quickstart-nats-noauth.values.yaml`.
+still refused. See
+[`quickstart-nats-noauth.values.yaml`](https://github.com/moriyoshi/errtraq/blob/main/infra/helm/errtraq/ci/quickstart-nats-noauth.values.yaml).

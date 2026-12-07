@@ -3141,7 +3141,12 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
         }
       },
       "region": "europe-west1",
-      "source": "../../modules/google/cloud-run-app"
+      "source": "../../modules/google/cloud-run-app",
+      "ui_build_anchor": "../../build/api/index.mjs",
+      "ui_config": {
+        "auth": "proxy"
+      },
+      "ui_shell_template_sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE="
     },
     "queue": {
       "alert_notification_channels": [],
@@ -3757,6 +3762,11 @@ exports[`gcp-firestore-web > generates Terraform for the google provider > main 
       },
       "region": "europe-west1",
       "source": "../../modules/google/cloud-run-app",
+      "ui_build_anchor": "../../build/api/index.mjs",
+      "ui_config": {
+        "auth": "proxy"
+      },
+      "ui_shell_template_sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
       "web": {
         "concurrency": 80,
         "cpu": 1,

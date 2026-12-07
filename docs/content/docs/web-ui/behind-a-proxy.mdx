@@ -1,6 +1,6 @@
 ---
 title: The UI behind a proxy
-description: "Build the web UI in proxy mode for an identity-aware proxy, with the session cookie, the CSRF header on writes, the reload on 401 and sign-out."
+description: "The web UI in proxy mode for an identity-aware proxy, with the session cookie, the CSRF header on writes, the reload on 401 and sign-out."
 ---
 
 In proxy mode the UI has no sign-in page and holds no token. An identity-aware proxy authenticates the person and adds a
@@ -8,17 +8,18 @@ signed assertion to every request, and the API verifies it with the stack's `pro
 The proxy side (Cloudflare Access, Google IAP, an AWS ALB, Pomerium) and the stack settings are in
 [behind an identity-aware proxy](/docs/auth/identity-aware-proxies).
 
-## Build
+## Setting it up
 
-```sh
-VITE_ERRTRAQ_AUTH=proxy \
-VITE_ERRTRAQ_PROXY_LOGOUT_URL=<the proxy's sign-out URL> \
-pnpm --filter @moriyoshi/errtraq-ui build
+There is no UI to build. `proxyAuth` in the stack puts the UI in proxy mode, and `ui.proxyLogoutUrl` sets where "Sign out"
+goes:
+
+```ts
+ui: { proxyLogoutUrl: "<the proxy's sign-out URL>" },
+proxyAuth: { /* the proxy's preset and grants */ },
 ```
 
-The variables are in [build settings](/docs/web-ui/build-settings#proxy-mode). The build and the stack must be a pair: a
-proxy-mode UI against a stack with only `issuers` gets 401 on every call, and nothing checks this at build time. See
-[which UI build goes with which stack](/docs/web-ui/signing-in#which-ui-build-goes-with-which-stack).
+The fields are in [UI settings](/docs/web-ui/build-settings). `ui.proxyLogoutUrl` without `proxyAuth` is a validation
+error, so the UI and the stack cannot disagree. See [what the stack implies](/docs/web-ui/signing-in#what-the-stack-implies).
 
 ## What the UI does
 
@@ -29,7 +30,7 @@ proxy-mode UI against a stack with only `issuers` gets 401 on every call, and no
   A script that reuses a browser session must too.
 - **A 401 reloads the page once,** so the proxy can run its own sign-in. A second 401 within a minute shows an error
   instead of looping.
-- **Sign out** goes to `VITE_ERRTRAQ_PROXY_LOGOUT_URL` and is hidden when that is unset. It ends the proxy's session. Use
+- **Sign out** goes to `ui.proxyLogoutUrl` and is hidden when that is unset. It ends the proxy's session. Use
   the sign-out URL your proxy documents.
 
 Errors and their causes (401, 403 and the CSRF refusal) are in

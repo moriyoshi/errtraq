@@ -798,3 +798,60 @@ sign in through IAP. Implemented by Claude (this session), owner-directed; close
   resolved, scoped to the period string, so the store contract is unchanged and Sentry clients that follow `Link` work.
 - The issue list has the same shape on the client side: a last-seen preset is now `range=` in the URL, resolved to a
   `start` when the first page loads and carried in the page param, so later pages ask for the same range.
+
+## 2026-12-07 — Release setup: packages, the UI build and the chart
+
+- Owner decisions: MIT (copyright 2026 Moriyoshi Koizumi); GitHub Packages for npm; the UI built in the user's project
+  by an `errtraq` subcommand rather than published prebuilt, since its `VITE_ERRTRAQ_*` settings (and the CSP built from
+  them) are compiled in.
+- The version comes from the tag in the release workflow; the repository's packages stay at `0.0.0`. The Helm chart is
+  packaged at the same version (chart and app version) and pushed to `oci://ghcr.io/moriyoshi/charts`.
+- `@moriyoshi/errtraq-ui` ships its source with Vite as dependencies and a plain-JS `./build` export (a string export
+  with `build.d.mts`, which `check-exports` accepts). It is an optional peer of the CLI, resolved from the project first:
+  with pnpm the CLI's own `node_modules` holds only declared packages.
+- `vite.config.ts` fills the CSP's `connect-src` from `process.env`, but Vite gives `.env` files only to the app, so a
+  `.env` API base used to reach the bundle and not the CSP. `buildUi` loads the files into the environment first.
+- `pnpm` copies the root `LICENSE` into each packed tarball; `verify:packaging` now requires it.
+
+## 2026-12-07 — One prebuilt UI, its shell rendered once (reverses the UI decision above)
+
+- Owner decisions (after `UI_BUILD_ERGONOMICS_PLAN.md`): publish `@moriyoshi/errtraq-ui` prebuilt before the first tag;
+  no compatibility to keep (`uiDirectory`, `errtraq ui build` and the user-facing `VITE_ERRTRAQ_*` are gone); settings
+  in `index.html`, no separate file; Lambda never interpolates on demand. Implemented as section 4b: the shell is rendered
+  once by whatever holds the values (Terraform's `ui-shell.tf`, `infra generate` for Kubernetes, the standalone process at
+  start), and servers send it as given.
+- Biome parses a `<script type="application/json">` body as JSON, so a bare `__ERRTRAQ_CONFIG__` placeholder failed
+  lint; the placeholder is the JSON string `"__ERRTRAQ_CONFIG__"`, which the renderers replace quotes included.
+- Terraform's `jsonencode` sorts keys and escapes `<`, `>`, `&`, U+2028 and U+2029 (checked with `terraform console`);
+  `canonicalUiJson` does the same, and `ui-shell-parity.test.ts` compares the bytes of both renderers on five documents
+  (skips without terraform). HCL conditionals refuse branches of different object types, so `ui-shell.tf` builds the
+  document with filtered `for` expressions and `merge` (`merge` ignores a null `ui_config`).
+- Cloud Run modules had no build path; the UI anchors on the API service's artifact path (`ui_build_anchor`), which
+  `infra generate` already resolves for Cloud Run bundles, and `infra generate` now verifies the UI copy there too.
+- Cloudflare no longer needs the `ASSETS` binding: `/` and `/index.html` run the Worker first and it sends its
+  `ERRTRAQ_UI_SHELL`; navigations without a file get the same. The Miniflare routing suite passes with the new rules.
+- Kubernetes values carry the shell as an env value (the YAML writer quotes every string as JSON); `infra generate`
+  reads it from the build's `ui/site/index.html`, so the template's asset names match the image.
+- The docs subagent flagged a design gap: oauth2-proxy option B (`issuers` with the proxy's ID token, no `proxyAuth`) now
+  gets a token-mode UI with a login page; the docs recommend option A (`proxyAuth`) for people.
+- A global `errtraq` cannot run a project's stack by itself: the stack imports the project's
+  `@moriyoshi/errtraq-core`, and the CLI refuses a stack that loads another copy. The `errtraq` bin is now a launcher
+  (`src/errtraq.ts`) that hands the command to the nearest project's `node_modules/@moriyoshi/errtraq-cli` (found by
+  walking up; the package does not export `./package.json`, so no `require.resolve`), which then finds itself and runs
+  `bin.js`. The docs install the CLI globally and drop `pnpm exec`; `verify:packaging` runs the repository's launcher in
+  the throwaway project to prove the hand-off.
+
+## 2026-12-07 — The UI shell template is pinned by hash in the generated root
+
+- Gap found on review: Terraform reads `<build>/ui/site/index.html` with `file()` at plan time, after `infra generate`
+  verified the build. A rebuild in between is unchecked; on Cloud Run (image pinned by digest, built earlier) that would
+  ship a shell naming scripts the image does not have. Lambda, CloudFront and Cloudflare read assets and template from
+  the same build directory at plan time, so only the template needed pinning.
+- New infra reference kind `buildValue("ui-shell-template-sha256")` (core `BuildValueRef`, platform inputs only),
+  rendered by infra-gen from `GenerateOptions.buildValues`; the CLI fills it from the verified UI manifest
+  (`--allow-missing-artifacts` writes an all-`A` placeholder digest that fails the plan).
+- The check lives in `ui-shell.tf` as `terraform_data.ui_shell` preconditions (hash, each placeholder exactly once).
+  A module `output` with a precondition also fires at plan (checked: unused child-module outputs are evaluated), but
+  adding an output breaks the "declares exactly its HCL outputs" platform contract, so a resource carries it.
+- `base64sha256(local.ui_shell_template)` equals the manifest's `contentHash` because `file()` requires UTF-8 and
+  hashes the same bytes. `errtraq build` now also requires each placeholder exactly once.

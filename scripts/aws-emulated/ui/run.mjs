@@ -109,8 +109,13 @@ try {
   // The absent-emulator check above stays usable in an unbuilt checkout.
   run("pnpm", ["build"]);
   run("pnpm", ["--filter", "@moriyoshi/errtraq-ui", "build"]);
-  const { bootstrapDeployed, generateErrtraqKeyPair, mintErrtraqJwt } =
-    await import("@moriyoshi/errtraq-core");
+  const {
+    bootstrapDeployed,
+    generateErrtraqKeyPair,
+    mintErrtraqJwt,
+    renderUiShell,
+    resolveUiConfig,
+  } = await import("@moriyoshi/errtraq-core");
   const { DynamoKV } = await import("@moriyoshi/errtraq-kv-dynamodb/runtime");
   const { DynamoStore } = await import(
     "@moriyoshi/errtraq-store-dynamodb/runtime"
@@ -240,11 +245,17 @@ try {
     await cp(join(build, "ui/site"), join(build, "api/ui"), {
       recursive: true,
     });
+  // What Terraform's ui-shell.tf renders (the parity test pins the bytes): the API function's
+  // ERRTRAQ_UI_SHELL, or the index.html object behind CloudFront.
+  const uiShell = renderUiShell(
+    await readFile(join(build, "ui/site/index.html"), "utf8"),
+    resolveUiConfig(platform.ui_config),
+  ).html;
   const workers = {};
   for (const id of ["api", "ingest", "consumer"]) {
     workers[id] = startWorker(join(build, id, "index.mjs"), {
       ...environment,
-      ...functionEnvironment(platform, id, outputs),
+      ...functionEnvironment(platform, id, outputs, uiShell),
       LAMBDA_TASK_ROOT: join(build, id),
       NODE_ENV: "production",
     });
@@ -253,7 +264,7 @@ try {
   await listen(functionUrlServer(workers.ingest.invoke), ingestPort);
   await listen(functionUrlServer(workers.api.invoke), apiPort);
   if (edgePort)
-    await listen(await createEdgeRouter(build, apiOrigin), edgePort);
+    await listen(await createEdgeRouter(build, apiOrigin, uiShell), edgePort);
   if (!edgePort) {
     const manifest = JSON.parse(
       await readFile(join(build, "ui/manifest.json"), "utf8"),

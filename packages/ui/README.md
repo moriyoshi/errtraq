@@ -2,15 +2,16 @@
 
 The Errtraq web UI: a static SolidJS single-page app (Vite, TanStack Router and Query) that talks
 to the Sentry-compatible `/api/0`, signed in with a Bearer token (pasted, or from an OIDC provider
-with PKCE) or through an identity-aware proxy. How to build it for a deployment and which sign-in
-goes with which stack: [Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
+with PKCE) or through an identity-aware proxy. It is published prebuilt (the package holds only
+`dist/`) and is configured from the stack, not built per deployment. Which sign-in the stack gives
+it: [Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
 Design: `.agents-docs/WEB_UI_DESIGN.md`.
 
 ## Run it
 
 ```sh
 pnpm --filter @moriyoshi/errtraq-ui dev        # http://localhost:5173, proxies /api/0
-pnpm --filter @moriyoshi/errtraq-ui build      # dist/ (strict CSP, no inline script or style)
+pnpm --filter @moriyoshi/errtraq-ui build      # dist/ (strict CSP, no inline script or style; the settings stay placeholders)
 pnpm --filter @moriyoshi/errtraq-ui preview
 ```
 
@@ -55,14 +56,26 @@ pnpm --filter @moriyoshi/errtraq-ui dev
 
 ## Hosting the build
 
-The build is static files that the API serves on the same origin as `/api/0`. Which setting each
-platform takes, the serving rules (SPA fallback, cache and security headers, path checks),
-compression, and a UI on another origin (`VITE_ERRTRAQ_API_BASE` with `apiCorsOrigins`) are in the
-user docs: [Hosting the web UI](../../docs/content/docs/web-ui/hosting.mdx)
-(`/docs/web-ui/hosting` on the docs site). The sign-in pairing is in
+The build is static files that the API serves on the same origin as `/api/0`. The build leaves
+two placeholders in `dist/index.html`: the JSON data block
+`<script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>` and the CSP's
+`connect-src 'self' __ERRTRAQ_CONNECT_SRC__`. Whatever deploys the UI renders them once from the
+stack (`renderUiShell` in `packages/core/src/ui-settings.ts`, Terraform's `ui-shell.tf`, the Helm
+values `errtraq infra generate` writes, or the standalone process at start), and the servers send
+that shell as it is. The rendered settings are the stack's `ui` block and what it implies; see
+[UI settings](../../docs/content/docs/web-ui/build-settings.mdx). Which setting each platform
+takes, the serving rules (SPA fallback, cache and security headers, path checks) and compression
+are in the user docs: [Hosting the web UI](../../docs/content/docs/web-ui/hosting.mdx)
+(`/docs/web-ui/hosting` on the docs site). The sign-in modes are in
 [Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
 
 Developer notes:
+
+- The dev server renders the data block itself from the `VITE_ERRTRAQ_*` variables (and
+  `.env.development`, or the `.env.local` that `errtraq dev --write-env` writes), and drops the CSP
+  tag, because HMR needs inline scripts. These variables exist for the dev server only; a user
+  never sets them. `pnpm preview` serves `dist/` with the placeholders unrendered, which means the
+  token sign-in with a pasted JWT.
 
 - `pnpm dev` serves the sources and `pnpm preview` serves `dist/`, both through Vite and not
   through the Errtraq handler, so the SPA fallback comes from Vite and the cache and security
@@ -192,9 +205,10 @@ GlitchTip. Event payload fields are untrusted and are only ever rendered as text
 
 ## Sign-in (UI-e)
 
-Sign-in is fixed at build time by the `VITE_ERRTRAQ_*` variables (read in `src/auth/config.ts`; the CSP origins in
-`src/auth/csp.ts`; the token store in `src/auth/session.ts`; the 401 handling in `src/auth/app.ts` and `proxy.ts`). The
-variable table, the token and proxy modes and which UI build pairs with which stack setting are in the user docs:
+Sign-in comes from the settings document in the page's `errtraq-config` data block (read in `src/auth/config.ts`; the
+token store in `src/auth/session.ts`; the 401 handling in `src/auth/app.ts` and `proxy.ts`). The deployment renders it from
+the stack; the dev server renders it from the `VITE_ERRTRAQ_*` variables. The `ui` block, the token and proxy modes and what
+each stack setting implies are in the user docs:
 `docs/content/docs/web-ui/signing-in.mdx` (`/docs/web-ui/signing-in` on the docs site). The provider recipes are in
 `openid-providers.mdx` (Cognito, Entra ID, Auth0, Keycloak), `github-sign-in.mdx` and `google-sign-in.mdx` beside it, and
 the proxy mode in `behind-a-proxy.mdx`.

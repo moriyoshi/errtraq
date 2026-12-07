@@ -16,9 +16,9 @@ const iapMember = requiredEnv("ERRTRAQ_GCP_OPERATOR_MEMBER");
  * Identity-Aware Proxy enabled directly on that service, while the API service stays public. People
  * sign in through IAP and the web front forwards `/api/0/*` with IAP's assertion; machines
  * (`sentry-cli`, CI, scripts) call the API service directly with an errtraq-signed JWT (`errtraq
- * token mint` with the private key whose public set is `ISSUER_JWKS`). Build the UI first (`pnpm
- * --filter @moriyoshi/errtraq-ui build`); `errtraq build` copies it into the image with the web
- * front's bundle.
+ * token mint` with the private key whose public set is `ISSUER_JWKS`). `errtraq build` copies the
+ * installed @moriyoshi/errtraq-ui into the image with the web front's bundle (in this repository,
+ * `pnpm --filter @moriyoshi/errtraq-ui build` first).
  */
 export default defineStack({
   name: "gcp-firestore-web",
@@ -47,8 +47,9 @@ export default defineStack({
     projectId,
     region,
     image: variable(IMAGE_VARIABLE),
-    // Relative to this file; the build copy, not this directory, is what the image carries.
-    ui: { directory: "../packages/ui/dist", service: "web" },
+    // The installed @moriyoshi/errtraq-ui; the image carries the build copy, and Terraform renders
+    // its shell from the stack.
+    ui: { service: "web" },
     publicIngestUrl: variable("ingest_public_url"),
     issuers: [
       // Keys for machines: `errtraq token mint` signs with the private half.

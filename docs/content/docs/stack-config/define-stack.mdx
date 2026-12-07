@@ -99,7 +99,7 @@ deliver the same environment binding names, so the stack delivers the `durableKv
 (`ERRTRAQ_DURABLE_KV_REDIS_HOST` instead of `ERRTRAQ_KV_REDIS_HOST`, and so on) and each adapter still reads its own. A
 stack with one `kv-redis` selection, in either slot, keeps the plain names. Other adapters whose bindings collide
 (two `kv-dynamodb` selections, for example) are still rejected by validation. Terraform references use the slot name: `output("durableKv", "name")`, and the module is `durable_kv`.
-Examples: `stacks/aws-elasticache-durable.ts` (ElastiCache plus DynamoDB) and `stacks/gcp-memorystore-durable.ts`
+Examples: [`stacks/aws-elasticache-durable.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-elasticache-durable.ts) (ElastiCache plus DynamoDB) and [`stacks/gcp-memorystore-durable.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore-durable.ts)
 (Memorystore plus Firestore).
 
 ## Choosing a store

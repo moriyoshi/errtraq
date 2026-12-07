@@ -45,7 +45,7 @@ export async function checkAssetRouting(origin, hashed) {
   );
   assert.equal(file.headers.get("x-content-type-options"), "nosniff");
   assert.ok(!isHtml(file));
-  // A navigation to an application route is the shell (the Worker's, through the ASSETS binding);
+  // A navigation to an application route is the shell (the Worker's ERRTRAQ_UI_SHELL);
   // a script or a fetch for a missing file is not: Cloudflare must not answer it with the shell.
   const route = await get("/issues/abc", NAVIGATE);
   assert.equal(route.status, 200);

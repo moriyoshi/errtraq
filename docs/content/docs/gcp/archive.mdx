@@ -7,7 +7,8 @@ The archive tier moves events older than a project's retention from the active s
 federated queries from it (see the [archive concepts](/docs/concepts/pipeline)). On Google Cloud the table lives in a
 Cloud Storage bucket and its catalog is the [lakekeeper-firestore](https://github.com/moriyoshi/lakekeeper-firestore)
 image (Lakekeeper with a Firestore catalog store), which Errtraq deploys as a **private** Cloud Run service next to your
-stack. The example is `stacks/gcp-firestore-archive.ts`.
+stack. The example is
+[`stacks/gcp-firestore-archive.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-archive.ts).
 
 <Callout type="warn">
 The archive on Google Cloud has run once in a real project (December 2026): archival, reads from the archive, erasure

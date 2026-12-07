@@ -6,6 +6,8 @@ import {
   type PlatformManifest,
   type PlatformSelection,
   tokenIssuerProblem,
+  uiBlockFields,
+  uiConfigProblem,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
 
@@ -132,14 +134,16 @@ const baseConfigSchema = z.strictObject({
   tokenDirectory: z.string().min(1).default(".errtraq"),
   /**
    * Origins allowed to call the API from a browser (a UI served from another origin). Absent
-   * means no CORS headers; the UI this process serves itself (`uiDirectory`) is same origin.
+   * means no CORS headers; the UI this process serves itself (`ui`) is same origin.
    */
   apiCorsOrigins: corsOrigins.optional(),
   /**
-   * Directory of built web UI assets (`packages/ui/dist`) served at `/` by this server. Relative
-   * paths resolve against the working directory, like `tokenDirectory`.
+   * Serve the web UI at `/`: the installed `@moriyoshi/errtraq-ui` (or `directory`, relative to the
+   * stack file), with the settings the stack implies (see `uiConfigOf`). The process renders the
+   * shell once at start; `ERRTRAQ_UI_DIR` names the files at run time (`errtraq build` copies them
+   * into the image, `errtraq dev` points it at the package).
    */
-  uiDirectory: z.string().min(1).optional(),
+  ui: z.strictObject(uiBlockFields).optional(),
   /**
    * Trusted JWT issuers: external OIDC issuers, CI presets (`github-actions`, `gitlab`), `supabase` and
    * errtraq-signed JWTs (`errtraq`). A token is verified by the issuer its `iss` names, with that
@@ -237,6 +241,8 @@ export const configSchema = baseConfigSchema
     if (dev) ctx.addIssue({ code: "custom", message: dev });
     const issuer = tokenIssuerSettingsProblem(config, false);
     if (issuer) ctx.addIssue({ code: "custom", message: issuer });
+    const ui = uiConfigProblem(config);
+    if (ui) ctx.addIssue({ code: "custom", message: ui, path: ["ui"] });
   })
   .refine(
     (config) =>
@@ -262,11 +268,13 @@ const stackConfigSchema = baseConfigSchema
     port: portWithReference,
     tokenDirectory: configReference(z.string().min(1)).default(".errtraq"),
     apiCorsOrigins: configReference(corsOrigins).optional(),
-    uiDirectory: configReference(z.string().min(1)).optional(),
+    ui: z.strictObject(uiBlockFields).optional(),
   })
   .superRefine((config, ctx) => {
     const problem = authSettingsProblem(config);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
+    const ui = uiConfigProblem(config);
+    if (ui) ctx.addIssue({ code: "custom", message: ui, path: ["ui"] });
     const issuer = tokenIssuerSettingsProblem(config, true);
     if (issuer) ctx.addIssue({ code: "custom", message: issuer });
   })

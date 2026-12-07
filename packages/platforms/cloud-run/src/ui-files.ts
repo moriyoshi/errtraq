@@ -61,9 +61,18 @@ export async function directoryUiReader(
     },
   };
 }
-/** The UI handler of a directory (the image's `ERRTRAQ_UI_DIR`). */
+/**
+ * The UI handler of a directory (the image's `ERRTRAQ_UI_DIR`). `shell` is the rendered
+ * `index.html` the deployment delivered (ERRTRAQ_UI_SHELL); it is sent as it is.
+ */
 export async function createDirectoryUiHandler(
   directory: string,
+  shell: string | undefined,
 ): Promise<UiHandler> {
-  return createUiHandler(await directoryUiReader(directory));
+  const reader = await directoryUiReader(directory);
+  if (shell === undefined)
+    throw new Error(
+      `ERRTRAQ_UI_SHELL is not set: the web UI's shell is rendered by the deployment (Terraform's cloud-run-app ui_config)`,
+    );
+  return createUiHandler(reader, { shell });
 }

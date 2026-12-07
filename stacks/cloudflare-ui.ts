@@ -10,10 +10,10 @@ import { ACCOUNT_ID, exposure, ZONE_ID } from "./cloudflare.ts";
 /**
  * The web UI as Workers static assets of the API Worker (M6h), behind a Cloudflare Access
  * application the operator creates for the API hostname: Access signs `Cf-Access-Jwt-Assertion`,
- * and the Worker verifies it against the team's keys and the application audience. Build the UI
- * first (`pnpm --filter @moriyoshi/errtraq-ui build`; the proxy sign-in needs
- * `VITE_ERRTRAQ_AUTH=proxy`), then `errtraq build` copies it next to the bundles and Terraform
- * uploads exactly those files. Without Access, drop `proxyAuth` and sign in with `issuers`.
+ * and the Worker verifies it against the team's keys and the application audience. `errtraq build`
+ * copies the installed @moriyoshi/errtraq-ui next to the bundles (in this repository, `pnpm
+ * --filter @moriyoshi/errtraq-ui build` first), Terraform uploads exactly those files and renders
+ * the shell in proxy mode. Without Access, drop `proxyAuth` and sign in with `issuers`.
  */
 export default defineStack({
   name: "cloudflare-ui",
@@ -29,8 +29,9 @@ export default defineStack({
       ingest: exposure.ingest,
       api: { hostname: "errtraq.example.com", zoneId: ZONE_ID },
     },
-    // Relative to this file; the build copy, not this directory, is what Terraform uploads.
-    ui: { directory: "../packages/ui/dist" },
+    // The installed @moriyoshi/errtraq-ui; errtraq build copies it, and Terraform uploads it and
+    // renders its shell from the stack.
+    ui: {},
     publicIngestUrl: variable("public_ingest_url"),
     publicApiUrl: variable("public_api_url"),
     apiCorsOrigins: ["https://ui.example.com"],

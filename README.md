@@ -39,31 +39,39 @@ memory, with an instrumented sample app and a bash terminal with `curl` and the 
 
 ## Try it locally
 
+You need Node.js `^22.18.0` or `>=23.6.0` and a GitHub token with `read:packages` (GitHub Packages asks for one even for
+public packages); no checkout of this repository. Install the `errtraq` command once, then make a project with the
+packages of the local stack (SQLite, an in-memory queue, filesystem blobs):
+
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm exec errtraq dev --stack stacks/local.ts
+cat >> ~/.npmrc <<'NPMRC'
+@moriyoshi:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+NPMRC
+npm install --global @moriyoshi/errtraq-cli
+
+mkdir errtraq-local && cd errtraq-local && npm init -y
+npm install @moriyoshi/errtraq-cli @moriyoshi/errtraq-core @moriyoshi/errtraq-platform-standalone \
+  @moriyoshi/errtraq-store-sql @moriyoshi/errtraq-queue-memory @moriyoshi/errtraq-blob-fs \
+  @moriyoshi/errtraq-kv-memory @moriyoshi/errtraq-ui
 ```
 
-`dev` keeps running and prints a DSN, a JWT and the listen address (`http://127.0.0.1:8787`). In another terminal, send
-an event with any Sentry SDK pointed at that DSN, or with curl, then read it back with the JWT:
+Save the stack file from [run locally](./docs/content/docs/getting-started/local.mdx#the-local-stack-file) as
+`stack.ts`, then:
+
+```sh
+errtraq dev --stack stack.ts
+```
+
+`dev` keeps running and prints a DSN, a JWT, a sign-in link for the web UI and the listen address
+(`http://127.0.0.1:8787`). In another terminal, send an event with any Sentry SDK pointed at that DSN, or with curl,
+then read it back with the JWT:
 
 ```sh
 printf '{"event_id":"00000000000000000000000000000001"}\n{"type":"event"}\n{"message":"hello errtraq","level":"error"}\n' |
   curl -s -X POST "http://127.0.0.1:8787/api/<project-id>/envelope/" \
     -H "X-Sentry-Auth: Sentry sentry_key=<public-key>, sentry_version=7" --data-binary @-
 curl -H "Authorization: Bearer <jwt>" http://127.0.0.1:8787/api/0/projects/default/default/issues
-```
-
-To work on the web UI, start the server with `pnpm dev:local` instead. It runs the same command with
-`--write-env .env.local`, which writes the DSN, the JWT and the development sign-in issuer to `.env.local` in the
-repository root (mode 0600, git-ignored, replaced on every run). The UI dev server and the smoke-data seeder read that
-file, so neither needs flags:
-
-```sh
-pnpm dev:local                            # terminal 1: the server
-pnpm seed:ui                              # terminal 2: about 105 events, releases and issue statuses
-pnpm --filter @moriyoshi/errtraq-ui dev   # http://localhost:5173, "Sign in with single sign-on"
 ```
 
 ## Documentation
@@ -103,4 +111,26 @@ The default `pnpm test` needs no daemons, network access or cloud credentials; e
 for the design, and [CLAUDE.md](./CLAUDE.md) and [AGENTS.md](./AGENTS.md) for the conventions that coding agents and
 contributors follow.
 
-No license file is present in the repository yet.
+### Running a checkout
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node packages/cli/dist/errtraq.js dev --stack stacks/local.ts
+```
+
+To work on the web UI, start the server with `pnpm dev:local` instead. It runs the same command with
+`--write-env .env.local`, which writes the DSN, the JWT and the development sign-in issuer to `.env.local` in the
+repository root (mode 0600, git-ignored, replaced on every run). The UI dev server and the smoke-data seeder read that
+file, so neither needs flags:
+
+```sh
+pnpm dev:local                            # terminal 1: the server
+pnpm seed:ui                              # terminal 2: about 105 events, releases and issue statuses
+pnpm --filter @moriyoshi/errtraq-ui dev   # http://localhost:5173, "Sign in with single sign-on"
+```
+
+## License
+
+Errtraq is released under the [MIT License](./LICENSE), copyright 2026 Moriyoshi Koizumi. Third-party material it
+includes or bundles is listed in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

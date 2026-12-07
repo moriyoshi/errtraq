@@ -1,21 +1,22 @@
 ---
 title: Web UI overview
-description: "Errtraq's browser UI: how it is hosted, how people sign in to it, how it is built, and how to use it."
+description: "Errtraq's browser UI: how it is hosted, how people sign in to it, how the stack configures it, and how to use it."
 ---
 
-The web UI is a static single-page app served by the API on the same origin as `/api/0/`. It calls the same API as any
+The web UI is a prebuilt static single-page app (`@moriyoshi/errtraq-ui`) served by the API on the same origin as
+`/api/0/`. You install it, add `ui: {}` to the platform, and the stack decides how people sign in. It calls the same API as any
 other client, with a JWT (or, behind an identity-aware proxy, the proxy's signed assertion); see
 [Authentication](/docs/auth) for how the API checks callers.
 
 | Page | What it covers |
 | --- | --- |
-| [Hosting](/docs/web-ui/hosting) | Building the UI and serving it on every platform: serving rules, caching, compression, CORS. |
-| [Signing in](/docs/web-ui/signing-in) | The modes, why sign-in is fixed at build time, and which UI build pairs with which stack setting. |
+| [Hosting](/docs/web-ui/hosting) | Serving the prebuilt UI on every platform, how its shell is rendered from the stack, serving rules, caching, compression. |
+| [Signing in](/docs/web-ui/signing-in) | The modes, and which sign-in the UI gets from each stack setting. |
 | [Your OpenID provider](/docs/web-ui/openid-providers) | Token mode with Cognito, Entra ID, Auth0 or Keycloak. |
 | [Sign in with GitHub](/docs/web-ui/github-sign-in) | Setting up the built-in GitHub sign-in, step by step. |
 | [Sign in with Google](/docs/web-ui/google-sign-in) | Setting up the built-in Google sign-in, step by step. |
 | [The UI behind a proxy](/docs/web-ui/behind-a-proxy) | Proxy mode: the session cookie, the CSRF header, sign-out. |
 | [Built-in GitHub and Google sign-in](/docs/web-ui/built-in-sign-in) | Every setting of `tokenIssuer.signin`: providers, rules, secrets, per-platform status. |
-| [Build settings](/docs/web-ui/build-settings) | The `VITE_ERRTRAQ_*` variables fixed when the UI is built. |
+| [UI settings](/docs/web-ui/build-settings) | The platform's `ui` block, what the stack implies, and the settings document. |
 | [Using the web UI](/docs/web-ui/using-the-ui) | Sign-in buttons, time ranges, date and time entry, and event filters. |
-| [Local development](/docs/web-ui/local-development) | The development issuer of `errtraq dev`, and `pnpm dev:signin` with fake GitHub and Google providers. |
+| [Local development](/docs/web-ui/local-development) | The development issuer of `errtraq dev`, and how `errtraq dev` serves the UI signed in through it. |

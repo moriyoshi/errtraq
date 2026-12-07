@@ -19,7 +19,7 @@ Use the Sentry data source when one shared token is fine and you want nothing Er
 
 Errtraq answers the requests of Grafana's official **Sentry** data source plugin (`grafana-sentry-datasource`), so a
 dashboard can show issues, events and event counts over time with nothing Errtraq-specific installed in Grafana.
-Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Docker against `errtraq dev`).
+Tested with Grafana 11.6 and plugin 2.2.12 (the repository's `pnpm e2e:grafana` runs both in Docker against `errtraq dev`).
 
 ### Set up
 
@@ -30,8 +30,8 @@ Tested with Grafana 11.6 and plugin 2.2.12 (`pnpm e2e:grafana` runs both in Dock
    hours, the most 90 days; see [Errtraq-signed JWTs](/docs/auth/errtraq-keys)):
 
    ```sh
-   pnpm exec errtraq token mint --key errtraq-keys/errtraq-private.jwk \
-     --stack stacks/my-stack.ts --org my-org --scope event:read --ttl 30d --subject grafana
+   errtraq token mint --key errtraq-keys/errtraq-private.jwk \
+     --stack stack.ts --org my-org --scope event:read --ttl 30d --subject grafana
    ```
 
 3. Add a data source of type **Sentry**:
@@ -145,8 +145,8 @@ Import this in Grafana (Dashboards, New, Import) after replacing each `"1"` in `
 Errtraq's Grafana data source (`moriyoshi-errtraq-datasource`) shows issues, events and per-issue event counts, and,
 unlike the [Sentry data source](#sentry-data-source) above, it can query Errtraq **as the signed-in Grafana user**:
 each user sees what their own grants allow, and Errtraq knows who asked. It has a backend, so alert rules, recorded
-queries and expressions work on its data. Tested with Grafana 11.6 (`pnpm e2e:grafana-plugin` runs it in Docker
-against `errtraq dev`, including the forwarded identity).
+queries and expressions work on its data. Tested with Grafana 11.6 (the repository's `pnpm e2e:grafana-plugin` runs
+it in Docker against `errtraq dev`, including the forwarded identity).
 
 ### Install
 
@@ -159,8 +159,8 @@ releases (tags `grafana-plugin-v*`), then either unzip it into Grafana's plugins
 allow_loading_unsigned_plugins = moriyoshi-errtraq-datasource
 ```
 
-To build it yourself (Node, pnpm and Go 1.27): `pnpm --filter @moriyoshi/errtraq-grafana-datasource package` writes
-the zip under `packages/grafana-datasource/release/`.
+Building it yourself is optional and needs a checkout of the repository (Node, pnpm and Go 1.27):
+`pnpm --filter @moriyoshi/errtraq-grafana-datasource package` writes the zip under `packages/grafana-datasource/release/`.
 
 ### Configure
 

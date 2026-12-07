@@ -31,7 +31,7 @@ signer: awsKmsSigner(),
 | `overallTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of a call including retries. |
 | `deletionWindowDays` | integer 7 to 30 | module default | Days KMS waits before deleting a key scheduled for deletion. |
 
-The `kms-signing-key` module (`infra/modules/aws/kms-signing-key`) creates one `ECC_NIST_P256` signing key. It outputs the
+The `kms-signing-key` module ([`infra/modules/aws/kms-signing-key`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/kms-signing-key)) creates one `ECC_NIST_P256` signing key. It outputs the
 key ARN, the public key, `public_jwks` (the key set for the API's `errtraq` issuer entry) and the `sign` policy, which is
 `kms:Sign` and `kms:GetPublicKey` on that one key, granted to the issuer function only. The issuer receives the ARN as
 `ERRTRAQ_SIGNER_KEY_ID`.

@@ -301,3 +301,27 @@ variable "cron_triggers" {
     error_message = "Cron jobs need a non-bootstrap function, a five-field schedule, an internal cron path and 0-5 retries."
   }
 }
+
+variable "ui_build_anchor" {
+  type        = string
+  description = "Build-output path of a function artifact (<build>/<function id>/...): the UI copy errtraq build wrote is <build>/ui next to it, and ui-shell.tf renders its index.html. Set with ui_config when the stack serves the web UI."
+  default     = null
+}
+variable "ui_config" {
+  type        = any
+  description = "The web UI's settings (UiConfig in @moriyoshi/errtraq-core: auth, oidc or signin, proxyLogoutUrl, connectSrc) rendered into its index.html by ui-shell.tf and delivered as ERRTRAQ_UI_SHELL to the service that serves the UI (the API service, or the web front)."
+  default     = null
+  validation {
+    condition     = var.ui_config == null ? true : contains(["token", "proxy"], try(var.ui_config.auth, "")) && length(setsubtract(keys(var.ui_config), ["auth", "oidc", "signin", "proxyLogoutUrl", "apiBase", "connectSrc"])) == 0
+    error_message = "ui_config is the UI settings document: auth (token or proxy) and optionally oidc or signin, proxyLogoutUrl, apiBase and connectSrc."
+  }
+}
+variable "ui_shell_template_sha256" {
+  type        = string
+  description = "SHA-256 (base64) of the UI shell template (<build>/ui/site/index.html) that errtraq infra generate verified against the build's UI manifest. Required with ui_config: ui-shell.tf refuses a different template."
+  default     = null
+  validation {
+    condition     = var.ui_shell_template_sha256 == null ? true : can(regex("^[A-Za-z0-9+/]{43}=$", var.ui_shell_template_sha256))
+    error_message = "ui_shell_template_sha256 must be a base64 SHA-256 digest."
+  }
+}

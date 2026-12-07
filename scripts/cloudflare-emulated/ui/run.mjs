@@ -92,23 +92,23 @@ async function until(label, check, timeout = 30000) {
 }
 try {
   run("pnpm", ["build"]);
-  run(
-    "pnpm",
-    [
-      "--filter",
-      "@moriyoshi/errtraq-ui",
-      "exec",
-      "vite",
-      "build",
-      "--outDir",
-      uiSource,
-      "--emptyOutDir",
-    ],
-    { ...process.env, VITE_ERRTRAQ_AUTH: isAccess ? "proxy" : "token" },
-  );
-  const { generateErrtraqKeyPair, mintErrtraqJwt } = await import(
-    "@moriyoshi/errtraq-core"
-  );
+  // The prebuilt UI, as published: its settings come from the stack (ui-shell.tf, emulated below).
+  run("pnpm", [
+    "--filter",
+    "@moriyoshi/errtraq-ui",
+    "exec",
+    "vite",
+    "build",
+    "--outDir",
+    uiSource,
+    "--emptyOutDir",
+  ]);
+  const {
+    generateErrtraqKeyPair,
+    mintErrtraqJwt,
+    renderUiShell,
+    resolveUiConfig,
+  } = await import("@moriyoshi/errtraq-core");
   const { seed } = await import(
     pathToFileURL(resolve("packages/ui/e2e/seed.mjs")).href
   );
@@ -177,12 +177,18 @@ try {
     ]),
   );
   const bootstrapToken = "e2e-bootstrap-token-0123456789abcdef0123456789";
+  // What Terraform's ui-shell.tf renders into ERRTRAQ_UI_SHELL (the parity test pins the bytes).
+  const uiShell = renderUiShell(
+    await readFile(join(build, "ui/site/index.html"), "utf8"),
+    resolveUiConfig(platform.ui_config),
+  ).html;
   const workers = miniflareWorkers(
     platform,
     outputs,
     scripts,
     join(build, "ui/workers"),
     join(temp, "assets"),
+    uiShell,
   );
   for (const worker of workers) {
     worker.bindings.ERRTRAQ_LOG_LEVEL = "warn";

@@ -61,9 +61,18 @@ export async function directoryUiReader(
     },
   };
 }
-/** The UI handler of a directory bundled with Lambda. */
+/**
+ * The UI handler of a directory bundled with Lambda. `shell` is the rendered `index.html`
+ * Terraform put in ERRTRAQ_UI_SHELL; it is sent as it is (the function never renders it).
+ */
 export async function createDirectoryUiHandler(
   directory: string,
+  shell: string | undefined,
 ): Promise<UiHandler> {
-  return createUiHandler(await directoryUiReader(directory));
+  const reader = await directoryUiReader(directory);
+  if (shell === undefined)
+    throw new Error(
+      "ERRTRAQ_UI_SHELL is not set: the web UI's shell is rendered by Terraform (lambda-app ui_config)",
+    );
+  return createUiHandler(reader, { shell });
 }

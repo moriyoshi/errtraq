@@ -6,7 +6,7 @@ description: Move old events into an Iceberg table on R2 Data Catalog, with cata
 `archive: r2CatalogArchive({ accountId })` (from `@moriyoshi/errtraq-archive-iceberg/stack`) moves events older than a
 project's retention into an Iceberg table on R2 Data Catalog, and the API reads both tiers. The apply creates the
 `<stack>-archive` bucket, enables its catalog and adds the `archive` Worker. The DuckDB engine needs Node.js and is not
-available on Workers: Cloudflare uses Errtraq's own Iceberg reader and writer. `stacks/cloudflare-archive.ts` is the
+available on Workers: Cloudflare uses Errtraq's own Iceberg reader and writer. [`stacks/cloudflare-archive.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-archive.ts) is the
 example.
 
 ## Queue mode
@@ -43,7 +43,7 @@ seconds, and an API read that touches the archive took about 6 s on the first re
 
 ## Erasure
 
-With erasure configured (`stacks/cloudflare-erasure.ts`), an erasure request masks the subject's archived rows and
+With erasure configured ([`stacks/cloudflare-erasure.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-erasure.ts)), an erasure request masks the subject's archived rows and
 rewrites the files that held them within a few cron ticks; from then on the API no longer returns those rows. The old
 files stay in the bucket, referenced by earlier snapshots, until the request reaches `done`, which expires those
 snapshots and deletes the files. `done` waits until no queued event of the subject can remain: the main queue's

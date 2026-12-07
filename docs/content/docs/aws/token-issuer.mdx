@@ -38,7 +38,7 @@ export default defineStack({
 });
 ```
 
-`stacks/aws-dynamodb-issuer.ts` in the repository is a complete example. The `issuer` role is always its own function
+[`stacks/aws-dynamodb-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb-issuer.ts) in the repository is a complete example. The `issuer` role is always its own function
 and is always exposed over HTTP (`http` gets `issuer` added), so there is nothing else to configure; its timeout defaults
 to 10 seconds (`settings.issuer`).
 

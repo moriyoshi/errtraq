@@ -17,7 +17,7 @@ This page is the reference. For registering the apps and the walk-through see
 
 | Setting | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `clientId` | string | required | The UI's `client_id` at the sign-in provider: letters, digits, `.`, `_` and `-`, at most 100. The UI is built with the same value (`VITE_ERRTRAQ_OIDC_CLIENT_ID`). |
+| `clientId` | string | required | The UI's `client_id` at the sign-in provider: letters, digits, `.`, `_` and `-`, at most 100. The UI is given the same value from the stack. |
 | `uiOrigins` | list of 1 to 10 origins | required | Origins of the UI, scheme and host only, HTTPS (HTTP on loopback). The redirect URI is `<origin>/auth/callback` exactly, and CORS on the token endpoint is allowed from these origins only. |
 | `lifetimeSec` | integer, 300 to the issuer's `maxLifetimeSec` | 28800 (8 hours), never above the cap | Lifetime of a sign-in token. |
 | `github` | [GitHub settings](#github) | none | At least one of `github` and `google` is required. |
@@ -26,7 +26,7 @@ This page is the reference. For registering the apps and the walk-through see
 | `rules` | list of 1 to 100 [rules](#rules) | required | Nobody signs in without a matching rule. |
 
 The two provider secrets and `sealingKey` must be config references (`env` or `variable`) in a stack file, never
-literals. Make the sealing key with `pnpm exec errtraq token secret generate` and keep the secret, not the hash.
+literals. Make the sealing key with `errtraq token secret generate` and keep the secret, not the hash.
 
 ### GitHub
 
@@ -114,8 +114,8 @@ tokenIssuer: {
 },
 ```
 
-Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
-`VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui` ([UI build settings](/docs/web-ui/build-settings)).
+The UI needs no setting of its own: `tokenIssuer.signin` makes it sign in against `https://tokens.example.com/signin` as
+the client `errtraq-ui` ([UI settings](/docs/web-ui/build-settings)). `ui.oidc` cannot be combined with it.
 
 ## How it behaves
 

@@ -140,6 +140,10 @@ it("matches the generated Cloud Run environment and fills the IAP audience", asy
       consumer: "build/consumer/index.mjs",
       cron: "build/cron/index.mjs",
     },
+    buildValues: {
+      "ui-shell-template-sha256":
+        "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+    },
   });
   if (generated.kind !== "terraform") throw new Error("Expected Terraform");
   const platform = JSON.parse(generated.files["main.tf.json"]).module.platform;
@@ -150,20 +154,35 @@ it("matches the generated Cloud Run environment and fills the IAP audience", asy
     '${module.queue.queues["shared"]["topic"]}': "topic",
     '${module.queue.queues["shared"]["subscription"]}': "subscription",
   };
-  const api = cloudRunEnvironment(platform, "api", outputs, "123456789012");
+  const api = cloudRunEnvironment(
+    platform,
+    "api",
+    outputs,
+    "123456789012",
+    "<!doctype html><title>rendered</title>",
+  );
   expect(api).toMatchObject({
     ERRTRAQ_BLOB_BUCKET: "bucket",
     ERRTRAQ_STORE_DATABASE: "(default)",
     ERRTRAQ_UI_DIR: "/app/ui",
+    ERRTRAQ_UI_SHELL: "<!doctype html><title>rendered</title>",
     ERRTRAQ_PUBLIC_INGEST_URL: "http://127.0.0.1:1235",
   });
+  // Behind IAP the UI is in proxy mode; the module renders the shell from this.
+  expect(platform.ui_config).toEqual({ auth: "proxy" });
   expect(JSON.parse(api.ERRTRAQ_AUTH_CONFIG)).toMatchObject({
     proxy: { preset: "google-iap", audience, jwks: identity.jwks },
   });
   expect(mapUiMount(api, "/local/site").ERRTRAQ_UI_DIR).toBe("/local/site");
-  expect(
-    cloudRunEnvironment(platform, "consumer", outputs, "123456789012"),
-  ).not.toHaveProperty("ERRTRAQ_AUTH_CONFIG");
+  const consumer = cloudRunEnvironment(
+    platform,
+    "consumer",
+    outputs,
+    "123456789012",
+    "x",
+  );
+  expect(consumer).not.toHaveProperty("ERRTRAQ_AUTH_CONFIG");
+  expect(consumer).not.toHaveProperty("ERRTRAQ_UI_SHELL");
   expect(() =>
     cloudRunEnvironment(platform, "api", {}, "123456789012"),
   ).toThrow(/Unresolved binding/);

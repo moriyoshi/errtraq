@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-grafana-datasource",
   "version": "0.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Errtraq's Grafana data source plugin: a Go backend (pkg/) and its editors (src/).",

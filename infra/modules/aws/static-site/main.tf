@@ -88,13 +88,23 @@ resource "aws_s3_bucket_policy" "site" {
 # One object per manifest entry: type and cache rules come from the build, and a changed hash
 # replaces the object. A file that leaves the manifest leaves the bucket.
 resource "aws_s3_object" "asset" {
-  for_each      = local.assets
+  for_each      = { for path, asset in local.assets : path => asset if !(path == "index.html" && var.index_html != null) }
   bucket        = aws_s3_bucket.site.id
   key           = each.key
   source        = "${var.assets_directory}/site/${each.key}"
   source_hash   = each.value.contentHash
   content_type  = each.value.contentType
   cache_control = each.value.cacheControl
+  tags          = var.tags
+}
+# The shell rendered with the stack's UI settings (../lambda-app/ui-shell.tf), in place of the file.
+resource "aws_s3_object" "shell" {
+  count         = var.index_html == null ? 0 : 1
+  bucket        = aws_s3_bucket.site.id
+  key           = "index.html"
+  content       = var.index_html
+  content_type  = local.assets["index.html"].contentType
+  cache_control = local.assets["index.html"].cacheControl
   tags          = var.tags
 }
 

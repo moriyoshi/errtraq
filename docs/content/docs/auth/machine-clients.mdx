@@ -36,8 +36,8 @@ backend can hold one for a working session).
 1. Generate the issuer's signing key (this is the key the API trusts), and one key per client:
 
    ```sh
-   pnpm exec errtraq keys generate --out ./issuer-keys      # the issuer's signing key
-   pnpm exec errtraq keys generate --out ./release-bot-keys # a client's key; the private half goes to that application
+   errtraq keys generate --out ./issuer-keys      # the issuer's signing key
+   errtraq keys generate --out ./release-bot-keys # a client's key; the private half goes to that application
    ```
 
 2. Register the clients and the signer on the standalone platform, and list the signing key's public half in the
@@ -115,7 +115,7 @@ only.
 Generate the secret and its hash. The secret is shown once and never stored; only the hash goes into the stack config:
 
 ```sh
-pnpm exec errtraq token secret generate
+errtraq token secret generate
 # Secret (give it to the client, shown once, never commit it): <43 characters>
 # Config (tokenIssuer.clients[].auth): { method: "client_secret", secretHash: "sha256:<64 hex>" }
 ```
@@ -350,7 +350,9 @@ API's trust. Use either; they do not conflict.
 
 Platforms that give a workload an OIDC token can be trusted without the issuer: add an entry to `issuers` with
 `grants`, and the workload presents the platform's token as `Authorization: Bearer <token>`. Every recipe below has an
-offline test (`packages/testing/src/workload-identity-recipes.test.ts`) that parses the exact entry shown and runs
+offline test in the repository
+([`workload-identity-recipes.test.ts`](https://github.com/moriyoshi/errtraq/blob/main/packages/testing/src/workload-identity-recipes.test.ts))
+that parses the exact entry shown and runs
 synthetic tokens through the real API: accepted for the right claims, rejected (401 for a bad token, 403 for a valid
 token that matches no grant) for a wrong audience, a wrong claim value, an expired token or another issuer.
 
@@ -620,7 +622,7 @@ or the environment, never source) instead of a key; it is sent as HTTP Basic, or
 shorter than the token's lifetime (the 12 hour default covers any release step):
 
 ```sh
-export SENTRY_AUTH_TOKEN=$(pnpm exec errtraq token fetch \
+export SENTRY_AUTH_TOKEN=$(errtraq token fetch \
   --token-url https://tokens.example.com/token --client-id release-bot \
   --key "$RELEASE_BOT_KEY_FILE" --scope event:write)
 sentry-cli releases new "$VERSION" && sentry-cli sourcemaps upload ... && sentry-cli releases finalize "$VERSION"

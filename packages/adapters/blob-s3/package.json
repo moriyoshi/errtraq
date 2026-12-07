@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-blob-s3",
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {

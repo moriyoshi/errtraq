@@ -11,10 +11,10 @@ also has two layouts. This page helps you choose. Only the stack settings that e
 | Who authenticates | Errtraq's token issuer, as an OIDC client of Google | Google, in front of the API service | Google, in front of a web front of its own |
 | Who decides access | `tokenIssuer.signin.rules` in the stack | `iap.members` (IAM) first, then `proxyAuth.grants` | The same as IAP on the API service |
 | Needs an extra service | Yes, the `issuer` role | No | Yes, `<stack>-web` (no grants of its own) |
-| UI build | A normal build with `VITE_ERRTRAQ_OIDC_ISSUER` | `VITE_ERRTRAQ_AUTH=proxy` | `VITE_ERRTRAQ_AUTH=proxy` |
+| UI mode | Token mode, single sign-on (`tokenIssuer.signin`) | Proxy mode (`proxyAuth`) | Proxy mode (`proxyAuth`) |
 | `sentry-cli` and API tokens | Work: callers use Bearer JWTs | Blocked on the API service | Work: the API service stays public |
 | Run on Cloud Run | Not yet | Yes | Not yet |
-| Example | [Sign in with Google](/docs/web-ui/google-sign-in) | `stacks/gcp-firestore-ui.ts` | `stacks/gcp-firestore-web.ts` |
+| Example | [Sign in with Google](/docs/web-ui/google-sign-in) | [`stacks/gcp-firestore-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-ui.ts) | [`stacks/gcp-firestore-web.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-web.ts) |
 
 ## Sign in with Google
 
@@ -22,7 +22,7 @@ Errtraq's issuer sends the person to Google, verifies the ID token, and applies 
 `email` addresses) to issue an Errtraq token. Access is decided inside Errtraq, down to the organization and scopes of each
 rule, and the same sign-in works for GitHub. The API stays reachable by Bearer JWT, so scripts and `sentry-cli` keep
 working next to the UI. The cost is the setup: a Google OAuth client with a secret, a sealing key, an issuer service of its
-own and a UI build that points at it. The issuer code carries the Cloud Run support, but this sign-in has not been run
+own. The UI points at it by itself, because the stack has `tokenIssuer.signin`. The issuer code carries the Cloud Run support, but this sign-in has not been run
 on Cloud Run yet; see [per platform](/docs/web-ui/built-in-sign-in#per-platform). Setup:
 [Sign in with Google](/docs/web-ui/google-sign-in).
 
@@ -42,14 +42,15 @@ that cannot sign in through a browser is refused at the service it guards. Where
 
 ### On the API service
 
-With `ui: { directory }`, the API service serves the UI and IAP guards that service. The API runs as a service of its own
-with the invoker check on, and the ingest service stays public for DSN clients. It is the smallest setup, and the stack
-`stacks/gcp-firestore-ui.ts` runs under the local emulation (which does not prove IAM or IAP). But `sentry-cli`, CI and
+With `ui: {}`, the API service serves the UI and IAP guards that service. The API runs as a service of its own
+with the invoker check on, and the ingest service stays public for DSN clients. It is the smallest setup, and the example stack
+[`stacks/gcp-firestore-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-ui.ts) runs under
+the repository's local emulation (which does not prove IAM or IAP). But `sentry-cli`, CI and
 any other Bearer JWT caller cannot reach the API through IAP.
 
 ### On a web front
 
-With `ui: { directory, service: "web" }`, the module adds a web front, `<stack>-web`: a small service that serves the UI
+With `ui: { service: "web" }`, the module adds a web front, `<stack>-web`: a small service that serves the UI
 and forwards `/api/0/*` to the API service, so the browser still sees one origin. IAP guards the web front instead, and
 the API service stays public. People open the web front and sign in through IAP; the front passes IAP's assertion along,
 and the API trusts it for the web front's audience (`proxyAuth` with the `google-iap` preset, audience filled in). Machines
@@ -61,7 +62,7 @@ cloudRun({
   projectId,
   region,
   image: variable("CLOUD_RUN_IMAGE"),
-  ui: { directory: "../packages/ui/dist", service: "web" },
+  ui: { service: "web" },
   // Machines: errtraq-signed JWTs (the public half of the key you mint with).
   issuers: [{ preset: "errtraq", issuer: "errtraq:my-stack", audience: "errtraq", jwks: variable("ISSUER_JWKS") }],
   // People: the IAP assertion, for the web front's audience.
@@ -98,5 +99,5 @@ The `issuer` role is still refused together with `iap`, so you cannot run IAP an
 - **Neither** when you only need machines: use the [token issuer](/docs/gcp/token-issuer) and `issuers`, and no UI sign-in.
 
 Moving IAP from the API service to a web front is a stack change only: add `service: "web"` to `ui`, keep `iap` and
-`proxyAuth`, and add `issuers` for your machines. The UI build stays `VITE_ERRTRAQ_AUTH=proxy`. Moving to Sign in with
-Google means dropping `iap` and `proxyAuth`, adding the issuer role, and rebuilding the UI without `VITE_ERRTRAQ_AUTH=proxy`.
+`proxyAuth`, and add `issuers` for your machines. The UI stays in proxy mode. Moving to Sign in with
+Google means dropping `iap` and `proxyAuth` and adding the issuer role with `tokenIssuer.signin`; the UI follows the stack.

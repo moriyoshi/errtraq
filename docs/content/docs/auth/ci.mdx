@@ -92,5 +92,6 @@ For `ref_protected` the claim is the string `"true"` or `"false"`.
 From the `sentry-cli` source (`src/api/mod.rs`): a token that is not an org or user token (`sntrys_` / `sntryu_`) is
 sent as `Authorization: Bearer <token>` without modification, and chunk uploads, which go to an absolute URL, get the
 same header forced on them. The repository's opt-in test (`ERRTRAQ_SENTRY_CLI`, in
-`packages/platforms/standalone/src/sentry-cli.e2e.test.ts`) runs the real client against the API with an errtraq-signed
+[`sentry-cli.e2e.test.ts`](https://github.com/moriyoshi/errtraq/blob/main/packages/platforms/standalone/src/sentry-cli.e2e.test.ts))
+runs the real client against the API with an errtraq-signed
 JWT. A typical upload finishes in seconds to minutes; the GitLab default of 5 minutes is the tightest lifetime.

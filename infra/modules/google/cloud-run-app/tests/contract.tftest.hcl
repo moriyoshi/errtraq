@@ -1226,3 +1226,28 @@ run "reject_iap_for_everyone" {
   }
   expect_failures = [var.iap]
 }
+run "the_api_service_sends_the_rendered_ui_shell" {
+  command = apply
+  variables {
+    ui_build_anchor          = "tests/build/api/index.mjs"
+    ui_config                = { auth = "token", oidc = { issuer = "https://accounts.example.com", clientId = "errtraq-ui", token = "id" }, connectSrc = ["https://oauth2.example.com/token"] }
+    ui_shell_template_sha256 = "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE="
+  }
+  assert {
+    condition     = one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_UI_SHELL"]) == "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'self' https://accounts.example.com https://oauth2.example.com\"><script type=\"application/json\" id=\"errtraq-config\">{\"auth\":\"token\",\"connectSrc\":[\"https://oauth2.example.com/token\"],\"oidc\":{\"clientId\":\"errtraq-ui\",\"issuer\":\"https://accounts.example.com\",\"token\":\"id\"}}</script>\n"
+    error_message = "The API service carries the shell rendered from the UI settings and the build's template."
+  }
+  assert {
+    condition     = alltrue([for id in ["ingest", "consumer", "cron", "bootstrap"] : length([for env in google_cloud_run_v2_service.function[id].template[0].containers[0].env : env if env.name == "ERRTRAQ_UI_SHELL"]) == 0])
+    error_message = "Only the service that serves the UI carries its shell."
+  }
+}
+run "the_ui_shell_refuses_a_template_other_than_the_verified_one" {
+  command = plan
+  variables {
+    ui_build_anchor          = "tests/build/api/index.mjs"
+    ui_config                = { auth = "token" }
+    ui_shell_template_sha256 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  }
+  expect_failures = [terraform_data.ui_shell]
+}

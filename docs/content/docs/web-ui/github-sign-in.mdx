@@ -7,7 +7,7 @@ The UI cannot use GitHub directly: 1. Register a GitHub App (Settings, Developer
    `<issuer publicUrl>/signin/callback`. For rules on organizations or teams, give it the organization permission
    "Members: read" and install it on those organizations; for the email claim, the user permission "Email addresses:
    read" (these two have not yet been confirmed against a real GitHub App). Generate a client secret.
-2. Make a sealing key: `pnpm exec errtraq token secret generate` and keep the secret (not the hash).
+2. Make a sealing key: `errtraq token secret generate` and keep the secret (not the hash).
 3. Configure the issuer:
 
    ```ts
@@ -28,8 +28,8 @@ The UI cannot use GitHub directly: 1. Register a GitHub App (Settings, Developer
    },
    ```
 
-4. Build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=https://tokens.example.com/signin` and
-   `VITE_ERRTRAQ_OIDC_CLIENT_ID=errtraq-ui`.
+4. Nothing more to set for the UI. `tokenIssuer.signin` makes the UI sign in against
+   `https://tokens.example.com/signin` as the client `errtraq-ui`; the stack renders that into the page.
 
 ## How the rules work
 

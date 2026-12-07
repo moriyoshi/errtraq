@@ -12,10 +12,13 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  type BuildValueName,
   containsLocalPath,
   deriveDeployment,
   type ResolvedStack,
   selections,
+  UI_CONFIG_PLACEHOLDER,
+  UI_CONNECT_SRC_PLACEHOLDER,
 } from "@moriyoshi/errtraq-core";
 import {
   generate,
@@ -28,7 +31,12 @@ import { WORKERS_ARTIFACT } from "@moriyoshi/errtraq-platform-cloudflare/stack";
 import { writeKubernetesRelease } from "@moriyoshi/errtraq-platform-kubernetes/generate";
 import type { BuildManifest } from "./build.js";
 import { terraformModulesPackage, vendorModules } from "./modules.js";
-import { verifyUiAssets, verifyWorkersUiAssets } from "./ui-build.js";
+import {
+  UI_BUILD_DIRECTORY,
+  UI_SITE_DIRECTORY,
+  verifyUiAssets,
+  verifyWorkersUiAssets,
+} from "./ui-build.js";
 
 /** What a Cloud Run build artifact records (the bundle is an ES module run with Node 22). */
 export const CLOUD_RUN_ARTIFACT = { handler: "index.mjs", runtime: "node22" };
@@ -118,6 +126,8 @@ export async function safeDirectory(
   return target;
 }
 const markerName = ".errtraq-generated.json";
+/** Stands in for a build value under --allow-missing-artifacts (SHA-256 shaped, base64). */
+const PLACEHOLDER_SHA256 = `${"A".repeat(43)}=`;
 const allowed = new Set([
   "main.tf.json",
   "variables.tf.json",
@@ -218,10 +228,29 @@ export async function generateInfra(
   const view = deriveDeployment(stack);
   if (stack.platform.manifest.id === "kubernetes") {
     const target = await safeDirectory(repo, output);
+    // The shell is rendered into the values from the UI copy of the build the image holds.
+    let uiShellTemplate: string | undefined;
+    if ((stack.platform.config as { ui?: unknown }).ui)
+      try {
+        uiShellTemplate = await readFile(
+          join(
+            buildDirectory,
+            UI_BUILD_DIRECTORY,
+            UI_SITE_DIRECTORY,
+            "index.html",
+          ),
+          "utf8",
+        );
+      } catch {
+        if (!allowMissing)
+          throw new Error("Missing UI build; run errtraq build first");
+        uiShellTemplate = `${UI_CONFIG_PLACEHOLDER}${UI_CONNECT_SRC_PLACEHOLDER}`;
+      }
     const written = await writeKubernetesRelease({
       directory: target,
       stack,
       generate: {
+        ...(uiShellTemplate === undefined ? {} : { uiShellTemplate }),
         ...(infraOptions.imageDigest !== undefined
           ? { imageDigest: infraOptions.imageDigest }
           : {}),
@@ -262,6 +291,7 @@ export async function generateInfra(
   )
     throw new Error("Build manifest does not match this stack");
   const artifacts: Record<string, string> = {};
+  const buildValues: Partial<Record<BuildValueName, string>> = {};
   let placeholders = false;
   for (const fn of view.functions) {
     const artifact = manifest?.artifacts[fn.id];
@@ -337,6 +367,7 @@ export async function generateInfra(
   }
   if (
     (stack.platform.manifest.id === "aws-lambda" ||
+      stack.platform.manifest.id === "cloud-run" ||
       stack.platform.manifest.id === "cloudflare") &&
     (stack.platform.config as { ui?: unknown }).ui
   ) {
@@ -346,6 +377,8 @@ export async function generateInfra(
     if (!manifest?.ui) {
       if (!allowMissing)
         throw new Error("Missing UI build; run errtraq build first");
+      // A digest no template has: the plan stops at the shell's check, as it would at the artifacts.
+      buildValues["ui-shell-template-sha256"] = PLACEHOLDER_SHA256;
       placeholders = true;
     } else if (!anchor || !api) {
       throw new Error("ui needs the api role exposed over HTTP");
@@ -357,9 +390,15 @@ export async function generateInfra(
         throw new Error(
           "UI build is not next to the function artifacts; run errtraq build first",
         );
-      if (stack.platform.manifest.id === "cloudflare")
-        await verifyWorkersUiAssets(buildDirectory);
-      else await verifyUiAssets(buildDirectory);
+      const ui =
+        stack.platform.manifest.id === "cloudflare"
+          ? await verifyWorkersUiAssets(buildDirectory)
+          : await verifyUiAssets(buildDirectory);
+      // Terraform renders the shell from the template it reads at plan time; the root pins the
+      // hash verified here, so a build replaced after generate stops the plan (ui-shell.tf).
+      buildValues["ui-shell-template-sha256"] = ui.assets.find(
+        (asset) => asset.path === "index.html",
+      )?.contentHash;
     }
   }
   const modules = await resolveModules(stack, repo, infraOptions);
@@ -369,6 +408,7 @@ export async function generateInfra(
     moduleSource: modules.source,
     generationEnv: process.env,
     artifactPaths: artifacts,
+    buildValues,
   });
   if (result.kind !== "terraform") return result.reason;
   if (

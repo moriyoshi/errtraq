@@ -4,7 +4,7 @@ description: Diagrams and trimmed stack files of the typical configurations, sid
 ---
 
 Every stack is the same model with different adapters. This page draws the model once, then each typical
-configuration with the essential part of its example stack. The full files are in `stacks/` of the repository; the
+configuration with the essential part of its example stack. The full files are in the [`stacks/` directory](https://github.com/moriyoshi/errtraq/tree/main/stacks) of the repository (examples to adapt, not files you have); the
 excerpts below drop the imports, the `providers` block, the variables and the outputs, and keep what decides the shape.
 
 ## The role and port model
@@ -64,7 +64,7 @@ and the `notifications` queue by itself. To choose direct recording, add `record
 ## Google Cloud: Cloud Run, Pub/Sub and Firestore
 
 Every role is a Cloud Run service from one image, Pub/Sub push subscriptions deliver the queue, and Cloud Scheduler
-calls the cron service. Recording is direct by default. An archive (`stacks/gcp-firestore-archive.ts`) adds an `archive`
+calls the cron service. Recording is direct by default. An archive ([`stacks/gcp-firestore-archive.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-archive.ts)) adds an `archive`
 service and a private Lakekeeper catalog on Cloud Run over a Cloud Storage warehouse; see
 [the archive on Google Cloud](/docs/gcp/archive).
 

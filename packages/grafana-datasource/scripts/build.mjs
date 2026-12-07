@@ -41,6 +41,8 @@ writeFileSync(
     .replace("%TODAY%", new Date().toISOString().slice(0, 10)),
 );
 cpSync(resolve(here, "src/img"), resolve(dist, "img"), { recursive: true });
+// The plugin ships on its own (a zip, or a directory in Grafana), so it carries the licence.
+cpSync(resolve(here, "../../LICENSE"), resolve(dist, "LICENSE"));
 
 const goArch = { x64: "amd64", arm64: "arm64" }[arch()] ?? arch();
 const named = process.argv

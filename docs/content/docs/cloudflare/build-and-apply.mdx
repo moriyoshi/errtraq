@@ -6,8 +6,8 @@ description: Build the Worker bundles, generate the Terraform root, apply it and
 ## Build
 
 ```sh
-pnpm exec errtraq validate --stack stacks/cloudflare.ts
-pnpm exec errtraq build --stack stacks/cloudflare.ts
+errtraq validate --stack stack.ts
+errtraq build --stack stack.ts
 ```
 
 `build` writes one ES module bundle per Worker to `dist/<stack name>`. Workers cannot load Node.js built-in modules, so
@@ -16,7 +16,7 @@ a dependency that needs one fails the build. Each compressed bundle must stay un
 ## Generate
 
 ```sh
-pnpm exec errtraq infra generate --stack stacks/cloudflare.ts
+errtraq infra generate --stack stack.ts
 ```
 
 This writes a Terraform root to `infra/generated/<stack name>`, with the same flags as on AWS (see

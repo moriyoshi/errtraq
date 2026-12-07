@@ -5,8 +5,11 @@ description: Keep the KV in a Memorystore for Valkey instance with IAM authentic
 
 The KV port (rate-limit counters, caches) can live in Memorystore for Valkey instead of Firestore. The `kv-redis`
 adapter speaks the Redis protocol over TLS and authenticates with the service account's OAuth access token, so no
-password or secret exists. The example stacks are `stacks/gcp-memorystore.ts` (Errtraq creates the instance on your network),
-`stacks/gcp-memorystore-created-network.ts` (Errtraq creates the network too) and `stacks/gcp-memorystore-existing.ts`
+password or secret exists. The example stacks are [`stacks/gcp-memorystore.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore.ts)
+(Errtraq creates the instance on your network),
+[`stacks/gcp-memorystore-created-network.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore-created-network.ts)
+(Errtraq creates the network too) and
+[`stacks/gcp-memorystore-existing.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore-existing.ts)
 (you already run an instance). Only Cloud Run is supported: the other platforms are
 rejected when the stack is validated.
 
@@ -14,7 +17,7 @@ By default Memorystore is created without persistence, so the selection declares
 windows and throttles: the durable KV group (the erasure suppression list and drain markers, the project id counter) is served
 by the active store unless you name a `durableKv`, so a Memorystore `kv` never holds it. Name
 `durableKv: firestoreKv(...)` only to keep the durable group in a separate Firestore database (see
-`stacks/gcp-memorystore-durable.ts` and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)); Errtraq
+[`stacks/gcp-memorystore-durable.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore-durable.ts) and [the two KV groups](/docs/stack-config/define-stack#the-two-kv-groups)); Errtraq
 warns if the explicit `durableKv` is itself volatile. To use a Memorystore instance as the `durableKv`, turn
 [persistence](#persistence) on: the selection then declares itself persistent.
 
@@ -111,7 +114,7 @@ custom-mode VPC and one subnetwork (default `10.43.0.0/24`, sized for Cloud Run'
 instance's endpoints; verify) with Private Google Access on. No firewall rule is created: the implied rules deny all
 ingress. The instance module still owns the Private Service Connect policy, on that subnetwork. The platform takes its
 network from the instance module's outputs and, with `vpcAttach: "required"`, attaches only the services that hold the
-KV. See `stacks/gcp-memorystore-created-network.ts`.
+KV. See [`stacks/gcp-memorystore-created-network.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-memorystore-created-network.ts).
 
 ```ts
 platform: cloudRun({
@@ -162,5 +165,5 @@ config) or as `caPath`, a PEM file the service can read.
 A real project (run C, 2026-12-02) confirmed the resource arguments, the service connection policy, the role name and its
 condition, the endpoint attribute, the AUTH user (`default`), the token refresh over 70 minutes and the TLS identity check.
 The remaining unconfirmed facts (address counts, prices) are marked `(verify)` here and in
-`infra/modules/google/memorystore/README.md`. Run `errtraq infra generate`,
+[the module's README](https://github.com/moriyoshi/errtraq/blob/main/infra/modules/google/memorystore/README.md). Run `errtraq infra generate`,
 read the plan, and test an ingest request in a non-production project first.

@@ -93,6 +93,20 @@ it("derives platform-delivered API environment and rejects unresolved resources"
   expect(() => functionEnvironment(platform, "api", {})).toThrow(
     /Unresolved binding/,
   );
+  // A function-served UI gets the shell ui-shell.tf rendered; ingest never does.
+  const served = {
+    ...platform,
+    ui: { cdn: false },
+    ui_config: { auth: "token" },
+  };
+  expect(
+    functionEnvironment(
+      served,
+      "api",
+      { "${module.store.table_name}": "test-table" },
+      "<!doctype html>",
+    ).ERRTRAQ_UI_SHELL,
+  ).toBe("<!doctype html>");
 });
 it("uses the real CloudFront rewrite and forwards only API paths with origin Host", async () => {
   let seen;
@@ -107,14 +121,19 @@ it("uses the real CloudFront rewrite and forwards only API paths with origin Hos
     }),
   );
   const edge = await listen(
-    await createEdgeRouter("infra/modules/aws/lambda-app/tests/ui-build", api),
+    await createEdgeRouter(
+      "infra/modules/aws/lambda-app/tests/ui-build",
+      api,
+      "<!doctype html><title>rendered</title>",
+    ),
   );
   const page = await fetch(`${edge}/project/deep`, {
     headers: { accept: "text/html" },
   });
   expect(page.status).toBe(200);
   expect(page.headers.get("cache-control")).toBe("no-cache");
-  expect(await page.text()).toContain("<!doctype html>");
+  // The object static-site uploads in place of the unrendered file.
+  expect(await page.text()).toBe("<!doctype html><title>rendered</title>");
   expect((await fetch(`${edge}/missing.js`)).status).toBe(404);
   expect(
     (await fetch(`${edge}/assets/index-abc123.js`)).headers.get(
@@ -149,6 +168,10 @@ it("resolves the actual generated Lambda module environment", async () => {
       cron: "build/cron.zip",
       record: "build/record.zip",
     },
+    buildValues: {
+      "ui-shell-template-sha256":
+        "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+    },
   });
   if (built.kind !== "terraform") throw new Error("Expected Terraform");
   const platform = JSON.parse(built.files["main.tf.json"]).module.platform;
@@ -157,10 +180,12 @@ it("resolves the actual generated Lambda module environment", async () => {
     "${module.blob.bucket_name}": "local-blob",
     "${var.ingest_public_url}": "http://127.0.0.1:1234",
   };
-  expect(functionEnvironment(platform, "api", outputs)).toEqual({
+  // Behind CloudFront the shell is the uploaded object, never a function variable.
+  expect(functionEnvironment(platform, "api", outputs, "shell")).toEqual({
     ERRTRAQ_STORE_TABLE: "local-store",
     ERRTRAQ_BLOB_BUCKET: "local-blob",
     ERRTRAQ_LOG_LEVEL: "info",
     ERRTRAQ_PUBLIC_INGEST_URL: "http://127.0.0.1:1234",
   });
+  expect(platform.ui_config).toEqual({ auth: "token" });
 });

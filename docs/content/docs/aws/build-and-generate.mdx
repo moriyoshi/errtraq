@@ -4,9 +4,9 @@ description: Produce Lambda artifacts and a Terraform root from a stack.
 ---
 
 ```sh
-pnpm exec errtraq validate --stack stacks/aws-dynamodb.ts
-pnpm exec errtraq build --stack stacks/aws-dynamodb.ts
-pnpm exec errtraq infra generate --stack stacks/aws-dynamodb.ts
+errtraq validate --stack stack.ts
+errtraq build --stack stack.ts
+errtraq infra generate --stack stack.ts
 ```
 
 ## build
@@ -26,14 +26,14 @@ directories, lock files, state, plans and crash logs.
 | `--build-dir <dir>` | Where to find a build written elsewhere. |
 | `--root <dir>` | Project root. Defaults to the nearest directory above the stack file with a `pnpm-workspace.yaml`, then a `package.json`. Outputs stay inside it. |
 | `--module-source vendor` | Copy the Terraform modules the stack uses into `<out>/modules`. The default outside the Errtraq repository. |
-| `--module-source relative` | Point at `infra/modules` in the Errtraq repository. |
+| `--module-source relative` | Point at `infra/modules` in a checkout of the Errtraq repository (for contributors). |
 | `--module-source remote` | Point at a tagged repository. Requires `--module-base`. |
 | `--module-base <prefix>` | Git source prefix for `remote`, for example `git::https://github.com/moriyoshi/errtraq.git//infra/modules`. |
 | `--allow-missing-artifacts` | Generate without a build. |
 
 Builds default to `dist/<stack name>` and generated Terraform to `infra/generated/<stack name>`; both are ignored by Git.
-Terraform state and provider credentials remain your responsibility. In the Errtraq repository, `pnpm infra:validate`
-validates generated roots without applying them.
+Terraform state and provider credentials remain your responsibility. Run `terraform validate` on the generated root to
+check it without applying it.
 
 ## Existing resources
 
@@ -42,7 +42,7 @@ document grants no access.
 
 ## Web UI hosting
 
-For the serving rules, headers and compression shared by every platform, see [hosting the web UI](/docs/web-ui/hosting). Set `ui: { directory: "../packages/ui/dist" }` on the Lambda platform to bundle the UI in the API function. Ingest must use a separate function URL. Set `cdn: true` to use CloudFront and S3; custom domain aliases and certificate, WAF, or price class also select CloudFront. CloudFront offers edge caching, HTTP/3 and custom domain TLS, while direct Lambda hosting can start separate environments for parallel cold asset requests. In CDN mode the API origin read timeout matches the API function timeout; set `settings.api.timeoutSec` to at most 120 seconds or use Lambda-served UI. CloudFront uses 120 seconds as its [default response timeout quota](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html). Direct function URLs add no separately configured origin read timeout, although [clients and intermediaries may disconnect](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html).
+For the serving rules, headers and compression shared by every platform, see [hosting the web UI](/docs/web-ui/hosting). Set `ui: {}` on the Lambda platform (with `@moriyoshi/errtraq-ui` installed) to bundle the prebuilt UI in the API function. Terraform renders the UI's settings from the stack into the API function's `ERRTRAQ_UI_SHELL` environment variable (with `cdn`, into the uploaded `index.html`), so references in the UI settings must be Terraform `variable()`s, and the shell counts toward Lambda's 4 KB environment limit. Ingest must use a separate function URL. Set `cdn: true` to use CloudFront and S3; custom domain aliases and certificate, WAF, or price class also select CloudFront. CloudFront offers edge caching, HTTP/3 and custom domain TLS, while direct Lambda hosting can start separate environments for parallel cold asset requests. In CDN mode the API origin read timeout matches the API function timeout; set `settings.api.timeoutSec` to at most 120 seconds or use Lambda-served UI. CloudFront uses 120 seconds as its [default response timeout quota](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html). Direct function URLs add no separately configured origin read timeout, although [clients and intermediaries may disconnect](https://docs.aws.amazon.com/lambda/latest/dg/invocation-sync.html).
 
 An API Gateway front door remains an open option: verify its 30 s integration timeout against artifact assembly and archive queries, its JWT authorizer algorithm list, and the one-issuer-per-authorizer limit.
 
@@ -53,7 +53,3 @@ To reach the API and the UI through an Application Load Balancer you already run
 Builds include Brotli and gzip variants for suitable Lambda-served UI files. CloudFront mode uploads identity files and compresses eligible assets at the edge.
 
 The API function also compresses its own responses, on a function URL and behind a load balancer alike. A request that sends `Accept-Encoding` gets Brotli or gzip (Brotli when it is accepted at least as well) for a JSON or other text response of 1 KiB or more; smaller bodies, responses that already carry a `Content-Encoding`, and `Cache-Control: no-transform` responses go out as they are. Compressed responses carry `Vary: Accept-Encoding` and the compressed `Content-Length`. The compressed size is what counts against the response limits.
-
-## Emulate locally
-
-Run `pnpm emulate:aws-ui` to build and run the generated Lambda UI stack against local winterbaume and exercise five UI browser tests. Add `--cdn` for the CloudFront rewrite stand-in, or `--serve` to keep it running and print local URLs, a JWT and a DSN. The emulator does not prove IAM, TLS, cold starts, Lambda limits, CloudFront compression or other CloudFront behaviour.

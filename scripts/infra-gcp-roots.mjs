@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -113,6 +114,7 @@ const delivered = [
   "ERRTRAQ_ISSUER_CONFIG",
   "ERRTRAQ_API_CORS_ORIGINS",
   "ERRTRAQ_UI_DIR",
+  "ERRTRAQ_UI_SHELL",
   "ERRTRAQ_LOG_LEVEL",
 ];
 const test = `mock_provider "google" {
@@ -196,6 +198,8 @@ run "generated_root" {
 }
 `;
 
+const UI_SHELL_TEMPLATE =
+  '<!doctype html><meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>\n';
 export function prepareGcpRoot(parent, name, version) {
   const stack = gcpFixtures[name];
   if (!stack) throw new Error(`Unknown generated Google root fixture ${name}`);
@@ -209,12 +213,29 @@ export function prepareGcpRoot(parent, name, version) {
     outputDirectory: target,
     modulesDirectory: modules,
     generationEnv: {},
-    artifactPaths: {},
+    // The UI stacks anchor the build's UI copy on the API service's bundle.
+    artifactPaths: Object.fromEntries(
+      view.functions.map((fn) => [fn.id, `build/${fn.id}/index.mjs`]),
+    ),
+    // The hash errtraq infra generate pins from the verified build (ui-shell.tf checks the file).
+    buildValues: {
+      "ui-shell-template-sha256": createHash("sha256")
+        .update(UI_SHELL_TEMPLATE)
+        .digest("base64"),
+    },
   };
   const generated = generate(stack, options);
   if (generated.kind !== "terraform") throw new Error(generated.reason);
   for (const [file, content] of Object.entries(generated.files))
     writeFileSync(resolve(target, file), content);
+  // The unrendered shell `errtraq build` copies next to the bundles; ui-shell.tf reads it.
+  if (stack.platform.config.ui) {
+    mkdirSync(resolve(target, "build/ui/site"), { recursive: true });
+    writeFileSync(
+      resolve(target, "build/ui/site/index.html"),
+      UI_SHELL_TEMPLATE,
+    );
+  }
   const providerPath = resolve(target, "providers.tf.json");
   const provider = JSON.parse(readFileSync(providerPath, "utf8"));
   provider.terraform.required_providers.google.version = `= ${version}`;

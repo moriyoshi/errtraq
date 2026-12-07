@@ -1,24 +1,27 @@
 ---
 title: Local development
-description: The built-in development issuer behind errtraq dev, and the UI's single sign-on without an identity provider.
+description: The built-in development issuer behind errtraq dev, which signs you in to the installed web UI without an identity provider.
 ---
 
-`errtraq dev --stack stacks/local.ts` serves a development OpenID issuer under `/_dev/oidc/` and prints a minted JWT for
-command line use:
+`errtraq dev --stack stack.ts` serves the installed web UI itself, on its own origin, and signs it in through a development
+OpenID issuer under `/_dev/oidc/`. It also prints a minted JWT for command line use:
 
 ```text
 JWT: <errtraq-signed jwt>
-Sign-in: http://localhost:5173/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
+Sign-in: http://127.0.0.1:8787/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
 ```
 
-Start the UI with `pnpm --filter @moriyoshi/errtraq-ui dev` (its `.env.development` points at that issuer) and press
-"Sign in with single sign-on": you are signed in as the fixed local user, with no password.
+Install the UI package once (`pnpm add -D @moriyoshi/errtraq-ui`), open the `Sign-in:` address and press "Sign in with
+single sign-on": you are signed in as the fixed local user, with no password. There is nothing to build and no setting to
+copy. If the package is not installed, `errtraq dev` prints a note and runs without the UI. A stack's `ui.directory`
+(a UI built elsewhere) is served instead of the package when it is set.
 
 `errtraq dev --write-env <path>` also writes the DSN (`ERRTRAQ_DSN`), the JWT (`ERRTRAQ_TOKEN`), the API origin
 (`ERRTRAQ_API_TARGET`) and, when the issuer is served, `VITE_ERRTRAQ_OIDC_ISSUER` and `VITE_ERRTRAQ_OIDC_CLIENT_ID` to
-that file as dotenv, mode 0600, replacing it on every run. In this repository `pnpm dev:local` writes the
-root `.env.local`, which the UI dev server and `pnpm seed:ui` read. The file holds a bearer token:
-keep it out of version control.
+that file as dotenv, mode 0600, replacing it on every run. You do not need the file to use the UI. It is for contributors
+who run the UI package's own Vite dev server, which reads those variables; see
+[working on Errtraq](/docs/contributing#develop-the-web-ui). The file holds a bearer token: keep it out of version
+control.
 
 The issuer implements discovery, the key set, `authorize` and `token` for Authorization Code with PKCE (S256) only. It
 matches the redirect URI exactly against `<ui origin>/auth/callback` for the server's own origin, `apiCorsOrigins` and the
@@ -31,35 +34,5 @@ unless the server binds to a loopback host (`127.0.0.1`, `localhost`, `::1`) wit
 
 ## Trying the GitHub or Google sign-in locally
 
-To see how the sign-in flow and the signed-in UI render, run Errtraq with a fake GitHub or Google beside it:
-
-```sh
-pnpm dev:signin                      # fake GitHub
-pnpm dev:signin --provider google    # fake Google
-pnpm dev:signin --provider both      # both fakes, a button for each
-```
-
-The command builds the packages, then starts the fake provider, `errtraq dev --stack stacks/local-signin.ts` with the
-token issuer's built-in sign-in, a few seeded issues, and the UI dev server (with hot reload) built to sign in through
-the issuer's `/signin`. It prints the UI address. `--port` sets the UI port (default 5173). Press Ctrl-C to stop
-everything. Nothing leaves your machine: no real GitHub or Google is contacted.
-
-With `--provider both` both fakes run at once and the stack carries both rules: the sign-in page shows "Sign in with
-GitHub" and "Sign in with Google".
-
-Pressing a sign-in button leads to a page titled "Fake GitHub — local development only" (or "Fake Google").
-Unlike the end-to-end test fakes, it does not approve at once: it lists accounts and you pick one, or press "Cancel" to
-get `access_denied` and see how the UI shows a failed sign-in.
-
-| Provider | Account | Result |
-| --- | --- | --- |
-| GitHub | `octo-member`, a member of `acme` | Signed in: the `githubOrg: "acme"` rule grants `event:read` and `event:write`. |
-| GitHub | `octo-outsider`, no organization | Denied by the rules. |
-| Google | `alice@example.com`, a Workspace account of `example.com` | Signed in: the `domain: "example.com"` rule grants `event:read` and `event:write`. |
-| Google | `bob@gmail.com`, a personal account | Denied: no `hd` claim. |
-| Google | `carol@example.com`, unverified address | Denied: no `hd` claim, and the email is not verified. |
-
-The fake signs anyone in and keeps its codes and tokens in memory, so it is for local rendering checks only. The secrets
-(client secret, sealing key, the issuer's signing key) are generated again on every run; the data directory is
-`.errtraq/dev-signin-<provider>/`, which is git-ignored. The setup is in `scripts/dev-signin/` and
-`stacks/local-signin.ts`.
+The repository has a script that runs a fake GitHub or Google beside `errtraq dev`, to see the sign-in flow render
+without real credentials. It needs a checkout; see [working on Errtraq](/docs/contributing#try-the-github-or-google-sign-in-locally).

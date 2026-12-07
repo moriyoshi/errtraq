@@ -4,9 +4,10 @@ description: Overview of the Cloudflare Workers stack and the deployment flow.
 ---
 
 The Cloudflare stack runs every function as a Worker. Cloudflare Queues deliver the queue, D1 holds the store and the
-KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled jobs. The shipped examples are
-`stacks/cloudflare.ts` (the base stack) and the variants `cloudflare-bootstrap.ts`, `cloudflare-ui.ts`,
-`cloudflare-archive.ts`, `cloudflare-erasure.ts` and `cloudflare-alerts.ts`.
+KV (rate counters), R2 holds raw envelopes, and Cron Triggers run the scheduled jobs. The example stacks, in the
+[`stacks/` directory](https://github.com/moriyoshi/errtraq/tree/main/stacks) of the repository, are `cloudflare.ts` (the
+base stack) and the variants `cloudflare-bootstrap.ts`, `cloudflare-ui.ts`, `cloudflare-archive.ts`,
+`cloudflare-erasure.ts` and `cloudflare-alerts.ts`.
 
 <StackDiagram name="cloudflare" />
 

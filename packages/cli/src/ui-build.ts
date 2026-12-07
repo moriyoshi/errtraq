@@ -10,6 +10,10 @@ import {
 } from "node:fs/promises";
 import { extname, join, posix } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import {
+  UI_CONFIG_PLACEHOLDER,
+  UI_CONNECT_SRC_PLACEHOLDER,
+} from "@moriyoshi/errtraq-core";
 
 /** One file of the built web UI, as Terraform uploads it (an `aws_s3_object`). */
 export interface UiAsset {
@@ -108,6 +112,15 @@ export async function buildUiAssets(
     throw new Error(`UI directory ${source} does not exist; build it first`);
   if (!(await lstat(join(root, "index.html")).catch(() => undefined))?.isFile())
     throw new Error(`UI directory ${source} has no index.html; build it first`);
+  const shell = await readFile(join(root, "index.html"), "utf8");
+  // Each placeholder exactly once, as ui-shell.tf requires of the template it renders.
+  if (
+    shell.split(UI_CONFIG_PLACEHOLDER).length !== 2 ||
+    shell.split(UI_CONNECT_SRC_PLACEHOLDER).length !== 2
+  )
+    throw new Error(
+      `UI directory ${source} has an index.html without the settings placeholders the deployment renders, each exactly once; build it from @moriyoshi/errtraq-ui at the CLI's version`,
+    );
   const files = await collect(root, []);
   if (files.some((path) => /\.(?:br|gz)$/i.test(path)))
     throw new Error(
@@ -282,7 +295,7 @@ export async function buildWorkersUiAssets(
 /** Re-check the Workers upload directory: exactly the manifest files, each matching its hash. */
 export async function verifyWorkersUiAssets(
   buildDirectory: string,
-): Promise<void> {
+): Promise<UiManifest> {
   const manifest = await verifyUiAssets(buildDirectory);
   const root = join(buildDirectory, UI_BUILD_DIRECTORY, UI_WORKERS_DIRECTORY);
   let found: string[];
@@ -304,4 +317,5 @@ export async function verifyWorkersUiAssets(
     )
       throw new Error(`UI Workers asset hash mismatch: ${asset.path}`);
   }
+  return manifest;
 }

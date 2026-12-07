@@ -6,7 +6,8 @@ description: Use an existing MySQL database as the store of a Cloudflare Workers
 The Workers stack normally keeps the store in D1. The MySQL helper has one more mode, `hyperdrive`, for a MySQL 8.4 or
 later database that you already run and that Cloudflare can reach over the Internet (RDS, Aurora, Cloud SQL, PlanetScale
 and so on, with TLS). [Hyperdrive](https://developers.cloudflare.com/hyperdrive/) is Cloudflare's connection pooler: the
-Workers connect to it, and it keeps the connections to your database. `stacks/cloudflare-hyperdrive.ts` is the example.
+Workers connect to it, and it keeps the connections to your database. [`stacks/cloudflare-hyperdrive.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-hyperdrive.ts) is
+the example.
 
 ```ts
 import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";

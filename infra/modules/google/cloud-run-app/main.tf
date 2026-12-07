@@ -100,8 +100,12 @@ locals {
       var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {},
       length(var.api_cors_origins) > 0 ? { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) } : {},
       local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {},
+      # The API service serves the UI unless a web front does; either sends this shell as it is.
+      !local.web && local.ui_shell != null ? { ERRTRAQ_UI_SHELL = local.ui_shell } : {},
     ) : {}
   }
+  # The unrendered shell errtraq build copied next to the function artifacts (see ui-shell.tf).
+  ui_shell_template = var.ui_build_anchor == null ? "" : file("${dirname(dirname(var.ui_build_anchor))}/ui/site/index.html")
 }
 resource "google_cloud_run_v2_service" "function" {
   for_each = var.functions
@@ -231,6 +235,13 @@ resource "google_cloud_run_v2_service" "web" {
       env {
         name  = "ERRTRAQ_UI_DIR"
         value = "/app/ui"
+      }
+      dynamic "env" {
+        for_each = local.ui_shell == null ? {} : { ERRTRAQ_UI_SHELL = local.ui_shell }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         name  = "ERRTRAQ_LOG_LEVEL"

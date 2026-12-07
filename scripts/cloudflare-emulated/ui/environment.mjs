@@ -34,7 +34,6 @@ export function miniflareAssets(assets, source, target) {
   const rules = assets.run_worker_first;
   return {
     directory: target,
-    binding: "ASSETS",
     routerConfig: {
       has_user_worker: true,
       static_routing: {
@@ -52,7 +51,9 @@ export function miniflareAssets(assets, source, target) {
 }
 /**
  * One Miniflare worker per generated function: plain variables, the D1, R2 and queue bindings with
- * local names, and (for the API) the assets. Unknown Terraform expressions are rejected rather than
+ * local names, and (for the API) the assets and the rendered shell `uiShell` (what the module's
+ * ui-shell.tf puts in ERRTRAQ_UI_SHELL; the caller renders it with `renderUiShell`, which a test
+ * keeps byte-identical to the module). Unknown Terraform expressions are rejected rather than
  * silently turned into something a real service could answer.
  */
 export function miniflareWorkers(
@@ -61,6 +62,7 @@ export function miniflareWorkers(
   scripts,
   uiSource,
   scratch,
+  uiShell,
 ) {
   const names = { queues: new Set() };
   const workers = Object.entries(platform.functions).map(([id, fn]) => {
@@ -83,6 +85,7 @@ export function miniflareWorkers(
           resolve(platform.api_cors_origins, "api_cors_origins"),
         );
     }
+    if (fn.assets && uiShell !== undefined) bindings.ERRTRAQ_UI_SHELL = uiShell;
     const queueProducers = {};
     for (const [key, value] of Object.entries(fn.queues ?? {})) {
       queueProducers[key] = resolve(value, key);

@@ -6,7 +6,8 @@ description: Migrate the schema and create the first organization, project and D
 D1 is reachable only from inside Cloudflare, so there is no direct bootstrap from your machine. Enable the optional
 `bootstrap` role instead. It is a Worker of its own, reachable only on the hostname you give it in `exposure.bootstrap`
 and only with `Authorization: Bearer <ERRTRAQ_BOOTSTRAP_TOKEN>`; without a token of at least 32 characters it answers
-503. `stacks/cloudflare-bootstrap.ts` is the example.
+503. [`stacks/cloudflare-bootstrap.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-bootstrap.ts) is
+the example.
 
 ```ts
 platform: cloudflare({
@@ -25,9 +26,9 @@ After `terraform apply` and setting `ERRTRAQ_BOOTSTRAP_TOKEN` on the bootstrap W
 
 ```sh
 export ERRTRAQ_BOOTSTRAP_TOKEN=<the token>
-pnpm exec errtraq migrate --stack stacks/cloudflare-bootstrap.ts \
+errtraq migrate --stack stack.ts \
   --service-url "$(terraform -chdir=infra/generated/cloudflare-bootstrap output -raw bootstrap_url)"
-pnpm exec errtraq bootstrap --remote --stack stacks/cloudflare-bootstrap.ts \
+errtraq bootstrap --remote --stack stack.ts \
   --service-url "$(terraform -chdir=infra/generated/cloudflare-bootstrap output -raw bootstrap_url)" \
   --org my-org --project my-project --ingest-url https://ingest.example.com
 ```

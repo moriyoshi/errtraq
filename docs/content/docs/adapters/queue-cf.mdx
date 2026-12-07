@@ -52,7 +52,7 @@ selectable. `errtraq validate` rejects a stack that asks for it. See [record mod
 
 ## What the infra descriptor provisions
 
-The `queues` module for Cloudflare (`infra/modules/cloudflare/queues`) creates one queue per physical key that a role
+The `queues` module for Cloudflare ([`infra/modules/cloudflare/queues`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/cloudflare/queues)) creates one queue per physical key that a role
 triggers on, with its dead-letter queue and the optional pull consumer. It does not attach the consumers: the Workers
 platform does that beside the script, because a consumer needs an existing script.
 

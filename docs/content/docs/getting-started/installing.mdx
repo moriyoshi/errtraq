@@ -3,18 +3,40 @@ title: Installing packages
 description: Install Errtraq from GitHub Packages.
 ---
 
-Errtraq is published to GitHub Packages under the `@moriyoshi` scope. Map the scope to that registry in your project's
-`.npmrc`:
+Errtraq is published to GitHub Packages under the `@moriyoshi` scope. You need no checkout of the Errtraq repository:
+a project of your own holds the stack file and the packages it uses, and the `errtraq` command does the rest.
+
+## The registry
+
+Map the scope to GitHub Packages in your user `~/.npmrc` (for the `errtraq` command) and in your project's `.npmrc`
+(for the project's packages, and for CI):
 
 ```ini
 @moriyoshi:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
 ```
 
-GitHub Packages also requires a token with the `read:packages` scope to install. Provide it through your usual
-mechanism, for example an `_authToken` entry for `npm.pkg.github.com` supplied from an environment variable.
+GitHub Packages requires a token with the `read:packages` scope to install, even for public packages. The second line
+reads it from the `GITHUB_TOKEN` environment variable; use whatever mechanism you prefer, but keep the token itself out
+of version control.
 
-Install the CLI, `@moriyoshi/errtraq-core` (a peer dependency of every other Errtraq package) and the adapters your
-stack uses:
+## The errtraq command
+
+Install the CLI once, globally:
+
+```sh
+npm install --global @moriyoshi/errtraq-cli
+```
+
+Commands that need no stack (`keys`, `token fetch`, `token secret generate`, `cloudsql`) work from anywhere. In a
+project that installs its own `@moriyoshi/errtraq-cli`, the global `errtraq` hands every command to that one, so the
+project's pinned version runs, with the same `@moriyoshi/errtraq-core` its stack file loads. Inside such a project
+`pnpm exec errtraq` and `npx errtraq` run the same program, if you prefer not to install anything globally.
+
+## The project
+
+A project is a directory with a `package.json`, the stack file and the Errtraq packages the stack imports. Install the
+CLI, `@moriyoshi/errtraq-core` (a peer dependency of every other Errtraq package) and the adapters your stack uses:
 
 ```sh
 pnpm add @moriyoshi/errtraq-cli @moriyoshi/errtraq-core
@@ -23,17 +45,23 @@ pnpm add @moriyoshi/errtraq-store-dynamodb @moriyoshi/errtraq-queue-sqs \
   @moriyoshi/errtraq-platform-aws-lambda
 ```
 
+If you serve the web UI, also install `@moriyoshi/errtraq-ui` (an optional peer of the CLI) at the CLI's version. The
+package is the prebuilt UI (static files only); there is nothing to build, and the stack's `ui` block configures it. See
+[hosting the web UI](/docs/web-ui/hosting).
+
+```sh
+pnpm add -D @moriyoshi/errtraq-ui
+```
+
+All `@moriyoshi/errtraq-*` packages are released in lockstep, so every one you install must be the same version. Run
+the CLI as `errtraq ...` from the project directory (or any directory below it).
+
 <Callout type="warn">
 Keep exactly one copy of `@moriyoshi/errtraq-core` in `node_modules`. If the stack file loads a different copy than the
 CLI, the CLI refuses it with an explanatory error.
 </Callout>
 
 The [adapter table](/docs/adapters) lists the package for each adapter.
-
-## Verify the packaging
-
-In the Errtraq repository, `pnpm verify:packaging` packs every public package and exercises them from a throwaway
-project. It is opt-in and needs npm, the npm registry and Terraform.
 
 ## Terraform modules
 

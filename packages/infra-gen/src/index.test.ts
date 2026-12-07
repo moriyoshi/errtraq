@@ -1,5 +1,6 @@
 import {
   artifact,
+  buildValue,
   configReference,
   constructDeployedStack,
   containsLocalPath,
@@ -646,6 +647,32 @@ describe("Terraform generator", () => {
     );
     expect(() => terraform(shared, { ...options, artifactPaths: {} })).toThrow(
       "Missing artifact path",
+    );
+  });
+  it("renders build values into platform inputs and requires them", () => {
+    const base = raw(shared);
+    const original = base.platform;
+    base.platform = {
+      ...original,
+      infra: {
+        ...original.infra,
+        inputs: (config, view) => ({
+          ...original.infra.inputs(config, view),
+          ui_shell_template_sha256: buildValue("ui-shell-template-sha256"),
+        }),
+      },
+    };
+    const stack = resolveStack(base);
+    const files = terraform(stack, {
+      ...options,
+      buildValues: { "ui-shell-template-sha256": "abc=" },
+    });
+    expect(
+      (parsed(files, "main.tf.json") as { module: { platform: object } }).module
+        .platform,
+    ).toMatchObject({ ui_shell_template_sha256: "abc=" });
+    expect(() => terraform(stack)).toThrow(
+      "Missing build value ui-shell-template-sha256",
     );
   });
   it("uses aliases and nested selection module addresses", () => {

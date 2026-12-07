@@ -1,6 +1,7 @@
 {
   "name": "@moriyoshi/errtraq-platform-aws-lambda",
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {

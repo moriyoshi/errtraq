@@ -43,6 +43,7 @@ import {
   type FunctionSettings,
   type InfraValue,
   isArtifactRef,
+  isBuildValueRef,
   isConfigBindingRef,
   isEnvRef,
   isInfraRef,
@@ -1806,6 +1807,14 @@ function inspect(input: unknown): {
           );
         else if (!groups.some((fn) => fn.id === value.functionId))
           fail(path, `Unknown artifact function ${value.functionId}`);
+      } else if (
+        isBuildValueRef(value) &&
+        keys.length === 1 &&
+        keys[0] === "name" &&
+        value.name === "ui-shell-template-sha256"
+      ) {
+        if (context !== "input" || owner !== "platform")
+          fail(path, "Build values are only valid in platform module inputs");
       } else if (
         isStackRef(value) &&
         keys.every((k) => ["name", "provider"].includes(k)) &&

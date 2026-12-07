@@ -45,14 +45,15 @@ export default defineStack({
 });
 ```
 
-`stacks/cloudflare-issuer.ts` in the repository is a complete example.
+[`stacks/cloudflare-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-issuer.ts) in the
+repository is a complete example.
 
 After `terraform apply`, set the signing key on the issuer script (and only on it). The `secret_names` output lists
 `ERRTRAQ_SIGNER_JWK` under `issuer`; set it with the key file `errtraq keys generate` wrote:
 
 ```sh
-pnpm exec errtraq keys generate --out ./issuer-keys
-pnpm exec errtraq keys public --key ./issuer-keys/errtraq-private.jwk   # the value of the ISSUER_JWKS variable
+errtraq keys generate --out ./issuer-keys
+errtraq keys public --key ./issuer-keys/errtraq-private.jwk   # the value of the ISSUER_JWKS variable
 ```
 
 ## What the issuer Worker can do

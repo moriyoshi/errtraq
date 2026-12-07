@@ -20,6 +20,12 @@ export interface KubernetesGenerateOptions {
   archiveImageDigest?: string;
   /** The chart version the README tells the operator to install. */
   chartVersion?: string;
+  /**
+   * The unrendered shell of the build the image was made from (`<build>/ui/site/index.html`),
+   * rendered here into the API workload's ERRTRAQ_UI_SHELL. `errtraq infra generate` requires it
+   * when the stack has `ui`; without it the API workload has no shell and refuses to start.
+   */
+  uiShellTemplate?: string;
 }
 export interface KubernetesGenerated {
   values: Record<string, YamlValue>;
@@ -51,6 +57,9 @@ export function kubernetesValues(
     );
   const config = configSchema.parse(stack.platform.config);
   const tree = valuesInputs(config, deriveDeployment(stack), {
+    ...(options.uiShellTemplate === undefined
+      ? {}
+      : { uiShellTemplate: options.uiShellTemplate }),
     name: stack.name,
     variables: stack.variables,
     subjectIndex: stack.subjectIndex,

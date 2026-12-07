@@ -87,7 +87,7 @@ serve with an index; it never scans. The web UI shows its search box only when t
   case-insensitive collation) and a FULLTEXT index on it, so existing issues are searchable at once and no writer keeps
   it in step. Adding a stored column rebuilds the `issues` table: schedule it for a quiet moment on a large table. The
   migration is idempotent and resumes after a failure. The other databases have no such index and migration 11 changes
-  nothing there. Not yet run against a real MySQL server (verify; the opt-in `pnpm test:mysql` lane covers it).
+  nothing there. Not yet run against a real MySQL server (verify; the repository's opt-in `pnpm test:mysql` lane covers it).
 
 ## Planned
 

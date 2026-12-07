@@ -1,8 +1,18 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { build, preview } from "vite";
+import { preview } from "vite";
+// Tooling, not the app: the e2e renders the shell the way a deployment does.
+import { renderUiShell } from "../../../core/src/ui-settings.ts";
 import { seed } from "../seed.mjs";
 import { realmJson } from "./realm.ts";
 
@@ -179,24 +189,18 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       30_000,
     );
 
-    // The UI settings are build-time; the issuer joins connect-src by itself.
+    // The prebuilt UI with its shell rendered for Keycloak; the issuer joins connect-src by itself.
     process.env.ERRTRAQ_API_TARGET = origin;
     process.env.ERRTRAQ_PUBLIC_URL = `http://127.0.0.1:${serverPort}`;
     const uiDir = join(workDir, "ui");
-    Object.assign(process.env, {
-      VITE_ERRTRAQ_OIDC_ISSUER: issuer,
-      VITE_ERRTRAQ_OIDC_CLIENT_ID: "errtraq-ui",
-    });
-    try {
-      await build({
-        root: uiRoot,
-        logLevel: "error",
-        build: { outDir: uiDir, emptyOutDir: true },
-      });
-    } finally {
-      delete process.env.VITE_ERRTRAQ_OIDC_ISSUER;
-      delete process.env.VITE_ERRTRAQ_OIDC_CLIENT_ID;
-    }
+    await cp(join(uiRoot, "dist"), uiDir, { recursive: true });
+    await writeFile(
+      join(uiDir, "index.html"),
+      renderUiShell(await readFile(join(uiRoot, "dist/index.html"), "utf8"), {
+        auth: "token",
+        oidc: { issuer, clientId: "errtraq-ui" },
+      }).html,
+    );
     previewServer = await preview({
       root: uiRoot,
       build: { outDir: uiDir },

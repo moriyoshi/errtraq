@@ -8,13 +8,18 @@ operational chores.
 
 ## Installation and invocation
 
-The package is `@moriyoshi/errtraq-cli`; it installs the `errtraq` binary. See
-[Installing packages](/docs/getting-started/installing). It requires Node.js `^22.18.0` or `>=23.6.0`.
+The package is `@moriyoshi/errtraq-cli`; it installs the `errtraq` binary. It requires Node.js `^22.18.0` or
+`>=23.6.0`. Install it globally, and in each project next to the packages its stack imports (see
+[Installing packages](/docs/getting-started/installing)):
 
 ```sh
+npm install --global @moriyoshi/errtraq-cli
 pnpm add @moriyoshi/errtraq-cli @moriyoshi/errtraq-core
-pnpm exec errtraq validate --stack stack.ts
+errtraq validate --stack stack.ts
 ```
+
+Run in a project (or below it) that installs `@moriyoshi/errtraq-cli`, the global `errtraq` hands the command to the
+project's CLI: the project's pinned version runs, and the stack file and the CLI share one `@moriyoshi/errtraq-core`.
 
 ## Global behaviour
 

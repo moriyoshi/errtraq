@@ -1,9 +1,25 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { type ResolvedStack, resolveStack } from "@moriyoshi/errtraq-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import stack from "../../../stacks/kubernetes.js";
 import archiveStack from "../../../stacks/kubernetes-archive.js";
 import { buildStack } from "./build.js";
+
+/** An unrendered UI shell: the two placeholders the deployment fills. */
+const UI_SHELL =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
+/** The stack with its UI taken from `directory`, a stand-in for the installed package. */
+function uiFrom(stack: ResolvedStack, directory: string): ResolvedStack {
+  const config = stack.platform.config as { ui?: object };
+  return resolveStack({
+    ...Object.fromEntries(Object.entries(stack)),
+    platform: {
+      ...stack.platform,
+      config: { ...config, ui: { ...config.ui, directory } },
+    },
+  } as ResolvedStack);
+}
 
 const repo = process.cwd();
 let temp: string;
@@ -19,14 +35,11 @@ describe("Kubernetes build", () => {
   it("bundles every function into one image and writes a Dockerfile naming each", async () => {
     const site = resolve(temp, "src/packages/ui/dist");
     await mkdir(resolve(site, "assets"), { recursive: true });
-    await writeFile(
-      resolve(site, "index.html"),
-      "<!doctype html><title>x</title>",
-    );
+    await writeFile(resolve(site, "index.html"), UI_SHELL);
     await writeFile(resolve(site, "assets/app-1.js"), "export {};");
     const output = resolve(temp, "out");
     const manifest = await buildStack(
-      stack,
+      uiFrom(stack, site),
       repo,
       output,
       resolve(temp, "src/stacks/kubernetes.ts"),

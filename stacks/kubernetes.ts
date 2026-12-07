@@ -33,7 +33,7 @@ export default defineStack({
     split: ["ingest", "api", "consumer", "cron", "notifier", "bootstrap"],
     publicApiUrl: "https://errtraq.example.com",
     publicIngestUrl: "https://ingest.example.com",
-    ui: { directory: "../packages/ui/dist" },
+    ui: {},
     exposure: {
       kind: "ingress",
       ingestHost: "ingest.example.com",

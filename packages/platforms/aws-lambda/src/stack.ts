@@ -2,6 +2,7 @@ import {
   ARCHIVE_ROLE_DEFAULTS,
   type AuthSettingsInput,
   authSettingsProblem,
+  buildValue,
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
@@ -23,6 +24,11 @@ import {
   rawAuthSettings,
   stackValue,
   tokenIssuerProblem,
+  UI_SHELL_ENV,
+  uiBlockFields,
+  uiConfigOf,
+  uiConfigProblem,
+  uiShellBytes,
   type VariableRef,
   variable,
   withoutReferences,
@@ -408,13 +414,15 @@ export const configSchema = z
       z.array(corsOrigin).min(1).max(20),
     ).optional(),
     /**
-     * Serve the built UI from the API function by default. `cdn` or a CloudFront-specific setting
-     * opts into S3 and CloudFront. The directory is relative to the stack file; the API must be
-     * exposed over HTTP in a function separate from ingest.
+     * Serve the web UI from the API function by default. `cdn` or a CloudFront-specific setting
+     * opts into S3 and CloudFront. The API must be exposed over HTTP in a function separate from
+     * ingest. Terraform renders the shell with the settings the stack implies (`uiConfigOf`): into
+     * ERRTRAQ_UI_SHELL on the function, or into the uploaded index.html; references must be
+     * variables.
      */
     ui: z
       .strictObject({
-        directory: z.string().min(1),
+        ...uiBlockFields,
         cdn: z.boolean().optional(),
         /** Price class of the distribution; defaults to PriceClass_100 when CDN is enabled. */
         priceClass: z
@@ -508,6 +516,8 @@ export const configSchema = z
     const auth = authView(config);
     const problem = authSettingsProblem(auth);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
+    const ui = uiConfigProblem(auth);
+    if (ui) ctx.addIssue({ code: "custom", message: ui, path: ["ui"] });
     else if (hasAuthSettings(config) && !config.http.includes("api"))
       ctx.addIssue({
         code: "custom",
@@ -770,7 +780,7 @@ function attachesToVpc(
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
     throw new Error(
-      `${path}: only variable references are supported in issuers, oidc and proxyAuth on Lambda`,
+      `${path}: only variable references are supported in issuers, oidc, proxyAuth and the UI settings on Lambda`,
     );
   if (Array.isArray(value))
     value.forEach((item, i) => {
@@ -821,6 +831,9 @@ function assertEnvironmentFits(
       (fn === apiFunction && hasAuthSettings(config)
         ? AUTH_CONFIG_ENV.length + authConfigBytes(authView(config))
         : 0) +
+      (fn === apiFunction && config.ui && !uiServedByCdn(config.ui)
+        ? UI_SHELL_ENV.length + uiShellBytes(uiConfigOf(authView(config)))
+        : 0) +
       (fn.roles.includes("issuer")
         ? ISSUER_CONFIG_ENV.length +
           deliveredIssuerConfigBytes(deliveredIssuerConfig(config))
@@ -834,9 +847,15 @@ function assertEnvironmentFits(
         : 0);
     if (total > LAMBDA_ENVIRONMENT_LIMIT_BYTES)
       throw new Error(
-        `The ${fn.id} function's environment would be about ${total} bytes with the sign-in settings and public URLs; Lambda allows 4096 in total`,
+        `The ${fn.id} function's environment would be about ${total} bytes with the sign-in settings, the web UI's shell and the public URLs; Lambda allows 4096 in total`,
       );
   }
+}
+/** The UI settings Terraform renders into the shell (`ui-shell.tf`); references must be variables. */
+function uiConfigInput(config: Config): InfraValue {
+  const ui = uiConfigOf(authView(config));
+  assertVariableReferencesOnly(ui, "ui");
+  return ui as unknown as InfraValue;
 }
 /** The module input for the sign-in settings, after the checks that need the deployment. */
 function authConfigInput(
@@ -1034,6 +1053,12 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
                 ? { waf_acl_arn: config.ui.wafAclArn }
                 : {}),
             },
+          }
+        : {}),
+      ...(config.ui && apiFunction
+        ? {
+            ui_config: uiConfigInput(config),
+            ui_shell_template_sha256: buildValue("ui-shell-template-sha256"),
           }
         : {}),
       ...(publicApiUrl ? { public_api_url: publicApiUrl } : {}),

@@ -29,7 +29,10 @@ locals {
       for file in sort(tolist(fileset(directory, "**"))) : "${file}:${filesha256("${directory}/${file}")}"
     ]))
   }
-  ui_vars = { for id, hash in local.asset_hashes : id => { ERRTRAQ_UI_ASSETS_SHA256 = hash } }
+  # The unrendered shell of the UI's Worker (see ui-shell.tf); the Worker answers navigations with
+  # the rendered one, carried as a variable.
+  ui_shell_template = join("", [for id, fn in var.functions : file("${dirname(dirname(fn.artifact))}/ui/site/index.html") if fn.assets != null])
+  ui_vars           = { for id, hash in local.asset_hashes : id => merge({ ERRTRAQ_UI_ASSETS_SHA256 = hash }, local.ui_shell == null ? {} : { ERRTRAQ_UI_SHELL = local.ui_shell }) }
   vars = {
     for id, fn in var.functions : id => merge(
       fn.vars,
@@ -52,8 +55,6 @@ locals {
       [for name in sort(keys(fn.hyperdrive)) : { type = "hyperdrive", name = name, id = fn.hyperdrive[name] }],
       [for name in sort(keys(fn.r2)) : { type = "r2_bucket", name = name, bucket_name = fn.r2[name] }],
       [for name in sort(keys(fn.queues)) : { type = "queue", name = name, queue_name = fn.queues[name] }],
-      # The Worker answers the navigations to application routes with the shell through this binding.
-      fn.assets == null ? [] : [{ type = "assets", name = "ASSETS" }],
     )
   }
 }
@@ -72,9 +73,9 @@ resource "cloudflare_workers_script" "function" {
   bindings            = local.bindings[each.key]
   keep_bindings       = ["secret_text"]
   # Static assets (the web UI) of the API Worker. Cloudflare answers a file request from the assets
-  # without running the Worker, except for the run_worker_first routes (the API and the internal
-  # routes, which no file may shadow). A request that matches no file runs the Worker, which serves
-  # index.html (through the ASSETS binding) for navigations only: not_found_handling stays "none"
+  # without running the Worker, except for the run_worker_first routes (the shell, the API and the
+  # internal routes, which no file may shadow). A request that matches no file runs the Worker, which
+  # sends the rendered shell (ERRTRAQ_UI_SHELL) for navigations only: not_found_handling stays "none"
   # because the provider's single-page-application mode answers every unmatched request with the
   # shell once run_worker_first rules exist. Provider 5.29 schema: assets.directory, assets.config.
   assets = each.value.assets == null ? null : {

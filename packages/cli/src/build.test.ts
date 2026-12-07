@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cp,
   mkdir,
@@ -50,6 +51,9 @@ import { resolveRuntimeValue } from "./runtime.js";
 import { formatValidation } from "./validation.js";
 
 const repo = process.cwd();
+/** An unrendered UI shell: the two placeholders the deployment fills. */
+const UI_SHELL =
+  '<!doctype html><meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>';
 let temp: string;
 async function assertNoLocalPaths(directory: string): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -1041,7 +1045,7 @@ describe("built stacks", () => {
   it("copies the UI into the standalone container and points the platform at it", async () => {
     const source = join(temp, "standalone-ui-src");
     await mkdir(join(source, "assets"), { recursive: true });
-    await writeFile(join(source, "index.html"), "<!doctype html>");
+    await writeFile(join(source, "index.html"), UI_SHELL);
     await writeFile(join(source, "assets", "index-1.js"), "export {};");
     const stack = {
       ...Object.fromEntries(Object.entries(local)),
@@ -1049,7 +1053,7 @@ describe("built stacks", () => {
         ...local.platform,
         config: {
           ...(local.platform.config as object),
-          uiDirectory: source,
+          ui: { directory: source },
         },
       },
     } as typeof local;
@@ -1067,7 +1071,7 @@ describe("built stacks", () => {
       "ENV ERRTRAQ_HOST=0.0.0.0 ERRTRAQ_DATA_DIR=/data ERRTRAQ_UI_DIR=/app/ui",
     );
     expect(await readFile(join(output, "ui/site/index.html"), "utf8")).toBe(
-      "<!doctype html>",
+      UI_SHELL,
     );
     expect(
       JSON.parse(await readFile(join(output, "ui/manifest.json"), "utf8"))
@@ -1090,7 +1094,7 @@ describe("built stacks", () => {
   it("packages the Lambda-served UI in ZIP and archive image and bounds responses", async () => {
     const source = join(temp, "lambda-ui-src");
     await mkdir(join(source, "assets"), { recursive: true });
-    await writeFile(join(source, "index.html"), "<html>UI</html>");
+    await writeFile(join(source, "index.html"), UI_SHELL);
     await writeFile(join(source, "assets/app.js"), "hello");
     await writeFile(
       join(source, "assets/compress.js"),
@@ -1115,9 +1119,7 @@ describe("built stacks", () => {
       resolve(repo, "stacks/aws-dynamodb.ts"),
     );
     const zip = unzipSync(await readFile(join(output, "api/bundle.zip")));
-    expect(Buffer.from(zip["ui/index.html"] ?? []).toString()).toBe(
-      "<html>UI</html>",
-    );
+    expect(Buffer.from(zip["ui/index.html"] ?? []).toString()).toBe(UI_SHELL);
     expect(Buffer.from(zip["ui/assets/app.js"] ?? []).toString()).toBe("hello");
     expect(zip["ui/assets/compress.js.br"]).toBeDefined();
     expect(zip["ui/assets/compress.js.gz"]).toBeDefined();
@@ -1133,7 +1135,7 @@ describe("built stacks", () => {
       "COPY ui/site $" + "{LAMBDA_TASK_ROOT}/ui",
     );
     expect(await readFile(join(image, "ui/site/index.html"), "utf8")).toBe(
-      "<html>UI</html>",
+      UI_SHELL,
     );
     for (const [name, settings] of [
       ["explicit", { cdn: true }],
@@ -1150,7 +1152,7 @@ describe("built stacks", () => {
         await readFile(join(cdnImage, "Dockerfile"), "utf8"),
       ).not.toContain("COPY ui/site");
       expect(await readFile(join(cdnImage, "ui/site/index.html"), "utf8")).toBe(
-        "<html>UI</html>",
+        UI_SHELL,
       );
     }
     await writeFile(join(source, "assets/large.bin"), Buffer.alloc(4_000_001));
@@ -1166,7 +1168,7 @@ describe("built stacks", () => {
   it("limits the Lambda-served UI to what fits a load balancer's 1 MB response after base64", async () => {
     const source = join(temp, "alb-ui-src");
     await mkdir(source, { recursive: true });
-    await writeFile(join(source, "index.html"), "<html>UI</html>");
+    await writeFile(join(source, "index.html"), UI_SHELL);
     // uiFileLimitBytes({ alb }) of the platform: what fits 1 MB after base64 (alb.test.ts pins it).
     const limit = 737_712;
     const withUi = resolveStack({
@@ -1194,7 +1196,7 @@ describe("built stacks", () => {
   it("copies the web UI into the AWS build and generates Terraform that reads the copy", async () => {
     const source = join(temp, "aws-ui-src");
     await mkdir(join(source, "assets"), { recursive: true });
-    await writeFile(join(source, "index.html"), "<!doctype html>");
+    await writeFile(join(source, "index.html"), UI_SHELL);
     await writeFile(join(source, "assets", "index-1.js"), "export {};");
     const stack = resolveStack({
       ...Object.fromEntries(Object.entries(shared)),
@@ -1243,6 +1245,21 @@ describe("built stacks", () => {
       await readFile(join(target, "main.tf.json"), "utf8"),
     );
     const anchor = main.module.platform.ui.build_anchor as string;
+    // Terraform renders the shell from the settings the stack implies (ui-shell.tf).
+    expect(main.module.platform.ui_config).toEqual({ auth: "token" });
+    // The root pins the template's verified hash; ui-shell.tf refuses any other file at plan time.
+    const uiManifest = JSON.parse(
+      await readFile(join(output, "ui/manifest.json"), "utf8"),
+    ) as { assets: { path: string; contentHash: string }[] };
+    expect(main.module.platform.ui_shell_template_sha256).toBe(
+      uiManifest.assets.find((asset) => asset.path === "index.html")
+        ?.contentHash,
+    );
+    expect(main.module.platform.ui_shell_template_sha256).toBe(
+      createHash("sha256")
+        .update(await readFile(join(output, "ui/site/index.html")))
+        .digest("base64"),
+    );
     expect(anchor).toBe(
       relative(target, join(output, "api/bundle.zip")).replaceAll("\\", "/"),
     );

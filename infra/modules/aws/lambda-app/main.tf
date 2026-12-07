@@ -1,8 +1,10 @@
 locals {
   public_functions = { for id, fn in local.http_functions : id => fn if fn.auth_type == "NONE" }
   http_functions   = { for id, fn in var.functions : id => fn if length(fn.http) > 0 }
-  role_urls        = { for role in ["ingest", "api", "issuer"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
-  alb_function_ids = [for id, fn in local.http_functions : id if contains(fn.http, "api") && !contains(fn.http, "ingest")]
+  # The unrendered shell errtraq build copied next to the function artifacts (see ui-shell.tf).
+  ui_shell_template = var.ui == null ? "" : file("${dirname(dirname(var.ui.build_anchor))}/ui/site/index.html")
+  role_urls         = { for role in ["ingest", "api", "issuer"] : role => length([for fn in values(local.http_functions) : fn if contains(fn.http, role)]) > 0 ? one([for id, fn in local.http_functions : aws_lambda_function_url.http[id].function_url if contains(fn.http, role)]) : "" }
+  alb_function_ids  = [for id, fn in local.http_functions : id if contains(fn.http, "api") && !contains(fn.http, "ingest")]
   # With alb the proxy assertion is signed by the listener's load balancer, which only exists after the data source reads it.
   # Strings, not objects: the two branches have different object types (only one carries a signer).
   auth_config_json            = var.auth_config == null ? null : (var.alb != null && try(var.alb.derive_proxy_signer && var.auth_config.proxy != null, false) ? jsonencode(merge(var.auth_config, { proxy = merge(var.auth_config.proxy, { signer = module.alb_target[0].load_balancer_arn }) })) : jsonencode(var.auth_config))
@@ -129,7 +131,7 @@ resource "aws_lambda_function" "function" {
       command = ["${each.key}/${var.handler}"]
     }
   }
-  environment { variables = merge(each.value.environment, each.value.secrets, contains(each.value.roles, "bootstrap") ? { ERRTRAQ_BOOTSTRAP_SECRET_NAME = var.bootstrap_secret_name } : {}, contains(each.value.http, "api") && var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {}, (contains(each.value.http, "api") || contains(each.value.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}, contains(each.value.http, "api") && local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {}, contains(each.value.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}) }
+  environment { variables = merge(each.value.environment, each.value.secrets, contains(each.value.roles, "bootstrap") ? { ERRTRAQ_BOOTSTRAP_SECRET_NAME = var.bootstrap_secret_name } : {}, contains(each.value.http, "api") && var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {}, (contains(each.value.http, "api") || contains(each.value.roles, "notifier")) && var.public_api_url != null ? { ERRTRAQ_PUBLIC_API_URL = var.public_api_url } : {}, contains(each.value.http, "api") && local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {}, contains(each.value.http, "api") && var.ui != null && !try(var.ui.cdn, false) && local.ui_shell != null ? { ERRTRAQ_UI_SHELL = local.ui_shell } : {}, contains(each.value.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}) }
   dynamic "vpc_config" {
     for_each = contains(keys(local.vpc_functions), each.key) ? [1] : []
     content {
@@ -304,6 +306,7 @@ module "static_site" {
   api_origin_url              = local.role_urls.api
   api_origin_read_timeout_sec = local.api_origin_read_timeout_sec
   assets_directory            = "${dirname(dirname(var.ui.build_anchor))}/ui"
+  index_html                  = local.ui_shell
   price_class                 = var.ui.price_class
   aliases                     = var.ui.aliases
   certificate_arn             = var.ui.certificate_arn

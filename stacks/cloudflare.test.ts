@@ -34,6 +34,9 @@ const options = (view: ReturnType<typeof deriveDeployment>) => ({
   artifactPaths: Object.fromEntries(
     view.functions.map((item) => [item.id, `build/${item.id}.mjs`]),
   ),
+  buildValues: {
+    "ui-shell-template-sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+  },
 });
 /** Messages of the issues validation reports for a variant of the base stack. */
 function issues(change: (base: StackConfig) => Partial<StackConfig>): string[] {
@@ -471,7 +474,7 @@ describe("the web UI as Workers static assets (M6h)", () => {
   };
   const build = (config: Record<string, unknown>) =>
     cloudflare({ accountId: ACCOUNT_ID, exposure, ...config } as never);
-  it("validates and gives the assets to the API Worker only, with the API and internal routes first", () => {
+  it("validates and gives the assets to the API Worker only, with the shell, the API and internal routes first", () => {
     expect(validateStack(ui)).toEqual([]);
     const platform = generated();
     for (const id of ["ingest", "consumer", "cron"])
@@ -479,8 +482,10 @@ describe("the web UI as Workers static assets (M6h)", () => {
     expect(platform.functions.api.assets).toMatchObject({
       html_handling: "auto-trailing-slash",
       not_found_handling: "none",
-      run_worker_first: ["/api", "/api/*", "/_errtraq/*"],
+      run_worker_first: ["/", "/index.html", "/api", "/api/*", "/_errtraq/*"],
     });
+    // Behind Cloudflare Access the UI is in proxy mode; Terraform renders its shell from this.
+    expect(platform.ui_config).toEqual({ auth: "proxy" });
   });
   it("sets the cache policy in the _headers rules: hashed files are immutable, HTML cannot be framed", () => {
     const headers: string = generated().functions.api.assets.headers;
@@ -527,7 +532,7 @@ describe("the web UI as Workers static assets (M6h)", () => {
         },
       ],
     };
-    const base = { ui: { directory: "ui" }, proxyAuth: access };
+    const base = { ui: {}, proxyAuth: access };
     // workers.dev cannot be the Access hostname, and the assertion is honoured on the hostname only.
     expect(() =>
       build({
@@ -551,19 +556,25 @@ describe("the web UI as Workers static assets (M6h)", () => {
     ).not.toThrow();
   });
   it("needs the API in a Worker of its own, exposed over HTTP", () => {
-    expect(() => build({ ui: { directory: "ui" }, split: ["ingest"] })).toThrow(
+    expect(() => build({ ui: {}, split: ["ingest"] })).toThrow(
       /Worker of its own/,
     );
     expect(() =>
       build({
-        ui: { directory: "ui" },
+        ui: {},
         http: ["ingest"],
         exposure: { ingest: exposure.ingest },
       }),
     ).toThrow(/api role exposed over HTTP/);
+    expect(() => build({ ui: {} })).not.toThrow();
     expect(() => build({ ui: { directory: "ui" } })).not.toThrow();
     expect(() => build({ ui: { directory: "" } })).toThrow();
-    expect(() => build({ ui: { directory: "ui", extra: 1 } })).toThrow();
+    expect(() => build({ ui: { extra: 1 } })).toThrow();
+  });
+  it("refuses UI settings that cannot sign in", () => {
+    expect(() =>
+      build({ ui: { proxyLogoutUrl: "https://example.com/logout" } }),
+    ).toThrow(/needs proxyAuth/);
   });
   it("accepts exact HTTP(S) origins only, and only with the API served", () => {
     for (const origin of [

@@ -3,7 +3,7 @@ title: Cloudflare Access
 description: Sign users in to the web UI and the API through a Cloudflare Access application in front of the API hostname.
 ---
 
-The example stack in `stacks/cloudflare-ui.ts` signs users in through a Cloudflare Access application in front of the API
+The example stack in [`stacks/cloudflare-ui.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-ui.ts) signs users in through a Cloudflare Access application in front of the API
 hostname. It serves [the web UI](/docs/cloudflare/ui) from the same Worker.
 
 1. Create the Access application for the API hostname in Zero Trust.
@@ -42,6 +42,6 @@ Rotating the Access signing key signs everyone out: Access sends the old session
 into it. For about a minute after a rotation, new sign-ins can get 401 while Cloudflare publishes the new key; they recover
 on their own.
 
-See [signing in to the API](/docs/auth). The `VITE_ERRTRAQ_AUTH=proxy` build must be paired with `proxyAuth`; see
+See [signing in to the API](/docs/auth). `proxyAuth` puts the web UI in proxy mode; see
 [signing in to the web UI](/docs/web-ui/signing-in). The proxy-side scenarios are in
 [behind an identity-aware proxy](/docs/auth/identity-aware-proxies).

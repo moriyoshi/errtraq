@@ -49,3 +49,4 @@ export * from "./subject-storage.js";
 export * from "./symbolication.js";
 export * from "./token-issuer-settings.js";
 export * from "./token-signer.js";
+export * from "./ui-settings.js";

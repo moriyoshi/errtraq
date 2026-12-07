@@ -11,6 +11,7 @@ import {
   type PublicKeyTokenSigner,
   type Queue,
   type SubjectIndexFactory,
+  UI_SHELL_ENV,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
   archiveOrphanGraceFloorMs,
@@ -35,9 +36,7 @@ import {
   BOOTSTRAP_TOKEN_ENV,
   INGEST_RATE_LIMIT_ENV,
   LOG_LEVEL_ENV,
-  UI_ASSETS_BINDING,
 } from "./stack.js";
-import { isAssetsBinding } from "./ui-assets.js";
 
 /** What the generated entrypoint hands over: the deployed plan, its modules and the function's roles. */
 export interface WorkerDefinition {
@@ -209,9 +208,8 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
                 cloudflareApiOptions(strings),
               )
             : {}),
-          ...(definition.http.includes("api") &&
-          isAssetsBinding(env[UI_ASSETS_BINDING])
-            ? { assets: env[UI_ASSETS_BINDING] }
+          ...(definition.http.includes("api") && strings[UI_SHELL_ENV]
+            ? { uiShell: strings[UI_SHELL_ENV] }
             : {}),
           logger,
         }),

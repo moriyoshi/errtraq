@@ -2,6 +2,7 @@ import {
   ARCHIVE_ROLE_DEFAULTS,
   type AuthSettingsInput,
   authSettingsProblem,
+  buildValue,
   CONSUMER_MAX_MISSING_ATTEMPTS,
   configReference,
   type DeploymentFunction,
@@ -23,6 +24,9 @@ import {
   rawAuthSettings,
   stackValue,
   tokenIssuerProblem,
+  uiBlockFields,
+  uiConfigOf,
+  uiConfigProblem,
   withoutReferences,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
@@ -304,7 +308,7 @@ export const configSchema = z
      */
     ui: z
       .strictObject({
-        directory: z.string().min(1),
+        ...uiBlockFields,
         service: z.enum(["api", "web"]).default("api"),
         publicUrl: configReference(apiPublicOrigin).optional(),
         settings: settings
@@ -457,6 +461,8 @@ export const configSchema = z
       (!config.http.includes("api") || !config.roles.includes("api"))
     )
       issue("ui requires the api role exposed over HTTP");
+    const ui = uiConfigProblem(config);
+    if (ui) issue(ui);
     if (config.apiCorsOrigins !== undefined && !config.http.includes("api"))
       issue("apiCorsOrigins needs the api role exposed over HTTP");
     if (config.iap) {
@@ -617,11 +623,17 @@ function attachesToVpc(
   // `required` with nothing requiring the VPC would strand every service outside it: attach all.
   return !deployment.functions.some(needs) || needs(fn);
 }
+/** The UI settings Terraform renders into the shell; references must be variables. */
+function uiConfigInput(config: Resolved): InfraValue {
+  const ui = uiConfigOf(config);
+  assertVariableReferencesOnly(ui, "ui");
+  return ui as unknown as InfraValue;
+}
 /** Only variable references can reach the module; an environment reference has no meaning there. */
 function assertVariableReferencesOnly(value: unknown, path: string): void {
   if (isEnvRef(value))
     throw new Error(
-      `${path}: only variable references are supported in issuers, oidc and proxyAuth on Cloud Run`,
+      `${path}: only variable references are supported in issuers, oidc, proxyAuth and the UI settings on Cloud Run`,
     );
   if (Array.isArray(value))
     value.forEach((item, i) => {
@@ -901,6 +913,14 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       ...(config.iap ? { iap: { members: config.iap.members } } : {}),
       ...(config.ui && webFront(config)
         ? { web: webFrontInput(config, config.ui) }
+        : {}),
+      // Terraform renders the UI's shell from these (ui-shell.tf) for the service that serves it.
+      ...(config.ui && apiFunction
+        ? {
+            ui_build_anchor: apiFunction.artifact,
+            ui_config: uiConfigInput(config),
+            ui_shell_template_sha256: buildValue("ui-shell-template-sha256"),
+          }
         : {}),
       oidc_audience: config.oidcAudience,
       operator_members: config.operatorMembers,

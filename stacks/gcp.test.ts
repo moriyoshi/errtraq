@@ -37,7 +37,11 @@ const options = {
   outputDirectory: "infra/generated/example",
   modulesDirectory: "infra/modules",
   generationEnv: {},
-  artifactPaths: {},
+  // The UI stacks anchor the UI copy (and its shell template) on the API service's bundle.
+  artifactPaths: { api: "../../build/api/index.mjs" },
+  buildValues: {
+    "ui-shell-template-sha256": "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE=",
+  },
 };
 describe.each(["gcp-firestore", "gcp-cloudsql"] as const)("%s", (name) => {
   it("validates and defaults to grouped recording on Pub/Sub", async () => {

@@ -15,8 +15,9 @@ of `signin.github`, or beside it ([both providers](/docs/web-ui/built-in-sign-in
 
 1. In the Google Cloud console (APIs and services, Credentials), create an OAuth client of type "Web application" with
    the authorized redirect URI `<issuer publicUrl>/signin/callback`. Keep its client secret.
-2. Make a sealing key with `pnpm exec errtraq token secret generate`, as for GitHub.
-3. Configure the issuer and build the UI with `VITE_ERRTRAQ_OIDC_ISSUER=<issuer publicUrl>/signin`:
+2. Make a sealing key with `errtraq token secret generate`, as for GitHub.
+3. Configure the issuer. The UI signs in against `<issuer publicUrl>/signin` on its own, because the stack has
+   `tokenIssuer.signin`:
 
    ```ts
    signin: {

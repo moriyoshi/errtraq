@@ -55,6 +55,11 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
           })
         ).outputFiles[0].text,
         assets,
+        // What Terraform renders into the API Worker's variable (ui-shell.tf).
+        bindings: {
+          ERRTRAQ_UI_SHELL:
+            '<!doctype html><html><script type="application/json" id="errtraq-config">{"auth":"token"}</script></html>',
+        },
         cf: false,
         port: 0,
         host: "127.0.0.1",
@@ -102,6 +107,8 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
     });
     it("lists exactly the routes the Worker must win", () => {
       expect([...UI_WORKER_FIRST_ROUTES]).toEqual([
+        "/",
+        "/index.html",
         "/api",
         "/api/*",
         "/_errtraq/*",

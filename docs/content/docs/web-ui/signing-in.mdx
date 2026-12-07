@@ -1,32 +1,33 @@
 ---
 title: Signing in
-description: How the browser UI signs people in, why that is fixed when the UI is built, and which UI build goes with which stack setting.
+description: How the browser UI signs people in, and which sign-in the UI gets from each stack setting.
 ---
 
-The web UI is a static single-page app (`packages/ui/dist`, built with `pnpm --filter @moriyoshi/errtraq-ui build`). On
-every platform the API serves it on its own origin, and the UI calls `/api/0/` with relative URLs, so no CORS is needed.
-`apiCorsOrigins` is only for a UI hosted on another origin, which is built with `VITE_ERRTRAQ_API_BASE` set to the API
-origin (the build then lists that origin in the page's `connect-src`).
+The web UI is one prebuilt static single-page app (`@moriyoshi/errtraq-ui`). On every platform the API serves it on its own
+origin, and the UI calls `/api/0/` with relative URLs, so no CORS is needed. `apiCorsOrigins` is for other browser clients,
+not for the UI.
 
-How the UI is built and served is on [hosting the web UI](/docs/web-ui/hosting). Local development with `errtraq dev` is on
+How the UI is served is on [hosting the web UI](/docs/web-ui/hosting). Local development with `errtraq dev` is on
 [local development](/docs/web-ui/local-development).
 
-## Sign-in is fixed at build time
+## The stack decides the mode
 
-The UI reads its sign-in settings from `VITE_ERRTRAQ_*` variables when it is built. One build has one mode; there is no
-runtime switch.
+The UI is not built per deployment. Its settings come from the stack when the deployment renders the page's shell, so
+there is no second place to keep in step: `proxyAuth` means proxy mode, `tokenIssuer.signin` or `ui.oidc` means token mode
+with single sign-on, and neither means token mode with a pasted JWT. The table [below](#what-the-stack-implies) lists them
+and [UI settings](/docs/web-ui/build-settings) is the reference.
 
 ### Token mode
 
-The default. The UI sends a Bearer JWT. With `VITE_ERRTRAQ_OIDC_ISSUER` and
-`VITE_ERRTRAQ_OIDC_CLIENT_ID` set, the login page offers single sign-on with Authorization Code and PKCE (S256): the
+The default. The UI sends a Bearer JWT. With `tokenIssuer.signin` or `ui.oidc`
+in the stack, the login page offers single sign-on with Authorization Code and PKCE (S256): the
 app reads `/.well-known/openid-configuration` (which must report the same issuer), redirects to the authorization
 endpoint with `state` and `nonce`, receives the code at `<origin>/auth/callback`, exchanges it, checks `state` and the ID
 token's `nonce`, and keeps only the Bearer token and its expiry in `sessionStorage`. The browser does not check the token
 signature; the API does. The API accepts the token when the stack lists the provider in
 [`issuers`](/docs/auth#issuers). There are no refresh tokens: when the token expires or the API answers 401, the UI
 returns to the login page. Log out clears the session and, when the provider publishes `end_session_endpoint`, goes there
-with `client_id` and `post_logout_redirect_uri=<origin>/login`. Without the OIDC variables the login page takes a pasted
+with `client_id` and `post_logout_redirect_uri=<origin>/login`. Without either the login page takes a pasted
 JWT, for example one from `errtraq token mint` (see [errtraq-signed JWTs](/docs/auth/errtraq-keys)). The token lives in
 `sessionStorage`, so it dies with the tab.
 
@@ -35,31 +36,30 @@ and [Google](/docs/web-ui/google-sign-in).
 
 ### Proxy mode
 
-`VITE_ERRTRAQ_AUTH=proxy`. There is no login page and no token. An identity-aware proxy in front of the API
+Chosen by `proxyAuth` in the stack. There is no login page and no token. An identity-aware proxy in front of the API
 authenticates the user, and the UI sends the proxy's session cookie to the same origin. The API verifies the proxy's
 signed assertion through the stack's `proxyAuth`. The cookie, the CSRF header, the reload on 401 and sign-out are on
 [the UI behind a proxy](/docs/web-ui/behind-a-proxy). The proxy setup is in the Authentication guide
 [behind an identity-aware proxy](/docs/auth/identity-aware-proxies).
 
-### Build variables
+### The settings
 
-Their types, defaults and rules are in [UI build settings](/docs/web-ui/build-settings). The content security policy is
-written into `index.html` at build time, so the build has no inline script or style.
+Their fields, defaults and rules are in [UI settings](/docs/web-ui/build-settings). The content security policy has no
+inline script or style: the settings sit in a JSON data element of the page.
 
-## Which UI build goes with which stack
+## What the stack implies
 
-The UI build and the stack's sign-in setting must be a pair.
-
-| UI build | Stack setting | Guide |
+| Stack setting | The UI | Guide |
 | --- | --- | --- |
-| Token mode with your OpenID provider's variables | `issuers` with an entry for that provider (its `issuer`, `audience` and `grants`). | [Your OpenID provider](/docs/web-ui/openid-providers) |
-| Token mode pointed at the built-in sign-in (`<publicUrl>/signin`) | `tokenIssuer.signin` and the `errtraq` entry in `issuers`. | [GitHub](/docs/web-ui/github-sign-in), [Google](/docs/web-ui/google-sign-in), [reference](/docs/web-ui/built-in-sign-in) |
-| Token mode without OIDC variables (pasted JWT) | `issuers` with the `errtraq` preset (errtraq-signed JWTs), or any other issuer whose tokens users hold. | [errtraq-signed JWTs](/docs/auth/errtraq-keys) |
-| Proxy mode | `proxyAuth` with `preset: "google-iap"` (Cloud Run with `iap`) or `preset: "cloudflare-access"` (Cloudflare Access). | [Behind a proxy](/docs/web-ui/behind-a-proxy) |
-| Proxy mode behind an ALB (AWS) | `alb` with `proxyAuth` grants; the preset is `aws-alb`. | [Application Load Balancer](/docs/aws/alb) |
-| Token mode behind an ALB (AWS) | `alb` with `auth: "none"` (one forward-only rule) and `issuers`; no `proxyAuth`. | [Application Load Balancer](/docs/aws/alb) |
-| Proxy mode behind a proxy you run | `proxyAuth` with `preset: "aws-alb"`, `"pomerium"` or `"generic"`. | [Identity-aware proxies](/docs/auth/identity-aware-proxies#pomerium-or-another-signed-proxy) |
-| Local development | The development issuer of `errtraq dev`. | [Local development](/docs/web-ui/local-development) |
+| `issuers` with an entry for your OpenID provider (its `issuer`, `audience` and `grants`), and `ui.oidc` naming it | Token mode, single sign-on with that provider. | [Your OpenID provider](/docs/web-ui/openid-providers) |
+| `tokenIssuer.signin` and the `errtraq` entry in `issuers` | Token mode, single sign-on against `<publicUrl>/signin`. | [GitHub](/docs/web-ui/github-sign-in), [Google](/docs/web-ui/google-sign-in), [reference](/docs/web-ui/built-in-sign-in) |
+| `issuers` with the `errtraq` preset (errtraq-signed JWTs), or any other issuer whose tokens users hold, and no `ui.oidc` | Token mode, a pasted JWT. | [errtraq-signed JWTs](/docs/auth/errtraq-keys) |
+| `proxyAuth` with `preset: "google-iap"` (Cloud Run with `iap`) or `preset: "cloudflare-access"` (Cloudflare Access) | Proxy mode. | [Behind a proxy](/docs/web-ui/behind-a-proxy) |
+| `alb` with `proxyAuth` grants; the preset is `aws-alb` | Proxy mode behind an ALB (AWS). | [Application Load Balancer](/docs/aws/alb) |
+| `alb` with `auth: "none"` (one forward-only rule) and `issuers`; no `proxyAuth` | Token mode behind an ALB (AWS). | [Application Load Balancer](/docs/aws/alb) |
+| `proxyAuth` with `preset: "aws-alb"`, `"pomerium"` or `"generic"` | Proxy mode behind a proxy you run. | [Identity-aware proxies](/docs/auth/identity-aware-proxies#pomerium-or-another-signed-proxy) |
+| The development issuer of `errtraq dev` | Token mode, single sign-on, set up for you. | [Local development](/docs/web-ui/local-development) |
 
-A mismatched pair fails to sign in, and nothing checks it at build time: a proxy-mode UI against a stack with only
-`issuers` gets 401 on every call, and a token-mode UI behind a proxy never sends the proxy's assertion as a Bearer token.
+Combinations that cannot sign in are refused at validation: `ui.oidc` with `proxyAuth` or with `tokenIssuer.signin`,
+`ui.proxyLogoutUrl` without `proxyAuth`, and a `ui.oidc.issuer` that is not in `issuers`. A token-mode UI behind a proxy
+would never send the proxy's assertion as a Bearer token, so keep `proxyAuth` in the stack when the proxy fronts the UI.

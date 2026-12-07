@@ -4,7 +4,8 @@ description: Overview of the AWS stack and the deployment flow.
 ---
 
 The AWS stack runs on Lambda with function URLs, SQS for the queue, S3 for raw envelopes and either DynamoDB or
-PostgreSQL (for example RDS, Aurora or RDS Proxy) for the store. The shipped example is `stacks/aws-dynamodb.ts`.
+PostgreSQL (for example RDS, Aurora or RDS Proxy) for the store. The example stack in the repository is
+[`stacks/aws-dynamodb.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb.ts).
 
 <StackDiagram name="aws" />
 

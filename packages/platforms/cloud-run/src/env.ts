@@ -1,6 +1,7 @@
 import {
   type AuthSettings,
   parseAuthSettings,
+  UI_SHELL_ENV,
 } from "@moriyoshi/errtraq-core/runtime";
 import { publicApiOrigin, type UiHandler } from "@moriyoshi/errtraq-http";
 import {
@@ -81,6 +82,13 @@ export async function cloudRunApiOptions(environment: Environment): Promise<{
     ...(publicApiUrl ? { publicApiUrl } : {}),
     ...(auth ? { auth } : {}),
     ...(cors ? { cors } : {}),
-    ...(uiDirectory ? { ui: await createDirectoryUiHandler(uiDirectory) } : {}),
+    ...(uiDirectory
+      ? {
+          ui: await createDirectoryUiHandler(
+            uiDirectory,
+            environment[UI_SHELL_ENV],
+          ),
+        }
+      : {}),
   };
 }

@@ -75,8 +75,10 @@ for (const { manifest, file } of tarballs) {
   const expected =
     manifest.name === "@moriyoshi/errtraq-terraform-modules"
       ? ["package/aws/", "package/google/"]
-      : ["package/dist/"];
-  for (const prefix of expected)
+      : manifest.name === "@moriyoshi/errtraq-ui"
+        ? ["package/dist/index.html", "package/dist/assets/"]
+        : ["package/dist/"];
+  for (const prefix of [...expected, "package/LICENSE"])
     if (!listing.some((entry) => entry.startsWith(prefix)))
       problems.push(`no ${prefix}**`);
   for (const entry of listing)
@@ -86,6 +88,17 @@ for (const { manifest, file } of tarballs) {
       /tftest|\/tests\//.test(entry)
     )
       problems.push(`unexpected ${entry}`);
+  // The prebuilt UI's shell must keep both placeholders: a deployment renders them, and a UI built
+  // with its settings compiled in would ignore the stack's.
+  if (manifest.name === "@moriyoshi/errtraq-ui") {
+    const shell = run("tar", ["-xOzf", file, "package/dist/index.html"]).stdout;
+    for (const placeholder of [
+      '"__ERRTRAQ_CONFIG__"',
+      "__ERRTRAQ_CONNECT_SRC__",
+    ])
+      if (!shell.includes(placeholder))
+        problems.push(`dist/index.html has no ${placeholder}`);
+  }
   const contents = run("tar", ["-xOzf", file], {
     maxBuffer: 512 * 1024 * 1024,
   }).stdout;
@@ -115,7 +128,7 @@ await writeFile(
   join(project, "package.json"),
   `${JSON.stringify({ name: "errtraq-packaging-check", private: true, type: "module" }, null, 2)}\n`,
 );
-for (const stack of ["local", "aws-dynamodb"])
+for (const stack of ["local", "aws-dynamodb", "aws-dynamodb-ui"])
   await cp(`stacks/${stack}.ts`, join(project, `stacks/${stack}.ts`));
 const install = run(
   "npm",
@@ -143,6 +156,76 @@ for (const stack of ["local", "aws-dynamodb"]) {
     `build ${stack}`,
     errtraq("build", "--stack", `stacks/${stack}.ts`, ...rootArgs),
   );
+}
+// An errtraq installed elsewhere (here: this repository's) hands the command to the project's CLI;
+// without that the stack would load another copy of @moriyoshi/errtraq-core and be refused.
+step(
+  "another errtraq hands the command to the project's CLI",
+  run(
+    process.execPath,
+    [
+      join(repo, "packages/cli/dist/errtraq.js"),
+      "validate",
+      "--stack",
+      "stacks/local.ts",
+    ],
+    { cwd: project },
+  ),
+);
+// The web UI: errtraq build copies the installed prebuilt package, and Terraform renders its
+// shell from the stack's settings.
+if (
+  step(
+    "build aws-dynamodb-ui",
+    errtraq("build", "--stack", "stacks/aws-dynamodb-ui.ts", ...rootArgs),
+  )
+) {
+  record(
+    "the build copies the installed UI with its placeholders",
+    await readFile(
+      join(project, "dist/aws-dynamodb-ui/ui/site/index.html"),
+      "utf8",
+    ).then(
+      (html) =>
+        html.includes('"__ERRTRAQ_CONFIG__"') &&
+        html.includes("__ERRTRAQ_CONNECT_SRC__"),
+      () => false,
+    ),
+  );
+  if (
+    step(
+      "infra generate aws-dynamodb-ui",
+      errtraq(
+        "infra",
+        "generate",
+        "--stack",
+        "stacks/aws-dynamodb-ui.ts",
+        ...rootArgs,
+      ),
+    )
+  ) {
+    const uiRoot = join(project, "infra/generated/aws-dynamodb-ui");
+    const main = JSON.parse(
+      await readFile(join(uiRoot, "main.tf.json"), "utf8"),
+    );
+    record(
+      "the UI settings reach Terraform",
+      main.module.platform.ui_config?.auth === "token",
+    );
+    if (
+      hasTerraform &&
+      step(
+        "terraform init (UI root)",
+        run("terraform", ["init", "-backend=false", "-input=false"], {
+          cwd: uiRoot,
+        }),
+      )
+    )
+      step(
+        "terraform validate (UI root)",
+        run("terraform", ["validate"], { cwd: uiRoot }),
+      );
+  }
 }
 const generated = errtraq(
   "infra",
@@ -213,6 +296,8 @@ async function standalone() {
       ERRTRAQ_PORT: "0",
       ERRTRAQ_HOST: "127.0.0.1",
       ERRTRAQ_DEV_JWT: "1",
+      // The installed prebuilt UI; the process renders its shell once at start.
+      ERRTRAQ_UI_DIR: join(project, "node_modules/@moriyoshi/errtraq-ui/dist"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -239,6 +324,17 @@ async function standalone() {
     );
     if (response.status !== 200)
       throw new Error(`envelope answered ${response.status}`);
+    const page = await fetch(`${dsn.origin}/issues/`, {
+      headers: { accept: "text/html" },
+    });
+    const html = await page.text();
+    if (
+      page.status !== 200 ||
+      !html.includes('id="errtraq-config">{"auth":"token"}')
+    )
+      throw new Error(
+        `the UI shell is not rendered: ${page.status} ${html.slice(0, 200)}`,
+      );
     return "";
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -250,7 +346,11 @@ async function standalone() {
   }
 }
 const failure = await standalone();
-record("standalone bundle accepts an envelope", failure === "", failure);
+record(
+  "standalone bundle accepts an envelope and serves the rendered UI",
+  failure === "",
+  failure,
+);
 finish();
 
 function finish() {

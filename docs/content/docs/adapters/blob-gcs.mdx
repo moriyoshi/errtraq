@@ -45,7 +45,7 @@ The manifest declares no optional capabilities.
 
 ## What the infra descriptor provisions
 
-The `gcs` module for Google (`infra/modules/google/gcs`) creates the bucket in `location`, with lifecycle rules whose
+The `gcs` module for Google ([`infra/modules/google/gcs`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/google/gcs)) creates the bucket in `location`, with lifecycle rules whose
 retentions keep the module's defaults. It outputs the bucket name, its id and IAM policy documents. The services receive
 the name as `ERRTRAQ_BLOB_BUCKET`.
 

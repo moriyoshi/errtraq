@@ -37,7 +37,7 @@ and the adapter checks it on read.
 
 ## What the infra descriptor provisions
 
-The `dynamodb` module for AWS (`infra/modules/aws/dynamodb`, purpose `kv`) creates a table of its own, separate from the
+The `dynamodb` module for AWS ([`infra/modules/aws/dynamodb`](https://github.com/moriyoshi/errtraq/tree/main/infra/modules/aws/dynamodb), purpose `kv`) creates a table of its own, separate from the
 [DynamoDB store](/docs/adapters/store-dynamodb) table, and outputs its name, ARN and IAM policy documents. The functions
 receive the name as `ERRTRAQ_KV_TABLE`. The stack grants `read`, `write` and `delete` per role.
 

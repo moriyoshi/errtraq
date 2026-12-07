@@ -13,7 +13,7 @@ Runs on your machine with your application default credentials and needs network
 Firestore store always has. Provide the deployed binding names in the environment; `errtraq validate` lists them.
 
 ```sh
-pnpm exec errtraq bootstrap --stack stacks/gcp-firestore.ts \
+errtraq bootstrap --stack stack.ts \
   --secret-name errtraq-bootstrap-example \
   --ingest-url https://<ingest-service-url>/ \
   --org my-org --project my-project
@@ -47,7 +47,7 @@ platform: cloudRun({
 After `terraform apply`:
 
 ```sh
-pnpm exec errtraq bootstrap --remote --stack stacks/gcp-cloudsql.ts \
+errtraq bootstrap --remote --stack stack.ts \
   --service-url "$(terraform -chdir=infra/generated/gcp-cloudsql output -raw bootstrap_url)" \
   --ingest-url https://<ingest-service-url>/ --org my-org --project my-project
 ```

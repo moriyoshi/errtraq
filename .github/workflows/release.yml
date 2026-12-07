@@ -1,0 +1,70 @@
+# Publishes every public package to GitHub Packages when a tag `v<version>` is pushed. The version
+# comes from the tag (scripts/version.mjs stamps it into the packages here; the repository keeps
+# 0.0.0), all packages share it, and `infra generate --module-source remote` points at the same
+# tag. A pre-release version (`v0.2.0-rc.1`) is published under the `next` dist-tag, so a plain
+# install keeps getting the latest release.
+name: Release packages
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish the packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # pnpm test runs the chart checks too (Helm 4 goldens), as in CI.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.2.2
+      - name: The version from the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::${TAG} is not v<semantic version>"
+            exit 1
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          if [[ "$version" == *-* ]]; then echo "DIST_TAG=next" >> "$GITHUB_ENV"; else echo "DIST_TAG=latest" >> "$GITHUB_ENV"; fi
+      - run: node scripts/version.mjs "$VERSION"
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      # The prebuilt web UI: @moriyoshi/errtraq-ui publishes dist/ (publish skips prepack below).
+      - run: pnpm --filter @moriyoshi/errtraq-ui build
+      # Packs every public package, installs the tarballs into a throwaway project and drives the
+      # installed CLI (validate, build, infra generate, the standalone server with the UI).
+      - run: pnpm verify:packaging
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" >> "$HOME/.npmrc"
+          # Built above, so no prepack rebuild per package. Versions already published are skipped,
+          # so a failed run can be retried.
+          pnpm -r publish --no-git-checks --ignore-scripts --tag "$DIST_TAG"
+      # The Helm chart, at the release's version (chart and app version alike), as an OCI artifact
+      # on ghcr.io: helm upgrade --install errtraq oci://ghcr.io/moriyoshi/charts/errtraq --version <v>.
+      - name: Publish the Helm chart
+        env:
+          HELM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          helm package infra/helm/errtraq --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP"
+          echo "$HELM_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "$RUNNER_TEMP/errtraq-${VERSION}.tgz" oci://ghcr.io/moriyoshi/charts

@@ -9,12 +9,12 @@ required.
 
 ## Start the server
 
-From a project that has [installed the packages](/docs/getting-started/installing) and a stack file such as
-`stacks/local.ts`:
+From a project that has [installed the packages](/docs/getting-started/installing) and a stack file such as the
+[`stack.ts` below](#the-local-stack-file):
 
 ```sh
-pnpm exec errtraq validate --stack stacks/local.ts
-pnpm exec errtraq dev --stack stacks/local.ts
+errtraq validate --stack stack.ts
+errtraq dev --stack stack.ts
 ```
 
 `validate` checks the stack and lists the bindings it needs. `dev` prints something like this and keeps running until
@@ -24,7 +24,7 @@ you press Ctrl+C:
 DSN: http://<public-key>@127.0.0.1:8787/<project-id>
 JWT: <jwt>
 Note: that JWT is errtraq-signed, valid 12 hours, for sentry-cli and scripts (SENTRY_AUTH_TOKEN).
-Sign-in: http://localhost:5173/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
+Sign-in: http://127.0.0.1:8787/login (development issuer http://127.0.0.1:8787/_dev/oidc, client errtraq-dev)
 Listening: http://127.0.0.1:8787
 ```
 
@@ -71,7 +71,7 @@ export default defineStack({
 `errtraq build` produces a Docker build context for the standalone stack:
 
 ```sh
-pnpm exec errtraq build --stack stacks/local.ts
+errtraq build --stack stack.ts
 docker build -t errtraq-local dist/local
 docker run --rm -p 127.0.0.1:8787:8787 -v errtraq-data:/data errtraq-local
 ```
@@ -79,32 +79,12 @@ docker run --rm -p 127.0.0.1:8787:8787 -v errtraq-data:/data errtraq-local
 The image sets `ERRTRAQ_HOST=0.0.0.0` for container networking, stores data in `/data` and serves an unauthenticated
 `/health` endpoint. A bind-mounted data directory must be writable by the container user. Set the standalone
 `publicUrl` option to the externally reachable origin so the printed DSN is usable by remote clients; otherwise a
-wildcard listener prints a localhost DSN with a note. To serve the web UI from the container too, set `uiDirectory` to
-the built UI; see [hosting the web UI](/docs/web-ui/hosting#the-container).
+wildcard listener prints a localhost DSN with a note. To serve the web UI from the container too, add `ui: {}` to the
+platform (with `@moriyoshi/errtraq-ui` installed); see [hosting the web UI](/docs/web-ui/hosting#the-container).
 
 <Callout type="warn">
 The in-memory queue and key-value store do not survive a restart. The local stack is for development and evaluation.
 </Callout>
 
-## Check it end to end (repository checkout)
-
-In a checkout of the Errtraq repository, these scripts run the SDK end-to-end test against the local stack:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm e2e              # starts the local stack from source and sends events with a Sentry SDK
-pnpm e2e --bundle     # the same against the built bundle
-pnpm container:check  # builds the container image and runs the SDK e2e against it
-```
-
-`container:check` needs a Docker daemon that can mount the repository's ignored temporary workspace (with Colima, keep
-the repository under your home directory). It skips when Docker is unavailable; otherwise it builds the image and runs
-the e2e on a randomly assigned loopback port. The generated image uses the `node:22.23-bookworm-slim` minor line, which
-includes `node:sqlite` without an extra flag. To bump the image minor, update the tag in `packages/cli/src/build.ts`,
-update the Dockerfile assertion in `packages/cli/src/build.test.ts`, then run `pnpm container:check` and the quality
-gate. Builds default to `dist/<stack name>`, which is ignored by Git.
-
-## Emulate deployed UI stacks
-
-`pnpm emulate:aws-ui` runs the Lambda UI against winterbaume; add `--cdn` to exercise the CloudFront rewrite stand-in. `pnpm emulate:gcp-ui` runs the Cloud Run UI against local Firestore, Pub/Sub and GCS emulator containers; add `--iap` for a locally signed IAP stand-in. Add `--serve` to either command to keep it running and print the local URL, JWT and DSN. These local checks do not prove cloud IAM, TLS, cold starts or actual edge and IAP enforcement.
+The generated image uses the `node:22.23-bookworm-slim` minor line, which includes `node:sqlite` without an extra flag.
+Builds default to `dist/<stack name>`.

@@ -44,7 +44,7 @@ export default defineStack({
 });
 ```
 
-`stacks/kubernetes-issuer.ts` is a complete example. A values file holds literals, so `tokenIssuer` and the `errtraq`
+[`stacks/kubernetes-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/kubernetes-issuer.ts) is a complete example. A values file holds literals, so `tokenIssuer` and the `errtraq`
 entry's `jwks` are written out (the keys are public); the `variable(...)` names a key of the Secret you create.
 
 The role needs `tokenIssuer`, the signer and its own `split` entry (validation rejects any of them missing), and

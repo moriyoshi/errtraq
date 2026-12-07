@@ -353,7 +353,9 @@ run "rejects_an_issuer_worker_without_settings" {
 run "the_api_worker_serves_the_ui_as_static_assets" {
   command = apply
   variables {
-    api_cors_origins = ["https://ui.example.com"]
+    api_cors_origins         = ["https://ui.example.com"]
+    ui_config                = { auth = "proxy", proxyLogoutUrl = "https://team.cloudflareaccess.com/cdn-cgi/access/logout" }
+    ui_shell_template_sha256 = "YmXcTEvqdEUK4kACDTTOyec4+8YdAJtJtOJ+zl210tE="
     functions = {
       ingest = { roles = ["ingest"], http = ["ingest"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
       api = {
@@ -362,23 +364,23 @@ run "the_api_worker_serves_the_ui_as_static_assets" {
         artifact = "tests/build/api/index.mjs"
         exposure = { kind = "none" }
         assets = {
-          run_worker_first = ["/api", "/api/*", "/_errtraq/*"]
+          run_worker_first = ["/", "/index.html", "/api", "/api/*", "/_errtraq/*"]
           headers          = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n"
         }
       }
     }
   }
   assert {
+    condition     = one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_UI_SHELL"]).text == "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'self'\"><script type=\"application/json\" id=\"errtraq-config\">{\"auth\":\"proxy\",\"proxyLogoutUrl\":\"https://team.cloudflareaccess.com/cdn-cgi/access/logout\"}</script>\n" && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.name == "ERRTRAQ_UI_SHELL"]) == 0
+    error_message = "The Worker with the assets carries the shell rendered with the UI settings, and no other Worker does."
+  }
+  assert {
     condition     = cloudflare_workers_script.function["api"].assets.directory == "tests/build/ui/workers" && cloudflare_workers_script.function["ingest"].assets == null
     error_message = "Only the API Worker gets the UI, from <build>/ui/workers beside the function directories."
   }
   assert {
-    condition     = jsonencode(cloudflare_workers_script.function["api"].assets.config.run_worker_first) == jsonencode(["/api", "/api/*", "/_errtraq/*"]) && cloudflare_workers_script.function["api"].assets.config.not_found_handling == "none" && cloudflare_workers_script.function["api"].assets.config.html_handling == "auto-trailing-slash"
-    error_message = "The API and internal routes run the Worker first, and Cloudflare never answers a missing file with the shell itself."
-  }
-  assert {
-    condition     = length([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.type == "assets" && binding.name == "ASSETS"]) == 1 && length([for binding in cloudflare_workers_script.function["ingest"].bindings : binding if binding.type == "assets"]) == 0
-    error_message = "The Worker with assets gets the ASSETS binding it serves the shell from, and no other Worker does."
+    condition     = jsonencode(cloudflare_workers_script.function["api"].assets.config.run_worker_first) == jsonencode(["/", "/index.html", "/api", "/api/*", "/_errtraq/*"]) && cloudflare_workers_script.function["api"].assets.config.not_found_handling == "none" && cloudflare_workers_script.function["api"].assets.config.html_handling == "auto-trailing-slash"
+    error_message = "The shell, the API and internal routes run the Worker first, and Cloudflare never answers a missing file with the shell itself."
   }
   assert {
     condition     = can(regex("immutable", cloudflare_workers_script.function["api"].assets.config.headers))
@@ -512,4 +514,21 @@ run "rejects_duplicate_binding_names_across_hyperdrive_and_d1" {
     }
   }
   expect_failures = [var.functions]
+}
+run "the_ui_shell_refuses_a_template_other_than_the_verified_one" {
+  command = plan
+  variables {
+    ui_config                = { auth = "proxy" }
+    ui_shell_template_sha256 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    functions = {
+      api = {
+        roles    = ["api"]
+        http     = ["api"]
+        artifact = "tests/build/api/index.mjs"
+        exposure = { kind = "none" }
+        assets   = { run_worker_first = ["/", "/index.html", "/api", "/api/*", "/_errtraq/*"] }
+      }
+    }
+  }
+  expect_failures = [terraform_data.ui_shell]
 }

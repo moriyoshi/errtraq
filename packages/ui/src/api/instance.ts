@@ -1,12 +1,12 @@
-import { authMode } from "../auth/config";
+import { authMode, uiConfig } from "../auth/config";
 import { handleUnauthorized, peekToken } from "../auth/session";
 import { createApiClient } from "./client";
 
 /**
- * `VITE_ERRTRAQ_API_BASE` is a build-time origin for deployments where the UI and the API are
- * on different origins (the API then needs CORS). Empty means same origin: `/api/0/...`.
+ * The API's origin from the page's settings, for a UI served on another origin than the API (the
+ * API then needs CORS). Empty means same origin: `/api/0/...`.
  */
-export const apiBase: string = import.meta.env.VITE_ERRTRAQ_API_BASE ?? "";
+export const apiBase: string = uiConfig.apiBase;
 
 export const api = createApiClient({
   base: apiBase,

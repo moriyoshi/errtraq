@@ -5,9 +5,9 @@ import { awsLambda } from "@moriyoshi/errtraq-platform-aws-lambda/stack";
 import { sqsQueue } from "@moriyoshi/errtraq-queue-sqs/stack";
 import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
 
-// The web UI on CloudFront (same origin as the API, /api/0/*), next to the DSN host. Build the UI
-// first (`pnpm --filter @moriyoshi/errtraq-ui build`), then `errtraq build` copies it into the
-// build output and Terraform uploads exactly those files.
+// The web UI on CloudFront (same origin as the API, /api/0/*), next to the DSN host. `errtraq build`
+// copies the installed @moriyoshi/errtraq-ui (in this repository, `pnpm --filter
+// @moriyoshi/errtraq-ui build` first) and Terraform uploads exactly those files.
 export default defineStack({
   name: "aws-dynamodb-ui",
   providers: {
@@ -19,8 +19,9 @@ export default defineStack({
     },
   },
   platform: awsLambda({
-    // Relative to this file; the build copy, not this directory, is what Terraform reads.
-    ui: { directory: "../packages/ui/dist", cdn: true },
+    // The installed @moriyoshi/errtraq-ui; errtraq build copies it, and Terraform uploads it with
+    // its shell rendered from the stack.
+    ui: { cdn: true },
     // Optional: the DSN host shown in the UI's key list. A custom domain in front of the ingest
     // function URL goes here; it cannot be derived from the function's own URL output.
     publicIngestUrl: variable("ingest_public_url"),

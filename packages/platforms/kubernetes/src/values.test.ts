@@ -119,6 +119,21 @@ describe("values generator", () => {
     expect(workloads.notifier?.secrets).toContain("ERRTRAQ_ALERTS_OPS_URL");
     expect(workloads.api?.secrets).not.toContain("ERRTRAQ_ALERTS_OPS_URL");
   });
+  it("renders the UI's shell into the API workload only, from the build's template", () => {
+    const { values } = kubernetesValues(resolveStack(kubernetesStack), {
+      uiShellTemplate:
+        '<meta content="connect-src \'self\' __ERRTRAQ_CONNECT_SRC__"><script>"__ERRTRAQ_CONFIG__"</script>',
+    });
+    const workloads = values.workloads as Record<
+      string,
+      { env: Record<string, string> }
+    >;
+    expect(workloads.api?.env.ERRTRAQ_UI_SHELL).toBe(
+      '<meta content="connect-src \'self\'"><script>{"auth":"token"}</script>',
+    );
+    expect(workloads.api?.env.ERRTRAQ_UI_DIR).toBe("/app/ui");
+    expect(workloads.ingest?.env).not.toHaveProperty("ERRTRAQ_UI_SHELL");
+  });
   it("puts the bootstrap hook apart from the runtime workloads", () => {
     const { values } = kubernetesValues(resolveStack(kubernetesStack));
     expect(Object.keys(values.workloads as object)).not.toContain("bootstrap");
