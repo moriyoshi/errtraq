@@ -19,49 +19,52 @@ function localInput(page: Page, days: number): Promise<string> {
   }, days);
 }
 
-test("issues: a last-seen range narrows the list, goes in the URL, and clears", async ({
+test("issues: a last-seen range narrows the list, goes in the URL, and All time clears it", async ({
   page,
 }) => {
   await signIn(page);
+  const preset = page.getByRole("combobox", { name: "Last seen", exact: true });
   const range = page.getByRole("form", { name: "Last seen" });
+  const from = range.getByLabel("Last seen from", { exact: true });
+  const to = range.getByLabel("Last seen to", { exact: true });
   await expect(
     page.getByRole("link", { name: /checkout failed/ }),
   ).toBeVisible();
+  // No Apply or Clear: Enter applies, and All time lifts the range.
+  await expect(range.getByRole("button", { name: "Apply" })).toHaveCount(0);
+  await expect(range.getByRole("button", { name: "Clear" })).toHaveCount(0);
   // Everything was seeded just now: a range starting tomorrow finds nothing.
-  await range
-    .getByLabel("Last seen from", { exact: true })
-    .fill(await localInput(page, 1));
-  await range.getByRole("button", { name: "Apply" }).click();
+  await from.fill(await localInput(page, 1));
+  await from.press("Enter");
   await expect(page).toHaveURL(/start=/);
+  await expect(preset).toHaveValue("custom");
   await expect(page.getByText(/last seen in this range/)).toBeVisible();
-  // Yesterday to tomorrow holds the seeded issues.
-  await range
-    .getByLabel("Last seen from", { exact: true })
-    .fill(await localInput(page, -1));
-  await range
-    .getByLabel("Last seen to", { exact: true })
-    .fill(await localInput(page, 1));
-  await range.getByRole("button", { name: "Apply" }).click();
+  // Yesterday to tomorrow holds the seeded issues; moving between the two fields applies
+  // nothing, leaving the pair does.
+  await from.fill(await localInput(page, -1));
+  await to.click();
+  await expect(page).not.toHaveURL(/end=/);
+  await to.fill(await localInput(page, 1));
+  await preset.focus();
   await expect(page).toHaveURL(/end=/);
   await expect(
     page.getByRole("link", { name: /checkout failed/ }),
   ).toBeVisible();
   // An empty range is refused in the form, before any request.
-  await range
-    .getByLabel("Last seen to", { exact: true })
-    .fill(await localInput(page, -2));
-  await range.getByRole("button", { name: "Apply" }).click();
+  await to.fill(await localInput(page, -2));
+  await to.press("Enter");
   await expect(range.getByRole("alert")).toHaveText(
     "The start must be before the end.",
   );
-  await range.getByRole("button", { name: "Clear" }).click();
+  await preset.selectOption("all");
   await expect(page).not.toHaveURL(/start=|end=/);
+  await expect(from).toHaveValue("");
   await expect(
     page.getByRole("link", { name: /checkout failed/ }),
   ).toBeVisible();
 });
 
-test("events: presets and the absolute range sit side by side, and the one in force is marked", async ({
+test("events: a preset fills the fields, Custom turns them into a range, and the one in force is marked", async ({
   page,
 }) => {
   await signIn(page);
@@ -75,38 +78,52 @@ test("events: presets and the absolute range sit side by side, and the one in fo
   });
   const range = page.getByRole("form", { name: "Time range" });
   const from = range.getByLabel("Time range from", { exact: true });
+  const to = range.getByLabel("Time range to", { exact: true });
   // Both are always there; with nothing applied the preset (All time) is the marked one.
   await expect(preset).toHaveValue("all");
   await expect(from).toBeVisible();
   await expect(range).not.toHaveClass(/active/);
+  // A preset fills the fields with its span; Enter on them unchanged keeps the preset.
   await preset.selectOption("24h");
   await expect(page).toHaveURL(/range=24h/);
-  // A preset leaves the absolute fields empty, and Apply with nothing typed keeps the preset.
-  await expect(from).toHaveValue("");
-  await range.getByRole("button", { name: "Apply" }).click();
+  // (the minute may turn between the pick and this check, so the form only)
+  await expect(from).toHaveValue(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  await expect(to).toHaveValue(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  await from.press("Enter");
   await expect(page).toHaveURL(/range=24h/);
   await expect(preset).toHaveValue("24h");
-  // An absolute range replaces the preset: the selector reads Custom and the range is marked.
-  await from.fill(await localInput(page, 1));
-  await range.getByRole("button", { name: "Apply" }).click();
-  await expect(page).toHaveURL(/start=/);
+  // Custom turns the span in the fields into an absolute range, which is then the marked one.
+  await preset.selectOption("custom");
+  await expect(page).toHaveURL(/start=.*end=|end=.*start=/);
   await expect(page).not.toHaveURL(/range=/);
-  await expect(preset).toHaveValue("");
-  await expect(preset).toHaveText(/Custom/);
+  await expect(preset).toHaveValue("custom");
   await expect(range).toHaveClass(/active/);
-  await expect(page.getByText(/No events/)).toBeVisible();
-  await from.fill(await localInput(page, -1));
-  await range.getByRole("button", { name: "Apply" }).click();
   await expect(rows.first()).toBeVisible();
-  // A preset in turn drops the absolute range and empties the fields.
+  // An edited bound applies on Enter.
+  await to.fill("");
+  await from.fill(await localInput(page, 1));
+  await from.press("Enter");
+  await expect(page).not.toHaveURL(/end=/);
+  await expect(page.getByText(/No events/)).toBeVisible();
+  // A preset in turn drops the absolute range.
   await preset.selectOption("7d");
   await expect(page).toHaveURL(/range=7d/);
   await expect(page).not.toHaveURL(/start=/);
-  await expect(from).toHaveValue("");
   await expect(range).not.toHaveClass(/active/);
+  // Custom from All time has no span to take: it waits in From for a date.
+  await preset.selectOption("all");
+  await expect(from).toHaveValue("");
+  await preset.selectOption("custom");
+  await expect(preset).toHaveValue("custom");
+  await expect(from).toBeFocused();
+  await expect(page).not.toHaveURL(/start=|range=/);
+  await from.fill(await localInput(page, -1));
+  await from.press("Enter");
+  await expect(page).toHaveURL(/start=/);
+  await expect(rows.first()).toBeVisible();
 });
 
-test("issues: a preset is a shortcut to an absolute start", async ({
+test("issues: a last-seen preset stays a preset in the URL", async ({
   page,
 }) => {
   await signIn(page);
@@ -114,14 +131,14 @@ test("issues: a preset is a shortcut to an absolute start", async ({
   const range = page.getByRole("form", { name: "Last seen" });
   await expect(preset).toHaveValue("all");
   await preset.selectOption("24h");
-  await expect(page).toHaveURL(/start=/);
-  await expect(page).not.toHaveURL(/range=|end=/);
-  await expect(preset).toHaveValue("");
-  await expect(
-    range.getByLabel("Last seen from", { exact: true }),
-  ).not.toHaveValue("");
+  await expect(page).toHaveURL(/range=24h/);
+  await expect(page).not.toHaveURL(/start=|end=/);
+  await expect(preset).toHaveValue("24h");
+  await expect(range.getByLabel("Last seen from", { exact: true })).toHaveValue(
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+  );
   await preset.selectOption("all");
-  await expect(page).not.toHaveURL(/start=/);
+  await expect(page).not.toHaveURL(/range=/);
 });
 
 test("the range picker keeps its height from month to month", async ({
@@ -194,7 +211,7 @@ test("the From / To fields take typed dates in the forgiving formats", async ({
   await expect(field).toHaveValue(`${new Date().getFullYear()}-01-01 15:00`);
   // A half-typed entry is refused on apply.
   await field.fill("2026-02-2");
-  await range.getByRole("button", { name: "Apply" }).click();
+  await field.press("Enter");
   await expect(range.getByRole("alert")).toHaveText(
     "Give a full date and time.",
   );
