@@ -389,6 +389,48 @@ export function createSentinel(query: Pager) {
   };
 }
 
+/**
+ * Load a list again from its first page, for a Refresh button: new rows come in at the top, and
+ * the pages loaded below it are dropped (scrolling loads them again) instead of refetched one by
+ * one, which could take as long as the reader scrolled. The rows shown stay until the page lands.
+ */
+export function refreshFirstPage(
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+) {
+  qc.setQueryData<InfiniteData<unknown, unknown>>(queryKey, (data) =>
+    data && data.pages.length > 1
+      ? {
+          pages: data.pages.slice(0, 1),
+          pageParams: data.pageParams.slice(0, 1),
+        }
+      : data,
+  );
+  return qc.refetchQueries({ queryKey, exact: true });
+}
+
+export function refreshIssues(
+  qc: QueryClient,
+  org: string,
+  project: string,
+  filter: IssueFilter,
+  statsPeriod?: string,
+) {
+  return refreshFirstPage(qc, keys.issues(org, project, filter, statsPeriod));
+}
+
+export function refreshProjectEvents(
+  qc: QueryClient,
+  org: string,
+  project: string,
+  period: ListPeriod = {},
+) {
+  return refreshFirstPage(
+    qc,
+    keys.projectEvents(org, project, periodKey(period)),
+  );
+}
+
 export function invalidateIssues(qc: QueryClient, id?: string) {
   void qc.invalidateQueries({ queryKey: ["issues"] });
   if (id) void qc.invalidateQueries({ queryKey: keys.issue(id) });

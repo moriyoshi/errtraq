@@ -164,6 +164,20 @@ h1 {
   margin: 0.5rem 0 1rem;
 }
 
+/* A page title with its controls (Refresh) at the far end. */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0 1rem;
+}
+
+.page-head h1 {
+  margin: 0;
+}
+
 h3,
 h4 {
   margin: 0;
@@ -1848,6 +1862,33 @@ dialog.event-modal[open] {
   height: 1.25rem;
   fill: currentColor;
   display: block;
+}
+
+button.refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+button.refresh .icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+button.refresh.spinning .icon {
+  animation: refresh-spin 0.8s linear infinite;
+}
+
+@keyframes refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.refresh.spinning .icon {
+    animation: none;
+  }
 }
 
 .icon-btn {

@@ -12,12 +12,19 @@ import {
   createSentinel,
   flatten,
   type IssueFilter,
+  refreshIssues,
   useIssues,
   usePermissions,
 } from "../api/queries";
 import type { IssueStatus } from "../api/schemas";
 import { Sparkline } from "../components/Charts";
-import { ErrorNotice, Level, Loading, Time } from "../components/common";
+import {
+  ErrorNotice,
+  Level,
+  Loading,
+  RefreshButton,
+  Time,
+} from "../components/common";
 import { PeriodFilter } from "../components/PeriodFilter";
 import { ProjectTabs } from "../components/ProjectTabs";
 import {
@@ -50,12 +57,14 @@ function Issues() {
     start: search().start,
     end: search().end,
   });
+  // Hourly sparkline points only when the store can serve them (never learned from a 400).
+  const statsPeriod = () =>
+    permissions.capabilities().issueStats ? ("24h" as const) : undefined;
   const issues = useIssues(
     () => params().org,
     () => params().project,
     filter,
-    // Hourly sparkline points only when the store can serve them (never learned from a 400).
-    () => (permissions.capabilities().issueStats ? "24h" : undefined),
+    statsPeriod,
   );
   const rows = () => flatten(issues.data);
   const sentinel = createSentinel(issues);
@@ -185,7 +194,22 @@ function Issues() {
         project={params().project}
         current="issues"
       />
-      <h1>Issues</h1>
+      <div class="page-head">
+        <h1>Issues</h1>
+        <RefreshButton
+          fetching={issues.isFetching}
+          refreshing={issues.isRefetching}
+          onRefresh={() =>
+            void refreshIssues(
+              qc,
+              params().org,
+              params().project,
+              filter(),
+              statsPeriod(),
+            )
+          }
+        />
+      </div>
       <div class="toolbar">
         <div class="tabs" role="tablist" aria-label="Status">
           <For each={STATUSES}>

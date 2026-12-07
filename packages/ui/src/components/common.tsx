@@ -2,6 +2,7 @@ import { type JSX, Show } from "solid-js";
 import { isApiError } from "../api/errors";
 import { absoluteTime, isoTime, relativeTime } from "../lib/time";
 import { timeFormat, timeZone } from "../lib/time-settings";
+import { Icon } from "./Icons";
 
 /** A timestamp in the chosen format and zone (ISO 8601, local, by default); the other form is the tooltip. */
 export function Time(props: { value: string | null | undefined }) {
@@ -36,6 +37,30 @@ export function Loading(props: { label?: string }) {
     <p class="muted" role="status">
       {props.label ?? "Loading…"}
     </p>
+  );
+}
+
+/**
+ * Loads a list again. Disabled while the list is fetching anything (a page further down included),
+ * so a refresh never races a page load; the icon turns only while the refresh itself runs.
+ */
+export function RefreshButton(props: {
+  fetching: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="refresh"
+      classList={{ spinning: props.refreshing }}
+      disabled={props.fetching}
+      aria-busy={props.refreshing}
+      onClick={() => props.onRefresh()}
+    >
+      <Icon name="refresh" />
+      Refresh
+    </button>
   );
 }
 

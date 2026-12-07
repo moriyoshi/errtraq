@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/solid-query";
 import {
   createRoute,
   Link,
@@ -14,8 +15,18 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { flatten, useProjectEvents } from "../api/queries";
-import { ErrorNotice, Level, Loading, Time } from "../components/common";
+import {
+  flatten,
+  refreshProjectEvents,
+  useProjectEvents,
+} from "../api/queries";
+import {
+  ErrorNotice,
+  Level,
+  Loading,
+  RefreshButton,
+  Time,
+} from "../components/common";
 import { PeriodFilter } from "../components/PeriodFilter";
 import { ProjectTabs } from "../components/ProjectTabs";
 import { validateEventsSearch } from "../lib/search";
@@ -34,6 +45,7 @@ function ProjectEvents() {
   const params = useParams({ from: "/authed/$org/$project/events" });
   const search = useSearch({ from: "/authed/$org/$project/events" });
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const events = useProjectEvents(
     () => params().org,
     () => params().project,
@@ -92,7 +104,21 @@ function ProjectEvents() {
         project={params().project}
         current="events"
       />
-      <h1>Events</h1>
+      <div class="page-head">
+        <h1>Events</h1>
+        <RefreshButton
+          fetching={events.isFetching}
+          refreshing={events.isRefetching}
+          onRefresh={() =>
+            void refreshProjectEvents(
+              qc,
+              params().org,
+              params().project,
+              search(),
+            )
+          }
+        />
+      </div>
       <PeriodFilter
         label="Time range"
         period={search()}
