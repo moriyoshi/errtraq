@@ -304,6 +304,15 @@ describe("absolute time ranges in the URL", () => {
       }),
     ).toEqual({ sort: "freq", start: "2026-12-01T00:00:00.000Z" });
   });
+
+  it("keeps a last-seen preset on the issue list's URL, never beside absolute bounds", () => {
+    expect(validateIssueSearch({ range: "7d" })).toEqual({ range: "7d" });
+    expect(validateIssueSearch({ range: "all" })).toEqual({});
+    expect(validateIssueSearch({ range: "3d" })).toEqual({});
+    expect(
+      validateIssueSearch({ range: "7d", start: "2026-12-01T00:00:00Z" }),
+    ).toEqual({ start: "2026-12-01T00:00:00.000Z" });
+  });
 });
 
 describe("rangeStart", () => {

@@ -14,29 +14,49 @@ import { DateTimeField } from "./DateTimeField";
 /**
  * Absolute bounds, entered as wall times in the chosen display time zone and kept as ISO 8601
  * UTC. Either bound may stay empty (open-ended). Nothing applies until the user says so, so a
- * half-typed date never refetches the list.
+ * half-typed date never refetches the list. While a preset is in force the fields show the span
+ * it covered when picked (now minus the period, to now), for reference.
  */
 function TimeRangeFilter(props: {
   /** Names the pair, such as "Last seen", for assistive technology. */
   legend: string;
   start: string | undefined;
   end: string | undefined;
+  /** The preset in force, if any; its span fills the fields. */
+  range: Exclude<EventRange, "all"> | undefined;
   onApply: (range: TimeRange) => void;
 }) {
   const [from, setFrom] = createSignal("");
   const [to, setTo] = createSignal("");
   const [problem, setProblem] = createSignal<string | null>(null);
-  // The fields follow the applied range and the zone (a zone change re-renders the same instants).
+  // What the fields were filled with for a preset: Apply on them unchanged keeps the preset.
+  let shown = { from: "", to: "" };
+  // The fields follow the applied range or preset and the zone (a zone change re-renders the
+  // same instants).
   createEffect(
-    on([() => props.start, () => props.end, timeZone], ([start, end, zone]) => {
-      setFrom(zonedInputValue(start, zone));
-      setTo(zonedInputValue(end, zone));
-      setProblem(null);
-    }),
+    on(
+      [() => props.start, () => props.end, () => props.range, timeZone],
+      ([start, end, range, zone]) => {
+        if (start === undefined && end === undefined && range) {
+          const now = new Date();
+          shown = {
+            from: zonedInputValue(rangeStart(range, now), zone),
+            to: zonedInputValue(now.toISOString(), zone),
+          };
+        } else
+          shown = {
+            from: zonedInputValue(start, zone),
+            to: zonedInputValue(end, zone),
+          };
+        setFrom(shown.from);
+        setTo(shown.to);
+        setProblem(null);
+      },
+    ),
   );
   const apply = () => {
-    // Nothing typed and nothing applied: a preset is in force, and stays.
-    if (!from() && !to() && !active()) return;
+    // The fields as filled for the preset in force (or empty for all time): the preset stays.
+    if (!active() && from() === shown.from && to() === shown.to) return;
     const start = from() ? instantOfZonedInput(from(), timeZone()) : undefined;
     const end = to() ? instantOfZonedInput(to(), timeZone()) : undefined;
     if ((from() && !start) || (to() && !end)) {
@@ -126,19 +146,14 @@ const ABSOLUTE = "";
  * time) and, always beside it, the absolute range (From / To fields, the range calendar, Apply).
  * Exactly one of the two is in force, and it is the marked one (an accent border; the selector
  * reads "Custom" while a range is). Picking a preset drops any absolute range from the URL
- * (`range` replaces `start` / `end`) and leaves the From / To fields empty: a span resolved at
- * pick time would go stale and be mistaken for the filter. Applying an absolute range drops the
- * preset; Apply with both fields empty while a preset is in force does nothing, so a stray click
- * keeps the preset. A page whose URL cannot hold a period (`relative={false}`, the issue list)
- * still offers the presets, as shortcuts that resolve to an absolute start (now minus the span,
- * no end) at pick time.
+ * (`range` replaces `start` / `end`) and fills the From / To fields with the span it covers at
+ * pick time. Applying an absolute range drops the preset; Apply on the fields as filled does
+ * nothing, so a stray click keeps the preset, which goes on meaning "ending now".
  */
 export function PeriodFilter(props: {
   label: string;
   period: EventsSearch;
   onChange: (period: EventsSearch) => void;
-  /** False when the page's URL holds only `start` / `end`: presets then apply as absolute starts. */
-  relative?: boolean;
   /** The smaller size, for filter bars. */
   compact?: boolean;
 }) {
@@ -155,10 +170,7 @@ export function PeriodFilter(props: {
           value={value()}
           onChange={(e) => {
             const next = e.currentTarget.value as EventRange;
-            if (next === "all") props.onChange({});
-            else if (props.relative === false)
-              props.onChange({ start: rangeStart(next, new Date()) });
-            else props.onChange({ range: next });
+            props.onChange(next === "all" ? {} : { range: next });
           }}
         >
           <option value={ABSOLUTE} hidden disabled>
@@ -173,6 +185,7 @@ export function PeriodFilter(props: {
         legend={props.label}
         start={props.period.start}
         end={props.period.end}
+        range={absolute() ? undefined : props.period.range}
         onApply={(range) => props.onChange(range)}
       />
     </div>

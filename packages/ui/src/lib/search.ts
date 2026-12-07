@@ -12,6 +12,8 @@ export interface IssueSearch {
   status?: IssueStatus;
   sort?: IssueFilter["sort"];
   q?: string;
+  /** Last seen within a period ending now; never together with `start` / `end`. */
+  range?: Exclude<EventRange, "all">;
   /** Last seen at or after this instant (ISO 8601 UTC). */
   start?: string;
   /** Last seen before this instant (ISO 8601 UTC). */
@@ -55,7 +57,7 @@ export function validateIssueSearch(
     ...(status && status !== "unresolved" ? { status } : {}),
     ...(sort && sort !== "date" ? { sort } : {}),
     ...(q ? { q } : {}),
-    ...validateTimeRange(search),
+    ...validateEventsSearch(search),
   };
 }
 

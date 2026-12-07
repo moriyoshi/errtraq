@@ -302,6 +302,45 @@ describe("event navigation", () => {
     }
   });
 
+  it("pages a statsPeriod list over the window its first page resolved, as time moves on", async () => {
+    const c = await setup({ events: 5 });
+    c.clock.advance(3500);
+    const nextOf = (response: Response) =>
+      /cursor="([^"]*)"/.exec(
+        (response.headers.get("link") ?? "").split(", ")[1] ?? "",
+      )?.[1] ?? "";
+    for (const base of [
+      "/api/0/projects/org/project/events/",
+      "/api/0/issues/issue-1/events/",
+    ]) {
+      // The window starts 1.5 s in: events 2 to 5.
+      const first = await get(c, `${base}?statsPeriod=2s&limit=2`);
+      expect(first.status, base).toBe(200);
+      const cursor = encodeURIComponent(nextOf(first));
+      // A second later "the last 2 s" would start past event 2; the cursor keeps the first window.
+      c.clock.advance(1000);
+      const second = await get(
+        c,
+        `${base}?statsPeriod=2s&limit=2&cursor=${cursor}`,
+      );
+      expect(second.status, base).toBe(200);
+      expect(
+        ((await second.json()) as { eventID: string }[]).map((e) => e.eventID),
+        base,
+      ).toEqual(["event-3", "event-2"]);
+      expect(nextOf(second), base).toBe("");
+      // The cursor is bound to its period and to statsPeriod.
+      for (const query of [
+        `statsPeriod=1w&cursor=${cursor}`,
+        `cursor=${cursor}`,
+      ])
+        expect((await get(c, `${base}?limit=2&${query}`)).status, query).toBe(
+          400,
+        );
+      c.clock.advance(-1000);
+    }
+  });
+
   it("returns the message of overflow-payload events and degrades when the blob is gone", async () => {
     const warn = vi.fn();
     const c = await setup({ events: 2, logger: { error: vi.fn(), warn } });

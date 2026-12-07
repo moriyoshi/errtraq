@@ -10,6 +10,7 @@ import {
   type Clock,
   ConflictError,
   type Cursor,
+  decodeCursor,
   type ErasureId,
   type ErasureRequest,
   type ErasureService,
@@ -17,6 +18,7 @@ import {
   type EventFilterTerm,
   type EventId,
   EventQueryService,
+  encodeCursor,
   FACET_KEYS,
   type FacetKey,
   type IdGen,
@@ -621,6 +623,42 @@ export function createApiApp(options: {
     }
     return { from, to };
   }
+  /**
+   * An events list's window and cursor across pages. `statsPeriod` reads "the last period" from
+   * now, which moves between requests, while a cursor is bound to the exact window it was issued
+   * for; so a `statsPeriod` list's cursor carries the start its first page resolved (scoped to
+   * the period, so it cannot be replayed with another), and every later page reads the same
+   * window. `next` wraps a page's cursor for the `Link` header.
+   */
+  function eventsWindow(c: import("hono").Context<Env>): {
+    from: Timestamp | undefined;
+    to: Timestamp | undefined;
+    cursor: Cursor | undefined;
+    next: (cursor: Cursor | null | undefined) => Cursor | null;
+  } {
+    const raw = (c.req.query("cursor") || undefined) as Cursor | undefined;
+    const { from, to } = eventsPeriod(c);
+    const period = c.req.query("statsPeriod");
+    if (!period || !from)
+      return { from, to, cursor: raw, next: (next) => next ?? null };
+    const scope = `statsPeriod:${period}`;
+    const pinned = decodeCursor(raw, scope);
+    if (
+      pinned &&
+      (pinned.length !== 2 ||
+        typeof pinned[0] !== "string" ||
+        typeof pinned[1] !== "string" ||
+        Number.isNaN(Date.parse(pinned[0])))
+    )
+      throw new InvalidCursorError("Invalid cursor");
+    const start = (pinned?.[0] as Timestamp | undefined) ?? from;
+    return {
+      from: start,
+      to,
+      cursor: pinned?.[1] as Cursor | undefined,
+      next: (next) => (next ? encodeCursor(scope, [start, next]) : null),
+    };
+  }
   async function listIssues(
     c: import("hono").Context<Env>,
     p: Project,
@@ -1106,7 +1144,7 @@ export function createApiApp(options: {
     allowed(c, ["cursor", "limit", "start", "end", "statsPeriod", "query"]);
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
-    const { from, to } = eventsPeriod(c);
+    const { from, to, cursor, next } = eventsWindow(c);
     const filter = parseEventFilter(c.req.query("query") ?? "");
     const request = {
       projectId: issue.projectId,
@@ -1114,12 +1152,12 @@ export function createApiApp(options: {
       order: "desc" as const,
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
-      cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
+      cursor,
       limit: size(c.req.query("limit")),
     };
     // A filtered page can be short, even empty, with a cursor: `link` says so (`results="true"`).
     const page = await events.listByIssueFiltered(request, filter);
-    link(c, page.nextCursor);
+    link(c, next(page.nextCursor));
     return c.json(
       await Promise.all(page.items.map((event) => renderEvent(event, issue))),
     );
@@ -1573,17 +1611,17 @@ export function createApiApp(options: {
     );
     if (!p) return c.json({ detail: "Not found" }, 404);
     allowed(c, ["cursor", "limit", "per_page", "start", "end", "statsPeriod"]);
-    const { from, to } = eventsPeriod(c);
+    const { from, to, cursor, next } = eventsWindow(c);
     const page = await events.listByIssue({
       projectId: p.id,
       order: "desc",
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
-      cursor: (c.req.query("cursor") || undefined) as Cursor | undefined,
+      cursor,
       limit: size(c.req.query("limit") ?? c.req.query("per_page")),
     });
     const payloads = await overflowPayloads(page.items);
-    link(c, page.nextCursor);
+    link(c, next(page.nextCursor));
     const issues = new Map<IssueId, Promise<Issue | null>>();
     return c.json(
       await Promise.all(

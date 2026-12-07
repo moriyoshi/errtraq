@@ -6,6 +6,7 @@ import {
 } from "@tanstack/solid-query";
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import { token } from "../auth/session";
+import { type EventRange, rangeStart } from "../lib/search";
 import { api } from "./instance";
 import { pendingWrite } from "./pending-write";
 import {
@@ -53,6 +54,8 @@ export interface IssueFilter {
   status: IssueStatus;
   sort: "date" | "new" | "freq";
   q: string;
+  /** Last seen within a period ending now; never together with `start` / `end`. */
+  range?: Exclude<EventRange, "all"> | undefined;
   /** Last seen in [start, end); ISO 8601. */
   start?: string | undefined;
   end?: string | undefined;
@@ -137,6 +140,12 @@ export function useProjects(org: Accessor<string>) {
   }));
 }
 
+interface IssuePageParam {
+  cursor: string;
+  /** The start a period resolved to on the first page. */
+  start?: string | undefined;
+}
+
 export function useIssues(
   org: Accessor<string>,
   project: Accessor<string>,
@@ -146,10 +155,16 @@ export function useIssues(
 ) {
   return useInfiniteQuery(() => ({
     queryKey: keys.issues(org(), project(), filter(), statsPeriod()),
-    initialPageParam: "",
-    queryFn: ({ pageParam, signal }) => {
+    // A period resolves to a start when the first page loads, and the pages after it keep that
+    // start: the server binds a cursor to the range it was issued for.
+    initialPageParam: { cursor: "" } as IssuePageParam,
+    queryFn: async ({ pageParam, signal }) => {
       const f = filter();
-      return api.page(
+      const start =
+        f.start ??
+        pageParam.start ??
+        (f.range ? rangeStart(f.range, new Date()) : undefined);
+      const page = await api.page(
         `/api/0/projects/${enc(org())}/${enc(project())}/issues/`,
         issuesSchema,
         {
@@ -157,16 +172,18 @@ export function useIssues(
             query: `is:${f.status}${f.q ? ` ${f.q}` : ""}`,
             sort: f.sort,
             limit: PAGE_SIZE,
-            cursor: pageParam,
+            cursor: pageParam.cursor,
             statsPeriod: statsPeriod(),
-            start: f.start,
+            start,
             end: f.end,
           },
           signal,
         },
       );
+      return { ...page, start };
     },
-    getNextPageParam: (last) => last.next,
+    getNextPageParam: (last): IssuePageParam | undefined =>
+      last.next ? { cursor: last.next, start: last.start } : undefined,
   }));
 }
 

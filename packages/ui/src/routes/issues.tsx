@@ -47,13 +47,16 @@ function Issues() {
   // A last-seen range with another sort needs a store that can serve both; otherwise the range
   // keeps the list on "Last seen" (the other sorts are disabled, never silently dropped).
   const ranged = () =>
-    search().start !== undefined || search().end !== undefined;
+    search().range !== undefined ||
+    search().start !== undefined ||
+    search().end !== undefined;
   const sortLocked = () =>
     ranged() && !permissions.capabilities().lastSeenRangeOnOtherSort;
   const filter = (): IssueFilter => ({
     status: search().status ?? "unresolved",
     sort: sortLocked() ? "date" : (search().sort ?? "date"),
     q: search().q ?? "",
+    range: search().range,
     start: search().start,
     end: search().end,
   });
@@ -249,14 +252,17 @@ function Issues() {
         </label>
         <PeriodFilter
           label="Last seen"
-          relative={false}
-          period={{ start: search().start, end: search().end }}
-          onChange={(range) => {
-            const { start: _s, end: _e, ...rest } = search();
+          period={{
+            range: search().range,
+            start: search().start,
+            end: search().end,
+          }}
+          onChange={(period) => {
+            const { range: _r, start: _s, end: _e, ...rest } = search();
             void navigate({
               to: "/$org/$project/issues",
               params: params(),
-              search: validateIssueSearch({ ...rest, ...range }),
+              search: validateIssueSearch({ ...rest, ...period }),
             });
           }}
         />
