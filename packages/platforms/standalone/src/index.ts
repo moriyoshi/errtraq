@@ -102,14 +102,22 @@ export const DEV_ERRTRAQ_ISSUER = "errtraq:dev";
 const DEV_TOKEN_TTL_SEC = 12 * 3600;
 /**
  * The UI's Vite dev server (5173) and preview server (4173), which the development issuer accepts
- * as UI origins. The first is where `errtraq dev` says to sign in when it serves no UI itself.
+ * as UI origins (with every loopback spelling, `loopbackAliases`). The first is where `errtraq dev`
+ * says to sign in when it serves no UI itself.
  */
-const VITE_ORIGINS = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:4173",
-  "http://127.0.0.1:4173",
-];
+const VITE_ORIGINS = ["http://localhost:5173", "http://localhost:4173"];
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+/**
+ * A loopback origin under each loopback name: a browser reaches the same server as `localhost`,
+ * `127.0.0.1` or `[::1]`, and each is an origin of its own. Any other origin as it is.
+ */
+function loopbackAliases(origin: string): string[] {
+  const url = new URL(origin);
+  if (!LOOPBACK_HOSTS.includes(url.hostname)) return [url.origin];
+  return LOOPBACK_HOSTS.map(
+    (host) => `${url.protocol}//${host}${url.port ? `:${url.port}` : ""}`,
+  );
+}
 
 export { cronMatches };
 export interface Bindings {
@@ -166,8 +174,12 @@ export function create({
     const issuerUrl = `${origin()}${DEV_ISSUER_PATH}`;
     const oidcKey = await devKey(cfg.tokenDirectory, "dev-oidc-key.jwk");
     const errtraqKey = await devKey(cfg.tokenDirectory, "dev-errtraq-key.jwk");
+    // The server's own origin (it serves the UI) and the Vite servers, under every loopback name.
     const uiOrigins = [
-      ...new Set([origin(), ...(cfg.apiCorsOrigins ?? []), ...VITE_ORIGINS]),
+      ...new Set([
+        ...[origin(), ...VITE_ORIGINS].flatMap(loopbackAliases),
+        ...(cfg.apiCorsOrigins ?? []),
+      ]),
     ];
     const dev = createDevIssuer({
       issuer: issuerUrl,
