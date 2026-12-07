@@ -788,3 +788,13 @@ sign in through IAP. Implemented by Claude (this session), owner-directed; close
 - Found on the way: every CI lane failed since the demo push (7d24c08) because `packages/testing` extends
   `MemoryBlobStore` from the new `blob-memory` package without a tsconfig reference; `tsc -b` built it before the
   dependency's `dist` types existed. Local runs passed on stale `dist`; a clean build reproduces it (fixed in d6f1564).
+
+## 2026-12-07 — statsPeriod lists and scoped cursors
+
+- Event cursors are scoped to every query filter, `from` included (`eventCursorScope`, `federationScope`). A
+  `statsPeriod` list resolves `from` as now minus the period on each request, so its second page always failed with
+  "Invalid cursor"; it went unnoticed because the tests' lists fit one page and the demo's last 24 h does too. Fixed
+  in the HTTP layer only (f959c48): a `statsPeriod` list's cursor wraps the store cursor with the start its first page
+  resolved, scoped to the period string, so the store contract is unchanged and Sentry clients that follow `Link` work.
+- The issue list has the same shape on the client side: a last-seen preset is now `range=` in the URL, resolved to a
+  `start` when the first page loads and carried in the page param, so later pages ask for the same range.
