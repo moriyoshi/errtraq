@@ -177,31 +177,15 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   await expect(tags).toContainText("Firefox");
   // Never personal data: the seed sets no user tags and none may appear.
   await expect(tags).not.toContainText(/user/i);
-  // The tag name filters by presence (`environment:*`); its value count opens the values page.
-  const environment = tags.getByRole("button", { name: "Environment" });
-  await expect(environment).toHaveAttribute("aria-pressed", "false");
-  await environment.click();
-  await expect(page).toHaveURL(/[?&]q=environment(%3A|:)\*/);
-  await expect(environment).toHaveAttribute("aria-pressed", "true");
+  // Only the values are buttons: the tag name is plain text and nothing links to a values page.
+  await expect(tags.getByRole("button", { name: "Environment" })).toHaveCount(
+    0,
+  );
+  await expect(tags.getByRole("link")).toHaveCount(0);
   await expect(
-    page
-      .getByRole("region", { name: "Events" })
-      .getByRole("list", { name: "Active filters" }),
-  ).toContainText("environment:*");
-  await expect(
-    page.locator(".events-table tbody tr[aria-rowindex]"),
-  ).toHaveCount(3);
-  await environment.click();
-  await expect(page).not.toHaveURL(/[?&]q=/);
-  await expect(environment).toHaveAttribute("aria-pressed", "false");
-  await tags
-    .locator(".tag-group")
-    .filter({ hasText: "Environment" })
-    .getByRole("link", { name: /values$/ })
-    .click();
-  await expect(page).toHaveURL(/\/tags\/environment$/);
-  await expect(page.locator(".tag-values-table tbody tr")).toHaveCount(1);
-  await expect(page.locator(".tag-values-table tbody tr")).toContainText("e2e");
+    tags.getByRole("button", { name: "e2e", exact: true }).first(),
+  ).toBeVisible();
+  await expect(tags).toContainText(/Environment\s*3 events, 1 values/);
 });
 
 test("issue header layout and a modal that rises from below the viewport", async ({

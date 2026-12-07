@@ -1326,15 +1326,7 @@ button.link.tag-value {
   cursor: pointer;
 }
 
-/* The facet name filters by presence (`key:*`); it reads as the heading it replaces. */
-button.link.tag-name {
-  font: inherit;
-  padding: 0;
-  cursor: pointer;
-}
-
-/* A facet value (or name) that is an active filter on the events list. */
-button.link.tag-name.active,
+/* A facet value that is an active filter on the events list. */
 button.link.tag-value.active {
   font-weight: 600;
   background: color-mix(in srgb, var(--accent) 12%, transparent);

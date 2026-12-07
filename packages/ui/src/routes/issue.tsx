@@ -21,7 +21,6 @@ import {
   untrack,
 } from "solid-js";
 import {
-  createSentinel,
   flatten,
   type IssueEventsFilter,
   invalidateIssues,
@@ -32,9 +31,7 @@ import {
   useEvents,
   useIssue,
   usePermissions,
-  useTag,
   useTags,
-  useTagValues,
 } from "../api/queries";
 import type { Issue, IssueStatus } from "../api/schemas";
 import { IssueTrend } from "../components/Charts";
@@ -53,7 +50,6 @@ import {
   withEventTerm,
   withoutEventTerm,
 } from "../lib/search";
-import { percentLabel } from "../lib/series";
 import { useShortcuts } from "../lib/use-shortcuts";
 import { nearEnd, virtualWindow } from "../lib/virtual";
 import { authedRoute } from "./root";
@@ -206,11 +202,6 @@ function IssueFacets(props: { issue: Issue; org: string; project: string }) {
               )
             }
             tags={data()}
-            base={{
-              org: props.org,
-              project: props.project,
-              id: props.issue.id,
-            }}
           />
         )}
       </Show>
@@ -856,96 +847,4 @@ export const issueEventsRoute = createRoute({
       replace: true,
     });
   },
-});
-
-function TagValues() {
-  const params = useParams({
-    from: "/authed/$org/$project/issues/$id/tags/$key",
-  });
-  const tag = useTag(
-    () => params().id,
-    () => params().key,
-  );
-  const values = useTagValues(
-    () => params().id,
-    () => params().key,
-  );
-  const rows = () => flatten(values.data);
-  const sentinel = createSentinel(values);
-  return (
-    <section class="issue-pane" aria-label="Tag values">
-      <p>
-        <Link
-          to="/$org/$project/issues/$id"
-          params={{
-            org: params().org,
-            project: params().project,
-            id: params().id,
-          }}
-        >
-          Back to the issue
-        </Link>
-      </p>
-      <h2>{tag.data?.name ?? params().key} values</h2>
-      <Show when={values.isError}>
-        <ErrorNotice error={values.error} retry={() => values.refetch()} />
-      </Show>
-      <Show when={values.isPending}>
-        <Loading />
-      </Show>
-      <Show
-        when={
-          values.isSuccess &&
-          rows().length === 0 &&
-          !values.hasNextPage &&
-          !values.isFetching
-        }
-      >
-        <p class="muted empty">No values counted.</p>
-      </Show>
-      <div class="scroll-x">
-        <table class="table tag-values-table">
-          <thead>
-            <tr>
-              <th>Value</th>
-              <th class="num">Events</th>
-              <th class="num">Share</th>
-            </tr>
-          </thead>
-          <tbody>
-            <For each={rows()}>
-              {(row) => (
-                <tr>
-                  <td class="wrap mono">{row.value}</td>
-                  <td class="num">{row.count}</td>
-                  <td class="num">
-                    {percentLabel(row.count, tag.data?.totalValues ?? 0)}
-                  </td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
-      </div>
-      <div ref={sentinel} class="sentinel" aria-hidden="true" />
-      <Show when={values.isFetchingNextPage}>
-        <Loading label="Loading more…" />
-      </Show>
-      <Show when={values.hasNextPage && !values.isFetching}>
-        <button
-          type="button"
-          class="link"
-          onClick={() => values.fetchNextPage()}
-        >
-          Load more
-        </button>
-      </Show>
-    </section>
-  );
-}
-
-export const issueTagRoute = createRoute({
-  getParentRoute: () => issueRoute,
-  path: "/tags/$key",
-  component: TagValues,
 });

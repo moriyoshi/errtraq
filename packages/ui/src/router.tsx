@@ -3,12 +3,7 @@ import { appBase } from "./lib/base";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { callbackRoute } from "./routes/callback";
 import { eventsRoute } from "./routes/events";
-import {
-  issueEventRoute,
-  issueEventsRoute,
-  issueRoute,
-  issueTagRoute,
-} from "./routes/issue";
+import { issueEventRoute, issueEventsRoute, issueRoute } from "./routes/issue";
 import { issuesRoute } from "./routes/issues";
 import { loginRoute } from "./routes/login";
 import { organizationsRoute, projectsRoute } from "./routes/organizations";
@@ -28,7 +23,7 @@ const routeTree = rootRoute.addChildren([
     releasesRoute,
     releaseRoute,
     settingsRoute,
-    issueRoute.addChildren([issueEventRoute, issueEventsRoute, issueTagRoute]),
+    issueRoute.addChildren([issueEventRoute, issueEventsRoute]),
   ]),
 ]);
 

@@ -20,9 +20,7 @@ import {
   issuesSchema,
   organizationsSchema,
   projectsSchema,
-  tagSchema,
   tagsSchema,
-  tagValuesSchema,
   whoamiSchema,
 } from "./schemas";
 
@@ -46,8 +44,6 @@ export const keys = {
   projectEvents: (org: string, project: string, range: string) =>
     ["project-events", org, project, range] as const,
   tags: (issueId: string) => ["tags", issueId] as const,
-  tagValues: (issueId: string, key: string) =>
-    ["tag-values", issueId, key] as const,
 };
 
 export interface IssueFilter {
@@ -202,33 +198,6 @@ export function useTags(issueId: Accessor<string>, enabled: Accessor<boolean>) {
     enabled: enabled(),
     queryFn: ({ signal }) =>
       api.get(`/api/0/issues/${enc(issueId())}/tags/`, tagsSchema, { signal }),
-  }));
-}
-
-export function useTag(issueId: Accessor<string>, key: Accessor<string>) {
-  return useQuery(() => ({
-    queryKey: [...keys.tags(issueId()), key()] as const,
-    queryFn: ({ signal }) =>
-      api.get(
-        `/api/0/issues/${enc(issueId())}/tags/${enc(key())}/`,
-        tagSchema,
-        { signal },
-      ),
-  }));
-}
-
-/** All values of one tag key, paged by cursor. */
-export function useTagValues(issueId: Accessor<string>, key: Accessor<string>) {
-  return useInfiniteQuery(() => ({
-    queryKey: keys.tagValues(issueId(), key()),
-    initialPageParam: "",
-    queryFn: ({ pageParam, signal }) =>
-      api.page(
-        `/api/0/issues/${enc(issueId())}/tags/${enc(key())}/values/`,
-        tagValuesSchema,
-        { query: { limit: PAGE_SIZE, cursor: pageParam }, signal },
-      ),
-    getNextPageParam: (last) => last.next,
   }));
 }
 

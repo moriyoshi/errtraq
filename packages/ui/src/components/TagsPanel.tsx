@@ -1,13 +1,11 @@
-import { Link } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
 import type { Tag } from "../api/schemas";
 import { escapeEventValue } from "../lib/search";
 import { percent, percentLabel } from "../lib/series";
 
-/** Each key's top values as proportion bars with counts, linking to the full list. */
+/** Each key's top values as proportion bars with counts. */
 export function TagsPanel(props: {
   tags: readonly Tag[];
-  base: { org: string; project: string; id: string };
   /** Clicking a value filters the issue's events by it, or drops that filter when active. */
   onFilter?: (term: { key: string; value: string }) => void;
   /** The filters on the events list, shown as pressed values here. */
@@ -57,51 +55,11 @@ export function TagsPanel(props: {
             {(tag) => (
               <div class="tag-group">
                 <h4>
-                  <Show
-                    when={props.onFilter}
-                    fallback={
-                      <Link
-                        to="/$org/$project/issues/$id/tags/$key"
-                        params={{ ...props.base, key: tag.key }}
-                      >
-                        {tag.name}
-                      </Link>
-                    }
-                  >
-                    {(onFilter) => (
-                      // The name filters the events to those that have the tag (`key:*`).
-                      <button
-                        type="button"
-                        class="link tag-name"
-                        classList={{ active: isActive(tag.key, "*") }}
-                        aria-pressed={isActive(tag.key, "*")}
-                        title={
-                          isActive(tag.key, "*")
-                            ? `Stop filtering events by ${tag.key}:*`
-                            : `Filter events that have ${tag.key} (${tag.key}:*)`
-                        }
-                        onClick={() => onFilter()({ key: tag.key, value: "*" })}
-                      >
-                        {tag.name}
-                      </button>
-                    )}
-                  </Show>{" "}
+                  {tag.name}{" "}
                   <span class="muted small">
                     {tag.totalValues} events
                     <Show when={tag.uniqueValues !== undefined}>
-                      ,{" "}
-                      <Show
-                        when={props.onFilter}
-                        fallback={<>{tag.uniqueValues} values</>}
-                      >
-                        <Link
-                          to="/$org/$project/issues/$id/tags/$key"
-                          params={{ ...props.base, key: tag.key }}
-                          title={`All values of ${tag.key}`}
-                        >
-                          {tag.uniqueValues} values
-                        </Link>
-                      </Show>
+                      , {tag.uniqueValues} values
                     </Show>
                   </span>
                 </h4>
@@ -172,21 +130,6 @@ export function TagsPanel(props: {
                     )}
                   </For>
                 </ul>
-                <Show
-                  when={
-                    tag.uniqueValues !== undefined
-                      ? tag.uniqueValues > tag.topValues.length
-                      : false
-                  }
-                >
-                  <Link
-                    class="small"
-                    to="/$org/$project/issues/$id/tags/$key"
-                    params={{ ...props.base, key: tag.key }}
-                  >
-                    All {tag.uniqueValues} values
-                  </Link>
-                </Show>
               </div>
             )}
           </For>
