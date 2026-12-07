@@ -14,6 +14,7 @@ export function CopyButton(props: { text: string; label: string }) {
     <span class="copy">
       <button
         type="button"
+        class="copy-button"
         aria-label={props.label}
         onClick={() => void copy()}
       >

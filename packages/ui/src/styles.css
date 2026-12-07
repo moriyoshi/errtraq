@@ -1226,6 +1226,17 @@ dialog.help form {
   gap: 0.5rem;
 }
 
+/* A small button, so it sits on the heading's line instead of setting the row's height. */
+.copy-button {
+  padding: 0.1rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+/* The heading row and the code box below it do not touch. */
+.snippet-head {
+  margin-bottom: 0.4rem;
+}
+
 .snippet + .snippet {
   margin-top: 1rem;
 }
