@@ -684,14 +684,16 @@ test("drag selection: a click still starts and ends, a drag within a month picks
     "End: Friday, 18 December 2026",
   );
   await expect(span).toHaveText("2026-12-14 08:00 → 2026-12-18 09:00");
-  // Backwards: the earlier day becomes the start.
-  await page.mouse.move(to.x, to.y);
+  // Backwards, from a day that is not an end: the earlier day becomes the start.
+  const later = await centre(dayButton(dialog, "2026-12-20"));
+  const earlier = await centre(dayButton(dialog, "2026-12-16"));
+  await page.mouse.move(later.x, later.y);
   await page.mouse.down();
-  await page.mouse.move(from.x, from.y, { steps: 6 });
+  await page.mouse.move(earlier.x, earlier.y, { steps: 6 });
   await page.mouse.up();
-  await expect(span).toHaveText("2026-12-14 08:00 → 2026-12-18 09:00");
+  await expect(span).toHaveText("2026-12-16 08:00 → 2026-12-20 09:00");
   await expect(dialog.getByRole("status")).toHaveText(
-    "Range: Monday, 14 December 2026 to Friday, 18 December 2026",
+    "Range: Wednesday, 16 December 2026 to Sunday, 20 December 2026",
   );
   // A press and release on one day is a click.
   await page.mouse.move(from.x, from.y);
@@ -699,6 +701,70 @@ test("drag selection: a click still starts and ends, a drag within a month picks
   await page.mouse.move(from.x + 2, from.y + 1);
   await page.mouse.up();
   await expect(span).toHaveText("2026-12-14 08:00 → pick the last day");
+});
+
+test("drag selection: in a chosen range, the start or the end drags to another day", async ({
+  page,
+}) => {
+  // The picker opens on the range already in the fields.
+  const dialog = await openRange(page);
+  const span = dialog.locator(".drp-span");
+  const status = dialog.getByRole("status");
+  const drag = async (fromDate: string, toDate: string) => {
+    const from = await centre(dayButton(dialog, fromDate));
+    const to = await centre(dayButton(dialog, toDate));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+  };
+  await expect(span).toHaveText("2026-11-25 08:00 → 2026-11-26 09:00");
+  await expect(dayButton(dialog, "2026-11-25")).toHaveClass(/handle/);
+  await expect(dayButton(dialog, "2026-11-26")).toHaveClass(/handle/);
+  await expect(dayButton(dialog, "2026-11-27")).not.toHaveClass(/handle/);
+  // The end moves; the start and both times stay.
+  await drag("2026-11-26", "2026-12-03");
+  await expect(status).toHaveText("Moving the end: Thursday, 26 November 2026");
+  await expect(span).toHaveText("2026-11-25 08:00 → 2026-12-03 09:00");
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-11-25 08:00 → 2026-12-03 09:00");
+  await expect(status).toHaveText("End: Thursday, 3 December 2026");
+  // The start moves.
+  await drag("2026-11-25", "2026-11-20");
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-11-20 08:00 → 2026-12-03 09:00");
+  await expect(status).toHaveText("Start: Friday, 20 November 2026");
+  // Dragged past the end, the start's day becomes the new end and the old end the start.
+  await drag("2026-11-20", "2026-12-08");
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-12-03 08:00 → 2026-12-08 09:00");
+  await expect(status).toHaveText("End: Tuesday, 8 December 2026");
+  // Dragged away and back to where it began, an end leaves the range as it was.
+  await drag("2026-12-08", "2026-12-10");
+  await expect(span).toHaveText("2026-12-03 08:00 → 2026-12-10 09:00");
+  const back = await centre(dayButton(dialog, "2026-12-08"));
+  await page.mouse.move(back.x, back.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-12-03 08:00 → 2026-12-08 09:00");
+  // Escape during an end's drag restores the range.
+  await drag("2026-12-03", "2026-11-30");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(span).toHaveText("2026-12-03 08:00 → 2026-12-08 09:00");
+  // A click on an end still starts a new range.
+  await dayButton(dialog, "2026-12-03").click();
+  await expect(span).toHaveText("2026-12-03 08:00 → pick the last day");
+  await dayButton(dialog, "2026-12-05").click();
+  // Apply fills the fields with the dragged range.
+  await drag("2026-12-05", "2026-12-07");
+  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  const range = page.getByRole("form", { name: "Last seen" });
+  await expect(range.getByLabel("Last seen from", { exact: true })).toHaveValue(
+    "2026-12-03 08:00",
+  );
+  await expect(range.getByLabel("Last seen to", { exact: true })).toHaveValue(
+    "2026-12-07 09:00",
+  );
 });
 
 test("drag selection: held at the edge it turns the month and keeps extending", async ({

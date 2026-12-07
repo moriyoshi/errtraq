@@ -250,13 +250,16 @@ export function DateRangePicker(props: {
   };
 
   // Drag selection (see lib/drag.ts): press a day, move (or long-press on touch), release on the
-  // end. A drag held at an edge of the track turns the month. Escape cancels the drag.
+  // end. Pressed on the start or the end of a chosen range, the drag moves that end and the other
+  // stays. A drag held at an edge of the track turns the month. Escape cancels the drag.
   interface Press {
     id: number;
     type: string;
     x: number;
     y: number;
     from: CalendarDate;
+    /** The end that stays when the drag moves the other one of a chosen range. */
+    anchor?: CalendarDate;
     timer?: ReturnType<typeof setTimeout>;
   }
   let press: Press | undefined;
@@ -269,6 +272,14 @@ export function DateRangePicker(props: {
   let swallow = false;
   let swallowTimer: ReturnType<typeof setTimeout> | undefined;
   const dragging = () => dragFrom() !== undefined;
+  /** For a day that is an end of a chosen range, the other end: the one a drag from it keeps. */
+  const handleAnchor = (day: CalendarDate): CalendarDate | undefined => {
+    const { start, end } = range();
+    if (!start || !end) return undefined;
+    if (sameDate(day, start)) return end;
+    if (sameDate(day, end)) return start;
+    return undefined;
+  };
   /** The click that follows a drag's release is not a pick. */
   const swallowClick = () => {
     swallow = true;
@@ -324,11 +335,17 @@ export function DateRangePicker(props: {
     if (!press || dragging()) return;
     clearTimeout(press.timer);
     const from = press.from;
+    const anchor = press.anchor ?? from;
+    const moving = sameDate(anchor, range().end) ? "start" : "end";
     draft = { range: range(), cursor: cursor(), said: said() };
-    setRange({ start: from });
+    setRange({ start: anchor });
     setHover(from);
-    setDragFrom(from);
-    setSaid(`Start: ${dayName(from)}`);
+    setDragFrom(anchor);
+    setSaid(
+      press.anchor
+        ? `Moving the ${moving}: ${dayName(from)}`
+        : `Start: ${dayName(from)}`,
+    );
     edge = freshEdge();
     ticker = setInterval(tick, 60);
     document.addEventListener("keydown", onDragKey, true);
@@ -354,6 +371,7 @@ export function DateRangePicker(props: {
       x: e.clientX,
       y: e.clientY,
       from: day,
+      anchor: handleAnchor(day),
     };
     last = { x: e.clientX, y: e.clientY };
     // A touch becomes a drag by a long press; a quicker move is the swipe.
@@ -383,7 +401,7 @@ export function DateRangePicker(props: {
       unlisten();
       return;
     }
-    const from = press.from;
+    const { from, anchor } = press;
     const saved = draft;
     const hit = dayAt(e.clientX, e.clientY) ?? hover();
     draft = undefined;
@@ -391,19 +409,26 @@ export function DateRangePicker(props: {
     swallowClick();
     if (!saved) return;
     if (!hit || sameDate(hit, from)) {
-      // It ended where it began: a click after all.
+      // It ended where it began: an end moved back leaves the range as it was; otherwise it was a
+      // click after all.
       setRange(saved.range);
       setSaid(saved.said);
-      pick(from);
+      if (!anchor) pick(from);
       return;
     }
-    const next = normalizeRange(from, hit);
+    const next = normalizeRange(anchor ?? from, hit);
     setRange(next);
     setCursor(hit);
     setSaid(
-      compareDates(hit, from) > 0
-        ? `End: ${dayName(hit)}`
-        : `Range: ${dayName(next.start)} to ${dayName(next.end)}`,
+      anchor
+        ? sameDate(next.start, next.end)
+          ? `Range: ${dayName(hit)}`
+          : sameDate(hit, next.start)
+            ? `Start: ${dayName(hit)}`
+            : `End: ${dayName(hit)}`
+        : compareDates(hit, from) > 0
+          ? `End: ${dayName(hit)}`
+          : `Range: ${dayName(next.start)} to ${dayName(next.end)}`,
     );
   }
   function onDocCancel(e: PointerEvent) {
@@ -552,6 +577,11 @@ export function DateRangePicker(props: {
                                           outside: day.outside,
                                           today: sameDate(day, today()),
                                           selected: isEnd(),
+                                          // An end of a chosen range can be dragged.
+                                          handle:
+                                            isEnd() &&
+                                            !!range().end &&
+                                            !dragging(),
                                         }}
                                         tabindex={
                                           !day.outside &&

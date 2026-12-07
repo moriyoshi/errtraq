@@ -1539,6 +1539,13 @@ button.dtf-day.selected:active:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 78%, var(--ink));
 }
 
+/* The ends of a chosen range can be dragged to another day. */
+@media (pointer: fine) {
+  button.dtf-day.handle {
+    cursor: grab;
+  }
+}
+
 .dtf-time {
   margin: 0;
   padding: 0;
