@@ -522,9 +522,16 @@ test("filters the issue's events by environment, with removable chips and a peri
   await value.fill("e2e");
   await add.click();
   await expect(rows).toHaveCount(3);
-  await events
-    .getByRole("button", { name: "Remove filter environment:e2e" })
-    .click();
+  const remove = events.getByRole("button", {
+    name: "Remove filter environment:e2e",
+  });
+  // The filter bar's compact button padding must not squeeze the cross (it once shrank to 6px).
+  const cross = await remove
+    .locator(".icon")
+    .evaluate((el) => el.getBoundingClientRect());
+  expect(Math.round(cross.width)).toBe(Math.round(cross.height));
+  expect(cross.width).toBeGreaterThanOrEqual(14);
+  await remove.click();
   await expect(page).not.toHaveURL(/[?&]q=/);
   await expect(rows).toHaveCount(3);
   await key.selectOption("release");

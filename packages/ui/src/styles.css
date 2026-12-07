@@ -2111,10 +2111,12 @@ button.refresh.spinning .icon {
   }
 }
 
-/* The smaller size of a filter bar: a little less type and padding; coarse pointers keep the room. */
+/* The smaller size of a filter bar: a little less type and padding; coarse pointers keep the room.
+   Calendar days, icon buttons and a chip's remove cross keep their own sizes (the `:not()` would
+   otherwise outrank their rules). */
 .compact select,
 .compact input:not([type="checkbox"]),
-.compact button:not(.dtf-day) {
+.compact button:not(.dtf-day, .icon-btn, .chip-remove) {
   font-size: 0.85rem;
   padding: 0.2rem 0.5rem;
 }
@@ -2136,7 +2138,7 @@ button.refresh.spinning .icon {
 @media (pointer: coarse) {
   .compact select,
   .compact input:not([type="checkbox"]),
-  .compact button:not(.dtf-day) {
+  .compact button:not(.dtf-day, .chip-remove) {
     min-height: 2.5rem;
   }
 }
