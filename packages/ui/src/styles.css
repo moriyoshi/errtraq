@@ -216,8 +216,11 @@ h4 {
   color: var(--muted);
 }
 
+/* The separator sits inside the link; as an inline block it does not take the link's hover
+   underline. */
 .crumbs > * + *::before {
   content: "/";
+  display: inline-block;
   margin-right: 0.5rem;
   color: var(--line);
 }

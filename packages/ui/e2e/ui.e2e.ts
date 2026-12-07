@@ -111,6 +111,13 @@ test("shows the trend chart in the Events panel and the Facets panel beside it",
   await expect(chart.locator("text.bar-label")).toHaveText([bucket, bucket]);
   await expect(events.locator(".events-table")).toBeVisible();
   await expect(page.getByRole("region", { name: "Trends" })).toHaveCount(0);
+  // A breadcrumb's separator sits inside the link but is an inline block, so the link's hover
+  // underline does not reach it.
+  const crumb = page.locator(".crumbs a").nth(1);
+  await crumb.hover();
+  expect(
+    await crumb.evaluate((el) => getComputedStyle(el, "::before").display),
+  ).toBe("inline-block");
   // Chart marks use their own colour, not the link colour.
   const linkColour = await page
     .locator(".crumbs a")
