@@ -17,7 +17,6 @@
   --chart: #4f7a3a;
   --danger: #9f1d3a;
   --danger-bg: #fbeef0;
-  --danger-line: #e7a5b4;
   --ok: #3f6e1f;
   --warn: #8a5a00;
   --warn-bg: #fbf3dc;
@@ -61,7 +60,6 @@
     --chart: #a8c66c;
     --danger: #ff8fa6;
     --danger-bg: #2e1519;
-    --danger-line: #7a2f3e;
     --ok: #9bd47a;
     --warn: #f2b25c;
     --warn-bg: #2c2412;
@@ -102,7 +100,6 @@
   --chart: #a8c66c;
   --danger: #ff8fa6;
   --danger-bg: #2e1519;
-  --danger-line: #7a2f3e;
   --ok: #9bd47a;
   --warn: #f2b25c;
   --warn-bg: #2c2412;
@@ -376,8 +373,10 @@ button.provider-signin {
   height: auto;
 }
 
+/* A callout: the same space around it whether it is a <p> or a <div> (ErrorNotice). */
 .notice {
   padding: 0.6rem 0.9rem;
+  margin: 1rem 0;
   border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--surface);
@@ -385,10 +384,11 @@ button.provider-signin {
   gap: 1rem;
 }
 
+/* The error level label's colours, so an error reads the same in a callout and a list. */
 .notice.error {
-  background: var(--danger-bg);
-  border-color: var(--danger-line);
-  color: var(--danger);
+  background: var(--brick-bg);
+  border-color: color-mix(in srgb, var(--brick) 35%, var(--brick-bg));
+  color: var(--brick);
 }
 
 .list {
