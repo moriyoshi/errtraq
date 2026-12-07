@@ -100,8 +100,16 @@ export interface DevInfo {
 export const DEV_ERRTRAQ_ISSUER = "errtraq:dev";
 /** Lifetime of the JWT `errtraq dev` prints. */
 const DEV_TOKEN_TTL_SEC = 12 * 3600;
-/** The Vite dev server of the UI, which the development issuer accepts as a UI origin. */
-const VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+/**
+ * The UI's Vite dev server (5173) and preview server (4173), which the development issuer accepts
+ * as UI origins. The first is where `errtraq dev` says to sign in when it serves no UI itself.
+ */
+const VITE_ORIGINS = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
+];
 
 export { cronMatches };
 export interface Bindings {

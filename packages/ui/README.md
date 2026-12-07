@@ -73,9 +73,11 @@ Developer notes:
 
 - The dev server renders the data block itself from the `VITE_ERRTRAQ_*` variables (and
   `.env.development`, or the `.env.local` that `errtraq dev --write-env` writes), and drops the CSP
-  tag, because HMR needs inline scripts. These variables exist for the dev server only; a user
-  never sets them. `pnpm preview` serves `dist/` with the placeholders unrendered, which means the
-  token sign-in with a pasted JWT.
+  tag, because HMR needs inline scripts. These variables exist for the dev and preview servers
+  only; a user never sets them. `pnpm preview` serves `dist/` with the shell rendered from the same
+  settings by `renderUiShell`, production CSP included, so single sign-on against `errtraq dev`
+  works there too (the development issuer accepts both `:5173` and `:4173`). A `dist/` whose shell
+  is already rendered is served as it is.
 
 - `pnpm dev` serves the sources and `pnpm preview` serves `dist/`, both through Vite and not
   through the Errtraq handler, so the SPA fallback comes from Vite and the cache and security

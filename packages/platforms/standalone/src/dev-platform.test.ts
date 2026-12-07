@@ -79,6 +79,20 @@ describe("errtraq dev: development issuer and minted JWT", () => {
       const doc = (await (
         await fetch(`${issuer}/.well-known/openid-configuration`)
       ).json()) as { authorization_endpoint: string; token_endpoint: string };
+      // The UI's dev (5173) and preview (4173) servers are UI origins; others are not.
+      const corsFor = async (origin: string) =>
+        (
+          await fetch(`${issuer}/.well-known/openid-configuration`, {
+            headers: { origin },
+          })
+        ).headers.get("access-control-allow-origin");
+      expect(await corsFor("http://localhost:5173")).toBe(
+        "http://localhost:5173",
+      );
+      expect(await corsFor("http://127.0.0.1:4173")).toBe(
+        "http://127.0.0.1:4173",
+      );
+      expect(await corsFor("http://localhost:9999")).toBeNull();
       const verifier = "k".repeat(64);
       const redirectUri = "http://localhost:5173/auth/callback";
       const authorize = new URL(doc.authorization_endpoint);
