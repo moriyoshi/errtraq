@@ -498,6 +498,16 @@ test("filters the issue's events by environment, with removable chips and a peri
   const events = page.getByRole("region", { name: "Events" });
   const rows = events.locator(".issue-events-table tbody tr");
   await expect(rows).toHaveCount(3);
+  // The issue's events share its message, so the list shows the tags instead.
+  await expect(events.locator(".issue-events-table thead th")).toHaveText([
+    "Event",
+    "Tags",
+    "Received",
+  ]);
+  await expect(rows.first().locator(".event-tag")).toHaveText([
+    "e2e",
+    "ui-e2e@1.0.0",
+  ]);
   await rows.nth(1).locator("td").nth(1).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
   // The modal blocks the page behind it; closing it drops the event, and the filters stay.

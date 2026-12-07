@@ -1754,7 +1754,8 @@ button.chip-remove .icon {
   line-height: 1.4;
 }
 
-/* Event, Message (the rest, with the environment and release as tags), Received. */
+/* Event, Tags (the rest: the environment and release; the issue's events share its message, so
+   it is not repeated), Received. */
 .issue-events-table th:nth-child(1) {
   width: 8rem;
 }
@@ -1763,8 +1764,12 @@ button.chip-remove .icon {
   width: 13rem;
 }
 
-/* The message clips at its cell's content edge, and Received keeps a clear gap from it. */
-.issue-events-table td:nth-child(2) .event-title-cell {
+/* The tags shrink (with an ellipsis) and clip at the cell's content edge, clear of Received. */
+.event-tags {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
   overflow: hidden;
 }
 

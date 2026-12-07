@@ -732,7 +732,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
           <thead ref={head}>
             <tr aria-rowindex={1}>
               <th>Event</th>
-              <th>Message</th>
+              <th>Tags</th>
               <th>Received</th>
             </tr>
           </thead>
@@ -776,13 +776,7 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
                     </Link>
                   </td>
                   <td>
-                    <div class="event-title-cell">
-                      <span
-                        class="event-title"
-                        title={event.title ?? event.message ?? ""}
-                      >
-                        {event.title ?? event.message ?? ""}
-                      </span>
+                    <div class="event-tags">
                       <Show when={event.environment}>
                         {(env) => (
                           <span class="event-tag" title="Environment">
