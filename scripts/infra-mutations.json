@@ -1250,22 +1250,22 @@
     "id": "s3-overflow-prefix-removed",
     "module": "s3",
     "file": "main.tf",
-    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
-    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"cron/\"]"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\"]"
   },
   {
     "id": "s3-cron-prefix-removed",
     "module": "s3",
     "file": "main.tf",
-    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
-    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"]"
+    "find": "cron            = [\"cron/\"]",
+    "replace": "cron            = []"
   },
   {
     "id": "s3-staging-prefix-returns",
     "module": "s3",
     "file": "main.tf",
-    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
-    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"archive-staging/\"]"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"archive-staging/\"]"
   },
   {
     "id": "s3-subject-index-erasure-prefix-removed",
@@ -1292,8 +1292,8 @@
     "id": "s3-primary-gains-subject-index",
     "module": "s3",
     "file": "main.tf",
-    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\"]",
-    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"cron/\", \"subject-index/\"]"
+    "find": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\"]",
+    "replace": "primary         = [\"envelopes/\", \"payloads/\", \"artifacts/\", \"archive-overflow/\", \"subject-index/\"]"
   },
   {
     "id": "s3-subject-index-purpose-removed",
@@ -1449,24 +1449,24 @@
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
-    "replace": "{ \"subject-index\" = [\"subject-index/\"] }"
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"], \"cron\" = [\"cron/\"] }",
+    "replace": "{ \"subject-index\" = [\"subject-index/\"], \"cron\" = [\"cron/\"] }"
   },
   {
     "id": "gcs-subject-index-prefix-widened",
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
-    "replace": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\", \"payloads/\"] }"
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"], \"cron\" = [\"cron/\"] }",
+    "replace": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\", \"payloads/\"], \"cron\" = [\"cron/\"] }"
   },
   {
     "id": "gcs-subject-index-whole-bucket",
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
-    "replace": "{ \"subject-index\" = [\"\"] }"
+    "find": "{ \"subject-index\" = [\"subject-index/\", \"erasure/\"], \"cron\" = [\"cron/\"] }",
+    "replace": "{ \"subject-index\" = [\"\"], \"cron\" = [\"cron/\"] }"
   },
   {
     "id": "gcs-subject-index-condition-dropped",
@@ -1489,8 +1489,8 @@
     "provider": "google",
     "module": "gcs",
     "file": "main.tf",
-    "find": "  scoped_prefixes = { \"subject-index\" = [\"subject-index/\", \"erasure/\"] }",
-    "replace": "  scoped_prefixes = {}"
+    "find": "  scoped_prefixes = { \"subject-index\" = [\"subject-index/\", \"erasure/\"], \"cron\" = [\"cron/\"] }",
+    "replace": "  scoped_prefixes = { \"cron\" = [\"cron/\"] }"
   },
   {
     "id": "gcs-envelope-expiry",
@@ -1881,8 +1881,8 @@
     "provider": "google",
     "module": "cloudsql-iam-access",
     "file": "main.tf",
-    "find": "var.database_user == null ? { iam_database_user = { project = local.project, instance = local.instance } } : {}",
-    "replace": "{}"
+    "find": "var.database_user == null ? { iam_database_user = merge({ project = local.project, instance = local.instance }, var.engine == \"mysql\" ? { engine = \"mysql\" } : {}) } : {},",
+    "replace": "{},"
   },
   {
     "id": "sql-client-on-tcp",
@@ -1945,8 +1945,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "invoker_iam_disabled = each.value.public",
-    "replace": "invoker_iam_disabled = !each.value.public"
+    "find": "invoker_iam_disabled = each.value.public\n  # IAP directly",
+    "replace": "invoker_iam_disabled = !each.value.public\n  # IAP directly"
   },
   {
     "id": "run-duplicate-bindings",
@@ -2001,8 +2001,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "invoker_iam_disabled = each.value.public",
-    "replace": "invoker_iam_disabled = true"
+    "find": "invoker_iam_disabled = each.value.public\n  # IAP directly",
+    "replace": "invoker_iam_disabled = true\n  # IAP directly"
   },
   {
     "id": "run-audience-dropped",
@@ -2025,8 +2025,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "account_id   = \"${var.name}-${each.key}\"",
-    "replace": "account_id   = var.name"
+    "find": "account_id   = \"${var.name}-${each.key}\"\n  display_name = \"${var.name} ${each.key}",
+    "replace": "account_id   = var.name\n  display_name = \"${var.name} ${each.key}"
   },
   {
     "id": "run-ingress",
@@ -2089,8 +2089,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "image   = var.image",
-    "replace": "image   = \"gcr.io/other/app:latest\""
+    "find": "image   = var.image\n      command = each.value.command",
+    "replace": "image   = \"gcr.io/other/app:latest\"\n      command = each.value.command"
   },
   {
     "id": "run-secret-env",
@@ -2377,8 +2377,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "name     = trimsuffix(google_service_account.function[each.value.function].email, \".gserviceaccount.com\")",
-    "replace": "name     = google_service_account.function[each.value.function].email"
+    "find": "trimsuffix(google_service_account.function[user.function].email, \".gserviceaccount.com\")",
+    "replace": "google_service_account.function[user.function].email"
   },
   {
     "id": "run-api-url-empty",
@@ -2613,16 +2613,16 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "contains(keys(local.iap_services), each.key) ? true : null",
-    "replace": "true"
+    "find": "iap_enabled         = contains(keys(local.iap_services), each.key) ? true : null",
+    "replace": "iap_enabled         = true"
   },
   {
     "id": "run-iap-invoker-dropped",
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "  for_each = local.iap_services\n  project  = var.project_id\n  location = var.region\n  name     = google_cloud_run_v2_service.function[each.key].name",
-    "replace": "  for_each = {}\n  project  = var.project_id\n  location = var.region\n  name     = google_cloud_run_v2_service.function[each.key].name"
+    "find": "\"iap_invoker\" {\n  for_each = local.iap_services",
+    "replace": "\"iap_invoker\" {\n  for_each = {}"
   },
   {
     "id": "run-iap-role",
@@ -3188,8 +3188,8 @@
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "keep_bindings      = [\"secret_text\"]",
-    "replace": "keep_bindings      = []"
+    "find": "keep_bindings       = [\"secret_text\"]",
+    "replace": "keep_bindings       = []"
   },
   {
     "id": "cf-worker-workers-dev-always",
@@ -3212,24 +3212,24 @@
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "main_module        = \"index.mjs\"",
-    "replace": "main_module        = \"main.mjs\""
+    "find": "main_module         = \"index.mjs\"",
+    "replace": "main_module         = \"main.mjs\""
   },
   {
     "id": "cf-worker-drop-content-hash",
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "content_sha256     = filesha256(each.value.artifact)",
-    "replace": "content_sha256     = null"
+    "find": "content_sha256      = filesha256(each.value.artifact)",
+    "replace": "content_sha256      = null"
   },
   {
     "id": "cf-worker-compatibility-date",
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "compatibility_date = var.compatibility_date",
-    "replace": "compatibility_date = \"2020-01-01\""
+    "find": "compatibility_date  = var.compatibility_date",
+    "replace": "compatibility_date  = \"2020-01-01\""
   },
   {
     "id": "cf-worker-script-name",
@@ -3292,8 +3292,8 @@
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "fn.assets == null ? [] : [{ type",
-    "replace": "false ? [] : [{ type"
+    "find": "assets = each.value.assets == null ? null : {",
+    "replace": "assets = false ? null : {"
   },
   {
     "id": "cf-worker-assets-spa-fallback",
@@ -3801,8 +3801,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)",
-    "replace": "ERRTRAQ_POSTGRES_GRANT_ROLES = \"\""
+    "find": "\"ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES\" = join(\",\", local.sql_user_roles)",
+    "replace": "\"ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES\" = \"\""
   },
   {
     "id": "run-grant-roles-wrong-function",
@@ -3825,8 +3825,8 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "main.tf",
-    "find": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)\n    } : {}",
-    "replace": "ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles)\n    } : { ERRTRAQ_POSTGRES_GRANT_ROLES = join(\",\", local.sql_user_roles) }"
+    "find": "\"ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES\" = join(\",\", local.sql_user_roles)\n    } : {}",
+    "replace": "\"ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES\" = join(\",\", local.sql_user_roles)\n    } : { \"ERRTRAQ_${local.sql_engine_env}_GRANT_ROLES\" = join(\",\", local.sql_user_roles) }"
   },
   {
     "id": "cf-worker-issuer-vars-everywhere",
@@ -4144,6 +4144,22 @@
     "file": "main.tf",
     "find": "role      = \"roles/memorystore.dbConnectionUser\"",
     "replace": "role      = \"roles/memorystore.admin\""
+  },
+  {
+    "id": "memorystore-persistence-block-dropped",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "for_each = var.persistence_mode == \"DISABLED\" ? [] : [1]",
+    "replace": "for_each = []"
+  },
+  {
+    "id": "memorystore-persistence-mode-fixed",
+    "provider": "google",
+    "module": "memorystore",
+    "file": "main.tf",
+    "find": "      mode = var.persistence_mode\n",
+    "replace": "      mode = \"AOF\"\n"
   },
   {
     "id": "memorystore-condition-dropped",
@@ -5132,8 +5148,8 @@
     "id": "memorydb-role-acl-ignores-key-prefix",
     "module": "memorydb",
     "file": "main.tf",
-    "find": "\"on ${local.key_pattern} -@all ${join(",
-    "replace": "\"on ~* -@all ${join("
+    "find": "\"on ${local.key_pattern} resetchannels -@all ${join(",
+    "replace": "\"on ~* resetchannels -@all ${join("
   },
   {
     "id": "memorydb-role-policy-names-shared-user",
