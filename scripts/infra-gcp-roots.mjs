@@ -117,8 +117,9 @@ const delivered = [
   "ERRTRAQ_UI_SHELL",
   "ERRTRAQ_LOG_LEVEL",
 ];
-const test = `mock_provider "google" {
-  mock_data "google_client_config" { defaults = { project = "example-project" } }
+/** The mocked Google provider the root tests (and the module layout tests) plan with. */
+export const googleMock = `mock_provider "google" {
+  mock_data "google_client_config" { defaults = { project = "example-project", region = "europe-west1" } }
   mock_data "google_project" { defaults = { number = "123456789012" } }
   mock_resource "google_service_account" { defaults = { email = "mock-account@example-project.iam.gserviceaccount.com", name = "projects/example-project/serviceAccounts/mock-account@example-project.iam.gserviceaccount.com" } }
   mock_resource "google_cloud_run_v2_service" { defaults = { uri = "https://mock-abc123-ew.a.run.app" } }
@@ -134,7 +135,8 @@ const test = `mock_provider "google" {
   mock_resource "google_kms_crypto_key" { defaults = { id = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer" } }
   mock_data "google_kms_crypto_key_version" { defaults = { name = "projects/example-project/locations/europe-west1/keyRings/mock-ring/cryptoKeys/issuer/cryptoKeyVersions/1", public_key = [{ pem = "-----BEGIN PUBLIC KEY-----\\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjRz9yGzrBOPCuojJohKKEhWFrzVt\\nrnzPIozegHqR2sLHQ5K9Hr9uN2t7GPae6ycB7QIBINE8WECaOv7bb9rQPQ==\\n-----END PUBLIC KEY-----\\n", algorithm = "EC_SIGN_P256_SHA256" }] } }
 }
-variables {
+`;
+const test = `${googleMock}variables {
   CLOUD_RUN_IMAGE = "${IMAGE}"
 }
 # A plan needs every binding document to be known: the for_each keys derive from them.

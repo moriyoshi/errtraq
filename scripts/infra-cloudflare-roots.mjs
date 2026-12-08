@@ -59,12 +59,14 @@ output "test_crons" { value = { for id, trigger in cloudflare_workers_cron_trigg
 output "test_domains" { value = { for id, domain in cloudflare_workers_custom_domain.function : id => "\${domain.hostname}|\${domain.service}" } }
 output "test_workers_dev" { value = sort([for id, subdomain in cloudflare_workers_script_subdomain.function : id if subdomain.enabled]) }
 `;
-const test = `mock_provider "cloudflare" {
+/** The mocked Cloudflare provider the root tests (and the module layout test) plan with. */
+export const cloudflareMock = `mock_provider "cloudflare" {
   mock_resource "cloudflare_d1_database" { defaults = { id = "11111111-2222-3333-4444-555555555555" } }
   mock_resource "cloudflare_hyperdrive_config" { defaults = { id = "66666666666666666666666666666666" } }
   mock_resource "cloudflare_queue" { defaults = { queue_id = "0123456789abcdef0123456789abcdef" } }
 }
-variables {
+`;
+const test = `${cloudflareMock}variables {
   public_ingest_url = "https://ingest.example.com"
   mysql_password    = "errtraq-sensitive-canary"
   ISSUER_JWKS       = "{\\"keys\\":[{\\"kty\\":\\"EC\\",\\"crv\\":\\"P-256\\",\\"alg\\":\\"ES256\\",\\"use\\":\\"sig\\",\\"kid\\":\\"k\\",\\"x\\":\\"BWHAv8dpQdINQqJD2e1hbvAoc_MemMWuXvNfrUzan5w\\",\\"y\\":\\"HxfpbYFofMf9J5hKC5WCIynqHw7CkbQTBSvWyJ3eyf8\\"}]}"

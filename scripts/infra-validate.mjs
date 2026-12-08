@@ -394,6 +394,37 @@ try {
       run(["test", "-no-color"], layout.module);
     }
   }
+  const { prepareGoogleModuleLayout, prepareCloudflareModuleLayout } =
+    await import("./infra-module-layout.mjs");
+  for (const version of families.google.versions) {
+    const layout = await prepareGoogleModuleLayout(
+      resolve(temporary, `module-layout-google-${version}`),
+      version,
+    );
+    console.log(
+      `\nValidating the module layout from a parent root with Google provider ${version}`,
+    );
+    run(["fmt", "-check", "-recursive"], layout.root);
+    initFromCache(layout.root, families.google, "google");
+    run(["validate", "-no-color"], layout.root);
+    run(["test", "-no-color"], layout.root);
+    // The project and region checks, run in the module itself.
+    initFromCache(layout.module, families.google, "google");
+    run(["test", "-no-color"], layout.module);
+  }
+  for (const version of families.cloudflare.versions) {
+    const layout = await prepareCloudflareModuleLayout(
+      resolve(temporary, `module-layout-cloudflare-${version}`),
+      version,
+    );
+    console.log(
+      `\nValidating the module layout from a parent root with Cloudflare provider ${version}`,
+    );
+    run(["fmt", "-check", "-recursive"], layout.root);
+    initFromCache(layout.root, families.cloudflare, "cloudflare");
+    run(["validate", "-no-color"], layout.root);
+    run(["test", "-no-color"], layout.root);
+  }
   const { gcpFixtures, prepareGcpRoot } = await import("./infra-gcp-roots.mjs");
   for (const version of families.google.versions) {
     for (const name of Object.keys(gcpFixtures)) {

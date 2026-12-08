@@ -97,3 +97,168 @@ output "ingest_url" {
   );
   return { root, module: target };
 }
+
+/**
+ * The same for a Google or Cloudflare stack: the generated module in `<parent>/root/errtraq`, a
+ * parent root that calls it with `count` and the provider passed in, and a plan test with the
+ * root tests' mock provider. The module's function bundles sit inside it, so the plan reads them
+ * through `path.module` from the parent's working directory.
+ */
+function prepareProviderModule(parent, stack, options) {
+  const root = resolve(parent, "root");
+  const target = resolve(root, "errtraq");
+  mkdirSync(resolve(target, options.artifactDirectory), { recursive: true });
+  mkdirSync(resolve(target, "tests"), { recursive: true });
+  mkdirSync(resolve(root, "tests"), { recursive: true });
+  const view = deriveDeployment(stack);
+  const artifactPaths = Object.fromEntries(
+    view.functions.map((fn) => [fn.id, options.artifact(fn.id)]),
+  );
+  const generated = generate(stack, {
+    layout: "module",
+    outputDirectory: target,
+    modulesDirectory: resolve("infra/modules"),
+    generationEnv: {},
+    artifactPaths,
+  });
+  if (generated.kind !== "terraform") throw new Error(generated.reason);
+  for (const file of ["backend.tf.json", "terraform.tfvars.json"])
+    if (file in generated.files)
+      throw new Error(`Module layout wrote the root-only file ${file}`);
+  if (
+    JSON.stringify(generated.files["providers.tf.json"]).includes(
+      '"provider": {',
+    )
+  )
+    throw new Error("Module layout wrote a provider block");
+  for (const [file, content] of Object.entries(generated.files))
+    writeFileSync(resolve(target, file), content);
+  for (const path of Object.values(artifactPaths))
+    writeFileSync(resolve(target, path), options.artifactContent);
+  return { root, module: target };
+}
+
+/** The Google mock with one default replaced and, optionally, an alias; planned, not applied. */
+function googleMockWith(googleMock, field, value, alias) {
+  const head = `mock_provider "google" {\n${alias ? `  alias           = "${alias}"\n` : ""}  override_during = plan`;
+  return googleMock
+    .replace('mock_provider "google" {', head)
+    .replace(
+      new RegExp(
+        `(mock_data "google_client_config" \\{ defaults = \\{[^}]*)${field} = "[^"]*"`,
+      ),
+      `$1${field} = "${value}"`,
+    );
+}
+
+/** Google (Cloud Run): the project and region the stack names are checked against the provider. */
+export async function prepareGoogleModuleLayout(parent, version) {
+  const { gcpFixtures, googleMock, IMAGE } = await import(
+    "./infra-gcp-roots.mjs"
+  );
+  const layout = prepareProviderModule(parent, gcpFixtures["gcp-firestore"], {
+    artifactDirectory: "build",
+    artifact: (id) => `build/${id}.mjs`,
+    artifactContent: "export {};\n",
+  });
+  writeFileSync(
+    resolve(layout.root, "main.tf"),
+    `terraform {
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "= ${version}"
+    }
+  }
+}
+
+provider "google" {
+  project = "example-project"
+  region  = "europe-west1"
+}
+
+module "errtraq" {
+  source          = "./errtraq"
+  count           = 1
+  CLOUD_RUN_IMAGE = "${IMAGE}"
+  providers = {
+    google = google
+  }
+}
+
+output "ingest_url" {
+  value = module.errtraq[0].ingest_url
+}
+`,
+  );
+  writeFileSync(
+    resolve(layout.root, "tests/module.tftest.hcl"),
+    `${googleMockWith(googleMock, "region", "europe-west1")}\nrun "matching_provider" {\n  command = plan\n}\n`,
+  );
+  // Run in the module: the default provider is in another region, the aliased one in another project.
+  writeFileSync(
+    resolve(layout.module, "tests/provider.tftest.hcl"),
+    `${googleMockWith(googleMock, "region", "us-central1")}\n${googleMockWith(googleMock, "project", "another-project", "other_project")}
+variables {
+  CLOUD_RUN_IMAGE = "${IMAGE}"
+}
+run "provider_in_another_region" {
+  command         = plan
+  expect_failures = [data.google_client_config.errtraq_google]
+}
+
+run "provider_in_another_project" {
+  command = plan
+  providers = {
+    google = google.other_project
+  }
+  expect_failures = [data.google_client_config.errtraq_google]
+}
+`,
+  );
+  return layout;
+}
+
+/** Cloudflare: no region check; the module's Worker bundles are read through `path.module`. */
+export async function prepareCloudflareModuleLayout(parent, version) {
+  const { cloudflareFixtures, cloudflareMock } = await import(
+    "./infra-cloudflare-roots.mjs"
+  );
+  const layout = prepareProviderModule(parent, cloudflareFixtures.cloudflare, {
+    artifactDirectory: "artifacts",
+    artifact: (id) => `artifacts/${id}.mjs`,
+    artifactContent: "export default { fetch() { return new Response(); } };\n",
+  });
+  writeFileSync(
+    resolve(layout.root, "main.tf"),
+    `terraform {
+  required_providers {
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "= ${version}"
+    }
+  }
+}
+
+provider "cloudflare" {}
+
+module "errtraq" {
+  source            = "./errtraq"
+  count             = 1
+  public_ingest_url = "https://ingest.example.com"
+  providers = {
+    cloudflare = cloudflare
+  }
+}
+
+output "ingest_url" {
+  value = module.errtraq[0].ingest_url
+}
+`,
+  );
+  writeFileSync(
+    resolve(layout.root, "tests/module.tftest.hcl"),
+    `${cloudflareMock.replace('mock_provider "cloudflare" {', 'mock_provider "cloudflare" {\n  override_during = plan')}\nrun "module_plans" {\n  command = plan\n}\n`,
+  );
+  return layout;
+}
