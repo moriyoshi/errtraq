@@ -5,6 +5,7 @@
     "define-stack",
     "platforms",
     "typical-stacks",
-    "variables-and-outputs"
+    "variables-and-outputs",
+    "terraform-module"
   ]
 }

@@ -30,7 +30,14 @@ export interface GenerateOptions {
   artifactPaths: Readonly<Record<string, string | undefined>>;
   /** Values of the verified build (see `BuildValueName`) that platform inputs reference. */
   buildValues?: Readonly<Partial<Record<BuildValueName, string>>>;
+  /**
+   * `module` writes a child module for the operator's own configuration: no provider blocks,
+   * backend or tfvars, aliases as `configuration_aliases`, file paths from `path.module`, and a
+   * plan-time check that each passed provider has the stack's region and project. Default `root`.
+   */
+  layout?: GenerateLayout;
 }
+export type GenerateLayout = "root" | "module";
 export type ModuleSourceMode =
   | { mode: "relative" }
   | { mode: "vendor" }
@@ -280,7 +287,10 @@ export function renderInfraValue(
         throw new Error(
           `Artifact path for ${current.functionId} must be relative and POSIX`,
         );
-      return escapeTerraformLiteral(path);
+      // A child module's relative paths would resolve from the caller's working directory.
+      return options.layout === "module"
+        ? `\${path.module}/${escapeTerraformLiteral(path)}`
+        : escapeTerraformLiteral(path);
     }
     if (isBuildValueRef(current)) {
       const value = options.buildValues?.[current.name];
@@ -322,21 +332,36 @@ function family(source: string): string {
     throw new Error(`Invalid provider source ${source}`);
   return name;
 }
-function providerConfig(stack: ResolvedStack): {
+function providerConfig(
+  stack: ResolvedStack,
+  layout: GenerateLayout,
+): {
   required: Record<string, Json>;
   providers: Record<string, Json>;
+  checks: Record<string, Record<string, Json>>;
 } {
   const groups = new Map<
     string,
-    { source: string; versions: Set<string>; blocks: Json[] }
+    {
+      source: string;
+      versions: Set<string>;
+      blocks: Json[];
+      aliases: string[];
+    }
   >();
+  const checks: Record<string, Record<string, Json>> = Object.create(null);
   for (const [key, provider] of Object.entries(stack.providers ?? {}).sort(
     ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
   )) {
     const name = family(provider.source);
     let group = groups.get(name);
     if (!group) {
-      group = { source: provider.source, versions: new Set(), blocks: [] };
+      group = {
+        source: provider.source,
+        versions: new Set(),
+        blocks: [],
+        aliases: [],
+      };
       groups.set(name, group);
     }
     if (group.source !== provider.source)
@@ -354,6 +379,39 @@ function providerConfig(stack: ResolvedStack): {
       throw new Error(
         `Provider ${name} region, project and tags mapping is not implemented`,
       );
+    if (key !== name) group.aliases.push(`${name}.${key}`);
+    if (layout === "module") {
+      // The caller configures the provider; the plan stops when it is not the one the stack names.
+      const expected = (
+        name === "aws"
+          ? [["region", provider.region]]
+          : name === "google"
+            ? [
+                ["region", provider.region],
+                ["project", provider.project],
+              ]
+            : []
+      ).filter((entry): entry is [string, string] => !!entry[1]);
+      if (expected.length) {
+        const type = name === "aws" ? "aws_region" : "google_client_config";
+        const address = key === name ? name : `${name}.${key}`;
+        const quoted = (value: string) =>
+          JSON.stringify(escapeTerraformLiteral(value));
+        const blocks = checks[type] ?? Object.create(null);
+        checks[type] = blocks;
+        blocks[`errtraq_${key}`] = {
+          provider: address,
+          lifecycle: [
+            {
+              postcondition: expected.map(([attribute, value]) => ({
+                condition: `\${self.${attribute} == ${quoted(value)}}`,
+                error_message: `The provider passed as ${address} has ${attribute} \${self.${attribute}}; stack ${escapeTerraformLiteral(stack.name)} expects ${escapeTerraformLiteral(value)}.`,
+              })),
+            },
+          ],
+        };
+      }
+    }
     const tags = Object.fromEntries(
       Object.entries(provider.tags ?? {}).map(([tag, value]) => [
         escapeTerraformLiteral(tag),
@@ -382,10 +440,16 @@ function providerConfig(stack: ResolvedStack): {
     a < b ? -1 : a > b ? 1 : 0,
   )) {
     const versions = [...group.versions].sort();
-    required[name] = { source: group.source, version: versions.join(", ") };
+    required[name] = {
+      source: group.source,
+      version: versions.join(", "),
+      ...(layout === "module" && group.aliases.length
+        ? { configuration_aliases: group.aliases }
+        : {}),
+    };
     providers[name] = group.blocks;
   }
-  return { required, providers };
+  return { required, providers, checks };
 }
 function jsonValue(value: InfraValue): Json {
   if (
@@ -520,7 +584,8 @@ export function generate(
     }
     modules[moduleName(path)] = block;
   }
-  const { required, providers } = providerConfig(stack);
+  const layout = options.layout ?? "root";
+  const { required, providers, checks } = providerConfig(stack, layout);
   const { variables, tfvars } = variableFiles(stack, deployment);
   const header = `Generated by errtraq from stack ${stack.name}; do not edit.`;
   const files: Record<string, string> = {
@@ -535,7 +600,11 @@ export function generate(
         required_version: REQUIRED_VERSION,
         required_providers: required,
       },
-      provider: providers,
+      ...(layout === "module"
+        ? Object.keys(checks).length
+          ? { data: checks }
+          : {}
+        : { provider: providers }),
     }),
     "outputs.tf.json": serialize({
       "//": header,
@@ -551,9 +620,10 @@ export function generate(
         : {}),
     }),
   };
-  if (Object.keys(tfvars).length)
+  // A child module takes its inputs and state location from the caller.
+  if (layout === "root" && Object.keys(tfvars).length)
     files["terraform.tfvars.json"] = serialize({ "//": header, ...tfvars });
-  if (stack.backend)
+  if (layout === "root" && stack.backend)
     files["backend.tf.json"] = serialize({
       "//": header,
       terraform: {

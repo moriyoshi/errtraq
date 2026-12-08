@@ -724,4 +724,176 @@ describe("Terraform generator", () => {
       },
     });
   });
+  describe("module layout", () => {
+    const interpolated = (expression: string) =>
+      ["$", "{", expression, "}"].join("");
+    function withVariablesAndBackend(): StackConfig {
+      const base = raw(shared);
+      base.providers = {
+        ...base.providers,
+        aws_eu: {
+          source: "hashicorp/aws",
+          version: ">= 6.32.1, < 7.0",
+          region: "eu-west-1",
+        },
+      };
+      base.queue = { ...base.queue, provider: "aws_eu" };
+      base.variables = {
+        TEXT: { type: "string", sensitive: false, default: "value" },
+      };
+      base.backend = {
+        type: "s3",
+        config: { bucket: "state", key: "state.tfstate" },
+      };
+      return base;
+    }
+    it("keeps root files for the default layout", () => {
+      const files = terraform(resolveStack(withVariablesAndBackend()));
+      expect(Object.keys(files)).toEqual([
+        "backend.tf.json",
+        "main.tf.json",
+        "outputs.tf.json",
+        "providers.tf.json",
+        "terraform.tfvars.json",
+        "variables.tf.json",
+      ]);
+    });
+    it("writes no provider block, backend or tfvars, and declares the aliases it is passed", () => {
+      const files = terraform(resolveStack(withVariablesAndBackend()), {
+        ...options,
+        layout: "module",
+      });
+      expect(Object.keys(files)).toEqual([
+        "main.tf.json",
+        "outputs.tf.json",
+        "providers.tf.json",
+        "variables.tf.json",
+      ]);
+      const providers = parsed(files, "providers.tf.json");
+      expect(providers.provider).toBeUndefined();
+      expect(providers).toMatchObject({
+        terraform: {
+          required_providers: {
+            aws: {
+              source: "hashicorp/aws",
+              version: ">= 6.32.1, < 7.0",
+              configuration_aliases: ["aws.aws_eu"],
+            },
+          },
+        },
+      });
+      // The variable default stays on the variable: the caller sets or keeps it.
+      expect(parsed(files, "variables.tf.json")).toMatchObject({
+        variable: { TEXT: { default: "value" } },
+      });
+      expect(parsed(files, "main.tf.json")).toMatchObject({
+        module: { queue: { providers: { aws: "aws.aws_eu" } } },
+      });
+    });
+    it("checks each passed provider's region at plan time", () => {
+      const files = terraform(resolveStack(withVariablesAndBackend()), {
+        ...options,
+        layout: "module",
+      });
+      expect(parsed(files, "providers.tf.json")).toMatchObject({
+        data: {
+          aws_region: {
+            errtraq_aws: {
+              provider: "aws",
+              lifecycle: [
+                {
+                  postcondition: [
+                    {
+                      condition: interpolated('self.region == "us-east-1"'),
+                      error_message: `The provider passed as aws has region ${interpolated("self.region")}; stack aws-dynamodb expects us-east-1.`,
+                    },
+                  ],
+                },
+              ],
+            },
+            errtraq_aws_eu: {
+              provider: "aws.aws_eu",
+              lifecycle: [
+                {
+                  postcondition: [
+                    {
+                      condition: interpolated('self.region == "eu-west-1"'),
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+    it("checks a Google provider's project and region", () => {
+      const base = raw(shared);
+      base.providers = {
+        ...base.providers,
+        google: {
+          source: "hashicorp/google",
+          version: ">= 8.0.0, < 9.0",
+          region: "europe-west1",
+          project: "example-project",
+        },
+      };
+      const files = terraform(resolveStack(base), {
+        ...options,
+        layout: "module",
+      });
+      expect(parsed(files, "providers.tf.json")).toMatchObject({
+        data: {
+          google_client_config: {
+            errtraq_google: {
+              provider: "google",
+              lifecycle: [
+                {
+                  postcondition: [
+                    {
+                      condition: interpolated('self.region == "europe-west1"'),
+                    },
+                    {
+                      condition: interpolated(
+                        'self.project == "example-project"',
+                      ),
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+    it("escapes template sequences in the checked values", () => {
+      const base = raw(shared);
+      const marker = ["$", "{literal}"].join("");
+      base.providers = {
+        aws: {
+          source: "hashicorp/aws",
+          version: ">= 6.32.1, < 7.0",
+          region: `us-east-1${marker}`,
+        },
+      };
+      const files = terraform(resolveStack(base), {
+        ...options,
+        layout: "module",
+      });
+      expect(files["providers.tf.json"]).toContain(`us-east-1$${marker}`);
+      expect(files["providers.tf.json"]).not.toContain(`1${marker}`);
+    });
+    it("reads function artifacts through path.module", () => {
+      const files = terraform(shared, { ...options, layout: "module" });
+      const main = parsed(files, "main.tf.json") as {
+        module: {
+          platform: { functions: Record<string, { artifact: string }> };
+        };
+      };
+      for (const fn of deriveDeployment(shared).functions)
+        expect(main.module.platform.functions[fn.id]?.artifact).toBe(
+          `${interpolated("path.module")}/build/${fn.id}.zip`,
+        );
+    });
+  });
 });

@@ -16,7 +16,8 @@ Founding decisions:
 - **Cloud targets, in the order built:** local standalone, then AWS, Cloudflare and Google Cloud. Azure and
   Vercel are not built (M8, on request only).
 - **IaC:** an abstraction layer that *generates* a Terraform root (module composition + tfvars)
-  from the stack configuration; hand-written HCL modules underneath.
+  from the stack configuration (or, with `infra generate --as module`, a child module the operator calls from their
+  own configuration, with no providers, backend or tfvars of its own); hand-written HCL modules underneath.
 - **Sentry scope:** error events + releases/sourcemaps (sentry-cli compatible). Transactions,
   replays, profiles, sessions are accepted and dropped.
 

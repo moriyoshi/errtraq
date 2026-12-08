@@ -874,3 +874,23 @@ sign in through IAP. Implemented by Claude (this session), owner-directed; close
   needed a root output in every user stack (`stack.outputs` is user-declared) and new platform-module outputs.
 - The k3s lane could not run: the Colima Docker disk is full of other projects' images and build cache
   (node condition `disk-pressure`). Not pruned: not this session's data.
+
+## 2026-12-09 — Terraform module form (`infra generate --as module`)
+
+The owner asked for a way to wire the stack into an existing Terraform configuration. `--as module` makes the generator
+(`layout: "module"`) write a child module instead of a root. Findings:
+
+- What blocked reuse of the root: provider blocks (a module with them cannot be called with `count`/`for_each` and is a
+  legacy module), `backend.tf.json` and `terraform.tfvars.json` (root-only), and the function bundle paths, which
+  `lambda-app` passes to `filename`/`filebase64sha256` and the UI build anchor (`dirname(dirname(...))`): Terraform
+  resolves those from the working directory, so in a child module they are now `${path.module}/...`.
+- `configuration_aliases` in JSON syntax takes bare traversal strings (`"aws.aws_eu"`); the `"${aws.aws_eu}"` form fails
+  with "indexing with constant keys" at init.
+- The stack still owns region and project (names and delivered values derive from them), so the module checks the
+  providers it is passed: `data "aws_region"` / `data "google_client_config"` with postconditions, which stop the plan.
+  `expect_failures` cannot name an object inside a called module, so the mismatch test runs `terraform test` in the
+  generated module itself (mock providers for the default and the alias); the parent root test only plans the match.
+- Provider default tags and the backend are dropped in module form; the CLI prints a note when the stack had them.
+- Moving an existing root into the caller: `terraform state mv -state=old.tfstate -state-out=new.tfstate module.X
+  module.errtraq.module.X` on pulled states, then `state push`; checked on a toy configuration (no changes after).
+  Operator commands are unaffected: they find the deployment by function names, not Terraform state.

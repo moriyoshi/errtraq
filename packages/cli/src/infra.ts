@@ -22,6 +22,7 @@ import {
   UI_CONNECT_SRC_PLACEHOLDER,
 } from "@moriyoshi/errtraq-core";
 import {
+  type GenerateLayout,
   generate,
   type ModuleSourceMode,
   validateModuleBase,
@@ -175,6 +176,8 @@ function placeholderArtifact(stack: ResolvedStack, id: string): string {
   return `build/${id}.${stack.platform.manifest.id === "cloudflare" ? "mjs" : "zip"}`;
 }
 export interface InfraOptions {
+  /** `module` writes a child module for the operator's own Terraform configuration (default `root`). */
+  layout?: GenerateLayout;
   /** Defaults to `relative` when the modules directory is inside the project root and not in node_modules, else `vendor`. */
   moduleSource?: "relative" | "vendor" | "remote";
   /** Prefix for `remote`, e.g. `git::https://example.com/org/errtraq.git//infra/modules`. */
@@ -240,6 +243,14 @@ export async function generateInfra(
   infraOptions: InfraOptions = {},
 ): Promise<string> {
   const view = deriveDeployment(stack);
+  if (
+    infraOptions.layout === "module" &&
+    (stack.platform.manifest.id === "kubernetes" ||
+      stack.platform.manifest.id === "standalone")
+  )
+    throw new Error(
+      `--as module applies to Terraform stacks; the ${stack.platform.manifest.id} platform has no Terraform`,
+    );
   if (stack.platform.manifest.id === "kubernetes") {
     const target = await safeDirectory(repo, output);
     // The shell is rendered into the values from the UI copy of the build the image holds.
@@ -424,6 +435,7 @@ export async function generateInfra(
     generationEnv: process.env,
     artifactPaths: artifacts,
     buildValues,
+    layout: infraOptions.layout ?? "root",
   });
   if (result.kind !== "terraform") return result.reason;
   if (
@@ -522,5 +534,28 @@ export async function generateInfra(
   // The hint is run from where the command was, which need not be the project root.
   const fromHere = relative(process.cwd(), target).split(sep).join("/") || ".";
   const quotedTarget = `'${fromHere.replaceAll("'", "'\\''")}'`;
-  return `Generated Terraform in ${displayTarget}\nNext: cd ${quotedTarget} && terraform init && terraform plan${placeholders ? "\nWarning: artifact paths are placeholders." : ""}`;
+  const warning = placeholders
+    ? "\nWarning: artifact paths are placeholders."
+    : "";
+  if (infraOptions.layout === "module") {
+    const providers = Object.entries(stack.providers ?? {});
+    const aliases = providers.filter(
+      ([key, provider]) => key !== provider.source.split("/").at(-1),
+    );
+    // What the root would have set and the caller now owns.
+    const notes = [
+      ...(stack.backend
+        ? ["the stack's backend is not written; your configuration's applies"]
+        : []),
+      ...(providers.some(
+        ([, provider]) => Object.keys(provider.tags ?? {}).length,
+      )
+        ? [
+            "provider default tags from the stack are not written; set them on the providers you pass in",
+          ]
+        : []),
+    ];
+    return `Generated a Terraform module in ${displayTarget}\nNext: call it from your configuration, e.g.\n  module "errtraq" {\n    source = "<path to ${displayTarget}>"${aliases.length ? `\n    providers = { ${aliases.map(([key, provider]) => `${provider.source.split("/").at(-1)}.${key} = <your provider>`).join(", ")} }` : ""}\n  }${notes.map((note) => `\nNote: ${note}.`).join("")}${warning}`;
+  }
+  return `Generated Terraform in ${displayTarget}\nNext: cd ${quotedTarget} && terraform init && terraform plan${warning}`;
 }

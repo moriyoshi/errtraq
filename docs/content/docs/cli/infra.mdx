@@ -4,7 +4,7 @@ description: Generate the Terraform root, or Helm values, for a stack.
 ---
 
 ```text
-errtraq infra generate --stack <file> [--out <dir>] [--root <dir>] [--build-dir <dir>]
+errtraq infra generate --stack <file> [--as <root|module>] [--out <dir>] [--root <dir>] [--build-dir <dir>]
   [--module-source <relative|vendor|remote>] [--module-base <prefix>]
   [--allow-missing-artifacts]
   [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>]
@@ -21,6 +21,7 @@ README instead. It reads the build output, so run [`errtraq build`](/docs/cli/bu
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--stack <file>` | path | required | The stack file. |
+| `--as <layout>` | `root` or `module` | `root` | `module` writes a child module to call from your own Terraform configuration; see [Use Errtraq from your Terraform](/docs/stack-config/terraform-module). Terraform stacks only. |
 | `--out <dir>` | path | `infra/generated/<stack name>` under the project root | Output directory. |
 | `--root <dir>` | path | detected from the stack file | Project root. |
 | `--build-dir <dir>` | path | `dist/<stack name>` under the project root | Where the build output is. |
@@ -40,11 +41,13 @@ Each option may be given once.
 
 ```sh
 errtraq infra generate --stack stack.ts --module-source vendor
+errtraq infra generate --stack stack.ts --as module --out infra/errtraq
 errtraq infra generate --stack stack.ts --image-digest sha256:0123...
 ```
 
 ## Used in
 
+- [Use Errtraq from your Terraform](/docs/stack-config/terraform-module)
 - [AWS build and generate](/docs/aws/build-and-generate)
 - [Google Cloud build and push](/docs/gcp/build-and-push)
 - [Cloudflare build and apply](/docs/cloudflare/build-and-apply)

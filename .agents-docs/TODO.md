@@ -543,3 +543,8 @@ Both runs passed (Lambda with the CloudFront UI; the published chart on a tempor
 - [ ] Not yet run against real AWS: the binding read (`GetFunctionConfiguration`) and the DynamoDB guard migration of a real 0.0.0 state. Both were checked offline only (signed-request unit test; winterbaume).
 - [ ] `pnpm infra:mutate` stops at the first mutation whose `find` text no longer matches its file exactly once. Found 2026-12-09: 23 stale entries outside DynamoDB (`s3-overflow-prefix-removed`, `s3-cron-prefix-removed`, `s3-staging-prefix-returns`, `s3-primary-gains-subject-index`, the four `gcs-subject-index-*`, `sql-user-dropped`, `run-public-inverted`, `run-public-everywhere`, `run-account-id`, `run-image`, `run-sql-user-name`, `run-iap-everywhere`, `run-iap-invoker-dropped`, `run-grant-roles-dropped`, `run-grant-roles-to-everyone`, the five `cf-worker-*`, `memorydb-role-acl-ignores-key-prefix`); the DynamoDB ones are fixed. Re-anchor each, and consider checking every `find` up front (a unit test) so drift fails fast.
 
+## Terraform module form (`infra generate --as module`, 2026-12-09)
+
+- [ ] Not yet applied on a real cloud: the module form is checked offline only (`infra:validate` calls it from a parent root with `count` and an aliased AWS provider, plans with mocks, and tests the region check in the module). The documented move of an existing root's state into the caller (`state mv -state -state-out`, then `state push`) was checked on a toy configuration, not on an Errtraq deployment.
+- [ ] `infra:validate` covers the module form on AWS only. Google (`google_client_config` project and region check) and Cloudflare are unit-tested in `packages/infra-gen` but not called from a parent root under Terraform.
+

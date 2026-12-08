@@ -1,0 +1,116 @@
+---
+title: Use Errtraq from your Terraform
+description: Generate the stack as a Terraform module and call it from your own configuration.
+---
+
+By default `errtraq infra generate` writes a Terraform root: its own providers, backend and tfvars, planned and applied
+on its own. With `--as module` it writes the same resources as a child module instead, so you call Errtraq from the
+Terraform configuration you already have and pass it your network, listener, buckets or secrets directly.
+
+```sh
+errtraq build --stack stack.ts
+errtraq infra generate --stack stack.ts --as module --out infra/errtraq
+```
+
+Kubernetes and standalone stacks have no Terraform, so `--as module` is refused for them.
+
+## What changes in module form
+
+| | Root (default) | Module (`--as module`) |
+| --- | --- | --- |
+| Providers | `provider` blocks from the stack's `providers` | none: the module uses the providers you pass in |
+| Provider aliases | `alias` blocks | `configuration_aliases`, passed with `providers = { ... }` |
+| Region and project | set on the provider blocks | checked at plan time against the providers you pass in |
+| Provider default tags | `default_tags` / `default_labels` from the stack | not written: set them on your providers |
+| Backend | `backend.tf.json` when the stack has `backend` | not written: your configuration's state holds the resources |
+| Stack variables | `variables.tf.json` plus `terraform.tfvars.json` | module arguments (defaults kept) |
+| Function bundles | paths relative to the generated directory | the same paths from `path.module` |
+| Outputs | root outputs | module outputs |
+
+The module has no provider block, so you can call it with `count` or `for_each`.
+
+## Call it
+
+```hcl
+module "errtraq" {
+  source = "./errtraq"
+
+  # Only for stacks with more than one provider of a kind (e.g. `aws_eu` in the stack's providers):
+  providers = {
+    aws        = aws
+    aws.aws_eu = aws.eu
+  }
+
+  # The stack's variable("...") references are the module's arguments:
+  SUBNETS    = module.network.private_subnet_ids
+  LISTENER   = aws_lb_listener.https.arn
+}
+
+output "errtraq_ingest_url" {
+  value = module.errtraq.ingest_url
+}
+```
+
+Each `variable("NAME")` in the stack becomes an argument named `NAME`. That is how you wire Errtraq to resources your
+configuration owns: declare the value as a variable in the stack (see [variables](/docs/stack-config/variables-and-outputs#variables))
+and pass the resource's attribute here. A value the stack takes from an `existing` selection works the same way when that
+selection names a variable.
+
+The generated command output prints a starting `module` block with the provider aliases the stack needs.
+
+## The provider check
+
+The stack still names a region (and, on Google Cloud, a project) for each provider. Resource names, ARNs and the
+values the functions receive are derived from it, so a provider configured for another region would deploy something
+inconsistent. The module reads each provider it receives (`aws_region`, `google_client_config`) and stops the plan when
+the region or project differs from the stack's, naming the provider and both values.
+
+## Where the files live
+
+- `--out` must be inside the project root, like any generated output. Call the directory by its path from your
+  configuration (for example `source = "../errtraq-app/infra/errtraq"`).
+- The module finds the function bundles by their path from the generated directory to the build output
+  (`dist/<stack>` by default). Keep the two where they were when you generated, and regenerate after each
+  `errtraq build`.
+- The modules Errtraq composes are referenced as with a root: relative paths into the installed modules by default, or
+  copied beside the generated files with `--module-source vendor`, which makes the directory self-contained apart from the
+  bundles.
+- Regenerating into a directory that held a root switches it to the module form and removes the root-only files.
+
+## Operator commands
+
+`errtraq bootstrap`, `token`, `project` and the other operator commands find the deployment by the stack's name (on AWS, the
+`<stack>-<function>` function names), not through Terraform state, so they work the same whichever form deployed it.
+
+## Moving an existing deployment into your configuration
+
+Resources an Errtraq root already manages can move into your configuration's state without being replaced. Each module in
+the generated root (`module.platform`, `module.store`, ...) moves under the module you call:
+
+1. Generate the module form and add the `module "errtraq"` call to your configuration, but do not apply yet.
+2. Make sure nobody plans or applies either configuration until you finish. Back up both states.
+3. Pull both states to local files:
+
+   ```sh
+   terraform -chdir=<old root> state pull > old.tfstate
+   terraform state pull > new.tfstate      # in your configuration
+   ```
+
+4. Move each top-level module of the old root (`terraform -chdir=<old root> state list` lists them):
+
+   ```sh
+   terraform state mv -state=old.tfstate -state-out=new.tfstate module.store module.errtraq.module.store
+   ```
+
+   With `count = 1` on the call, the destination is `module.errtraq[0].module.store`.
+5. Push the result into your configuration, then plan:
+
+   ```sh
+   terraform state push new.tfstate
+   terraform plan
+   ```
+
+   The plan must show no changes. A change at this point means the generated module and the old root differ (another
+   errtraq version, stack, region or provider settings); resolve it before applying.
+6. Push the emptied `old.tfstate` back to the old root (`terraform -chdir=<old root> state push old.tfstate`) and retire it.
+   Never apply or destroy the old root afterwards.

@@ -818,6 +818,40 @@ describe("built stacks", () => {
     },
     30000,
   );
+  it("writes a child module with --as module, and switches an existing root to it", async () => {
+    const target = join(temp, "terraform-module-layout");
+    const build = join(temp, "module-layout-build");
+    await generateInfra(shared, repo, target, build, true);
+    expect(await readdir(target)).toContain("providers.tf.json");
+    const report = await generateInfra(shared, repo, target, build, true, {
+      layout: "module",
+    });
+    expect(report).toContain("Generated a Terraform module in");
+    expect(report).toContain('module "errtraq"');
+    // The stack's tags were provider default tags in the root; the caller owns its providers now.
+    expect(report).toContain("provider default tags");
+    expect(report).not.toContain(repo);
+    const providers = JSON.parse(
+      await readFile(join(target, "providers.tf.json"), "utf8"),
+    );
+    expect(providers.provider).toBeUndefined();
+    expect(
+      providers.data.aws_region.errtraq_aws.lifecycle[0].postcondition[0]
+        .condition,
+    ).toBe(["$", '{self.region == "us-east-1"}'].join(""));
+    const main = JSON.parse(
+      await readFile(join(target, "main.tf.json"), "utf8"),
+    );
+    for (const fn of deriveDeployment(shared).functions)
+      expect(main.module.platform.functions[fn.id].artifact).toBe(
+        `\${path.module}/build/${fn.id}.zip`,
+      );
+    await expect(
+      generateInfra(local, repo, join(temp, "module-local"), build, true, {
+        layout: "module",
+      }),
+    ).rejects.toThrow("--as module applies to Terraform stacks");
+  });
   it("adds the DuckDB native binding only to an archive stack's image (D6)", async () => {
     const archiveOutput = join(temp, "local-archive");
     await buildStack(

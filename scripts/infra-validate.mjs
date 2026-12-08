@@ -372,6 +372,28 @@ try {
   console.log(
     `Generated roots: ${Object.keys(fixtures).length} variants passed at both pinned provider versions.`,
   );
+  const { prepareModuleLayout } = await import("./infra-module-layout.mjs");
+  for (const version of ["6.32.1", "6.73.0"].filter(
+    (candidate) => lambdaFloor !== undefined && candidate >= lambdaFloor,
+  )) {
+    const layout = prepareModuleLayout(
+      resolve(temporary, `module-layout-${version}`),
+      version,
+    );
+    console.log(
+      `\nValidating the module layout from a parent root with AWS provider ${version}`,
+    );
+    run(["fmt", "-check", "-recursive"], layout.root);
+    initFromCache(layout.root, families.aws, "aws");
+    run(["validate", "-no-color"], layout.root);
+    run(["test", "-no-color"], layout.root);
+    // The region check, run in the module itself: its constraint is a range, so this takes the
+    // newest cached provider and needs no second version.
+    if (version === "6.73.0") {
+      initFromCache(layout.module, families.aws, "aws");
+      run(["test", "-no-color"], layout.module);
+    }
+  }
   const { gcpFixtures, prepareGcpRoot } = await import("./infra-gcp-roots.mjs");
   for (const version of families.google.versions) {
     for (const name of Object.keys(gcpFixtures)) {
