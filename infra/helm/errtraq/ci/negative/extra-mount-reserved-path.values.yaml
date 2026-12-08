@@ -1,0 +1,5 @@
+extraVolumes:
+  - name: x
+    secret: { secretName: x }
+extraVolumeMounts:
+  - { name: x, mountPath: /tmp }

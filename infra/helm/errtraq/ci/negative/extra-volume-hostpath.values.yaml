@@ -1,0 +1,3 @@
+extraVolumes:
+  - name: x
+    hostPath: { path: /etc }

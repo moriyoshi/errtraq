@@ -1,0 +1,8 @@
+extraEnv:
+  - name: NODE_EXTRA_CA_CERTS
+    value: /a
+workloads:
+  api:
+    extraEnv:
+      - name: NODE_EXTRA_CA_CERTS
+        value: /b

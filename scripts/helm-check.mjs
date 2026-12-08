@@ -132,6 +132,12 @@ const fixtures = [
     ],
     production: true,
   },
+  // Extra volumes, mounts and env: global lists on every pod, the api adds its own.
+  {
+    name: "extra-volumes",
+    files: ["generated-split", "overlay-production", "overlay-extra-volumes"],
+    production: true,
+  },
   // The bootstrap Job as an ordinary release resource (bootstrap.hook=false), for the subcharts.
   {
     name: "bootstrap-job",
@@ -245,6 +251,60 @@ const negatives = [
     expect: "nats.auth.enabled must be true or false",
   },
   {
+    name: "extra-env-chart-name",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-env-reserved",
+    ],
+    expect: "/extraEnv/0/name",
+  },
+  {
+    name: "extra-env-duplicate",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-env-duplicate",
+    ],
+    expect: "cannot be overridden",
+  },
+  {
+    name: "extra-volume-chart-name",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-volume-reserved",
+    ],
+    expect: "/extraVolumes/0/name",
+  },
+  {
+    name: "extra-volume-duplicate",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-volume-duplicate",
+    ],
+    expect: "is used twice",
+  },
+  {
+    name: "extra-volume-hostpath",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-volume-hostpath",
+    ],
+    expect: "/extraVolumes/0",
+  },
+  {
+    name: "extra-mount-chart-path",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/extra-mount-reserved-path",
+    ],
+    expect: "is used by the chart",
+  },
+  {
     name: "empty-config-reference",
     files: ["generated-split", "overlay-production", "negative/empty-env"],
     expect: "is empty",
@@ -298,6 +358,17 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
     const label = `${item.kind}/${item.metadata.name}`;
     const template = podOf(item);
     const spec = template.spec;
+    const extraEnvNames = new Set(
+      [
+        ...(values.extraEnv ?? []),
+        ...((item.kind === "Job"
+          ? values.bootstrap
+          : values.workloads?.[
+              template.metadata.labels["app.kubernetes.io/component"]
+            ]
+        )?.extraEnv ?? []),
+      ].map((entry) => entry.name),
+    );
     // No pod has a token, except the issuer's when the operator opted in (a KMS signer's credential chain).
     const podComponent =
       template.metadata.labels["app.kubernetes.io/component"];
@@ -337,6 +408,8 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
       if (container.resources?.limits?.cpu)
         fail(`${where}: no CPU limit by default (throttling)`);
       for (const entry of container.env ?? []) {
+        // The operator's own extraEnv (their Secret, not a stack secret) is checked by assertExtras.
+        if (extraEnvNames.has(entry.name)) continue;
         if (entry.valueFrom?.secretKeyRef) {
           secretNames.add(entry.name);
           if (production && !requiredNames.has(entry.name))
@@ -358,7 +431,7 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
     if (holder) {
       const got = spec.containers
         .flatMap((c) => c.env ?? [])
-        .filter((e) => e.valueFrom?.secretKeyRef)
+        .filter((e) => e.valueFrom?.secretKeyRef && !extraEnvNames.has(e.name))
         .map((e) => e.name)
         .sort();
       const want = [...(holder.secrets ?? [])].sort();
@@ -562,6 +635,80 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
         if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
   failures.push(...assertIssuer({ objects, values, issuerNames, byKind }));
   failures.push(...assertArchive({ objects, values, byKind, pods, podOf }));
+  failures.push(...assertExtras({ values, pods, podOf }));
+  return failures;
+}
+/**
+ * extraVolumes / extraVolumeMounts / extraEnv: every pod gets the global list followed by its own
+ * workload's (a CronJob takes its hosting workload's, the bootstrap Job the bootstrap block's), the
+ * volumes reach the pod spec, the mounts and env reach every container, and a Secret or ConfigMap
+ * volume is mounted read-only. Pods of a workload without its own lists carry the global ones only.
+ */
+export function assertExtras({ values, pods, podOf }) {
+  const failures = [];
+  const keys = ["extraVolumes", "extraVolumeMounts", "extraEnv"];
+  const used =
+    keys.some((key) => (values[key] ?? []).length) ||
+    Object.values(values.workloads ?? {}).some((w) =>
+      keys.some((key) => (w[key] ?? []).length),
+    ) ||
+    keys.some((key) => (values.bootstrap?.[key] ?? []).length);
+  if (!used) return failures;
+  for (const item of pods) {
+    const label = `${item.kind}/${item.metadata.name}`;
+    const template = podOf(item);
+    const own =
+      item.kind === "Job"
+        ? values.bootstrap
+        : values.workloads[
+            template.metadata.labels["app.kubernetes.io/component"]
+          ];
+    const want = Object.fromEntries(
+      keys.map((key) => [key, [...(values[key] ?? []), ...(own?.[key] ?? [])]]),
+    );
+    const volumes = template.spec.volumes ?? [];
+    for (const volume of want.extraVolumes)
+      if (!volumes.some((have) => have.name === volume.name))
+        failures.push(`${label}: extra volume ${volume.name} is missing`);
+    const secretLike = new Set(
+      want.extraVolumes
+        .filter((volume) => volume.secret || volume.configMap)
+        .map((volume) => volume.name),
+    );
+    for (const container of template.spec.containers) {
+      const where = `${label}/${container.name}`;
+      for (const mount of want.extraVolumeMounts) {
+        const have = (container.volumeMounts ?? []).find(
+          (item) => item.name === mount.name,
+        );
+        if (!have || have.mountPath !== mount.mountPath)
+          failures.push(`${where}: extra mount ${mount.name} is missing`);
+        else if (secretLike.has(mount.name) && have.readOnly !== true)
+          failures.push(`${where}: extra mount ${mount.name} must be readOnly`);
+      }
+      for (const entry of want.extraEnv)
+        if (!(container.env ?? []).some((have) => have.name === entry.name))
+          failures.push(`${where}: extra env ${entry.name} is missing`);
+      const chartNames = (container.env ?? [])
+        .map((have) => have.name)
+        .filter((name) => name.startsWith("ERRTRAQ_"));
+      if (new Set(chartNames).size !== chartNames.length)
+        failures.push(`${where}: an ERRTRAQ_ env name is set twice`);
+      const names = (container.env ?? []).map((have) => have.name);
+      if (new Set(names).size !== names.length)
+        failures.push(`${where}: an env name is set twice`);
+    }
+    // Nothing beyond the declared lists leaks into the pod: a role without its own lists has the global ones.
+    const declared = new Set(want.extraVolumes.map((volume) => volume.name));
+    const leaked = volumes
+      .map((have) => have.name)
+      .filter(
+        (name) =>
+          ["internal-ca", "client-cert"].includes(name) && !declared.has(name),
+      );
+    if (leaked.length)
+      failures.push(`${label}: extra volume ${leaked.join(", ")} leaked`);
+  }
   return failures;
 }
 const STATIC_CREDENTIAL =

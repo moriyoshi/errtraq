@@ -59,6 +59,19 @@ token. `networkPolicy.archiveEgress.to` is the extra egress of those workloads (
 `global.environment: production` (the default) the schema requires `image.digest`, forbids a tag and `secrets.mode:
 inline`, and keeps the quick-start subcharts off.
 
+## Extra volumes, mounts and environment
+
+`extraVolumes`, `extraVolumeMounts` and `extraEnv` mount your own Secrets or ConfigMaps (for example a cert-manager CA
+bundle or client certificate) and set your own environment variables. The top-level lists reach every pod (the role
+Deployments, the CronJobs and the bootstrap Job); `workloads.<id>.extra*` and `bootstrap.extra*` add to one pod. Merge
+semantics: the pod gets the global list, then its own, appended and never merged by name (Helm replaces a list when a
+later `-f` file sets the same key). The render fails, with a message, on a duplicate volume name, mount path or env
+name, a mount whose volume is in neither list, and a chart-owned name: the volumes `tmp`, `errtraq-aws-token`,
+`errtraq-issuer-tls` and `errtraq-issuer-client-ca`, the paths `/tmp`, `/var/run/errtraq` and `/var/run/secrets/errtraq`,
+any `ERRTRAQ_*` env name, and the names in the workload's `env`, `secrets` or cloud identity. The schema also refuses
+`hostPath` volumes. The root filesystem stays read-only: mount with `readOnly: true`. The generated values never set
+these keys. See `values.yaml` for an example.
+
 ## Database users per role
 
 With `roleUsers` on the stack's `postgres` store (`.agents-docs/PER_ROLE_DB_USERS.md`) the generated values give the ingest,

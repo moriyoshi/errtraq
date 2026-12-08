@@ -131,6 +131,42 @@ key: {{ default .name $ref.key }}
 {{- end }}
 {{- end -}}
 
+{{/* The operator's extra volumes, volumeMounts or env of one pod: the global list (`extraVolumes`, `extraVolumeMounts`, `extraEnv`) followed by the workload's own (`workloads.<id>.extra*`, `bootstrap.extra*`). Appended, never merged by name: a name used twice is refused, as is a name or path the chart owns. `kind` is volumes, volumeMounts or env; prints nothing when the list is empty. */}}
+{{- define "errtraq.extra" -}}
+{{- $root := .root -}}
+{{- $w := .workload -}}
+{{- $volumes := concat (default (list) $root.Values.extraVolumes) (default (list) $w.extraVolumes) -}}
+{{- $mounts := concat (default (list) $root.Values.extraVolumeMounts) (default (list) $w.extraVolumeMounts) -}}
+{{- $envs := concat (default (list) $root.Values.extraEnv) (default (list) $w.extraEnv) -}}
+{{- $reservedVolumes := list "tmp" "errtraq-aws-token" "errtraq-issuer-tls" "errtraq-issuer-client-ca" -}}
+{{- $reservedPaths := list "/tmp" "/var/run/errtraq" "/var/run/errtraq/issuer-tls" "/var/run/errtraq/issuer-client-ca" "/var/run/secrets/errtraq" "/var/run/secrets/errtraq/aws" -}}
+{{- $seen := dict -}}
+{{- range $v := $volumes -}}
+{{- if has $v.name $reservedVolumes -}}{{- fail (printf "extraVolumes: the volume name %q belongs to the chart; choose another" $v.name) -}}{{- end -}}
+{{- if hasKey $seen $v.name -}}{{- fail (printf "extraVolumes: the volume name %q is used twice (the global and the workload lists are appended, not merged)" $v.name) -}}{{- end -}}
+{{- $_ := set $seen $v.name true -}}
+{{- end -}}
+{{- $paths := dict -}}
+{{- range $m := $mounts -}}
+{{- if not (hasKey $seen $m.name) -}}{{- fail (printf "extraVolumeMounts: %q names no entry of extraVolumes of this pod (global and workload lists together)" $m.name) -}}{{- end -}}
+{{- if or (has (trimSuffix "/" $m.mountPath) $reservedPaths) (hasPrefix "/var/run/errtraq/" $m.mountPath) (hasPrefix "/var/run/secrets/errtraq/" $m.mountPath) (hasPrefix "/tmp/" $m.mountPath) -}}{{- fail (printf "extraVolumeMounts: the path %q is used by the chart; choose another" $m.mountPath) -}}{{- end -}}
+{{- if hasKey $paths $m.mountPath -}}{{- fail (printf "extraVolumeMounts: the path %q is mounted twice" $m.mountPath) -}}{{- end -}}
+{{- $_ := set $paths $m.mountPath true -}}
+{{- end -}}
+{{- $names := dict -}}
+{{- range $k, $_ := $w.env -}}{{- $_ := set $names $k true -}}{{- end -}}
+{{- range $k := $w.secrets -}}{{- $_ := set $names $k true -}}{{- end -}}
+{{- range $k := list "ERRTRAQ_HOST" "ERRTRAQ_PORT" "ERRTRAQ_HEALTH_PORT" "AWS_REGION" "AWS_ROLE_ARN" "AWS_WEB_IDENTITY_TOKEN_FILE" "AWS_STS_REGIONAL_ENDPOINTS" -}}{{- $_ := set $names $k true -}}{{- end -}}
+{{- range $e := $envs -}}
+{{- if or (hasPrefix "ERRTRAQ_" $e.name) (hasKey $names $e.name) -}}{{- fail (printf "extraEnv: %q is set by the chart or the stack and cannot be overridden (ERRTRAQ_* and the names in workloads.<id>.env, secrets and the cloud identity are reserved)" $e.name) -}}{{- end -}}
+{{- $_ := set $names $e.name true -}}
+{{- end -}}
+{{- if eq .kind "volumes" -}}{{- with $volumes }}{{ toYaml . }}{{- end -}}
+{{- else if eq .kind "volumeMounts" -}}{{- with $mounts }}{{ toYaml . }}{{- end -}}
+{{- else -}}{{- with $envs }}{{ toYaml . }}{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* The pod-level hardening every pod gets; compatible with the restricted Pod Security Standard. */}}
 {{- define "errtraq.podSecurityContext" -}}
 runAsNonRoot: true
@@ -224,6 +260,9 @@ affinity:
     {{- if .identity.mode }}
     {{- include "errtraq.identityEnv" .identity | nindent 4 }}
     {{- end }}
+    {{- with (include "errtraq.extra" (dict "root" .root "workload" $w "kind" "env")) }}
+    {{- . | nindent 4 }}
+    {{- end }}
   {{- if $w.port }}
   ports:
     - name: http
@@ -294,6 +333,9 @@ affinity:
       readOnly: true
     {{- end }}
     {{- end }}
+    {{- with (include "errtraq.extra" (dict "root" .root "workload" $w "kind" "volumeMounts")) }}
+    {{- . | nindent 4 }}
+    {{- end }}
 {{- end -}}
 
 {{/* `/tmp` of a pod: the chart default, or the workload's own (the archive engine keeps its home and spill files there). `identity` adds the audience-bound token of the web identity mode. */}}
@@ -342,6 +384,9 @@ affinity:
         path: ca.crt
   {{- end }}
 {{- end }}
+{{- end }}
+{{- with (include "errtraq.extra" (dict "root" .root "workload" .workload "kind" "volumes")) }}
+{{ . }}
 {{- end }}
 {{- end -}}
 

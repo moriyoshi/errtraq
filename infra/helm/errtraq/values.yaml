@@ -6,6 +6,37 @@ global:
   # `production` requires an image digest and refuses secrets.mode=inline.
   environment: production
 
+# Extra volumes, mounts and environment for the pods, for example a cert-manager Secret that holds a CA
+# bundle or a client certificate. Three global lists reach every pod: the workload Deployments, the
+# CronJobs (which take the shape of the workload that hosts the cron role) and the bootstrap Job. Each
+# role workload (`workloads.<id>`) and `bootstrap` takes the same three keys, `extraVolumes`,
+# `extraVolumeMounts` and `extraEnv`, for that pod only.
+#
+# Merge: the pod gets the global list followed by its workload's list (appended, in that order). Helm
+# replaces lists on a values merge, so a per-workload key set in a later -f file replaces that
+# workload's own list, never the global one. Names are not merged: a volume name or a mountPath used
+# twice, a mount whose volume is in neither list, and an env name used twice fail the render.
+# Refused (schema or render): the chart's volume names (tmp, errtraq-aws-token, errtraq-issuer-tls,
+# errtraq-issuer-client-ca) and mount paths (/tmp, /var/run/errtraq, /var/run/secrets/errtraq), hostPath
+# volumes, any env name starting ERRTRAQ_, and any name in the workload's env, secrets or cloud identity.
+# The root filesystem stays read-only: mount Secrets and ConfigMaps with `readOnly: true`.
+#
+#   extraVolumes:
+#     - name: internal-ca
+#       secret: { secretName: errtraq-internal-ca, defaultMode: 0444 }
+#   extraVolumeMounts:
+#     - { name: internal-ca, mountPath: /etc/errtraq/ca, readOnly: true }
+#   extraEnv:
+#     - { name: NODE_EXTRA_CA_CERTS, value: /etc/errtraq/ca/ca.crt }
+#   workloads:
+#     api:
+#       extraEnv:
+#         - name: CLIENT_KEY_PASSPHRASE
+#           valueFrom: { secretKeyRef: { name: my-secret, key: passphrase } }
+extraVolumes: []
+extraVolumeMounts: []
+extraEnv: []
+
 nameOverride: ""
 fullnameOverride: ""
 
@@ -27,7 +58,8 @@ archiveImage: {}
 
 # One entry per role workload, generated. Keys: roles, http, command, port, replicas, autoscaling,
 # pdb, resources, terminationGracePeriodSeconds, architecture, env, secrets, and for the archive image
-# and its cloud identity: imageVariant, workloadIdentity, tmpSizeLimit.
+# and its cloud identity: imageVariant, workloadIdentity, tmpSizeLimit; and the operator's extraVolumes,
+# extraVolumeMounts and extraEnv (documented below at the top level).
 workloads: {}
 
 # The cloud identity of the workloads the stack marks `workloadIdentity: true` (the archive role, and the

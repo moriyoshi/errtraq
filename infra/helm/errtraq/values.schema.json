@@ -9,6 +9,59 @@
       "type": "string",
       "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|Ki|M|Mi|G|Gi|T|Ti)?$"
     },
+    "extraEnvList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$",
+            "not": { "pattern": "^ERRTRAQ_" }
+          },
+          "value": { "type": "string" },
+          "valueFrom": { "type": "object" }
+        }
+      }
+    },
+    "extraVolumeList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "not": {
+              "enum": [
+                "tmp",
+                "errtraq-aws-token",
+                "errtraq-issuer-tls",
+                "errtraq-issuer-client-ca"
+              ]
+            }
+          }
+        },
+        "not": { "anyOf": [{ "required": ["hostPath"] }] }
+      }
+    },
+    "extraVolumeMountList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "mountPath"],
+        "properties": {
+          "name": { "type": "string" },
+          "mountPath": { "type": "string", "pattern": "^/" },
+          "subPath": { "type": "string" },
+          "readOnly": { "type": "boolean" }
+        }
+      }
+    },
     "envName": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,62}$" },
     "stringList": { "type": "array", "items": { "type": "string" } },
     "resources": {
@@ -94,7 +147,10 @@
         },
         "imageVariant": { "enum": ["archive"] },
         "workloadIdentity": { "type": "boolean" },
-        "tmpSizeLimit": { "$ref": "#/definitions/quantity" }
+        "tmpSizeLimit": { "$ref": "#/definitions/quantity" },
+        "extraVolumes": { "$ref": "#/definitions/extraVolumeList" },
+        "extraVolumeMounts": { "$ref": "#/definitions/extraVolumeMountList" },
+        "extraEnv": { "$ref": "#/definitions/extraEnvList" }
       }
     }
   },
@@ -106,6 +162,9 @@
         "environment": { "enum": ["production", "staging", "development"] }
       }
     },
+    "extraVolumes": { "$ref": "#/definitions/extraVolumeList" },
+    "extraVolumeMounts": { "$ref": "#/definitions/extraVolumeMountList" },
+    "extraEnv": { "$ref": "#/definitions/extraEnvList" },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string", "maxLength": 40 },
     "stackName": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
@@ -232,6 +291,9 @@
           "items": { "$ref": "#/definitions/envName" }
         },
         "resources": { "$ref": "#/definitions/resources" },
+        "extraVolumes": { "$ref": "#/definitions/extraVolumeList" },
+        "extraVolumeMounts": { "$ref": "#/definitions/extraVolumeMountList" },
+        "extraEnv": { "$ref": "#/definitions/extraEnvList" },
         "architecture": { "enum": ["amd64", "arm64"] },
         "backoffLimit": { "type": "integer", "minimum": 0 },
         "activeDeadlineSeconds": { "type": "integer", "minimum": 1 }

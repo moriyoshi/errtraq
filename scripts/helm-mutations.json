@@ -258,5 +258,19 @@
     "find": "-a 0.0.0.0 -p 4222\"]",
     "replace": "-a 0.0.0.0 -p 4222 --auth secret\"]",
     "fixture": "quickstart-nats-noauth"
+  },
+  {
+    "name": "extra-mount-dropped-from-one-role",
+    "file": "templates/_helpers.tpl",
+    "find": "(default (list) $w.extraVolumeMounts)",
+    "replace": "(list)",
+    "fixture": "extra-volumes"
+  },
+  {
+    "name": "extra-env-role-override-ignored",
+    "file": "templates/_helpers.tpl",
+    "find": "{{- else -}}{{- with $envs }}{{ toYaml . }}",
+    "replace": "{{- else -}}{{- with $root.Values.extraEnv }}{{ toYaml . }}",
+    "fixture": "extra-volumes"
   }
 ]

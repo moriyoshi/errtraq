@@ -1,0 +1,31 @@
+# Extra volumes, mounts and env (cert-manager Secrets): global lists reach every pod, the api and
+# the bootstrap Job add their own.
+extraVolumes:
+  - name: internal-ca
+    secret:
+      secretName: errtraq-internal-ca
+      defaultMode: 292
+extraVolumeMounts:
+  - name: internal-ca
+    mountPath: /etc/errtraq/ca
+    readOnly: true
+extraEnv:
+  - name: NODE_EXTRA_CA_CERTS
+    value: /etc/errtraq/ca/ca.crt
+workloads:
+  api:
+    extraVolumes:
+      - name: client-cert
+        secret:
+          secretName: errtraq-api-client
+          defaultMode: 288
+    extraVolumeMounts:
+      - name: client-cert
+        mountPath: /etc/errtraq/client
+        readOnly: true
+    extraEnv:
+      - name: CLIENT_KEY_PASSPHRASE
+        valueFrom:
+          secretKeyRef:
+            name: errtraq-api-client-pass
+            key: passphrase
