@@ -894,3 +894,25 @@ The owner asked for a way to wire the stack into an existing Terraform configura
 - Moving an existing root into the caller: `terraform state mv -state=old.tfstate -state-out=new.tfstate module.X
   module.errtraq.module.X` on pulled states, then `state push`; checked on a toy configuration (no changes after).
   Operator commands are unaffected: they find the deployment by function names, not Terraform state.
+
+## 2026-12-09 — TODO sweep: seven local units
+
+Triage of 145 open items (`.agents-workspace/tmp/consolidated-todos.md`): about 60 need a real cloud or the owner,
+about 75 need a design or product decision, a handful were locally actionable. Seven Sonnet subagents, in parallel,
+reviewed and committed by Claude. Findings worth keeping:
+
+- `infra:mutate` drift: 24 entries no longer matched once, mostly because the Cloud Run web front duplicated lines of
+  the function services (`invoker_iam_disabled`, `account_id`, `image`, `iap_enabled`), so anchors now include a
+  neighbouring line. `scripts/infra-mutations.test.mjs` checks every `find` in `pnpm test` (Helm mutations: at least
+  once, since `helm-check.mjs` only requires `includes`).
+- Module form under Terraform on Google needs `region` in the `google_client_config` mock (added to the shared
+  `googleMock`); a wrong project is tested with an aliased mock passed as the module's default provider.
+- `SecretReadError` now carries a `reason` built from fixed phrases; the AWS error code is included only when it
+  matches `^[A-Za-z0-9_.-]{1,64}$`. The bootstrap secret reads throw their own generic errors and do not carry it.
+- The organization events refusal test lives in `packages/testing`: `packages/http` cannot depend on the in-memory
+  stores (testing depends on http).
+- Helm extras: per-pod lists are global then workload, appended; a CronJob takes its hosting workload's lists. A private
+  CA reaches Node drivers through `NODE_EXTRA_CA_CERTS` (read once at start: restart after rotation); the PostgreSQL URL's
+  `sslcert`/`sslkey`/`sslrootcert` are read from files by `pg`. No adapter has a client-certificate option (TODO 137).
+- Vendor facts checked (U7): CloudFront OAC `always` vs `no-override`; Pub/Sub ordering key 1 KB and ack deadline
+  10-600 s; Azure's v2 tenant keys URL serves the v1 signing keys; GitHub Actions and GitLab RS256 and key URLs.
