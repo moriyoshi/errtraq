@@ -8,7 +8,7 @@ description: Build the image, generate the chart values and install the release.
 ```sh
 errtraq build --stack stack.ts
 docker buildx build --platform linux/amd64,linux/arm64 --push \
-  -t registry.example.com/errtraq/errtraq:<version> build/
+  -t registry.example.com/errtraq/errtraq:<version> dist/<stack name>/
 ```
 
 One image carries every function's bundle at `/app/<function id>/index.mjs` and the UI at `/app/ui`. It runs as the
@@ -66,7 +66,7 @@ networkPolicy:
 
 The chart has no wildcard default for this: it refuses to render without a source. Set `networkPolicy.enabled: false` to
 opt out, or `networkPolicy.egress.enabled: true` with `networkPolicy.egress.to` to restrict egress as well. The chart
-works from the chart directory ([`infra/helm/errtraq`](https://github.com/moriyoshi/errtraq/tree/main/infra/helm/errtraq) in the repository) the same way; it has its own version and `appVersion`.
+works from the chart directory ([`infra/helm/errtraq`](https://github.com/moriyoshi/errtraq/tree/main/infra/helm/errtraq) in the repository) the same way. That directory's `Chart.yaml` has its own version and `appVersion`; the published chart is stamped with the release's version instead.
 
 ## Public routes
 
@@ -76,6 +76,6 @@ ingest and the API host routes `/` to the API (the UI included). On one host `/a
 the same rules against your `parentRefs`. Pass controller-specific settings through `exposure.annotations`. The probes
 are on a separate port (8081) that no Service or route exposes.
 
-The UI is built before `errtraq build` and signs in with a JWT or single sign-on, or, behind an identity-aware proxy, in
+The UI comes prebuilt in `@moriyoshi/errtraq-ui` (installed beside the CLI; `errtraq build` copies it into the image) and signs in with a JWT or single sign-on, or, behind an identity-aware proxy, in
 proxy mode; see [signing in to the web UI](/docs/web-ui/signing-in). The serving rules are in
 [hosting the web UI](/docs/web-ui/hosting).

@@ -504,6 +504,8 @@ export async function generateInfra(
       modules.version,
     );
   const displayTarget = relative(repo, target).split(sep).join("/");
-  const quotedTarget = `'${displayTarget.replaceAll("'", "'\\''")}'`;
-  return `Generated Terraform in ${displayTarget}\nNext (from repository root): cd ${quotedTarget} && terraform init && terraform plan${placeholders ? "\nWarning: artifact paths are placeholders." : ""}`;
+  // The hint is run from where the command was, which need not be the project root.
+  const fromHere = relative(process.cwd(), target).split(sep).join("/") || ".";
+  const quotedTarget = `'${fromHere.replaceAll("'", "'\\''")}'`;
+  return `Generated Terraform in ${displayTarget}\nNext: cd ${quotedTarget} && terraform init && terraform plan${placeholders ? "\nWarning: artifact paths are placeholders." : ""}`;
 }

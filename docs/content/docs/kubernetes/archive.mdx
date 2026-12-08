@@ -29,8 +29,8 @@ image. Push both and pass both digests:
 
 ```sh
 errtraq build --stack stack.ts
-docker build -t registry.example.com/errtraq/errtraq build/                          # Dockerfile
-docker build -f build/Dockerfile.archive -t registry.example.com/errtraq/errtraq-archive build/
+docker build -t registry.example.com/errtraq/errtraq dist/<stack name>/   # Dockerfile
+docker build -f dist/<stack name>/Dockerfile.archive -t registry.example.com/errtraq/errtraq-archive dist/<stack name>/
 errtraq infra generate --stack stack.ts \
   --image-digest sha256:<base digest> --archive-image-digest sha256:<archive digest>
 ```

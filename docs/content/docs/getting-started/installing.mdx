@@ -8,17 +8,44 @@ a project of your own holds the stack file and the packages it uses, and the `er
 
 ## The registry
 
-Map the scope to GitHub Packages in your user `~/.npmrc` (for the `errtraq` command) and in your project's `.npmrc`
-(for the project's packages, and for CI):
+GitHub Packages requires a token with the `read:packages` scope to install, even for public packages. Put the token in
+your user `~/.npmrc`, together with the scope mapping:
 
 ```ini
 @moriyoshi:registry=https://npm.pkg.github.com
 //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
 ```
 
-GitHub Packages requires a token with the `read:packages` scope to install, even for public packages. The second line
-reads it from the `GITHUB_TOKEN` environment variable; use whatever mechanism you prefer, but keep the token itself out
-of version control.
+The second line reads the token from the `GITHUB_TOKEN` environment variable. Keep the token itself out of version
+control.
+
+Your project's `.npmrc` maps the scope only:
+
+```ini
+@moriyoshi:registry=https://npm.pkg.github.com
+```
+
+pnpm 12 refuses a token in a project's `.npmrc`, even one read from an environment variable ("environment
+variables are not expanded in repository-controlled registry credentials"), and the install fails with 401
+Unauthorized. In GitHub Actions, `actions/setup-node` with `registry-url: https://npm.pkg.github.com` and
+`scope: "@moriyoshi"` writes a user-level configuration that reads `NODE_AUTH_TOKEN`.
+
+## pnpm settings
+
+pnpm 12 needs two settings in the project's `pnpm-workspace.yaml`, which a single-package project can have too:
+
+```yaml
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - "@moriyoshi/errtraq-*"
+```
+
+- `allowBuilds` lets esbuild run its install script. `errtraq build` bundles with esbuild. Without the setting, every
+  `pnpm add`, and the check that runs before `pnpm exec`, ends with `ERR_PNPM_IGNORED_BUILDS`.
+- pnpm refuses packages published less than a day ago (`minimumReleaseAge`). `minimumReleaseAgeExclude` lets you
+  install an Errtraq release on the day it comes out. Without it, `pnpm install` fails with
+  `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` for every `@moriyoshi/errtraq-*` package until the release is a day old.
 
 ## The errtraq command
 

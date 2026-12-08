@@ -1335,15 +1335,18 @@ describe("built stacks", () => {
       ),
     ).toContain("artifact paths are placeholders");
     const spaced = join(temp, "path with spaces");
-    expect(
-      await generateInfra(
-        shared,
-        repo,
-        spaced,
-        join(temp, "build-shared"),
-        false,
-      ),
-    ).toContain(`cd '${relative(repo, spaced)}' && terraform init`);
+    // The next step is relative to where the command ran, not to the project root.
+    const next = await generateInfra(
+      shared,
+      repo,
+      spaced,
+      join(temp, "build-shared"),
+      false,
+    );
+    expect(next).toContain(
+      `Next: cd '${relative(process.cwd(), spaced)}' && terraform init`,
+    );
+    expect(next).not.toContain("repository root");
     const linked = join(temp, "linked");
     await import("node:fs/promises").then((fs) => fs.mkdir(linked));
     await symlink(
