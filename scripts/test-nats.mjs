@@ -64,6 +64,11 @@ try {
   // The end-to-end test runs the built CLI.
   const build = spawnSync("pnpm", ["build"], { stdio: "inherit" });
   if (build.status !== 0) throw new Error("pnpm build failed");
+  // `errtraq dev` serves the prebuilt web UI from the UI package's dist/.
+  const ui = spawnSync("pnpm", ["--filter", "@moriyoshi/errtraq-ui", "build"], {
+    stdio: "inherit",
+  });
+  if (ui.status !== 0) throw new Error("the web UI build failed");
   const result = spawnSync(
     "pnpm",
     [
