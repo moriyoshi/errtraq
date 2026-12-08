@@ -10,6 +10,7 @@
     "valkey-kv",
     "archive",
     "alb",
-    "token-issuer"
+    "token-issuer",
+    "teardown"
   ]
 }

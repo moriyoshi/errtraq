@@ -52,8 +52,8 @@
     "id": "ddb-extra-scan",
     "module": "dynamodb",
     "file": "main.tf",
-    "find": "\"dynamodb:BatchGetItem\", \"dynamodb:Query\"",
-    "replace": "\"dynamodb:BatchGetItem\", \"dynamodb:Query\", \"dynamodb:Scan\""
+    "find": "\"dynamodb:BatchGetItem\", \"dynamodb:Query\"], Resource = local.table_and_indexes",
+    "replace": "\"dynamodb:BatchGetItem\", \"dynamodb:Query\", \"dynamodb:Scan\"], Resource = local.table_and_indexes"
   },
   {
     "id": "sqs-send-replaced",
@@ -497,8 +497,8 @@
     "id": "ddb-kvdelete-wildcard-leadingkey",
     "module": "dynamodb",
     "file": "main.tf",
-    "find": "\"dynamodb:LeadingKeys\" = [\"KV|*\"]",
-    "replace": "\"dynamodb:LeadingKeys\" = [\"*\"]"
+    "find": "Action = [\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"]",
+    "replace": "Action = [\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"*\"]"
   },
   {
     "id": "ddb-kvdelete-extra-action",
@@ -511,8 +511,8 @@
     "id": "ddb-kvdelete-missing-null-guard",
     "module": "dynamodb",
     "file": "main.tf",
-    "find": "[\"KV|*\"] }, \"Null\" = { \"dynamodb:LeadingKeys\" = \"false\" }",
-    "replace": "[\"KV|*\"] }"
+    "find": "Action = [\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"] }, \"Null\" = { \"dynamodb:LeadingKeys\" = \"false\" }",
+    "replace": "Action = [\"dynamodb:DeleteItem\"], Resource = [aws_dynamodb_table.this.arn], Condition = { \"ForAllValues:StringLike\" = { \"dynamodb:LeadingKeys\" = [\"KV|*\"] }"
   },
   {
     "id": "ddb-metadata-prevent-destroy",
@@ -520,6 +520,20 @@
     "file": "main.tf",
     "find": "prevent_destroy = true",
     "replace": "prevent_destroy = false"
+  },
+  {
+    "id": "ddb-production-guard-detached",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "  depends_on = [aws_dynamodb_table_item.store_metadata]\n",
+    "replace": ""
+  },
+  {
+    "id": "ddb-production-guard-on-disposable",
+    "module": "dynamodb",
+    "file": "main.tf",
+    "find": "count      = var.purpose == \"store\" && var.protection == \"production\" ? 1 : 0",
+    "replace": "count      = var.purpose == \"store\" ? 1 : 0"
   },
   {
     "id": "ddb-ttl-disabled",
@@ -546,7 +560,7 @@
     "id": "ddb-shard-guard-disabled",
     "module": "dynamodb",
     "file": "main.tf",
-    "find": "      condition     = terraform_data.shard_identity[0].output == var.index_shards && tonumber(jsondecode(var.protection == \"production\" ? aws_dynamodb_table_item.store_production_metadata[0].item : aws_dynamodb_table_item.store_disposable_metadata[0].item).projectTimeShards.N) == var.index_shards",
+    "find": "      condition     = terraform_data.shard_identity[0].output == var.index_shards && tonumber(jsondecode(aws_dynamodb_table_item.store_metadata[0].item).projectTimeShards.N) == var.index_shards",
     "replace": "      condition = true"
   },
   {
@@ -616,8 +630,8 @@
     "id": "ddb-kv-unexpected-metadata",
     "module": "dynamodb",
     "file": "main.tf",
-    "find": "count      = var.purpose == \"store\" && var.protection == \"disposable\" ? 1 : 0",
-    "replace": "count      = var.protection == \"disposable\" ? 1 : 0"
+    "find": "  count      = var.purpose == \"store\" ? 1 : 0\n  table_name",
+    "replace": "  count      = 1\n  table_name"
   },
   {
     "id": "sqs-fifo-source-disabled",

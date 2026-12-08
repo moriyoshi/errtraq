@@ -1,11 +1,12 @@
-{{- /* With bootstrap.hook=false (the quick-start subcharts: a pre-install hook runs before they exist) the Job is an ordinary release resource that retries until the store answers and is garbage-collected after ttlSecondsAfterFinished. Migrations, then the organization, project and DSN key, idempotently. pre-install and pre-upgrade: the schema must exist before pods that check it for readiness roll. This Job is the only pod that receives the secrets of the bootstrap role (the administrator credential when the store has one). */}}
+{{- /* With bootstrap.hook=false, or on the install of a release with a quick-start subchart (a pre-install hook would run before those services exist and could never succeed; a pre-upgrade hook finds them running), the Job is an ordinary release resource that retries until the store answers and is garbage-collected after ttlSecondsAfterFinished. Migrations, then the organization, project and DSN key, idempotently. pre-install and pre-upgrade: the schema must exist before pods that check it for readiness roll. This Job is the only pod that receives the secrets of the bootstrap role (the administrator credential when the store has one). */}}
 {{- if .Values.bootstrap.enabled }}
 {{- $w := .Values.bootstrap }}
 {{- $name := $w.workload }}
+{{- $hook := and $w.hook (not (and .Release.IsInstall (or .Values.postgresql.enabled .Values.valkey.enabled .Values.nats.enabled))) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  {{- if $w.hook }}
+  {{- if $hook }}
   name: {{ include "errtraq.workloadName" (dict "root" . "name" $name) }}
   {{- else }}
   {{- /* A Job's template is immutable: a new name per revision, so an upgrade replaces it. */}}
@@ -13,14 +14,14 @@ metadata:
   {{- end }}
   labels:
     {{- include "errtraq.labels" (dict "root" . "name" $name) | nindent 4 }}
-  {{- if $w.hook }}
+  {{- if $hook }}
   annotations:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-weight": "0"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
   {{- end }}
 spec:
-  {{- if not $w.hook }}
+  {{- if not $hook }}
   ttlSecondsAfterFinished: {{ $w.ttlSecondsAfterFinished }}
   {{- end }}
   backoffLimit: {{ .Values.bootstrap.backoffLimit }}

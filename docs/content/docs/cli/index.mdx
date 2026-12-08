@@ -58,7 +58,7 @@ Google application default credentials). Each command page lists what it reads.
 | Variable | Used by | Purpose |
 | --- | --- | --- |
 | `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS operator commands | Operator credentials. See [plan and apply](/docs/aws/apply). |
-| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | direct operator commands | Deployed binding names. `validate` lists the ones a stack needs. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | direct operator commands | Deployed binding values; on AWS Lambda, any not set are read from the deployed function that holds them. `validate` lists the ones a stack needs. |
 | `ERRTRAQ_BOOTSTRAP_TOKEN` | [`bootstrap`](/docs/cli/bootstrap), [`migrate`](/docs/cli/migrate) on Cloudflare | Bearer token for the bootstrap Worker. |
 | `ERRTRAQ_CLOUDSQL_ADMIN_USER`, `ERRTRAQ_CLOUDSQL_ADMIN_PASSWORD` | [`cloudsql`](/docs/cli/cloudsql) | Cloud SQL administrator login. |
 | `CLOUDFLARE_API_TOKEN` | [`queue`](/docs/cli/queue) on Cloudflare | API token with Queues Write. |

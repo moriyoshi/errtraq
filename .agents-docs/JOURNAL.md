@@ -855,3 +855,22 @@ sign in through IAP. Implemented by Claude (this session), owner-directed; close
   adding an output breaks the "declares exactly its HCL outputs" platform contract, so a resource carries it.
 - `base64sha256(local.ui_shell_template)` equals the manifest's `contentHash` because `file()` requires UTF-8 and
   hashes the same bytes. `errtraq build` now also requires each placeholder exactly once.
+
+## 2026-12-09 — Fixes for the real-AWS release findings
+
+- DynamoDB protection switch: two `moved` blocks may not share a target ("Ambiguous move statements"), but a chain may
+  (`production[0]` → `disposable[0]`, then `disposable` → `store_metadata`): checked on Terraform 1.15 for both old
+  states. `prevent_destroy` must be a literal and is a plan-time refusal, so production protection is now a separate
+  `terraform_data.production_guard` with no real object; it `depends_on` the item so a `-target` destroy of the item
+  or table pulls it in and is refused. Leaving production is still an explicit `state rm`, now of a no-op object. A
+  conditional `removed` block cannot express "forget only in disposable mode" (the resource must be absent from config),
+  and the generator stays declarative, so it does not emit one either.
+- Kubernetes quick start: a `pre-install` hook runs before any release resource, so with the subcharts it can never
+  succeed. Forcing a non-hook Job whenever a subchart is on would break the lane's upgrade-through-hook step (the
+  services exist by then), so the rule is `.Release.IsInstall` only. `helm template` renders an install, so helm-check
+  sees the install form.
+- Direct operator commands on Lambda read bindings the operator did not export from `GetFunctionConfiguration` on
+  `<stack>-<function id>` (the ingest function for the store; the durable KV's holder). A Terraform output would have
+  needed a root output in every user stack (`stack.outputs` is user-declared) and new platform-module outputs.
+- The k3s lane could not run: the Colima Docker disk is full of other projects' images and build cache
+  (node condition `disk-pressure`). Not pruned: not this session's data.

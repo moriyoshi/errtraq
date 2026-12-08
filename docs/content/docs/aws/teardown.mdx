@@ -1,0 +1,89 @@
+---
+title: Teardown
+description: Destroy a trial stack, or retire a production one.
+---
+
+The stack's `protection` setting decides what `terraform destroy` may delete. With `production` (the default):
+
+- the DynamoDB tables have deletion protection, and the store has a guard that makes Terraform refuse any plan that
+  destroys it (otherwise a destroy would delete the store's schema record before the table refused);
+- the S3 buckets and the S3 Tables bucket are not emptied, so a destroy fails while they hold data.
+
+With `disposable`, none of these apply and a destroy deletes everything with its contents.
+
+## A trial stack
+
+Set `protection: "disposable"` before the first apply:
+
+```ts
+export default defineStack({
+  name: "errtraq-trial",
+  protection: "disposable",
+  // ...
+});
+```
+
+Then, to tear it down:
+
+```sh
+cd infra/generated/errtraq-trial
+terraform plan -destroy -out ../errtraq-trial.destroy.tfplan
+terraform apply ../errtraq-trial.destroy.tfplan
+```
+
+Keep plan files and logs outside the generated directory: `errtraq infra generate` refuses to write into a directory
+that holds files it did not generate.
+
+`errtraq bootstrap` (and the bootstrap function, with `--remote`) creates the DSN secret itself, outside Terraform, so a
+destroy leaves it. Delete it yourself:
+
+```sh
+aws secretsmanager delete-secret --secret-id <secret name> --force-delete-without-recovery
+```
+
+## Retiring a production stack
+
+Leaving `production` is a deliberate step: a production store is never deleted by a stray destroy.
+
+<Steps>
+<Step>
+### Keep what you need
+
+The destroy deletes every event, issue and archived table. Export or archive what you need first.
+</Step>
+<Step>
+### Switch the stack to `disposable` and regenerate
+
+Set `protection: "disposable"` in the stack, then run `errtraq infra generate` again.
+</Step>
+<Step>
+### Remove the store's guard from the state
+
+The guard is a `terraform_data` resource that owns no real object. Removing it from the state lets Terraform plan the
+switch:
+
+```sh
+cd infra/generated/<stack name>
+terraform state rm 'module.store.terraform_data.production_guard[0]'
+```
+
+Without this step the plan fails with `Instance cannot be destroyed`.
+</Step>
+<Step>
+### Apply the switch
+
+`terraform plan` now shows only in-place updates (deletion protection off on the tables, the buckets allowed to be
+emptied) and nothing destroyed. Apply it.
+</Step>
+<Step>
+### Destroy
+
+Destroy as for a trial stack above, then delete the DSN secret.
+</Step>
+</Steps>
+
+<Callout>
+A stack generated before 0.1.0 held the store's schema record as one of two resources, one per protection mode. Its
+first plan with a newer CLI shows that record `has moved` to `store_metadata[0]` and adds the guard in a production
+stack; nothing is replaced.
+</Callout>

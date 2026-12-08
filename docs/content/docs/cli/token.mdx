@@ -88,7 +88,7 @@ idempotent.
 | `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `fetch --method aws-iam`, `purge-legacy` on AWS, `--signer aws-kms:` | AWS credentials. |
 | Google application default credentials | `--signer gcp-kms:`, `purge-legacy` on Firestore | Google credentials. |
 | The variable named by `--secret-env` | `fetch --method client-secret` | The client secret. |
-| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | `purge-legacy` | Deployed binding names. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | `purge-legacy` | Deployed binding values; on AWS Lambda, any not set are read from the deployed function that holds them. |
 
 ## Exit codes
 

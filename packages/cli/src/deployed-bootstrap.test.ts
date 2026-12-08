@@ -166,6 +166,70 @@ describe("deployed bootstrap", () => {
     expect(result).toBe(arn);
     expect(seen).toEqual(["@moriyoshi/errtraq-store-dynamodb/runtime"]);
   });
+  it("reads the bindings the operator did not export from the deployed function", async () => {
+    const f = fixture();
+    const reads: string[] = [];
+    const reports: string[] = [];
+    const result = await bootstrapAwsStack(
+      stack,
+      { ERRTRAQ_KV_TABLE: "kv-table" },
+      {
+        secretName: "bootstrap",
+        ingestUrl: "https://ingest.example/",
+        orgSlug: "org",
+        projectSlug: "project",
+      },
+      {
+        vault: f.options.vault,
+        secretSource: {
+          read: async () => {
+            throw new Error("Unexpected secret read");
+          },
+        },
+        lambdaEnvironment: async (name) => {
+          reads.push(name);
+          return { ERRTRAQ_STORE_TABLE: "deployed-store", OTHER: "ignored" };
+        },
+        report: (message) => reports.push(message),
+        loadModule: async () => ({
+          create: (context: { bindings: Record<string, string> }) => {
+            expect(context.bindings.ERRTRAQ_STORE_TABLE).toBe("deployed-store");
+            return f.store;
+          },
+        }),
+      },
+    );
+    expect(result).toBe(arn);
+    expect(reads).toEqual([`${stack.name}-ingest`]);
+    expect(reports).toEqual([
+      `Read ERRTRAQ_STORE_TABLE from the configuration of ${stack.name}-ingest`,
+    ]);
+  });
+  it("says how to supply a binding it cannot read from the deployment", async () => {
+    const f = fixture();
+    await expect(
+      bootstrapAwsStack(
+        stack,
+        {},
+        {
+          secretName: "bootstrap",
+          ingestUrl: "https://ingest.example/",
+          orgSlug: "org",
+          projectSlug: "project",
+        },
+        {
+          vault: f.options.vault,
+          secretSource: { read: async () => "" },
+          lambdaEnvironment: async () => {
+            throw new Error("GetFunctionConfiguration failed (403)");
+          },
+          loadModule: async () => ({ create: () => f.store }),
+        },
+      ),
+    ).rejects.toThrow(
+      `Missing deployed binding ERRTRAQ_STORE_TABLE: export it, or allow lambda:GetFunctionConfiguration on ${stack.name}-ingest`,
+    );
+  });
   it("converges concurrent and repeated calls on one stored DSN", async () => {
     const f = fixture();
     const results = await Promise.all(

@@ -1,16 +1,30 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-/** Terraform does not expose lifecycle meta-arguments in resource outputs. */
+/**
+ * Terraform does not expose lifecycle meta-arguments in resource outputs. The production guard
+ * must refuse destruction and depend on the metadata item (so a `-target` destroy of the item
+ * includes it), and the one metadata item must ignore later item changes.
+ */
 export function dynamoMetadataProtection(directory) {
   const text = readFileSync(resolve(directory, "main.tf"), "utf8");
-  const resource = text.match(
-    /resource "aws_dynamodb_table_item" "store_production_metadata" \{([\s\S]*?)\n\}/,
-  )?.[1];
+  const block = (type, name) =>
+    text.match(
+      new RegExp(`resource "${type}" "${name}" \\{([\\s\\S]*?)\\n\\}`),
+    )?.[1];
+  const guard = block("terraform_data", "production_guard");
+  const item = block("aws_dynamodb_table_item", "store_metadata");
   return (
-    !!resource &&
-    /lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/.test(resource) &&
-    /lifecycle\s*\{[^}]*ignore_changes\s*=\s*\[item\]/.test(resource)
+    !!guard &&
+    !!item &&
+    /count\s*=\s*var\.purpose == "store" && var\.protection == "production" \? 1 : 0/.test(
+      guard,
+    ) &&
+    /depends_on\s*=\s*\[aws_dynamodb_table_item\.store_metadata\]/.test(
+      guard,
+    ) &&
+    /lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/.test(guard) &&
+    /lifecycle\s*\{[^}]*ignore_changes\s*=\s*\[item\]/.test(item)
   );
 }
 

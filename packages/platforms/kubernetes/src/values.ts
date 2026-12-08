@@ -13,12 +13,14 @@ import {
 } from "./stack.js";
 import { toYaml, type YamlValue } from "./yaml.js";
 
+/** Where the release workflow publishes the chart, at the version of the packages. */
+export const CHART_REFERENCE = "oci://ghcr.io/moriyoshi/charts/errtraq";
 export interface KubernetesGenerateOptions {
   /** `sha256:...` of the pushed image; overrides the stack's `imageDigest`. */
   imageDigest?: string;
   /** `sha256:...` of the archive image; overrides the stack's `archiveImageDigest`. */
   archiveImageDigest?: string;
-  /** The chart version the README tells the operator to install. */
+  /** The chart version the README tells the operator to install (the CLI passes its own). */
   chartVersion?: string;
   /**
    * The unrendered shell of the build the image was made from (`<build>/ui/site/index.html`),
@@ -257,6 +259,21 @@ function databaseUserLines(values: Record<string, YamlValue>): string[] {
     `- The workloads ${own.map(([name]) => `\`${name}\``).join(", ")} each connect as a PostgreSQL user of their own, limited to the tables and operations that role's code uses (docs: PER_ROLE_DB_USERS.md); the other workloads share the user of the connection Secret, which owns the schema. Only the bootstrap Job holds both: it creates the users (the owner needs CREATEROLE, or create them yourself with LOGIN and no other attribute) and re-grants after every migration. A role user's password is set at creation only; rotate it with \`ALTER ROLE\`, then the Secret.`,
   ];
 }
+/** Where the bootstrap Job puts the DSN, and how to read it (the Job never logs the value). */
+function dsnSection(values: Record<string, YamlValue>): string[] {
+  const bootstrap = values.bootstrap as
+    | { enabled?: boolean; env?: Record<string, string> }
+    | undefined;
+  if (!bootstrap?.enabled) return [];
+  const org = bootstrap.env?.ERRTRAQ_BOOTSTRAP_ORG_SLUG ?? "default";
+  const project = bootstrap.env?.ERRTRAQ_BOOTSTRAP_PROJECT_SLUG ?? "default";
+  return [
+    "## The DSN",
+    "",
+    `The bootstrap Job creates the organization \`${org}\`, the project \`${project}\` and its DSN key, and stores the DSN in the store's KV; its log line \`Bootstrap DSN stored\` names the location, never the value. Read the DSN through the API with a token that has \`event:read\` (\`errtraq token mint\`): \`GET /api/0/projects/${org}/${project}/keys/\`, field \`dsn.public\`.`,
+    "",
+  ];
+}
 function readme(
   stack: ResolvedStack,
   values: Record<string, YamlValue>,
@@ -283,7 +300,7 @@ function readme(
     "3. Install:",
     "",
     "```sh",
-    `helm upgrade --install ${release} oci://<registry>/errtraq --version ${chart} \\`,
+    `helm upgrade --install ${release} ${CHART_REFERENCE} --version ${chart} \\`,
     `  --namespace <namespace> -f values.generated.yaml \\`,
     '  --set networkPolicy.ingressFrom[0].namespaceSelector.matchLabels."kubernetes\\.io/metadata\\.name"=<ingress controller namespace> \\',
     "  --wait --timeout 10m",
@@ -292,6 +309,7 @@ function readme(
     "Upgrade with the same command (the bootstrap hook Job runs `pre-upgrade`, so migrations finish before the pods roll).",
     `Roll back with \`helm rollback ${release} <revision>\`. A migration that breaks the previous version must be released with \`strategy: Recreate\`.`,
     "",
+    ...dsnSection(values),
     "## Secrets the operator must create",
     "",
     `By default each key is read from the Secret \`${secretName}\`; override per key with \`secrets.refs.<NAME>.secretName\` and \`.key\`. Only the listed workloads receive a key.`,

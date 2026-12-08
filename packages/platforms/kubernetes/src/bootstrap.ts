@@ -71,11 +71,13 @@ export async function runBootstrapJob(
     options.logger.error("Bootstrap migration failed", errorFields(error));
     return false;
   }
+  const orgSlug = env[BOOTSTRAP_ORG_ENV] ?? "default";
+  const projectSlug = env[BOOTSTRAP_PROJECT_ENV] ?? "default";
   const result = await runRemoteBootstrap(
     {
       version: 1,
-      orgSlug: env[BOOTSTRAP_ORG_ENV] ?? "default",
-      projectSlug: env[BOOTSTRAP_PROJECT_ENV] ?? "default",
+      orgSlug,
+      projectSlug,
       ingestUrl: env[PUBLIC_INGEST_URL_ENV] ?? "",
     },
     {
@@ -96,10 +98,17 @@ export async function runBootstrapJob(
       logger: options.logger,
     },
   );
-  if (!result.ok)
+  if (!result.ok) {
     options.logger.error("Bootstrap rejected", {
       code: result.error.code,
       message: result.error.message,
     });
-  return result.ok;
+    return false;
+  }
+  // Where the DSN is, never the DSN: the KV document, and the API path that lists it.
+  options.logger.info("Bootstrap DSN stored", {
+    location: result.secret.arn,
+    keysApi: `/api/0/projects/${orgSlug}/${projectSlug}/keys/`,
+  });
+  return true;
 }

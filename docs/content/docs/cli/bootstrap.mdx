@@ -46,7 +46,7 @@ Each option may be given once. `none` is not accepted for the limits here; use
 | `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS stacks: operator credentials. |
 | Google application default credentials | Cloud Run stacks. |
 | `ERRTRAQ_BOOTSTRAP_TOKEN` | Cloudflare: bearer token for the bootstrap Worker. |
-| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | Direct runs: deployed binding names. `errtraq validate` lists the ones a stack needs. |
+| `ERRTRAQ_STORE_TABLE`, `ERRTRAQ_KV_TABLE`, `ERRTRAQ_POSTGRES_SECRET` | Direct runs: deployed binding values. On AWS Lambda, any not set are read from the deployed function that holds them (`lambda:GetFunctionConfiguration`). `errtraq validate` lists the ones a stack needs. |
 
 ## Exit codes
 

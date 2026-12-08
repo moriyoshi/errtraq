@@ -1,0 +1,12 @@
+# The quick start with the bootstrap Job at the default bootstrap.hook (true): the enabled subcharts make it an
+# ordinary release resource, because a pre-install hook would run before they exist.
+bootstrap:
+  enabled: true
+  workload: bootstrap
+  command: [node, /app/bootstrap/index.mjs, --bootstrap]
+  env:
+    ERRTRAQ_BOOTSTRAP_ORG_SLUG: default
+    ERRTRAQ_BOOTSTRAP_PROJECT_SLUG: default
+    ERRTRAQ_BOOTSTRAP_SECRET_NAME: quickstart-bootstrap
+  secrets: [ERRTRAQ_DATABASE_URL]
+  resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 256Mi } }

@@ -9,9 +9,11 @@ outputs. There are two paths that share one idempotent implementation.
 
 ## Direct bootstrap
 
-Runs on your machine and needs network access to the store. Provide the deployed binding names in the environment (for
-the DynamoDB example, `ERRTRAQ_STORE_TABLE` and `ERRTRAQ_KV_TABLE`) and AWS credentials as described in
-[plan and apply](/docs/aws/apply). `errtraq validate` lists the binding names.
+Runs on your machine and needs network access to the store, and AWS credentials as described in
+[plan and apply](/docs/aws/apply). The store's deployed bindings (for the DynamoDB example, `ERRTRAQ_STORE_TABLE` and
+`ERRTRAQ_KV_TABLE`) are read from the configuration of the deployed function that holds them (`<stack name>-ingest` in
+the example), and the command names each one it read. A binding you export yourself wins. `errtraq validate` lists the
+binding names.
 
 ```sh
 errtraq bootstrap --stack stack.ts \
@@ -29,8 +31,9 @@ migrations need schema-management privileges.
 The secret is created by the command, so it exists outside Terraform state. Restrict who can read it. If a rerun finds
 an existing secret, that secret must match the deployment. Reruns are idempotent.
 
-IAM permissions needed by the operator: the store and KV operations of the selected adapters, plus Secrets Manager
-`CreateSecret`, `DescribeSecret` and `GetSecretValue` on the chosen secret.
+IAM permissions needed by the operator: the store and KV operations of the selected adapters, Secrets Manager
+`CreateSecret`, `DescribeSecret` and `GetSecretValue` on the chosen secret, and `lambda:GetFunctionConfiguration` on
+that function unless you export the bindings.
 
 ## Remote bootstrap (`--remote`)
 

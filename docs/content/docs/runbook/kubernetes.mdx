@@ -8,7 +8,10 @@ description: Upgrades, scaling, secret rotation and what the platform does and d
 The bootstrap hook Job runs `pre-install` and `pre-upgrade`: it migrates the store, then creates the organization,
 project and DSN key if they are missing. It is idempotent, so a retry is safe, and Helm deletes it when it succeeds
 because it is the only pod that holds the credentials of the `bootstrap` role. The DSN document is stored in the KV
-(the public key of a DSN is not a secret); the Job logs ids and flags, never the DSN. Because migrations run before the
+(the public key of a DSN is not a secret); the Job logs ids, flags and the location (`Bootstrap DSN stored`), never the
+DSN. Read it through the API: `GET /api/0/projects/<org>/<project>/keys/` with an `event:read` token. On the install of a
+release with the quick-start subcharts the Job is an ordinary release Job instead, since a `pre-install` hook would run
+before those services exist. Because migrations run before the
 pods roll, old pods keep serving while the schema moves forward: write migrations compatible with the previous version
 (expand, then contract across two releases). A release note says when one is not, and then you set
 `strategy.type: Recreate`.

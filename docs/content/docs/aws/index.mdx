@@ -39,6 +39,9 @@ Create the first organization, project, DSN. See [bootstrap](/docs/aws/bootstrap
 </Step>
 </Steps>
 
+For a trial, set `protection: "disposable"` in the stack before the first apply: the default `production` keeps
+`terraform destroy` from deleting the store and the buckets. See [teardown](/docs/aws/teardown).
+
 ## Archiving old events
 
 To move events older than a project's retention into an Iceberg table in S3 Tables, add an archive to the stack. It runs

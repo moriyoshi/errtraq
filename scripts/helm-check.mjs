@@ -70,6 +70,12 @@ const fixtures = [
     roleUsers: "MYSQL",
   },
   { name: "quickstart", files: ["quickstart"], production: false },
+  // The default bootstrap.hook with the subcharts: the Job must still be an ordinary resource.
+  {
+    name: "quickstart-bootstrap",
+    files: ["quickstart", "quickstart-bootstrap"],
+    production: false,
+  },
   // The same quick start with an unauthenticated NATS server (nats.auth.enabled=false, development
   // only) and no NATS credential on any errtraq pod.
   {
@@ -483,9 +489,16 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
   if (values.bootstrap?.enabled) {
     const job = byKind("Job")[0];
     const hooks = job?.metadata.annotations?.["helm.sh/hook"] ?? "";
-    if (values.bootstrap.hook === false) {
+    // A pre-install hook runs before the quick-start subcharts exist, so they rule it out on
+    // install (`helm template` renders an install).
+    const subcharts = ["postgresql", "valkey", "nats"].some(
+      (name) => values[name]?.enabled,
+    );
+    if (values.bootstrap.hook === false || subcharts) {
       if (hooks)
-        fail("bootstrap Job must not be a hook when bootstrap.hook is false");
+        fail(
+          "bootstrap Job must not be a hook when bootstrap.hook is false or a quick-start subchart is enabled",
+        );
       if (!job?.spec.ttlSecondsAfterFinished)
         fail(
           "a non-hook bootstrap Job must set ttlSecondsAfterFinished (it holds the administrator credential)",

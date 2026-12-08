@@ -174,6 +174,11 @@ describe("--bootstrap", () => {
     expect(first.logger.lines.join("\n")).toContain(
       "Remote bootstrap complete",
     );
+    const located = first.logger.lines.find((line) =>
+      line.includes("Bootstrap DSN stored"),
+    );
+    expect(located).toContain("kv:bootstrap/errtraq-bootstrap");
+    expect(located).toContain("/api/0/projects/acme/web/keys/");
   });
   it("fails closed without its configuration or with a non-HTTPS origin", async () => {
     expect((await run(["--bootstrap"], {}, ["bootstrap"])).codes).toEqual([1]);

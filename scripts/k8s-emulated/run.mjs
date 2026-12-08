@@ -461,8 +461,9 @@ try {
     },
   ]);
 
-  // 2. The release: the quick-start subcharts, the bootstrap Job as a release resource (a pre-install
-  //    hook would run before the subcharts exist), the image the strategy loaded.
+  // 2. The release: the quick-start subcharts, the bootstrap Job at the chart default (the install
+  //    makes it a release resource: a pre-install hook would run before the subcharts exist), the
+  //    image the strategy loaded.
   const laneValues = join(scratch, "lane.values.yaml");
   writeFileSync(
     laneValues,
@@ -478,7 +479,6 @@ try {
         },
       },
       topologySpread: { enabled: false },
-      bootstrap: { hook: false },
       postgresql: {
         enabled: true,
         auth: { existingSecret: "lane-postgresql" },
@@ -1085,21 +1085,11 @@ try {
   }
   log(`cron jobs ran once each: ${cronJobs.join(", ")}`);
 
-  // 7. The hook path: an upgrade runs the bootstrap Job as a pre-upgrade hook (idempotent), and
-  //    the DSN key and the stored issues survive it.
+  // 7. The hook path: with the default values an upgrade runs the bootstrap Job as a pre-upgrade
+  //    hook (idempotent), and the DSN key and the stored issues survive it.
   const keyBefore = key.public;
   must(
-    helm([
-      "upgrade",
-      RELEASE,
-      chart,
-      ...values,
-      "--set",
-      "bootstrap.hook=true",
-      "--wait",
-      "--timeout",
-      "8m",
-    ]),
+    helm(["upgrade", RELEASE, chart, ...values, "--wait", "--timeout", "8m"]),
     "helm upgrade with the bootstrap hook",
   );
   const remaining = json([

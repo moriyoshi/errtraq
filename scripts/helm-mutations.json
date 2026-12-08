@@ -48,6 +48,13 @@
     "replace": "\"helm.sh/hook\": post-install"
   },
   {
+    "name": "quickstart-bootstrap-as-hook",
+    "fixture": "quickstart-bootstrap",
+    "file": "templates/bootstrap-job.yaml",
+    "find": "{{- $hook := and $w.hook (not (and .Release.IsInstall (or .Values.postgresql.enabled .Values.valkey.enabled .Values.nats.enabled))) }}",
+    "replace": "{{- $hook := $w.hook }}"
+  },
+  {
     "name": "pdb-dropped",
     "file": "templates/pdb.yaml",
     "find": "{{- if $w.pdb.enabled }}",

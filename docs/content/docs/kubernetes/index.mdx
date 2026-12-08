@@ -13,9 +13,10 @@ CronJobs, and the first organization, project and DSN come from a Helm hook Job.
 <StackDiagram name="kubernetes" />
 
 <Callout type="warn">
-The chart and the platform are verified offline (configuration, rendering, golden manifests) and by an opt-in lane on a
-local single-node cluster (k3s) that runs the real Sentry SDK end to end. They have not been run on a managed cluster
-(EKS, GKE, AKS). Test your own configuration in a scratch namespace first.
+The chart and the platform are verified offline (configuration, rendering, golden manifests), by an opt-in lane on a
+local single-node cluster (k3s) that runs the real Sentry SDK end to end, and once on EKS with the published 0.0.0
+chart and the quick-start services. They have not been run on GKE or AKS. Test your own configuration in a scratch
+namespace first.
 </Callout>
 
 ## What you bring, and what the chart does
@@ -55,6 +56,13 @@ Secret you create; no value is in the stack.
 receives them.
 </Step>
 <Step>
+### Read the DSN
+
+The bootstrap Job stores the DSN in the store's KV and logs `Bootstrap DSN stored` with its location, never the value.
+Read it through the API with a token that has `event:read` (`errtraq token mint`):
+`GET /api/0/projects/<org>/<project>/keys/`, field `dsn.public`. The generated `README.md` has the path for your stack.
+</Step>
+<Step>
 ### Operate it
 
 Upgrades, rollbacks, secret rotation and the security model: see [Kubernetes operations](/docs/runbook/kubernetes) in the runbook.
@@ -75,6 +83,11 @@ default and they are not for production: one replica, no backups, no TLS. Each r
 you create first, so no credential is ever in a values file. See
 [`quickstart.values.yaml`](https://github.com/moriyoshi/errtraq/blob/main/infra/helm/errtraq/ci/quickstart.values.yaml)
 and the [chart README](https://github.com/moriyoshi/errtraq/blob/main/infra/helm/errtraq/README.md).
+
+On the install of a release with any of them, the bootstrap Job is an ordinary release Job rather than a `pre-install`
+hook (a hook would run before the services exist): it retries until the database answers (add `--wait-for-jobs` to
+make `helm install` wait for it). Upgrades run it as the usual `pre-upgrade` hook. The workloads also restart a few times
+while the services start; that is expected.
 
 For a throwaway development cluster the vendored NATS can also run with no authentication at all: set
 `nats.auth.enabled: false` (and no `nats.auth.existingSecret`), and use `auth: "none"` on `natsQueue` and `natsKv`, so no pod

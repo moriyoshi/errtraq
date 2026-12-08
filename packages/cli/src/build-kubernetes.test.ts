@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import stack from "../../../stacks/kubernetes.js";
 import archiveStack from "../../../stacks/kubernetes-archive.js";
 import { buildStack } from "./build.js";
+import { cliVersion, generateInfra } from "./infra.js";
 
 /** An unrendered UI shell: the two placeholders the deployment fills. */
 const UI_SHELL =
@@ -73,6 +74,16 @@ describe("Kubernetes build", () => {
       "utf8",
     );
     expect(consumer).toContain("Errtraq-Topic");
+    // The README installs the published chart at this CLI's version and says where the DSN is.
+    await generateInfra(stack, repo, resolve(temp, "release"), output, false, {
+      imageDigest: `sha256:${"a".repeat(64)}`,
+    });
+    const readme = await readFile(resolve(temp, "release/README.md"), "utf8");
+    expect(readme).toContain(
+      `oci://ghcr.io/moriyoshi/charts/errtraq --version ${await cliVersion()} `,
+    );
+    expect(readme).not.toContain("<registry>");
+    expect(readme).toContain("GET /api/0/projects/default/default/keys/");
   }, 120000);
 
   it("builds the archive and the API into an image of their own with DuckDB and baked extensions (K-D6)", async () => {

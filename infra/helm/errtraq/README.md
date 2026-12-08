@@ -20,7 +20,7 @@ helm upgrade --install errtraq infra/helm/errtraq --namespace errtraq --create-n
 | Service | HTTP workload | ClusterIP, port 8080; probes use 8081 and are never routed |
 | HorizontalPodAutoscaler, PodDisruptionBudget | workload | follow `autoscaling.enabled` and `pdb.enabled` |
 | CronJob | `cronJobs.<name>` | `concurrencyPolicy: Forbid`, runs `<bundle> --job <name>` |
-| Job (hook) | `bootstrap` | `pre-install`, `pre-upgrade`, deleted on success; the only pod with the bootstrap role's secrets |
+| Job (hook) | `bootstrap` | `pre-install`, `pre-upgrade`, deleted on success (an ordinary Job on the install of a release with the quick-start subcharts); the only pod with the bootstrap role's secrets |
 | NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required; with `networkPolicy.egress.enabled`, DNS for all, `egress.to` for every workload except the issuer, and `networkPolicy.issuerEgress.to` for the issuer alone |
 | Ingress or HTTPRoute | release | `exposure.kind`; the chart installs no controller, class or Gateway; the issuer workload (role `issuer`) is routed on its own host `exposure.hosts.issuer` |
 | Secret | release | only with `secrets.mode: inline` outside production |
@@ -81,10 +81,11 @@ renders only with `global.environment: development`; with `enabled: false` plus 
 `enabled`, or authentication left on without a Secret, the render fails. The stack then uses `auth: "none"` on `natsQueue`
 and `natsKv`, so the generated values name no NATS Secret key and no pod holds a NATS credential.
 
-A `pre-install` hook runs before the subcharts exist, so with them set `bootstrap.hook: false`: the bootstrap Job
-is then an ordinary release resource (named per revision, garbage-collected after `bootstrap.ttlSecondsAfterFinished`)
-that retries until the database answers. Once the services exist, `bootstrap.hook: true` (the default) is the form
-to keep.
+A `pre-install` hook runs before the subcharts exist, so on the install of a release with any of them the bootstrap
+Job is not a hook whatever `bootstrap.hook` says: it is an ordinary release resource (named per revision,
+garbage-collected after `bootstrap.ttlSecondsAfterFinished`) that retries until the database answers. Upgrades then run
+it as the `pre-upgrade` hook, since the services exist by then. `bootstrap.hook: false` keeps the ordinary Job on every
+revision.
 
 ## Checks (offline)
 

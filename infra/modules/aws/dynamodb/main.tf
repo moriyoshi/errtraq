@@ -48,26 +48,34 @@ resource "aws_dynamodb_table" "this" {
   }
   tags = var.tags
 }
-# Terraform owns only the immutable schema metadata item. Production and disposable
-# resources are separate so production metadata cannot be destroyed before its table.
-resource "aws_dynamodb_table_item" "store_production_metadata" {
-  count      = var.purpose == "store" && var.protection == "production" ? 1 : 0
-  table_name = aws_dynamodb_table.this.name
-  hash_key   = "PK"
-  range_key  = "SK"
-  item       = jsonencode({ PK = { S = "META|schema" }, SK = { S = "DATA" }, projectTimeShards = { N = tostring(var.index_shards) } })
-  lifecycle {
-    prevent_destroy = true
-    ignore_changes  = [item]
-  }
-}
-resource "aws_dynamodb_table_item" "store_disposable_metadata" {
-  count      = var.purpose == "store" && var.protection == "disposable" ? 1 : 0
+# Terraform owns only the immutable schema metadata item. One resource in both protection
+# modes, so switching modes never replaces it.
+resource "aws_dynamodb_table_item" "store_metadata" {
+  count      = var.purpose == "store" ? 1 : 0
   table_name = aws_dynamodb_table.this.name
   hash_key   = "PK"
   range_key  = "SK"
   item       = jsonencode({ PK = { S = "META|schema" }, SK = { S = "DATA" }, projectTimeShards = { N = tostring(var.index_shards) } })
   lifecycle { ignore_changes = [item] }
+}
+# prevent_destroy must be a literal, so production protection is this separate guard: any plan
+# that destroys a production store (which would delete the metadata item before the table's
+# deletion protection refuses) is rejected. Leaving production is an explicit step:
+# `terraform state rm` of this guard (it owns no real object), then apply with `disposable`.
+# It depends on the item, so a `-target` destroy of the item or the table includes it too.
+resource "terraform_data" "production_guard" {
+  count      = var.purpose == "store" && var.protection == "production" ? 1 : 0
+  depends_on = [aws_dynamodb_table_item.store_metadata]
+  lifecycle { prevent_destroy = true }
+}
+# Earlier releases kept a production and a disposable item; both move to the one item.
+moved {
+  from = aws_dynamodb_table_item.store_production_metadata[0]
+  to   = aws_dynamodb_table_item.store_disposable_metadata[0]
+}
+moved {
+  from = aws_dynamodb_table_item.store_disposable_metadata
+  to   = aws_dynamodb_table_item.store_metadata
 }
 # Keep the original value in Terraform state across protection-mode changes as well.
 resource "terraform_data" "shard_identity" {
@@ -80,7 +88,7 @@ resource "terraform_data" "shard_guard" {
   input = var.index_shards
   lifecycle {
     precondition {
-      condition     = terraform_data.shard_identity[0].output == var.index_shards && tonumber(jsondecode(var.protection == "production" ? aws_dynamodb_table_item.store_production_metadata[0].item : aws_dynamodb_table_item.store_disposable_metadata[0].item).projectTimeShards.N) == var.index_shards
+      condition     = terraform_data.shard_identity[0].output == var.index_shards && tonumber(jsondecode(aws_dynamodb_table_item.store_metadata[0].item).projectTimeShards.N) == var.index_shards
       error_message = "index_shards cannot change on an existing table; re-sharding needs a migration."
     }
   }

@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type BuildValueName,
   containsLocalPath,
@@ -92,6 +93,19 @@ export async function isErrtraqWorkspace(root: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+/** This CLI's version; a release publishes the chart at the same version. */
+export async function cliVersion(): Promise<string> {
+  // `src/` in the workspace and `dist/` when installed both sit one level below the package root.
+  const manifest = JSON.parse(
+    await readFile(
+      fileURLToPath(new URL("../package.json", import.meta.url)),
+      "utf8",
+    ),
+  ) as { version?: unknown };
+  if (typeof manifest.version !== "string")
+    throw new Error("The CLI's package.json has no version");
+  return manifest.version;
 }
 function inside(repo: string, path: string): boolean {
   const r = relative(repo, path);
@@ -250,6 +264,7 @@ export async function generateInfra(
       directory: target,
       stack,
       generate: {
+        chartVersion: await cliVersion(),
         ...(uiShellTemplate === undefined ? {} : { uiShellTemplate }),
         ...(infraOptions.imageDigest !== undefined
           ? { imageDigest: infraOptions.imageDigest }

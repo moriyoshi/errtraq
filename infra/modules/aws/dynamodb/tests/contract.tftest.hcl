@@ -60,8 +60,12 @@ run "store_indexes_and_permissions" {
     error_message = "Every policy must fit its Lambda inline-policy budget."
   }
   assert {
-    condition     = jsondecode(aws_dynamodb_table_item.store_production_metadata[0].item).projectTimeShards.N == "4" && jsondecode(aws_dynamodb_table_item.store_production_metadata[0].item).PK.S == "META|schema" && jsondecode(aws_dynamodb_table_item.store_production_metadata[0].item).SK.S == "DATA"
+    condition     = jsondecode(aws_dynamodb_table_item.store_metadata[0].item).projectTimeShards.N == "4" && jsondecode(aws_dynamodb_table_item.store_metadata[0].item).PK.S == "META|schema" && jsondecode(aws_dynamodb_table_item.store_metadata[0].item).SK.S == "DATA"
     error_message = "The immutable table metadata item must record the default shard count and exact key."
+  }
+  assert {
+    condition     = length(terraform_data.production_guard) == 1
+    error_message = "A production store has the guard that refuses its destruction."
   }
 }
 run "reject_shard_change" {
@@ -86,8 +90,8 @@ run "disposable_custom_shards" {
     index_shards = 2
   }
   assert {
-    condition     = !aws_dynamodb_table.this.deletion_protection_enabled && jsondecode(aws_dynamodb_table_item.store_disposable_metadata[0].item).projectTimeShards.N == "2"
-    error_message = "Disposable tables persist the requested shard count."
+    condition     = !aws_dynamodb_table.this.deletion_protection_enabled && jsondecode(aws_dynamodb_table_item.store_metadata[0].item).projectTimeShards.N == "2" && length(terraform_data.production_guard) == 0
+    error_message = "Disposable tables persist the requested shard count and have no production guard."
   }
 }
 run "disposable_reject_shard_change" {
@@ -114,6 +118,21 @@ run "reject_shard_change_with_protection_transition" {
   }
   expect_failures = [terraform_data.shard_guard]
 }
+run "disposable_to_production_keeps_metadata" {
+  state_key = "disposable"
+  command   = apply
+  variables {
+    name         = "custom"
+    tags         = {}
+    purpose      = "store"
+    protection   = "production"
+    index_shards = 2
+  }
+  assert {
+    condition     = aws_dynamodb_table.this.deletion_protection_enabled && length(terraform_data.production_guard) == 1 && jsondecode(aws_dynamodb_table_item.store_metadata[0].item).projectTimeShards.N == "2"
+    error_message = "Switching to production adds the guard and keeps the same metadata item."
+  }
+}
 run "kv_without_indexes" {
   state_key = "kv"
   command   = apply
@@ -124,7 +143,7 @@ run "kv_without_indexes" {
     protection = "disposable"
   }
   assert {
-    condition     = length(aws_dynamodb_table_item.store_production_metadata) == 0 && length(aws_dynamodb_table_item.store_disposable_metadata) == 0 && aws_dynamodb_table.this.name == "example-kv" && length(aws_dynamodb_table.this.global_secondary_index) == 0 && !aws_dynamodb_table.this.deletion_protection_enabled && aws_dynamodb_table.this.ttl[0].attribute_name == "expiresAt" && aws_dynamodb_table.this.ttl[0].enabled
+    condition     = length(aws_dynamodb_table_item.store_metadata) == 0 && length(terraform_data.production_guard) == 0 && aws_dynamodb_table.this.name == "example-kv" && length(aws_dynamodb_table.this.global_secondary_index) == 0 && !aws_dynamodb_table.this.deletion_protection_enabled && aws_dynamodb_table.this.ttl[0].attribute_name == "expiresAt" && aws_dynamodb_table.this.ttl[0].enabled
     error_message = "KV keeps its own index-free TTL and protection contract."
   }
   assert {

@@ -29,12 +29,21 @@ import {
 
 export { awsBootstrapVault };
 
+import {
+  fillLambdaBindings,
+  type LambdaEnvironmentReader,
+  lambdaEnvironmentReader,
+} from "./lambda-bindings.js";
 import { assertProjectLimitsAllowed } from "./project-limits.js";
 
 export interface DeployedDependencies {
   loadModule: DeployedModuleLoader;
   secretSource: SecretSource;
   vault: BootstrapVault;
+  /** AWS Lambda stacks: reads a deployed function's environment for bindings not exported. */
+  lambdaEnvironment?: LambdaEnvironmentReader;
+  /** Where the names of bindings read from the deployment are reported (default: stderr). */
+  report?: (message: string) => void;
   /** Cloud Run stacks: the operator's Google credentials (default: Application Default Credentials). */
   gcp?: OperatorGcpCredentials;
 }
@@ -43,7 +52,10 @@ export async function openDeployedStack(
   stack: StackConfig,
   environment: Readonly<Record<string, string | undefined>>,
   dependencies?: Partial<
-    Pick<DeployedDependencies, "loadModule" | "secretSource" | "gcp">
+    Pick<
+      DeployedDependencies,
+      "loadModule" | "secretSource" | "gcp" | "lambdaEnvironment" | "report"
+    >
   >,
 ): Promise<{ store: ActiveStore; kv: KV; close(): Promise<void> }> {
   const platformId = stack.platform.manifest.id;
@@ -62,18 +74,32 @@ export async function openDeployedStack(
   // The project id counter is a durable-group key. Without a `durableKv` the store's own KV
   // facet holds it; with one the operator opens that selection too (the ingest function does not
   // hold it, so it comes from a function that does).
+  // Which function each selection's bindings are delivered to, for an AWS operator who did not
+  // export them.
+  const needed = new Map<string, (typeof plan.selections)[number]["bindings"]>([
+    [fn.id, plan.selections.flatMap((selection) => selection.bindings)],
+  ]);
   if (stack.durableKv) {
-    const holder = deriveDeployment(stack)
-      .functions.map((item) => deployedPlan(stack, item.id))
+    const holderPlan = deriveDeployment(stack)
+      .functions.map((item) => ({
+        id: item.id,
+        plan: deployedPlan(stack, item.id),
+      }))
       .find((candidate) =>
-        candidate.selections.some(
+        candidate.plan.selections.some(
           (selection) => selection.path === "durableKv",
         ),
-      )
-      ?.selections.find((selection) => selection.path === "durableKv");
-    if (!holder)
+      );
+    const holder = holderPlan?.plan.selections.find(
+      (selection) => selection.path === "durableKv",
+    );
+    if (!holderPlan || !holder)
       throw new Error("No function holds the durable KV (durableKv)");
     plan.selections = [...plan.selections, holder];
+    needed.set(holderPlan.id, [
+      ...(needed.get(holderPlan.id) ?? []),
+      ...holder.bindings,
+    ]);
   }
   const storePath = plan.selections.find(
     (selection) => selection.kind === "store",
@@ -92,20 +118,35 @@ export async function openDeployedStack(
     );
   plan.queueConsumers = [];
   plan.topics = {};
+  const delivered =
+    platformId === "aws-lambda"
+      ? await fillLambdaBindings(
+          stack.name,
+          environment,
+          new Map(
+            [...needed].map(([id, bindings]) => [
+              id,
+              bindings.filter((binding) => binding.kind !== "platform"),
+            ]),
+          ),
+          dependencies?.lambdaEnvironment ??
+            lambdaEnvironmentReader(environment),
+          dependencies?.report ?? ((message) => console.error(message)),
+        )
+      : environment;
   // The operator's own credentials stand in for the metadata server, in the CLI only.
   const gcp =
     platformId === "cloud-run"
-      ? (dependencies?.gcp ??
-        (await resolveOperatorGcpCredentials(environment)))
+      ? (dependencies?.gcp ?? (await resolveOperatorGcpCredentials(delivered)))
       : undefined;
   const secretSource =
     dependencies?.secretSource ??
     (gcp
       ? createSecretManagerSource({ tokens: gcp.tokens })
-      : createSecretsManagerSource({ environment }));
+      : createSecretsManagerSource({ environment: delivered }));
   const built = await constructDeployedPlan(
     plan,
-    environment,
+    delivered,
     dependencies?.loadModule ?? ((name) => import(name)),
     undefined,
     secretSource,
@@ -113,7 +154,7 @@ export async function openDeployedStack(
       ? gcpHostBindings(
           gcpAuthFromTokens(gcp.tokens, gcp.email),
           async () => false,
-          environment,
+          delivered,
         )
       : undefined,
   );
