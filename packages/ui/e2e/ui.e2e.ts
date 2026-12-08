@@ -498,16 +498,21 @@ test("filters the issue's events by environment, with removable chips and a peri
   const events = page.getByRole("region", { name: "Events" });
   const rows = events.locator(".issue-events-table tbody tr");
   await expect(rows).toHaveCount(3);
-  // The issue's events share its message, so the list shows the tags instead.
+  // The issue's events share its message, so the list shows every tag instead: the environment
+  // and release first, then the event's own tags, each with its key in the tooltip.
   await expect(events.locator(".issue-events-table thead th")).toHaveText([
     "Event",
-    "Tags",
     "Received",
+    "Tags",
   ]);
-  await expect(rows.first().locator(".event-tag")).toHaveText([
-    "e2e",
-    "ui-e2e@1.0.0",
-  ]);
+  const tagPills = rows.first().locator(".event-tag");
+  await expect(tagPills.nth(0)).toHaveText("e2e");
+  await expect(tagPills.nth(1)).toHaveText("ui-e2e@1.0.0");
+  expect(await tagPills.count()).toBeGreaterThan(2);
+  await expect(tagPills.nth(2)).not.toHaveAttribute(
+    "title",
+    /^(Environment|Release)$/,
+  );
   await rows.nth(1).locator("td").nth(1).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
   // The modal blocks the page behind it; closing it drops the event, and the filters stay.
@@ -548,8 +553,8 @@ test("filters the issue's events by environment, with removable chips and a peri
     "title",
     "Environment: e2e (the same on every event listed)",
   );
-  await expect(pills.last()).not.toHaveClass(/collapsed/);
-  await expect(pills.last()).toHaveText("ui-e2e@1.0.0");
+  await expect(pills.nth(1)).not.toHaveClass(/collapsed/);
+  await expect(pills.nth(1)).toHaveText("ui-e2e@1.0.0");
   const remove = events.getByRole("button", {
     name: "Remove filter environment:e2e",
   });

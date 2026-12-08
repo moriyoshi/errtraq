@@ -1754,13 +1754,13 @@ button.chip-remove .icon {
   line-height: 1.4;
 }
 
-/* Event, Tags (the rest: the environment and release; the issue's events share its message, so
-   it is not repeated), Received. */
+/* Event, Received, Tags (the rest: the environment, release and the event's tags; the issue's
+   events share its message, so it is not repeated). */
 .issue-events-table th:nth-child(1) {
   width: 8rem;
 }
 
-.issue-events-table th:nth-child(3) {
+.issue-events-table th:nth-child(2) {
   width: 13rem;
 }
 
@@ -1769,7 +1769,7 @@ button.chip-remove .icon {
   min-width: 0;
 }
 
-/* The tags shrink (with an ellipsis) and clip at the cell's content edge, clear of Received. */
+/* The tags shrink (with an ellipsis) and clip at the cell's content edge. */
 .event-tags {
   display: flex;
   align-items: center;

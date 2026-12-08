@@ -33,7 +33,7 @@ import {
   usePermissions,
   useTags,
 } from "../api/queries";
-import type { Issue, IssueStatus } from "../api/schemas";
+import type { ErrtraqEvent, Issue, IssueStatus } from "../api/schemas";
 import { IssueTrend } from "../components/Charts";
 import { ErrorNotice, Level, Loading, Time } from "../components/common";
 import { EventFilterBar } from "../components/EventFilterBar";
@@ -547,7 +547,29 @@ export const issueEventRoute = createRoute({
   component: IssueEvent,
 });
 
-/** An environment or release pill in the events list; `collapsed` shows only an ellipsis. */
+/**
+ * An event's tags for the events list, as the filters name them: the environment and release
+ * first, then the event's own tags in order.
+ */
+function eventTags(
+  event: ErrtraqEvent,
+): { key: string; label: string; value: string }[] {
+  const out: { key: string; label: string; value: string }[] = [];
+  if (event.environment)
+    out.push({
+      key: "environment",
+      label: "Environment",
+      value: event.environment,
+    });
+  if (event.release)
+    out.push({ key: "release", label: "Release", value: event.release });
+  for (const tag of event.tags)
+    if (tag.key !== "environment" && tag.key !== "release" && tag.value)
+      out.push({ key: tag.key, label: tag.key, value: tag.value });
+  return out;
+}
+
+/** A tag pill in the events list, its key in the tooltip; `collapsed` shows only an ellipsis. */
 function EventTag(props: { label: string; value: string; collapsed: boolean }) {
   return (
     <span
@@ -605,13 +627,18 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
   const rows = () => flatten(events.data);
   // A tag the filters pin to one value, shared by every row listed, adds nothing per row: its
   // pills collapse to an ellipsis (the value stays in the tooltip and for screen readers).
-  const uniform = createMemo(() => {
-    const same = (key: "environment" | "release") => {
-      if (!terms().some((t) => t.key === key && !t.negate)) return false;
-      const values = new Set(rows().map((r) => r[key] ?? ""));
-      return values.size === 1 && !values.has("");
-    };
-    return { environment: same("environment"), release: same("release") };
+  const collapsed = createMemo(() => {
+    const keys = new Set<string>();
+    for (const term of terms()) {
+      if (term.negate || keys.has(term.key)) continue;
+      const values = new Set(
+        rows().map(
+          (r) => eventTags(r).find((t) => t.key === term.key)?.value ?? "",
+        ),
+      );
+      if (values.size === 1 && !values.has("")) keys.add(term.key);
+    }
+    return keys;
   });
   const navigate = useNavigate();
   const go = (next: IssueEventsSearch) =>
@@ -762,8 +789,8 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
           <thead ref={head}>
             <tr aria-rowindex={1}>
               <th>Event</th>
-              <th>Tags</th>
               <th>Received</th>
+              <th>Tags</th>
             </tr>
           </thead>
           <tbody>
@@ -806,29 +833,20 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
                     </Link>
                   </td>
                   <td>
-                    <div class="event-tags">
-                      <Show when={event.environment}>
-                        {(env) => (
-                          <EventTag
-                            label="Environment"
-                            value={env()}
-                            collapsed={uniform().environment}
-                          />
-                        )}
-                      </Show>
-                      <Show when={event.release}>
-                        {(release) => (
-                          <EventTag
-                            label="Release"
-                            value={release()}
-                            collapsed={uniform().release}
-                          />
-                        )}
-                      </Show>
-                    </div>
+                    <Time value={event.dateCreated} />
                   </td>
                   <td>
-                    <Time value={event.dateCreated} />
+                    <div class="event-tags">
+                      <For each={eventTags(event)}>
+                        {(tag) => (
+                          <EventTag
+                            label={tag.label}
+                            value={tag.value}
+                            collapsed={collapsed().has(tag.key)}
+                          />
+                        )}
+                      </For>
+                    </div>
                   </td>
                 </tr>
               )}
