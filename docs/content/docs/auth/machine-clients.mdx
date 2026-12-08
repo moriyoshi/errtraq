@@ -536,8 +536,8 @@ id) works the same way. The `tid` claim is part of the issuer already, so a tena
 without `jwksUri`; the client application is then in `azp`.
 
 Two things differ from the other sources. The issuer string ends with a slash and must match exactly (the test
-rejects a token without it), and the key URL is given explicitly because the v1 issuer's discovery endpoint was not
-confirmed. Managed identity tokens are also cached by Azure and reused until close to expiry, so a token can
+rejects a token without it), and the key URL is given explicitly, so no discovery request is needed; the v2 keys URL
+also serves the keys that sign v1 tokens. Managed identity tokens are also cached by Azure and reused until close to expiry, so a token can
 outlive a change to the identity's permissions; there is no way to shorten it from Errtraq.
 
 ### GitHub Actions and GitLab CI
