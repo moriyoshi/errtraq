@@ -74,3 +74,26 @@ describe("alert rule drafts", () => {
     });
   });
 });
+
+describe("lastTriggered", () => {
+  const base = {
+    id: "r2",
+    name: "Seen",
+    conditions: [{ id: COND_NEW }],
+    actions: [{ id: ACTION_NOTIFY, service: "ops" }],
+    frequency: 30,
+  };
+  it("keeps the ISO time of the last firing", () => {
+    const parsed = ruleSchema.parse({
+      ...base,
+      lastTriggered: "2026-12-01T10:00:00.000Z",
+    });
+    expect(parsed.lastTriggered).toBe("2026-12-01T10:00:00.000Z");
+  });
+  it("keeps null (never fired or not recorded) and tolerates absence", () => {
+    expect(
+      ruleSchema.parse({ ...base, lastTriggered: null }).lastTriggered,
+    ).toBeNull();
+    expect(ruleSchema.parse(base).lastTriggered).toBeUndefined();
+  });
+});

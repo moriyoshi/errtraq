@@ -31,6 +31,8 @@ export const ruleSchema = z.looseObject({
   actions: z.array(node),
   frequency: z.number(),
   environment: z.string().nullish(),
+  /** When the rule last fired (ISO 8601); null when it never did or the server did not record it. */
+  lastTriggered: z.string().nullish(),
 });
 export type AlertRule = z.infer<typeof ruleSchema>;
 export type RuleNode = z.infer<typeof node>;

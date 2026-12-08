@@ -23,8 +23,8 @@ Open a project's settings and find **Alert rules**. You need a token with `event
 | Enabled | A disabled rule never fires. |
 
 Filters the form cannot show (tags, releases, several environments, a minimum issue age, a non-contiguous set of levels)
-are listed under "Kept as they are" and are carried through unchanged when you save. Set them through the API. The UI
-does not show `lastTriggered` yet.
+are listed under "Kept as they are" and are carried through unchanged when you save. Set them through the API. Each rule
+in the list shows when it last fired (`lastTriggered`), or "Never" when it has not fired or the time was not recorded.
 
 ## Through the API
 

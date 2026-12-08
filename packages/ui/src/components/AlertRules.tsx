@@ -22,7 +22,7 @@ import {
 } from "../api/alerts";
 import { isApiError } from "../api/errors";
 import { usePermissions } from "../api/queries";
-import { ErrorNotice, Loading, Section } from "./common";
+import { ErrorNotice, Loading, Section, Time } from "./common";
 
 const TRIGGERS: [string, string][] = [
   [COND_NEW, "A new issue is created"],
@@ -361,6 +361,12 @@ export function AlertRules(props: { org: string; project: string }) {
                       .map((a) => String(a.service ?? ""))
                       .join(", ")}
                     ; once per {rule.frequency} min per issue
+                  </div>
+                  <div class="muted small" data-testid="rule-last-triggered">
+                    Last fired:{" "}
+                    <Show when={rule.lastTriggered} fallback="Never">
+                      {(at) => <Time value={at()} />}
+                    </Show>
                   </div>
                   <Show when={writable()}>
                     <div class="rule-actions">
