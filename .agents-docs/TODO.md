@@ -530,3 +530,14 @@ Tested from a fresh project with the published `0.0.0` packages (pnpm 12.14, Nod
 - [x] (done af25a34; the archive page had the same `build/` path; the version sentence was right about the chart directory and now says so plainly) Kubernetes "Build and install" page: `docker buildx build ... build/` names the wrong directory (the build is in `dist/<stack name>`), "The UI is built before `errtraq build`" predates the prebuilt UI package, and "it has its own version and `appVersion`" contradicts the chart being published at the packages' version.
 - [x] (done af25a34: the mascot as `/favicon.svg`) The UI has no favicon: `/favicon.ico` is 404 and the shell has no `<link rel="icon">`.
 
+## Release 0.0.0 real-AWS findings (2026-12-08, `.agents-docs/RELEASE_AWS_E2E_RUN_PLAN.md`)
+
+Both runs passed (Lambda with the CloudFront UI; the published chart on a temporary EKS cluster). Gaps found:
+
+- [ ] AWS docs have no teardown page. A stack at the default `protection: "production"` cannot be destroyed (the store's metadata item has `prevent_destroy`), and the docs do not say to use `disposable` for a trial or how to retire a production stack.
+- [ ] Switching an existing DynamoDB store from `production` to `disposable` fails: the new `store_disposable_metadata` item's create hits `ConditionalCheckFailedException` because the production item (same key) exists, and the production resource's `prevent_destroy` blocks the plan unless it is removed from state first. Make the switch work (a `moved` block between the two, or one resource with the guard expressed differently) and test it.
+- [ ] Kubernetes quick start: with the default `bootstrap.hook: true` the bootstrap runs as a pre-install hook, before the quick-start Postgres, Valkey and NATS exist. Run B (and the local lane) used `bootstrap.hook: false`; verify whether a fresh quick-start install with the hook fails, and if so set it in `quickstart.values.yaml` and say so on the Kubernetes overview.
+- [ ] Kubernetes bootstrap reports `secretCreated: true` without saying where the DSN went; Run B read it through the API key list. Document where the DSN is (and log its location without the value).
+- [ ] The generated Kubernetes `README.md` installs from `oci://<registry>/errtraq --version <chart version>`: print `oci://ghcr.io/moriyoshi/charts/errtraq` and the CLI's own version.
+- [ ] Direct `errtraq bootstrap` on AWS fails with "Missing deployed binding ERRTRAQ_STORE_TABLE" until the binding names are exported by hand; consider reading them from the generated root's Terraform outputs (or print which values to export and where to find them).
+
