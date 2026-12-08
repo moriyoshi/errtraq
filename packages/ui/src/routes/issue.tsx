@@ -688,6 +688,74 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
   );
   const shown = createMemo(() => rows().slice(win().start, win().end));
 
+  // The Tags column is as wide as the widest loaded row's pills, so none is cut off; the list
+  // scrolls sideways when the panel is narrower. The text is measured rather than the rendered
+  // rows, so the width does not change as rows scroll in and out of the window.
+  const [pill, setPill] = createSignal<{
+    font: string;
+    /** Padding and border of a pill. */
+    inset: number;
+    /** A short value's pill is drawn at this width (a collapsed one is not). */
+    min: number;
+    gap: number;
+    /** Horizontal padding of the cell. */
+    cell: number;
+  }>();
+  const measurePill = () => {
+    const tag = scroller.querySelector(
+      ".event-tags .event-tag:not(.collapsed)",
+    );
+    const cell = tag?.closest("td");
+    if (!tag?.parentElement || !cell) return;
+    const style = getComputedStyle(tag);
+    const px = (v: string) => Number.parseFloat(v) || 0;
+    const cellStyle = getComputedStyle(cell);
+    setPill({
+      font: `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
+      inset:
+        px(style.paddingLeft) +
+        px(style.paddingRight) +
+        px(style.borderLeftWidth) +
+        px(style.borderRightWidth),
+      min: px(style.minWidth),
+      gap: px(getComputedStyle(tag.parentElement).columnGap),
+      cell: px(cellStyle.paddingLeft) + px(cellStyle.paddingRight),
+    });
+  };
+  createEffect(() => {
+    if (shown().length && !pill()) measurePill();
+  });
+  // A web font that loads after the first measure changes the text widths.
+  onMount(() => void document.fonts?.ready.then(measurePill));
+  const tagsWidth = createMemo(() => {
+    const metrics = pill();
+    if (!metrics) return undefined;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return undefined;
+    context.font = metrics.font;
+    const widths = new Map<string, number>();
+    const textWidth = (text: string) => {
+      let width = widths.get(text);
+      if (width === undefined) {
+        width = context.measureText(text).width;
+        widths.set(text, width);
+      }
+      return width;
+    };
+    let widest = 0;
+    for (const row of rows()) {
+      const tags = eventTags(row);
+      let width = Math.max(0, tags.length - 1) * metrics.gap;
+      for (const tag of tags)
+        width += collapsed().has(tag.key)
+          ? metrics.inset + textWidth("…")
+          : Math.max(metrics.min, metrics.inset + textWidth(tag.value));
+      widest = Math.max(widest, width);
+    }
+    // Rounding up, with a pixel to spare for subpixel text.
+    return Math.ceil(widest + metrics.cell) + 1;
+  });
+
   // Fetch the next page when the window nears the end of the loaded rows. A filter can make a
   // page short or empty with a cursor that continues, so this keeps going on its own until the
   // viewport fills or the cursor ends; a user scroll (or "Keep searching") restarts the count.
@@ -784,6 +852,11 @@ function IssueEvents(props: { stats?: Issue["stats"] }) {
       >
         <table
           class="table events-table issue-events-table"
+          style={
+            tagsWidth() === undefined
+              ? undefined
+              : { "--tags-width": `${tagsWidth()}px` }
+          }
           aria-rowcount={events.hasNextPage ? -1 : rows().length + 1}
         >
           <thead ref={head}>

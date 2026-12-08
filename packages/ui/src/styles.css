@@ -1685,9 +1685,11 @@ button.chip-remove .icon {
  * The virtualized list: every row is one line of a fixed height (EVENT_ROW_HEIGHT in issue.tsx),
  * so the spacer rows can stand in for the rows that are not rendered.
  */
+/* `--tags-width` is the widest loaded row's pills (measured in issue.tsx): the table grows past
+   the panel to show every pill whole, and the scroller scrolls it sideways. */
 .issue-events-table {
   table-layout: fixed;
-  min-width: 34rem;
+  min-width: max(34rem, calc(21rem + var(--tags-width, 0px)));
 }
 
 /* The project's events: the same fixed rows, windowed against the page; `.scroll-x` scrolls it
@@ -1762,6 +1764,12 @@ button.chip-remove .icon {
 
 .issue-events-table th:nth-child(2) {
   width: 13rem;
+}
+
+/* The column fits every pill, so they keep their full width. */
+.issue-events-table .event-tag {
+  flex: none;
+  max-width: none;
 }
 
 /* A pill whose value every listed event shares (the filters pin it) shrinks to an ellipsis. */

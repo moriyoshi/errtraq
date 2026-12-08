@@ -513,6 +513,18 @@ test("filters the issue's events by environment, with removable chips and a peri
     "title",
     /^(Environment|Release)$/,
   );
+  // The Tags column fits every pill whole; the list scrolls sideways instead of cutting them off.
+  await expect
+    .poll(() =>
+      events
+        .locator(
+          ".issue-events-table .event-tags, .issue-events-table .event-tag",
+        )
+        .evaluateAll(
+          (all) => all.filter((e) => e.scrollWidth > e.clientWidth).length,
+        ),
+    )
+    .toBe(0);
   await rows.nth(1).locator("td").nth(1).click();
   await expect(page).toHaveURL(/[?&]event=[0-9a-f]{32}$/);
   // The modal blocks the page behind it; closing it drops the event, and the filters stay.
