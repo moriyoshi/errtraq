@@ -1089,10 +1089,13 @@ button.provider-signin {
   margin-bottom: 0.5rem;
 }
 
+/* A fieldset's flex line does not take its min-height: the label carries the bar's height, so
+   the line is as tall with the actions shown as without and the label stays put. */
 .select-all {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  min-height: 2.5rem;
 }
 
 .header-tools {

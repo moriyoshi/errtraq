@@ -61,8 +61,12 @@ test("bulk resolve of two issues, then unresolve them again", async ({
   await expect(rows).toHaveCount(2);
   // No bar actions until something is selected.
   await expect(page.getByRole("button", { name: "Resolve" })).toHaveCount(0);
-  await page.getByLabel("Select all 2 loaded").check();
+  const selectAll = page.getByLabel("Select all 2 loaded");
+  const before = await selectAll.boundingBox();
+  await selectAll.check();
   await expect(page.getByText("2 selected")).toBeVisible();
+  // The actions appearing beside it do not move the checkbox.
+  expect((await selectAll.boundingBox())?.y).toBe(before?.y);
   await page.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(page.getByText("No unresolved issues.")).toBeVisible();
   await page.getByRole("tab", { name: "resolved", exact: true }).click();
