@@ -112,4 +112,76 @@ describe("Secret Manager source", () => {
       });
     }
   });
+  it("says why a read failed, never echoing the secret", async () => {
+    const canary = "CANARY-secret-value-9f3";
+    const reasonOf = async (
+      source: ReturnType<typeof createSecretManagerSource>,
+    ) => {
+      const error = await source.read(id).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SecretReadError);
+      const message = (error as Error).message;
+      expect(message).not.toContain(canary);
+      expect(message).not.toContain(id);
+      return message;
+    };
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens,
+          fetch: (async () =>
+            new Response(canary, { status: 503 })) as typeof fetch,
+        }),
+      ),
+    ).toContain("HTTP status 503");
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens,
+          fetch: (async () =>
+            Response.json({
+              payload: { data: btoa("\xff\xfe") },
+            })) as typeof fetch,
+        }),
+      ),
+    ).toContain("invalid UTF-8");
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens,
+          fetch: (async () => Response.json({})) as typeof fetch,
+        }),
+      ),
+    ).toContain("missing payload");
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens,
+          fetch: (async () => {
+            throw new TypeError(`fetch failed ${canary}`);
+          }) as typeof fetch,
+        }),
+      ),
+    ).toContain("network failure");
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens,
+          fetch: (async () => {
+            throw new DOMException(canary, "TimeoutError");
+          }) as typeof fetch,
+        }),
+      ),
+    ).toContain("timed out");
+    expect(
+      await reasonOf(
+        createSecretManagerSource({
+          tokens: {
+            getAccessToken: async () => {
+              throw new Error(canary);
+            },
+          },
+        }),
+      ),
+    ).toContain("access token");
+  });
 });

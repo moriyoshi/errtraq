@@ -4,8 +4,11 @@ import { SECRET_BINDING_NAME } from "./stack.js";
 /** Errors never contain the identifier or the secret value. */
 export class SecretReadError extends Error {
   override name = "SecretReadError";
-  constructor(readonly providerCode?: string) {
-    super("Unable to read Worker secret");
+  constructor(
+    readonly providerCode?: string,
+    readonly reason?: string,
+  ) {
+    super(`Unable to read Worker secret${reason ? `: ${reason}` : ""}`);
   }
 }
 /**
@@ -20,12 +23,16 @@ export function createWorkerSecretSource(
   return {
     async read(identifier) {
       if (!SECRET_BINDING_NAME.test(identifier))
-        throw new SecretReadError("InvalidIdentifier");
+        throw new SecretReadError("InvalidIdentifier", "invalid binding name");
       const value = Object.hasOwn(env, identifier)
         ? env[identifier]
         : undefined;
-      if (typeof value !== "string" || value.length === 0)
-        throw new SecretReadError("Missing");
+      if (value === undefined)
+        throw new SecretReadError("Missing", "binding is not set");
+      if (typeof value !== "string")
+        throw new SecretReadError("Missing", "binding is not a secret_text");
+      if (value.length === 0)
+        throw new SecretReadError("Missing", "binding is empty");
       return value;
     },
   };

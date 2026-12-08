@@ -116,6 +116,10 @@ export class NotifierService {
         } catch (error) {
           this.options.logger.error("Alert delivery failed", {
             error: error instanceof Error ? error.name : "unknown",
+            // SecretReadError messages are built from fixed phrases and never carry a value.
+            ...(error instanceof Error && error.name === "SecretReadError"
+              ? { reason: error.message }
+              : {}),
           });
           return { deliveryId: delivery.id, action: "retry" };
         }

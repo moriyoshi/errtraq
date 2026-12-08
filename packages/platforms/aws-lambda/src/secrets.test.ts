@@ -104,4 +104,39 @@ describe("Secrets Manager source", () => {
       ),
     ).toBe("admin");
   });
+  it("says why a read failed, never echoing the secret", async () => {
+    const canary = "CANARY-secret-value-9f3";
+    const reasonOf = async (fetcher: typeof fetch) => {
+      const error = await createSecretsManagerSource({
+        environment,
+        fetch: fetcher,
+      })
+        .read(arn)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SecretReadError);
+      const message = (error as Error).message;
+      expect(message).not.toContain(canary);
+      expect(message).not.toContain(arn);
+      return message;
+    };
+    const denied = await reasonOf((async () =>
+      Response.json(
+        { __type: "AccessDeniedException", message: canary },
+        { status: 400 },
+      )) as typeof fetch);
+    expect(denied).toContain("HTTP status 400");
+    expect(denied).toContain("AccessDeniedException");
+    expect(
+      await reasonOf((async () =>
+        Response.json({ SecretBinary: "//8=" })) as typeof fetch),
+    ).toContain("invalid UTF-8");
+    expect(
+      await reasonOf((async () => Response.json({})) as typeof fetch),
+    ).toContain("missing payload");
+    expect(
+      await reasonOf((async () => {
+        throw new TypeError(`fetch failed ${canary}`);
+      }) as typeof fetch),
+    ).toContain("network failure");
+  }, 30_000);
 });

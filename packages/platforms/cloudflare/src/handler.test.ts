@@ -80,6 +80,24 @@ describe("secret source", () => {
     await expect(source.read("MISSING")).rejects.toThrow(
       "Unable to read Worker secret",
     );
+    // The reason says what is wrong with the binding, never its value.
+    const canary = "CANARY-secret-value-9f3";
+    const reasons = new Map<string, string>([
+      ["MISSING", "binding is not set"],
+      ["EMPTY", "binding is empty"],
+      ["DB", "not a secret_text"],
+      ["bad name", "invalid binding name"],
+    ]);
+    const reasoned = createWorkerSecretSource({
+      PEPPER: canary,
+      EMPTY: "",
+      DB: { canary },
+    });
+    for (const [name, reason] of reasons) {
+      const error = await reasoned.read(name).catch((e: unknown) => e);
+      expect((error as Error).message).toContain(reason);
+      expect((error as Error).message).not.toContain(canary);
+    }
   });
 });
 describe("bootstrap worker", () => {
