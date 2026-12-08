@@ -1,12 +1,9 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home";
-import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import mascot from "@/assets/mascot.svg";
 import { Wordmark } from "@/components/wordmark";
 import { demoLink, demoUrl } from "@/lib/demo";
-
-export const metadata: Metadata = { title: "Documentation" };
 
 const guides = [
   {
