@@ -3,7 +3,8 @@ title: Upload sourcemaps
 description: Upload JavaScript sourcemaps and create releases with sentry-cli.
 ---
 
-Errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the `event:write` scope:
+Errtraq implements the artifact bundle flow of `sentry-cli` (debug IDs). Use a JWT with the `release:write` scope,
+which reaches releases and uploads only, or `event:write`, which includes it.
 `errtraq dev` prints one, a deployed stack uses `errtraq token mint` (see [signing in](/docs/auth)), and CI can use its
 provider's OIDC token (see [CI](/docs/auth/ci)).
 
@@ -18,6 +19,20 @@ sentry-cli deploys new --release "$VERSION" -e production
 
 Bundles must carry debug IDs, so run `inject` first. Legacy release-file uploads, commits and refs are rejected with a
 clear error. Bundles are limited to 32 MiB.
+
+## Delete or replace a bundle
+
+A debug ID belongs to one bundle per project, so an upload that shares debug IDs with a different bundle is refused;
+the error names that bundle. To replace it, delete it, then upload again. The `bundleId` is the bundle's checksum, as
+the artifact bundle listing shows it:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" \
+  "$SENTRY_URL/api/0/projects/$SENTRY_ORG/$SENTRY_PROJECT/files/artifact-bundles/?bundleId=<bundleId>"
+```
+
+The route is Sentry's and answers 204, also for a `bundleId` that names no bundle; a bundle still being uploaded
+answers 409. Between the delete and the new upload, events whose debug IDs the deleted bundle held are not symbolicated.
 
 ## Symbolication
 

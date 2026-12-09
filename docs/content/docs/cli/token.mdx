@@ -28,7 +28,7 @@ Prints an Errtraq-signed JWT for the stack's `errtraq` issuer. Only the token go
 | `--org <slug>` | string | required | Organization slug (the `org` claim). |
 | `--key <file>` | path | none | The private JWK file; it must not be readable by others. |
 | `--signer <spec>` | KMS spec | none | A KMS key instead of a file. Give exactly one of `--key` and `--signer`. |
-| `--scope <scope>` | scope | `event:read`, `event:write` | One of `event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`. Only `event:read` implies another scope (`org:read` and `project:read`); the erasure and alerts scopes are never implied. |
+| `--scope <scope>` | scope | `event:read`, `event:write` | One of `event:read`, `event:write`, `org:read`, `project:read`, `release:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`. `event:read` implies `org:read` and `project:read`, and `event:write` implies `release:write`; the erasure and alerts scopes are never implied. |
 | `--ttl <duration>` | `30m`, `12h`, `7d` or seconds | 1 hour | Lifetime. At least 60 seconds, and capped by the issuer's `maxLifetimeSec`. |
 | `--subject <name>` | string | `errtraq` | The `sub` claim. |
 

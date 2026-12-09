@@ -5,7 +5,8 @@ description: Upload sourcemaps from GitHub Actions or GitLab CI with the provide
 
 CI jobs can sign in with the token their provider issues, so no long-lived secret is stored. Add an issuer with the
 provider's preset, grant the repository or project an organization and scopes, and pass the job's token to
-`sentry-cli` as `SENTRY_AUTH_TOKEN`. `sentry-cli` sends it as `Authorization: Bearer <token>` unchanged on every
+`sentry-cli` as `SENTRY_AUTH_TOKEN`. The `release:write` scope in the examples reaches releases, deploys and sourcemap
+uploads and nothing else; `event:write` would also do, with access to issues. `sentry-cli` sends it as `Authorization: Bearer <token>` unchanged on every
 request, chunk uploads included (it forces the same header on the upload URL the server returns). The token is checked
 on each request, so fetch it right before the upload and keep the upload shorter than its lifetime.
 
@@ -17,7 +18,7 @@ on each request, so fetch it right before the upload and keep the upload shorter
   // Required: there is no default audience. Use the origin of your errtraq API.
   audience: "https://errtraq.example.com",
   grants: [
-    { claim: "repository", value: "acme/web", org: "my-org", scopes: ["event:read", "event:write"] },
+    { claim: "repository", value: "acme/web", org: "my-org", scopes: ["release:write"] },
     // Other claims that work: repository_owner, ref, environment, workflow_ref, job_workflow_ref.
   ],
 }
@@ -27,7 +28,7 @@ The preset fixes the issuer to `https://token.actions.githubusercontent.com` (fo
 reads keys by discovery and accepts RS256. Any workflow in a granted repository can obtain a token for your audience. To restrict to a branch or environment, require both facts in one grant with `all`:
 
 ```ts
-{ claim: "repository", value: "acme/web", all: [{ claim: "ref", value: "refs/heads/main" }], org: "my-org", scopes: ["event:read", "event:write"] }
+{ claim: "repository", value: "acme/web", all: [{ claim: "ref", value: "refs/heads/main" }], org: "my-org", scopes: ["release:write"] }
 ```
 
 Granting on `sub` (`repo:acme/web:ref:refs/heads/main`, `repo:acme/web:environment:production`) is an alternative that
@@ -62,7 +63,7 @@ with `algorithms` and `jwksUri`.
   issuer: "https://gitlab.com", // or your self-managed instance URL
   audience: "https://errtraq.example.com",
   grants: [
-    { claim: "project_path", value: "acme/web", org: "my-org", scopes: ["event:read", "event:write"] },
+    { claim: "project_path", value: "acme/web", org: "my-org", scopes: ["release:write"] },
     // Others: namespace_path, ref, ref_type, ref_protected, environment.
   ],
 }

@@ -77,6 +77,7 @@ describe("scope implication table", () => {
   it("lets event:read satisfy the new reads and nothing else", () => {
     expect(SCOPE_IMPLICATIONS).toEqual({
       "event:read": ["org:read", "project:read"],
+      "event:write": ["release:write"],
     });
     for (const scope of NEW_SCOPES) {
       expect(scopeSatisfied(["event:read"], scope)).toBe(true);
@@ -143,10 +144,12 @@ describe("API scope requirements", () => {
     ])
       expect(await status(path, ["event:read"]), path).toBe(200);
   });
-  it("still refuses a write-only token any read, as before", async () => {
+  it("still refuses a write-only token any read outside the release surface", async () => {
     const { status } = await setup();
-    for (const [path] of METADATA_READS)
+    // whoami is a release-surface read (sentry-cli checks a CI token with it).
+    for (const [path] of METADATA_READS.filter(([p]) => p !== "/api/0/"))
       expect(await status(path, ["event:write"]), path).toBe(403);
+    expect(await status("/api/0/", ["event:write"])).toBe(200);
     expect(
       await status("/api/0/projects/org/project/issues", ["event:write"]),
     ).toBe(403);
@@ -170,6 +173,54 @@ describe("API scope requirements", () => {
     expect(
       await status("/api/0/projects/org/project/rules", ["event:read"]),
     ).not.toBe(200);
+  });
+  it("lets a release:write token reach the release surface and nothing else", async () => {
+    const { status } = await setup();
+    const json = { "content-type": "application/json" };
+    expect(await status("/api/0/", ["release:write"])).toBe(200);
+    for (const path of [
+      "/api/0/organizations/org/releases",
+      "/api/0/organizations/org/releases/",
+      "/api/0/projects/org/project/releases",
+    ])
+      expect(await status(path, ["release:write"]), path).toBe(200);
+    expect(
+      await status("/api/0/organizations/org/releases/", ["release:write"], {
+        method: "POST",
+        body: JSON.stringify({ version: "1.0.0", projects: ["project"] }),
+        headers: json,
+      }),
+    ).toBe(201);
+    expect(
+      await status(
+        "/api/0/projects/org/project/artifact-bundles/?query=1.0.0",
+        ["release:write"],
+      ),
+    ).toBe(200);
+    // Not configured here, but past the scope check.
+    expect(
+      await status("/api/0/organizations/org/chunk-upload/", ["release:write"]),
+    ).toBe(501);
+    for (const path of EVENT_READS.filter(
+      (p) => !/releases|chunk-upload/.test(p),
+    ))
+      expect(await status(path, ["release:write"]), path).toBe(403);
+    for (const [path] of METADATA_READS.filter(([p]) => p !== "/api/0/"))
+      expect(await status(path, ["release:write"]), path).toBe(403);
+    expect(
+      await status("/api/0/projects/org/project/issues", ["release:write"], {
+        method: "PUT",
+        body: "{}",
+        headers: json,
+      }),
+    ).toBe(403);
+    expect(
+      await status("/api/0/projects/org/project/rules", ["release:write"], {
+        method: "POST",
+        body: "{}",
+        headers: json,
+      }),
+    ).toBe(403);
   });
   it("refuses an errtraq JWT naming an unknown scope", async () => {
     const { status } = await setup();

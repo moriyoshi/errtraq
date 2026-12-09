@@ -959,3 +959,27 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   unchanged, and old code stops at the shared version 12 anyway.
 - Verified: store-sql unit tests, `ERRTRAQ_D1=1` (122), `test:d1-proof` (15), `test:postgres` (94), `test:mysql` on
   8.4 and LTS (157 each), each with an upgrade-from-11 case. Not measured: the table rewrite on a large D1 (TODO).
+
+## 2026-12-09 — Release scope and bundle delete (release uploads step 1)
+
+- Owner direction: a separate endpoint for bundle management with the source map upload, and `event:write` keeps
+  covering uploads. Step 1 (this entry) adds the scope and the delete on the existing API; step 2, an optional
+  `release` role on its own host, is in TODO. Plan: `.agents-docs/RELEASE_UPLOAD_PLAN.md`.
+- `release:write` joins `API_SCOPES`; `SCOPE_IMPLICATIONS["event:write"] = ["release:write"]`. The api middleware
+  classifies the release surface by path (`RELEASE_SURFACE` in `http/src/api.ts`): writes there need `release:write`,
+  reads `event:read` or `release:write`, and whoami accepts `release:write`. Side effect, intended: an
+  `event:write`-only token can now read the release surface and whoami (it could upload chunks but not GET the
+  chunk-upload options before, so sentry-cli needed `event:read` too).
+- Sentry's route (read from getsentry/sentry `ArtifactBundlesEndpoint`; the URL pattern itself came from a truncated
+  read of `urls.py`): `DELETE /api/0/projects/{org}/{project}/files/artifact-bundles/?bundleId=`, 204 also when no bundle
+  matches, 404 for a missing `bundleId`; Sentry wants `project:admin` or `project:releases` for it. Errtraq's
+  `bundleId` is the checksum; a malformed one is a 404, a pending bundle a 409.
+- `ReleaseRepo.deleteBundle` already existed in every store with contract tests but had no caller. The API role's grants
+  already covered it on DynamoDB (`metadata-delete` on `BUNDLE|*`, `DEBUG|*`), Firestore and blob `delete`; only the SQL
+  per-role matrix lacked DELETE on `bundles` and `bundle_debug_ids` (added; the Postgres role lane now deletes a bundle
+  as the API user).
+- Overlap on assembly now names the owning bundle and the delete route (checked up front on the first debug ID, and by
+  looking up owners when `putBundleDebugIds` conflicts). The up-front check also avoids leaving a pending row for the
+  cleanup job.
+- Verified: gate (typecheck, lint 5 warnings, `pnpm test` 5901, layering, exports, docs build), `test:postgres` 94,
+  `test:mysql` 157 on both versions.

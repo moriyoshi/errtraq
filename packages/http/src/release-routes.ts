@@ -1,8 +1,10 @@
 import {
   type ActiveStore,
+  type ArtifactBundleId,
   type ArtifactBundleService,
   type BlobStore,
   type Clock,
+  ConflictError,
   type Cursor,
   deploysBlobKey,
   ensureRelease,
@@ -58,8 +60,11 @@ export function addReleaseRoutes(
   },
 ): void {
   const { store, clock, ids, blobs, bundles } = options;
-  const bad = (c: C, detail: string, status: 400 | 404 | 413 | 501 = 400) =>
-    c.json({ detail }, status);
+  const bad = (
+    c: C,
+    detail: string,
+    status: 400 | 404 | 409 | 413 | 501 = 400,
+  ) => c.json({ detail }, status);
 
   async function orgOf(c: C): Promise<Org | null> {
     const token = c.get("token");
@@ -531,6 +536,29 @@ export function addReleaseRoutes(
             errtraq: { debugIdCount: b.manifest.debugIdCount },
           })),
       );
+    }),
+  );
+
+  // Delete one bundle, in the shape of Sentry's `ArtifactBundlesEndpoint` DELETE: the bundle is
+  // named by `bundleId` (here its checksum), and an id that names no bundle is a 204 like a
+  // deleted one. A bundle still being uploaded is a 409. Replacing a bundle is this, then an upload.
+  app.delete(
+    "/api/0/projects/:org/:project/files/artifact-bundles",
+    proj(async (c, _org, project) => {
+      if (!bundles) return bad(c, "Artifact uploads are not configured", 501);
+      const bundleId = c.req.query("bundleId") ?? "";
+      if (!isSha1(bundleId))
+        return bad(c, `Supplied an invalid bundleId ${bundleId}`, 404);
+      try {
+        await bundles.deleteBundle(
+          (project as Project).id,
+          bundleId as ArtifactBundleId,
+        );
+      } catch (error) {
+        if (error instanceof ConflictError) return bad(c, error.message, 409);
+        throw error;
+      }
+      return c.body(null, 204);
     }),
   );
 

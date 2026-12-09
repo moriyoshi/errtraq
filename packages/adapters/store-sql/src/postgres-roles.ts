@@ -27,6 +27,7 @@ const SELECT_UPDATE = ["select", "update"] as const;
 const SELECT_INSERT = ["select", "insert"] as const;
 const SELECT_DELETE = ["select", "delete"] as const;
 const SELECT_UPDATE_DELETE = ["select", "update", "delete"] as const;
+const SELECT_INSERT_DELETE = ["select", "insert", "delete"] as const;
 /**
  * What the erasure worker and the archive lease take, wherever the worker is hosted (the `cron`
  * role without an archive, the `archive` role with one): the project, the latest-event pointer
@@ -108,9 +109,9 @@ const STATIC_PRIVILEGES: Readonly<
  * `event-query.ts`). `projects` needs INSERT as well as UPDATE because `projects.put` (alert
  * rules) is an upsert (`insert ... on conflict do update`), which Postgres authorizes as both;
  * the same holds for `releases.put`. `archive_states` is read only by the federated event query of
- * a stack that has an archive. No delete: nothing in the API deletes a row (`deleteBundle` has no
- * caller outside the contract suite). `erasures` is S I: the request is created by the API,
- * advanced by the worker.
+ * a stack that has an archive. The only deletes are an artifact bundle's row and debug-ID markers
+ * (`DELETE .../files/artifact-bundles`, `ReleaseRepo.deleteBundle`). `erasures` is S I: the request
+ * is created by the API, advanced by the worker.
  */
 const API_PRIVILEGES: TablePrivileges = {
   orgs: SELECT,
@@ -122,8 +123,8 @@ const API_PRIVILEGES: TablePrivileges = {
   issue_tag_counts: SELECT,
   issue_tag_totals: SELECT,
   releases: WRITE_ROWS,
-  bundles: WRITE_ROWS,
-  bundle_debug_ids: SELECT_INSERT,
+  bundles: FULL,
+  bundle_debug_ids: SELECT_INSERT_DELETE,
   erasures: SELECT_INSERT,
   // The durable KV facet: the API writes the erasure suppression list (and sweeps expired rows).
   kv_entries: FULL,

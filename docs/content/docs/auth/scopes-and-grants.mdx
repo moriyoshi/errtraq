@@ -16,14 +16,16 @@ Anything else is refused when the stack is validated or the token is checked.
 | `org:read` | The organization list and detail (`/api/0/organizations`, `/api/0/organizations/{org}`), and `GET /api/0/`. |
 | `project:read` | The project list and detail of the organization (`/api/0/organizations/{org}/projects`, `/api/0/projects/{org}/{project}`), and `GET /api/0/`. |
 | `event:read` | Every other read: issues, events, tags, DSN keys, releases and artifact bundles. It also grants `org:read` and `project:read`. |
-| `event:write` | Writes: issue updates, release and sourcemap uploads. Nothing is read with it alone. |
+| `event:write` | Writes: issue updates, releases, deploys, sourcemap uploads and bundle deletes. It also grants `release:write`, so with it alone the release reads and `GET /api/0/` work too, and nothing else is read. |
+| `release:write` | The release surface only, for CI: releases and deploys (read and write), chunk upload, bundle assembly, the artifact bundle listing and bundle deletion, and `GET /api/0/`. Nothing else, issues and events included. |
 | `erasure:read`, `erasure:write` | The erasure requests API, on top of `event:read` / `event:write`. Never implied by another scope. |
 | `alerts:read`, `alerts:write` | The alert rules API ([alert rules](/docs/alerts/rules#through-the-api)), on top of `event:read` / `event:write`. Never implied by another scope. |
 
 Rules that hold everywhere:
 
-- Only `event:read` implies other scopes (`org:read` and `project:read`). A token with only `org:read` and/or
-  `project:read` reaches just those metadata reads and gets 403 on everything else.
+- Two scopes imply others: `event:read` implies `org:read` and `project:read`, and `event:write` implies
+  `release:write`. A token with only `org:read` and/or `project:read` reaches just those metadata reads and gets 403 on
+  everything else.
 - Scopes are explicit. Client ceilings and sign-in rules must name at least one scope, and `erasure:*` and `alerts:*`
   apply only when named.
 - A token that names a scope an older deployment does not know is refused by that deployment. Update every deployment
@@ -31,7 +33,8 @@ Rules that hold everywhere:
 - A token with no organization or no known scope reaches nothing.
 
 - The erasure and alerts scopes are checked in addition to the generic ones, not instead. Every `/api/0/*` request first
-  needs `event:read` (any GET outside the metadata reads) or `event:write` (any write); the erasure and alert routes then
+  needs `event:read` (any GET outside the metadata reads and the release surface) or `event:write` (any write outside the
+  release surface, where `release:write` is asked instead); the erasure and alert routes then
   check their own scope (`alerts:read` for reading rules, `alerts:write` for creating, replacing and deleting them). So a
   token that manages alert rules carries `event:read`, `event:write`, `alerts:read` and `alerts:write`.
 
@@ -79,7 +82,7 @@ grants: [
     claim: "repository", value: "acme/web",
     all: [{ claim: "ref", value: "refs/heads/main" }],
     org: "my-org",
-    scopes: ["event:write"],
+    scopes: ["release:write"],
   },
 ],
 ```

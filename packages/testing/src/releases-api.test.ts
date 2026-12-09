@@ -40,7 +40,7 @@ function bundle(
   return out;
 }
 
-type Token = "secret" | "read" | "other";
+type Token = "secret" | "read" | "other" | "ci";
 async function setup(
   limits?: Parameters<typeof createApiApp>[0]["chunkUpload"],
   options: { ticking?: boolean } = {},
@@ -78,6 +78,7 @@ async function setup(
     secret: await ta.headers("org", ["event:read", "event:write"]),
     read: await ta.headers("org", ["event:read"]),
     other: await ta.headers("other", ["event:read", "event:write"]),
+    ci: await ta.headers("org", ["release:write"]),
   };
   const blobs = new MemoryBlobStore();
   const app = createApiApp({
@@ -379,6 +380,87 @@ describe("chunk upload and artifact bundle assembly", () => {
     await t.upload(overlap.chunks);
     const r = await (await t.assemble(overlap)).json();
     expect(r.state).toBe("error");
+    expect(r.detail).toContain(`Bundle ${first.checksum} already serves`);
+    expect(r.detail).toContain(
+      `files/artifact-bundles/?bundleId=${first.checksum}`,
+    );
+  });
+
+  it("deletes a bundle with release:write, frees its debug IDs and files, and lets a replacement in", async () => {
+    const t = await setup();
+    const remove = (id: string, token: Token = "ci") =>
+      t.call(
+        `/api/0/projects/org/project/files/artifact-bundles/?bundleId=${id}`,
+        { method: "DELETE", token },
+      );
+    const first = await t.describeBundle(bundle([ID_A, ID_B]));
+    // A release:write token alone uploads (chunk options, chunks, assembly).
+    expect(
+      (await t.call("/api/0/organizations/org/chunk-upload/", { token: "ci" }))
+        .status,
+    ).toBe(200);
+    expect((await t.upload(first.chunks, { token: "ci" })).status).toBe(200);
+    expect(
+      (await (await t.assemble(first, { version: "v1" }, "org", "ci")).json())
+        .state,
+    ).toBe("ok");
+    const stored = await t.store.releases.getBundle(
+      t.a.project,
+      first.checksum as never,
+    );
+    if (!stored) throw new Error("bundle not stored");
+    expect(await t.blobs.head(stored.blobKey)).not.toBeNull();
+    // A replacement sharing debug IDs is refused until the old bundle goes.
+    const replacement = await t.describeBundle(bundle([ID_A]));
+    await t.upload(replacement.chunks);
+    expect((await (await t.assemble(replacement)).json()).state).toBe("error");
+
+    expect((await remove(first.checksum, "read")).status).toBe(403);
+    expect((await remove(first.checksum, "other")).status).toBe(404);
+    expect((await remove("not-a-bundle")).status).toBe(404);
+    expect((await remove(first.checksum)).status).toBe(204);
+    expect(
+      await t.store.releases.getBundle(t.a.project, first.checksum as never),
+    ).toBeNull();
+    expect(await t.store.releases.findBundleByDebugId(t.a.project, ID_B)).toBe(
+      null,
+    );
+    expect(await t.blobs.head(stored.blobKey)).toBeNull();
+    expect(await t.blobs.head(stored.manifest.blobKey)).toBeNull();
+    const listed = await t.call(
+      "/api/0/projects/org/project/artifact-bundles/?query=v1",
+      { token: "ci" },
+    );
+    expect(await listed.json()).toEqual([]);
+    // Deleting again, or an id that names no bundle, is a 204 as in Sentry.
+    expect((await remove(first.checksum)).status).toBe(204);
+    expect((await remove("0".repeat(40))).status).toBe(204);
+    // event:write still covers it.
+    await t.upload(replacement.chunks);
+    expect((await (await t.assemble(replacement)).json()).state).toBe("ok");
+    expect((await remove(replacement.checksum, "secret")).status).toBe(204);
+  });
+
+  it("refuses to delete a bundle that is still being uploaded", async () => {
+    const t = await setup();
+    const id = "a".repeat(40);
+    await t.store.releases.beginBundle(
+      {
+        id: id as never,
+        projectId: t.a.project,
+        releaseId: "unreleased" as never,
+        blobKey: `artifacts/bundles/${t.a.project}/${id}`,
+        state: "pending",
+        manifest: { blobKey: "m", digest: "d", debugIdCount: 1 },
+        pendingExpiresAt: t.clock.now(),
+      },
+      { blobKey: "m", digest: "d", debugIdCount: 1 },
+    );
+    const res = await t.call(
+      `/api/0/projects/org/project/files/artifact-bundles/?bundleId=${id}`,
+      { method: "DELETE", token: "ci" },
+    );
+    expect(res.status).toBe(409);
   });
 
   it("converges two interleaved first assemblies of the same bundle", async () => {

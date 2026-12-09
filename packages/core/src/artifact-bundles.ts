@@ -323,6 +323,27 @@ export class ArtifactBundleService {
     await this.options.blobs.put(key, data, { size: data.length });
   }
 
+  /**
+   * Delete an active bundle of `projectId`: its row and debug-ID markers first (symbolication
+   * stops using it), then its bundle and manifest files. `absent` when no such bundle exists;
+   * a bundle still being uploaded is a `ConflictError` (pending bundles go through the cleanup
+   * protocol). Replacing a bundle is a delete followed by an upload.
+   */
+  async deleteBundle(
+    projectId: ProjectId,
+    bundleId: ArtifactBundleId,
+  ): Promise<"deleted" | "absent"> {
+    const { releases, blobs } = this.options;
+    const bundle = await releases.getBundle(projectId, bundleId);
+    if (!bundle) return "absent";
+    if (bundle.state !== "active")
+      throw new ConflictError("Bundle is still being uploaded; retry later");
+    await releases.deleteBundle(projectId, bundleId);
+    await blobs.delete(bundle.blobKey);
+    await blobs.delete(bundle.manifest.blobKey);
+    return "deleted";
+  }
+
   async assemble(request: AssembleRequest): Promise<AssembleResult> {
     const { blobs } = this.options;
     const { limits } = this;
@@ -435,6 +456,7 @@ export class ArtifactBundleService {
       parsed.debugIds[0] as string,
     );
     if (owner?.manifest.digest === digest) return;
+    if (owner) throw overlapping(owner.id);
 
     let bundle = await releases.getBundle(projectId, id);
     if (bundle?.state === "active") return;
@@ -495,15 +517,29 @@ export class ArtifactBundleService {
     await blobs.put(bundle.manifest.blobKey, body, {
       contentType: "application/json",
     });
-    for (let i = 0; i < parsed.debugIds.length; i += 100)
-      await releases.putBundleDebugIds(
-        projectId,
-        id,
-        parsed.debugIds.slice(i, i + 100),
-        parsed.debugIds,
-      );
+    for (let i = 0; i < parsed.debugIds.length; i += 100) {
+      const slice = parsed.debugIds.slice(i, i + 100);
+      try {
+        await releases.putBundleDebugIds(projectId, id, slice, parsed.debugIds);
+      } catch (error) {
+        if (!(error instanceof ConflictError)) throw error;
+        // Another active bundle owns some of these IDs: name it when it can be found.
+        for (const debugId of slice) {
+          const other = await releases.findBundleByDebugId(projectId, debugId);
+          if (other && other.id !== id) throw overlapping(other.id);
+        }
+        throw error;
+      }
+    }
     await releases.verifyAndActivateBundle(projectId, id, parsed.debugIds);
   }
+}
+
+/** The upload shares debug IDs with an active bundle; replacing it is a delete, then an upload. */
+function overlapping(owner: ArtifactBundleId): ConflictError {
+  return new ConflictError(
+    `Bundle ${owner} already serves some of these debug IDs; to replace it, delete it (DELETE /api/0/projects/<org>/<project>/files/artifact-bundles/?bundleId=${owner}) and upload again`,
+  );
 }
 
 function fail(detail: string): AssembleResult {

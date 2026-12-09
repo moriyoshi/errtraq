@@ -489,8 +489,14 @@ Only newly recorded events gain these derived tags; existing events and counters
 
 The API app serves what `sentry-cli releases new|finalize|list`, `deploys new` and
 `sourcemaps upload` (debug-ID artifact bundles only) call, all behind the existing JWT
-middleware (`event:read` for GET, `event:write` for POST/PUT; no new scope):
+middleware. These routes, with the artifact bundle listing, bundle deletion and `GET /api/0/`, form the release
+surface: a write there needs `release:write` (implied by `event:write`, so existing tokens keep uploading) and a read
+`event:read` or `release:write`, so a CI token carrying `release:write` alone reaches nothing else
+(`.agents-docs/RELEASE_UPLOAD_PLAN.md`):
 
+- `DELETE /api/0/projects/{org}/{project}/files/artifact-bundles/?bundleId=<checksum>` (Sentry's route): removes an
+  active bundle's row and debug-ID markers, then its bundle and manifest files; 204 also when no such bundle exists, 409
+  while it is pending. Replacing a bundle whose debug IDs overlap is a delete, then an upload (no atomic swap).
 - `GET|POST /api/0/organizations/{org}/chunk-upload/`: the GET returns `url`, `chunkSize`,
   `chunksPerRequest`, `maxRequestSize`, `maxFileSize`, `concurrency`, `hashAlgorithm: sha1`,
   `compression: [gzip]`, `accept: [artifact_bundles]`. The POST takes multipart parts `file` or
@@ -1474,9 +1480,9 @@ is an optional list (at most 10) of further `{ claim, value }` conditions: a gra
 (as a one-segment path too) also needs `email_verified` and compares case-insensitively. Matching is the pure
 `grantMatches` in `core` (`auth-settings.ts`), used by the http verifier;
 two organizations at once, no match, or an unknown slug is a 403. Scopes are limited to the ones
-the API checks (`event:read`, `event:write`, `org:read`, `project:read`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`).
-One implication table (`SCOPE_IMPLICATIONS` in core) says `event:read` also satisfies `org:read` and `project:read`, so existing grants
-and tokens are unchanged; the api's authentication middleware maps the organization and project metadata reads
+the API checks (`event:read`, `event:write`, `org:read`, `project:read`, `release:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write`).
+One implication table (`SCOPE_IMPLICATIONS` in core) says `event:read` also satisfies `org:read` and `project:read`, and
+`event:write` satisfies `release:write` (the release surface of M5a), so existing grants and tokens are unchanged; the api's authentication middleware maps the organization and project metadata reads
 (organization list and detail, project list and detail, `GET /api/0/`) to those two scopes and every other read to `event:read`
 (a route not listed fails closed), so a token carrying only `org:read` / `project:read` reaches just those. A token issuer client
 may request a scope its ceiling implies, which only narrows the token (a client listing `event:read` can obtain a

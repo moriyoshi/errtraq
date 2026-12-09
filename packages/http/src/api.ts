@@ -167,8 +167,9 @@ const METADATA_READ_SCOPES: readonly (readonly [
   RegExp,
   readonly ApiScope[],
 ])[] = [
-  // The caller's own identity and the store's capabilities (`whoami`): either metadata read.
-  [/^\/api\/0\/?$/, ["org:read", "project:read"]],
+  // The caller's own identity and the store's capabilities (`whoami`): either metadata read, or
+  // `release:write`, since sentry-cli checks a CI token with it.
+  [/^\/api\/0\/?$/, ["org:read", "project:read", "release:write"]],
   [/^\/api\/0\/organizations$/, ["org:read"]],
   [/^\/api\/0\/organizations\/[^/]+$/, ["org:read"]],
   [/^\/api\/0\/organizations\/[^/]+\/projects$/, ["project:read"]],
@@ -176,6 +177,21 @@ const METADATA_READ_SCOPES: readonly (readonly [
   [/^\/api\/0\/organizations\/[^/]+\/teams$/, ["org:read"]],
   [/^\/api\/0\/projects\/[^/]+\/[^/]+$/, ["project:read"]],
 ];
+/**
+ * The release surface: what sentry-cli calls for releases, deploys and source map uploads, and
+ * bundle management. A write here needs `release:write` (which `event:write` implies) instead of
+ * `event:write`, and a read `event:read` or `release:write`, so a CI token holding `release:write`
+ * alone reaches these routes and nothing else (`.agents-docs/RELEASE_UPLOAD_PLAN.md`).
+ */
+const RELEASE_SURFACE: readonly RegExp[] = [
+  /^\/api\/0\/organizations\/[^/]+\/releases(?:\/.*)?$/,
+  /^\/api\/0\/projects\/[^/]+\/[^/]+\/releases(?:\/.*)?$/,
+  /^\/api\/0\/organizations\/[^/]+\/chunk-upload\/?$/,
+  /^\/api\/0\/organizations\/[^/]+\/artifactbundle\/assemble\/?$/,
+  /^\/api\/0\/projects\/[^/]+\/[^/]+\/(?:files\/)?artifact-bundles\/?$/,
+];
+const isReleaseSurface = (path: string) =>
+  RELEASE_SURFACE.some((pattern) => pattern.test(path));
 /** The scopes of which a GET on `path` needs one; `event:read` unless the route is listed. */
 function readScopesFor(path: string): readonly ApiScope[] {
   return (
@@ -473,9 +489,12 @@ export function createApiApp(options: {
     if (!result.ok) return c.json({ detail: result.detail }, result.status);
     const principal = result.principal;
     const write = ["PUT", "POST", "PATCH", "DELETE"].includes(c.req.method);
+    const release = isReleaseSurface(c.req.path);
     const required: readonly ApiScope[] = write
-      ? ["event:write"]
-      : readScopesFor(c.req.path);
+      ? [release ? "release:write" : "event:write"]
+      : release
+        ? ["event:read", "release:write"]
+        : readScopesFor(c.req.path);
     if (!required.some((scope) => scopeSatisfied(principal.scopes, scope)))
       return c.json({ detail: "Insufficient scope" }, 403);
     // A proxy principal rides a session cookie, so writes need the CSRF header.

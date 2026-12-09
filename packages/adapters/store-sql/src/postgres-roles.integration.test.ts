@@ -538,6 +538,29 @@ suite("Postgres per-role users", () => {
     expect(
       (await store.releases.findBundleByDebugId(projectId, "d1"))?.id,
     ).toBe(active.bundle.id);
+    // Bundle deletion (`DELETE .../files/artifact-bundles`): the row and its markers.
+    const doomed = await bundleOf(
+      "b-doomed",
+      release.id,
+      ["x1"],
+      "2999-01-01T00:00:00.000Z" as Timestamp,
+    );
+    await store.releases.beginBundle(doomed.bundle, doomed.manifest);
+    await store.releases.putBundleDebugIds(
+      projectId,
+      doomed.bundle.id,
+      doomed.ids,
+      doomed.ids,
+    );
+    await store.releases.verifyAndActivateBundle(
+      projectId,
+      doomed.bundle.id,
+      doomed.ids,
+    );
+    await store.releases.deleteBundle(projectId, doomed.bundle.id);
+    expect(
+      await store.releases.findBundleByDebugId(projectId, "x1"),
+    ).toBeNull();
     // An expired pending bundle with a marker, left for the cron role's cleanup.
     const stale = await bundleOf(
       "b-stale",
@@ -602,8 +625,6 @@ suite("Postgres per-role users", () => {
       "delete from issue_tag_counts",
       "update issue_tag_totals set total_count = 0",
       "delete from releases",
-      "delete from bundles",
-      "delete from bundle_debug_ids",
       "update bundle_debug_ids set debug_id = 'x'",
       "insert into archive_states (pk, data) values ('x', '{}')",
       "update archive_states set data = '{}'",

@@ -30,19 +30,22 @@ export const API_SCOPES = [
   "erasure:write",
   "alerts:read",
   "alerts:write",
+  "release:write",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 /**
  * The one implication table: a scope on the left also satisfies each scope on the right.
  * `event:read` keeps granting the organization and project metadata reads it always did, so
  * every existing grant and token works unchanged; a token may carry `org:read` and/or
- * `project:read` alone and then reaches only those endpoints. The erasure and alerts scopes are
- * never implied (they appear on neither side), and no new write scope exists.
+ * `project:read` alone and then reaches only those endpoints. `event:write` keeps covering release
+ * and source map uploads through `release:write`, which a CI token may carry alone to reach the
+ * release surface only. The erasure and alerts scopes are never implied (they appear on neither side).
  */
 export const SCOPE_IMPLICATIONS: Readonly<
   Partial<Record<ApiScope, readonly ApiScope[]>>
 > = {
   "event:read": ["org:read", "project:read"],
+  "event:write": ["release:write"],
 };
 /** True when `held` contains `needed` itself or a scope that implies it. */
 export function scopeSatisfied(
