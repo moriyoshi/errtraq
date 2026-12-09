@@ -605,7 +605,7 @@ describe("release role (R2b)", () => {
       "/api/0/organizations/org/releases/",
       { version: "1.0.1", projects: ["web"] },
     );
-    expect(refused.status).toBe(404);
+    expect(refused.status).toBe(403);
     expect(await refused.text()).toContain("https://release.example.test");
     expect(
       (await send(api, "GET", "/api/0/organizations/org/releases/")).status,
@@ -619,7 +619,7 @@ describe("release role (R2b)", () => {
           projects: ["web"],
         })
       ).status,
-    ).toBe(404);
+    ).toBe(403);
     // Without the role the API serves the surface itself.
     const plain = createHandler(apiOptions);
     expect(

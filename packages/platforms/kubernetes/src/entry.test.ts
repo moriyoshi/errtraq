@@ -724,7 +724,7 @@ describe("the release workload (R2b)", () => {
       path,
       { version: "2.0.0", projects: ["web"] },
     );
-    expect(named.status).toBe(404);
+    expect(named.status).toBe(403);
     expect(await named.text()).toContain("https://releases.example.test");
     // Deployed role but no URL known: still refused.
     const unnamed = await send(
@@ -734,7 +734,7 @@ describe("the release workload (R2b)", () => {
       path,
       { version: "2.0.1", projects: ["web"] },
     );
-    expect(unnamed.status).toBe(404);
+    expect(unnamed.status).toBe(403);
     // Reads keep working; without the role the API serves the surface itself.
     expect(
       (await send(api({ releaseElsewhere: true }), headers, "GET", path))
@@ -791,7 +791,7 @@ describe("the release workload (R2b)", () => {
       } catch {
         await new Promise((r) => setTimeout(r, 20));
       }
-    expect(response?.status).toBe(404);
+    expect(response?.status).toBe(403);
     expect(await response?.text()).toContain("https://releases.example.test");
     process.emit("SIGTERM");
     await exited;

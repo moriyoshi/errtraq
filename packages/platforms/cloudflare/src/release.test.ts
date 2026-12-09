@@ -166,7 +166,7 @@ describe("the release role on Cloudflare (R2b)", () => {
         projects: ["web"],
       },
     );
-    expect(refused.status).toBe(404);
+    expect(refused.status).toBe(403);
     expect(await refused.text()).toContain("https://release.example.com");
     expect(
       (await send(api, "GET", "/api/0/organizations/org/releases/")).status,
@@ -186,7 +186,7 @@ describe("the release role on Cloudflare (R2b)", () => {
           projects: ["web"],
         })
       ).status,
-    ).toBe(404);
+    ).toBe(403);
     // Without the role the API serves the surface itself.
     const plain = createHandler({
       roles: ["api"],

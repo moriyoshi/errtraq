@@ -338,7 +338,7 @@ export const configSchema = z
     publicApiUrl: apiPublicOrigin.optional(),
     /**
      * The origin of the `release` role, delivered to the API so it answers a release-surface write
-     * with a 404 naming it. Derived from `exposure.releaseHost` when that is set (see
+     * with a 403 naming it. Derived from `exposure.releaseHost` when that is set (see
      * `releaseUrl()`); this overrides the derivation (a CDN or another front door). Invalid
      * without the release role.
      */

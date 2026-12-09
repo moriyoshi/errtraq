@@ -1138,3 +1138,13 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   in the 404 is therefore asserted with a direct `fetch` of the same token (POST releases), not from the CLI output. A
   sentry-cli user pointed at the API origin sees a misleading message; the release URL only reaches them through docs or
   the UI.
+
+## 2026-12-10 — The API refuses release writes with 403, not 404
+
+- sentry-cli (`src/api/mod.rs`) routes most responses through `convert_rnf`, which turns a 404 into its own
+  "Release not found" / "Project not found" and never reads the body; any other 4xx goes through `into_result`, which
+  prints the server's `detail`. API requests do not follow redirects (`follow_location` is on only for downloads), so a
+  307/308 to the release origin would just fail.
+- So the API's refusal of release-surface writes (`releaseUrl` / `releaseElsewhere`) is a 403 with the release URL in
+  `detail`; the real sentry-cli 3.8.2 e2e asserts the CLI's output names it. The release app's own "not on this
+  surface" answer stays 404 (a path that does not exist there).

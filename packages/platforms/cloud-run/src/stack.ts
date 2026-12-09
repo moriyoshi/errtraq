@@ -296,7 +296,7 @@ export const configSchema = z
     publicApiUrl: configReference(apiPublicOrigin).optional(),
     /**
      * The origin of the `release` role (`https://release.example.com`), delivered to the API so it
-     * answers a release-surface write with a 404 naming it. Only the operator can supply it, a
+     * answers a release-surface write with a 403 naming it. Only the operator can supply it, a
      * literal or a stack variable (a custom domain, or the release service URL once the first
      * apply has printed `release_url`): the service resource that holds the API's environment
      * would reference itself through the release service's `uri` (a Terraform cycle). Absent, the

@@ -79,7 +79,7 @@ export interface HandlerOptions {
   publicApiUrl?: string;
   /**
    * Origin of the stack's `release` role (`ERRTRAQ_RELEASE_URL`). With it the API answers a write
-   * to the release surface with a 404 naming it (R2b). Absent, the API names no URL (see `releaseElsewhere`).
+   * to the release surface with a 403 naming it (R2b). Absent, the API names no URL (see `releaseElsewhere`).
    */
   releaseUrl?: string;
   /**

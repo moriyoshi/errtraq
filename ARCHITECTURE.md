@@ -1585,7 +1585,7 @@ standalone has no role). sentry-cli refuses a base URL with a path, so the origi
 
 * **App.** `createReleaseApp` in `packages/http` is the API app restricted to the release surface and whoami (every other
   path 404), with the API's auth settings, no UI and no CORS.
-* **The API beside it.** With the role in the plan the API keeps release reads and answers release writes with a 404 naming
+* **The API beside it.** With the role in the plan the API keeps release reads and answers release writes with a 403 naming
   `releaseUrl` (`releaseElsewhere`, from `plan.release`, so the refusal holds even when no URL is known). The API's blob rows
   are read only on every platform: bundle write and delete are `release` rows (store `read`, `write`, `metadata-delete`; blob
   `read`, `write`, `delete`). The API's former milestone rows for bundle blob write never granted anything and were removed

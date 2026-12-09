@@ -1218,7 +1218,7 @@ it("serves the release surface and whoami from the release function and nothing 
       projects: ["web"],
     },
   );
-  expect(refused.statusCode).toBe(404);
+  expect(refused.statusCode).toBe(403);
   expect(refused.body).toContain("https://release.example.test");
   expect(
     (await send(api, "GET", "/api/0/organizations/org/releases/")).statusCode,

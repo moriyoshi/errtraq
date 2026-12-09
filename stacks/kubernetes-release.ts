@@ -9,7 +9,7 @@ import { postgres } from "@moriyoshi/errtraq-store-sql/postgres/stack";
  * The role-split Kubernetes release plus the `release` role (RELEASE_UPLOAD_PLAN.md, step 2): the
  * workload `sentry-cli` uploads releases, source maps and debug files to, a Deployment and Service
  * of its own on its own host (`SENTRY_URL=https://releases.example.com`; sentry-cli refuses a base
- * URL with a path). The API answers a release-surface write with a 404 naming that origin, which it
+ * URL with a path). The API answers a release-surface write with a 403 naming that origin, which it
  * learns from `exposure.releaseHost`. The release workload has a database user of its own. CI
  * authenticates with a Bearer token (`release:write` or `event:write`) from the `issuers` entry.
  */

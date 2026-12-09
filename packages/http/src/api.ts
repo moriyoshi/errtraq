@@ -278,7 +278,7 @@ export function createApiApp(options: {
   proxyTrusted?: (env: unknown) => boolean;
   /**
    * Origin of the stack's `release` role. When set, a write (any method but GET, HEAD and
-   * OPTIONS) to the release surface answers 404 naming it: the role holds the blob write grant and
+   * OPTIONS) to the release surface answers 403 naming it: the role holds the blob write grant and
    * the API does not. Reads keep working (the UI lists releases and bundles).
    */
   releaseUrl?: string;
@@ -316,7 +316,9 @@ export function createApiApp(options: {
           {
             detail: `Release uploads and changes are served by ${where}`,
           },
-          404,
+          // Not 404: sentry-cli turns a 404 into its own "Release not found" and drops the body,
+          // while any other 4xx prints `detail`, so the CI user sees where to point SENTRY_URL.
+          403,
         );
       await next();
     });

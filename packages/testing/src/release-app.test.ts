@@ -149,7 +149,7 @@ describe("createApiApp with releaseUrl", () => {
       ],
     ] as const) {
       const response = await call(api, path, scopes, init);
-      expect(response.status, path).toBe(404);
+      expect(response.status, path).toBe(403);
       const body = (await response.json()) as { detail: string };
       expect(body.detail, path).toContain(url);
     }
@@ -178,7 +178,7 @@ describe("createApiApp with releaseUrl", () => {
       ["event:write"],
       { method: "POST", body: "{}" },
     );
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(403);
     expect(((await response.json()) as { detail: string }).detail).toContain(
       "release endpoint",
     );

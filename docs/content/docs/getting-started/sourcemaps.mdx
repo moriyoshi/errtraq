@@ -31,8 +31,8 @@ under a path prefix of the API's host.
 export SENTRY_URL=https://releases.example.com SENTRY_AUTH_TOKEN=<jwt with release:write>
 ```
 
-Once the role is deployed, the main API answers release writes (POST, PUT and DELETE on that surface) with a 404 whose
-detail names the release URL. Reads stay: the UI still lists releases and bundles. The release origin takes the same
+Once the role is deployed, the main API answers release writes (POST, PUT and DELETE on that surface) with a 403 whose
+detail names the release URL; `sentry-cli` prints it, so a CI job pointed at the wrong host says where to go. Reads stay: the UI still lists releases and bundles. The release origin takes the same
 sign-in settings as the API and accepts Bearer tokens only, so it can sit outside a sign-in proxy (Cloudflare Access,
 IAP) that CI cannot pass. A `release:write` token is enough there (see [scopes](/docs/auth/scopes-and-grants)).
 

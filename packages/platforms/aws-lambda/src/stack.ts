@@ -408,7 +408,7 @@ export const configSchema = z
     publicApiUrl: configReference(apiPublicOrigin).optional(),
     /**
      * The origin of the `release` role (`https://release.example.com`), delivered to the API so it
-     * answers a release-surface write with a 404 naming it. Only the operator can supply it, a
+     * answers a release-surface write with a 403 naming it. Only the operator can supply it, a
      * literal or a stack variable (a custom domain, or the release function URL once the first
      * apply has printed `release_url`): the API function's environment cannot reference that
      * function URL itself, because the URL resource depends on the API function. Absent, the API

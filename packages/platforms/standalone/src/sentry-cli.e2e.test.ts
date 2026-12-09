@@ -330,8 +330,12 @@ describe.skipIf(!cli)("sentry-cli against the release app", () => {
     );
     expect(failure).toBeDefined();
     expect(failure?.code).not.toBe(0);
-    // sentry-cli (3.8.2) reports the 404 as "Release not found" and drops the body, so the
-    // naming of the release URL is checked on the wire with the same token.
+    // The refusal is a 403, not a 404: sentry-cli replaces a 404 with its own "Release not
+    // found" and drops the body, but prints the `detail` of any other 4xx, so the CI user sees it.
+    expect(`${failure?.stdout ?? ""}${failure?.stderr ?? ""}`).toContain(
+      releaseUrl,
+    );
+    // And on the wire, for a release write the CLI did not get to.
     const direct = await fetch(
       `${apiEnv.SENTRY_URL}/api/0/organizations/org/releases/`,
       {
@@ -343,7 +347,7 @@ describe.skipIf(!cli)("sentry-cli against the release app", () => {
         body: JSON.stringify({ version: "v2", projects: ["project"] }),
       },
     );
-    expect(direct.status).toBe(404);
+    expect(direct.status).toBe(403);
     expect(JSON.stringify(await direct.json())).toContain(releaseUrl);
     const listed = await sentryWith(apiEnv, "releases", "list");
     expect(listed.stdout).toContain("v1");

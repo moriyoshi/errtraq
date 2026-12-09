@@ -63,7 +63,7 @@ to it. So the release surface is served at the root of its own origin, never und
 - **App.** `createReleaseApp` in `packages/http`: the API app restricted to the release surface and whoami (every other
   path 404), same auth settings (`ERRTRAQ_AUTH_CONFIG`), no UI, no CORS. sentry-cli points `SENTRY_URL` at it.
 - **The main API when the role is deployed.** Release-surface reads stay (the UI lists releases and bundles); writes
-  (POST, PUT, DELETE on the surface, including chunk-upload and assemble) answer 404 with a detail naming the release
+  (POST, PUT, DELETE on the surface, including chunk-upload and assemble) answer 403 (404 until 2026-12-10, which sentry-cli hides) with a detail naming the release
   origin (`releaseUrl` setting, delivered to the API like `publicApiUrl`). whoami is unchanged.
 - **Grants.** Requirement rows for `release`: store `read`, `write`, `metadata-delete`; blob `read`, `write`, `delete`.
   The API's blob `write` and `delete` rows (M3, bundles only) get a condition that holds only without the role, so with it
