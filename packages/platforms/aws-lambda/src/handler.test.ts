@@ -965,7 +965,7 @@ it("runs the erasure worker on the cron role without an archive, and not where t
   });
   const after = await runtime.service.get(boot.project.id, request.id);
   expect(after?.state).not.toBe("received");
-  // A cron function without the subject-index secret source hosts no erasure worker: it logs.
+  // A cron function without the subject-index secret source hosts no erasure worker: the job is refused.
   // (Every function holds the store, so the adapters alone no longer tell.)
   const bare = createHandler({
     roles: ["cron"],
@@ -988,10 +988,9 @@ it("runs the erasure worker on the cron role without an archive, and not where t
   await expect(archived({ job: "erasure-worker" })).rejects.toThrow(
     "Unknown or missing cron job: erasure-worker",
   );
-  await bare({ job: "erasure-worker" });
-  expect(logger.warn).toHaveBeenCalledWith("Cron job not implemented", {
-    job: "erasure-worker",
-  });
+  await expect(bare({ job: "erasure-worker" })).rejects.toThrow(
+    "Unknown or missing cron job: erasure-worker",
+  );
 });
 
 it("runs the erasure worker on the archive role with the archive's lease discipline", async () => {

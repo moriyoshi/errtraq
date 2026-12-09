@@ -5,11 +5,6 @@
  * handler over the jobs the function hosts. Only the transport stays in the platform: the Lambda
  * event router and Cloud Run's push and cron routes adapt their requests to `dispatch` and `cron`.
  * Workers-safe: no Node, no cloud SDK.
- *
- * TODO(G-archive): `aws-lambda` `createHandler` still carries its own copy of this composition (it
- * was left alone while another change touched it); it should adopt `composeRoleWorkers`, which
- * differs only in hosting a cron job only where its worker exists (a function with the `cron` role
- * in a stack without an archive hosts no `archive-planner`).
  */
 import type {
   ActiveStore,

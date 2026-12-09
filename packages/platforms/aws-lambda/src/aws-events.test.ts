@@ -292,11 +292,22 @@ describe("EventBridge scheduled events", () => {
   };
   it("dispatches each known job from the constant input the Terraform module configures", async () => {
     const { handler, cronHandler } = cron();
-    for (const job of CRON_JOBS)
-      await handler(eventBridgeConstantInput(job.name));
+    // A job is hosted only where its worker exists: this cron function has no adapters, so it
+    // hosts the jobs that need none of the archive, erasure or deletion workers.
+    const needsWorker = new Set([
+      "archive-planner",
+      "erasure-worker",
+      "project-delete",
+    ]);
+    const hosted = CRON_JOBS.filter((job) => !needsWorker.has(job.name));
+    for (const job of hosted) await handler(eventBridgeConstantInput(job.name));
     expect(cronHandler.mock.calls.map(([name]) => name)).toEqual(
-      CRON_JOBS.map((job) => job.name),
+      hosted.map((job) => job.name),
     );
+    for (const name of needsWorker)
+      await expect(handler(eventBridgeConstantInput(name))).rejects.toThrow(
+        `Unknown or missing cron job: ${name}`,
+      );
   });
   it("fails the invocation for the default scheduled-event shape, the empty Scheduler event and an unknown job, without running a job", async () => {
     const { handler, cronHandler, logger } = cron();

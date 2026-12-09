@@ -14,46 +14,27 @@ export { createDirectoryUiHandler } from "./ui-files.js";
 
 import {
   type ActiveStore,
-  AlertEmitter,
   type AlertsStackConfig,
-  ARCHIVE_PROJECT_TOPIC,
   type ArchiveStore,
-  ArchiveWorker,
   type AuthSettings,
   alertLastKvOf,
-  type BatchHandler,
   type BlobStore,
   type Clock,
-  ConsumerService,
-  CRON_JOBS,
   type CronHandler,
-  createCronHandler,
-  createErasureHost,
-  createLeaseHolder,
-  createProjectDeletionHost,
-  createSubjectRuntime,
-  cronJobRole,
-  DEFAULT_SNAPSHOT_EXPIRY_DAYS,
-  durableKvOf,
   type FunctionRole,
   IngestService,
   type KV,
   type Logger,
-  NOTIFICATIONS_TOPIC,
-  NotifierService,
   parseAuthSettings,
-  projectReader,
   type Queue,
   type RateRejectionConfig,
-  RecordHandler,
-  releaseReader,
   type SecretSource,
-  SUBJECT_INDEX_ROLES,
   type SubjectIndexFactory,
   type SubjectIndexStackConfig,
   toTimestamp,
 } from "@moriyoshi/errtraq-core/runtime";
 import {
+  composeRoleWorkers,
   createApiApp,
   createIngestApp,
   createReleaseApp,
@@ -243,76 +224,33 @@ export function createHandler(
       ),
     );
   }
-  // Erasure by subject (M4k3). Every function whose roles touch the index, the suppression list or
-  // the ledger builds the same runtime; the cron role gets the adapters only when the stack has no
-  // archive (the erasure worker then runs there), so its absence elsewhere is not an error.
-  const subjectRoles = ["api", "consumer", "record", "archive"] as const;
-  const needsSubjects = roles.some((role) =>
-    (subjectRoles as readonly FunctionRole[]).includes(role),
-  );
-  const subjects = (() => {
-    const config = options.subjectIndex;
-    if (!config) return undefined;
-    // Every function holds the store, and with it the durable KV facet, so the adapters no longer
-    // tell which functions use erasure: the roles do (the cron role hosts the worker only
-    // in a stack without an archive).
-    if (
-      !needsSubjects &&
-      !(
-        roles.includes("cron") &&
-        !(options.stackArchive ?? roles.includes("archive"))
-      )
-    )
-      return undefined;
-    const ready =
-      options.secretSource &&
-      adapters.store &&
-      adapters.blob &&
-      durableKvOf(adapters);
-    if (!ready) {
-      if (needsSubjects)
-        throw new Error(
-          "The subject index adapters or secret source are missing",
-        );
-      return undefined;
-    }
-    const needsIndex = roles.some((role) =>
-      (SUBJECT_INDEX_ROLES as readonly string[]).includes(role),
-    );
-    if (needsIndex && !options.createSubjectIndex)
-      throw new Error("The subject index factory is missing");
-    return createSubjectRuntime({
-      config,
-      ...(needsIndex ? { createIndex: options.createSubjectIndex } : {}),
-      secrets: options.secretSource as Pick<SecretSource, "read">,
-      store: adapters.store as ActiveStore,
-      blobs: adapters.blob as BlobStore,
-      kv: durableKvOf(adapters) as KV,
-      clock,
-      logger: log,
-    });
-  })();
-  // Alerts (M7d). The emitter exists only in the roles that learn a transition and hold what it
-  // needs (store read for the project's rules, KV markers, the producer for `notifications`); the
-  // notifier role never evaluates. Channel names and types reach the API, never the references.
-  const alertEmitter =
-    options.alerts &&
-    (roles.includes("api") ||
-      roles.includes("record") ||
-      (roles.includes("consumer") && options.recordMode !== "grouped")) &&
-    adapters.store &&
-    adapters.kv &&
-    adapters.queue
-      ? new AlertEmitter({
-          kv: adapters.kv,
-          clock,
-          producer: adapters.queue.producer,
-          projects: adapters.store.projects,
-          logger: log,
-        })
-      : undefined;
-  if (options.alerts && roles.some((r) => r === "record") && !alertEmitter)
-    throw new Error("Alert adapters are missing");
+  // The role-to-worker composition is shared with the other function platforms; only the Lambda
+  // event router below stays here.
+  const workers = composeRoleWorkers({
+    roles,
+    adapters,
+    clock,
+    logger: log,
+    ...(options.recordMode ? { recordMode: options.recordMode } : {}),
+    ...(options.rateRejection ? { rateRejection: options.rateRejection } : {}),
+    ...(options.subjectIndex ? { subjectIndex: options.subjectIndex } : {}),
+    ...(options.createSubjectIndex
+      ? { createSubjectIndex: options.createSubjectIndex }
+      : {}),
+    ...(options.alerts ? { alerts: options.alerts } : {}),
+    ...(options.secretSource ? { secretSource: options.secretSource } : {}),
+    ...(options.archiveRetentionDays === undefined
+      ? {}
+      : { archiveRetentionDays: options.archiveRetentionDays }),
+    ...(options.stackArchive === undefined
+      ? {}
+      : { stackArchive: options.stackArchive }),
+    ...(options.archiveInvocationTimeoutMs === undefined
+      ? {}
+      : { archiveInvocationTimeoutMs: options.archiveInvocationTimeoutMs }),
+    ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+  });
+  const { subjects, alertEmitter } = workers;
   if (options.http.includes("api")) {
     if (!adapters.store || !adapters.blob)
       throw new Error("API adapters are missing");
@@ -389,218 +327,7 @@ export function createHandler(
     isContentTypeBinary: (type) =>
       !/^(text\/|application\/(json|javascript|manifest\+json))/.test(type),
   });
-  // D6: the archive role hosts the per-project worker, which also feeds the planner's and the
-  // housekeeping job's lease discipline.
-  const archival =
-    roles.includes("archive") &&
-    adapters.archive &&
-    adapters.store &&
-    adapters.blob &&
-    adapters.queue
-      ? new ArchiveWorker({
-          store: adapters.store,
-          blobs: adapters.blob,
-          archive: adapters.archive,
-          queue: adapters.queue.producer,
-          logger: log,
-          clock,
-          ...(options.archiveInvocationTimeoutMs === undefined
-            ? {}
-            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
-        })
-      : undefined;
-  if (roles.includes("archive") && !archival)
-    throw new Error("Archive adapters are missing");
-  const stackArchive = options.stackArchive ?? roles.includes("archive");
   const hostsCron = roles.includes("cron") || roles.includes("archive");
-  const hostedJobs = new Set<string>(
-    CRON_JOBS.filter((job) =>
-      roles.includes(cronJobRole(job, stackArchive)),
-    ).map((job) => job.name),
-  );
-  const grouped = options.recordMode === "grouped";
-  // The grouped consumer gets project reads only, and only when a per-issue limit needs them.
-  if (
-    grouped &&
-    roles.includes("consumer") &&
-    options.rateRejection?.issueRateLimit &&
-    !adapters.store
-  )
-    throw new Error(
-      "Grouped consumer adapters are missing project read access",
-    );
-  const consumer =
-    roles.includes("consumer") &&
-    adapters.blob &&
-    (grouped ? adapters.queue : adapters.store)
-      ? new ConsumerService({
-          ...(grouped
-            ? {
-                projects:
-                  options.rateRejection?.issueRateLimit && adapters.store
-                    ? projectReader(adapters.store)
-                    : undefined,
-              }
-            : {
-                store: adapters.store,
-                ...(alertEmitter ? { alerts: alertEmitter } : {}),
-              }),
-          // Symbolication reads debug-ID owners only (`release-read`), in both record modes.
-          releases: adapters.store ? releaseReader(adapters.store) : undefined,
-          blobs: adapters.blob,
-          recordMode: options.recordMode,
-          rateRejection: options.rateRejection,
-          kv: adapters.kv,
-          queue: adapters.queue,
-          logger: log,
-          ...(subjects
-            ? {
-                suppression: subjects.suppression,
-                subjects: { indexer: subjects.indexer, index: subjects.index },
-              }
-            : {}),
-        })
-      : undefined;
-  const record =
-    roles.includes("record") && adapters.store && adapters.blob
-      ? new RecordHandler({
-          store: adapters.store,
-          blobs: adapters.blob,
-          kv: adapters.kv,
-          rateRejection: options.rateRejection,
-          logger: log,
-          ...(alertEmitter ? { alerts: alertEmitter } : {}),
-          ...(subjects ? { suppression: subjects.suppression } : {}),
-        })
-      : undefined;
-  // The notifier role (M7d): consumes `notifications`, reads the channel secrets and calls out.
-  const alertSecretSource = options.secretSource;
-  if (roles.includes("notifier") && !(options.alerts && alertSecretSource))
-    throw new Error(
-      "The notifier needs the stack's alerts and a secret source",
-    );
-  const notifier =
-    roles.includes("notifier") &&
-    options.alerts &&
-    alertSecretSource &&
-    adapters.store &&
-    adapters.queue
-      ? new NotifierService({
-          store: adapters.store,
-          secrets: alertSecretSource as SecretSource,
-          channels: options.alerts.channels,
-          logger: log,
-          ...(alertLastKvOf(adapters, options.alerts)
-            ? { kv: alertLastKvOf(adapters, options.alerts) as KV }
-            : {}),
-          ...(options.publicApiUrl ? { publicUrl: options.publicApiUrl } : {}),
-          retryDelay: adapters.queue.capabilities.delay,
-        })
-      : undefined;
-  if (roles.includes("notifier") && !notifier)
-    throw new Error("Notifier adapters are missing");
-  // The function hosting `erasure-worker`: the archive role with the archival worker's lease
-  // discipline and the archive, or (no archive in the stack) the cron role with a lease-only
-  // holder. `retention`, where it runs, also compacts and expires the subject index.
-  const erasureHost =
-    subjects &&
-    options.subjectIndex &&
-    adapters.store &&
-    adapters.blob &&
-    durableKvOf(adapters) &&
-    adapters.queue &&
-    (archival || (roles.includes("cron") && !stackArchive))
-      ? createErasureHost({
-          config: options.subjectIndex,
-          subjects,
-          store: adapters.store,
-          blobs: adapters.blob,
-          kv: durableKvOf(adapters) as KV,
-          queue: adapters.queue,
-          ...(archival && adapters.archive
-            ? { archive: adapters.archive }
-            : {}),
-          leases:
-            archival ??
-            createLeaseHolder({
-              store: adapters.store,
-              clock,
-              ...(options.archiveInvocationTimeoutMs === undefined
-                ? {}
-                : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
-            }),
-          logger: log,
-          clock,
-          ...(options.archiveInvocationTimeoutMs === undefined
-            ? {}
-            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
-        })
-      : undefined;
-  // `project-delete` runs on the erasure host's role: the archive role with the archive, or the
-  // cron role of a stack without one.
-  const projectDeletion =
-    adapters.store &&
-    adapters.blob &&
-    (archival || (roles.includes("cron") && !stackArchive))
-      ? createProjectDeletionHost({
-          store: adapters.store,
-          blobs: adapters.blob,
-          logger: log,
-          clock,
-          ...(archival && adapters.archive
-            ? { archive: adapters.archive }
-            : {}),
-          ...(archival ? { leases: archival } : {}),
-          ...(subjects && durableKvOf(adapters)
-            ? {
-                subjects: {
-                  suppression: subjects.suppression,
-                  kv: durableKvOf(adapters) as KV,
-                },
-              }
-            : {}),
-          ...(options.archiveInvocationTimeoutMs === undefined
-            ? {}
-            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
-        })
-      : undefined;
-  const dispatch: BatchHandler = async (batch) => {
-    const results: Awaited<ReturnType<BatchHandler>> = [];
-    for (const topic of [
-      "ingest",
-      "record",
-      ARCHIVE_PROJECT_TOPIC,
-      NOTIFICATIONS_TOPIC,
-    ]) {
-      const selected = batch.filter((delivery) => delivery.topic === topic);
-      if (!selected.length) continue;
-      const handler =
-        topic === "ingest"
-          ? consumer?.handle
-          : topic === "record"
-            ? record?.handle
-            : topic === NOTIFICATIONS_TOPIC
-              ? notifier?.handle
-              : archival?.handle;
-      if (!handler)
-        results.push(
-          ...selected.map((delivery) => ({
-            deliveryId: delivery.id,
-            action: "retry" as const,
-          })),
-        );
-      else results.push(...(await handler(selected)));
-    }
-    for (const delivery of batch)
-      if (
-        delivery.topic !== "ingest" &&
-        delivery.topic !== "record" &&
-        delivery.topic !== ARCHIVE_PROJECT_TOPIC &&
-        delivery.topic !== NOTIFICATIONS_TOPIC
-      )
-        results.push({ deliveryId: delivery.id, action: "retry" });
-    return results;
-  };
   // A missing or unknown job fails the invocation so the Lambda Errors alarm fires; a default-shaped
   // EventBridge scheduled event (detail: {}, no job) must not be acknowledged as a success.
   const rejectCronJob = (job: string | undefined): never => {
@@ -613,70 +340,16 @@ export function createHandler(
       throw new Error("Invalid Lambda event");
     }
     if ("Records" in event) {
-      if (
-        (!consumer && !record && !archival && !notifier) ||
-        !adapters.queue?.push
-      )
+      if (!workers.consumes || !adapters.queue?.push)
         throw new Error("Queue consumer is unavailable");
-      return adapters.queue.push.handle(event, dispatch);
+      return adapters.queue.push.handle(event, workers.dispatch);
     }
     if ("job" in event || (!("requestContext" in event) && hostsCron)) {
       const name =
         "job" in event && typeof event.job === "string" ? event.job : "";
-      if (!hostsCron || !hostedJobs.has(name)) return rejectCronJob(name);
-      await (
-        options.cronHandler ??
-        createCronHandler(
-          log,
-          adapters.blob && adapters.queue
-            ? { blobs: adapters.blob, queue: adapters.queue.producer }
-            : undefined,
-          adapters.blob && adapters.store
-            ? {
-                projects: adapters.store.projects,
-                releases: adapters.store.releases,
-                blobs: adapters.blob,
-              }
-            : undefined,
-          // The archive role runs the planner on the queue it consumes from (a continuation is a
-          // message to itself).
-          archival && adapters.store && adapters.queue
-            ? {
-                projects: adapters.store.projects,
-                queue: adapters.queue.producer,
-              }
-            : undefined,
-          adapters.blob && adapters.store
-            ? {
-                store: adapters.store,
-                blobs: adapters.blob,
-                archived: !!archival,
-                ...(erasureHost
-                  ? { subjectIndex: erasureHost.maintenance }
-                  : {}),
-                // The lease and the engine live here, so housekeeping runs on this role (D6).
-                housekeeping:
-                  archival && adapters.archive
-                    ? {
-                        store: adapters.store,
-                        blobs: adapters.blob,
-                        archive: adapters.archive,
-                        worker: archival,
-                        ...(options.archiveRetentionDays === undefined
-                          ? {}
-                          : {
-                              archiveRetentionDays:
-                                options.archiveRetentionDays,
-                            }),
-                        snapshotExpiryDays: DEFAULT_SNAPSHOT_EXPIRY_DAYS,
-                      }
-                    : undefined,
-              }
-            : undefined,
-          erasureHost?.worker,
-          projectDeletion,
-        )
-      )(name, clock.now());
+      if (!hostsCron || !workers.hostedJobs.has(name))
+        return rejectCronJob(name);
+      await (options.cronHandler ?? workers.cron())(name, clock.now());
       return;
     }
     if (!("requestContext" in event) || !options.http.length)

@@ -92,7 +92,7 @@ describe("built stacks", () => {
     const moduleFile = join(temp, "fake-runtime.ts");
     await writeFile(
       moduleFile,
-      `export async function create(){ const state=globalThis.__m2dInit; state.calls++; if(state.fail){state.fail=false; throw new Error("temporary construction failure");} await new Promise(resolve=>setTimeout(resolve,10)); return {}; }`,
+      `export async function create(){ const state=globalThis.__m2dInit; state.calls++; if(state.fail){state.fail=false; throw new Error("temporary construction failure");} await new Promise(resolve=>setTimeout(resolve,10)); return { list: async () => ({ items: [], nextCursor: null }) }; }`,
     );
     const specifier = `./${relative(repo, moduleFile).split("\\").join("/")}`;
     const raw = Object.fromEntries(Object.entries(shared));
@@ -122,18 +122,18 @@ describe("built stacks", () => {
       Object.assign(globalThis, { __m2dInit: state });
       const url = pathToFileURL(join(output, "cron/index.mjs")).href;
       const entry = await import(`${url}?retry`);
-      await expect(entry.handler({ job: "erasure-worker" })).rejects.toThrow(
+      await expect(entry.handler({ job: "staged-recovery" })).rejects.toThrow(
         "temporary construction failure",
       );
       await expect(
-        entry.handler({ job: "erasure-worker" }),
+        entry.handler({ job: "staged-recovery" }),
       ).resolves.toBeUndefined();
       expect(state.calls).toBe(3);
       state.calls = 0;
       const concurrent = await import(`${url}?concurrent`);
       await Promise.all(
         Array.from({ length: 5 }, () =>
-          concurrent.handler({ job: "erasure-worker" }),
+          concurrent.handler({ job: "staged-recovery" }),
         ),
       );
       expect(state.calls).toBe(2);

@@ -1344,3 +1344,20 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   A refresh needs a replace operation on `BootstrapVault` in every vault (plus a rule for when the old document may be replaced:
   its project is hidden or tombstoned), which is a design change; not done. Pinned by a test in `cli/src/deployed-bootstrap.test.ts`.
 - `biome check --write` on a whole `packages/http/src` reformats files another agent is editing; pass explicit paths.
+
+## 2026-12-10 — DynamoDB purge backfill is not reachable without a scan
+
+Asked to backfill the GSI7 attributes (`ENTITY|subject-manifests|<p>`, `bundles-deleting|<p>`) of items written before c9bd2c0
+with one project-scoped Query per project; stopped for both families, nothing built.
+
+- Subject manifests: base key `SUBJECTMANIFEST|<project>|<day>` (a UTC day), no index of any kind before c9bd2c0. A base-table
+  Query needs the exact PK, so the days must be known; nothing in DynamoDB lists them (`ARCHIVE|<p>` holds only the cursor and
+  the last batch's `dayRange`). Two non-scan sources exist: probing every calendar day from the project's `createdAt` with
+  GetItem (reads, not a Query; completeness rests on events never predating project creation), or listing the blob store under
+  `subject-index/v1/p/<project>/d/` (the manifest blobs name the days; the CLI would pass them to the store as an operator
+  inventory, like `backfillBundleIndexes`, since adapters cannot import the blob adapter).
+- `deleting` bundles: base key `BUNDLE|<project>|<bundleId>`. `bundlePut(..., deleting = true)` before c9bd2c0 wrote no GSI7
+  and no GSI3 entry, and the row left `bundles|<p>|<release>`, so no index names it; the ID is not derivable (its `DEBUG|`
+  markers are keyed by debug ID, and the chunks share the bundle's PK). Only an operator inventory of bundle IDs works
+  (the existing `backfillBundleIndexes` takes one, but skips `deleting` rows by design).
+- The runbook (`deleting-projects.mdx`, "An existing DynamoDB table") already documents the leftovers and the manual removal.
