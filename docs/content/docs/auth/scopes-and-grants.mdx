@@ -20,13 +20,14 @@ Anything else is refused when the stack is validated or the token is checked.
 | `release:write` | The release surface only, for CI: releases and deploys (read and write), chunk upload, bundle assembly, the artifact bundle listing and bundle deletion, and `GET /api/0/`. Nothing else, issues and events included. The recommended CI setup is a `release:write` token used against the stack's [release endpoint](/docs/getting-started/sourcemaps#separate-release-endpoint). |
 | `erasure:read`, `erasure:write` | The erasure requests API, on top of `event:read` / `event:write`. Never implied by another scope. |
 | `alerts:read`, `alerts:write` | The alert rules API ([alert rules](/docs/alerts/rules#through-the-api)), on top of `event:read` / `event:write`. Never implied by another scope. |
+| `project:admin` | Deleting a project (`DELETE /api/0/projects/{org}/{project}/`), and nothing else. It is the only scope that route needs, so `event:write` does not reach it. Implied by no scope, and in no default minted token. See [deleting a project](/docs/api/issues-and-events#deleting-a-project). |
 
 Rules that hold everywhere:
 
 - Two scopes imply others: `event:read` implies `org:read` and `project:read`, and `event:write` implies
   `release:write`. A token with only `org:read` and/or `project:read` reaches just those metadata reads and gets 403 on
   everything else.
-- Scopes are explicit. Client ceilings and sign-in rules must name at least one scope, and `erasure:*` and `alerts:*`
+- Scopes are explicit. Client ceilings and sign-in rules must name at least one scope, and `erasure:*`, `alerts:*` and `project:admin`
   apply only when named.
 - A token that names a scope an older deployment does not know is refused by that deployment. Update every deployment
   that verifies the tokens before you mint tokens with new scopes.
@@ -38,7 +39,12 @@ Rules that hold everywhere:
   check their own scope (`alerts:read` for reading rules, `alerts:write` for creating, replacing and deleting them). So a
   token that manages alert rules carries `event:read`, `event:write`, `alerts:read` and `alerts:write`.
 
-The default scopes of a minted token are `event:read` and `event:write`.
+- `project:admin` is the exception: it is checked instead of the generic scopes. A token that only deletes projects needs
+  `project:admin` alone, and a token with every other scope still gets 403 on the delete.
+
+The default scopes of a minted token are `event:read` and `event:write`. `project:admin` is never among them: grant it on
+purpose, to the few people or the one automation that may delete a project (for the web UI, through a
+[sign-in rule](/docs/web-ui/built-in-sign-in#rules)).
 
 ## Where the organization and scopes come from
 

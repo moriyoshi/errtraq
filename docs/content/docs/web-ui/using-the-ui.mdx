@@ -17,6 +17,18 @@ The sign-in page shows what the build is configured for:
 | "Sign in with single sign-on" | Any other OpenID provider (Keycloak, Okta, the development issuer of `errtraq dev`). |
 | The JWT field | Always there: paste a JWT, for example one minted with `errtraq token mint`. |
 
+## Deleting a project
+
+The project settings page ends with a **Delete project** section (a danger zone). It appears only when the signed-in
+token carries the `project:admin` scope, which no default grant gives: add it to a
+[sign-in rule](/docs/web-ui/built-in-sign-in#rules) (or a grant of another [issuer](/docs/auth/scopes-and-grants)) for the people who
+may delete. If the API does not report the token's scopes, the section stays hidden.
+
+To delete, type the project's slug into the confirmation field; the button stays disabled until it matches exactly. The
+project then disappears from the lists at once and the UI returns to the project list, while the data is removed in the
+background. This cannot be undone. What exactly happens is described under
+[deleting a project](/docs/api/issues-and-events#deleting-a-project).
+
 ## Time ranges
 
 The issues list ("Last seen"), the events list ("Time range") and the events on an issue page ("Period") share one

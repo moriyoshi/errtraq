@@ -4,6 +4,7 @@
     "index",
     "dead-letter-queues",
     "erasure-requests",
+    "deleting-projects",
     "rotating-keys-and-secrets",
     "project-limits",
     "orphaned-blobs",

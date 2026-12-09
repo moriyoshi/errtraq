@@ -37,7 +37,7 @@ export SENTRY_AUTH_TOKEN=$(errtraq token mint --key errtraq-keys/errtraq-private
 
 Grants come from the token: an `org` claim (the organization slug) and a space separated `scope` claim of `event:read`,
 `event:write`, the metadata reads `org:read` and `project:read` and, for the erasure and alert rules APIs, `erasure:read`, `erasure:write`,
-`alerts:read` and `alerts:write`. Only `event:read` implies another scope (`org:read` and `project:read`); see [scopes](/docs/auth#scopes). Any other scope, an unknown organization, a missing `iat`, or a lifetime above `maxLifetimeSec` is
+`alerts:read`, `alerts:write` and, to delete a project, `project:admin`. Only `event:read` implies another scope (`org:read` and `project:read`); see [scopes](/docs/auth#scopes). Any other scope, an unknown organization, a missing `iat`, or a lifetime above `maxLifetimeSec` is
 refused. The default lifetime is one hour. **A long-lived JWT is a static secret that cannot be revoked**; prefer short
 lifetimes and rotation.
 

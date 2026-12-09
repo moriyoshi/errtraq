@@ -22,7 +22,7 @@ The UI cannot use GitHub directly: 1. Register a GitHub App (Settings, Developer
        rules: [
          { githubOrg: "acme", org: "default", scopes: ["event:read"] },
          { team: "acme/oncall", org: "default", scopes: ["event:read", "event:write", "alerts:read", "alerts:write"] },
-         { user: "octocat", org: "default", scopes: ["erasure:read", "erasure:write"] },
+         { user: "octocat", org: "default", scopes: ["erasure:read", "erasure:write", "project:admin"] },
        ],
      },
    },
@@ -39,6 +39,8 @@ The full list of settings is in [Built-in sign-in](/docs/web-ui/built-in-sign-in
   (`<organization>/<team slug>`, active members), and grants one Errtraq organization and explicit scopes.
 - The scopes of every matching rule are combined. Nobody gets in without a matching rule, and an account that matches
   rules for two organizations is refused.
+- `project:admin` is never implied. A rule that names it (the `octocat` rule above, for instance) is what makes the
+  Delete project button appear in the project settings; see [deleting a project](/docs/web-ui/using-the-ui#deleting-a-project).
 - The issuer asks GitHub only about the organizations and teams your rules name.
 
 ## Behaviour to know

@@ -46,10 +46,11 @@ does not fit fails stack validation with a message naming the limit, not at depl
 ## Scopes
 
 A grant, a client ceiling, a sign-in rule and an Errtraq token's `scope` claim name scopes from one list: `org:read`,
-`project:read`, `event:read`, `event:write`, `release:write`, `erasure:read`, `erasure:write`, `alerts:read` and
-`alerts:write`. Anything else is refused. `event:read` implies `org:read` and `project:read`, and `event:write` implies
+`project:read`, `event:read`, `event:write`, `release:write`, `erasure:read`, `erasure:write`, `alerts:read`, `alerts:write` and
+`project:admin`. Anything else is refused. `event:read` implies `org:read` and `project:read`, and `event:write` implies
 `release:write` (releases and sourcemap uploads only, for CI). The erasure and alerts scopes are
-checked on top of `event:read` / `event:write` and are never implied. What each scope reaches, and how claims map to an
+checked on top of `event:read` / `event:write` and are never implied. `project:admin` (deleting a project) is checked alone,
+is never implied and is in no default token. What each scope reaches, and how claims map to an
 organization and scopes, is on [Configuration: scopes and grants](/docs/auth/scopes-and-grants).
 
 ## Configuration reference

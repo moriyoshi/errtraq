@@ -21,6 +21,7 @@ The scope a request needs follows from its method and path, before the route run
 | `GET /api/0/organizations/{org}/projects`, `GET /api/0/projects/{org}/{project}` | `project:read` |
 | Every other `GET` on the routes below | `event:read` |
 | `PUT` on issues | `event:write` |
+| `DELETE /api/0/projects/{org}/{project}/` | `project:admin`, and nothing else |
 
 `event:read` implies `org:read` and `project:read`, so a token with `event:read` reaches every read below. A token
 with only `org:read` or `project:read` reaches just those metadata reads and gets 403 elsewhere. A route that is not in
@@ -55,6 +56,47 @@ the metadata list fails closed to `event:read`. See [scopes and grants](/docs/au
 | `GET /api/0/projects/{org}/{project}/keys` | DSN keys without the secret. `dsn.public` is present only when the stack knows its public ingest URL. |
 | `GET /api/0/organizations/{org}/teams` | Always an empty list: Errtraq has no teams. It exists for Grafana's project picker. |
 | `GET /api/0/organizations/{org}/tags` | The tag keys Errtraq counts: `level`, `environment`, `release`, `server_name`, `browser.name`, `os.name` and `runtime.name`. |
+
+### Deleting a project
+
+`DELETE /api/0/projects/{org}/{project}/` (the trailing slash is optional) deletes a project and everything it owns. It
+needs `project:admin` alone: `event:write` does not reach it, and no scope implies `project:admin` (see
+[scopes and grants](/docs/auth/scopes-and-grants)). It takes no body and answers with an empty body.
+
+| Status | Meaning |
+| --- | --- |
+| 204 | The project was marked for deletion. Deleting is under way, not finished. |
+| 403 | The token lacks `project:admin` (`Insufficient scope`). |
+| 404 | No such project in the token's organization, or the project is already being deleted or deleted. A second `DELETE` therefore answers 404. |
+| 501 | The store cannot purge a project (`Project deletion is not supported by this store`). Nothing was changed. Every store Errtraq ships supports it. |
+
+What happens, in order:
+
+1. **At once, before the 204.** The project's DSN keys are revoked, so ingest answers 403 for them as it does for an
+   unknown key. Then the project is marked: it vanishes from the API (404 on its routes, absent from the project lists),
+   its slug is renamed to `<slug>-deleted-<id>` so the slug is free for a new project immediately, and its alert rules
+   stop firing.
+2. **In the background.** The `project-delete` cron job (every 5 minutes) removes events and their overflow payloads,
+   issues and their statistics, releases, artifact bundles and their blobs, staged envelopes, DSN keys, the erasure
+   ledger and the subject index. It works in bounded steps, resumes after a failure and takes as many ticks as the
+   project needs; up to three projects at a time, oldest request first.
+3. **Settling.** The job waits at least one hour (the settle time) after the request, so a late event, an in-flight
+   upload or an archive batch already running has landed, and then masks the project's archive rows once. It finishes
+   after two clean passes on different ticks, which also covers stores whose indexes lag.
+4. **Tombstone.** The project record is replaced by a small tombstone (id, organization, the renamed slug, and who
+   asked and when) that stays for good. **A project id is never reused**, even if the id counter is lost, so late
+   leftovers can never merge into a new project. Events that still arrive for the deleted project (a message that was
+   queued before the delete) are dropped, not recorded.
+
+Deleting the last project of an organization leaves the organization. Recreating a project with the old slug creates a
+new project with a new id and new DSN keys.
+
+Sentry compatibility: the route, the scope name, the 204 with no body and the immediate disappearance follow Sentry,
+which also renames the slug at once and deletes in the background. Differences: Errtraq asks for no sudo or password
+confirmation (`project:admin` is the whole gate), shows no `pending_deletion` status anywhere, and offers no way to
+watch progress through the API; an operator reads the job's `Project purge` log lines instead. The data is gone from
+Errtraq's stores when the job finishes, but backups and the archive's old files outlive it for a while; see
+[deleting a project](/docs/runbook/deleting-projects) in the runbook.
 
 ## Issues
 
@@ -155,6 +197,7 @@ These follow Sentry's Discover routes as far as Errtraq can answer them exactly.
 | Project events and event detail | `approximateDropped` on an issue when [rate rejection](/docs/concepts/rate-rejection) is on |
 | Issue tags and tag values (allow-listed keys) | Strict refusal of every parameter or filter that cannot be served |
 | Organization events and events-stats (Grafana subset) | Alert rules, erasure requests, release role split |
+| Project deletion (`DELETE` on the project, `project:admin`) | Background purge with a permanent tombstone |
 
 Not implemented: assignment, comments, bookmarks, merges, issue deletion, searches beyond the grammar above, and
 per-user counts (`userCount` is always 0).

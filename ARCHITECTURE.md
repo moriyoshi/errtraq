@@ -1019,7 +1019,7 @@ a redelivered message, or a lease takeover all converge on the same path.
 **Archive-side housekeeping** (the `retention` cron job when an archive is selected, on the `archive` role on a function platform; catalog-dependent; every mutation runs under the project's archive lease, after any in-flight batch was driven to completion)
 
 - Hard retention: `archive.deleteOlderThan(projectId, now − archiveRetentionDays)` (`received_at < cutoff`; deletion vectors on v3, so the bytes remain until compaction and snapshot expiry). `archiveRetentionDays` is a stack-wide option (`StackConfig.archiveRetentionDays`, valid only with an archive) that must exceed every project's `retentionDays`.
-- Project deletion: `archive.deleteProject(projectId)` (`purgeProjectArchive`, called by a future project-delete flow; no such flow exists yet).
+- Project deletion: `archive.deleteProject(projectId)` (`purgeProjectArchive`, called once per deleted project by the `project-delete` job after its settle time; see "Project deletion" below). Like retention it is logical (deletion vectors); the bytes leave with snapshot expiry.
 - End-user erasure requests: row-level, via deletion vectors — see next section.
 - Small-file compaction (must keep one project per file or sort by `project_id`), snapshot
   expiry and orphan-file cleanup: automatic on S3 Tables and R2 Data Catalog; run via the engine for Lakekeeper.
@@ -1179,6 +1179,74 @@ pending before the DELETE and done after it), so the same resume-from-state work
 - `capabilities.rowDelete` lets a stack degrade to v2 position deletes or copy-on-write where
   v3 is unavailable; the ledger and API are identical, only `archive-masked` gets slower.
 - Compaction must apply DVs (it then counts as hard erase for those files).
+
+## Project deletion
+
+`DELETE /api/0/projects/{org}/{project}/` (scope `project:admin`, implied by no scope and in no default token; the web UI
+shows a typed-slug Delete project button only to a token that carries it) is a mark followed by a background purge. The
+design record is `.agents-docs/PROJECT_DELETE_PLAN.md`.
+
+**Request (`requestProjectDeletion`, core `project-deletion.ts`).** It fails with 501 before changing anything when
+`!store.capabilities.projectPurge` (no silent mark-and-never-purge). Otherwise it revokes every DSN key, then sets
+`Project.deletion` (`{ state: "pending", requestedAt, by, originalSlug }`, plain JSON in the project record, no
+migration) with one `put(next, { expectedVersion })`. The same write renames the slug to `<slug>-deleted-<id>` (so the
+slug is free at once) and bumps `alertRulesVersion` (a concurrent alert-rule write based on the old record loses with
+`VersionConflictError`). Keys go first on purpose: a request that dies in between leaves a project that cannot ingest
+but is still visible, and the retry converges. The route answers 204; a project that is already marked is hidden and so
+answers 404.
+
+**Hiding.** `withProjectLifecycle` (`project-lifecycle.ts`) is the outermost decorator of every store factory
+(`withProjectLifecycle(withIdentifierLimits(store))`). `projects.get`, `getProjectBySlug`, `list` and `listByOrg` drop any
+record with a `deletion` mark (a page may be short or empty with a cursor, which the paging contract allows); the
+unfiltered `getAny` and `listPendingDeletion` serve the purge job and the project-id allocator. Every product reader of a
+project goes through `store.projects`, so the API, release routes, alert evaluation, the notifier, the archive planner
+and the sweeps all treat the project as gone without a change of their own.
+
+**Purge port families.** `ActiveStore.purge: ProjectPurgeRepo` has one method,
+`deleteFamily(projectId, family, { limit }) -> { deleted, hasMore }`, for the families `issues` (statistics, global
+pointer, row, in that order), `releases`, `bundles`, `keys` and `meta` (archive state, the whole erasure ledger, subject
+manifests). Events keep going through `EventRepo.scanOlderThan` and `deleteBatch`; blobs through prefix listing. Every
+call is idempotent, bounded by `limit`, and reaches only indexed access patterns; a store that cannot do it declares
+`capabilities.projectPurge: false` and rejects with `UnsupportedQueryError`, and core never falls back to a scan. All
+shipped stores (SQL, D1, libsql, DynamoDB, Firestore, memory) implement it; the contract suites cover hiding, slug
+reuse, per-family isolation between projects, paging and resumability.
+
+**The job.** `project-delete` is a cron job in `CRON_JOBS` (`*/5 * * * *`, role `cron`, `archiveRole: "archive"`), hosted
+like `erasure-worker` (the `archive` role with an archive on a function platform, `cron` without, the single process on
+standalone) but scheduled on every function platform, because the active store and the blob prefixes exist everywhere;
+the archive and subject-index steps run only when the stack has them. `ProjectDeletionWorker.run` takes up to three
+pending projects per tick (oldest first), within a wall-clock budget and a 500-row budget per step, and keeps its only
+progress in `deletion.purge` (`passes`, `archivePurgedAt`, `cleanPassAt`), written with `expectedVersion`. A pass is, in
+order: revoke any live key; retract erasure suppression and drain markers of unfinished ledger requests (the only
+non-expiring per-project KV state, derivable only from a request that is not `done`); events with their overflow
+payloads; issues and statistics; bundles; releases; blobs by prefix (`envelopes/`, `payloads/`, `payloads/records/`,
+`artifacts/{bundles,manifests,deploys}/`, `archive-overflow/` in both key forms, `erasure/`); the subject index
+(taking the archive lease only if files exist); after `settleSec` (3600, which must exceed the archive lease) and a pass
+that found nothing, `purgeProjectArchive` once (taking the lease creates the `archive_states` row, so this precedes the
+`meta` family); keys and meta. It stops at the first step that hit its budget. The organization-scoped
+`artifacts/chunks/` and the `cron/` cursors are not project-owned and stay. A failed project throws an
+`AggregateError` at the end of the tick; other projects still run.
+
+**Late events: drop at commit.** A project row is the commit-time check of the pipeline. The direct consumer
+(`consumer.ts`, per delivery before it reads the staged blob, cached per batch) and `RecordHandler` (after decode and
+suppression, deleting the claim blob and the owned overflow payload) read `projects.get`, which is null for deleted and
+unknown projects alike, and drop the message. The grouped consumer is not changed (its leftovers are swept by the
+settle pass and the lifecycle rules). The erasure worker skips requests of a marked project (`getAny(...).deletion`).
+
+**Tombstone.** After two consecutive clean passes (a pass that deleted, revoked or waited for nothing; the second at a
+strictly later tick, because DynamoDB's index reads lag) the record is replaced by `{ id, orgId, slug, name: slug,
+retentionDays: 1, deletion: { state: "deleted", completedAt, ... } }`, which stays forever. The id allocator probes
+`getAny`, so a lost or reset counter never hands out the id of a deleted project, whose leftovers (a backup, an archive
+snapshot, a late replay) would otherwise merge into a new project.
+
+**Residuals.** "Done" does not include physical removal of archive bytes (snapshot expiry; dropping a project's whole
+data files is not scheduled), PITR backups or object versions. A stale archive holder that stalls longer than a full
+lease can append after `purgeProjectArchive`; the settle time makes it very unlikely and it is accepted. After the
+bootstrap project is deleted, `bootstrapDeployed` creates a new project but every vault claim is create-or-read, so the
+run fails closed until the operator removes the old vault document (a replace operation on `BootstrapVault` is not
+built). On DynamoDB, subject manifests and `deleting` bundles written before the sparse GSI7 partitions for them
+(`ENTITY|subject-manifests|<p>`, `bundles-deleting|<p>`) are unreachable for `deleteFamily` until a backfill exists.
+Operator notes are in the user runbook ("Deleting a project").
 
 ## Stack configuration + infra abstraction
 
@@ -1667,7 +1735,11 @@ on function platforms (the single-process platform keeps hosting everything in o
   there is a subject index. The sweep needs only ports every store already has (`scanOlderThan`,
   `deleteBatch`, `stats.deleteBefore`), so no capability check is involved; a store with native TTL
   (`ttl`) simply has no stats work. `erasure-worker` is scheduled on a function platform only when the stack has a
-  `subjectIndex` section: on `archive` with an archive, on `cron` without one (M4k3). The job keeps
+  `subjectIndex` section: on `archive` with an archive, on `cron` without one (M4k3). `project-delete` (`*/5 * * * *`)
+  has the same host rule but no precondition, so it is scheduled on every function platform; its store rows are four
+  features (`project-delete-scoped` / `-generic` for the `cron` role without an archive, `project-delete-archive-scoped` /
+  `-generic` for the `archive` role): a store that declares `project-purge` (DynamoDB, Firestore) gets that one
+  capability, any other keeps `read`, `write`, `delete` and `metadata-delete`, which the `archive` role gains. The job keeps
   the name `retention` so that cron triggers, scheduler resources and the standalone `cronJobs`
   names do not change.
 - Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `write`,
@@ -1854,7 +1926,10 @@ that role (and to bootstrap, which provisions it), and `withheldWhenDedicated` r
 function. A function hosting several roles keeps the shared one. On Postgres each of the seven roles can then connect as
 its own least-privilege user: bootstrap creates the users and re-grants the matrix on every migration from a static
 table in `store-sql` (`rolePrivileges(role, { archive })`, revoking first so stray grants converge; the stack shape
-matters because, for example, cron keeps only bundle cleanup when an archive exists). Ingest holds `select` on `keys` and
+matters because, for example, cron keeps only bundle cleanup when an archive exists). The `api` user holds `select`, `insert` and `update` on `keys` (the delete request revokes the DSN keys; no
+delete), and the project-delete host (`archive` always, `cron` only when there is no archive) additionally holds the
+purge's deletes (`keys` in full, `issues`, the statistics, `releases`, `bundles`, `bundle_debug_ids`, `archive_states`,
+`erasures`, `subject_manifests`) and insert/update on `projects` (tombstone). Ingest holds `select` on `keys` and
 nothing else, which is why an ingest-only workload probes readiness with a key read rather than a project list. An
 existing role with excess attributes is refused, and bootstrap refuses to continue when `PUBLIC` could still create in
 schema `public`. The forms are `secret` mode (Kubernetes, Lambda, Cloud Run), RDS `iam` (one `rds-db:connect` per user

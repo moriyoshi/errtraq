@@ -63,7 +63,7 @@ A rule admits people and gives them one Errtraq organization and explicit scopes
 | `domain` | a domain such as `example.com` | Google | Google Workspace accounts of the domain (the ID token's `hd`). A personal account with an address at the domain is not admitted. |
 | `provider` | `"github"` or `"google"` | | Optional: pins the rule to one provider. See below. |
 | `org` | string | | The Errtraq organization slug the token acts in. |
-| `scopes` | non-empty list | | From the [scope list](/docs/auth/scopes-and-grants#scopes). Never implied; `erasure:*` and `alerts:*` only when named. |
+| `scopes` | non-empty list | | From the [scope list](/docs/auth/scopes-and-grants#scopes). Never implied; `erasure:*`, `alerts:*` and `project:admin` only when named. `project:admin` makes the project settings show the Delete project button ([deleting a project](/docs/web-ui/using-the-ui#deleting-a-project)). |
 
 How rules combine:
 
@@ -107,6 +107,8 @@ tokenIssuer: {
     rules: [
       { githubOrg: "acme", org: "default", scopes: ["event:read", "event:write"] },
       { team: "acme/oncall", org: "default", scopes: ["event:read", "event:write", "alerts:read", "alerts:write"] },
+      // Only the on-call team may delete a project from the UI.
+      { team: "acme/oncall", org: "default", scopes: ["project:admin"] },
       { domain: "example.com", org: "default", scopes: ["event:read"] },
       { provider: "google", email: "contractor@gmail.com", org: "default", scopes: ["event:read"] },
     ],

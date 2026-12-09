@@ -1,0 +1,78 @@
+---
+title: Deleting a project
+description: How a project deletion proceeds, what it leaves behind (backups, archive files, a stale archive worker), and the operator steps after deleting the bootstrap project or on an older DynamoDB table.
+---
+
+Deleting a project is a request followed by a background job. The request
+([`DELETE /api/0/projects/{org}/{project}/`](/docs/api/issues-and-events#deleting-a-project), or the Delete project
+button of the [web UI](/docs/web-ui/using-the-ui#deleting-a-project)) needs the `project:admin` scope, revokes the DSN
+keys, hides the project and frees its slug, then answers 204. The `project-delete` cron job does the rest.
+
+## What the job does
+
+- It runs every 5 minutes, on the `archive` role of a function platform that has an archive, on the `cron` role
+  otherwise, and in the one process on standalone. It needs no archive or subject index of its own: those steps run only
+  when the stack has one.
+- Per tick it takes up to three projects, oldest request first, and removes at most 500 rows per step. A large project
+  takes several ticks. A failed step is retried on the next tick and the job reports the failure, so a deletion that
+  does not progress shows up as a failing cron job.
+- Order: erasure side effects, events and their overflow payloads, issues and statistics, bundles, releases, blobs by
+  prefix (staged envelopes first), the subject index, then, after the settle time and a pass that found nothing, the
+  archive, and last the keys and metadata.
+- It finishes with a tombstone after two clean passes on different ticks, never earlier than one hour after the request
+  (the settle time, which is longer than the archive lease). The log line is `Project deleted`; progress is
+  `Project purge` lines per project and tick, and a warning appears when a project has been pending for 7 days. There is
+  no status in the API.
+- Events and records that were already queued when the project was deleted are dropped by the consumer, not recorded.
+
+The store must declare the `projectPurge` capability, or the request answers 501 and changes nothing. The host role
+gets the grants the job needs from the stack (on DynamoDB and Firestore a `project-purge` store capability; on SQL the
+per-role database users carry the matrix); an existing DynamoDB table that was not created by the Errtraq module keeps
+the broader generic grants until its policy set names `project-purge`.
+
+## What stays behind
+
+"Done" means the data is gone from the active store, the blob store and the archive's live rows. Some copies are
+outside the job's reach:
+
+- **Backups and point-in-time recovery.** DynamoDB PITR keeps deleted items for up to 35 days, and database snapshots
+  and object-store versions keep what they held when they were taken. They age out with their own retention.
+- **Archive files.** The archive's rows are masked with deletion vectors (Iceberg v3). The bytes stay in the data files,
+  and time travel can still read them, until snapshot expiry (7 days by default, run by the retention job) and the
+  catalog's file cleanup remove them. Dropping a project's archive files outright is not scheduled; until the expiry, the
+  masked rows are physically present.
+- **A stale archive worker.** The archive step runs once, after the settle time. An archive worker that stalled for
+  longer than its whole lease and then appends late could add rows after the purge. The settle time makes this very
+  unlikely, and it is accepted rather than closed. Such late rows are not reachable through the API, because the project is
+  gone, and they age out with `archiveRetentionDays`.
+- **Tombstone.** One small record per deleted project stays for good, so that the project id is never reused.
+
+## After deleting the bootstrap project
+
+Bootstrap ([AWS](/docs/aws/bootstrap), [Google Cloud](/docs/gcp/bootstrap), [Cloudflare](/docs/cloudflare/bootstrap), [Kubernetes](/docs/kubernetes)) creates one project and stores its DSN in a vault. If you delete that project and then
+run bootstrap again, the run creates a new project (the old slug is free) but the vault still holds the old document, so
+the run **fails closed** with `Bootstrap secret does not match this deployment` and the new DSN is not published. Remove
+the old document first, then bootstrap again:
+
+| Platform | Where the old document is | Remove it |
+| --- | --- | --- |
+| AWS | The Secrets Manager secret named by `bootstrapSecretName` | Delete the secret (`aws secretsmanager delete-secret --force-delete-without-recovery`, since a secret scheduled for deletion keeps its name reserved). |
+| Google Cloud | The Secret Manager secret with the id `bootstrapSecretName` | `gcloud secrets delete <id>`. |
+| Kubernetes | The key `bootstrap/<name>` in the stack's durable KV (the `Bootstrap DSN stored` log line prints it as `location`) | Delete that KV key. |
+| Cloudflare | The key `bootstrap/<name>` in the stack's KV (D1) | Delete that row. |
+
+The deletion of the project itself is not affected. Creating the replacement project is always safe: its id is new.
+
+## An existing DynamoDB table
+
+The purge finds a project's rows through sparse indexes. Two kinds of item written **before** the release that added
+project deletion carry no index entry and are unreachable for the purge:
+
+- subject-index manifests (a manifest is indexed again the next time it changes), and
+- artifact bundles already in the `deleting` state, left by a crashed delete.
+
+On a table that has them, deleting a project writes its tombstone while those items remain. They hold no event data (a
+manifest references subject-index files, a bundle row references a source map bundle), and tables created, and items
+written, since the change are not affected. There is no backfill tool yet: before using project deletion on an existing
+table that archived with a subject index, either accept the leftovers or remove them by hand
+(`SUBJECTMANIFEST|<projectId>|...` items and `BUNDLE|...` items of that project in the `deleting` state).
