@@ -168,7 +168,13 @@ describe("erasure-worker cron job", () => {
       {
         run: async (at) => {
           runs.push(at as Timestamp);
-          return { requests: 0, transitions: 0, completed: 0, blocked: 0 };
+          return {
+            requests: 0,
+            transitions: 0,
+            completed: 0,
+            blocked: 0,
+            skipped: 0,
+          };
         },
       },
     );

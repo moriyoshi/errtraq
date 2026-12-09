@@ -304,6 +304,17 @@ export class ConsumerService {
   ) {
     const results: Awaited<ReturnType<BatchHandler>> = [];
     const alertSession = this.options.alerts?.session();
+    // One project lookup per distinct project per batch (direct mode commits here).
+    const liveProjects = new Map<string, boolean>();
+    const store = this.options.store;
+    const projectIsLive = async (projectId: ProjectId): Promise<boolean> => {
+      let live = liveProjects.get(projectId);
+      if (live === undefined) {
+        live = !!(await store?.projects.get(projectId));
+        liveProjects.set(projectId, live);
+      }
+      return live;
+    };
     // Parsed source maps are cached for this invocation only.
     const symbolication = this.symbolicator?.session();
     const prepared: {
@@ -329,6 +340,23 @@ export class ConsumerService {
         continue;
       }
       try {
+        // The commit point of direct mode: an event for a project that is deleted, being deleted
+        // or unknown is acknowledged and dropped with its staged envelope, before anything is
+        // symbolicated, indexed or written (project deletion plan 8.2). The grouped consumer
+        // commits nothing; the record handler checks there.
+        if (
+          this.options.recordMode !== "grouped" &&
+          store &&
+          !(await projectIsLive(claim.projectId))
+        ) {
+          this.options.logger.info("Dropped an event of a deleted project", {
+            projectId: claim.projectId,
+            deliveryId: delivery.id,
+          });
+          await this.options.blobs.delete(claim.blobKey);
+          results.push({ deliveryId: delivery.id, action: "ack" });
+          continue;
+        }
         const body = await this.options.blobs.get(claim.blobKey);
         if (!body) {
           if (

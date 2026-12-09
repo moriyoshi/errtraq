@@ -211,6 +211,13 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("D1 proof store", () => {
   it("uses the core consumer overflow path before recording to D1", async () => {
     const store = await factory(),
       blobs = new MemoryBlobStore();
+    await store.projects.put({
+      id: "1",
+      orgId: "org",
+      slug: "p",
+      name: "p",
+      retentionDays: 30,
+    });
     const id = "00000000000000000000000000000001";
     const payload = JSON.stringify({
       event_id: id,

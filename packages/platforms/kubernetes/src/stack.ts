@@ -775,6 +775,8 @@ export function hostedCronJobs(
   stack: Pick<StackConfig, "subjectIndex"> & { archive?: unknown },
 ): { name: string; schedule: string; role: "cron" | "archive" }[] {
   return CRON_JOBS.filter((job) => {
+    // TODO(project-delete slice 4): host `project-delete` once its worker is wired.
+    if (job.name === "project-delete") return false;
     if (job.name === "archive-planner") return !!stack.archive;
     if (job.name === "erasure-worker") return !!stack.subjectIndex;
     return true;

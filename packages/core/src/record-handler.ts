@@ -1,6 +1,11 @@
 import type { AlertEmitter } from "./alerts.js";
 import { errorFields } from "./deployed-bootstrap.js";
-import { isProjectId, isTimestamp, type ReducedSubjectKey } from "./domain.js";
+import {
+  isProjectId,
+  isTimestamp,
+  type ProjectId,
+  type ReducedSubjectKey,
+} from "./domain.js";
 import type { ErasureSuppression } from "./erasure.js";
 import { RecordGroupTooLarge } from "./errors.js";
 import type {
@@ -13,6 +18,7 @@ import type {
   RecordInput,
 } from "./ports.js";
 import { type RateRejectionConfig, RateRejector } from "./rate-rejection.js";
+import { ownsOverflowBlob } from "./retention.js";
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -88,10 +94,14 @@ export class RecordHandler {
     RecordInput,
     ReducedSubjectKey[] | undefined
   >();
+  /** The claim blob (`payloads/records/...`) a decoded record was read from, if any. */
+  private readonly claims = new WeakMap<RecordInput, string>();
   private async decode(delivery: Delivery): Promise<RecordInput> {
     let value = object(delivery.message.body);
+    let claimKey: string | undefined;
     if (value?.version !== 1) throw new PoisonRecord();
     if (typeof value.blobKey === "string") {
+      claimKey = value.blobKey;
       if (!value.blobKey.startsWith("payloads/records/"))
         throw new PoisonRecord();
       const stream = await this.options.blobs.get(value.blobKey);
@@ -172,6 +182,7 @@ export class RecordHandler {
       throw new PoisonRecord();
     const input = { occurrence, event } as unknown as RecordInput;
     this.keys.set(input, subjectKeys(value?.subjectKeys));
+    if (claimKey) this.claims.set(input, claimKey);
     return input;
   }
   handle: BatchHandler = async (batch) => {
@@ -191,6 +202,18 @@ export class RecordHandler {
     rejector?: RateRejector,
     alerts?: ReturnType<AlertEmitter["session"]>,
   ) {
+    // One project lookup per distinct project per batch: the commit point of grouped mode.
+    const liveProjects = new Map<string, boolean>();
+    const projectIsLive = async (projectId: string): Promise<boolean> => {
+      let live = liveProjects.get(projectId);
+      if (live === undefined) {
+        live = !!(await this.options.store.projects.get(
+          projectId as ProjectId,
+        ));
+        liveProjects.set(projectId, live);
+      }
+      return live;
+    };
     const groups = new Map<string, Delivery[]>();
     for (const delivery of batch) {
       const key = delivery.message.groupKey ?? `invalid:${delivery.id}`;
@@ -228,6 +251,28 @@ export class RecordHandler {
               )
             ) {
               // Dropped without a trace: the subject asked for erasure after this was queued.
+              actions.set(item.id, "ack");
+              index++;
+              continue;
+            }
+            if (!(await projectIsLive(value.occurrence.projectId))) {
+              // Deleted, being deleted or unknown: acknowledged and dropped with its claim and
+              // overflow blobs, before any rate check or write (project deletion plan 8.2).
+              this.options.logger.info(
+                "Dropped a record of a deleted project",
+                {
+                  projectId: value.occurrence.projectId,
+                  deliveryId: item.id,
+                },
+              );
+              const claim = this.claims.get(value);
+              if (claim) await this.options.blobs.delete(claim);
+              const overflow = value.event.payloadBlobKey;
+              if (
+                overflow &&
+                ownsOverflowBlob(value.occurrence.projectId, overflow)
+              )
+                await this.options.blobs.delete(overflow);
               actions.set(item.id, "ack");
               index++;
               continue;

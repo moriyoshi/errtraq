@@ -495,8 +495,9 @@ export function rateRejectionPipelineSuite(
           (await c.run([c.claim(c.a, events(10)), c.claim(c.b, events(20))]))
             .ingest,
         ).toEqual(["ack", "ack"]);
-        // Each project is read once for the whole delivery batch.
-        expect(read).toHaveBeenCalledTimes(2);
+        // Each project is read once for the whole delivery batch by the rate rejector, and once
+        // more by the drop-at-commit guard of a deleted project (consumer or record handler).
+        expect(read).toHaveBeenCalledTimes(4);
         expect(await c.has(c.a, 10)).toBe(true);
         expect(await c.has(c.a, 11)).toBe(false);
         expect(await c.has(c.a, 12)).toBe(false);
@@ -545,11 +546,12 @@ export function rateRejectionPipelineSuite(
         expect(await c.has(c.a, 2)).toBe(false);
         expect(await c.has(c.a, 3)).toBe(true);
       });
-      it("does not read projects when rate rejection is disabled", async () => {
+      it("does not read projects for rate limits when rate rejection is disabled", async () => {
         const c = await setup({});
         const get = vi.spyOn(c.store.projects, "get");
         await c.run([c.claim(c.a, [{ n: 1, message: "x" }])]);
-        expect(get).not.toHaveBeenCalled();
+        // Only the drop-at-commit guard of a deleted project reads: once for the one project.
+        expect(get).toHaveBeenCalledTimes(1);
         expect(await c.has(c.a, 1)).toBe(true);
       });
     },

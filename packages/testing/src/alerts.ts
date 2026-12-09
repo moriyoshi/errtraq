@@ -863,7 +863,9 @@ export function alertPipelineSuite(
           ]),
         ]);
         expect(c.out.sent).toEqual([]);
-        expect(read).toHaveBeenCalledTimes(1);
+        // One read for the drop-at-commit guard of a deleted project and one for alert evaluation,
+        // not one per event (the claim holds two).
+        expect(read).toHaveBeenCalledTimes(2);
       });
     },
   );

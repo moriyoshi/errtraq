@@ -88,13 +88,25 @@ function consumerHandler(
     http: [],
     queuePhysicals: ["shared"],
     adapters: {
-      store: new MemoryActiveStore(),
+      store: projectStore(),
       blob: new MemoryBlobStore(),
       kv: new MemoryKV(),
       queue,
     },
     ...overrides,
   });
+}
+/** The consumer drops an event of a project with no row, so the claim's project exists. */
+function projectStore() {
+  const store = new MemoryActiveStore();
+  void store.projects.put({
+    id: "1" as never,
+    orgId: "org" as never,
+    slug: "p",
+    name: "p",
+    retentionDays: 30,
+  });
+  return store;
 }
 describe("Pub/Sub push route", () => {
   it("rejects a push without a valid OIDC token before decoding it", async () => {

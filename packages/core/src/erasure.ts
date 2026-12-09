@@ -389,7 +389,7 @@ export class ErasureService {
 }
 
 export interface ErasureWorkerOptions {
-  store: Pick<ActiveStore, "events" | "issues" | "meta">;
+  store: Pick<ActiveStore, "events" | "issues" | "meta" | "projects">;
   blobs: BlobStore;
   /** Absent: an active-store-only stack; the archive states pass through without side effects. */
   archive?: ArchiveStore;
@@ -435,6 +435,8 @@ export interface ErasureRunResult {
   completed: number;
   /** Requests waiting for a busy lease, the drain deadline or an engine capability. */
   blocked: number;
+  /** Requests left alone because their project is deleted or being deleted. */
+  skipped: number;
 }
 
 const PIPELINE: readonly Exclude<ErasureStatus, "done">[] = [
@@ -467,6 +469,19 @@ export class ErasureWorker {
       transitions: 0,
       completed: 0,
       blocked: 0,
+      skipped: 0,
+    };
+    // A project being deleted (or already a tombstone) is the purge job's: stepping its requests
+    // would mask archive rows that are about to go and recreate lease rows (plan 8.1). A project
+    // with no row at all is not hidden by deletion, so its requests proceed as before.
+    const hiddenProjects = new Map<string, boolean>();
+    const isHidden = async (projectId: ProjectId): Promise<boolean> => {
+      let hidden = hiddenProjects.get(projectId);
+      if (hidden === undefined) {
+        hidden = !!(await store.projects.getAny(projectId))?.deletion;
+        hiddenProjects.set(projectId, hidden);
+      }
+      return hidden;
     };
     const failures: unknown[] = [];
     const budgetLeft = () =>
@@ -486,6 +501,10 @@ export class ErasureWorker {
           if (!budgetLeft()) {
             exhausted = true;
             break;
+          }
+          if (await isHidden(listed.projectId)) {
+            result.skipped++;
+            continue;
           }
           result.requests++;
           try {

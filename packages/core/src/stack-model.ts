@@ -105,6 +105,12 @@ export const CRON_JOBS = [
     role: "cron",
     archiveRole: "archive",
   },
+  {
+    name: "project-delete",
+    schedule: "*/5 * * * *",
+    role: "cron",
+    archiveRole: "archive",
+  },
 ] as const satisfies readonly {
   name: string;
   schedule: string;

@@ -1193,3 +1193,102 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
 - Not-yet implemented stores declare `projectPurge: false` and `purge: UNSUPPORTED_PURGE` (rejects with
   `UnsupportedQueryError`) with `TODO(project-delete slice 2)` markers (SQL `createSqlStore`, D1, DynamoDB, Firestore). The contract
   suite skips the purge cases for them and only asserts the rejection.
+
+## 2026-12-10 — Project purge: Firestore
+
+- `packages/adapters/store-firestore/src/purge.ts` implements `purge.deleteFamily`; `projectPurge: true`. Every query is
+  parent-scoped (`projects/{p}/...`) or an equality on `projectId` in a top-level collection (`keys`, `erasures`,
+  `subject-manifests`) ordered by `__name__`: served by automatic single-field indexes, so no composite index, exemption or
+  Terraform change. IAM is database-wide permission sets (`read`/`write`/`delete`); the purge needs nothing beyond what the
+  host role already binds, so no grant change.
+- Firestore does not cascade: an issue's `statsHours`, `statsFacets` and `statsFacetTotals` subcollections are drained
+  explicitly (page of 500 writes per commit) before the `issueIds/{p}|{i}` pointer and the issue row are removed. Releases and
+  keys are removed with their markers in one atomic commit (so the "marker last" order cannot split). A bundle's `debugIds`
+  markers are found by the `bundleId` equality query and removed before the bundle row. Debug-ID markers whose bundle row is
+  already gone (not produced by any current code path) would not be found without a project-wide `debugIds` sweep; not added.
+- The emulated lane needs the pinned image, which is not cached locally; pulling it through the default docker credential helper
+  fails (gcloud reauth). Workaround without touching any account: an empty `DOCKER_CONFIG` dir plus
+  `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`. In that lane the KV contract case "atomically increments in parallel"
+  times out at 120 s (twice); it is KV, unrelated to purge, and every other store-firestore contract case, including the purge
+  ones, passed (85/86).
+
+## 2026-12-10 — Project purge: DynamoDB
+
+- `store-dynamodb/src/purge.ts` implements `purge.deleteFamily`; `projectPurge: true`. Only Query (base partition or GSI),
+  GetItem, BatchGetItem and BatchWriteItem are issued; `purge.test.ts` asserts no Scan and that the deleted key prefixes equal
+  the prefixes of the `project-purge` policy's BatchWriteItem statement in `infra/modules/aws/dynamodb/main.tf`. Each family
+  walks its index lazily, strongly hydrates candidates (a lagging or stale GSI entry is skipped, so `deleted` counts live rows
+  only), takes `limit` and peeks one more row for `hasMore`.
+- Access per family: issues = GSI4 `issue-last` over the three `ISSUE|p|<status>` partitions, then per issue Query of
+  `HB|p|i`, `FV|p|i|<key>` (7 allow-listed keys) and the `FT|p|i` item, the `ISSUEID|i` pointer (SK = project), then the row;
+  releases = GSI7 `ENTITY|releases|p` (marker `RELEASE|p|version` deleted BEFORE the `REL|` row, deviating from the port
+  comment "marker last": the row stays the index of a crashed purge, and an orphan marker would be unreachable and block the
+  version); bundles = GSI3 `pending-bundles|p`, GSI7 `bundles-deleting|p` (new) and GSI7 `bundles|p|<release>` per release of
+  `releases|p` (release id decoded from the GSI7 sort key, one Query per release, so a call is O(releases)), per bundle the
+  `CHUNK|` items name the `DEBUG|` markers; keys = GSI7 `keys|p` plus `KEYID|project-key|<id>` and the project's
+  `KEYID|active|p` guard; meta = GSI9 `erasure-project`, GSI7 `subject-manifests|p` (new), then `ARCHIVE|p` last in its own
+  batch.
+- Two index additions, both sparse attributes on the existing GSI7 (`entity-list`), no new GSI: (1) `SUBJECTMANIFEST|` items had
+  no index at all, so `compareAndSetSubjectManifest` now writes `ENTITY|subject-manifests|p` / `sortKey(day)`; (2) a bundle in
+  the `deleting` state left every index (so `listBundles` hides it), which made a crashed `deleteBundle` unreachable, so it now
+  keeps `ENTITY|bundles-deleting|p`. GAP: manifests last written, and bundles already `deleting`, before this change carry
+  no such entry and stay unreachable (a manifest is indexed by its next CAS); a backfill is needed if such rows exist
+  (the manifests could be probed by day between the project's creation and now).
+- IAM: `project-purge` policy output (reads + four index Queries + BatchWriteItem on the owned prefixes + PutItem on
+  `PROJECT|`, `PROJECTSLUG|`, `KEY|`, `KEYID|` for the mark, tombstone and key revocation). The generic `write` policy
+  (PutItem/UpdateItem/GetItem, table-wide) already covers the api role's key revocation (`putKey` is a TransactWriteItems of Puts
+  on `KEY|` and `KEYID|`), so Q3 needs no DynamoDB grant. The policy is about 1.6 KB with a realistic table ARN, inside the 2048-byte test (little headroom).
+- `scripts/aws-emulated/expected.mjs` (the apply-time policy oracle) knows `project-purge`; it throws on unknown capabilities.
+- The emulated lane is `pnpm test:aws-emulated` (winterbaume v0.2.11); the whole DynamoDB repository contract passed (86/86)
+  including the purge cases.
+
+## 2026-12-10 — Project deletion slices 3 and 5
+
+- Worker: `packages/core/src/project-deletion.ts` (`ProjectDeletionWorker`, `requestProjectDeletion`), prefixes in
+  `project-blob-prefixes.ts`. Progress lives only in `deletion.purge` (`passes`, `archivePurgedAt`, `cleanPassAt`); every write is
+  `put(..., { expectedVersion })` with `alertRulesVersion` bumped, merged once on a conflict, then the project's tick ends.
+  A pass stops at the first step that hit its row budget, so events always go before issues, issues before releases, and so on.
+- "Clean" is defined as: nothing deleted or revoked in steps 0 to 8, no step incomplete, not waiting, settled, archive purged.
+  A clean pass ends the project's tick; the tombstone needs a clean pass whose `cleanPassAt` is from an EARLIER tick (strictly
+  earlier timestamp), so DynamoDB's lagging GSIs get at least one tick between the two looks.
+- Step 6 (subject index) lists first and takes the archive lease only when files exist: acquiring the lease creates the
+  `archive_states` row, and the metadata step deletes it again in the same pass, so the row is never left behind.
+- Q8 deviation of form: `WorkersArchiveStore.deleteProject` now `ensure()`s the table and then deletes, instead of dropping `orEmpty`
+  outright. A bare rethrow of `CatalogNotFoundError` would have stalled every project deletion on a Workers stack that never
+  archived (no table yet = a true zero, not an unavailable engine); an unavailable catalog, warehouse or credentials still
+  fails. Side effect: a project deletion on a never-written archive creates the empty table.
+- Adding the `CRON_JOBS` row leaks into code that derives from the list without filtering by name: `deploymentFor` triggers
+  (`stack-validation.ts`), Kubernetes `hostedCronJobs` and Cloudflare `hosted`. Slice 3 skips `project-delete` in those three
+  places with `TODO(project-delete slice 4)` so the product (schedules, generated Terraform, Helm values) is unchanged until the
+  wiring lands. `role-workers.ts` and Lambda/standalone filter by a name list or by `hostedJobs`, so they needed nothing.
+- Slice 5 guards: the direct consumer checks the project per delivery (cached per batch) BEFORE reading the staged blob, so a
+  late event costs no symbolication or index write; `RecordHandler` checks after decode and suppression and deletes the claim
+  blob and the owned overflow payload. Both read `projects.get`, which hides deleted and unknown projects alike. The erasure
+  worker uses `getAny(...).deletion` (not `get`), so a request of a project with NO row still proceeds as before; only a
+  marked project is skipped. `ErasureRunResult` gained `skipped`.
+- Fixtures that needed a project row: pipeline "different project across chunks" (project 999), Cloud Run push test (project 1),
+  and the call counts of the alert and rate-rejection suites (the guard adds one `projects.get` per distinct project per batch).
+  NOT fixed by this slice (store-sql is the adapter agents' territory): `store-sql/src/libsql/suite.ts` "uses the core consumer
+  overflow path before recording" and the opt-in `store-sql/src/d1/contract.test.mjs` equivalent record an event for project 1
+  with no project row and must create it (`await store.projects.put({ id: "1", orgId: "org", slug: "p", name: "p", retentionDays: 30 })`).
+- The blob-key drift test (`packages/testing/src/project-delete.test.ts`) scans `packages/core/src` for key literals under the
+  known roots and fails on a shape missing from `BLOB_KEY_SHAPES`. Keys built from a constant (`ARCHIVE_OVERFLOW_PREFIX`) are
+  invisible to it; that family is covered by the prefix list test instead.
+
+## 2026-12-10 — Project purge: SQL
+
+- `store-sql/src/purge.ts` (`sqlPurge`) serves `purge.deleteFamily` for SQLite, Postgres, MySQL, libsql and D1; `projectPurge: true`.
+  One transaction per chunk of at most `min(maxParameters - 2, 500)` primary rows (D1: 98), dependents first, primary row last;
+  D1 has no interactive transaction, so the same ordered statements run without one (idempotent, dependents-first keeps the
+  primary row as the index of leftovers). `hasMore` is `deleted > 0` and an indexed existence probe after the deletes.
+- The only missing index was `subject_manifests (project_id, pk)`: migration step 13 (`LATEST_VERSION` 13; `d1/migrate.ts` has the
+  same step). Every other family is served by an existing index (`issues_lookup`, `keys_project`, `release_list`, `bundle_list`,
+  `bundle_debug_bundle`, `erasures_project_only`, the statistics primary keys, `archive_states` by pk). Tests that delete version
+  rows to replay a step must now delete 13 as well (store.test.ts, d1/dialect.test.mjs, the Postgres and MySQL integration files).
+- SQL has no manifest chunk items and the release version marker and key lookups are columns of the primary row, so those
+  "dependents" of the port doc cost no statements; only `bundle_debug_ids` (bundles) and the three statistics tables (issues) do.
+- Role matrix: a `PROJECT_DELETE_HOST` constant merged into the erasure host (`archive` always; `cron` only without an archive), and
+  `api` `keys` is S I U. `postgres-roles.integration.test.ts`: a purge in the cron and archive tests is destructive for the shared
+  project, so the cron test purges only issues, bundles and releases; keys and meta are purged last, in the archive test (the
+  ledger rows of the archive test would otherwise be gone, a `VersionConflictError`).
+- Do not use `>` to a log that exists (zsh NO_CLOBBER): the redirect fails and a stale log gets grepped; use `>|`.

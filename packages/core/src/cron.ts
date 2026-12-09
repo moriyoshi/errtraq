@@ -17,6 +17,7 @@ import type {
   ProjectRepo,
   QueueProducer,
 } from "./ports.js";
+import type { ProjectDeletionWorker } from "./project-deletion.js";
 import { recoverStagedEnvelopes } from "./recover-ingest.js";
 import { deleteExpiredEvents } from "./retention.js";
 import { CRON_JOBS } from "./stack-model.js";
@@ -64,6 +65,8 @@ export function createCronHandler(
   },
   /** The `erasure-worker` job (M4j); without it the job only logs that it is not implemented. */
   erasure?: Pick<ErasureWorker, "run">,
+  /** The `project-delete` job (`ProjectDeletionWorker`); without it the job only logs. */
+  projectDeletion?: Pick<ProjectDeletionWorker, "run">,
 ): CronHandler {
   const jobs: ReadonlyMap<string, CronHandler> = new Map(
     CRON_JOBS.map((job) => [
@@ -92,6 +95,10 @@ export function createCronHandler(
     }
     if (name === "erasure-worker" && erasure) {
       await erasure.run(firedAt);
+      return;
+    }
+    if (name === "project-delete" && projectDeletion) {
+      await projectDeletion.run(firedAt);
       return;
     }
     if (name === "archive-planner" && archival) {

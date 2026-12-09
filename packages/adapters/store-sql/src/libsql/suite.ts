@@ -167,6 +167,13 @@ export function libsqlStoreSuite(name: string, open: OpenLibsql): void {
     it("uses the core consumer overflow path before recording", async () => {
       const { store } = await open();
       const blobs = new MemoryBlobStore();
+      await store.projects.put({
+        id: "1",
+        orgId: "org",
+        slug: "p",
+        name: "p",
+        retentionDays: 30,
+      } as never);
       const id = "00000000000000000000000000000001";
       const payload = JSON.stringify({
         event_id: id,

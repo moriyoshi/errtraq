@@ -143,10 +143,17 @@ export class WorkersArchiveStore extends NativeArchiveStore {
       rowsDeleted: 0,
     });
   }
-  override deleteProject(
+  /**
+   * Unlike the reads, project deletion never degrades to "nothing to delete": it ensures the table
+   * (an archive nothing was written to then has an empty one, so the result is a true zero) and
+   * lets an unavailable catalog, warehouse or credentials fail, so the deletion flow does not mark
+   * the archive step done with nothing deleted (project deletion plan, owner decision Q8).
+   */
+  override async deleteProject(
     ...args: Parameters<NativeArchiveStore["deleteProject"]>
   ): ReturnType<NativeArchiveStore["deleteProject"]> {
-    return this.orEmpty(() => super.deleteProject(...args), { rowsDeleted: 0 });
+    await this.ensure();
+    return super.deleteProject(...args);
   }
   override expireSnapshots(
     ...args: Parameters<NativeArchiveStore["expireSnapshots"]>

@@ -910,6 +910,8 @@ function deploymentFor(
   const archiveSplit =
     !!stack.archive && dedicatesArchiveRole(stack.platform.manifest);
   for (const job of CRON_JOBS) {
+    // TODO(project-delete slice 4): schedule and host `project-delete` (hostedJobs, grants).
+    if (job.name === "project-delete") continue;
     if (
       job.name === "erasure-worker" &&
       stack.platform.manifest.compute === "function" &&

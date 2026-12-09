@@ -1156,6 +1156,14 @@ describe("in-process ingest pipeline", () => {
         },
       });
     }
+    // The other project must exist, or the drop-at-commit guard would acknowledge its record.
+    await c.store.projects.put({
+      id: "999" as typeof c.project.project.id,
+      orgId: c.project.project.orgId,
+      slug: "other",
+      name: "other",
+      retentionDays: 30,
+    });
     const handler = new RecordHandler({
       store: c.store,
       blobs: c.blobs,

@@ -38,7 +38,8 @@ import {
 } from "./subject-storage.js";
 
 const DAY_MS = 86_400_000;
-const FAR_FUTURE = "9999-12-31T23:59:59.999Z" as Timestamp;
+/** An `EventRepo.scanOlderThan` cutoff past every event: "all events, oldest first". */
+export const FAR_FUTURE = "9999-12-31T23:59:59.999Z" as Timestamp;
 
 /** The reducer configuration a stack's `subjectIndex` section describes. */
 export function reducerConfigOf(

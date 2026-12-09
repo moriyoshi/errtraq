@@ -37,6 +37,8 @@ export * from "./normalize.js";
 export * from "./notifier.js";
 export * from "./path-hygiene.js";
 export * from "./ports.js";
+export * from "./project-blob-prefixes.js";
+export * from "./project-deletion.js";
 export * from "./project-lifecycle.js";
 export * from "./queue.js";
 export * from "./rate-rejection.js";

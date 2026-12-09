@@ -544,6 +544,8 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
   // retention housekeeping, erasure worker), the cron role the function-platform jobs and, with no
   // archive in the stack, the erasure worker.
   const hosted = CRON_JOBS.filter((job) => {
+    // TODO(project-delete slice 4): host `project-delete` once its worker is wired.
+    if (job.name === "project-delete") return false;
     if (roles.includes("archive") && cronJobRole(job, true) === "archive")
       return job.name !== "erasure-worker" || !!erasureHost;
     return (

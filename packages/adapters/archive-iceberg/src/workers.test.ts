@@ -205,15 +205,46 @@ describe("the native archive on Workers", () => {
         "2024-03-01T00:00:00.000Z" as never,
       ),
     ).toEqual({ rowsDeleted: 0 });
-    expect(await store.deleteProject("p1" as never)).toEqual({
-      rowsDeleted: 0,
-    });
     await expect(
       store.expireSnapshots("2024-03-01T00:00:00.000Z" as never),
     ).resolves.toBeUndefined();
     expect(await store.sweepOrphans?.()).toMatchObject({ deleted: [] });
     // None of it created the table.
     expect(catalog.tables.size).toBe(0);
+  });
+
+  it("deletes a project of an archive nothing was written to as a true zero, and fails when the catalog is unavailable", async () => {
+    // Deletion is not a read: it ensures the table, so an empty archive answers zero rows.
+    const fresh = rig();
+    expect(await fresh.store.deleteProject("p1" as never)).toEqual({
+      rowsDeleted: 0,
+    });
+    expect(fresh.catalog.tables.size).toBe(1);
+    // An unavailable catalog is not "nothing to delete" (reads still degrade to empty above).
+    const down = rig(
+      {},
+      {
+        fetch: (async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                message: "warehouse not found",
+                type: "NoSuchWarehouseException",
+                code: 404,
+              },
+            }),
+            { status: 404, headers: { "content-type": "application/json" } },
+          )) as typeof fetch,
+      },
+    );
+    await expect(down.store.deleteProject("p1" as never)).rejects.toThrow();
+    expect(
+      await down.store.query({
+        projectId: "p1",
+        issueId: "i1",
+        limit: 5,
+      } as never),
+    ).toEqual({ items: [], hasMore: false, nextCursor: null });
   });
 
   it("sweeps an orphan of a lost attempt past the grace, through the port, and never what a snapshot reaches", async () => {
