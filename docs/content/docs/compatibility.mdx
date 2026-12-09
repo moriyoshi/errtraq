@@ -13,7 +13,7 @@ Errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 | Legacy store endpoint (`/store/`) | Accepted |
 | DSN key authentication (`X-Sentry-Auth` or `sentry_key` query parameter) | Supported |
 | Request body encodings gzip, deflate and br | Supported |
-| Transactions, replays, profiles, sessions | Accepted and dropped (not stored) |
+| Transactions, replays, profiles, sessions, attachments | Accepted and dropped (not stored) |
 | Issue and event read and update API under `/api/0/` | Minimal subset, in progress |
 | Grafana's Sentry data source (Issues, Events, per-issue Events Stats) | Supported, one project per query; see [Grafana](/docs/grafana) |
 | Errtraq's own Grafana plugin, with the signed-in user's identity forwarded | Available as an unsigned zip; see [Grafana](/docs/grafana#errtraq-data-source-plugin) |
@@ -28,6 +28,17 @@ Errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 The ingest endpoint returns success for envelopes that contain unsupported item types so SDKs do not retry or log
 errors, but only `event` items are processed and stored. Unsupported item types are discarded and counted in the
 server log. Session-only envelopes are discarded quietly.
+
+## Ingest and uploads
+
+The ingest endpoint serves `POST /api/:projectId/envelope/` and `POST /api/:projectId/store/` only. Releases, chunk
+upload, assemble and artifact bundles are API routes (`/api/0/...`): on an ingest-only host they answer 404, and a DSN
+key never authenticates them. Uploads need a Bearer token with `release:write` or `event:write` (see
+[sourcemaps](/docs/getting-started/sourcemaps)).
+
+When ingest and the API share a host (standalone, or a function platform whose `split` groups the two roles), the
+release routes are reachable there too, still behind the API's token check. With the `release` role deployed, the API
+refuses release writes on every host it serves and names the release endpoint.
 
 ## Grouping
 
