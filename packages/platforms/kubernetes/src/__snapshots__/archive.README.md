@@ -63,10 +63,11 @@ Pods do not see a changed Secret until they restart (`kubectl rollout restart de
 - `bundle-cleanup`: `*/15 * * * *` (UTC)
 - `archive-planner`: `0 * * * *` (UTC)
 - `retention`: `15 * * * *` (UTC)
+- `project-delete`: `*/5 * * * *` (UTC)
 
 ## Archive (workload identity only, K-D6)
 
-- The `archive` workload runs the archive worker (it pulls the `archive.project` queue) and the CronJobs `archive-planner`, `retention`; the `api` workload reads the archive for federated queries. Both run from the archive image (`archiveImage`: the base image plus DuckDB and its baked extensions): build it with `docker build -f Dockerfile.archive` from the build directory, push it, and pass its digest as `--archive-image-digest`.
+- The `archive` workload runs the archive worker (it pulls the `archive.project` queue) and the CronJobs `archive-planner`, `retention`, `project-delete`; the `api` workload reads the archive for federated queries. Both run from the archive image (`archiveImage`: the base image plus DuckDB and its baked extensions): build it with `docker build -f Dockerfile.archive` from the build directory, push it, and pass its digest as `--archive-image-digest`.
 - **No static credential reaches the archive pod.** It has no access key, no HMAC key and no catalog client secret: the Secret keys above that it holds are its database user and the queue credential only. Its object store and catalog access is the cluster's workload identity, which you give it in the values (the stack file holds no account id):
 
 ```yaml

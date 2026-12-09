@@ -54,6 +54,7 @@ Pods do not see a changed Secret until they restart (`kubectl rollout restart de
 - `staged-recovery`: `*/5 * * * *` (UTC)
 - `bundle-cleanup`: `*/15 * * * *` (UTC)
 - `retention`: `15 * * * *` (UTC)
+- `project-delete`: `*/5 * * * *` (UTC)
 
 ## Token issuer
 
