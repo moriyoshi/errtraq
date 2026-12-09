@@ -5,6 +5,7 @@ import {
   createInitialSchema,
   createKvSchema,
   createStatsSchema,
+  createSubjectManifestProjectIndex,
   createSubjectManifestSchema,
   dropEventUserColumns,
   LATEST_VERSION,
@@ -158,6 +159,9 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
       ...(await capture((db) => dropEventUserColumns(db, d1StoreDialect))),
       raw(D1_RECORD_APPLY_TRIGGER),
     ],
+    // The project purge's subject manifest index (schema.ts step 13).
+    () =>
+      capture((db) => createSubjectManifestProjectIndex(db, d1StoreDialect)),
   ];
   for (let version = initial + 1; version <= steps.length; version++) {
     const commands = await steps[version - 1]?.();

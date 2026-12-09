@@ -176,7 +176,7 @@ describe("SQLite migrations and indexes", () => {
     await migrate(db, sqliteStoreDialect);
     const rows = await db.selectFrom("schema_version").selectAll().execute();
     expect(rows.map((r) => r.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
   });
   it("adds the statistics tables at version 6 and serves top-N and ranges from indexes", async () => {
@@ -218,7 +218,7 @@ describe("SQLite migrations and indexes", () => {
       .execute();
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [10, 11, 12])
+      .where("version", "in", [10, 11, 12, 13])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -252,7 +252,7 @@ describe("SQLite migrations and indexes", () => {
     await sql`drop table issue_tag_totals`.execute(db);
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [6, 7, 8, 9, 10, 11, 12])
+      .where("version", "in", [6, 7, 8, 9, 10, 11, 12, 13])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -306,8 +306,8 @@ describe("SQLite migrations and indexes", () => {
           .orderBy("version")
           .execute()
       ).map((r) => r.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    await db.insertInto("schema_version").values({ version: 13 }).execute();
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    await db.insertInto("schema_version").values({ version: 14 }).execute();
     await expect(migrate(db, sqliteStoreDialect)).rejects.toMatchObject({
       name: "UnsupportedSchemaVersionError",
     });
@@ -325,7 +325,10 @@ describe("SQLite migrations and indexes", () => {
         )
         .execute(db);
     }
-    await db.deleteFrom("schema_version").where("version", "=", 12).execute();
+    await db
+      .deleteFrom("schema_version")
+      .where("version", "in", [12, 13])
+      .execute();
     const at = "2024-03-10T12:00:00.000Z" as Timestamp;
     await db
       .insertInto("events")
@@ -362,7 +365,10 @@ describe("SQLite migrations and indexes", () => {
       await db.selectFrom("events").select(["pk", "data"]).execute(),
     ).toEqual([{ pk: "old", data: JSON.stringify({ eventId: "old" }) }]);
     // A rerun (an interrupted step resumed) finds nothing left to drop.
-    await db.deleteFrom("schema_version").where("version", "=", 12).execute();
+    await db
+      .deleteFrom("schema_version")
+      .where("version", "in", [12, 13])
+      .execute();
     await store.migrate();
   });
   it("drops the opaque API token table at version 7, rows included", async () => {

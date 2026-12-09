@@ -68,7 +68,7 @@ suite("Postgres", () => {
       `insert into "${name}".events(pk,project_id,event_id,issue_id,received_at,user_email,data) values('old','1','old','i','2024-01-01T00:00:00.000Z','someone@example.com','{}')`,
     );
     await admin.query(
-      `delete from "${name}".schema_version where version = 12`,
+      `delete from "${name}".schema_version where version in (12, 13)`,
     );
     await store.migrate();
     const columns = await admin.query(

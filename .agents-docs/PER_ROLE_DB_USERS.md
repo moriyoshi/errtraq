@@ -65,20 +65,31 @@ the erasure worker, the retention sweep and the index maintenance run in the `ar
 
 | Table | ingest | consumer | record | notifier | api | cron | archive |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `keys` | S | - | - | - | S | - | - |
+| `keys` | S | - | - | - | S I U | S I U D (- with an archive) | S I U D |
 | `orgs` | - | - | - | S | S | - | - |
-| `projects` | - | S | S | S | S I U | S | S |
-| `issues` | - | S I U | S I U | S | S U | S U | S U |
+| `projects` | - | S | S | S | S I U | S I U (S with an archive) | S I U |
+| `issues` | - | S I U | S I U | S | S U | S U D (- with an archive) | S U D |
 | `events` | - | S I U D | S I U | S | S | S D | S D |
 | `issue_stats_hourly` | - | S I U | S I U | - | S | S D | S D |
-| `issue_tag_counts` | - | S I U | S I U | - | S | - | - |
-| `issue_tag_totals` | - | S I U | S I U | - | S | - | - |
-| `releases` | - | - | - | - | S I U | - | - |
-| `bundles` | - | S | - | - | S I U | S U D | - |
-| `bundle_debug_ids` | - | S | - | - | S I | S D | - |
-| `archive_states` | - | - | - | - | - (S with an archive) | S I U (- with an archive) | S I U |
-| `erasures` | - | - | - | - | S I | S U | S U |
-| `subject_manifests` | - | - | - | - | - | S I U | S I U |
+| `issue_tag_counts` | - | S I U | S I U | - | S | S D (- with an archive) | S D |
+| `issue_tag_totals` | - | S I U | S I U | - | S | S D (- with an archive) | S D |
+| `releases` | - | - | - | - | S I U | S D (- with an archive) | S D |
+| `bundles` | - | S | - | - | S I U | S U D | S U D |
+| `bundle_debug_ids` | - | S | - | - | S I | S D | S D |
+| `archive_states` | - | - | - | - | - (S with an archive) | S I U D (- with an archive) | S I U D |
+| `erasures` | - | - | - | - | S I | S U D (- with an archive) | S U D |
+| `subject_manifests` | - | - | - | - | - | S I U D (- with an archive) | S I U D |
+
+### Project deletion (2026-12-10)
+
+The purge (`purge.ts`, `ProjectPurgeRepo.deleteFamily`) and the rest of the deletion flow are hosted like the erasure worker: `cron`
+without an archive, `archive` with one (`PROJECT_DELETE_HOST` in `postgres-roles.ts`, merged into both). New cells, by table: `projects`
+I U (the progress and tombstone `put` is an upsert); `keys` S I U D (the key revoke is an upsert, the purge deletes the rows);
+`issues` D, `releases` S D, `issue_tag_counts` and `issue_tag_totals` S D, `bundles` and `bundle_debug_ids` S D (the `archive` role had
+none), and D on `archive_states`, `erasures` and `subject_manifests` (SELECT is needed by every keyed delete and by the primary-row
+selection). `api` `keys` becomes S I U (owner decision Q3: the DELETE request revokes the DSN keys through `putKey`; never D).
+`ingest` stays S. The purge adds one index (migration 13, `subject_manifests (project_id, pk)`); the other families are served by
+existing indexes. Workers (D1, libsql) has no per-role users.
 | `schema_version` | - | - | - | - | - | - | - |
 
 ### The `release` role (R2a, 2026-12-09)
@@ -170,7 +181,7 @@ The provisional tables of the first slice were derived from the repository names
   `data`. Postgres could grant `UPDATE (status, data)`; the model is table-level, so it stays table-level.
 - `events` `D` for cron and archive: they delete only rows older than retention (or the erased subject's). Row-level security
   could express that and would add a policy per table; not done.
-- `keys` is `S` for api although the API lists only keys of one project; the public part is not secret (it is in every DSN), and the
+- `keys` is `S I U` for api (the DELETE request revokes keys; see "Project deletion") although the API lists only keys of one project; the public part is not secret (it is in every DSN), and the
   project key table holds nothing else.
 
 ## Hardening: `PUBLIC` and `CREATE` on schema `public`

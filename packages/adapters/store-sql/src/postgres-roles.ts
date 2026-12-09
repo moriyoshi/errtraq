@@ -47,6 +47,51 @@ const ERASURE_HOST = {
   // suppression and drain markers; every write also sweeps a few expired rows, hence DELETE.
   kv_entries: FULL,
 } as const satisfies TablePrivileges;
+/**
+ * What the project deletion adds on the host role (`project-delete`, hosted like the erasure
+ * worker: the `cron` role without an archive, the `archive` role with one; `purge.ts`,
+ * `.agents-docs/PROJECT_DELETE_PLAN.md` section 6.2): the walk and the progress/tombstone
+ * `projects.put` (an upsert, so INSERT with UPDATE), the DSN key revoke (an upsert) and the final
+ * key delete, and the family deletes. Every table the purge deletes from also needs SELECT (the
+ * keyed `where` and the primary-row selection).
+ */
+const PROJECT_DELETE_HOST = {
+  projects: WRITE_ROWS,
+  keys: FULL,
+  issues: SELECT_UPDATE_DELETE,
+  issue_stats_hourly: SELECT_DELETE,
+  issue_tag_counts: SELECT_DELETE,
+  issue_tag_totals: SELECT_DELETE,
+  releases: SELECT_DELETE,
+  bundles: SELECT_UPDATE_DELETE,
+  bundle_debug_ids: SELECT_DELETE,
+  archive_states: FULL,
+  erasures: SELECT_UPDATE_DELETE,
+  subject_manifests: FULL,
+} as const satisfies TablePrivileges;
+/** The union of privilege tables, per table. */
+function mergePrivileges(...matrices: TablePrivileges[]): TablePrivileges {
+  const order: SqlOperation[] = ["select", "insert", "update", "delete"];
+  const merged = new Map<string, Set<SqlOperation>>();
+  for (const matrix of matrices)
+    for (const [table, operations] of Object.entries(matrix)) {
+      const set = merged.get(table) ?? new Set<SqlOperation>();
+      for (const operation of operations) set.add(operation);
+      merged.set(table, set);
+    }
+  return Object.fromEntries(
+    [...merged].map(([table, set]) => [
+      table,
+      order.filter((operation) => set.has(operation)),
+    ]),
+  );
+}
+/** The host of the erasure worker and of the project deletion. */
+const PROJECT_HOST: TablePrivileges = mergePrivileges(
+  ERASURE_HOST,
+  PROJECT_DELETE_HOST,
+  { issue_stats_hourly: SELECT_DELETE },
+);
 /** Tables the record transaction (`recordEvent`, `recordEvents`) writes, for both write roles. */
 const RECORD_TABLES = {
   issues: WRITE_ROWS,
@@ -118,10 +163,7 @@ const STATIC_PRIVILEGES: Readonly<
   },
   // The archive role: the archival worker (`archival.ts`), housekeeping, the retention sweep of
   // statistics, and the erasure worker with the index maintenance (`ERASURE_HOST`).
-  archive: {
-    ...ERASURE_HOST,
-    issue_stats_hourly: SELECT_DELETE,
-  },
+  archive: PROJECT_HOST,
 };
 /**
  * The HTTP API (`api.ts`, `release-routes.ts`, `alert-routes.ts`, `artifact-bundles.ts`,
@@ -135,7 +177,8 @@ const STATIC_PRIVILEGES: Readonly<
 const API_PRIVILEGES: TablePrivileges = {
   orgs: SELECT,
   projects: WRITE_ROWS,
-  keys: SELECT,
+  // INSERT and UPDATE: the DELETE request revokes the project's DSN keys (`putKey`, an upsert).
+  keys: WRITE_ROWS,
   issues: SELECT_UPDATE,
   events: SELECT,
   issue_stats_hourly: SELECT,
@@ -167,9 +210,9 @@ const CRON_ALWAYS: TablePrivileges = {
 
 /**
  * Table privileges of a role in a stack of the given shape. A table that is absent is refused.
- * No role has DELETE on `keys`, `orgs`, `projects`, `releases` or the `*_states`, `erasures` and
- * `subject_manifests` tables, no role owns a table, and none has TRUNCATE, REFERENCES, TRIGGER or
- * any DDL.
+ * Only the project-deletion host (`cron` without an archive, `archive` with one) has DELETE on
+ * `keys`, `releases`, `archive_states`, `erasures` and `subject_manifests`; no role has DELETE on
+ * `orgs` or `projects`, no role owns a table, and none has TRUNCATE, REFERENCES, TRIGGER or any DDL.
  *
  * - `api` reads `archive_states` (the federated watermark) only in a stack with an archive, and
  *   has SELECT alone on `releases`, `bundles` and `bundle_debug_ids` in a stack with a `release` role.
@@ -191,11 +234,7 @@ export function rolePrivileges(
   if (role === "cron")
     return shape.archive
       ? CRON_ALWAYS
-      : {
-          ...ERASURE_HOST,
-          ...CRON_ALWAYS,
-          issue_stats_hourly: SELECT_DELETE,
-        };
+      : mergePrivileges(PROJECT_HOST, CRON_ALWAYS);
   return STATIC_PRIVILEGES[role];
 }
 /** The union of the matrices of the roles one function hosts (a grouped function, a Cloud SQL user). */

@@ -27,8 +27,8 @@ export function createD1Store(binding: D1Binding, clock?: Clock) {
   const shared = createSqlStore({ db, dialect: d1StoreDialect });
   const sharedStats = shared.stats;
   if (!sharedStats) throw new Error("SQL store statistics are unavailable");
-  // `shared` already carries the lifecycle-aware projects and the purge stub (TODO(project-delete
-  // slice 2): D1 overrides `purge` with batched statements); withProjectLifecycle keeps them as is.
+  // `shared` already carries the lifecycle-aware projects and the purge (statement-ordered, no
+  // interactive transaction on D1); withProjectLifecycle keeps them as is.
   return withProjectLifecycle(
     withIdentifierLimits({
       ...shared,

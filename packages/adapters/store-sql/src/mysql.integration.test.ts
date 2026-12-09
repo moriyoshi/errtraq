@@ -177,8 +177,8 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `select count(*) as n, max(version) as latest from \`${name}\`.schema_version`,
     );
     expect((rows as Array<{ n: number; latest: number }>)[0]).toMatchObject({
-      n: 12,
-      latest: 12,
+      n: 13,
+      latest: 13,
     });
     const [locks] = await admin.query(
       `select count(*) as n from \`${name}\`.errtraq_locks`,
@@ -214,7 +214,7 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
     );
     await admin.query(`alter table \`${name}\`.issues drop column search_text`);
     await admin.query(
-      `delete from \`${name}\`.schema_version where version in (11, 12)`,
+      `delete from \`${name}\`.schema_version where version in (11, 12, 13)`,
     );
     await store.migrate();
     const ids = async (text: string) =>
@@ -232,7 +232,7 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `alter table \`${name}\`.issues drop index issues_search`,
     );
     await admin.query(
-      `delete from \`${name}\`.schema_version where version in (11, 12)`,
+      `delete from \`${name}\`.schema_version where version in (11, 12, 13)`,
     );
     await store.migrate();
     expect(await ids("lookup needle")).toEqual([]);
@@ -264,7 +264,7 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `insert into \`${name}\`.events(pk,project_id,event_id,issue_id,received_at,user_email,data) values('old','1','old','i','2024-01-01T00:00:00.000Z','someone@example.com','{}')`,
     );
     await admin.query(
-      `delete from \`${name}\`.schema_version where version = 12`,
+      `delete from \`${name}\`.schema_version where version in (12, 13)`,
     );
     await store.migrate();
     const [left] = await admin.query(

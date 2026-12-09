@@ -50,7 +50,7 @@ describe("per-role privilege matrix", () => {
       'grant select on table "public"."keys" to "errtraq_ingest"',
     ]);
   });
-  it("never lets a runtime user delete the registries, change keys or touch the migration table", () => {
+  it("never lets a runtime user delete the registries or touch the migration table, and only the project-deletion host delete keys and the purged families", () => {
     for (const shape of [NO_ARCHIVE, ARCHIVE])
       for (const role of ROLE_USER_ROLES) {
         const matrix = rolePrivileges(role, shape);
@@ -59,19 +59,54 @@ describe("per-role privilege matrix", () => {
             true,
           );
         expect(matrix).not.toHaveProperty("schema_version");
+        for (const table of ["orgs", "projects"])
+          expect(matrix[table] ?? []).not.toContain("delete");
+        const host = role === "archive" || (role === "cron" && !shape.archive);
         for (const table of [
           "keys",
-          "orgs",
-          "projects",
           "releases",
           "archive_states",
           "erasures",
           "subject_manifests",
         ])
-          expect(matrix[table] ?? []).not.toContain("delete");
-        expect(matrix.keys ?? []).not.toContain("insert");
-        expect(matrix.keys ?? []).not.toContain("update");
+          expect(
+            (matrix[table] ?? []).includes("delete"),
+            `${role}: delete on ${table}`,
+          ).toBe(host);
+        // Only the API (the DELETE request revokes keys) and the host write `keys`, never ingest.
+        expect(matrix.keys ?? []).toEqual(
+          role === "api"
+            ? ["select", "insert", "update"]
+            : host
+              ? ["select", "insert", "update", "delete"]
+              : (matrix.keys ?? []),
+        );
       }
+  });
+  it("gives the project-deletion host exactly the purge's tables: cron without an archive, archive with one", () => {
+    const expected = {
+      projects: ["select", "insert", "update"],
+      keys: ["select", "insert", "update", "delete"],
+      issues: ["select", "update", "delete"],
+      events: ["select", "delete"],
+      issue_stats_hourly: ["select", "delete"],
+      issue_tag_counts: ["select", "delete"],
+      issue_tag_totals: ["select", "delete"],
+      releases: ["select", "delete"],
+      bundles: ["select", "update", "delete"],
+      bundle_debug_ids: ["select", "delete"],
+      archive_states: ["select", "insert", "update", "delete"],
+      erasures: ["select", "update", "delete"],
+      subject_manifests: ["select", "insert", "update", "delete"],
+      kv_entries: ["select", "insert", "update", "delete"],
+    };
+    expect(rolePrivileges("cron", NO_ARCHIVE)).toEqual(expected);
+    expect(rolePrivileges("archive", ARCHIVE)).toEqual(expected);
+    expect(rolePrivileges("api", NO_ARCHIVE).keys).toEqual([
+      "select",
+      "insert",
+      "update",
+    ]);
   });
   it("keeps the notifier read-only but for the durable KV facet and the ingest user off every table but keys", () => {
     const { kv_entries: kv, ...rest } = rolePrivileges("notifier", ARCHIVE);
@@ -119,7 +154,7 @@ describe("per-role privilege matrix", () => {
     });
     const without = rolePrivileges("cron", NO_ARCHIVE);
     expect(without.events).toEqual(["select", "delete"]);
-    expect(without.issues).toEqual(["select", "update"]);
+    expect(without.issues).toEqual(["select", "update", "delete"]);
     expect(Object.keys(without)).toEqual(
       expect.arrayContaining([
         "erasures",

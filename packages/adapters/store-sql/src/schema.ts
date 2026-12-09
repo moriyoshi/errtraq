@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-export const LATEST_VERSION = 12;
+export const LATEST_VERSION = 13;
 
 /**
  * Check, without changing anything, that the schema is exactly at this code's version. For a
@@ -216,6 +216,12 @@ async function migrateLocked(
       // The event user columns served only `EventRepo.deleteBySubject`, which is gone; they kept
       // raw user data whatever the subject storage mode. Cloudflare D1 runs it in d1/migrate.ts.
       run: (db: SqlDatabase) => dropEventUserColumns(db, dialect),
+    },
+    {
+      version: 13,
+      // Project purge deletes the subject manifest references by project: index them. Cloudflare D1
+      // runs it in d1/migrate.ts.
+      run: (db: SqlDatabase) => createSubjectManifestProjectIndex(db, dialect),
     },
   ];
   for (const step of steps) {
@@ -541,6 +547,19 @@ export async function createSubjectManifestSchema(
     .addColumn("state", keyType)
     .addColumn("data", jsonType, (c) => c.notNull())
     .execute();
+}
+
+/** Version 13: `subject_manifests` by project, for the project purge (`purge.ts`). */
+export async function createSubjectManifestProjectIndex(
+  db: SqlDatabase,
+  dialect: SqlStoreDialect,
+): Promise<void> {
+  await dialect.createIndex(
+    db,
+    "subject_manifests_project",
+    "subject_manifests",
+    ["project_id", "pk"],
+  );
 }
 
 /** Version 9: the durable KV facet's table; `expires_at` is epoch milliseconds, null for no expiry. */

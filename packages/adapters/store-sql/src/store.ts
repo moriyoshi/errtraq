@@ -34,7 +34,6 @@ import {
   SubjectLeaseLostError,
   type SubjectManifestRef,
   statsIncrements,
-  UNSUPPORTED_PURGE,
   UnsupportedQueryError,
   VersionConflictError,
   withIdentifierLimits,
@@ -43,6 +42,7 @@ import {
 import { sql } from "kysely";
 import type { SqlStoreDialect } from "./dialect.js";
 import { sqlKv } from "./kv.js";
+import { sqlPurge } from "./purge.js";
 import { migrate, type SqlDatabase } from "./schema.js";
 
 export interface SqlStoreOptions {
@@ -541,11 +541,15 @@ export function createSqlStore({
       recordEvents: true,
       issueStats: true,
       tagFacets: true,
-      // TODO(project-delete slice 2): implement `purge` (all SQL dialects) and declare true.
-      projectPurge: false,
+      projectPurge: true,
     },
-    // TODO(project-delete slice 2): replace with the SQL ProjectPurgeRepo.
-    purge: UNSUPPORTED_PURGE,
+    // D1 has no interactive transaction: its purge runs the same ordered statements without one.
+    purge: sqlPurge({
+      db,
+      dialect,
+      atomic: (operation) =>
+        dialect.kind === "d1" ? operation(db) : transaction(operation),
+    }),
     stats,
     kv: sqlKv({
       db,

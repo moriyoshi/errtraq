@@ -123,7 +123,7 @@ describe("MySQL role users", () => {
       .filter((s) => s.sql.startsWith("grant"))
       .map((s) => s.sql);
     expect(steps).toEqual([
-      "grant select on `d`.`keys` to 'u'@'%'",
+      "grant select, insert, update on `d`.`keys` to 'u'@'%'",
       "grant select, insert, update on `d`.`projects` to 'u'@'%'",
       "grant select, update on `d`.`errtraq_locks` to 'u'@'%'",
     ]);

@@ -464,7 +464,10 @@ suite("Postgres per-role users", () => {
     expect(
       (await store.projects.listByOrg(orgId, undefined, 10)).items,
     ).toHaveLength(1);
-    expect(await store.projects.listKeys(projectId)).toHaveLength(1);
+    const [ownKey] = await store.projects.listKeys(projectId);
+    expect(ownKey).toBeDefined();
+    // The DELETE request revokes the DSN keys: `putKey` is an upsert (INSERT and UPDATE, never DELETE).
+    await store.projects.putKey(ownKey as NonNullable<typeof ownKey>);
     await store.projects.put({
       ...(project as NonNullable<typeof project>),
       alertRulesVersion: 1,
@@ -618,8 +621,6 @@ suite("Postgres per-role users", () => {
     const pool = await as(users.api);
     for (const text of [
       "select 1 from archive_states",
-      "insert into keys (pk, data) values ('x', '{}')",
-      "update keys set data = '{}'",
       "delete from keys",
       "delete from projects",
       "delete from orgs",
@@ -738,28 +739,27 @@ suite("Postgres per-role users", () => {
       (await deleteExpiredStats({ store, projectId, now })).deleted,
     ).toBeGreaterThan(0);
 
+    // The project purge (hosted by cron without an archive). Its "keys" and "meta" families are
+    // exercised by the archive user below: the ledger rows of the next test live in this project.
+    for (const family of ["issues", "bundles", "releases"] as const)
+      await expect(
+        store.purge.deleteFamily(projectId, family, { limit: 100 }),
+      ).resolves.toMatchObject({ hasMore: false });
+
     const pool = await as(users.cron);
     for (const text of [
-      "select 1 from keys",
       "select 1 from orgs",
-      "select 1 from releases",
-      "select 1 from issue_tag_counts",
-      "select 1 from issue_tag_totals",
       "select 1 from schema_version",
       "insert into events default values",
       "update events set level = 'x'",
-      "delete from issues",
       "update issue_stats_hourly set count = 0",
       "insert into issue_stats_hourly default values",
       "delete from projects",
-      "update projects set data = '{}'",
+      "delete from orgs",
       "insert into bundles (pk, data) values ('x', '{}')",
       "update bundle_debug_ids set debug_id = 'x'",
       "insert into bundle_debug_ids default values",
-      "delete from archive_states",
-      "delete from erasures",
       "insert into erasures (pk, data) values ('x', '{}')",
-      "delete from subject_manifests",
       "create table intruder (x int)",
     ])
       expect(await attempt(pool, text), text).toBe("42501");
@@ -835,25 +835,29 @@ suite("Postgres per-role users", () => {
       ).hasMore,
     ).toBe(false);
 
+    // The project purge (hosted by the archive role in a stack with an archive).
+    for (const family of [
+      "issues",
+      "bundles",
+      "releases",
+      "keys",
+      "meta",
+    ] as const)
+      await expect(
+        store.purge.deleteFamily(projectId, family, { limit: 100 }),
+      ).resolves.toMatchObject({ hasMore: false });
+
     const pool = await as(users.archive);
     for (const text of [
-      "select 1 from keys",
       "select 1 from orgs",
-      "select 1 from releases",
-      "select 1 from bundles",
-      "select 1 from bundle_debug_ids",
-      "select 1 from issue_tag_counts",
       "select 1 from schema_version",
       "insert into events default values",
       "update events set level = 'x'",
-      "delete from issues",
-      "update projects set data = '{}'",
       "delete from projects",
+      "delete from orgs",
       "update issue_stats_hourly set count = 0",
-      "delete from archive_states",
-      "delete from erasures",
       "insert into erasures (pk, data) values ('x', '{}')",
-      "delete from subject_manifests",
+      "insert into bundles (pk, data) values ('x', '{}')",
       "create table intruder (x int)",
     ])
       expect(await attempt(pool, text), text).toBe("42501");
