@@ -36,6 +36,7 @@ import {
   type Org,
   type OrgId,
   type Project,
+  ProjectDeletionUnsupportedError,
   type ProjectId,
   parseAuthSettings,
   parseEventFilter,
@@ -43,6 +44,7 @@ import {
   type RateRejectionConfig,
   rateRejectionEnabled,
   readDropped,
+  requestProjectDeletion,
   type StoredEvent,
   scopeSatisfied,
   type Timestamp,
@@ -192,6 +194,12 @@ const RELEASE_SURFACE: readonly RegExp[] = [
 ];
 const isReleaseSurface = (path: string) =>
   RELEASE_SURFACE.some((pattern) => pattern.test(path));
+/**
+ * Project deletion: `DELETE /api/0/projects/:org/:project`. It needs `project:admin` and nothing
+ * else (not `event:write`), and that scope is implied by no other (`.agents-docs/PROJECT_DELETE_PLAN.md`).
+ */
+const isProjectAdminRoute = (method: string, path: string) =>
+  method === "DELETE" && /^\/api\/0\/projects\/[^/]+\/[^/]+\/?$/.test(path);
 /** The scopes of which a GET on `path` needs one; `event:read` unless the route is listed. */
 function readScopesFor(path: string): readonly ApiScope[] {
   return (
@@ -548,11 +556,16 @@ export function createApiApp(options: {
     const principal = result.principal;
     const write = ["PUT", "POST", "PATCH", "DELETE"].includes(c.req.method);
     const release = isReleaseSurface(c.req.path);
-    const required: readonly ApiScope[] = write
-      ? [release ? "release:write" : "event:write"]
-      : release
-        ? ["event:read", "release:write"]
-        : readScopesFor(c.req.path);
+    const required: readonly ApiScope[] = isProjectAdminRoute(
+      c.req.method,
+      c.req.path,
+    )
+      ? ["project:admin"]
+      : write
+        ? [release ? "release:write" : "event:write"]
+        : release
+          ? ["event:read", "release:write"]
+          : readScopesFor(c.req.path);
     if (!required.some((scope) => scopeSatisfied(principal.scopes, scope)))
       return c.json({ detail: "Insufficient scope" }, 403);
     // A proxy principal rides a session cookie, so writes need the CSRF header.
@@ -867,6 +880,27 @@ export function createApiApp(options: {
     return p && org
       ? c.json(projectJson(p, org))
       : c.json({ detail: "Not found" }, 404);
+  });
+  app.delete("/api/0/projects/:org/:project", async (c) => {
+    const token = c.get("token");
+    const p = await project(c.req.param("org"), c.req.param("project"), token);
+    if (!p) return c.json({ detail: "Not found" }, 404);
+    try {
+      await requestProjectDeletion(
+        store,
+        p,
+        {
+          ...(token.issuer !== undefined ? { issuer: token.issuer } : {}),
+          ...(token.subject !== undefined ? { subject: token.subject } : {}),
+        },
+        clock.now(),
+      );
+    } catch (error) {
+      if (error instanceof ProjectDeletionUnsupportedError)
+        return c.json({ detail: error.message }, 501);
+      throw error;
+    }
+    return c.body(null, 204);
   });
   app.get("/api/0/projects/:org/:project/keys", async (c) => {
     const p = await project(

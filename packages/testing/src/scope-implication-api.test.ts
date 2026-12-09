@@ -102,6 +102,15 @@ describe("scope implication table", () => {
       ] as ApiScope[])
         expect(scopeSatisfied([held], needed)).toBe(held === needed);
   });
+  it("never implies project:admin from, or to, any other scope", () => {
+    for (const held of API_SCOPES)
+      expect(scopeSatisfied([held], "project:admin")).toBe(
+        held === "project:admin",
+      );
+    expect(scopeSatisfied(["project:admin"], "event:write")).toBe(false);
+    expect(scopeSatisfied(["project:admin"], "project:read")).toBe(false);
+    expect(DEFAULT_API_SCOPES).not.toContain("project:admin");
+  });
   it("keeps the default token scopes unchanged", () => {
     expect([...DEFAULT_API_SCOPES]).toEqual(["event:read", "event:write"]);
   });
@@ -173,6 +182,32 @@ describe("API scope requirements", () => {
     expect(
       await status("/api/0/projects/org/project/rules", ["event:read"]),
     ).not.toBe(200);
+  });
+  it("lets project:admin alone delete the project, and refuses event:write alone", async () => {
+    const del = { method: "DELETE" };
+    for (const held of [
+      ["event:write"],
+      ["event:read", "event:write", "release:write"],
+      ["project:read"],
+    ]) {
+      const { status } = await setup();
+      expect(await status("/api/0/projects/org/project/", held, del)).toBe(403);
+    }
+    const { status } = await setup();
+    // project:admin alone is no read or other write.
+    expect(await status("/api/0/projects/org/project", ["project:admin"])).toBe(
+      403,
+    );
+    expect(
+      await status("/api/0/projects/org/project/issues", ["project:admin"], {
+        method: "PUT",
+        body: "{}",
+        headers: { "content-type": "application/json" },
+      }),
+    ).toBe(403);
+    expect(
+      await status("/api/0/projects/org/project/", ["project:admin"], del),
+    ).toBe(204);
   });
   it("lets a release:write token reach the release surface and nothing else", async () => {
     const { status } = await setup();

@@ -2,9 +2,11 @@ import { createRoute, Link, useParams } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
 import { apiBase } from "../api/instance";
 import { useDsnKeys, useProject } from "../api/project";
+import { usePermissions } from "../api/queries";
 import { AlertRules } from "../components/AlertRules";
 import { CopyButton } from "../components/CopyButton";
 import { ErrorNotice, KeyValues, Loading, Section } from "../components/common";
+import { DeleteProject } from "../components/DeleteProject";
 import { ProjectTabs } from "../components/ProjectTabs";
 import { cliSnippet, sdkSnippets } from "../lib/snippets";
 import { authedRoute } from "./root";
@@ -30,6 +32,7 @@ function Settings() {
   const slug = () => params().project;
   const project = useProject(org, slug);
   const keys = useDsnKeys(org, slug);
+  const permissions = usePermissions();
   const withDsn = () =>
     (keys.data ?? []).filter((k) => k.isActive && k.dsn?.public);
   const dsn = () => withDsn()[0]?.dsn?.public ?? undefined;
@@ -168,6 +171,10 @@ function Settings() {
           <KeyValues rows={limits()} />
         </Show>
       </Section>
+
+      <Show when={permissions.canAdminProject()}>
+        <DeleteProject org={org()} project={slug()} />
+      </Show>
     </>
   );
 }

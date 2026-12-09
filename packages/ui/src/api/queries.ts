@@ -88,6 +88,14 @@ export function useWhoami() {
   }));
 }
 
+/**
+ * Deleting a project needs `project:admin`, which no other scope implies. Unlike the other checks
+ * an unreported scope list does not allow it: the action is destructive and the server may be
+ * Sentry's, where the scope means something else.
+ */
+export const canAdminProject = (scopes: readonly string[] | undefined) =>
+  scopes?.includes("project:admin") === true;
+
 const NO_CAPABILITIES: Capabilities = capabilitiesSchema.parse({});
 
 /** What the token may do and what the store can serve, defaulting to the most restrictive. */
@@ -108,6 +116,7 @@ export function usePermissions() {
       const scopes = whoami.data?.auth?.scopes;
       return scopes === undefined ? true : scopes.includes("alerts:write");
     },
+    canAdminProject: (): boolean => canAdminProject(whoami.data?.auth?.scopes),
     capabilities: (): Capabilities => ({
       ...NO_CAPABILITIES,
       ...whoami.data?.errtraq?.capabilities,

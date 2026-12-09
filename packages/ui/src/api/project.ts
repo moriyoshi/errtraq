@@ -1,4 +1,8 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/solid-query";
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/solid-query";
 import type { Accessor } from "solid-js";
 import { z } from "zod";
 import { api } from "./instance";
@@ -167,4 +171,34 @@ export function useDsnKeys(org: Accessor<string>, project: Accessor<string>) {
         signal,
       }),
   }));
+}
+
+/** The typed confirmation of a project deletion: the project's slug, exactly. */
+export const deletionConfirmed = (typed: string, slug: string): boolean =>
+  slug !== "" && typed.trim() === slug;
+
+/**
+ * `DELETE /projects/{org}/{project}/` (needs `project:admin`; answers 204). The server hides the
+ * project at once and purges it in the background, so the cached project lists drop it and the
+ * cached queries of the project are removed. The caller navigates away.
+ */
+export async function deleteProject(
+  qc: QueryClient,
+  org: string,
+  project: string,
+): Promise<void> {
+  await api.get(`${base(org, project)}/`, z.null(), { method: "DELETE" });
+  const prefix = (name: string) => ({ queryKey: [name, org, project] });
+  for (const name of [
+    "project",
+    "dsn-keys",
+    "releases",
+    "release",
+    "deploys",
+    "bundles",
+    "issues",
+    "project-events",
+  ])
+    qc.removeQueries(prefix(name));
+  await qc.invalidateQueries({ queryKey: ["projects", org] });
 }

@@ -31,6 +31,7 @@ export const API_SCOPES = [
   "alerts:read",
   "alerts:write",
   "release:write",
+  "project:admin",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 /**
@@ -39,7 +40,7 @@ export type ApiScope = (typeof API_SCOPES)[number];
  * every existing grant and token works unchanged; a token may carry `org:read` and/or
  * `project:read` alone and then reaches only those endpoints. `event:write` keeps covering release
  * and source map uploads through `release:write`, which a CI token may carry alone to reach the
- * release surface only. The erasure and alerts scopes are never implied (they appear on neither side).
+ * release surface only. The erasure, alerts and `project:admin` scopes are never implied (they appear on neither side).
  */
 export const SCOPE_IMPLICATIONS: Readonly<
   Partial<Record<ApiScope, readonly ApiScope[]>>

@@ -307,6 +307,12 @@ button.primary:active:not(:disabled) {
   border-color: color-mix(in srgb, var(--accent) 78%, var(--ink));
 }
 
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--surface);
+}
+
 button.link {
   border: 0;
   background: none;
@@ -2171,4 +2177,16 @@ button.refresh.spinning .icon {
 .period-preset.active select,
 .time-range.active .dtf-input {
   border-color: var(--accent);
+}
+
+/* The project settings' delete section. */
+.danger-zone label {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.danger-zone input {
+  display: block;
+  margin-top: 0.25rem;
+  min-width: 16rem;
 }
