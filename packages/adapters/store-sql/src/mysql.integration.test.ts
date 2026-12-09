@@ -177,8 +177,8 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `select count(*) as n, max(version) as latest from \`${name}\`.schema_version`,
     );
     expect((rows as Array<{ n: number; latest: number }>)[0]).toMatchObject({
-      n: 11,
-      latest: 11,
+      n: 12,
+      latest: 12,
     });
     const [locks] = await admin.query(
       `select count(*) as n from \`${name}\`.errtraq_locks`,
@@ -214,7 +214,7 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
     );
     await admin.query(`alter table \`${name}\`.issues drop column search_text`);
     await admin.query(
-      `delete from \`${name}\`.schema_version where version = 11`,
+      `delete from \`${name}\`.schema_version where version in (11, 12)`,
     );
     await store.migrate();
     const ids = async (text: string) =>
@@ -232,7 +232,7 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       `alter table \`${name}\`.issues drop index issues_search`,
     );
     await admin.query(
-      `delete from \`${name}\`.schema_version where version = 11`,
+      `delete from \`${name}\`.schema_version where version in (11, 12)`,
     );
     await store.migrate();
     expect(await ids("lookup needle")).toEqual([]);
@@ -246,6 +246,42 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
     expect(await ids("exploded")).toEqual(["gamma"]);
   });
 
+  it("drops the event user columns at version 12 and resumes an interrupted step", async () => {
+    const { db, name } = await database();
+    const store = createSqlStore({ db, dialect: mysqlStoreDialect });
+    await store.migrate();
+    const columns = ["user_id", "user_email", "user_name", "user_ip"];
+    // Back to version 11, the step interrupted after its first column: three columns left.
+    for (const column of columns.slice(1)) {
+      await admin.query(
+        `alter table \`${name}\`.events add column ${column} varchar(255) null`,
+      );
+      await admin.query(
+        `create index events_${column} on \`${name}\`.events (project_id, ${column}, received_at, event_id)`,
+      );
+    }
+    await admin.query(
+      `insert into \`${name}\`.events(pk,project_id,event_id,issue_id,received_at,user_email,data) values('old','1','old','i','2024-01-01T00:00:00.000Z','someone@example.com','{}')`,
+    );
+    await admin.query(
+      `delete from \`${name}\`.schema_version where version = 12`,
+    );
+    await store.migrate();
+    const [left] = await admin.query(
+      "select column_name from information_schema.columns where table_schema = ? and table_name = 'events' and column_name like 'user%'",
+      [name],
+    );
+    expect(left).toEqual([]);
+    const [indexes] = await admin.query(
+      "select index_name from information_schema.statistics where table_schema = ? and table_name = 'events' and index_name like 'events_user%'",
+      [name],
+    );
+    expect(indexes).toEqual([]);
+    const [rows] = await admin.query(
+      `select cast(pk as char) as pk from \`${name}\`.events`,
+    );
+    expect(rows).toEqual([{ pk: "old" }]);
+  });
   it("serializes concurrent writers and duplicate event ids on separate pools", async () => {
     const { db: a, name } = await database();
     const { db: b } = await database(name);
@@ -502,10 +538,9 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       .execute(db);
     await sql
       .raw(
-        `insert into events(pk,project_id,event_id,issue_id,received_at,user_id,user_email,user_name,user_ip,data)
+        `insert into events(pk,project_id,event_id,issue_id,received_at,data)
          select concat('e', n), n % 4, concat('event', n), concat('issue', n % 10),
-           '2024-01-01T00:00:00.000Z', concat('user', n % 10), concat('email', n % 10),
-           concat('name', n % 10), concat('ip', n % 10), '{}' from ${numbers}`,
+           '2024-01-01T00:00:00.000Z', '{}' from ${numbers}`,
       )
       .execute(db);
     for (const table of [
@@ -552,10 +587,6 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
     queries.push(
       "select * from events where project_id = '1' and received_at < '2025' order by received_at, event_id limit 20",
     );
-    for (const column of ["user_id", "user_email", "user_name", "user_ip"])
-      queries.push(
-        `select * from events where project_id = '1' and ${column} = 'x' and received_at <= '2025' order by received_at, event_id limit 20`,
-      );
     queries.push(
       "select * from events where pk in ('event-key') and received_at <= '2025'",
       "select bundles.data from bundle_debug_ids join bundles on bundles.pk = bundle_debug_ids.bundle_pk where bundle_debug_ids.project_id = '1' and bundle_debug_ids.debug_id = 'debug1'",

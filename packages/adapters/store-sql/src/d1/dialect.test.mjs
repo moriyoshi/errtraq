@@ -4,7 +4,10 @@ import { createD1Proxy } from "../../../../../scripts/d1-proof/d1-proxy.mjs";
 import { createInitialSchema, upgradeIndexes } from "../schema.ts";
 import { D1Dialect } from "./kysely.ts";
 import { d1StoreDialect, migrateD1 } from "./migrate.ts";
-import { migrateRecordSchema } from "./record-schema.ts";
+import {
+  D1_RECORD_APPLY_TRIGGER,
+  migrateRecordSchema,
+} from "./record-schema.ts";
 
 describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
   let binding;
@@ -46,7 +49,7 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
     const version = await binding
       .prepare("SELECT max(version) AS version FROM schema_version")
       .first("version");
-    expect(version).toBe(11);
+    expect(version).toBe(12);
     const tables = await binding
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -110,18 +113,64 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
         await legacy
           .prepare("SELECT max(version) AS v FROM schema_version")
           .first("v"),
-      ).toBe(11);
+      ).toBe(12);
     } finally {
       await oldDb.destroy();
       await legacy.dispose();
     }
   });
+  it("drops the event user columns at version 12 and replaces the record trigger with them", async () => {
+    const legacy = createD1Proxy();
+    try {
+      await migrateD1(legacy);
+      await migrateRecordSchema(legacy);
+      // Back to version 11: the user columns, their indexes and the trigger that wrote them.
+      const columns = ["user_id", "user_email", "user_name", "user_ip"];
+      const oldTrigger = D1_RECORD_APPLY_TRIGGER.replace(
+        "received_at,level",
+        `received_at,${columns.join(",")},level`,
+      ).replace(
+        "json_extract(NEW.event,'$.receivedAt'),json_extract(NEW.event,'$.level')",
+        "json_extract(NEW.event,'$.receivedAt'),json_extract(NEW.event,'$.user.id'),json_extract(NEW.event,'$.user.email'),json_extract(NEW.event,'$.user.username'),json_extract(NEW.event,'$.user.ipAddress'),json_extract(NEW.event,'$.level')",
+      );
+      expect(oldTrigger).toContain("$.user.ipAddress");
+      await legacy.batch([
+        legacy.prepare("DROP TRIGGER d1_record_apply"),
+        ...columns.flatMap((column) => [
+          legacy.prepare(`ALTER TABLE events ADD COLUMN ${column} text`),
+          legacy.prepare(
+            `CREATE INDEX events_${column} ON events(project_id,${column},received_at,event_id)`,
+          ),
+        ]),
+        legacy.prepare(oldTrigger),
+        legacy.prepare("DELETE FROM schema_version WHERE version=12"),
+      ]);
+      await migrateD1(legacy);
+      const names = await legacy
+        .prepare("SELECT name FROM pragma_table_info('events')")
+        .all();
+      expect(
+        names.results.some((row) => String(row.name).startsWith("user_")),
+      ).toBe(false);
+      const schema = await legacy
+        .prepare(
+          "SELECT name,sql FROM sqlite_master WHERE name LIKE 'events_user%' OR name='d1_record_apply'",
+        )
+        .all();
+      expect(schema.results.map((row) => row.name)).toEqual([
+        "d1_record_apply",
+      ]);
+      expect(String(schema.results[0]?.sql)).not.toContain("user");
+    } finally {
+      await legacy.dispose();
+    }
+  });
   it("rejects future shared and D1 record schema versions", async () => {
-    await binding.prepare("INSERT INTO schema_version VALUES(12)").run();
+    await binding.prepare("INSERT INTO schema_version VALUES(13)").run();
     await expect(migrateD1(binding)).rejects.toThrow(
       /Unsupported schema version/,
     );
-    await binding.prepare("DELETE FROM schema_version WHERE version=12").run();
+    await binding.prepare("DELETE FROM schema_version WHERE version=13").run();
     await migrateRecordSchema(binding);
     await binding.prepare("INSERT INTO d1_record_version VALUES(2)").run();
     await expect(migrateRecordSchema(binding)).rejects.toThrow(
@@ -146,7 +195,7 @@ describe.skipIf(process.env.ERRTRAQ_D1 !== "1")("Kysely D1 driver", () => {
         .prepare("SELECT version FROM schema_version ORDER BY version")
         .all();
       expect(rows.results.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
       ]);
     } finally {
       await race.dispose();

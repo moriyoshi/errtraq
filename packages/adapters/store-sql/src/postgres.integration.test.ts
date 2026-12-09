@@ -51,6 +51,39 @@ suite("Postgres", () => {
     await store.migrate();
     return store;
   });
+  it("drops the event user columns at version 12 in its own schema, rows kept", async () => {
+    const { db, name } = await database();
+    const store = createSqlStore({ db, dialect: postgresStoreDialect });
+    await store.migrate();
+    // Back to version 11 in this schema only; another schema keeps an "events" table too.
+    for (const column of ["user_id", "user_email", "user_name", "user_ip"]) {
+      await admin.query(
+        `alter table "${name}".events add column ${column} text`,
+      );
+      await admin.query(
+        `create index events_${column} on "${name}".events (project_id, ${column}, received_at, event_id)`,
+      );
+    }
+    await admin.query(
+      `insert into "${name}".events(pk,project_id,event_id,issue_id,received_at,user_email,data) values('old','1','old','i','2024-01-01T00:00:00.000Z','someone@example.com','{}')`,
+    );
+    await admin.query(
+      `delete from "${name}".schema_version where version = 12`,
+    );
+    await store.migrate();
+    const columns = await admin.query(
+      "select column_name from information_schema.columns where table_schema = $1 and table_name = 'events' and column_name like 'user%'",
+      [name],
+    );
+    expect(columns.rows).toEqual([]);
+    const indexes = await admin.query(
+      "select indexname from pg_indexes where schemaname = $1 and indexname like 'events_user%'",
+      [name],
+    );
+    expect(indexes.rows).toEqual([]);
+    const rows = await admin.query(`select pk from "${name}".events`);
+    expect(rows.rows).toEqual([{ pk: "old" }]);
+  });
   it("serializes grouped writes through separate Postgres pools", async () => {
     const { db: a, name } = await database();
     const { db: b } = await database(name);
@@ -372,10 +405,9 @@ suite("Postgres", () => {
         case when n % 2 = 0 then 'resolved' else 'unresolved' end,
         '2024-01-01T00:00:00.000Z', '2024-01-01T00:00:00.000Z', n, '{}'
       from generate_series(1, 20000) n`.execute(db);
-    await sql`insert into events(pk,project_id,event_id,issue_id,received_at,user_id,user_email,user_name,user_ip,data)
+    await sql`insert into events(pk,project_id,event_id,issue_id,received_at,data)
       select 'e' || n, (n % 100)::text, 'event' || n, 'issue' || (n % 10),
-        '2024-01-01T00:00:00.000Z', 'user' || (n % 10), 'email' || (n % 10),
-        'name' || (n % 10), 'ip' || (n % 10), '{}' from generate_series(1, 20000) n`.execute(
+        '2024-01-01T00:00:00.000Z', '{}' from generate_series(1, 20000) n`.execute(
       db,
     );
     for (const table of [
@@ -411,10 +443,6 @@ suite("Postgres", () => {
     queries.push(
       "select * from events where project_id = '1' and received_at < '2025' order by received_at, event_id limit 20",
     );
-    for (const column of ["user_id", "user_email", "user_name", "user_ip"])
-      queries.push(
-        `select * from events where project_id = '1' and ${column} = 'x' and received_at <= '2025' order by received_at, event_id limit 20`,
-      );
     queries.push(
       "select * from events where pk in ('event-key') and received_at <= '2025'",
     );

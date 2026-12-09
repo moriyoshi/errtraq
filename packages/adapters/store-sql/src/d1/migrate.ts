@@ -6,6 +6,8 @@ import {
   createKvSchema,
   createStatsSchema,
   createSubjectManifestSchema,
+  dropEventUserColumns,
+  LATEST_VERSION,
   type SqlDatabase,
   upgradeIndexes,
 } from "../schema.js";
@@ -15,6 +17,7 @@ import {
   type D1Result,
   type D1Statement,
 } from "./kysely.js";
+import { D1_RECORD_APPLY_TRIGGER, D1_RECORD_TABLE } from "./record-schema.js";
 
 /** SQLite SQL construction without Node's synchronous SQLite driver. */
 export const d1StoreDialect: SqlStoreDialect = {
@@ -95,7 +98,7 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     .prepare("SELECT coalesce(max(version),0) AS version FROM schema_version")
     .all<{ version: number }>();
   const initial = Number(row.results[0]?.version ?? 0);
-  if (initial > 11)
+  if (initial > LATEST_VERSION)
     throw new UnsupportedSchemaVersionError(
       `Unsupported schema version ${initial}`,
     );
@@ -147,6 +150,14 @@ export async function migrateD1(binding: D1Binding): Promise<void> {
     ],
     // Issue free-text search (schema.ts step 11): D1 has no text index, so nothing changes.
     async () => [],
+    // The event user columns go (schema.ts step 12). SQLite refuses to drop a column a trigger
+    // names, so the record trigger is replaced in the same batch: no moment without it.
+    async () => [
+      raw(D1_RECORD_TABLE),
+      raw("DROP TRIGGER IF EXISTS d1_record_apply"),
+      ...(await capture((db) => dropEventUserColumns(db, d1StoreDialect))),
+      raw(D1_RECORD_APPLY_TRIGGER),
+    ],
   ];
   for (let version = initial + 1; version <= steps.length; version++) {
     const commands = await steps[version - 1]?.();

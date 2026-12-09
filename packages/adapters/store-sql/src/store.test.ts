@@ -27,7 +27,12 @@ const create = (
   bindings: Parameters<typeof createAdapter>[0]["bindings"] = {},
 ) => createAdapter({ config, bindings, dependencies: {}, topics: {} });
 
-import { createInitialSchema, migrate, type SqlDatabase } from "./schema.js";
+import {
+  createInitialSchema,
+  EVENT_USER_COLUMNS,
+  migrate,
+  type SqlDatabase,
+} from "./schema.js";
 import { sqliteDialect, sqliteStoreDialect } from "./sqlite.js";
 import { createSqlStore } from "./store.js";
 
@@ -171,7 +176,7 @@ describe("SQLite migrations and indexes", () => {
     await migrate(db, sqliteStoreDialect);
     const rows = await db.selectFrom("schema_version").selectAll().execute();
     expect(rows.map((r) => r.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     ]);
   });
   it("adds the statistics tables at version 6 and serves top-N and ranges from indexes", async () => {
@@ -213,7 +218,7 @@ describe("SQLite migrations and indexes", () => {
       .execute();
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [10, 11])
+      .where("version", "in", [10, 11, 12])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -247,7 +252,7 @@ describe("SQLite migrations and indexes", () => {
     await sql`drop table issue_tag_totals`.execute(db);
     await db
       .deleteFrom("schema_version")
-      .where("version", "in", [6, 7, 8, 9, 10, 11])
+      .where("version", "in", [6, 7, 8, 9, 10, 11, 12])
       .execute();
     const store = createSqlStore({ db, dialect: sqliteStoreDialect });
     await store.migrate();
@@ -301,11 +306,64 @@ describe("SQLite migrations and indexes", () => {
           .orderBy("version")
           .execute()
       ).map((r) => r.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    await db.insertInto("schema_version").values({ version: 12 }).execute();
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    await db.insertInto("schema_version").values({ version: 13 }).execute();
     await expect(migrate(db, sqliteStoreDialect)).rejects.toMatchObject({
       name: "UnsupportedSchemaVersionError",
     });
+  });
+  it("drops the event user columns and their indexes at version 12, rows kept", async () => {
+    const db = database(":memory:");
+    const store = createSqlStore({ db, dialect: sqliteStoreDialect });
+    await store.migrate();
+    // Back to version 11: the columns and indexes the store wrote until then, filled.
+    for (const column of EVENT_USER_COLUMNS) {
+      await sql.raw(`alter table events add column ${column} text`).execute(db);
+      await sql
+        .raw(
+          `create index events_${column} on events (project_id, ${column}, received_at, event_id)`,
+        )
+        .execute(db);
+    }
+    await db.deleteFrom("schema_version").where("version", "=", 12).execute();
+    const at = "2024-03-10T12:00:00.000Z" as Timestamp;
+    await db
+      .insertInto("events")
+      .values({
+        pk: "old",
+        project_id: "1",
+        event_id: "old",
+        issue_id: "i",
+        received_at: at,
+        user_id: "u-1",
+        user_email: "someone@example.com",
+        user_name: "someone",
+        user_ip: "192.0.2.1",
+        data: JSON.stringify({ eventId: "old" }),
+      })
+      .execute();
+    await store.migrate();
+    const columns = (
+      await sql<{
+        name: string;
+      }>`select name from pragma_table_info('events')`.execute(db)
+    ).rows.map((row) => row.name);
+    for (const column of EVENT_USER_COLUMNS)
+      expect(columns).not.toContain(column);
+    const indexes = (
+      await sql<{
+        name: string;
+      }>`select name from sqlite_master where type = 'index' and name like 'events_user%'`.execute(
+        db,
+      )
+    ).rows;
+    expect(indexes).toEqual([]);
+    expect(
+      await db.selectFrom("events").select(["pk", "data"]).execute(),
+    ).toEqual([{ pk: "old", data: JSON.stringify({ eventId: "old" }) }]);
+    // A rerun (an interrupted step resumed) finds nothing left to drop.
+    await db.deleteFrom("schema_version").where("version", "=", 12).execute();
+    await store.migrate();
   });
   it("drops the opaque API token table at version 7, rows included", async () => {
     const db = database(":memory:");
@@ -389,10 +447,6 @@ describe("SQLite migrations and indexes", () => {
     queries.push(
       "select * from events where project_id = '1' and received_at < '2024' order by received_at, event_id limit 20",
     );
-    for (const column of ["user_id", "user_email", "user_name", "user_ip"])
-      queries.push(
-        `select * from events where project_id = '1' and ${column} = 'x' and received_at <= '2024' order by received_at, event_id limit 20`,
-      );
     queries.push(
       "select * from events where pk in ('event-key') and received_at <= '2024'",
     );

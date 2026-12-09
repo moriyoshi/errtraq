@@ -233,22 +233,22 @@ describe("the MySQL store over a Hyperdrive binding", () => {
               rows: version === null ? [] : [[String(version)]],
             }
           : { kind: "ok" };
-    const current = await fake(at(11));
+    const current = await fake(at(12));
     const ready = open(binding(current));
     await expect(ready.migrate()).resolves.toBeUndefined();
     expect(current.statements.join("\n")).not.toMatch(/create|alter|get_lock/i);
     await ready.close();
-    const behind = await fake(at(10));
+    const behind = await fake(at(11));
     const old = open(binding(behind));
     await expect(old.migrate()).rejects.toThrow(
-      /schema is at version 10 and this code needs version 11: migrate it over a direct connection/,
+      /schema is at version 11 and this code needs version 12: migrate it over a direct connection/,
     );
     await old.close();
     const empty = await fake(at(null));
     const fresh = open(binding(empty));
     await expect(fresh.migrate()).rejects.toThrow(/at version 0/);
     await fresh.close();
-    const ahead = await fake(at(12));
+    const ahead = await fake(at(13));
     const future = open(binding(ahead));
     await expect(future.migrate()).rejects.toBeInstanceOf(
       UnsupportedSchemaVersionError,

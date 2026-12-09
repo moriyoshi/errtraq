@@ -941,3 +941,21 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   `expireSnapshots` are independent clocks; the shorter decides erasure latency.
 - A vitest run can leave `packages/adapters/node_modules/.vite`, which makes `scripts/check-layering.mjs` fail with
   ENOENT; delete the cache directory.
+
+## 2026-12-09 — SQL schema 12: the event user columns go
+
+- Owner decision: drop `events.user_id`, `user_email`, `user_name`, `user_ip` and their `events_user_*` indexes, which
+  only `deleteBySubject` read. The raw user fields still live in the `data` JSON of each event, so this removes
+  redundant copies and four write-path indexes; it does not remove personal data from the active store (erasure does).
+  The archive's `ArchiveRow` keeps its user columns.
+- `dropEventUserColumns` drops indexes before columns (SQLite and MySQL refuse to drop an indexed column) and one column
+  per `ALTER TABLE` (SQLite). It skips columns already gone so an interrupted MySQL step resumes (MySQL DDL commits per
+  statement). Postgres uses `drop column if exists`, because Kysely's Postgres introspection lists `events` tables of
+  every schema (the integration tests run one schema per case, as some deployments may).
+- D1: SQLite refuses `DROP COLUMN` on a column a trigger names, and `d1_record_apply` wrote these columns. Step 12
+  drops the trigger, drops the indexes and columns, and creates the new trigger in the same batch (with
+  `CREATE TABLE IF NOT EXISTS d1_record` first, since a fresh database runs the shared steps before the record schema),
+  so no moment exists in which a recorded event is not applied. The record schema version stays 1: its table is
+  unchanged, and old code stops at the shared version 12 anyway.
+- Verified: store-sql unit tests, `ERRTRAQ_D1=1` (122), `test:d1-proof` (15), `test:postgres` (94), `test:mysql` on
+  8.4 and LTS (157 each), each with an upgrade-from-11 case. Not measured: the table rewrite on a large D1 (TODO).

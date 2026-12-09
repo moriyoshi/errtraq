@@ -6,7 +6,7 @@ export type SqlDatabase = Kysely<
   Record<string, Record<string, string | number | null>>
 >;
 
-export const LATEST_VERSION = 11;
+export const LATEST_VERSION = 12;
 
 /**
  * Check, without changing anything, that the schema is exactly at this code's version. For a
@@ -211,6 +211,12 @@ async function migrateLocked(
         await dialect.textSearch?.createIndex(db);
       },
     },
+    {
+      version: 12,
+      // The event user columns served only `EventRepo.deleteBySubject`, which is gone; they kept
+      // raw user data whatever the subject storage mode. Cloudflare D1 runs it in d1/migrate.ts.
+      run: (db: SqlDatabase) => dropEventUserColumns(db, dialect),
+    },
   ];
   for (const step of steps) {
     const run = async (trx: SqlDatabase) => {
@@ -358,6 +364,47 @@ export async function createInitialSchema(
       table,
       columns,
     );
+}
+
+export const EVENT_USER_COLUMNS = [
+  "user_id",
+  "user_email",
+  "user_name",
+  "user_ip",
+] as const;
+
+/** Version 12: drop the event user columns and their indexes (indexes first, for MySQL and SQLite). */
+export async function dropEventUserColumns(
+  db: SqlDatabase,
+  dialect?: SqlStoreDialect,
+): Promise<void> {
+  for (const column of EVENT_USER_COLUMNS) {
+    if (dialect?.dropIndex)
+      await dialect.dropIndex(db, `events_${column}`, "events");
+    else await db.schema.dropIndex(`events_${column}`).ifExists().execute();
+  }
+  // MySQL commits each DDL statement on its own, so an interrupted step resumes past the columns
+  // already gone. D1 records the statements into one atomic batch and cannot read the schema here.
+  // Postgres introspection lists every schema's tables, so it relies on `drop column if exists`.
+  if (dialect?.kind === "postgres") {
+    for (const column of EVENT_USER_COLUMNS)
+      await sql`alter table events drop column if exists ${sql.ref(column)}`.execute(
+        db,
+      );
+    return;
+  }
+  const present =
+    dialect?.kind === "d1"
+      ? new Set<string>(EVENT_USER_COLUMNS)
+      : new Set(
+          (await db.introspection.getTables())
+            .find((table) => table.name === "events")
+            ?.columns.map((column) => column.name),
+        );
+  // One column per statement: SQLite drops a single column per ALTER TABLE.
+  for (const column of EVENT_USER_COLUMNS)
+    if (present.has(column))
+      await db.schema.alterTable("events").dropColumn(column).execute();
 }
 
 /** M1e migration: directional indexes and unique natural keys. */
