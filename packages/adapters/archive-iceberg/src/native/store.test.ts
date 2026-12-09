@@ -30,6 +30,7 @@ import { WORKERS_READ_CACHE } from "../workers.js";
 import { mainSnapshotId, tableLayout } from "./append.js";
 import { s3LocationMapper } from "./blob-io.js";
 import { crc32 } from "./crc32.js";
+import { ensureArchiveTable } from "./create.js";
 import {
   type DataFile,
   FILE_CONTENT,
@@ -100,6 +101,9 @@ async function setup(
 ) {
   const fake = fakeCatalog();
   const blobs = options.blobs ?? new MemoryBlobStore();
+  // The native store writes v3 only; a v2 table (written by another engine) is created directly.
+  if (options.formatVersion === 2)
+    await ensureArchiveTable(fake.catalog, ["ns"], { formatVersion: 2 });
   const store = new NativeArchiveStore({
     catalog: fake.catalog,
     namespace: ["ns"],
@@ -109,11 +113,12 @@ async function setup(
     ...(options.fileRows ? { fileRows: options.fileRows } : {}),
     ...(options.parquet ? { parquet: options.parquet } : {}),
     ...(options.trace ? { trace: options.trace } : {}),
-    ...(options.formatVersion ? { formatVersion: options.formatVersion } : {}),
     ...(options.readCache ? { readCache: options.readCache } : {}),
     retry: { sleep: async () => {}, random: () => 0 },
   });
-  expect(await store.ensureTable()).toEqual({ created: true });
+  expect(await store.ensureTable()).toEqual({
+    created: options.formatVersion !== 2,
+  });
   expect(await store.ensureTable()).toEqual({ created: false });
   const keys = async (prefix = "") =>
     (await blobs.list(prefix, undefined, 1000)).items;
@@ -1752,9 +1757,30 @@ describe("deletes through deletion vectors", () => {
     expect(await liveIds(store)).toEqual(["e2", "e3"]);
   });
 
-  it("rejects row deletes on a v2 table, saying why, and declares position-delete", async () => {
+  it("refuses a v2 format version at construction", () => {
+    expect(
+      () =>
+        new NativeArchiveStore({
+          catalog: fakeCatalog().catalog,
+          namespace: ["ns"],
+          blobs: new MemoryBlobStore(),
+          locations: s3LocationMapper({ bucket: "wh" }),
+          formatVersion: 2 as unknown as 3,
+        }),
+    ).toThrow(/v3 tables only/);
+  });
+
+  it("rejects hardErase naming more files than maxFilesPerCall", async () => {
+    const { store } = await setup();
+    const files = Array.from({ length: 51 }, (_, i) => `s3://wh/f${i}.parquet`);
+    await expect(
+      store.hardErase({ erasureId: "big" as ErasureId, files }),
+    ).rejects.toThrow(/per-call limit of 50/);
+  });
+
+  it("rejects row deletes on a v2 table (made by another engine), saying why, and declares deletion-vector", async () => {
     const { store } = await seed({ formatVersion: 2 }, 2);
-    expect(store.capabilities.rowDelete).toBe("position-delete");
+    expect(store.capabilities.rowDelete).toBe("deletion-vector");
     await expect(
       store.deleteWhere({
         erasureId: "v2" as ErasureId,

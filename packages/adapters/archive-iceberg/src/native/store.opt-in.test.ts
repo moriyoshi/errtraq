@@ -35,6 +35,7 @@ import type { EngineSession } from "../duckdb/session.js";
 import { configSchema } from "../stack.js";
 import { mainSnapshotId } from "./append.js";
 import { s3LocationMapper } from "./blob-io.js";
+import { ensureArchiveTable } from "./create.js";
 import { readManifest, readManifestList } from "./manifest.js";
 import { nonceTimestamp, objectNonce } from "./names.js";
 import type { ReadEvent } from "./read.js";
@@ -97,10 +98,12 @@ async function open(version: 2 | 3 = 3, trace?: (event: ReadEvent) => void) {
     namespace: [namespace],
     blobs,
     locations: s3LocationMapper({ bucket }),
-    formatVersion: version,
     ...(trace ? { trace } : {}),
   });
-  expect((await store.ensureTable()).created).toBe(true);
+  // The native store writes v3 only; a v2 table is created directly, as another engine would.
+  if (version === 2)
+    await ensureArchiveTable(catalog, [namespace], { formatVersion: 2 });
+  expect((await store.ensureTable()).created).toBe(version !== 2);
   return { namespace, blobs, catalog, store };
 }
 

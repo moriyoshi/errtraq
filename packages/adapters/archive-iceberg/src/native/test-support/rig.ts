@@ -89,7 +89,7 @@ export interface NativeRig {
 export interface RigOptions {
   /** Snapshot and object-name times follow this clock. */
   clock: FakeClock;
-  formatVersion?: 2 | 3;
+  formatVersion?: 3;
   orphanGraceMs?: number;
   fileRows?: number;
   retry?: CommitRetryOptions;

@@ -79,7 +79,7 @@ wiring and the contracts, not R2 Data Catalog itself. The authoritative list of 
 | Vended credentials and token scoping (write token on `archive`, read-only on `api`) are not exercised; Lakekeeper runs `allowall`. | `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` handling is a runbook item (section 8). |
 | Parquet and manifest bounds can hold PII prefixes; mitigated by disabling metrics for those columns. | A catalog-side planner that reads bounds is not modelled. |
 | Real data volume: the native delete scan re-reads subject columns of every file up to the bound; `hardErase` has no per-call file cap; the sweep is bounded only by 1000 deletes; the warehouse binding on the API Worker is whole-bucket. | Large archives on Workers are unmeasured; the subject index or a ledger cursor is not wired into the scan. |
-| DuckDB-named stray files are never deleted (no modification time); an `expireSnapshots` crash between commit and deletes leaves files for `sweepOrphans`. | Storage leak risk, not correctness. |
+| DuckDB-named stray files are never deleted: native `sweepOrphans` and `expireSnapshots` delete only nonce-named files, because `BlobStore.list` carries no modification time and the age comes from the name. This matters only if both engines write one table, which no deployment does. An `expireSnapshots` crash between commit and deletes leaves nonce-named files that the next `expireSnapshots` or `sweepOrphans` removes past the orphan grace (crash cell in the native matrix, `matrix.ts`). | Storage leak risk, not correctness. |
 | `test:workers-smoke` does not cover the native archive entry. | The archive bundle is built and run in the Miniflare archive run only. |
 
 ## 7. The real-SDK run itself

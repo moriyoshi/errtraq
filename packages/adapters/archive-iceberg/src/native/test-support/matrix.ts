@@ -763,6 +763,32 @@ export function registerMatrix(lane: MatrixLane) {
       expect(await rig.store.scanForSubject(SUBJECT)).toEqual([]);
     });
 
+    it("an expiry that crashes between its commit and its deletes leaves files the next expiry and the sweep remove", async () => {
+      const { e, rig, masked } = await maskedTable();
+      await rig.store.hardErase({
+        erasureId: "m1" as ErasureId,
+        files: masked.files,
+      });
+      await resetFaults(rig);
+      await armCell(rig, { op: "store.blob.delete", nth: 1, when: "before" });
+      e.s.clock.advance(60_000);
+      // the snapshots are removed by the commit; the first delete of what they reached crashes
+      await rig.store
+        .expireSnapshots(e.s.clock.now())
+        .catch((error: unknown) => tolerate(rig, error));
+      expect(await firedCount(rig)).toBe(1);
+      await disarmFaults(rig);
+      // the leftovers are unreferenced; past the orphan grace the next expiry and the sweep take them
+      e.s.clock.advance(3 * 3_600_000);
+      await rig.store.expireSnapshots(e.s.clock.now());
+      await rig.store.sweepOrphans({ graceMs: 3_600_000 });
+      expect(await rig.store.scanForSubject(SUBJECT)).toEqual([]);
+      expect(
+        (await rig.store.sweepOrphans({ graceMs: 3_600_000 })).deleted,
+      ).toEqual([]);
+      await expectTableSound(rig);
+    });
+
     it("negative control: an expiry with no grace takes an in-flight rewrite's files, which is why the grace exceeds the lease", async () => {
       const { e, rig, masked } = await maskedTable();
       const reached = latch();

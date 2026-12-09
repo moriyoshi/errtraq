@@ -23,8 +23,9 @@ import {
 } from "@moriyoshi/errtraq-archive-iceberg/stack";
 ```
 
-All four report `rowDelete: deletion-vector`. The exception is `icebergArchive` with `engine.formatVersion: 2`, which uses
-position deletes. The archive runs from the `archive` role (read, write and delete) and the `api` role reads it.
+All four report `rowDelete: deletion-vector`. The exception is `icebergArchive` with `engine.formatVersion: 2` (DuckDB
+engine only), which uses position deletes. The native store (the Cloudflare and GCP archives) writes Iceberg v3 only: its
+`formatVersion` is fixed at 3, the stack config rejects 2, and the store refuses it at construction. The archive runs from the `archive` role (read, write and delete) and the `api` role reads it.
 
 ## `icebergArchive`: a catalog you run
 

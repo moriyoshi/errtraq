@@ -9,6 +9,9 @@
  * - only objects under the table's `data/` and `metadata/` prefixes are listed;
  * - only names that follow the nonce scheme (`names.ts`) are candidates, so table metadata JSON,
  *   DuckDB-written files and anything the catalog wrote are never touched;
+ * - known limitation: a file named by another engine (DuckDB) is never a candidate, so it is never
+ *   deleted even when stray; this matters only if both engines write one table, which no deployment
+ *   does (no modification time in `BlobStore` listings to age it by);
  * - a candidate is deleted only when it is older than the grace (the age is read from its name,
  *   because `BlobStore` listings carry no modification time) and no snapshot of the loaded
  *   metadata reaches it through its manifest list, manifests and data files.

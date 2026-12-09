@@ -101,8 +101,11 @@ export interface NativeArchiveStoreOptions {
   /** Scoped to the warehouse bucket; the table's data and metadata live under its location. */
   blobs: BlobStore;
   locations: LocationMapper;
-  /** Used by `ensureTable` and to declare `capabilities.rowDelete`; default 3. */
-  formatVersion?: 2 | 3;
+  /**
+   * Used by `ensureTable`; default and only supported value 3. The native store writes Iceberg v3
+   * only (deletion vectors, `replace` rewrites); a v2 request is refused at construction.
+   */
+  formatVersion?: 3;
   /** Warehouse-relative location for a table `ensureTable` creates (the catalog chooses by default). */
   tableLocation?: string;
   /** False: create the table without the metrics properties (see `archiveTableRequest`). */
@@ -128,7 +131,15 @@ export interface NativeArchiveStoreOptions {
    * head is still loaded for every lookup. Absent: every lookup reads them again.
    */
   readCache?: { maxBytes: number; ttlMs: number };
+  /**
+   * `hardErase` rejects a request naming more data files than this. Keep it equal to the core
+   * `ErasureWorker` chunk size (default 50), which splits a larger erasure into calls this size.
+   */
+  maxFilesPerCall?: number;
 }
+
+/** Equal to the core `ErasureWorker` default chunk size; change both together. */
+export const DEFAULT_MAX_FILES_PER_CALL = 50;
 
 const encoder = new TextEncoder();
 const ROW_OVERHEAD_BYTES = 256;
@@ -145,6 +156,10 @@ export class NativeArchiveStore implements ArchiveStore {
   private readonly cache: ReadCache | undefined;
 
   constructor(private readonly options: NativeArchiveStoreOptions) {
+    if (options.formatVersion !== undefined && options.formatVersion !== 3)
+      throw new Error(
+        `archive-iceberg native store: Iceberg format version ${String(options.formatVersion)} is not supported; the native store writes v3 tables only (deletion vectors)`,
+      );
     this.table = options.table ?? "events";
     this.batchLimits = options.batchLimits ?? { ...WORKERS_BATCH_LIMITS };
     this.now = options.now ?? Date.now;
@@ -152,8 +167,7 @@ export class NativeArchiveStore implements ArchiveStore {
       options.readCache &&
       new ReadCache({ ...options.readCache, now: this.now });
     this.capabilities = {
-      rowDelete:
-        options.formatVersion === 2 ? "position-delete" : "deletion-vector",
+      rowDelete: "deletion-vector",
     };
   }
 
@@ -600,6 +614,11 @@ export class NativeArchiveStore implements ArchiveStore {
   async hardErase(request: Parameters<ArchiveStore["hardErase"]>[0]): Promise<{
     snapshotId: string;
   }> {
+    const maxFiles = this.options.maxFilesPerCall ?? DEFAULT_MAX_FILES_PER_CALL;
+    if (request.files.length > maxFiles)
+      throw new Error(
+        `archive-iceberg native store: hardErase names ${request.files.length} data files, more than the per-call limit of ${maxFiles}; split the request`,
+      );
     const result = await hardEraseFiles({
       catalog: this.options.catalog,
       namespace: this.options.namespace,
