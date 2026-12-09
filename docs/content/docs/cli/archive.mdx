@@ -1,0 +1,82 @@
+---
+title: errtraq archive
+description: Apply table maintenance settings to the S3 Tables archive table.
+---
+
+```text
+errtraq archive apply-table-maintenance --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--table <name>] [--compaction] [--execute]
+```
+
+## What it does
+
+The S3 Tables archive table (`events`) is created by the archive engine, not by Terraform, so Terraform cannot set
+its maintenance. This command reads the table's current maintenance configuration and applies the values of your stack
+(`s3Tables.snapshots` and `s3Tables.compaction` of `s3TablesArchive`, over the module defaults) with the S3 Tables
+`GetTableMaintenanceConfiguration` and `PutTableMaintenanceConfiguration` calls, signed with your own AWS credentials.
+
+It is a dry run unless you pass `--execute`: it prints the current and the desired settings of each type and changes
+nothing. A type whose current configuration already matches is skipped.
+
+| Type | Settings | Applied |
+| --- | --- | --- |
+| `icebergSnapshotManagement` | `minSnapshotsToKeep`, `maxSnapshotAgeHours` (default 1 and 120) | always |
+| `icebergCompaction` | `targetFileSizeMB`, `strategy` (default 512 and `auto`) | only with `--compaction` |
+
+Compaction is opt-in on purpose. It can merge rows of several projects into one data file, which the archive's
+physical erasure (`hardErase`) does not expect, and it is not verified whether compaction applies the table's deletion
+vectors. Leave it off unless you have reviewed the erasure design for your archive.
+
+Only stacks whose archive is `archive-iceberg` on S3 Tables (`s3TablesArchive`) are accepted. The table must exist:
+before the archive function has run once, the command stops and says so.
+
+### Which clock governs erasure latency
+
+Erased rows stay readable through time travel until the snapshots that hold them expire. Two things can expire
+snapshots: the archive worker's housekeeping, which drops snapshots older than 7 days (`DEFAULT_SNAPSHOT_EXPIRY_DAYS`),
+and S3 Tables' snapshot management, which drops them after `maxSnapshotAgeHours` (default 120, five days, once more
+than `minSnapshotsToKeep` exist). The shorter of the two decides. Lowering `s3Tables.snapshots.maxAgeHours` is
+therefore how you shorten the wait; the worker's 7 days is only the upper bound. After a snapshot expires, the data
+files it alone referenced are deleted by the bucket's unreferenced file removal (`unreferencedDays`, then
+`nonCurrentDays`), which adds to the latency.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file. |
+| `--table-bucket-arn <arn>` | ARN | `ERRTRAQ_ARCHIVE_WAREHOUSE` | The table bucket (the module's `table_bucket_arn` output). The command refuses when neither is set. The region is taken from the ARN. |
+| `--namespace <ns>` | string | the stack's `namespace` (`errtraq`) | The Iceberg namespace of the table. |
+| `--table <name>` | string | `events` | The table name. |
+| `--compaction` | switch | off | Also apply the compaction settings. |
+| `--execute` | switch, no value | off | Apply the changes. |
+
+Each option may be given once.
+
+## Permissions
+
+Your AWS identity needs `s3tables:GetTableMaintenanceConfiguration` and `s3tables:PutTableMaintenanceConfiguration` on
+the table. Do not grant them to the function roles; the generated policies do not.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Operator credentials. |
+| `ERRTRAQ_ARCHIVE_WAREHOUSE` | The table bucket ARN when `--table-bucket-arn` is absent. |
+
+## Exit codes
+
+`0` on success (including a dry run). `1` on a usage error, an unsuitable stack, a missing table or bucket ARN, or a
+failed call.
+
+## Example
+
+```sh
+errtraq archive apply-table-maintenance --stack stack.ts --table-bucket-arn arn:aws:s3tables:us-east-1:123456789012:bucket/prod-archive
+errtraq archive apply-table-maintenance --stack stack.ts --execute
+```
+
+## Used in
+
+- [AWS archive](/docs/aws/archive)
+- [Erasure requests](/docs/runbook/erasure-requests)

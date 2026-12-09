@@ -161,6 +161,16 @@ export const s3TablesProvisioningSchema = z.strictObject({
     })
     .optional(),
 });
+/**
+ * The table-level maintenance defaults of the S3 Tables module (`infra/modules/aws/s3tables/
+ * variables.tf`: `compaction_target_file_size_mb`, `compaction_strategy`, `snapshot_max_age_hours`,
+ * `snapshot_min_to_keep`). `errtraq archive apply-table-maintenance` applies them to the
+ * engine-created table; a test keeps this constant equal to the HCL defaults.
+ */
+export const S3_TABLES_MAINTENANCE_DEFAULTS = {
+  compaction: { targetFileSizeMb: 512, strategy: "auto" },
+  snapshots: { maxAgeHours: 120, minToKeep: 1 },
+} as const;
 export const configSchema = z.strictObject({
   catalog: catalogConfigSchema,
   /** Read only by the AWS descriptor (`s3TablesArchive`). */
@@ -184,7 +194,7 @@ export const manifest: AdapterManifest<Config> = {
   requires: [],
   // D3 (owner decision 2026-11-25): format v3 from the start, so row deletes are deletion vectors.
   // Static default (format 3). The runtime store reports `rowDeleteModeFor(config)`, which is
-  // `position-delete` when the config selects format 2.
+  // `position-delete` when the DuckDB engine config selects format 2 (the native stacks accept 3 only).
   capabilities: { rowDelete: "deletion-vector" },
   childKinds: { catalog: "catalog", engine: "engine" },
 };

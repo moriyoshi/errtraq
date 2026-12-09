@@ -12,6 +12,7 @@ import {
   stackWarnings,
 } from "@moriyoshi/errtraq-core";
 import { buildSummary, dsnHost, dsnOrigin } from "./address.js";
+import { runArchiveCommand } from "./archive-command.js";
 import { archiveBindings, hasEnsureTable } from "./archive-engine.js";
 import { resolveOperatorAwsEnvironment } from "./aws-credentials.js";
 import { buildStack } from "./build.js";
@@ -89,7 +90,7 @@ function isDevPlatform(value: unknown): value is DevPlatform {
   );
 }
 const USAGE =
-  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq dev --stack <file> [--write-env <path>] (writes the DSN, JWT and dev issuer as dotenv, mode 0600)\n       errtraq infra generate --stack <file> [--as root|module] (module: a child module for your own Terraform configuration)\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]\n       errtraq cloudsql retire-user --instance <project:region:instance> --user <name>@<project>.iam --owner <role> --host <host> [--port <n>] [--maintenance-database <name>] [--ca-file <pem> --server-name <name>] [--keep-user] [--execute]\n       errtraq queue replay-dlq --stack <file> --queue <name> [--max <n>] [--execute] (dry run unless --execute)";
+  "Usage: errtraq <dev|validate|build|migrate|bootstrap [--remote]|infra generate|project rate-limits> --stack <file> [--out dir]\n       errtraq dev --stack <file> [--write-env <path>] (writes the DSN, JWT and dev issuer as dotenv, mode 0600)\n       errtraq infra generate --stack <file> [--as root|module] (module: a child module for your own Terraform configuration)\n       errtraq infra generate --stack <file> [--image-digest sha256:<digest>] [--archive-image-digest sha256:<digest>] (Kubernetes stacks: writes Helm values)\n       errtraq keys generate --out <dir>\n       errtraq keys public (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>)\n       errtraq token mint (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) --stack <file> --org <slug> [--scope <scope>]... [--ttl <duration>] [--subject <name>]\n       errtraq token fetch --token-url <issuer token endpoint> --client-id <id> (--key <private.jwk> | --signer aws-kms:<key ARN> | --signer gcp-kms:<key version name>) [--scope <scope>]...\n       errtraq token fetch --method aws-iam --token-url <issuer token endpoint> [--region <STS region>] [--scope <scope>]...\n       errtraq token fetch --method client-secret --token-url <issuer token endpoint> --client-id <id> --secret-env <NAME> [--scope <scope>]...\n       errtraq token secret generate\n       errtraq token purge-legacy --stack <file> --org <slug> [--execute]\n       errtraq cloudsql retire-user --instance <project:region:instance> --user <name>@<project>.iam --owner <role> --host <host> [--port <n>] [--maintenance-database <name>] [--ca-file <pem> --server-name <name>] [--keep-user] [--execute]\n       errtraq queue replay-dlq --stack <file> --queue <name> [--max <n>] [--execute] (dry run unless --execute)\n       errtraq archive apply-table-maintenance --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--table <name>] [--compaction] [--execute] (S3 Tables archives; dry run unless --execute)";
 
 /** Load a stack file's default export and resolve it. */
 async function loadStack(stackOption: string) {
@@ -358,6 +359,14 @@ export async function main(args: string[]): Promise<void> {
   if (command === "token") return tokenCommand(initial);
   if (command === "cloudsql") {
     const { output, ok } = await runCloudSqlCommand(initial, process.env);
+    console.log(output);
+    if (!ok) process.exitCode = 1;
+    return;
+  }
+  if (command === "archive") {
+    const { output, ok } = await runArchiveCommand(initial, process.env, {
+      loadStack,
+    });
     console.log(output);
     if (!ok) process.exitCode = 1;
     return;

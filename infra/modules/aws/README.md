@@ -150,7 +150,7 @@ customer-managed key, TLS-only bucket policy, bucket-level unreferenced-file-rem
 and the Iceberg namespace. It does not create the `events` table: the archive engine creates it
 with the table format version, partition spec and sort order, which a Terraform table cannot
 express, so table-level compaction and snapshot settings are exported as `table_maintenance`
-rather than applied. Its `read`, `write` and `delete` policies grant the Iceberg REST catalog
+rather than applied by Terraform; `errtraq archive apply-table-maintenance` applies them with the operator's own credentials (the function roles hold no maintenance action). Its `read`, `write` and `delete` policies grant the Iceberg REST catalog
 actions and `GetTableData` / `PutTableData` on the bucket's tables; no function role can drop or
 reconfigure the bucket. `catalog_uri` and `table_bucket_arn` are the REST endpoint and warehouse
 the adapter uses.

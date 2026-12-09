@@ -51,6 +51,7 @@ Google application default credentials). Each command page lists what it reads.
 | [`keys generate`, `keys public`](/docs/cli/keys) | Write an ES256 key pair; print the public key set of a private key. |
 | [`token mint`, `fetch`, `secret generate`, `purge-legacy`](/docs/cli/token) | Mint or fetch API tokens, generate a client secret, purge legacy token records. |
 | [`queue replay-dlq`](/docs/cli/queue) | Move dead-lettered messages back to their source queue. |
+| [`archive apply-table-maintenance`](/docs/cli/archive) | Apply snapshot (and optionally compaction) settings to the S3 Tables archive table. |
 | [`cloudsql retire-user`](/docs/cli/cloudsql) | Retire a Cloud SQL IAM database user before Terraform deletes it. |
 
 ## Environment variables
@@ -63,4 +64,5 @@ Google application default credentials). Each command page lists what it reads.
 | `ERRTRAQ_CLOUDSQL_ADMIN_USER`, `ERRTRAQ_CLOUDSQL_ADMIN_PASSWORD` | [`cloudsql`](/docs/cli/cloudsql) | Cloud SQL administrator login. |
 | `CLOUDFLARE_API_TOKEN` | [`queue`](/docs/cli/queue) on Cloudflare | API token with Queues Write. |
 | `ERRTRAQ_NATS_CREDENTIALS` | [`queue`](/docs/cli/queue) on NATS | NATS credential. |
+| `ERRTRAQ_ARCHIVE_WAREHOUSE` | [`archive`](/docs/cli/archive) | Table bucket ARN (the `--table-bucket-arn` default). |
 | `ERRTRAQ_HOST`, `ERRTRAQ_PORT`, `ERRTRAQ_DATA_DIR` | [`dev`](/docs/cli/dev) | Read by the example stacks, not by the CLI. |

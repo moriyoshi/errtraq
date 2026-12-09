@@ -145,7 +145,10 @@ table bucket is protected in a `production` stack: Terraform refuses to destroy 
 
 * The DuckDB engine writes table format v3 with deletion vectors, so a row delete is a metadata commit. Physical cleanup
   (snapshot expiry and unreferenced file removal) is S3 Tables' own maintenance, with its minimums of one hour and one
-  day; retention on the archive does not erase data by itself.
+  day; retention on the archive does not erase data by itself. The table-level settings (`s3Tables.snapshots`, and
+  `s3Tables.compaction`) are not applied by Terraform because the engine creates the table: run
+  [`errtraq archive apply-table-maintenance`](/docs/cli/archive) after the first archive run. The operator needs
+  `s3tables:GetTableMaintenanceConfiguration` and `s3tables:PutTableMaintenanceConfiguration`; the function roles do not.
 * An image function that joins your VPC (the `vpcAttach` setting) needs a route to S3 Tables and S3, through a NAT
   gateway or endpoints.
 * For the same feature on the other platforms see [archive on Google Cloud](/docs/gcp/archive) and

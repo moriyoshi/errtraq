@@ -3,7 +3,9 @@
 # (a Terraform aws_s3tables_table cannot express them), and a table created here with only a
 # schema would be adopted with the wrong layout. Consequently table-level maintenance (compaction,
 # snapshot management) cannot be configured here and stays at the S3 Tables defaults until the
-# engine or an operator step applies `table_maintenance`. TODO(M4l): apply table_maintenance.
+# operator step applies `table_maintenance`: `errtraq archive apply-table-maintenance` (snapshot management by default,
+# compaction only with --compaction), which signs GetTableMaintenanceConfiguration / PutTableMaintenanceConfiguration with
+# the operator identity; no function role holds those actions.
 data "aws_region" "current" {}
 data "aws_partition" "current" {}
 
