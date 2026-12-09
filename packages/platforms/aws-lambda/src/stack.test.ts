@@ -774,3 +774,55 @@ it("rejects a large issuer list at validation, not at deploy time", () => {
 it("refuses devIssuer on Lambda", () => {
   expect(() => awsLambda({ devIssuer: true } as never)).toThrow(/standalone/);
 });
+const settingsOf = (platform: ReturnType<typeof awsLambda>) =>
+  (platform.config as { settings: Record<string, unknown> }).settings;
+it("accepts the release role, exposes it on its own origin and sizes it for a bundle assemble (R2b)", () => {
+  const platform = awsLambda({ roles: ["ingest", "api", "release"] });
+  expect(platform.manifest.supportsRelease).toBe(true);
+  expect((platform.config as { http: string[] }).http).toEqual([
+    "ingest",
+    "api",
+    "release",
+  ]);
+  expect(settingsOf(platform).release).toEqual({
+    timeoutSec: 120,
+    memoryMb: 1024,
+  });
+  // The settings are the operator's to override; urlAuth is not (see below).
+  expect(
+    (
+      awsLambda({
+        roles: ["api", "release"],
+        settings: { release: { timeoutSec: 300 } },
+      }).config as { settings: Record<string, unknown> }
+    ).settings.release,
+  ).toEqual({ timeoutSec: 300, memoryMb: 1024 });
+  expect(platform.infra.module.outputs).toMatchObject({
+    release_url: "string",
+  });
+});
+it("refuses an IAM-protected release function URL and a release origin without the role", () => {
+  expect(() =>
+    awsLambda({
+      roles: ["api", "release"],
+      settings: { release: { urlAuth: "AWS_IAM" } },
+    }),
+  ).toThrow(/release function URL must be public/);
+  expect(() =>
+    awsLambda({ releaseUrl: "https://release.example.test" }),
+  ).toThrow(/releaseUrl is invalid without the release role/);
+  expect(() =>
+    awsLambda({
+      roles: ["api", "release"],
+      releaseUrl: "https://release.example.test/path",
+    }),
+  ).toThrow();
+  expect(
+    (
+      awsLambda({
+        roles: ["api", "release"],
+        releaseUrl: variable("RELEASE_URL"),
+      }).config as { releaseUrl?: unknown }
+    ).releaseUrl,
+  ).toEqual(variable("RELEASE_URL"));
+});

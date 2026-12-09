@@ -29,6 +29,7 @@ import {
   createHandler,
   lambdaIngestUrl,
   lambdaRateLimit,
+  lambdaReleaseUrl,
   retryableInitialization,
 } from "./handler.js";
 
@@ -1147,4 +1148,103 @@ it("runs the event sweep from retention on a cron function without a subject ind
   await cron({ job: "retention" });
   expect(await s.activeOldIds()).toEqual([]);
   expect(await s.blobs.head("payloads/1/old2")).toBeNull();
+});
+
+it("serves the release surface and whoami from the release function and nothing else (R2b)", async () => {
+  const store = new MemoryActiveStore();
+  const blob = new MemoryBlobStore();
+  await bootstrapProject({
+    store,
+    kv: new MemoryKV(new FakeClock()),
+    ids: new DeterministicIdGen(),
+    orgSlug: "org",
+    projectSlug: "web",
+  });
+  const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
+  const headers = await ta.headers("org", ["release:write", "event:read"]);
+  const send = async (
+    handler: (event: unknown) => Promise<unknown>,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) =>
+    (await handler(
+      functionUrlEvent({
+        method,
+        rawPath: path,
+        headers: { ...headers, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    )) as { statusCode: number; body: string };
+  const release = createHandler({
+    roles: ["release"],
+    http: ["release"],
+    auth: ta.settings,
+    adapters: { store, blob },
+  });
+  expect((await send(release, "GET", "/api/0/")).statusCode).toBe(200);
+  // No ingest, no UI and no other API route answers on this origin.
+  expect(
+    (await send(release, "GET", "/api/0/projects/org/web/keys/")).statusCode,
+  ).toBe(404);
+  expect((await send(release, "POST", "/api/1/envelope/", {})).statusCode).toBe(
+    404,
+  );
+  const created = await send(
+    release,
+    "POST",
+    "/api/0/organizations/org/releases/",
+    { version: "1.0.0", projects: ["web"] },
+  );
+  expect(created.statusCode).toBe(201);
+  // A function without the role in `http` never mounts the surface.
+  expect(() =>
+    createHandler({ roles: ["release"], http: ["release"], adapters: {} }),
+  ).toThrow("Release adapters are missing");
+  // The API names the release origin for writes and keeps the reads.
+  const api = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    releaseUrl: "https://release.example.test",
+    auth: ta.settings,
+    adapters: { store, blob },
+  });
+  const refused = await send(
+    api,
+    "POST",
+    "/api/0/organizations/org/releases/",
+    {
+      version: "1.0.1",
+      projects: ["web"],
+    },
+  );
+  expect(refused.statusCode).toBe(404);
+  expect(refused.body).toContain("https://release.example.test");
+  expect(
+    (await send(api, "GET", "/api/0/organizations/org/releases/")).statusCode,
+  ).toBe(200);
+  // Without the setting the API serves the surface itself.
+  const plain = createHandler({
+    roles: ["api"],
+    http: ["api"],
+    auth: ta.settings,
+    adapters: { store, blob },
+  });
+  expect(
+    (
+      await send(plain, "POST", "/api/0/organizations/org/releases/", {
+        version: "1.0.2",
+        projects: ["web"],
+      })
+    ).statusCode,
+  ).toBe(201);
+});
+it("validates the delivered release origin", () => {
+  expect(lambdaReleaseUrl(undefined)).toBeUndefined();
+  expect(lambdaReleaseUrl("")).toBeUndefined();
+  expect(lambdaReleaseUrl("https://release.example.test")).toBe(
+    "https://release.example.test",
+  );
+  for (const invalid of ["release.example.test", "https://x.test/path"])
+    expect(() => lambdaReleaseUrl(invalid)).toThrow();
 });

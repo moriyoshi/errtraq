@@ -108,6 +108,7 @@
     "image_repository_url": "string",
     "ingest_url": "string",
     "issuer_url": "string",
+    "release_url": "string",
     "ui_bucket_name": "string",
     "ui_distribution_id": "string",
     "ui_domain_name": "string"

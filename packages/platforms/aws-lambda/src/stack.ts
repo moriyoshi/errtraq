@@ -79,6 +79,7 @@ const role = z.enum([
   "notifier",
   "bootstrap",
   "issuer",
+  "release",
 ]);
 /** Where a container-image function finds its image: an ECR image reference, tag or digest. */
 export const IMAGE_URI =
@@ -162,6 +163,14 @@ export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
 export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 /** Environment variable that carries the sign-in settings (JSON) to the API function. */
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+/** Environment variable that carries the `release` role's origin to the API function (R2b). */
+export const RELEASE_URL_ENV = "ERRTRAQ_RELEASE_URL";
+/**
+ * Defaults of the release role: assembling a bundle reads up to 32 MiB of chunks, concatenates
+ * them and writes the result, so it gets more time and memory (hence CPU) than the API's 30 s and
+ * 512 MB.
+ */
+export const RELEASE_ROLE_DEFAULTS = { timeoutSec: 120, memoryMb: 1024 };
 /** Serialized sign-in settings stay well under the 4 KB Lambda environment limit. */
 export const MAX_AUTH_CONFIG_BYTES = 3072;
 const LAMBDA_ENVIRONMENT_LIMIT_BYTES = 4096;
@@ -332,7 +341,7 @@ export const configSchema = z
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
     http: z
-      .array(z.enum(["ingest", "api", "issuer"]))
+      .array(z.enum(["ingest", "api", "issuer", "release"]))
       .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     logLevel: z
@@ -397,6 +406,16 @@ export const configSchema = z
      * request URL is used. A literal or a stack variable, like `publicIngestUrl`.
      */
     publicApiUrl: configReference(apiPublicOrigin).optional(),
+    /**
+     * The origin of the `release` role (`https://release.example.com`), delivered to the API so it
+     * answers a release-surface write with a 404 naming it. Only the operator can supply it, a
+     * literal or a stack variable (a custom domain, or the release function URL once the first
+     * apply has printed `release_url`): the API function's environment cannot reference that
+     * function URL itself, because the URL resource depends on the API function. Absent, the API
+     * keeps serving the surface and its writes fail for lack of the blob grant. Invalid without the
+     * `release` role.
+     */
+    releaseUrl: configReference(apiPublicOrigin).optional(),
     /**
      * Reach the API and the web UI through an existing Application Load Balancer listener (see
      * `alb` above). Needs `api` in `http` and in its own function (`split`); ingest is never routed
@@ -637,6 +656,22 @@ export const configSchema = z
           "The issuer function URL must be public (urlAuth NONE): clients authenticate to the token endpoint with private_key_jwt or an aws-iam client assertion, not with SigV4 at the function URL",
       });
   })
+  .superRefine((config, ctx) => {
+    const release = config.roles.includes("release");
+    if (config.releaseUrl !== undefined && !release)
+      ctx.addIssue({
+        code: "custom",
+        message: "releaseUrl is invalid without the release role",
+        path: ["releaseUrl"],
+      });
+    // sentry-cli authenticates with a Bearer token, so the function URL stays public.
+    if (release && config.settings.release?.urlAuth === "AWS_IAM")
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "The release function URL must be public (urlAuth NONE): sentry-cli authenticates with a Bearer token, not with SigV4",
+      });
+  })
   .refine(
     (config) =>
       config.roles.includes("bootstrap") ===
@@ -649,10 +684,12 @@ export const configSchema = z
   .transform((config) => ({
     ...config,
     // The issuer role always has its own origin.
-    http:
-      config.roles.includes("issuer") && !config.http.includes("issuer")
-        ? [...config.http, "issuer" as const]
-        : config.http,
+    http: [
+      ...config.http,
+      ...(["issuer", "release"] as const).filter(
+        (role) => config.roles.includes(role) && !config.http.includes(role),
+      ),
+    ],
     settings: {
       ...config.settings,
       consumer: { timeoutSec: 30, ...config.settings.consumer },
@@ -673,6 +710,9 @@ export const configSchema = z
         : {}),
       ...(config.roles.includes("issuer")
         ? { issuer: { ...ISSUER_ROLE_DEFAULTS, ...config.settings.issuer } }
+        : {}),
+      ...(config.roles.includes("release")
+        ? { release: { ...RELEASE_ROLE_DEFAULTS, ...config.settings.release } }
         : {}),
     },
   }));
@@ -704,6 +744,8 @@ export const manifest: PlatformManifest = {
   supportsAlerts: true,
   // TI-c: the `issuer` role is a function of its own on its own function URL.
   supportsIssuer: true,
+  // R2b: the `release` role is a function of its own on its own function URL.
+  supportsRelease: true,
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   infrastructureConfigReferences: {
     logLevel: "string",
@@ -711,6 +753,7 @@ export const manifest: PlatformManifest = {
     imageUri: "string",
     publicIngestUrl: "string",
     publicApiUrl: "string",
+    releaseUrl: "string",
     "oidc.issuer": "string",
     "oidc.audience": "string",
     "issuers.issuer": "string",
@@ -742,6 +785,7 @@ export const manifest: PlatformManifest = {
     BOOTSTRAP_SECRET_ENV,
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
+    RELEASE_URL_ENV,
     AUTH_CONFIG_ENV,
     ISSUER_CONFIG_ENV,
     "_HANDLER",
@@ -828,7 +872,8 @@ function assertEnvironmentFits(
       (fn.roles.includes("bootstrap") && config.bootstrapSecretName
         ? envBytes(BOOTSTRAP_SECRET_ENV, config.bootstrapSecretName)
         : 0) +
-      (fn === apiFunction && hasAuthSettings(config)
+      ((fn === apiFunction || fn.http.includes("release")) &&
+      hasAuthSettings(config)
         ? AUTH_CONFIG_ENV.length + authConfigBytes(authView(config))
         : 0) +
       (fn === apiFunction && config.ui && !uiServedByCdn(config.ui)
@@ -837,6 +882,9 @@ function assertEnvironmentFits(
       (fn.roles.includes("issuer")
         ? ISSUER_CONFIG_ENV.length +
           deliveredIssuerConfigBytes(deliveredIssuerConfig(config))
+        : 0) +
+      (fn === apiFunction && config.releaseUrl
+        ? envBytes(RELEASE_URL_ENV, config.releaseUrl)
         : 0) +
       (fn === apiFunction && config.publicIngestUrl
         ? envBytes(PUBLIC_INGEST_URL_ENV, config.publicIngestUrl)
@@ -942,6 +990,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       ingest_url: "string",
       api_url: "string",
       issuer_url: "string",
+      release_url: "string",
       image_repository_url: "string",
       bootstrap_function_name: "string",
       bootstrap_function_arn: "string",
@@ -1029,6 +1078,18 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
           "The issuer function URL must be public (urlAuth NONE)",
         );
     }
+    const releaseFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("release"),
+    );
+    if (releaseFunction) {
+      // Bundle writes need the blob write grant only this role holds, on an origin of its own.
+      if (releaseFunction.roles.length !== 1 || releaseFunction === apiFunction)
+        throw new Error("The release role needs a function of its own");
+      if (releaseFunction.settings.urlAuth === "AWS_IAM")
+        throw new Error(
+          "The release function URL must be public (urlAuth NONE)",
+        );
+    }
     const publicApiUrl = effectivePublicApiUrl(config) as
       | InfraValue
       | undefined;
@@ -1066,6 +1127,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       ...(config.publicIngestUrl
         ? { ingest_public_url: config.publicIngestUrl }
         : {}),
+      ...(config.releaseUrl ? { release_public_url: config.releaseUrl } : {}),
       ...(config.apiCorsOrigins
         ? { api_cors_origins: config.apiCorsOrigins }
         : {}),

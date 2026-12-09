@@ -12,7 +12,7 @@ beforeAll(async () => {
   ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
 });
 
-async function setup(releaseUrl?: string) {
+async function setup(releaseUrl?: string, releaseElsewhere?: boolean) {
   const store = new MemoryActiveStore();
   const ids = new DeterministicIdGen();
   await bootstrapProject({
@@ -28,6 +28,7 @@ async function setup(releaseUrl?: string) {
     ...base,
     auth: ta.settings,
     ...(releaseUrl ? { releaseUrl } : {}),
+    ...(releaseElsewhere ? { releaseElsewhere } : {}),
   });
   const call = async (
     app: {
@@ -168,6 +169,23 @@ describe("createApiApp with releaseUrl", () => {
         })
       ).status,
     ).not.toBe(404);
+  });
+  it("refuses release writes when the role is deployed but its URL is unknown", async () => {
+    const { api, call } = await setup(undefined, true);
+    const response = await call(
+      api,
+      "/api/0/organizations/org/chunk-upload/",
+      ["event:write"],
+      { method: "POST", body: "{}" },
+    );
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { detail: string }).detail).toContain(
+      "release endpoint",
+    );
+    expect(
+      (await call(api, "/api/0/organizations/org/releases/", ["event:read"]))
+        .status,
+    ).toBe(200);
   });
   it("serves release writes itself when no release origin is set", async () => {
     const { api, call } = await setup();

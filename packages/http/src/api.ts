@@ -209,7 +209,7 @@ function readScopesFor(path: string): readonly ApiScope[] {
 export function createReleaseApp(
   options: Omit<
     Parameters<typeof createApiApp>[0],
-    "releaseOnly" | "releaseUrl" | "cors"
+    "releaseOnly" | "releaseUrl" | "releaseElsewhere" | "cors"
   >,
 ): Hono<Env> {
   return createApiApp({ ...options, releaseOnly: true });
@@ -283,6 +283,12 @@ export function createApiApp(options: {
    */
   releaseUrl?: string;
   /**
+   * The stack deploys the `release` role. Writes to the release surface are refused as with
+   * `releaseUrl`, naming the URL when it is known: this API has no blob write grant, so serving
+   * them would fail midway through an upload.
+   */
+  releaseElsewhere?: boolean;
+  /**
    * Serve the release surface and whoami only, every other path 404 (`createReleaseApp`'s mode;
    * the authentication and the route handlers are this app's).
    */
@@ -298,8 +304,9 @@ export function createApiApp(options: {
         return c.json({ detail: "Not found" }, 404);
       await next();
     });
-  if (options.releaseUrl !== undefined) {
-    const releaseUrl = options.releaseUrl;
+  if (options.releaseUrl !== undefined || options.releaseElsewhere) {
+    const where =
+      options.releaseUrl ?? "the stack's release endpoint (its release_url)";
     app.use("/api/0/*", async (c, next) => {
       if (
         !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
@@ -307,7 +314,7 @@ export function createApiApp(options: {
       )
         return c.json(
           {
-            detail: `Release uploads and changes are served by ${releaseUrl}`,
+            detail: `Release uploads and changes are served by ${where}`,
           },
           404,
         );

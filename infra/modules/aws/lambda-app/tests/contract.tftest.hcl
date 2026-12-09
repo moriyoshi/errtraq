@@ -819,6 +819,67 @@ run "issuer_function_on_its_own_url" {
     error_message = "The KMS grant is attached to the issuer function's role only."
   }
 }
+run "release_function_on_its_own_url" {
+  command = apply
+  variables {
+    name = "example"
+    tags = {}
+    functions = {
+      api     = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+      release = { roles = ["release"], http = ["release"], artifact = "tests/artifact.txt", memory_mb = 1024, timeout_sec = 120, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }
+    }
+    queue_triggers     = {}
+    cron_triggers      = {}
+    release_public_url = "https://release.example.com"
+    auth_config        = { issuers = [{ issuer = "https://idp.example.com", audience = "errtraq" }] }
+  }
+  assert {
+    condition     = aws_lambda_function_url.http["release"].authorization_type == "NONE" && length(aws_lambda_function_url.http["release"].cors) == 0 && contains(keys(aws_lambda_permission.url), "release") && output.release_url == "https://example.invalid/"
+    error_message = "The release function has its own public function URL without a CORS policy and the module outputs it."
+  }
+  assert {
+    condition     = aws_lambda_function.function["api"].environment[0].variables.ERRTRAQ_RELEASE_URL == "https://release.example.com" && !contains(keys(aws_lambda_function.function["release"].environment[0].variables), "ERRTRAQ_RELEASE_URL")
+    error_message = "Only the API function receives the release origin."
+  }
+  assert {
+    condition     = contains(keys(aws_lambda_function.function["release"].environment[0].variables), "ERRTRAQ_AUTH_CONFIG") && contains(keys(aws_lambda_function.function["api"].environment[0].variables), "ERRTRAQ_AUTH_CONFIG")
+    error_message = "The release function authenticates callers with the same sign-in settings as the API."
+  }
+}
+run "release_is_never_grouped" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { shared = { roles = ["api", "release"], http = ["api", "release"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "release_needs_its_url" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { release = { roles = ["release"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "release_public_url_is_an_origin" {
+  command = plan
+  variables {
+    name               = "example"
+    tags               = {}
+    functions          = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers     = {}
+    cron_triggers      = {}
+    release_public_url = "https://release.example.com/path"
+  }
+  expect_failures = [var.release_public_url]
+}
 run "issuer_is_never_grouped" {
   command = plan
   variables {

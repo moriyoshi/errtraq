@@ -37,6 +37,7 @@ import archiveStack from "../../../stacks/aws-dynamodb-archive.js";
 import bootstrapStack from "../../../stacks/aws-dynamodb-bootstrap.js";
 import issuerStack from "../../../stacks/aws-dynamodb-issuer.js";
 import perTopic from "../../../stacks/aws-dynamodb-per-topic.js";
+import releaseStack from "../../../stacks/aws-dynamodb-release.js";
 import local from "../../../stacks/local.js";
 import localArchive from "../../../stacks/local-archive.js";
 import localNats from "../../../stacks/local-nats.js";
@@ -376,6 +377,35 @@ describe("built stacks", () => {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
     }
+  }, 60000);
+  it("builds the release role as its own function with the store and blob adapters (R2b)", async () => {
+    const stack = resolveStack(releaseStack);
+    const output = join(temp, "release-role");
+    const manifest = await buildStack(
+      stack,
+      repo,
+      output,
+      resolve(repo, "stacks/aws-dynamodb-release.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+      "release",
+    ]);
+    const bundle = await readFile(join(output, "release", "index.mjs"), "utf8");
+    // The generated entry reads the release origin and the sign-in settings; the store is the
+    // function's own DynamoDB table, and nothing signs.
+    expect(bundle).toContain("ERRTRAQ_RELEASE_URL");
+    expect(bundle).toContain("ERRTRAQ_AUTH_CONFIG");
+    expect(bundle).toContain("ERRTRAQ_STORE_TABLE");
+    expect(bundle).toContain("ERRTRAQ_BLOB_BUCKET");
+    expect(bundle).not.toContain("TrentService");
+    expect(bundle).not.toContain("ERRTRAQ_ISSUER_CONFIG");
+    // The API function refuses release writes even before its release URL is configured.
+    const api = await readFile(join(output, "api", "index.mjs"), "utf8");
+    expect(api).toMatch(/releaseElsewhere:\w+\.release===!0/);
   }, 60000);
   it("loads Postgres Lambda bundles whose CommonJS driver requires Node builtins", async () => {
     // pg is CommonJS and calls require("events"); without the createRequire banner every

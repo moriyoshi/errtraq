@@ -34,6 +34,7 @@ import alertsExample from "../stacks/aws-dynamodb-alerts.ts";
 import archiveExample from "../stacks/aws-dynamodb-archive.ts";
 import issuerExample from "../stacks/aws-dynamodb-issuer.ts";
 import perTopic from "../stacks/aws-dynamodb-per-topic.ts";
+import releaseExample from "../stacks/aws-dynamodb-release.ts";
 import elasticache from "../stacks/aws-elasticache.ts";
 import elasticacheCreatedVpc from "../stacks/aws-elasticache-created-vpc.ts";
 import elasticacheExisting from "../stacks/aws-elasticache-existing.ts";
@@ -101,6 +102,9 @@ export const fixtures = {
   // TI-c: the token issuer function on its own function URL, with a KMS signing key whose
   // kms:Sign and kms:GetPublicKey grant belongs to that function only.
   issuer: issuerExample,
+  // R2b: the release role on its own function URL; only it holds the bundle blob write grant, and
+  // the API receives the release origin to name in its refusals.
+  release: releaseExample,
   "grouped-shared": variant(shared, {
     recordMode: "grouped",
     platform: awsLambda({
@@ -664,7 +668,7 @@ output "test_cors" {
   value = { for id, url in aws_lambda_function_url.http : id => try(sort(one(url.cors).allow_origins), []) }
 }
 output "test_http" {
-  value = { for role in ["ingest", "api", "issuer"] : role => local.role_urls[role] if local.role_urls[role] != "" }
+  value = { for role in ["ingest", "api", "issuer", "release"] : role => local.role_urls[role] if local.role_urls[role] != "" }
 }
 output "test_alb" { value = try(module.alb_target[0].test_alb, null) }
 `;
@@ -878,6 +882,51 @@ function assertIssuerScope(name, stack, view) {
     throw new Error(`The issuer function reads a secret in ${name}`);
 }
 
+/** Independent access matrix for the release role: the only function with blob write and delete. */
+function assertReleaseScope(name, stack, view) {
+  const withRelease = stack.platform.config.roles.includes("release");
+  const release = view.functions.filter((fn) => fn.roles.includes("release"));
+  if (release.length !== (withRelease ? 1 : 0))
+    throw new Error(`Unexpected release function count in ${name}`);
+  // With the role, the API function keeps blob read and nothing more; without it the API's M3
+  // rows decide, so nothing is asserted there.
+  for (const fn of withRelease
+    ? view.functions.filter((item) => !item.roles.includes("release"))
+    : [])
+    if (
+      fn.policies.some(
+        (grant) =>
+          grant.selection === "blob" &&
+          ["write", "delete"].includes(grant.capability) &&
+          fn.roles.includes("api"),
+      )
+    )
+      throw new Error(`The API function holds a blob write grant in ${name}`);
+  const fn = release[0];
+  if (!fn) return;
+  if (
+    JSON.stringify(fn.roles) !== JSON.stringify(["release"]) ||
+    JSON.stringify(fn.http) !== JSON.stringify(["release"]) ||
+    view.triggers.some((trigger) => trigger.functionId === fn.id)
+  )
+    throw new Error(
+      `The release role must be its own HTTP function without triggers in ${name}`,
+    );
+  const grants = fn.policies
+    .map((item) => `${item.selection}:${item.capability}`)
+    .sort();
+  for (const wanted of [
+    "blob:write",
+    "blob:delete",
+    "blob:read",
+    "store:write",
+  ])
+    if (!grants.includes(wanted))
+      throw new Error(`The release function lacks ${wanted} in ${name}`);
+  if (grants.some((item) => /^(queue|kv|signer|archive)/.test(item)))
+    throw new Error(`Incorrect release grants in ${name}: ${grants}`);
+}
+
 export function prepareRoot(parent, name, version) {
   const stack = fixtures[name];
   if (!stack) throw new Error(`Unknown generated root fixture ${name}`);
@@ -951,6 +1000,7 @@ export function prepareRoot(parent, name, version) {
   }
   assertBootstrapScope(name, stack, view);
   assertIssuerScope(name, stack, view);
+  assertReleaseScope(name, stack, view);
   const options = {
     outputDirectory: target,
     modulesDirectory: modules,
@@ -1064,6 +1114,15 @@ export function prepareRoot(parent, name, version) {
                   : `https://${stack.platform.config.ui.aliases[0]}`,
             }
           : {}),
+        // The module delivers the release origin (R2b) to the API; it cannot read the release URL.
+        ...(fn.http.includes("api") && stack.platform.config.releaseUrl
+          ? {
+              ERRTRAQ_RELEASE_URL: render(
+                stack.platform.config.releaseUrl,
+                "platform",
+              ),
+            }
+          : {}),
         // The module delivers the issuer settings to the issuer function only (keys sorted).
         ...(fn.roles.includes("issuer")
           ? {
@@ -1073,7 +1132,7 @@ export function prepareRoot(parent, name, version) {
             }
           : {}),
         // The module delivers the sign-in settings as JSON (keys sorted, as jsonencode does).
-        ...(fn.http.includes("api") &&
+        ...((fn.http.includes("api") || fn.http.includes("release")) &&
         (stack.platform.config.oidc ||
           stack.platform.config.proxyAuth ||
           stack.platform.config.issuers)

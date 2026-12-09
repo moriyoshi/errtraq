@@ -56,10 +56,10 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-zA-Z0-9_-]{1,23}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer"], role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer", "release"], role)]) &&
       contains(["Zip", "Image"], fn.package_type) &&
       fn.ephemeral_storage_mb >= 512 && fn.ephemeral_storage_mb <= 10240 && floor(fn.ephemeral_storage_mb) == fn.ephemeral_storage_mb &&
-      alltrue([for role in fn.http : contains(["ingest", "api", "issuer"], role) && contains(fn.roles, role)]) &&
+      alltrue([for role in fn.http : contains(["ingest", "api", "issuer", "release"], role) && contains(fn.roles, role)]) &&
       fn.memory_mb >= 128 && fn.memory_mb <= 10240 && floor(fn.memory_mb) == fn.memory_mb &&
       fn.timeout_sec >= 1 && fn.timeout_sec <= 900 && floor(fn.timeout_sec) == fn.timeout_sec &&
       contains(["x86_64", "arm64"], fn.architecture) && length(fn.artifact) > 0 &&
@@ -78,12 +78,15 @@ variable "functions" {
       (!contains(fn.roles, "notifier") || (length(fn.roles) == 1 && length(fn.http) == 0)) &&
       # The issuer role (TI-c) is its own function on its own function URL: it alone may sign tokens, so no
       # other role shares it, and it must be reachable (a token endpoint nobody can call signs nothing).
-      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG")))
+      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG"))) &&
+      # The release role (R2b) is its own function on its own function URL: it alone holds the bundle blob write
+      # grant, so no other role shares it, and it must be reachable (sentry-cli needs its origin).
+      (!contains(fn.roles, "release") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "release")))
     ])
     error_message = "Functions must have valid roles, limits, artifact, distinct bindings and Secrets Manager ARN read grants."
   }
   validation {
-    condition     = alltrue([for role in ["ingest", "api", "issuer"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
+    condition     = alltrue([for role in ["ingest", "api", "issuer", "release"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
     error_message = "Each HTTP role may be exposed by at most one function."
   }
 }
@@ -220,6 +223,15 @@ variable "ingest_public_url" {
     error_message = "ingest_public_url must be an HTTP(S) URL without credentials, query or fragment."
   }
 }
+variable "release_public_url" {
+  type        = string
+  description = "Origin of the release role (R2b) delivered to the API function as ERRTRAQ_RELEASE_URL, so the API answers release-surface writes with a 404 naming it. Operator-supplied: the API function's environment cannot reference the release function URL (that URL resource depends on the API function)."
+  default     = null
+  validation {
+    condition     = var.release_public_url == null ? true : can(regex("^https?://[^/?#@]+$", var.release_public_url))
+    error_message = "release_public_url must be an HTTP(S) origin without a path, credentials, query or fragment."
+  }
+}
 variable "public_api_url" {
   type        = string
   description = "Operator-supplied public origin of the API (for example https://errtraq.example.com, the custom domain of the static site); delivered to the API and notifier functions as ERRTRAQ_PUBLIC_API_URL so Link headers, issue permalinks and alert links use it instead of the function URL host. Never derived from a request header. The stack defaults it to https://<first ui alias> when aliases are set."
@@ -231,7 +243,7 @@ variable "public_api_url" {
 }
 variable "auth_config" {
   type        = any
-  description = "Sign-in settings for the API function (OIDC Bearer JWT verification and identity-aware proxy assertions), delivered as JSON in ERRTRAQ_AUTH_CONFIG to functions that expose the API. The platform validates the shape; Lambda limits all environment values together to 4 KB, so the JSON is capped well below that."
+  description = "Sign-in settings for the API function (OIDC Bearer JWT verification and identity-aware proxy assertions), delivered as JSON in ERRTRAQ_AUTH_CONFIG to functions that expose the API or the release role. The platform validates the shape; Lambda limits all environment values together to 4 KB, so the JSON is capped well below that."
   default     = null
   validation {
     condition     = var.auth_config == null ? true : length(jsonencode(var.auth_config)) <= 3072

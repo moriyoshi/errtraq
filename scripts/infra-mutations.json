@@ -3730,15 +3730,15 @@
     "id": "lambda-issuer-url-missing",
     "module": "lambda-app",
     "file": "main.tf",
-    "find": "for role in [\"ingest\", \"api\", \"issuer\"] : role => length",
-    "replace": "for role in [\"ingest\", \"api\"] : role => length"
+    "find": "for role in [\"ingest\", \"api\", \"issuer\", \"release\"] : role => length",
+    "replace": "for role in [\"ingest\", \"api\", \"release\"] : role => length"
   },
   {
     "id": "lambda-issuer-twice",
     "module": "lambda-app",
     "file": "variables.tf",
-    "find": "alltrue([for role in [\"ingest\", \"api\", \"issuer\"] : length(",
-    "replace": "alltrue([for role in [\"ingest\", \"api\"] : length("
+    "find": "alltrue([for role in [\"ingest\", \"api\", \"issuer\", \"release\"] : length(",
+    "replace": "alltrue([for role in [\"ingest\", \"api\", \"release\"] : length("
   },
   {
     "id": "run-issuer-config-everywhere",

@@ -55,6 +55,7 @@ import {
 import {
   createApiApp,
   createIngestApp,
+  createReleaseApp,
   publicApiOrigin,
   type UiHandler,
 } from "@moriyoshi/errtraq-http";
@@ -76,6 +77,16 @@ export interface HandlerOptions {
   ingestUrl?: string;
   /** Public origin of the API for `Link` and permalinks (`ERRTRAQ_PUBLIC_API_URL`). */
   publicApiUrl?: string;
+  /**
+   * Origin of the stack's `release` role (`ERRTRAQ_RELEASE_URL`). With it the API answers a write
+   * to the release surface with a 404 naming it (R2b). Absent, the API names no URL (see `releaseElsewhere`).
+   */
+  releaseUrl?: string;
+  /**
+   * The stack deploys the `release` role (`plan.release`): the API refuses release-surface writes
+   * even without `releaseUrl`, since it holds no blob write grant.
+   */
+  releaseElsewhere?: boolean;
   /** OIDC Bearer and proxy-assertion settings (`ERRTRAQ_AUTH_CONFIG`); absent means no JWT issuer is trusted (the API refuses every request). */
   auth?: AuthSettings;
   http: readonly FunctionRole[];
@@ -175,6 +186,15 @@ export function lambdaIngestUrl(value: string | undefined): string | undefined {
  * means absolute URLs come from the request URL. Never derived from request headers.
  */
 export function lambdaPublicApiUrl(
+  value: string | undefined,
+): string | undefined {
+  return publicApiOrigin(value);
+}
+/**
+ * Parse the operator-configured origin of the `release` role (`ERRTRAQ_RELEASE_URL`); missing or
+ * empty means the API does not redirect release writes anywhere.
+ */
+export function lambdaReleaseUrl(
   value: string | undefined,
 ): string | undefined {
   return publicApiOrigin(value);
@@ -320,6 +340,8 @@ export function createHandler(
           : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
+        ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
         // The `aws-alb` assertion is the load balancer's alone. A function URL (or any other path
         // to this function) carries no `requestContext.elb`, so a genuine assertion replayed there
@@ -332,6 +354,23 @@ export function createHandler(
                 isAlbEvent((env as { event?: unknown } | null)?.event),
             }
           : {}),
+      }),
+    );
+  }
+  if (options.http.includes("release")) {
+    // R2b: the release surface and whoami on an origin of its own (sentry-cli's SENTRY_URL). It
+    // holds the bundle blob write grant the API lacks; there is no UI, no ingest and no CORS.
+    if (!adapters.store || !adapters.blob)
+      throw new Error("Release adapters are missing");
+    app.route(
+      "/",
+      createReleaseApp({
+        store: adapters.store,
+        blobs: adapters.blob,
+        clock,
+        logger: log,
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
       }),
     );
   }
