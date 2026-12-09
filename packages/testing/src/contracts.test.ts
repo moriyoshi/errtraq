@@ -45,3 +45,7 @@ subjectIndexContract("memory", () => new InMemorySubjectIndex());
 activeStoreContract(
   () => new MemoryActiveStore(undefined, "explicit", { textSearch: true }),
 );
+// A store without project purge declares it and rejects instead of scanning.
+activeStoreContract(
+  () => new MemoryActiveStore(undefined, "explicit", { projectPurge: false }),
+);

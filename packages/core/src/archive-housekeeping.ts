@@ -202,8 +202,12 @@ async function sweepManifests(
   for (const [projectId, keys] of byProject) {
     // Only manifests are removed, never the payload keys they list: after an abandoned batch the
     // active rows still reference those payloads (a finished batch already deleted them).
-    if (!(await store.projects.get(projectId))) {
-      await deleteAll(keys); // no worker runs for an unknown project
+    const known = await store.projects.getAny(projectId);
+    // A project hidden by deletion is not unknown: while it is pending the purge job owns its
+    // archive-overflow/ prefix (and an archive worker may still hold its lease), so leave it.
+    if (known?.deletion?.state === "pending") continue;
+    if (!known || known.deletion) {
+      await deleteAll(keys); // no worker runs for an unknown or fully purged project
       continue;
     }
     // Under the lease no worker can create or consume a manifest of this project, and a batch in

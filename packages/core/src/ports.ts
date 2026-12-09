@@ -72,8 +72,12 @@ export interface ProjectPutOptions {
   expectedVersion?: number;
 }
 
-/** Puts update the same ID; a natural key owned by another ID raises ConflictError. */
-export interface ProjectRepo {
+/**
+ * What a store adapter implements for projects: every read returns the stored record whatever its
+ * `deletion` mark. Callers never see this type; `withProjectLifecycle` turns it into `ProjectRepo`.
+ * Puts update the same ID; a natural key owned by another ID raises ConflictError.
+ */
+export interface StoredProjectRepo {
   getOrg(id: OrgId): Promise<Org | null>;
   /** Lookup organization by its slug. */
   getOrgBySlug(slug: string): Promise<Org | null>;
@@ -103,6 +107,91 @@ export interface ProjectRepo {
   getOrCreateActiveKey(key: ProjectKey): Promise<ProjectKey>;
   /** List keys belonging to a project. */
   listKeys(projectId: ProjectId): Promise<ProjectKey[]>;
+}
+
+/**
+ * The project repository every caller sees. It is `StoredProjectRepo` as decorated by
+ * `withProjectLifecycle` (applied by every store factory): a project whose `deletion` mark is set
+ * (any state, pending or tombstone) is hidden from `get`, `getProjectBySlug`, `list` and
+ * `listByOrg`, as if it did not exist. Writes (`put`, `putKey`, `getKey`, `listKeys`, ...) are not
+ * filtered. Only the project-deletion flow and the id allocator read through `getAny` and
+ * `listPendingDeletion`.
+ */
+export interface ProjectRepo extends StoredProjectRepo {
+  /** The stored record including a pending or tombstone one (the unfiltered `get`). */
+  getAny(id: ProjectId): Promise<Project | null>;
+  /**
+   * Projects with `deletion.state === "pending"`, ascending by project ID, keyset-paged over the
+   * unfiltered `list` (no extra index): a page may be short or empty with a cursor, so callers page
+   * until `nextCursor` is null. Tombstones are not returned.
+   */
+  listPendingDeletion(cursor?: Cursor, limit?: number): Promise<Page<Project>>;
+}
+
+/**
+ * The project families `ProjectPurgeRepo.deleteFamily` removes. Events are not a family: they
+ * go through `EventRepo.scanOlderThan` and `deleteBatch`. The deletion flow purges in the order
+ * "issues", "bundles", "releases", "keys", "meta".
+ */
+export type PurgeFamily = "issues" | "releases" | "bundles" | "keys" | "meta";
+
+/**
+ * Bulk deletion of the data one project owns, for project deletion. Served only when
+ * `ActiveStore.capabilities.projectPurge` is true; a store declaring false rejects every call with
+ * `UnsupportedQueryError` and never falls back to a scan.
+ */
+export interface ProjectPurgeRepo {
+  /**
+   * Delete up to `limit` primary rows of one family of the project and report whether more remain.
+   *
+   * Common rules:
+   * - `limit` is a positive integer (anything else rejects with RangeError). It counts PRIMARY rows
+   *   only, named per family below; the dependent rows listed with each primary row are deleted in
+   *   the same call and are not counted, so one call may remove more than `limit` physical rows.
+   * - Only rows of `projectId` are touched; every other project is left byte-for-byte intact. The
+   *   project record, events, blobs and KV are never touched (the project record is written by
+   *   `ProjectRepo.put`, events go through `EventRepo`).
+   * - `deleted` is the number of primary rows removed by this call. Rows already gone count 0.
+   * - `hasMore` is true only if a primary row of the family still existed when the call finished
+   *   (an adapter reading an eventually consistent index may report false for a row it cannot see
+   *   yet; the caller's two-clean-pass rule covers that). A call with `deleted === 0` always has
+   *   `hasMore === false`, so `while (hasMore)` terminates. Reporting `hasMore: true` after
+   *   deleting the very last rows is allowed (the next call returns `{ deleted: 0, hasMore: false }`).
+   * - Idempotent and resumable: a missing project, an unknown id or an empty family is
+   *   `{ deleted: 0, hasMore: false }`; a call interrupted anywhere leaves a state a later call
+   *   completes. Row order inside a family is the dependency order below, so the primary row
+   *   remains as the index of any dependent rows left behind by a crash.
+   * - Reads see the effect at once (read-after-write): after the family reports `hasMore: false`
+   *   the matching reads of `ActiveStore` return nothing for this project.
+   *
+   * Families:
+   * - "issues": primary row = one issue (`IssueRepo`). Per issue, in this order: its hourly
+   *   statistics buckets, facet counters and facet totals (`IssueStatsRepo`; also on a store that
+   *   declares `issueStats` false, if it holds any), then the global id pointer (`issues.getById`),
+   *   then the issue row last. Afterwards `issues.get`, `issues.getById`, `issues.list`,
+   *   `stats.series`, `stats.tagFacets` and `stats.tagValues` find nothing for the project.
+   * - "bundles": primary row = one artifact bundle row in ANY state (pending, active, claimed for
+   *   cleanup; no cleanup-claim protocol). Per bundle, first its debug-ID ownership markers and
+   *   any manifest chunk items, then the bundle row last. Afterwards `releases.getBundle`,
+   *   `listBundles`, `listPendingBundles` and `findBundleByDebugId` find nothing for the project.
+   *   Bundle blobs are not touched.
+   * - "releases": primary row = one release (`ReleaseRepo`) with its version marker (the natural
+   *   key `getReleaseByVersion` uses), marker last. Run it after "bundles": a release that still
+   *   has bundles is deleted anyway and the bundles stay reachable only through "bundles".
+   * - "keys": primary row = one DSN key row of the project (`ProjectRepo.listKeys`, revoked or
+   *   not) with its public-key lookup and key-id markers. Afterwards `getKey(publicKey)` is null
+   *   for every key of the project and `listKeys` is empty.
+   * - "meta": primary row = one of, in this order: erasure ledger requests (`MetaRepo`, ALL
+   *   states including `done`), then subject manifest references (all days), then the project's
+   *   `ArchiveState` (the archive watermark and lease) last. The order matters: the lease row goes
+   *   last so a holder fenced by it cannot publish a manifest after the manifests are gone. Each
+   *   erasure request, each manifest reference and the state row count 1.
+   */
+  deleteFamily(
+    projectId: ProjectId,
+    family: PurgeFamily,
+    options: { limit: number },
+  ): Promise<{ deleted: number; hasMore: boolean }>;
 }
 
 export interface IssueRepo {
@@ -381,6 +470,9 @@ export interface ActiveStore {
    * Adapters declaring recordEvents false reject this operation. */
   recordEvents(group: readonly RecordInput[]): Promise<readonly RecordResult[]>;
   projects: ProjectRepo;
+  /** Project deletion; every method rejects with UnsupportedQueryError unless
+   * `capabilities.projectPurge` is true. */
+  purge: ProjectPurgeRepo;
   issues: IssueRepo;
   events: EventRepo;
   releases: ReleaseRepo;
@@ -403,9 +495,20 @@ export interface ActiveStore {
     issueStats: boolean;
     /** Allow-listed tag facets (`stats.tagFacets`, `tagValues`). */
     tagFacets: boolean;
+    /** `purge.deleteFamily` is served (project deletion); false rejects it, never scans. */
+    projectPurge: boolean;
   };
   migrate(): Promise<void>;
 }
+
+/**
+ * What a store adapter builds before the factory decorates it: an `ActiveStore` whose `projects`
+ * is the unfiltered `StoredProjectRepo`. `withIdentifierLimits` and `withProjectLifecycle` accept
+ * it; the factory returns the decorated `ActiveStore`.
+ */
+export type StoredActiveStore = Omit<ActiveStore, "projects"> & {
+  projects: StoredProjectRepo;
+};
 
 export type Topic = string;
 

@@ -3,7 +3,7 @@ import type {
   Page,
   Project,
   ProjectKey,
-  ProjectRepo,
+  StoredProjectRepo,
 } from "@moriyoshi/errtraq-core";
 import {
   ConflictError,
@@ -169,7 +169,7 @@ async function writeDirectUnique<T>(
     true,
   );
 }
-export function projectRepository(driver: Driver): ProjectRepo {
+export function projectRepository(driver: Driver): StoredProjectRepo {
   const orgPk = (id: string) => partition("ORG", id);
   const orgSlug = (slug: string) => partition("ORGSLUG", slug);
   const projectPk = (id: string) => partition("PROJECT", id);
@@ -326,10 +326,10 @@ export { indexPartition, markerLookup, writeUnique };
  */
 export async function backfillProjectOrgIndexes(
   driver: Driver,
-  repo: Pick<ProjectRepo, "list">,
+  repo: Pick<StoredProjectRepo, "list">,
 ): Promise<{ updated: number; unchanged: number }> {
   const counts = { updated: 0, unchanged: 0 };
-  let cursor: Parameters<ProjectRepo["list"]>[0];
+  let cursor: Parameters<StoredProjectRepo["list"]>[0];
   do {
     const page = await repo.list(cursor, 100);
     cursor = page.nextCursor ?? undefined;

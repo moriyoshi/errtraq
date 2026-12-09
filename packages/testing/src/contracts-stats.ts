@@ -100,6 +100,57 @@ const series = async (
 /** Hourly counts and tag facets (UI-d). Capability-gated: a store declaring false only has to reject. */
 export function issueStatsContract(factory: Factory<ActiveStore>): void {
   describe("issue statistics", () => {
+    it("removes an issue's buckets, facet counters and totals when its project's issues are purged, for that project only", async () => {
+      const store = await factory();
+      if (
+        !store.capabilities.projectPurge ||
+        !store.capabilities.tagFacets ||
+        !store.capabilities.issueStats
+      )
+        return;
+      const facets = { contexts: { browser: { name: "Firefox" } } };
+      const issues: Record<string, IssueId> = {};
+      for (const projectId of [project, otherProject]) {
+        const item = await normalizeEvent(
+          projectId,
+          `purge-${projectId}` as EventId,
+          at(1),
+          { message: "purge me", ...facets },
+        );
+        await put(store, item);
+        issues[projectId] = item.event.issueId;
+      }
+      const issue = issues[project] as IssueId;
+      const otherIssue = issues[otherProject] as IssueId;
+      expect(await series(store, issue, at(0), at(2))).toEqual([[at(1), 1]]);
+      expect(
+        (await store.stats.tagFacets(project, issue, { limit: 5 })).length,
+      ).toBeGreaterThan(0);
+      for (;;) {
+        const { hasMore } = await store.purge.deleteFamily(project, "issues", {
+          limit: 1,
+        });
+        if (!hasMore) break;
+      }
+      expect(await series(store, issue, at(0), at(2))).toEqual([]);
+      expect(await store.stats.tagFacets(project, issue, { limit: 5 })).toEqual(
+        [],
+      );
+      expect(await allValues(store, issue, "browser.name", 10)).toEqual([]);
+      expect(await store.issues.get(project, issue)).toBeNull();
+      expect(
+        (await store.issues.getById(issue)).filter(
+          (row) => row.projectId === project,
+        ),
+      ).toEqual([]);
+      // The other project's issue keeps its statistics.
+      expect(
+        await series(store, otherIssue, at(0), at(2), otherProject),
+      ).toEqual([[at(1), 1]]);
+      expect(
+        await allValues(store, otherIssue, "browser.name", 10, otherProject),
+      ).toEqual([{ value: "Firefox", count: 1 }]);
+    });
     it("counts normalized context and server facets once per accepted event", async () => {
       const store = await factory();
       if (!store.capabilities.tagFacets || !store.stats) return;

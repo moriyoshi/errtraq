@@ -2,7 +2,7 @@ import type {
   Org,
   Project,
   ProjectKey,
-  ProjectRepo,
+  StoredProjectRepo,
 } from "@moriyoshi/errtraq-core";
 import {
   ConflictError,
@@ -80,7 +80,7 @@ async function viaMarker<T>(
   return doc ? entityData<T>(doc) : null;
 }
 
-export function projectRepository(client: FirestoreClient): ProjectRepo {
+export function projectRepository(client: FirestoreClient): StoredProjectRepo {
   const orgSlug = (slug: string) =>
     naturalKey("org-slug", slug).then((h) => markerPath("org-slug", h));
   const projectSlug = (orgId: string, slug: string) =>

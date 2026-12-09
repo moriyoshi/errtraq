@@ -28,6 +28,7 @@ import {
   UnsupportedQueryError,
   VersionConflictError,
   withIdentifierLimits,
+  withProjectLifecycle,
 } from "@moriyoshi/errtraq-core";
 import { MemoryKV } from "./memory-kv.js";
 import {
@@ -59,6 +60,8 @@ export interface MemoryActiveStoreOptions {
    * case-insensitive). Default false: the store then rejects free text like any store without an index.
    */
   textSearch?: boolean;
+  /** Serve `purge.deleteFamily` (project deletion). Default true; false declares it unsupported. */
+  projectPurge?: boolean;
 }
 
 export class MemoryActiveStore implements ActiveStore {
@@ -95,6 +98,7 @@ export class MemoryActiveStore implements ActiveStore {
       recordEvents: true,
       issueStats: statsOn,
       tagFacets: statsOn,
+      projectPurge: options.projectPurge ?? true,
     };
     this.stats = this.createStats(statsOn);
     this.kv = new MemoryKV(ttlClock);
@@ -102,7 +106,7 @@ export class MemoryActiveStore implements ActiveStore {
       throw new Error("TTL store needs a clock");
     this.events.capabilities.deleteStrategy = deleteStrategy;
     // biome-ignore lint/correctness/noConstructorReturn: the guard proxy is the store every caller receives
-    return withIdentifierLimits(this);
+    return withProjectLifecycle(withIdentifierLimits(this));
   }
   private purgeExpired(): void {
     if (this.events.capabilities.deleteStrategy !== "ttl" || !this.ttlClock)
@@ -112,7 +116,8 @@ export class MemoryActiveStore implements ActiveStore {
         this.eventRows.delete(key);
   }
   async migrate(): Promise<void> {}
-  projects: ActiveStore["projects"] = {
+  // getAny and listPendingDeletion are added by withProjectLifecycle in the constructor.
+  projects = {
     getOrg: async (id) => copy(this.orgs.get(id) ?? null),
     getOrgBySlug: async (slug) =>
       copy([...this.orgs.values()].find((o) => o.slug === slug) ?? null),
@@ -194,6 +199,75 @@ export class MemoryActiveStore implements ActiveStore {
       copy(
         [...this.keys.values()].filter((key) => key.projectId === projectId),
       ),
+  } as ActiveStore["projects"];
+  purge: ActiveStore["purge"] = {
+    deleteFamily: async (projectId, family, options) => {
+      if (!this.capabilities.projectPurge)
+        throw new UnsupportedQueryError("Project purge is not supported");
+      const { limit } = options;
+      if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new RangeError("limit must be a positive integer");
+      // One deleter per primary row, in the family's dependency order (see ProjectPurgeRepo).
+      const rows: Array<() => void> = [];
+      const byId = <T extends { id: string }>(a: T, b: T) =>
+        compareKeys([a.id], [b.id]);
+      if (family === "issues") {
+        // The row map is keyed by (project, fingerprint); statistics by (project, issue id).
+        for (const [rowKey, issue] of [...this.issueRows]
+          .filter(([, row]) => row.projectId === projectId)
+          .sort(([, a], [, b]) => compareKeys([a.id], [b.id])))
+          rows.push(() => {
+            this.hourly.delete(this.key(projectId, issue.id));
+            for (const facet of [...this.facets.keys()]) {
+              const [p, i] = JSON.parse(facet) as string[];
+              if (p === projectId && i === issue.id) this.facets.delete(facet);
+            }
+            this.issueRows.delete(rowKey);
+          });
+      } else if (family === "bundles") {
+        for (const bundle of [...this.bundles.values()]
+          .filter((row) => row.projectId === projectId)
+          .sort(byId))
+          rows.push(() => {
+            const owner = this.key(projectId, bundle.id);
+            for (const [marker, value] of [...this.bundleMarkers])
+              if (value === owner) this.bundleMarkers.delete(marker);
+            this.bundles.delete(owner);
+          });
+      } else if (family === "releases") {
+        for (const release of [...this.releaseRows.values()]
+          .filter((row) => row.projectId === projectId)
+          .sort(byId))
+          rows.push(() =>
+            this.releaseRows.delete(this.key(projectId, release.id)),
+          );
+      } else if (family === "keys") {
+        for (const key of [...this.keys.values()]
+          .filter((row) => row.projectId === projectId)
+          .sort(byId))
+          rows.push(() => this.keys.delete(key.publicKey));
+      } else {
+        for (const request of [...this.erasures.values()]
+          .filter((row) => row.projectId === projectId)
+          .sort(byId))
+          rows.push(() =>
+            this.erasures.delete(this.key(projectId, request.id)),
+          );
+        for (const manifest of [...this.manifests.values()]
+          .filter((row) => row.projectId === projectId)
+          .sort((a, b) => compareKeys([a.day], [b.day])))
+          rows.push(() =>
+            this.manifests.delete(this.key(projectId, manifest.day)),
+          );
+        if (this.states.has(projectId))
+          rows.push(() => this.states.delete(projectId));
+      }
+      for (const run of rows.slice(0, limit)) run();
+      return {
+        deleted: Math.min(rows.length, limit),
+        hasMore: rows.length > limit,
+      };
+    },
   };
   private recordOne: (
     occurrence: import("@moriyoshi/errtraq-core").Occurrence,

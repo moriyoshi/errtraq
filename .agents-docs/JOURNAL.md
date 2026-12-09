@@ -1166,3 +1166,30 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
 - Findings: no ingest/consumer/API bug surfaced. Not fixed, out of scope: the issue JSON's `userCount` is hardcoded to
   0 (`api-mappers.ts`) even though events carry a user. The fixture's line numbers are asserted, so edit it with care.
   The SDK sends the chain oldest-cause-first, as Sentry's schema expects.
+
+## 2026-12-10 — Project deletion slices 1-2 (core)
+
+- Scope done: `Project.deletion` (`ProjectDeletion`), `withProjectLifecycle` / `lifecycleProjects` (`packages/core/src/project-lifecycle.ts`),
+  `ProjectRepo.getAny` / `listPendingDeletion`, the allocator probe on `getAny`, the `sweepManifests` change, and the purge port
+  (`ActiveStore.purge: ProjectPurgeRepo`, `capabilities.projectPurge`) with the contract suite
+  (`packages/testing/src/contracts-project-lifecycle.ts`, plus one clause in `contracts-stats.ts`) and the memory implementation.
+  `requestProjectDeletion` (plan slice 1 item) is NOT written: it was outside this brief and belongs with the worker slice.
+- Typing decision: adapters implement `StoredProjectRepo` (the old `ProjectRepo`); `ProjectRepo` adds `getAny` and
+  `listPendingDeletion`, which only the decorator provides (the plan's "no new store method"). Adapter factories build a
+  `StoredActiveStore` and return `withProjectLifecycle(withIdentifierLimits(store))`. The class-based stores (memory, DynamoDB,
+  Firestore) keep `implements ActiveStore`, so their `projects` field is cast to `ProjectRepo` until the constructor's
+  `return` swaps in the decorated proxy.
+- `lifecycleProjects` returns a plain object of own members (not a Proxy) and is idempotent (`getAny` present means already
+  wrapped). Reason: D1 builds its store by spreading the already decorated shared SQL store; a second wrap over the spread
+  `get` would make `getAny` hide too. `withProjectLifecycle` must stay OUTSIDE `withIdentifierLimits` and must not re-bind
+  members: re-binding a `vi.spyOn(store, "recordEvents")` spy broke `pipeline.test.ts` (the identifier proxy hands overrides
+  out unbound on purpose).
+- `sweepManifests` deviates from plan section 11 ("harmless, unleased delete"): a PENDING project is skipped (the purge owns its
+  `archive-overflow/` prefix, and a worker may still hold the lease; taking the lease would also recreate `archive_states`),
+  while an absent id or a tombstone is swept unleased as before.
+- Memory store: issue rows are keyed by (project, fingerprint) but statistics by (project, issue id), and the two differ for real
+  issues (hash ids); the first purge cut keyed both by issue id and the stats-clause test caught it. SQL/Dynamo/Firestore
+  implementers should key per-issue statistics by the ISSUE ID, not the fingerprint.
+- Not-yet implemented stores declare `projectPurge: false` and `purge: UNSUPPORTED_PURGE` (rejects with
+  `UnsupportedQueryError`) with `TODO(project-delete slice 2)` markers (SQL `createSqlStore`, D1, DynamoDB, Firestore). The contract
+  suite skips the purge cases for them and only asserts the rejection.

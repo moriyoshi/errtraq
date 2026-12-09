@@ -52,6 +52,10 @@ import {
   validateAlertRules,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
+import {
+  projectLifecycleContract,
+  projectPurgeContract,
+} from "./contracts-project-lifecycle.js";
 import { issueStatsContract } from "./contracts-stats.js";
 import { MemoryBlobStore } from "./memory-other.js";
 import { bytes, stream } from "./shared.js";
@@ -178,6 +182,8 @@ export function activeStoreContract(
 ): void {
   describe("ActiveStore contract", () => {
     issueStatsContract(factory);
+    projectLifecycleContract(factory);
+    projectPurgeContract(factory);
     // The durable KV facet (`store.kv`) honours the whole KV contract. The TTL cases need a
     // controllable clock, so they run only when the caller supplies one.
     kvContract(async () => (await factory()).kv, {

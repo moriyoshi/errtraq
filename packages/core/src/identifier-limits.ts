@@ -1,5 +1,5 @@
 import { InvalidIdentifierError } from "./errors.js";
-import type { ActiveStore } from "./ports.js";
+import type { ActiveStore, StoredActiveStore } from "./ports.js";
 
 /**
  * Shared, store-independent bounds for values that stores index or use in keys.
@@ -123,7 +123,7 @@ function guarded<T extends object>(
  * Failures reject with InvalidIdentifierError. Non-port members (close, table, ...) are
  * forwarded bound to the original store.
  */
-export function withIdentifierLimits<T extends ActiveStore>(store: T): T {
+export function withIdentifierLimits<T extends StoredActiveStore>(store: T): T {
   const projects = guarded(store.projects, {
     putOrg: (org: { id: string; slug: string }) => {
       assertIdentifier("org.id", org.id);

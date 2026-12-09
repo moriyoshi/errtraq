@@ -26,6 +26,11 @@ export {
 } from "./identifier-limits.js";
 export { bundleDebugIdsDigest } from "./ids.js";
 export {
+  lifecycleProjects,
+  UNSUPPORTED_PURGE,
+  withProjectLifecycle,
+} from "./project-lifecycle.js";
+export {
   assertFacetKey,
   assertFacetLimit,
   assertStatsRange,

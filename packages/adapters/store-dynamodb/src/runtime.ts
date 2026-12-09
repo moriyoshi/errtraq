@@ -8,7 +8,11 @@ import type {
   Logger,
   ProjectId,
 } from "@moriyoshi/errtraq-core";
-import { withIdentifierLimits } from "@moriyoshi/errtraq-core/store";
+import {
+  UNSUPPORTED_PURGE,
+  withIdentifierLimits,
+  withProjectLifecycle,
+} from "@moriyoshi/errtraq-core/store";
 import { backfillBundleIndexes } from "./bundles.js";
 import {
   DynamoStoreAccessDeniedError,
@@ -60,6 +64,8 @@ export class DynamoStore implements ActiveStore {
     recordEvents: true,
     issueStats: true,
     tagFacets: true,
+    // TODO(project-delete slice 2): implement `purge` and declare true.
+    projectPurge: false,
   };
   private readonly endpoint: string;
   private shards?: number;
@@ -95,7 +101,7 @@ export class DynamoStore implements ActiveStore {
     });
     // Shared identifier limits apply to every write; other members forward bound to this store.
     // biome-ignore lint/correctness/noConstructorReturn: the guard proxy is the store every caller receives
-    return withIdentifierLimits(this);
+    return withProjectLifecycle(withIdentifierLimits(this));
   }
   get table(): string {
     return this.options.table;
@@ -252,7 +258,10 @@ export class DynamoStore implements ActiveStore {
     this.loadShards(),
   );
   recordEvents = recordEvents(this, () => this.loadShards());
-  projects: ActiveStore["projects"] = projectRepository(this);
+  // getAny and listPendingDeletion are added by withProjectLifecycle in the constructor.
+  projects = projectRepository(this) as ActiveStore["projects"];
+  // TODO(project-delete slice 2): replace with the DynamoDB ProjectPurgeRepo.
+  purge: ActiveStore["purge"] = UNSUPPORTED_PURGE;
   issues: ActiveStore["issues"] = issueRepository(
     this,
     async (projectId, issueId) =>

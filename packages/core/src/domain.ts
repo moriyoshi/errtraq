@@ -124,6 +124,32 @@ export interface Project {
    * without the option stays last write wins.
    */
   alertRulesVersion?: number;
+  /**
+   * Set by the project-deletion flow (`.agents-docs/PROJECT_DELETE_PLAN.md`); absent on a live
+   * project. While set, the project is hidden from every read except `ProjectRepo.getAny` and
+   * `listPendingDeletion` (see `withProjectLifecycle`). Plain JSON in every store: no migration.
+   */
+  deletion?: ProjectDeletion;
+}
+
+/** The deletion mark of a project (`Project.deletion`). */
+export interface ProjectDeletion {
+  /** `pending`: the background purge is removing the project's data. `deleted`: the tombstone. */
+  state: "pending" | "deleted";
+  requestedAt: Timestamp;
+  /** Principal.issuer / subject of the requester; never an email or a name. */
+  by?: { issuer?: string; subject?: string };
+  /** The slug before the mark renamed it (audit). */
+  originalSlug: string;
+  /** Progress that cannot be re-derived; written only by the purge job. */
+  purge?: {
+    archivePurgedAt?: Timestamp;
+    /** First pass that found nothing left. */
+    cleanPassAt?: Timestamp;
+    passes: number;
+  };
+  /** Only on state `deleted`. */
+  completedAt?: Timestamp;
 }
 
 export interface ProjectKey {

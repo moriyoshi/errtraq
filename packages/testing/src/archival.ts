@@ -891,6 +891,35 @@ export function housekeepingSuite(
       ).toBe(2);
     });
 
+    it("leaves the orphan manifests of a project pending deletion to the purge and sweeps a tombstoned one's", async () => {
+      const s = await fresh();
+      const body = new TextEncoder().encode("[]");
+      const mk = (id: string): import("@moriyoshi/errtraq-core").Project => ({
+        id: id as ProjectId,
+        orgId: "org" as OrgId,
+        slug: `p${id}`,
+        name: `p${id}`,
+        retentionDays: 1,
+      });
+      const deletion = (state: "pending" | "deleted") => ({
+        state,
+        requestedAt: FIRED,
+        originalSlug: "p",
+      });
+      await s.store.projects.put({ ...mk("3"), deletion: deletion("pending") });
+      await s.store.projects.put({ ...mk("4"), deletion: deletion("deleted") });
+      const pending = overflowManifestKey("3", 1, "w9", 0);
+      const tombstoned = overflowManifestKey("4", 1, "w9", 0);
+      for (const key of [pending, tombstoned]) await s.blobs.put(key, body);
+      const run = options(s);
+      await runArchiveHousekeeping(run.options, FIRED);
+      // Hidden from get, but not absent: the purge job owns the pending project's manifests.
+      expect(await s.blobs.head(pending)).not.toBeNull();
+      expect(await s.blobs.head(tombstoned)).toBeNull();
+      // No lease row was created for the pending project.
+      expect(await s.store.meta.getArchiveState("3" as ProjectId)).toBeNull();
+    });
+
     it("raises the lag alarm for an un-archived backlog and not after archival", async () => {
       const s = await fresh();
       const lagging = options(s, { lagAlarmMs: 60_000 });

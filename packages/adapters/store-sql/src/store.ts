@@ -29,13 +29,16 @@ import {
   type RecordInput,
   type RecordResult,
   type StatsIncrements,
+  type StoredActiveStore,
   type StoredEvent,
   SubjectLeaseLostError,
   type SubjectManifestRef,
   statsIncrements,
+  UNSUPPORTED_PURGE,
   UnsupportedQueryError,
   VersionConflictError,
   withIdentifierLimits,
+  withProjectLifecycle,
 } from "@moriyoshi/errtraq-core";
 import { sql } from "kysely";
 import type { SqlStoreDialect } from "./dialect.js";
@@ -531,14 +534,18 @@ export function createSqlStore({
       JSON.stringify(event);
     }
   }
-  const store: ActiveStore = {
+  const store: StoredActiveStore = {
     capabilities: {
       textSearch: dialect.textSearch !== undefined,
       lastSeenRangeOnOtherSort: false,
       recordEvents: true,
       issueStats: true,
       tagFacets: true,
+      // TODO(project-delete slice 2): implement `purge` (all SQL dialects) and declare true.
+      projectPurge: false,
     },
+    // TODO(project-delete slice 2): replace with the SQL ProjectPurgeRepo.
+    purge: UNSUPPORTED_PURGE,
     stats,
     kv: sqlKv({
       db,
@@ -1322,5 +1329,5 @@ export function createSqlStore({
         throw new VersionConflictError("Version mismatch");
     }
   }
-  return withIdentifierLimits(store);
+  return withProjectLifecycle(withIdentifierLimits(store));
 }

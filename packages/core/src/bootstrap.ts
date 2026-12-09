@@ -76,9 +76,10 @@ export async function bootstrapProject(options: {
   if (!project) {
     created.project = true;
     let id: string;
+    // getAny: a project hidden by deletion (pending or tombstone) still owns its id.
     do {
       id = String(await kv.increment("bootstrap:project-id", 1));
-    } while (await store.projects.get(id as ProjectId));
+    } while (await store.projects.getAny(id as ProjectId));
     if (!isProjectId(id)) throw new Error("Invalid allocated project ID");
     project = {
       id,
