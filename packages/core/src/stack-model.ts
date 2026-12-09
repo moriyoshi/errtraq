@@ -299,7 +299,7 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
   /**
    * True when the platform can run the optional `release` role (an HTTP-exposed function serving
    * only the release surface from its own origin, R2a). Absent means it cannot: a stack that
-   * deploys the role is rejected on such a platform. TODO(R2b): each function platform sets it.
+   * deploys the role is rejected on such a platform. Every function platform sets it (R2b).
    */
   supportsRelease?: boolean;
 }

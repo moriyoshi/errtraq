@@ -158,7 +158,7 @@ const baseConfigSchema = z.strictObject({
    * assertion audience, never the API's). `signer` is `{ keyFile }` or `{ secretId }`; `clients`,
    * `lifetimeSec` (default 12 hours) and `maxLifetimeSec` are described in the auth docs. Needs an
    * `issuers` entry with preset `errtraq` whose `jwks` lists the signer's public key. Off unless set.
-   * TODO(TI-c): this becomes a stack-level selection and an `issuer` function role on the cloud platforms.
+   * The function platforms use the stack-level `signer` and the `issuer` role instead.
    */
   tokenIssuer: z.custom<Record<string, unknown>>(isObject).optional(),
   /**

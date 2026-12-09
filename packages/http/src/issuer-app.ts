@@ -118,7 +118,8 @@ function payloadClaim(token: string, name: string): string | undefined {
  * a single-page app's own backend calls this and hands the token on). The one exception is the
  * opt-in GitHub sign-in for the web UI (decision D14), confined to its own routes under `/signin`.
  *
- * TODO(TI-c): the Lambda, Cloud Run and Cloudflare roles mount this same app on their own origins.
+ * The `issuer` role on Lambda, Cloud Run, Cloudflare and Kubernetes mounts this same app on its own
+ * origin; standalone serves it on its own listener.
  */
 export function createIssuerApp(options: IssuerAppOptions): Hono {
   const { settings, signer, logger } = options;

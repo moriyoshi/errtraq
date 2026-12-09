@@ -204,7 +204,7 @@ function isClock(value: unknown): value is Clock {
 /**
  * Build the KV over the delivered `D1Database` binding. Nothing touches the database here: the
  * schema is created by `migrate()`, which only the bootstrap role calls (never a cold start).
- * TODO(M6g): the Workers platform's bootstrap role calls `kv.migrate()` before the first KV use.
+ * The Workers platform's bootstrap (`POST /_errtraq/migrate`) calls it before the first KV use.
  */
 export function create({
   config,
