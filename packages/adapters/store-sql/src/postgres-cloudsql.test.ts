@@ -513,7 +513,7 @@ describe("Cloud SQL grants for every function user", () => {
       ],
       "db",
       TABLES,
-      { archive: false },
+      { archive: false, release: false },
     );
     expect(grantsOf(statements, a)).toEqual([
       'grant connect on database "db" to "api@p.iam"',
@@ -543,7 +543,7 @@ describe("Cloud SQL grants for every function user", () => {
       [{ user: c, roles: ["cron"] }],
       "db",
       TABLES,
-      { archive: true },
+      { archive: true, release: false },
     );
     expect(grantsOf(withArchive, c).filter((s) => s.includes("table"))).toEqual(
       [
@@ -554,16 +554,19 @@ describe("Cloud SQL grants for every function user", () => {
     );
     const all = statements.join("\n");
     expect(all).not.toMatch(/grant all|truncate|create/);
-    expect(memberTableStatements([], "db", TABLES, { archive: false })).toEqual(
-      [],
-    );
+    expect(
+      memberTableStatements([], "db", TABLES, {
+        archive: false,
+        release: false,
+      }),
+    ).toEqual([]);
   });
   it("gives a function that hosts no store role login and usage only", () => {
     const statements = memberTableStatements(
       [{ user: a, roles: ["issuer"] }],
       "db",
       TABLES,
-      { archive: false },
+      { archive: false, release: false },
     );
     expect(grantsOf(statements, a)).toEqual([
       'grant connect on database "db" to "api@p.iam"',
@@ -576,7 +579,7 @@ describe("Cloud SQL grants for every function user", () => {
         [{ user: 'x" to public; --', roles: ["ingest"] }],
         "db",
         TABLES,
-        { archive: false },
+        { archive: false, release: false },
       ),
     ).toThrow("Invalid role user name");
   });
@@ -598,7 +601,7 @@ describe("Cloud SQL grants for every function user", () => {
       },
       [{ user: a, roles: ["ingest"] }],
       "db",
-      { archive: false },
+      { archive: false, release: false },
     );
     expect(statements).toContain(
       'grant select on table "public"."keys" to "api@p.iam"',

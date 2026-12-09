@@ -57,6 +57,7 @@ const users = {
   api: `rt_api_${tag}`,
   cron: `rt_cron_${tag}`,
   archive: `rt_archive_${tag}`,
+  release: `rt_release_${tag}`,
 } as const;
 const hardeningDatabase = `${database}_h`;
 const archiveDatabase = `${database}_a`;
@@ -94,6 +95,7 @@ const ALL_ROLE_BINDINGS = {
   ERRTRAQ_POSTGRES_SECRET_API: "API",
   ERRTRAQ_POSTGRES_SECRET_CRON: "CRON",
   ERRTRAQ_POSTGRES_SECRET_ARCHIVE: "ARCHIVE",
+  ERRTRAQ_POSTGRES_SECRET_RELEASE: "RELEASE",
 };
 const bindingsOf = (names: Record<string, string>) => names;
 const time = "2025-01-01T00:00:00.000Z" as Timestamp;
@@ -107,12 +109,17 @@ suite("Postgres per-role users", () => {
     closers.push(() => pool.end());
     return pool;
   };
-  const open = async (names: Record<string, string>, archive?: boolean) => {
+  const open = async (
+    names: Record<string, string>,
+    archive?: boolean,
+    release?: boolean,
+  ) => {
     const store = await create({
       config: { mode: "secret" },
       bindings: bindingsOf(names),
       secretSource,
       ...(archive === undefined ? {} : { archive }),
+      ...(release === undefined ? {} : { release }),
     } as never);
     closers.push(() => store.close());
     return store;
@@ -144,6 +151,7 @@ suite("Postgres per-role users", () => {
     secrets.API = urlFor(users.api);
     secrets.CRON = urlFor(users.cron);
     secrets.ARCHIVE = urlFor(users.archive);
+    secrets.RELEASE = urlFor(users.release);
     await admin.query(
       `create role "${users.owner}" login createrole password '${password}'`,
     );
@@ -231,7 +239,7 @@ suite("Postgres per-role users", () => {
             ])
           ).rows[0].ok as boolean;
           const expected = (
-            rolePrivileges(role, { archive: false })[table] as
+            rolePrivileges(role, { archive: false, release: false })[table] as
               | readonly string[]
               | undefined
           )?.includes(operation);
@@ -912,7 +920,7 @@ suite("Postgres per-role users", () => {
     // belong to the archive role, so cron keeps bundle cleanup only and api may read the watermark.
     const withArchive = await open(names, true);
     await withArchive.migrate();
-    await matrixIsExactly({ archive: true });
+    await matrixIsExactly({ archive: true, release: false });
     const cron = asHere(users.cron);
     for (const text of [
       "select 1 from events",
@@ -958,13 +966,42 @@ suite("Postgres per-role users", () => {
     // retention tables again and takes the watermark away from api.
     const withoutArchive = await open(names, false);
     await withoutArchive.migrate();
-    await matrixIsExactly({ archive: false });
+    await matrixIsExactly({ archive: false, release: false });
     expect(await attempt(cron, "select 1 from erasures")).toBe("ok");
     expect(await attempt(api, "select 1 from archive_states")).toBe("42501");
     // And back.
     await (await open(names, true)).migrate();
-    await matrixIsExactly({ archive: true });
+    await matrixIsExactly({ archive: true, release: false });
     expect(await attempt(cron, "select 1 from erasures")).toBe("42501");
+    // A stack that deploys the release role: the release user writes releases and bundles and the
+    // api user is left with SELECT on them (R2a).
+    await (await open(names, false, true)).migrate();
+    await matrixIsExactly({ archive: false, release: true });
+    const release = asHere(users.release);
+    for (const text of [
+      "select 1 from orgs",
+      "select 1 from projects",
+      "select 1 from releases",
+      "delete from bundles where false",
+      "delete from bundle_debug_ids where false",
+    ])
+      expect(await attempt(release, text), text).toBe("ok");
+    for (const text of [
+      "select 1 from keys",
+      "select 1 from events",
+      "select 1 from issues",
+      "select 1 from kv_entries",
+      "delete from releases where false",
+      "update projects set data = data",
+    ])
+      expect(await attempt(release, text), text).toBe("42501");
+    for (const text of [
+      "delete from bundles where false",
+      "delete from bundle_debug_ids where false",
+      "update releases set pk = pk where false",
+    ])
+      expect(await attempt(api, text), text).toBe("42501");
+    expect(await attempt(api, "select 1 from bundles")).toBe("ok");
   }, 60_000);
 
   it("closes CREATE on the schema to PUBLIC, whichever the server's default, and re-running is a no-op", async () => {
@@ -999,7 +1036,7 @@ suite("Postgres per-role users", () => {
           users.owner,
           [credential],
           hardeningDatabase,
-          { archive: false },
+          { archive: false, release: false },
         ),
       ).rejects.toMatchObject({ reason: "public-create-open" });
       await asAdmin.query(`grant create on schema public to "${users.owner}"`);
@@ -1010,14 +1047,14 @@ suite("Postgres per-role users", () => {
       users.owner,
       [credential],
       hardeningDatabase,
-      { archive: false },
+      { archive: false, release: false },
     );
     await ensureRoleUsers(
       queryable,
       users.owner,
       [credential],
       hardeningDatabase,
-      { archive: false },
+      { archive: false, release: false },
     );
     const roleUser = new pg.Pool({
       connectionString: urlFor(hardeningUser, hardeningDatabase),

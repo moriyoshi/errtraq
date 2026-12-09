@@ -99,6 +99,8 @@ export interface DeployedPlan {
   alerts?: StackConfig["alerts"];
   /** The stack selects an archive: housekeeping jobs belong to the `archive` role only. */
   archive?: boolean;
+  /** The stack deploys the `release` role (R2a): the store narrows the API's grants. */
+  release?: boolean;
   archiveRetentionDays?: number;
   variables: StackConfig["variables"];
   selections: {
@@ -226,7 +228,10 @@ export async function constructDeployedPlan(
         logger,
         secretSource,
         ...(selection.kind === "store"
-          ? { archive: plan.archive === true }
+          ? {
+              archive: plan.archive === true,
+              ...(plan.release ? { release: true } : {}),
+            }
           : {}),
         ...queueContext,
       });

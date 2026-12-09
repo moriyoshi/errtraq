@@ -983,3 +983,17 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   cleanup job.
 - Verified: gate (typecheck, lint 5 warnings, `pnpm test` 5901, layering, exports, docs build), `test:postgres` 94,
   `test:mysql` 157 on both versions.
+
+## 2026-12-09 — R2a: release role core
+
+- The API's blob `write` and `delete` rows tagged `milestone: "M3"` have never been live: `featureEnabled` returns false
+  for a row that has a milestone and no feature, and `stacks/aws-dynamodb.test.ts` pins the API without blob write. Giving
+  them the `release-inline` feature (true without the `release` role) would have granted the API blob write on every
+  stack and changed 14 snapshots, so `API_BUNDLE_BLOB_ROWS_LIVE = false` in `stack-validation.ts` keeps the output
+  identical. Flip it (and update the snapshots) when the owner decides the API should upload bundles on function
+  platforms; with the `release` role the condition already drops the rows. Open question for the owner: today a
+  function-platform API without the role has no blob write at all, so bundle upload there depends on that decision.
+- The `release` SQL user has no `keys` and no `deploys` (this schema has no deploys table) and the `api` narrowing keeps
+  `projects` writable (alert rules). `CreateContext.release` reaches the store from `DeployedPlan.release`.
+- A platform's own `manifest.configSchema` (a `z.enum` of roles) rejects `release` until R2b; tests of core's rules
+  replace it with `z.unknown()` (`stacks/release-role.test.ts`).

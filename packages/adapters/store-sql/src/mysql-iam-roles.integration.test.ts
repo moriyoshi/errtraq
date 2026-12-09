@@ -125,7 +125,10 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
     await admin.end();
   });
 
-  for (const shape of [{ archive: false }, { archive: true }] as StackShape[])
+  for (const shape of [
+    { archive: false, release: false },
+    { archive: true, release: false },
+  ] as StackShape[])
     it(`gives every role exactly its matrix (archive ${shape.archive})`, async () => {
       const { name, members, ownerDb } = await fixture();
       await ensureMysqlMemberGrants(
@@ -152,7 +155,7 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
     const { name, members, ownerDb } = await fixture();
     const run = (shape: StackShape) =>
       ensureMysqlMemberGrants(ownerQueryable(ownerDb), members, name, shape);
-    await run({ archive: false });
+    await run({ archive: false, release: false });
     const ingest = members.find((m) => m.roles[0] === "ingest");
     const cron = members.find((m) => m.roles[0] === "cron");
     if (!ingest || !cron) throw new Error("fixture");
@@ -164,7 +167,7 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
       `grant delete on \`${name}\`.events to '${ingest.user}'@'%'`,
     );
     await admin.query(`create table \`${name}\`.later (id int primary key)`);
-    await run({ archive: false });
+    await run({ archive: false, release: false });
     expect(await granted(ingest.user, name)).toEqual({ keys: ["select"] });
     expect(await schemaLevel(ingest.user, name)).toEqual([]);
     for (const member of members)
@@ -174,11 +177,14 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
     // The archive moves the erasure worker from cron to the archive role.
     const before = await granted(cron.user, name);
     expect(before).toHaveProperty("erasures");
-    await run({ archive: true });
+    await run({ archive: true, release: false });
     const after = await granted(cron.user, name);
     expect(after).not.toHaveProperty("erasures");
     expect(after).toEqual(
-      mysqlMatrix(["cron"], { archive: true }) as Record<string, string[]>,
+      mysqlMatrix(["cron"], { archive: true, release: false }) as Record<
+        string,
+        string[]
+      >,
     );
   });
 
@@ -186,6 +192,7 @@ suite("MySQL IAM per-role users (stand-in logins)", () => {
     const { name, members, ownerDb } = await fixture();
     await ensureMysqlMemberGrants(ownerQueryable(ownerDb), members, name, {
       archive: false,
+      release: false,
     });
     const consumer = members.find((m) => m.roles[0] === "consumer");
     const ingest = members.find((m) => m.roles[0] === "ingest");

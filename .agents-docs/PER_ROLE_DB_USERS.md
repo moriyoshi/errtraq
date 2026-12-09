@@ -81,6 +81,32 @@ the erasure worker, the retention sweep and the index maintenance run in the `ar
 | `subject_manifests` | - | - | - | - | - | S I U | S I U |
 | `schema_version` | - | - | - | - | - | - | - |
 
+### The `release` role (R2a, 2026-12-09)
+
+An eighth user, `release`, for a stack that deploys the optional `release` function role (the release surface and whoami from
+its own origin; `RELEASE_UPLOAD_PLAN.md`). It is not a column above because it is tiny and static:
+
+| Table | release | api without the role | api with the role (`StackShape.release`) |
+| --- | --- | --- | --- |
+| `orgs` | S | S | S |
+| `projects` | S | S I U | S I U |
+| `releases` | S I U | S I U | S |
+| `bundles` | S I U D | S I U D | S |
+| `bundle_debug_ids` | S I D | S I D | S |
+
+- `orgs` and `projects`: the authentication path (`getOrgBySlug`) and the project and organization resolution of the routes
+  (`getProjectBySlug`, `get`, `listByOrg`, `getOrg`). `release` writes neither: the alert-rule upsert is the API's.
+- `releases` S I U: `releases.put` is an upsert. `bundles` and `bundle_debug_ids`: `beginBundle`, `putBundleDebugIds`,
+  `verifyAndActivateBundle`, the duplicate-marker read, and `deleteBundle` (bundle row and markers, hence D).
+- No `keys` (no DSN routes), no `events`, `issues`, statistics, `erasures` or `kv_entries`: the surface reads none of them. The
+  plan lists `deploys` too, but this schema has no such table (a deploy is not stored separately).
+- With the role the API only lists releases and bundles, because every write of the surface answers 404 there (`releaseUrl`),
+  so it keeps SELECT on those three tables and loses INSERT, UPDATE and DELETE. `projects` stays S I U for the alert rules.
+  MySQL reuses the same matrix and adds the lock rows to any role that writes.
+- Delivery follows the other roles: `ROLE_USER_ROLES` carries `release`, the binding is `ERRTRAQ_POSTGRES_SECRET_RELEASE`
+  (`..._USER_RELEASE` in IAM mode), and the store learns the shape from `CreateContext.release` (set from `DeployedPlan.release`).
+  TODO(R2b): the platforms deliver the binding and set the flag.
+
 Where each cell comes from:
 
 - **ingest**: `IngestService.authenticate` calls `store.projects.getKey` (`core/src/ingest.ts`), which is

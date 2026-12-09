@@ -49,9 +49,22 @@ describe("MySQL role users", () => {
     expect(mysqlRoleUserBinding("ingest")).toBe("ERRTRAQ_MYSQL_USER_INGEST");
   });
 
+  it("grants the release user the release tables, with the lock rows, and api read only on them", () => {
+    const release = mysqlMatrix(["release"], { archive: false, release: true });
+    expect(release.releases).toEqual(["select", "insert", "update"]);
+    expect(release[MYSQL_LOCK_TABLE]).toEqual(["select", "update"]);
+    const api = mysqlMatrix(["api"], { archive: false, release: true });
+    expect(api.bundles).toEqual(["select"]);
+    expect(api.releases).toEqual(["select"]);
+  });
+
   it("is the Postgres matrix plus select and update on the lock rows of any role that writes", () => {
     for (const role of ROLE_USER_ROLES) {
-      for (const shape of [{ archive: false }, { archive: true }]) {
+      for (const shape of [
+        { archive: false, release: false },
+        { archive: true, release: false },
+        { archive: false, release: true },
+      ]) {
         const base = rolePrivileges(role, shape);
         const matrix = mysqlMatrix([role], shape);
         const writes = Object.values(base).some((ops) =>
@@ -63,15 +76,17 @@ describe("MySQL role users", () => {
       }
     }
     // The read-only roles never lock; the ones that write do (the notifier, for its KV row).
-    expect(mysqlMatrix(["ingest"], { archive: false })).toEqual({
-      keys: ["select"],
-    });
-    expect(mysqlMatrix(["notifier"], { archive: false })).toHaveProperty(
-      MYSQL_LOCK_TABLE,
+    expect(mysqlMatrix(["ingest"], { archive: false, release: false })).toEqual(
+      {
+        keys: ["select"],
+      },
     );
-    expect(mysqlMatrix(["consumer"], { archive: false })).toHaveProperty(
-      MYSQL_LOCK_TABLE,
-    );
+    expect(
+      mysqlMatrix(["notifier"], { archive: false, release: false }),
+    ).toHaveProperty(MYSQL_LOCK_TABLE);
+    expect(
+      mysqlMatrix(["consumer"], { archive: false, release: false }),
+    ).toHaveProperty(MYSQL_LOCK_TABLE);
   });
 
   it("revokes every table and database grant first, then grants exactly the matrix on tables that exist", () => {
@@ -80,7 +95,7 @@ describe("MySQL role users", () => {
       "errtraq-ingest",
       "errtraq",
       TABLES,
-      { archive: false },
+      { archive: false, release: false },
     );
     expect(steps.map((s) => s.sql)).toEqual([
       "revoke all privileges on `errtraq`.`errtraq_locks` from 'errtraq-ingest'@'%'",
@@ -103,7 +118,7 @@ describe("MySQL role users", () => {
       "u",
       "d",
       new Set(["keys", "projects", "errtraq_locks"]),
-      { archive: true },
+      { archive: true, release: false },
     )
       .filter((s) => s.sql.startsWith("grant"))
       .map((s) => s.sql);
@@ -115,6 +130,7 @@ describe("MySQL role users", () => {
     for (const role of ROLE_USER_ROLES)
       for (const step of mysqlGrantSteps(role, "u", "d", TABLES, {
         archive: false,
+        release: false,
       }))
         expect(step.sql).not.toMatch(
           /grant .*(all|create|drop|alter|index|references|trigger|grant option)/i,
@@ -123,7 +139,10 @@ describe("MySQL role users", () => {
 
   it("refuses an unsafe user name before building any statement", () => {
     expect(() =>
-      mysqlGrantSteps("api", "a'; drop", "d", TABLES, { archive: false }),
+      mysqlGrantSteps("api", "a'; drop", "d", TABLES, {
+        archive: false,
+        release: false,
+      }),
     ).toThrow("Invalid MySQL user name");
   });
 

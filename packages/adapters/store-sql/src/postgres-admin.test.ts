@@ -18,7 +18,7 @@ import {
   SCHEMA_TABLES,
 } from "./postgres-admin.js";
 
-const SHAPE = { archive: false } as const;
+const SHAPE = { archive: false, release: false } as const;
 
 function client(
   exists: boolean,

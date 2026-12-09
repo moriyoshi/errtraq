@@ -22,6 +22,12 @@ export type {
 } from "./deployed-execution.js";
 export { constructDeployedPlan } from "./deployed-execution.js";
 
+/** The stack's platform config deploys the optional `release` role (R2a). */
+function deploysRelease(stack: StackConfig): boolean {
+  const config = stack.platform.config as { roles?: unknown } | undefined;
+  return Array.isArray(config?.roles) && config.roles.includes("release");
+}
+
 /** Derive everything a function needs before emitting its static entrypoint. */
 export function deployedPlan(
   input: StackConfig,
@@ -118,6 +124,7 @@ export function deployedPlan(
     ...(stack.subjectIndex ? { subjectIndex: stack.subjectIndex } : {}),
     ...(stack.alerts ? { alerts: planAlerts(stack.alerts, stack) } : {}),
     ...(stack.archive ? { archive: true } : {}),
+    ...(deploysRelease(stack) ? { release: true } : {}),
     ...(stack.archiveRetentionDays === undefined
       ? {}
       : { archiveRetentionDays: stack.archiveRetentionDays }),

@@ -126,7 +126,7 @@ describe("grants after the migrations", () => {
         { user: "boot", roles: ["bootstrap"] },
       ],
       "d",
-      { archive: false },
+      { archive: false, release: false },
     );
     expect(log).toContain("grant select on `d`.`keys` to 'ing'@'%'");
     // A user that hosts no role with a matrix keeps its login and nothing else.
@@ -155,7 +155,10 @@ describe("grants after the migrations", () => {
 
   it("does nothing without members", async () => {
     const { client, log } = recorder();
-    await ensureMysqlMemberGrants(client, [], "d", { archive: false });
+    await ensureMysqlMemberGrants(client, [], "d", {
+      archive: false,
+      release: false,
+    });
     expect(log).toEqual([]);
   });
 });
@@ -246,7 +249,7 @@ describe("provisioning connection", () => {
 });
 
 describe("secret mode role users", () => {
-  const shape = { archive: false };
+  const shape = { archive: false, release: false };
   const uri = (user: string, password: string) =>
     `mysql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@db.example:3306/errtraq`;
 

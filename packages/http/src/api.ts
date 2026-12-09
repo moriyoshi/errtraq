@@ -201,6 +201,20 @@ function readScopesFor(path: string): readonly ApiScope[] {
   );
 }
 
+/**
+ * The API app restricted to the release surface and whoami (`GET /api/0/`), for the `release`
+ * role's own origin (sentry-cli's `SENTRY_URL`). Same options and authentication as `createApiApp`;
+ * every other path answers 404.
+ */
+export function createReleaseApp(
+  options: Omit<
+    Parameters<typeof createApiApp>[0],
+    "releaseOnly" | "releaseUrl" | "cors"
+  >,
+): Hono<Env> {
+  return createApiApp({ ...options, releaseOnly: true });
+}
+
 /** Minimal Sentry-compatible project and issue API; every resource is scoped to the token organization. */
 export function createApiApp(options: {
   store: ActiveStore;
@@ -262,9 +276,44 @@ export function createApiApp(options: {
    * Absent, every request is treated as having come through the proxy.
    */
   proxyTrusted?: (env: unknown) => boolean;
+  /**
+   * Origin of the stack's `release` role. When set, a write (any method but GET, HEAD and
+   * OPTIONS) to the release surface answers 404 naming it: the role holds the blob write grant and
+   * the API does not. Reads keep working (the UI lists releases and bundles).
+   */
+  releaseUrl?: string;
+  /**
+   * Serve the release surface and whoami only, every other path 404 (`createReleaseApp`'s mode;
+   * the authentication and the route handlers are this app's).
+   */
+  releaseOnly?: boolean;
 }): Hono<Env> {
   const publicOrigin = publicApiOrigin(options.publicApiUrl);
   const app = new Hono<Env>({ strict: false });
+  if (options.releaseOnly)
+    // Before authentication: a path outside the surface is not this app's, whoever asks.
+    app.use("*", async (c, next) => {
+      const path = c.req.path;
+      if (!isReleaseSurface(path) && !/^\/api\/0\/?$/.test(path))
+        return c.json({ detail: "Not found" }, 404);
+      await next();
+    });
+  if (options.releaseUrl !== undefined) {
+    const releaseUrl = options.releaseUrl;
+    app.use("/api/0/*", async (c, next) => {
+      if (
+        !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
+        isReleaseSurface(c.req.path)
+      )
+        return c.json(
+          {
+            detail: `Release uploads and changes are served by ${releaseUrl}`,
+          },
+          404,
+        );
+      await next();
+    });
+  }
   const { store, clock } = options;
   const events = new EventQueryService({
     store,

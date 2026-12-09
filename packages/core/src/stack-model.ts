@@ -24,7 +24,8 @@ export type FunctionRole =
   | "archive"
   | "notifier"
   | "bootstrap"
-  | "issuer";
+  | "issuer"
+  | "release";
 export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "ingest",
   "api",
@@ -35,6 +36,7 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
   "notifier",
   "bootstrap",
   "issuer",
+  "release",
 ];
 /**
  * Roles that are never grouped into the shared function. `bootstrap` carries administrative
@@ -47,12 +49,16 @@ export const FUNCTION_ROLES: readonly FunctionRole[] = [
  * function with ingest would give the hot path that egress and those secrets. `issuer` (TI-c) is
  * the only role that may sign tokens: sharing a function would hand the signing grant (or the
  * signing key secret) to every role in it, so a flaw in any API route could mint tokens for any org.
+ * `release` (R2a) is the only role that may write bundle blobs, and it has its own origin (CI clients
+ * stay outside a sign-in proxy): grouping it with `api` would give the API the blob write grant again
+ * and put the upload surface behind the same host.
  */
 export const ALWAYS_SPLIT_ROLES: readonly FunctionRole[] = [
   "archive",
   "notifier",
   "bootstrap",
   "issuer",
+  "release",
 ];
 /** Defaults of the issuer role: a signature is one KMS call or one local ECDSA operation. */
 export const ISSUER_ROLE_DEFAULTS = { timeoutSec: 10 };
@@ -284,6 +290,12 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
    * platforms (TI-c) set it; standalone serves the issuer from its own `tokenIssuer` setting.
    */
   supportsIssuer?: boolean;
+  /**
+   * True when the platform can run the optional `release` role (an HTTP-exposed function serving
+   * only the release surface from its own origin, R2a). Absent means it cannot: a stack that
+   * deploys the role is rejected on such a platform. TODO(R2b): each function platform sets it.
+   */
+  supportsRelease?: boolean;
 }
 export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;
@@ -691,6 +703,11 @@ export interface CreateContext<
    * erasure worker and the retention sweep, and so which tables a per-role database user needs.
    */
   archive?: boolean;
+  /**
+   * Supplied only to a store: the stack deploys the `release` role. The API's database user then
+   * keeps SELECT on the release and bundle tables and nothing more (R2a).
+   */
+  release?: boolean;
   /** Supplied only to a platform: the stack-wide archive retention bound (days). */
   archiveRetentionDays?: number;
   /** Supplied only to a queue adapter. */

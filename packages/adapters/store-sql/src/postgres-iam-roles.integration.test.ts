@@ -210,8 +210,16 @@ suite("Postgres IAM per-role users (stand-in logins)", () => {
     await migrateAs(owner, name);
     const ownerPool = pool(owner, name);
     const ownerClient = queryableOf(ownerPool);
-    await ensureMemberGrants(ownerClient, grants, name, { archive: false });
-    await privilegesAre(name, grants, { archive: false }, owner);
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: false,
+      release: false,
+    });
+    await privilegesAre(
+      name,
+      grants,
+      { archive: false, release: false },
+      owner,
+    );
     const ingest = pool(users.ingest, name);
     expect(await attempt(ingest, "select 1 from keys")).toBe("ok");
     for (const text of [
@@ -224,8 +232,11 @@ suite("Postgres IAM per-role users (stand-in logins)", () => {
     // The shape changes: cron loses the erasure host's tables, api gains the watermark.
     const cron = pool(users.cron, name);
     expect(await attempt(cron, "select 1 from erasures")).toBe("ok");
-    await ensureMemberGrants(ownerClient, grants, name, { archive: true });
-    await privilegesAre(name, grants, { archive: true }, owner);
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: true,
+      release: false,
+    });
+    await privilegesAre(name, grants, { archive: true, release: false }, owner);
     expect(await attempt(cron, "select 1 from erasures")).toBe("42501");
     expect(await attempt(cron, "select 1 from bundles")).toBe("ok");
     expect(
@@ -238,7 +249,10 @@ suite("Postgres IAM per-role users (stand-in logins)", () => {
       `alter default privileges in schema public grant select on tables to "${users.api}"`,
     );
     await ownerPool.query("create table later_migration (x int)");
-    await ensureMemberGrants(ownerClient, grants, name, { archive: true });
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: true,
+      release: false,
+    });
     await ownerPool.query("create table later_migration_2 (x int)");
     for (const table of ["later_migration", "later_migration_2"])
       for (const user of Object.values(users))
@@ -334,8 +348,16 @@ suite("Postgres IAM per-role users (stand-in logins)", () => {
     expect(
       await attempt(pool(names.ingest, name), "select 1 from events"),
     ).toBe("ok");
-    await ensureMemberGrants(ownerClient, grants, name, { archive: false });
-    await privilegesAre(name, grants, { archive: false }, owner);
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: false,
+      release: false,
+    });
+    await privilegesAre(
+      name,
+      grants,
+      { archive: false, release: false },
+      owner,
+    );
     // The ingest user is back to the key lookup; the issuer's function has no table at all.
     const ingest = pool(names.ingest, name);
     expect(await attempt(ingest, "select 1 from keys")).toBe("ok");
@@ -356,20 +378,29 @@ suite("Postgres IAM per-role users (stand-in logins)", () => {
         user,
       ).toBe("42501");
     // The grouped function hosts two roles and holds the union.
-    const grouped = unionPrivileges(["consumer", "record"], { archive: false });
+    const grouped = unionPrivileges(["consumer", "record"], {
+      archive: false,
+      release: false,
+    });
     expect(Object.keys(grouped)).toEqual(
       expect.arrayContaining(["issues", "events", "projects"]),
     );
     // With an archive the cron user keeps bundle cleanup only; running again converges.
-    await ensureMemberGrants(ownerClient, grants, name, { archive: true });
-    await ensureMemberGrants(ownerClient, grants, name, { archive: true });
-    await privilegesAre(name, grants, { archive: true }, owner);
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: true,
+      release: false,
+    });
+    await ensureMemberGrants(ownerClient, grants, name, {
+      archive: true,
+      release: false,
+    });
+    await privilegesAre(name, grants, { archive: true, release: false }, owner);
     const cron = pool(names.cron, name);
     expect(await attempt(cron, "select 1 from events")).toBe("42501");
     expect(await attempt(cron, "delete from bundles where false")).toBe("ok");
-    expect(rolePrivileges("cron", { archive: true })).not.toHaveProperty(
-      "events",
-    );
+    expect(
+      rolePrivileges("cron", { archive: true, release: false }),
+    ).not.toHaveProperty("events");
   }, 90_000);
 
   it("Cloud SQL: refuses to continue when a function user was not created", async () => {

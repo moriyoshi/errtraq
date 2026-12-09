@@ -203,6 +203,14 @@ export function alertLastFiredEnabled(stack: StackConfig): boolean {
     !durableKvJoinsVpc(stack)
   );
 }
+const API_BUNDLE_BLOB_ROWS_LIVE = false;
+function deploysRole(stack: StackConfig, role: FunctionRole): boolean {
+  const roles = ownValue(
+    (stack.platform.config ?? {}) as Record<string, unknown>,
+    "roles",
+  );
+  return Array.isArray(roles) && roles.includes(role);
+}
 function featureEnabled(
   stack: StackConfig,
   feature?: RequirementFeature,
@@ -210,6 +218,12 @@ function featureEnabled(
 ): boolean {
   return (
     (feature === undefined && milestone === undefined) ||
+    // The API's bundle blob rows (M3) have never been live: a milestone-only row grants nothing and
+    // `stacks/aws-dynamodb.test.ts` pins the API without blob write. `API_BUNDLE_BLOB_ROWS_LIVE`
+    // keeps that until the owner decides to grant them; the release role does not wait for it.
+    (feature === "release-inline"
+      ? API_BUNDLE_BLOB_ROWS_LIVE && !deploysRole(stack, "release")
+      : false) ||
     // Only a store that declares an `admin` capability (a database administrator secret
     // delivered to the bootstrap role) has anything to grant for it.
     (feature === "store-admin"
@@ -1474,7 +1488,12 @@ function inspect(input: unknown): {
   if (new Set(functions.http ?? []).size !== (functions.http ?? []).length)
     fail("platform.config.http", "Duplicate HTTP role");
   for (const roleName of functions.http ?? []) {
-    if (roleName !== "ingest" && roleName !== "api" && roleName !== "issuer")
+    if (
+      roleName !== "ingest" &&
+      roleName !== "api" &&
+      roleName !== "issuer" &&
+      roleName !== "release"
+    )
       fail("platform.config.http", `Role ${roleName} has no HTTP app`);
     if (!functions.roles.includes(roleName))
       fail("platform.config.http", `Platform does not deploy ${roleName}`);
@@ -1489,6 +1508,7 @@ function inspect(input: unknown): {
     fail("archive", `Platform ${platform.id} does not support an archive yet`);
   validateSubjectIndex(stack, fail);
   validateIssuer(stack, platform.supportsIssuer === true, functions, fail);
+  validateRelease(platform.supportsRelease === true, stack, functions, fail);
   validateAlerts(stack, platform.supportsAlerts === true, functions, fail);
   if (
     stack.archiveRetentionDays !== undefined &&
@@ -3137,6 +3157,31 @@ function validateIssuer(
     fail(
       "platform.config.http",
       "The issuer role serves its own origin: add issuer to http",
+    );
+}
+
+/**
+ * Cross-field rules of the optional `release` role (R2a): the platform must be able to run it, and
+ * it is always HTTP-exposed (it serves its own origin, since sentry-cli takes a root URL only).
+ */
+function validateRelease(
+  platformSupportsRelease: boolean,
+  stack: StackConfig,
+  functions: PlatformConfig,
+  fail: (path: string, message: string) => void,
+): void {
+  if (!functions.roles.includes("release")) return;
+  if (!platformSupportsRelease) {
+    fail(
+      "platform.config.roles",
+      `Platform ${stack.platform.manifest.id} does not deploy the release role`,
+    );
+    return;
+  }
+  if (!(functions.http ?? []).includes("release"))
+    fail(
+      "platform.config.http",
+      "The release role serves its own origin: add release to http",
     );
 }
 

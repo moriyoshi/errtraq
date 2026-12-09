@@ -57,10 +57,14 @@ export async function create({
   secretSource,
   environment,
   archive,
+  release,
 }: CreateContext) {
   // The stack's shape decides which role hosts the erasure worker and the retention sweep, and so
   // each role user's grants. It comes from the stack (the deployed plan), never from a guess.
-  const shape: StackShape = { archive: archive === true };
+  const shape: StackShape = {
+    archive: archive === true,
+    release: release === true,
+  };
   const mode =
     config && typeof config === "object" && "mode" in config
       ? config.mode

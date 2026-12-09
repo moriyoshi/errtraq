@@ -76,7 +76,7 @@ suite("MySQL secret-mode per-role users", () => {
   };
   async function bootstrap(
     uris: Record<string, string>,
-    shape: StackShape = { archive: false },
+    shape: StackShape = { archive: false, release: false },
   ) {
     const store = await create({
       config: { mode: "secret" },
@@ -131,7 +131,10 @@ suite("MySQL secret-mode per-role users", () => {
     await admin.end();
   });
 
-  for (const shape of [{ archive: false }, { archive: true }] as StackShape[])
+  for (const shape of [
+    { archive: false, release: false },
+    { archive: true, release: false },
+  ] as StackShape[])
     it(`creates each role user with its URI's password and exactly its matrix (archive ${shape.archive})`, async () => {
       const { name, uris, roleUsers } = await fixture({
         ownerCreatesUsers: true,
@@ -209,7 +212,7 @@ suite("MySQL secret-mode per-role users", () => {
     await sql`select 1`.execute(asRole(uris, "ingest"));
     const cron = roleUsers.cron ?? "";
     expect(await granted(cron, name)).toHaveProperty("erasures");
-    await bootstrap(uris, { archive: true });
+    await bootstrap(uris, { archive: true, release: false });
     expect(await granted(cron, name)).not.toHaveProperty("erasures");
   });
 
@@ -225,7 +228,9 @@ suite("MySQL secret-mode per-role users", () => {
     for (const role of ROLES)
       expect(await granted(roleUsers[role] ?? "", name), role).toEqual(
         Object.fromEntries(
-          Object.entries(mysqlMatrix([role], { archive: false })),
+          Object.entries(
+            mysqlMatrix([role], { archive: false, release: false }),
+          ),
         ),
       );
   });

@@ -44,10 +44,42 @@ token reaches nothing else.
 - Grants: the SQL per-role matrix gives `api` DELETE on `bundles` and `bundle_debug_ids`. DynamoDB (`metadata-delete`
   on `BUNDLE|*`, `DEBUG|*`), Firestore and the blob `delete` capability already cover the API role.
 
-## Step 2: the optional `release` role (later, separate approval of its shape per platform)
+## Step 2: the optional `release` role (approved 2026-12-09)
 
 A function role serving only the release surface, with its own host: Lambda function URL, Cloud Run service, Worker
 route, Kubernetes Deployment and Service. Reasons: only it needs blob write (the main API keeps blob read), and it can
 stay outside a sign-in proxy (Cloudflare Access, IAP) that CI cannot pass (TODO M6h "a split for API-token clients").
-Open for step 2: whether sentry-cli accepts a base URL with a path prefix (else a host is required), and the per-platform
-Terraform.
+
+**A host is required.** sentry-cli refuses a base URL with a path: `Config::get_base_url` (`src/config.rs`) fails with
+"bad sentry url: not on URL root" unless the URL has exactly two slashes, and `get_api_endpoint` appends `/api/0/<path>`
+to it. So the release surface is served at the root of its own origin, never under a prefix of the main one.
+
+### Shape
+
+- **Role.** `release` in `FUNCTION_ROLES` and `ALWAYS_SPLIT_ROLES` (grouping it with `api` would undo the point of it:
+  one host, one grant set). Optional on every function platform; when deployed it must be in `http` (its own origin,
+  like `issuer`). Standalone and single-process stacks have no such role and are unchanged. A platform opts in through a
+  manifest flag (`supportsRelease`), the way `supportsIssuer` works.
+- **App.** `createReleaseApp` in `packages/http`: the API app restricted to the release surface and whoami (every other
+  path 404), same auth settings (`ERRTRAQ_AUTH_CONFIG`), no UI, no CORS. sentry-cli points `SENTRY_URL` at it.
+- **The main API when the role is deployed.** Release-surface reads stay (the UI lists releases and bundles); writes
+  (POST, PUT, DELETE on the surface, including chunk-upload and assemble) answer 404 with a detail naming the release
+  origin (`releaseUrl` setting, delivered to the API like `publicApiUrl`). whoami is unchanged.
+- **Grants.** Requirement rows for `release`: store `read`, `write`, `metadata-delete`; blob `read`, `write`, `delete`.
+  The API's blob `write` and `delete` rows (M3, bundles only) get a condition that holds only without the role, so with it
+  the API keeps blob `read` and nothing more. SQL per-role users: a `release` user (projects, organizations and keys as
+  the auth path needs, plus `releases`, `deploys`, `bundles`, `bundle_debug_ids` and whatever assemble and delete touch),
+  and `StackShape.release` narrows the `api` user to SELECT on those tables. DynamoDB and Firestore follow the generic
+  rows.
+- **Per platform: mirror the issuer's exposure.** Lambda: its own function and function URL (urlAuth NONE; CI
+  authenticates with the Bearer token). Cloud Run: its own service, public ingress like the issuer's, outside IAP.
+  Cloudflare: its own Worker script and route or custom domain, outside Access. Kubernetes: its own Deployment, Service
+  and optional Ingress host, values like the issuer's. Each platform's Terraform module outputs the release URL.
+
+### Slices
+
+- **R2a** core, http, store-sql: role, rows and condition, validation, manifest flag, `createReleaseApp`, the API's
+  write refusal, the SQL users. No platform opts in yet.
+- **R2b** platforms, one per slice (Lambda, Cloud Run, Cloudflare, Kubernetes): handler wiring, stack validation and
+  module inputs, the CLI build artifact, the Terraform module and root scripts, Helm for Kubernetes.
+- **R2c** user docs (sourcemaps, each platform's deploy page, scopes) and ARCHITECTURE.

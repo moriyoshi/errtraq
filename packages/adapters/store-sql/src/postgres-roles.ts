@@ -17,6 +17,7 @@ export const ROLE_USER_ROLES = [
   "api",
   "cron",
   "archive",
+  "release",
 ] as const satisfies readonly FunctionRole[];
 export type RoleUserName = (typeof ROLE_USER_ROLES)[number];
 
@@ -63,6 +64,11 @@ const RECORD_TABLES = {
  */
 export interface StackShape {
   readonly archive: boolean;
+  /**
+   * The stack deploys the `release` role (R2a): it alone writes releases and artifact bundles, so
+   * the `api` user keeps SELECT on those tables and loses INSERT, UPDATE and DELETE.
+   */
+  readonly release: boolean;
 }
 
 /** The matrix of a role that does not depend on the stack's shape. */
@@ -97,6 +103,19 @@ const STATIC_PRIVILEGES: Readonly<
     events: SELECT,
     kv_entries: FULL,
   },
+  // The release role (R2a): the release surface and whoami only. Authentication reads the
+  // organization (`getOrgBySlug`), and the routes resolve the project (`getProjectBySlug`,
+  // `get`, `listByOrg`). `releases.put` is an upsert, so it needs INSERT with UPDATE. A bundle is
+  // begun (`bundles` I), its debug IDs are written (`bundle_debug_ids` I, read back for the
+  // duplicate check), it is activated (`bundles` U) and deleted with its markers (`bundles` D,
+  // `bundle_debug_ids` D). It has no `keys` (no DSN routes), no events, no KV and no issue tables.
+  release: {
+    orgs: SELECT,
+    projects: SELECT,
+    releases: WRITE_ROWS,
+    bundles: FULL,
+    bundle_debug_ids: SELECT_INSERT_DELETE,
+  },
   // The archive role: the archival worker (`archival.ts`), housekeeping, the retention sweep of
   // statistics, and the erasure worker with the index maintenance (`ERASURE_HOST`).
   archive: {
@@ -129,6 +148,16 @@ const API_PRIVILEGES: TablePrivileges = {
   // The durable KV facet: the API writes the erasure suppression list (and sweeps expired rows).
   kv_entries: FULL,
 };
+/**
+ * The release and bundle tables the API only reads in a stack that deploys the `release` role
+ * (R2a): every write of the surface (a release, a deploy, chunk-upload, assemble, bundle delete)
+ * is served by that role and refused by the API (`releaseUrl`), so SELECT is all the UI's lists need.
+ */
+const API_RELEASE_READ_ONLY = {
+  releases: SELECT,
+  bundles: SELECT,
+  bundle_debug_ids: SELECT,
+} as const satisfies TablePrivileges;
 /** Bundle cleanup (`bundle-cleanup.ts`): what the cron role runs on every stack. */
 const CRON_ALWAYS: TablePrivileges = {
   projects: SELECT,
@@ -142,7 +171,8 @@ const CRON_ALWAYS: TablePrivileges = {
  * `subject_manifests` tables, no role owns a table, and none has TRUNCATE, REFERENCES, TRIGGER or
  * any DDL.
  *
- * - `api` reads `archive_states` (the federated watermark) only in a stack with an archive.
+ * - `api` reads `archive_states` (the federated watermark) only in a stack with an archive, and
+ *   has SELECT alone on `releases`, `bundles` and `bundle_debug_ids` in a stack with a `release` role.
  * - `cron` runs bundle cleanup always. Without an archive it also hosts the erasure worker, the
  *   subject-index maintenance (`ERASURE_HOST`) and the retention sweep (events and hourly
  *   statistics). With an archive those move to the `archive` role, so `cron` keeps bundle cleanup
@@ -153,9 +183,11 @@ export function rolePrivileges(
   shape: StackShape,
 ): TablePrivileges {
   if (role === "api")
-    return shape.archive
-      ? { ...API_PRIVILEGES, archive_states: SELECT }
-      : API_PRIVILEGES;
+    return {
+      ...API_PRIVILEGES,
+      ...(shape.release ? API_RELEASE_READ_ONLY : {}),
+      ...(shape.archive ? { archive_states: SELECT } : {}),
+    };
   if (role === "cron")
     return shape.archive
       ? CRON_ALWAYS

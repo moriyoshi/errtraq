@@ -27,8 +27,9 @@ const TABLES = new Set([
   "kv_entries",
 ]);
 
-const NO_ARCHIVE = { archive: false } as const;
-const ARCHIVE = { archive: true } as const;
+const NO_ARCHIVE = { archive: false, release: false } as const;
+const ARCHIVE = { archive: true, release: false } as const;
+const RELEASE = { archive: false, release: true } as const;
 
 describe("per-role privilege matrix", () => {
   it("gives the ingest user the key lookup and nothing else", () => {
@@ -132,6 +133,37 @@ describe("per-role privilege matrix", () => {
     for (const table of Object.keys(without))
       if (table !== "bundles" && table !== "bundle_debug_ids")
         expect(archive, table).toHaveProperty(table);
+  });
+  it("gives the release role the release surface's tables and nothing else", () => {
+    for (const shape of [NO_ARCHIVE, ARCHIVE, RELEASE])
+      expect(rolePrivileges("release", shape)).toEqual({
+        orgs: ["select"],
+        projects: ["select"],
+        releases: ["select", "insert", "update"],
+        bundles: ["select", "insert", "update", "delete"],
+        bundle_debug_ids: ["select", "insert", "delete"],
+      });
+  });
+  it("narrows api to SELECT on the release and bundle tables only with a release role", () => {
+    const without = rolePrivileges("api", NO_ARCHIVE);
+    expect(without.releases).toEqual(["select", "insert", "update"]);
+    expect(without.bundles).toEqual(["select", "insert", "update", "delete"]);
+    const narrowed = rolePrivileges("api", RELEASE);
+    for (const table of ["releases", "bundles", "bundle_debug_ids"])
+      expect(narrowed[table], table).toEqual(["select"]);
+    // Everything else is unchanged.
+    const { releases, bundles, bundle_debug_ids, ...rest } = narrowed;
+    const {
+      releases: _r,
+      bundles: _b,
+      bundle_debug_ids: _d,
+      ...before
+    } = without;
+    expect([releases, bundles, bundle_debug_ids]).toHaveLength(3);
+    expect(rest).toEqual(before);
+    expect(
+      rolePrivileges("api", { archive: true, release: true }),
+    ).toHaveProperty("archive_states");
   });
   it("derives api from the stack: it reads archive_states only with an archive", () => {
     expect(rolePrivileges("api", NO_ARCHIVE)).not.toHaveProperty(
