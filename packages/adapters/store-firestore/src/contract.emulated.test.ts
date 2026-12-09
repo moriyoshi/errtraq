@@ -42,6 +42,14 @@ describe.skipIf(!host)("Firestore store emulator", () => {
     const store = await makeStore();
     const projectId = "1" as ProjectId;
     const issueId = "large-issue" as IssueId;
+    // The record handler drops deliveries of a project that does not exist.
+    await store.projects.put({
+      id: projectId,
+      orgId: "org" as never,
+      slug: "large",
+      name: "large",
+      retentionDays: 30,
+    });
     const at = "2024-01-01T00:00:01.000Z" as StoredEvent["receivedAt"];
     const wide = Array.from({ length: 13 }, () =>
       btoa(

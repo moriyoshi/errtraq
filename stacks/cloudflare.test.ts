@@ -111,6 +111,7 @@ describe("the Cloudflare example stack", () => {
       "cron:staged-recovery",
       "cron:bundle-cleanup",
       "cron:retention",
+      "cron:project-delete",
     ]);
   });
   it("rejects grouped recording: Cloudflare Queues give no ordering", () => {
@@ -420,6 +421,7 @@ describe("the native archive (M6k5)", () => {
       "cron:bundle-cleanup",
       "archive:archive-planner",
       "archive:retention",
+      "archive:project-delete",
     ]);
   });
   it("rejects a queue that would share archive.project with another Worker's topic", () => {

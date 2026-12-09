@@ -20,6 +20,10 @@ import type {
   Queue,
   SecretSource,
 } from "./ports.js";
+import {
+  ProjectDeletionWorker,
+  type ProjectDeletionWorkerOptions,
+} from "./project-deletion.js";
 import type { SubjectIndexStackConfig } from "./stack-model.js";
 // Type-only: the Parquet code (`hyparquet`, `hyparquet-writer`) must stay unreachable from a
 // function that never builds the index, so the runtime never imports the class itself.
@@ -288,4 +292,49 @@ export function createErasureHost(options: ErasureHostOptions) {
       firedAt,
     );
   return { worker, maintenance };
+}
+
+export interface ProjectDeletionHostOptions {
+  store: ActiveStore;
+  blobs: BlobStore;
+  logger: Pick<Logger, "info" | "warn" | "error">;
+  clock: Clock;
+  /** Present when the stack has an archive and this is the archive role. */
+  archive?: ArchiveStore;
+  /** The archival worker (the archive role); without it a lease-only holder is created. */
+  leases?: ProjectDeletionWorkerOptions["leases"];
+  /** Present when the stack has a subject index: the suppression list and the durable KV. */
+  subjects?: ProjectDeletionWorkerOptions["subjects"];
+  /** The host function's timeout; the worker stops starting work at 60% of it. */
+  invocationTimeoutMs?: number;
+}
+
+/**
+ * The project-deletion worker (the `project-delete` cron job) of the function that hosts it: the
+ * archive role with the archival worker's lease discipline, or the cron role (or the single
+ * process) with a lease-only holder.
+ */
+export function createProjectDeletionHost(
+  options: ProjectDeletionHostOptions,
+): ProjectDeletionWorker {
+  return new ProjectDeletionWorker({
+    store: options.store,
+    blobs: options.blobs,
+    logger: options.logger,
+    clock: options.clock,
+    ...(options.archive ? { archive: options.archive } : {}),
+    leases:
+      options.leases ??
+      createLeaseHolder({
+        store: options.store,
+        clock: options.clock,
+        ...(options.invocationTimeoutMs === undefined
+          ? {}
+          : { invocationTimeoutMs: options.invocationTimeoutMs }),
+      }),
+    ...(options.subjects ? { subjects: options.subjects } : {}),
+    ...(options.invocationTimeoutMs === undefined
+      ? {}
+      : { invocationTimeoutMs: options.invocationTimeoutMs }),
+  });
 }

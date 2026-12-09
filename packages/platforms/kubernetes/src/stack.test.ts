@@ -172,6 +172,7 @@ describe("kubernetes platform manifest and stacks", () => {
       "staged-recovery",
       "bundle-cleanup",
       "retention",
+      "project-delete",
     ]);
     expect(
       hostedCronJobs({

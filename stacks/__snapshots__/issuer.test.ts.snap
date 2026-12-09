@@ -42,6 +42,12 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "*/5 * * * *"
+        },
         "retention": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -133,6 +139,7 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -668,6 +675,13 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -781,6 +795,7 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",

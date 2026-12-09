@@ -103,6 +103,14 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
   activeStoreContract(makeStore);
   it("rejects an oversized transaction atomically and records the deliveries in bounded groups", async () => {
     const store = await makeStore();
+    // The record handler drops deliveries of a project that does not exist.
+    await store.projects.put({
+      id: "1" as never,
+      orgId: "o" as never,
+      slug: "large",
+      name: "large",
+      retentionDays: 30,
+    });
     const data = "x".repeat(390000);
     const at = "2025-01-01T00:00:00.000Z";
     const group = Array.from({ length: 10 }, (_, i) => {
@@ -223,6 +231,15 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
   it("measures grouped queue contention end to end on DynamoDB Local", async () => {
     for (const total of [200, 500]) {
       const store = await makeStore();
+      // The record handler drops deliveries of a project that does not exist.
+      for (const id of ["1", "2"])
+        await store.projects.put({
+          id: id as never,
+          orgId: "o" as never,
+          slug: `hot${id}`,
+          name: `hot${id}`,
+          retentionDays: 30,
+        });
       const request = DynamoStore.prototype.request.bind(store);
       let hotTransactions = 0,
         allTransactions = 0,

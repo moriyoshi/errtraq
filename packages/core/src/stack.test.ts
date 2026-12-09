@@ -987,7 +987,7 @@ describe("infrastructure model", () => {
     });
     expect(
       view.triggers.filter((trigger) => trigger.kind === "cron"),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(
       view.triggers
         .filter((trigger) => trigger.kind === "cron")
@@ -1316,9 +1316,18 @@ describe("infrastructure model", () => {
     );
     v.store.infra.capabilities["bundle-cleanup"] = { primary: out("policy") };
     expect(validateStack(v)).toEqual([]);
-    // Read and delete serve the retention sweep; the write is the erasure worker's, and there is
-    // none here; metadata-delete belongs to nothing but bundle cleanup.
-    expect(cronStore(v)).toEqual(["bundle-cleanup", "delete", "read"]);
+    // `project-delete` has no scoped capability in this store, so its generic rows (read, write,
+    // delete, metadata-delete) come back; bundle cleanup itself still asks for its own capability.
+    expect(cronStore(v)).toEqual(
+      ["bundle-cleanup", "delete", "metadata-delete", "read", "write"].sort(),
+    );
+    v.store.infra.capabilities["project-purge"] = { primary: out("policy") };
+    expect(validateStack(v)).toEqual([]);
+    // With both scoped capabilities: the retention sweep's read and delete (the erasure worker's
+    // write is absent) and the two capabilities; no generic write or metadata-delete.
+    expect(cronStore(v)).toEqual(
+      ["bundle-cleanup", "delete", "project-purge", "read"].sort(),
+    );
     // The other roles are unaffected.
     const api = deriveAccess(v)
       .grants.filter((g) => g.selection === "store" && g.functionId === "api")
@@ -1395,7 +1404,7 @@ describe("infrastructure model", () => {
     expect(resolved.blob.config).toEqual({ n: 5 });
     expect(resolveStack(resolved)).toBe(resolved);
     expect(constructionOrder(resolved)).toContain("blob");
-    expect(deriveTriggers(resolved)).toHaveLength(4);
+    expect(deriveTriggers(resolved)).toHaveLength(5);
     expect(validateStack(resolved)).toEqual([]);
     expect(Object.isFrozen(resolved)).toBe(true);
     expect(Object.isFrozen(resolved.blob.config)).toBe(true);
@@ -1875,6 +1884,8 @@ describe("infrastructure model", () => {
         ...["read", "write", "delete", "list"].map(
           (capability) => `blob:${capability}:primary`,
         ),
+        // `project-delete` runs here; this store declares no `project-purge`, so the generic row.
+        "store:metadata-delete:primary",
         "queue:produce:archive_project",
         "queue:consume:archive_project",
       ].sort(),
@@ -2374,6 +2385,13 @@ describe("infrastructure model", () => {
         name: "retention",
         schedule: "15 * * * *",
       },
+      {
+        kind: "cron",
+        functionId: "cron",
+        role: "cron",
+        name: "project-delete",
+        schedule: "*/5 * * * *",
+      },
     ]);
     withArchive(v);
     const queues = deriveTriggers(v).filter((t) => t.kind === "queue");
@@ -2391,11 +2409,11 @@ describe("infrastructure model", () => {
     const v = stack();
     expect(
       deriveTriggers(v).filter((trigger) => trigger.kind === "cron"),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     withArchive(v);
     expect(
       deriveTriggers(v).filter((trigger) => trigger.kind === "cron"),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     // D6: the archive jobs run on the archive role; retention and recovery stay put without one.
     expect(
       Object.fromEntries(
@@ -2408,6 +2426,7 @@ describe("infrastructure model", () => {
       "bundle-cleanup": "cron",
       "archive-planner": "archive",
       retention: "archive",
+      "project-delete": "archive",
     });
     (v.platform.config as { roles: string[] }).roles = [
       "ingest",

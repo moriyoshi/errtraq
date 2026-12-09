@@ -15,6 +15,7 @@ import {
   createCronHandler,
   createErasureHost,
   createLeaseHolder,
+  createProjectDeletionHost,
   createSubjectRuntime,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
   durableKvOf,
@@ -413,6 +414,34 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
             : { invocationTimeoutMs: options.invocationTimeoutMs }),
         })
       : undefined;
+  // `project-delete` runs on the erasure host's role: the archive role with the archive, or the
+  // cron role of a stack without one.
+  const projectDeletion =
+    adapters.store &&
+    adapters.blob &&
+    (archival || (roles.includes("cron") && !stackArchive))
+      ? createProjectDeletionHost({
+          store: adapters.store,
+          blobs: adapters.blob,
+          logger: log,
+          clock,
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          ...(archival ? { leases: archival } : {}),
+          ...(subjects && durableKvOf(adapters)
+            ? {
+                subjects: {
+                  suppression: subjects.suppression,
+                  kv: durableKvOf(adapters) as KV,
+                },
+              }
+            : {}),
+          ...(options.invocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.invocationTimeoutMs }),
+        })
+      : undefined;
   // A delivery for a topic this function does not own is retried (never dropped); with one queue
   // per topic (`per-topic` mode) the queue adapter pulls only the queues this function owns.
   const dispatch: BatchHandler = async (batch) => {
@@ -462,6 +491,9 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
       .filter(
         (job) => job.name !== "erasure-worker" || erasureHost !== undefined,
       )
+      .filter(
+        (job) => job.name !== "project-delete" || projectDeletion !== undefined,
+      )
       .map((job) => job.name),
   );
   const cron =
@@ -509,6 +541,7 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           }
         : undefined,
       erasureHost?.worker,
+      projectDeletion,
     );
   const ui = options.http.includes("api") ? options.ui : undefined;
   if (ui)

@@ -17,6 +17,7 @@ import {
   createCronHandler,
   createErasureHost,
   createLeaseHolder,
+  createProjectDeletionHost,
   createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
@@ -30,6 +31,7 @@ import {
   type Logger,
   NOTIFICATIONS_TOPIC,
   NotifierService,
+  type ProjectDeletionWorker,
   type Queue,
   type RateRejectionConfig,
   releaseReader,
@@ -494,6 +496,34 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
             : (options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS),
         })
       : undefined;
+  // `project-delete` runs on the erasure host's role: the archive role with the archive, or the
+  // cron role of a stack without one.
+  const projectDeletion =
+    adapters.store &&
+    adapters.blob &&
+    (archival || (roles.includes("cron") && !stackArchive))
+      ? createProjectDeletionHost({
+          store: adapters.store,
+          blobs: adapters.blob,
+          logger: log,
+          clock,
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          ...(archival ? { leases: archival } : {}),
+          ...(subjects && durableKvOf(adapters)
+            ? {
+                subjects: {
+                  suppression: subjects.suppression,
+                  kv: durableKvOf(adapters) as KV,
+                },
+              }
+            : {}),
+          invocationTimeoutMs: archival
+            ? archiveTimeoutMs
+            : (options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS),
+        })
+      : undefined;
   const dispatch: BatchHandler = async (batch) => {
     const results: Awaited<ReturnType<BatchHandler>> = [];
     const ingest = batch.filter((delivery) => delivery.topic === "ingest");
@@ -544,21 +574,30 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
   // retention housekeeping, erasure worker), the cron role the function-platform jobs and, with no
   // archive in the stack, the erasure worker.
   const hosted = CRON_JOBS.filter((job) => {
-    // TODO(project-delete slice 4): host `project-delete` once its worker is wired.
-    if (job.name === "project-delete") return false;
     if (roles.includes("archive") && cronJobRole(job, true) === "archive")
-      return job.name !== "erasure-worker" || !!erasureHost;
+      return (
+        (job.name !== "erasure-worker" || !!erasureHost) &&
+        (job.name !== "project-delete" || !!projectDeletion)
+      );
     return (
       roles.includes("cron") &&
       cronJobRole(job, stackArchive) === "cron" &&
       (FUNCTION_CRON_JOBS.has(job.name) ||
         job.name === "retention" ||
-        (job.name === "erasure-worker" && !!erasureHost))
+        (job.name === "erasure-worker" && !!erasureHost) ||
+        (job.name === "project-delete" && !!projectDeletion))
     );
   });
   const cron =
     options.cronHandler ??
-    defaultCron(options, log, erasureHost, archival, archiveTimeoutMs);
+    defaultCron(
+      options,
+      log,
+      erasureHost,
+      projectDeletion,
+      archival,
+      archiveTimeoutMs,
+    );
   return {
     fetch: async (request) =>
       app.fetch(request, {
@@ -602,6 +641,7 @@ function defaultCron(
   options: HandlerOptions,
   log: Logger,
   erasureHost: ReturnType<typeof createErasureHost> | undefined,
+  projectDeletion: ProjectDeletionWorker | undefined,
   archival: ArchiveWorker | undefined,
   archiveTimeoutMs: number,
 ): CronHandler {
@@ -659,6 +699,7 @@ function defaultCron(
         }
       : undefined,
     erasureHost?.worker,
+    projectDeletion,
   );
   // The volatile `kv` and an explicit `durableKv` may be a kv-d1; the store's own KV facet needs no sweep.
   const expiring = [adapters.kv, adapters.durableKv].filter(

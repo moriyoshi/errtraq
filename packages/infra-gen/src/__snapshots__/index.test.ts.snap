@@ -48,6 +48,12 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "project-delete": {
+          "function_id": "archive",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "*/5 * * * *"
+        },
         "retention": {
           "function_id": "archive",
           "max_event_age_seconds": 86400,
@@ -113,6 +119,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
           "memory_mb": 1024,
           "package_type": "Image",
           "policies": [
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
@@ -421,6 +428,12 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "*/5 * * * *"
+        },
         "retention": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -513,6 +526,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -728,6 +742,12 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "*/5 * * * *"
+        },
         "retention": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -820,6 +840,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",

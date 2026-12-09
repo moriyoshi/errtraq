@@ -1170,6 +1170,107 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  name: errtraq-ci-cron-project-delete
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: archive
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: project-delete
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: archive
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: project-delete
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-archive
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 330
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq-archive@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/archive/index.mjs
+                - --job
+                - project-delete
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_ARCHIVE
+                  value: "ERRTRAQ_DATABASE_URL_ARCHIVE"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_ARCHIVE_PROJECT_NATS_STREAM
+                  value: "errtraq_archive_project"
+                - name: ERRTRAQ_DATABASE_URL_ARCHIVE
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_DATABASE_URL_ARCHIVE
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-archive-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: AWS_REGION
+                  value: "us-east-1"
+              resources:
+                limits:
+                  memory: 1024Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
   name: errtraq-ci-cron-retention
   labels:
     app.kubernetes.io/name: errtraq

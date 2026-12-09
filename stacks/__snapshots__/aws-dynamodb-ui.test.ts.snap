@@ -32,6 +32,12 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
           "retry_attempts": 185,
           "schedule": "*/15 * * * *"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "max_event_age_seconds": 86400,
+          "retry_attempts": 185,
+          "schedule": "*/5 * * * *"
+        },
         "retention": {
           "function_id": "cron",
           "max_event_age_seconds": 86400,
@@ -124,6 +130,7 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",

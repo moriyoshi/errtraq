@@ -3,7 +3,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { signAwsRequest } from "@moriyoshi/errtraq-aws-signing";
 import { S3BlobStore } from "@moriyoshi/errtraq-blob-s3/runtime";
-import { bootstrapProject } from "@moriyoshi/errtraq-core";
+import {
+  bootstrapProject,
+  type EventId,
+  type IssueId,
+  requestProjectDeletion,
+  type Timestamp,
+} from "@moriyoshi/errtraq-core";
 import { DynamoKV } from "@moriyoshi/errtraq-kv-dynamodb/runtime";
 import { SqsQueue } from "@moriyoshi/errtraq-queue-sqs/runtime";
 import { DynamoStore } from "@moriyoshi/errtraq-store-dynamodb/runtime";
@@ -348,5 +354,130 @@ describe.skipIf(!endpoint)("alerts on Lambda against the AWS emulator", () => {
       /^[0-9a-f]{64}$/,
     );
     expect(received[0]?.headers["x-errtraq-delivery"]).toMatch(/^alert\/new\//);
+  }, 90000);
+  it("purges a project marked for deletion when the cron function runs project-delete", async () => {
+    const name = `errtraq-${randomUUID().replaceAll("-", "")}`;
+    await json("dynamodb", "CreateTable", {
+      ...shapes.table,
+      TableName: `${name}-store`,
+    });
+    cleanups.push(() =>
+      json("dynamodb", "DeleteTable", { TableName: `${name}-store` }),
+    );
+    await json("dynamodb", "PutItem", {
+      TableName: `${name}-store`,
+      Item: shapes.metadata,
+    });
+    await json("dynamodb", "CreateTable", {
+      ...shapes.kv,
+      TableName: `${name}-kv`,
+    });
+    cleanups.push(() =>
+      json("dynamodb", "DeleteTable", { TableName: `${name}-kv` }),
+    );
+    await bucket("PUT", name);
+    cleanups.push(() => bucket("DELETE", name));
+    const store = new DynamoStore({
+      table: `${name}-store`,
+      region: "us-east-1",
+      environment,
+      endpoint,
+    });
+    const kv = new DynamoKV({
+      table: `${name}-kv`,
+      region: "us-east-1",
+      environment,
+      endpoint,
+    });
+    const blob = new S3BlobStore({
+      allowedPrefixes: [""],
+      bucket: name,
+      endpoint,
+      region: "us-east-1",
+      forcePathStyle: true,
+      credentials: () => credentials,
+    });
+    cleanups.push(async () => {
+      let page = await blob.list("");
+      while (page.items.length) {
+        for (const key of page.items) await blob.delete(key);
+        page = await blob.list("");
+      }
+    });
+    const { project } = await bootstrapProject({
+      store,
+      kv,
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "doomed",
+    });
+    const issueId = "issue-1" as IssueId;
+    const receivedAt = "2024-01-01T00:00:00.000Z" as Timestamp;
+    for (const eventId of ["a", "b"]) {
+      await store.recordEvent(
+        {
+          projectId: project.id,
+          issueId,
+          eventId: eventId as EventId,
+          fingerprint: "fp",
+          timestamp: receivedAt,
+          receivedAt,
+          title: "title",
+          culprit: "",
+          level: "error",
+          type: "error",
+          metadata: {},
+        },
+        {
+          projectId: project.id,
+          eventId: eventId as EventId,
+          issueId,
+          timestamp: receivedAt,
+          receivedAt,
+          level: "error",
+          tags: {},
+          payload: { eventId },
+        },
+      );
+    }
+    await blob.put(
+      `envelopes/${project.id}/2024/aa/bb`,
+      new TextEncoder().encode("x"),
+    );
+    const scan = () =>
+      store.events.scanOlderThan(
+        project.id,
+        "9999-12-31T23:59:59.999Z" as Timestamp,
+        { limit: 100 },
+      );
+    expect((await scan()).items).toHaveLength(2);
+    // The mark the DELETE route writes, requested long ago so the settle delay has passed.
+    await requestProjectDeletion(
+      store,
+      project,
+      undefined,
+      "2020-01-01T00:00:00.000Z" as Timestamp,
+    );
+    // The cron function as EventBridge invokes it: the job is the event's `job`.
+    const cron = createHandler({
+      roles: ["cron"],
+      http: [],
+      adapters: { store, blob, kv },
+    });
+    const state = async () =>
+      (await store.projects.getAny(project.id))?.deletion;
+    for (let tick = 0; tick < 8 && (await state())?.state !== "deleted"; tick++)
+      await cron({ job: "project-delete" });
+    expect((await state())?.state).toBe("deleted");
+    expect((await scan()).items).toHaveLength(0);
+    expect(
+      await store.issues.list({
+        projectId: project.id,
+        sort: "lastSeen",
+        limit: 10,
+      }),
+    ).toMatchObject({ items: [] });
+    expect((await blob.list(`envelopes/${project.id}/`)).items).toHaveLength(0);
+    expect(await store.projects.listKeys(project.id)).toEqual([]);
   }, 90000);
 });

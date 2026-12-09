@@ -40,6 +40,14 @@ cronJobs:
       - "bundle-cleanup"
     schedule: "*/15 * * * *"
     workload: "cron"
+  project-delete:
+    command:
+      - "node"
+      - "/app/cron/index.mjs"
+      - "--job"
+      - "project-delete"
+    schedule: "*/5 * * * *"
+    workload: "cron"
   retention:
     command:
       - "node"

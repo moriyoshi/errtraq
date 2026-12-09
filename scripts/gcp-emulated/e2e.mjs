@@ -3,12 +3,15 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
+import { create as createBlob } from "@moriyoshi/errtraq-blob-gcs/runtime";
 import {
   bootstrapDeployed,
   generateErrtraqKeyPair,
   mintErrtraqJwt,
+  requestProjectDeletion,
 } from "@moriyoshi/errtraq-core";
 import { create as createKv } from "@moriyoshi/errtraq-kv-firestore/runtime";
+import { createHandler } from "@moriyoshi/errtraq-platform-cloud-run/handler";
 import { create as createStore } from "@moriyoshi/errtraq-store-firestore/runtime";
 import * as Sentry from "@sentry/node";
 import { freePort, PROJECT } from "./containers.mjs";
@@ -271,6 +274,74 @@ export async function runE2e(emulators) {
     console.log(
       "PASS end to end: 5 events through ingest, Pub/Sub push and the API grouped into 3 issues",
     );
+    // 7. Project deletion: mark the project through its stored record (what the DELETE route
+    // writes), then tick the `project-delete` job on a cron-role handler over the same Firestore
+    // and GCS emulators and assert nothing of the project is left but its tombstone.
+    const blob = createBlob({
+      config: {
+        location: "europe-west1",
+        auth: { mode: "none" },
+        endpoint: emulators.gcsOrigin,
+      },
+      bindings: { ERRTRAQ_BLOB_BUCKET: bucket },
+      environment: {},
+    });
+    const org = await store.projects.getOrgBySlug("default");
+    const doomed = await store.projects.getProjectBySlug(org.id, "default");
+    assert.equal(doomed.id, projectId);
+    const before = await store.events.scanOlderThan(
+      projectId,
+      "9999-12-31T23:59:59.999Z",
+      { limit: 100 },
+    );
+    assert.equal(before.items.length, 5, "the events are still stored");
+    await requestProjectDeletion(
+      store,
+      doomed,
+      undefined,
+      "2020-01-01T00:00:00.000Z",
+    );
+    const cronHandler = createHandler({
+      roles: ["cron"],
+      http: [],
+      adapters: { store, blob, kv },
+      verifyCron: async () => true,
+    });
+    const state = async () =>
+      (await store.projects.getAny(projectId))?.deletion?.state;
+    for (let tick = 0; tick < 8 && (await state()) !== "deleted"; tick++) {
+      const response = await cronHandler(
+        new Request("http://cron.invalid/_errtraq/cron/project-delete", {
+          method: "POST",
+        }),
+      );
+      assert.equal(response.status, 204, "the project-delete job ran");
+    }
+    assert.equal(await state(), "deleted", "the project reached its tombstone");
+    const after = await store.events.scanOlderThan(
+      projectId,
+      "9999-12-31T23:59:59.999Z",
+      { limit: 100 },
+    );
+    assert.equal(after.items.length, 0, "no event is left");
+    assert.equal(
+      (
+        await store.issues.list({
+          projectId,
+          sort: "lastSeen",
+          limit: 10,
+        })
+      ).items.length,
+      0,
+      "no issue is left",
+    );
+    assert.equal(
+      (await blob.list(`envelopes/${projectId}/`)).items.length,
+      0,
+      "no envelope blob is left",
+    );
+    assert.deepEqual(await store.projects.listKeys(projectId), []);
+    console.log("PASS project deletion: purge to the tombstone on Firestore");
   } finally {
     await Sentry.close(1000).catch(() => undefined);
     if (child && child.exitCode === null) {

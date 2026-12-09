@@ -37,6 +37,12 @@ export interface PortRequirement {
  * on the generic `read`, `write` and `metadata-delete`), and, with a scoped store, `cron-read-scoped`
  * (the retention sweep, which needs the generic `read`) and `cron-write-scoped` (the erasure
  * worker, whose ledger, issue repair and subject-index metadata need the generic `write`).
+ *
+ * `project-delete-scoped` / `project-delete-generic` are the `project-delete` job's store rows on
+ * the `cron` role of a function platform without an archive; the `-archive-` pair is the same job
+ * on the `archive` role. A store that declares a `project-purge` capability (DynamoDB, Firestore)
+ * gets the scoped row; any other keeps the generic rows (`read`, `write`, `delete` and
+ * `metadata-delete`).
  */
 export type RequirementFeature =
   | "archive"
@@ -58,6 +64,10 @@ export type RequirementFeature =
   | "cron-store-generic"
   | "cron-read-scoped"
   | "cron-write-scoped"
+  | "project-delete-scoped"
+  | "project-delete-generic"
+  | "project-delete-archive-scoped"
+  | "project-delete-archive-generic"
   | "alerts"
   | "alerts-direct"
   | "alerts-grouped"
@@ -76,6 +86,8 @@ export const SUBJECT_INDEX_PURPOSE = "subject-index";
 export const CRON_BLOB_PURPOSE = "cron";
 /** The store capability that carries everything `bundle-cleanup` does (see `cron-store-scoped`). */
 export const BUNDLE_CLEANUP_CAPABILITY = "bundle-cleanup";
+/** The store capability that carries everything the `project-delete` job does (see `project-delete-scoped`). */
+export const PROJECT_PURGE_CAPABILITY = "project-purge";
 /** The roles that read the peppers and the suppression secret (the erasure worker's host included). */
 export const SUBJECT_SECRET_ROLES = [
   "api",
@@ -286,6 +298,42 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     feature: "cron-store-generic" as const,
   })),
   { kind: "blob", role: "cron", capability: "delete", purpose: "primary" },
+  // `project-delete` (the project purge) runs on the cron role without an archive and on the
+  // archive role with one. Its blob (read, list, delete on the primary purpose) and, with a
+  // subject index, durable KV and `subject-index` blob rows are held already (`cron` above,
+  // `archive` below, the erasure rows). The store side is the `project-purge` capability where the
+  // store declares one, else the generic rows. A store without a `project-purge` capability needs
+  // `metadata-delete` for the key revoke and the tombstone, which the archive role lacks.
+  {
+    kind: "store",
+    role: "cron",
+    capability: PROJECT_PURGE_CAPABILITY,
+    purpose: "primary",
+    feature: "project-delete-scoped",
+  },
+  ...(["read", "write", "delete", "metadata-delete"] as const).map(
+    (capability) => ({
+      kind: "store" as const,
+      role: "cron" as const,
+      capability,
+      purpose: "primary",
+      feature: "project-delete-generic" as const,
+    }),
+  ),
+  {
+    kind: "store",
+    role: "archive",
+    capability: PROJECT_PURGE_CAPABILITY,
+    purpose: "primary",
+    feature: "project-delete-archive-scoped",
+  },
+  {
+    kind: "store",
+    role: "archive",
+    capability: "metadata-delete",
+    purpose: "primary",
+    feature: "project-delete-archive-generic",
+  },
   // `bundle-cleanup` persists its project cursor as one small blob (`cron/bundle-cleanup-cursor`:
   // read, write, and delete when a lap completes). Blob rather than KV: one policy per capability
   // instead of two, which keeps the per-topic cron role under the inline policy budget. With a

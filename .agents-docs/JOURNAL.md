@@ -1292,3 +1292,55 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   project, so the cron test purges only issues, bundles and releases; keys and meta are purged last, in the archive test (the
   ledger rows of the archive test would otherwise be gone, a `VersionConflictError`).
 - Do not use `>` to a log that exists (zsh NO_CLOBBER): the redirect fails and a stale log gets grepped; use `>|`.
+
+## 2026-12-10 — Project deletion slice 6: the route, the scope and the UI button
+
+- `isProjectAdminRoute(method, path)` in `api.ts` makes `project:admin` the only requirement of `DELETE /api/0/projects/:org/:project`
+  (trailing slash optional, as the UI sends it). The release app 404s the path already (outside its surface). `project-deletion.ts`
+  is now also exported from `core/runtime` (http imports from there, not the root).
+- The UI shows the danger zone only when whoami's `auth.scopes` includes `project:admin`; unlike `canWrite`, an unreported scope list
+  hides it (destructive, and Sentry's own servers give the scope another meaning). The UI package has node-only tests (no DOM
+  testing), so the logic is in `api/project.ts` (`deletionConfirmed`, `deleteProject`) and `canAdminProject`, tested there; the
+  component itself has no automated test (a Playwright e2e would need a seeded `project:admin` sign-in).
+- zsh NO_CLOBBER also makes `cat >> new-file` fail when the file does not exist; use the Write tool for new files.
+
+## 2026-12-10 — Project deletion slice 4: platform wiring, grants and the emulated lanes
+
+- One factory, `createProjectDeletionHost` (`core/src/subject-runtime.ts`, exported through `core/runtime`), builds the worker for every
+  platform: the archival worker's lease discipline on the archive role, `createLeaseHolder` on the cron role or the single process, the
+  archive when there is one, `{ suppression, durable kv }` when the stack has a subject index. `role-workers.ts` (so Cloud Run and the
+  browser platform), Lambda, Cloudflare, Kubernetes and standalone pass it as the last `createCronHandler` argument. Hosting follows
+  the erasure host: archive role with an archive, cron role without, standalone always. The job needs neither a subject index nor an
+  archive, so (unlike `erasure-worker`) it is scheduled on every function platform.
+- Requirement rows need four features, not the plan's two: a feature has no role, so the cron-role pair (`project-delete-scoped` /
+  `-generic`, only without an archive on a function platform) and the archive-role pair (`project-delete-archive-scoped` / `-generic`,
+  only with an archive) are distinct. Scoped means the store declares `project-purge` (and an existing store's policy set names it,
+  `storeCapabilityScoped`, generalised from `cronStoreScoped`); the cron role then holds `project-purge` next to `bundle-cleanup`,
+  otherwise read, write, delete and `metadata-delete`; the archive role gains `metadata-delete` (generic) or `project-purge`.
+- Firestore declares `project-purge`: the module output is the concatenation of the read, write and delete binding documents (no
+  key-prefix narrowing exists), so it only spares three separate bindings. SQL stores keep the generic rows (their per-role users were
+  done in the purge slice).
+- The DynamoDB cron role is now the widest role at about 7.9 KB of inline policy (project-purge is four statements); the 10 KB IAM
+  limit is fine, but the test's "keep a quarter free" headroom became "a fifth" (`stacks/aws-dynamodb.test.ts`). Shrinking project-purge
+  further (for instance `index/*` instead of four named indexes, no wider in effect since the hosts hold `read`) is an option if the
+  role ever needs more room.
+- The helm check asserts which CronJobs run in the archive workload by name (`scripts/helm-check.mjs`); `project-delete` joined the
+  list. Goldens and `ci/generated-*.values.yaml` are regenerated (`node scripts/helm-check.mjs --update`; `vitest -u` on the
+  kubernetes values test updates the values files but not the goldens). `scripts/infra-gcp-roots.mjs` pins the archive service's
+  jobs and gained `project-delete`.
+- Emulated lanes: Cloudflare (`scripts/cloudflare-emulated/e2e.test.mjs`, runs here: marks the stored project through the D1
+  record, ticks `*/5` on the cron Worker, asserts events, issues and keys empty and the tombstone), AWS (a second case in
+  `aws-lambda/src/alerts.emulated.test.ts`, winterbaume: `requestProjectDeletion` against DynamoDB, then the Lambda cron
+  handler with `{ job: "project-delete" }`), GCP (step 7 of `scripts/gcp-emulated/e2e.mjs`: the Cloud Run handler in process with
+  `verifyCron` open, over the Firestore and GCS emulators). The emulated store tests that record through `RecordHandler` for a
+  project row that was never put (DynamoDB large transaction and grouped contention, Firestore large transaction) failed since
+  the slice 5 guard dropped those deliveries; they now put the project first (slice 5 fixed only the in-memory fixtures because
+  the emulated lanes were not run). Both lanes were then run through `pnpm test:aws-emulated` and `pnpm test:gcp-emulated`.
+- Q9 (bootstrap vault after deleting the bootstrap project): it does not serve a stale DSN silently and does not refresh it either.
+  `bootstrapDeployed` finds no live project under the slug (the mark renamed it), creates a new one (new id, new key), and
+  `vault.claim` is create-or-read on all four vaults (AWS Secrets Manager, GCP Secret Manager, the Kubernetes and Cloudflare KV
+  `bootstrap/<name>` documents), so it returns the old document; the identity check then throws "Bootstrap secret does not match
+  this deployment". The run fails closed and the new DSN is never published until the operator deletes the old secret or KV key.
+  A refresh needs a replace operation on `BootstrapVault` in every vault (plus a rule for when the old document may be replaced:
+  its project is hidden or tombstoned), which is a design change; not done. Pinned by a test in `cli/src/deployed-bootstrap.test.ts`.
+- `biome check --write` on a whole `packages/http/src` reformats files another agent is editing; pass explicit paths.

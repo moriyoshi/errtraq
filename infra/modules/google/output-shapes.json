@@ -40,6 +40,9 @@
       "metadata-delete": {
         "primary": "json-document"
       },
+      "project-purge": {
+        "primary": "json-document"
+      },
       "read": {
         "primary": "json-document"
       },

@@ -38,6 +38,7 @@ import {
   createCronHandler,
   createErasureHost,
   createLeaseHolder,
+  createProjectDeletionHost,
   createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
@@ -307,6 +308,34 @@ export function composeRoleWorkers(options: RoleWorkerOptions): RoleWorkers {
             : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
         })
       : undefined;
+  // The `project-delete` host is the erasure host's role: the archive role with the archive, or
+  // the cron role of a stack without one.
+  const projectDeletion =
+    adapters.store &&
+    adapters.blob &&
+    (archival || (has("cron") && !stackArchive))
+      ? createProjectDeletionHost({
+          store: adapters.store,
+          blobs: adapters.blob,
+          logger: log,
+          clock,
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          ...(archival ? { leases: archival } : {}),
+          ...(subjects && durableKvOf(adapters)
+            ? {
+                subjects: {
+                  suppression: subjects.suppression,
+                  kv: durableKvOf(adapters) as KV,
+                },
+              }
+            : {}),
+          ...(options.archiveInvocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
+        })
+      : undefined;
   // A job is hosted where its role is and where its worker exists: the planner needs the archive
   // worker, `erasure-worker` the erasure host (a stack without a `subjectIndex` schedules none).
   const hostedJobs = new Set<string>(
@@ -316,7 +345,8 @@ export function composeRoleWorkers(options: RoleWorkerOptions): RoleWorkers {
         (FUNCTION_CRON_JOBS.has(job.name) ||
           job.name === "retention" ||
           (job.name === "archive-planner" && !!archival) ||
-          (job.name === "erasure-worker" && !!erasureHost)),
+          (job.name === "erasure-worker" && !!erasureHost) ||
+          (job.name === "project-delete" && !!projectDeletion)),
     ).map((job) => job.name),
   );
   const dispatch: BatchHandler = async (batch) => {
@@ -400,6 +430,7 @@ export function composeRoleWorkers(options: RoleWorkerOptions): RoleWorkers {
           }
         : undefined,
       erasureHost?.worker,
+      projectDeletion,
     );
   return {
     subjects,

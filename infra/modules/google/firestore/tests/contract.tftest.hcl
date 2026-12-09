@@ -52,7 +52,11 @@ run "database_indexes_and_policies" {
     error_message = "Every binding document grants its role on this project only for this database."
   }
   assert {
-    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "metadata-delete"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
+    condition     = alltrue([for binding in jsondecode(output.policies["project-purge"].primary) : binding.resource == "projects/example-project" && binding.condition.expression == "resource.name == \"projects/example-project/databases/example-store\""]) && toset([for binding in jsondecode(output.policies["project-purge"].primary) : binding.role]) == toset([for role in ["read", "write", "delete"] : "projects/example-project/roles/example_fs_store_${role}"])
+    error_message = "project-purge binds the read, write and delete roles on this database only."
+  }
+  assert {
+    condition     = toset(keys(output.policies)) == toset(["read", "write", "delete", "metadata-delete", "project-purge"]) && alltrue([for policies in values(output.policies) : toset(keys(policies)) == toset(["primary"]) && alltrue([for policy in values(policies) : can(jsondecode(policy))])])
     error_message = "Policy output shape must follow the descriptors of both Firestore adapters."
   }
 }

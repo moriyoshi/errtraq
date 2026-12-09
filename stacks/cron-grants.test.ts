@@ -82,10 +82,12 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
     const stack = await direct(false);
     expect(validateStack(stack)).toEqual([]);
     const store = only(grants(stack), "store:");
-    // Read and delete serve the retention sweep (project listing, event scan and delete).
+    // Read and delete serve the retention sweep (project listing, event scan and delete); the
+    // project purge holds its own policy.
     expect(store).toEqual([
       "store:bundle-cleanup:primary",
       "store:delete:primary",
+      "store:project-purge:primary",
       "store:read:primary",
     ]);
     expect(store).not.toContain("store:write:primary");
@@ -118,6 +120,7 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
       "store:delete:primary",
       // The durable KV delete of the erasure drain markers, scoped to the `KV|*` items.
       "store:kv-delete:primary",
+      "store:project-purge:primary",
       "store:read:primary",
       "store:write:primary",
     ]);
@@ -157,11 +160,22 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
       "store:read:primary",
       "store:write:primary",
     ]);
+    // `project-delete` keeps its generic rows until the policy set names `project-purge` too.
     const after = existing(["bundle-cleanup"]);
     expect(validateStack(after)).toEqual([]);
     expect(only(grants(after), "store:")).toEqual([
       "store:bundle-cleanup:primary",
       "store:delete:primary",
+      "store:metadata-delete:primary",
+      "store:read:primary",
+      "store:write:primary",
+    ]);
+    const both = existing(["bundle-cleanup", "project-purge"]);
+    expect(validateStack(both)).toEqual([]);
+    expect(only(grants(both), "store:")).toEqual([
+      "store:bundle-cleanup:primary",
+      "store:delete:primary",
+      "store:project-purge:primary",
       "store:read:primary",
     ]);
   });

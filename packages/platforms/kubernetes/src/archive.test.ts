@@ -106,6 +106,7 @@ describe("the archive role on Kubernetes (K-D6)", () => {
       "bundle-cleanup": "cron",
       "archive-planner": "archive",
       retention: "archive",
+      "project-delete": "archive",
     });
     expect(
       hostedCronJobs({ archive: true, subjectIndex: {} as never }).map(
@@ -117,6 +118,7 @@ describe("the archive role on Kubernetes (K-D6)", () => {
       "archive-planner:archive",
       "retention:archive",
       "erasure-worker:archive",
+      "project-delete:archive",
     ]);
   });
   it("delivers no static object-store credential to the archive pod, and keeps the others' key pair", () => {
@@ -622,7 +624,11 @@ describe("the archive worker composition", () => {
     });
     expect(runtime.fetch).toBeUndefined();
     expect(typeof runtime.pull).toBe("function");
-    expect([...runtime.jobs].sort()).toEqual(["archive-planner", "retention"]);
+    expect([...runtime.jobs].sort()).toEqual([
+      "archive-planner",
+      "project-delete",
+      "retention",
+    ]);
     await runtime.runJob("archive-planner");
     await runtime.runJob("retention");
     await expect(runtime.runJob("staged-recovery")).rejects.toThrow(
@@ -652,6 +658,7 @@ describe("the archive worker composition", () => {
     });
     expect([...without.jobs].sort()).toEqual([
       "bundle-cleanup",
+      "project-delete",
       "retention",
       "staged-recovery",
     ]);

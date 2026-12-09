@@ -1126,6 +1126,128 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  name: errtraq-ci-cron-project-delete
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/component: cron
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "0.0.0"
+    helm.sh/chart: errtraq-0.1.0
+    errtraq.io/job: project-delete
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: errtraq
+            app.kubernetes.io/instance: errtraq-ci
+            app.kubernetes.io/component: cron
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: errtraq-0.1.0
+            errtraq.io/job: project-delete
+        spec:
+          restartPolicy: Never
+          serviceAccountName: errtraq-ci-cron
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: "registry.example.com/errtraq/errtraq@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              imagePullPolicy: IfNotPresent
+              command:
+                - node
+                - /app/cron/index.mjs
+                - --job
+                - project-delete
+              env:
+                - name: ERRTRAQ_HOST
+                  value: "0.0.0.0"
+                - name: ERRTRAQ_BLOB_ACCESS_KEY_ID
+                  value: "ERRTRAQ_S3_ACCESS_KEY_ID"
+                - name: ERRTRAQ_BLOB_BUCKET
+                  value: "errtraq-events"
+                - name: ERRTRAQ_BLOB_SECRET_ACCESS_KEY
+                  value: "ERRTRAQ_S3_SECRET_ACCESS_KEY"
+                - name: ERRTRAQ_LOG_LEVEL
+                  value: "info"
+                - name: ERRTRAQ_POSTGRES_SECRET_CRON
+                  value: "ERRTRAQ_DATABASE_URL_CRON"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_CREDENTIALS
+                  value: "ERRTRAQ_NATS_CREDENTIALS"
+                - name: ERRTRAQ_QUEUE_INGEST_NATS_STREAM
+                  value: "errtraq_ingest"
+                - name: ERRTRAQ_DATABASE_URL_CRON
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-secrets
+                      key: ERRTRAQ_DATABASE_URL_CRON
+                - name: ERRTRAQ_NATS_CREDENTIALS
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-secrets
+                      key: ERRTRAQ_NATS_CREDENTIALS
+                - name: ERRTRAQ_S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-secrets
+                      key: ERRTRAQ_S3_ACCESS_KEY_ID
+                - name: ERRTRAQ_S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: errtraq-k8s-secrets
+                      key: ERRTRAQ_S3_SECRET_ACCESS_KEY
+                - name: NODE_EXTRA_CA_CERTS
+                  value: /etc/errtraq/ca/ca.crt
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - mountPath: /etc/errtraq/ca
+                  name: internal-ca
+                  readOnly: true
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: internal-ca
+              secret:
+                defaultMode: 292
+                secretName: errtraq-internal-ca
+---
+# Source: errtraq/templates/cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
   name: errtraq-ci-cron-retention
   labels:
     app.kubernetes.io/name: errtraq

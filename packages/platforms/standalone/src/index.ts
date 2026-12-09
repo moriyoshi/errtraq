@@ -22,6 +22,7 @@ import {
   createLeaseHolder,
   createLevelLogger,
   createParquetSubjectIndex,
+  createProjectDeletionHost,
   createSubjectRuntime,
   cronMatches,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
@@ -685,6 +686,22 @@ export function create({
               clock,
             })
           : undefined;
+      const projectDeletion = createProjectDeletionHost({
+        store: bindings.store,
+        blobs: bindings.blob,
+        logger,
+        clock,
+        ...(bindings.archive ? { archive: bindings.archive } : {}),
+        ...(archival ? { leases: archival } : {}),
+        ...(subjects
+          ? {
+              subjects: {
+                suppression: subjects.suppression,
+                kv: bindings.durableKv ?? bindings.store.kv,
+              },
+            }
+          : {}),
+      });
       const maintenance =
         subjects && leases
           ? (firedAt: Timestamp) =>
@@ -735,6 +752,7 @@ export function create({
                 : undefined,
           },
           erasureWorker,
+          projectDeletion,
         );
       const scheduled = jobs.filter(
         (job) =>

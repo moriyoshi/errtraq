@@ -30,6 +30,7 @@ import {
   createCronHandler,
   createErasureHost,
   createLeaseHolder,
+  createProjectDeletionHost,
   createSubjectRuntime,
   cronJobRole,
   DEFAULT_SNAPSHOT_EXPIRY_DAYS,
@@ -535,6 +536,34 @@ export function createHandler(
             : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
         })
       : undefined;
+  // `project-delete` runs on the erasure host's role: the archive role with the archive, or the
+  // cron role of a stack without one.
+  const projectDeletion =
+    adapters.store &&
+    adapters.blob &&
+    (archival || (roles.includes("cron") && !stackArchive))
+      ? createProjectDeletionHost({
+          store: adapters.store,
+          blobs: adapters.blob,
+          logger: log,
+          clock,
+          ...(archival && adapters.archive
+            ? { archive: adapters.archive }
+            : {}),
+          ...(archival ? { leases: archival } : {}),
+          ...(subjects && durableKvOf(adapters)
+            ? {
+                subjects: {
+                  suppression: subjects.suppression,
+                  kv: durableKvOf(adapters) as KV,
+                },
+              }
+            : {}),
+          ...(options.archiveInvocationTimeoutMs === undefined
+            ? {}
+            : { invocationTimeoutMs: options.archiveInvocationTimeoutMs }),
+        })
+      : undefined;
   const dispatch: BatchHandler = async (batch) => {
     const results: Awaited<ReturnType<BatchHandler>> = [];
     for (const topic of [
@@ -645,6 +674,7 @@ export function createHandler(
               }
             : undefined,
           erasureHost?.worker,
+          projectDeletion,
         )
       )(name, clock.now());
       return;

@@ -33,6 +33,7 @@ describe("composeRoleWorkers", () => {
     expect(workers.stackArchive).toBe(true);
     expect([...workers.hostedJobs].sort()).toEqual([
       "archive-planner",
+      "project-delete",
       "retention",
     ]);
   });
@@ -47,6 +48,7 @@ describe("composeRoleWorkers", () => {
     const without = compose(["cron"], { stackArchive: false });
     expect([...without.hostedJobs].sort()).toEqual([
       "bundle-cleanup",
+      "project-delete",
       "retention",
       "staged-recovery",
     ]);

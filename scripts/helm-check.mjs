@@ -914,6 +914,7 @@ export function assertArchive({ objects, values, byKind, pods, podOf }) {
       "archive-planner",
       "retention",
       "erasure-worker",
+      "project-delete",
     ].includes(job);
     if (archiveNames.length && archiveJob !== roles.includes("archive"))
       fail(

@@ -85,6 +85,8 @@ export const infra: InfraDescriptor<Config> = {
     write: policy("write"),
     delete: policy("delete"),
     "metadata-delete": policy("metadata-delete"),
+    // Project deletion: the union of read, write and delete (no key-prefix narrowing exists).
+    "project-purge": policy("project-purge"),
   },
   bindings: [
     {

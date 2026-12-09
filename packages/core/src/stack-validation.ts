@@ -72,6 +72,7 @@ import {
   CRON_BLOB_PURPOSE,
   dedicatesArchiveRole,
   PORT_REQUIREMENTS,
+  PROJECT_PURGE_CAPABILITY,
   QUEUE_CAPABILITIES,
   type RequirementFeature,
   SUBJECT_SECRET_ROLES,
@@ -156,11 +157,17 @@ export function moduleName(path: string): string {
  * capability existed keeps validating.
  */
 function cronStoreScoped(stack: StackConfig): boolean {
-  if (!Object.hasOwn(stack.store.infra.capabilities, BUNDLE_CLEANUP_CAPABILITY))
-    return false;
+  return storeCapabilityScoped(stack, BUNDLE_CLEANUP_CAPABILITY);
+}
+/** The store declares the capability and, for an existing store, its policy set names it. */
+function storeCapabilityScoped(
+  stack: StackConfig,
+  capability: string,
+): boolean {
+  if (!Object.hasOwn(stack.store.infra.capabilities, capability)) return false;
   if (stack.store.existing === undefined) return true;
   let node: unknown = stack.store.existing;
-  for (const key of ["policies", BUNDLE_CLEANUP_CAPABILITY, "primary"]) {
+  for (const key of ["policies", capability, "primary"]) {
     if (typeof node !== "object" || node === null || !Object.hasOwn(node, key))
       return false;
     node = (node as Record<string, unknown>)[key];
@@ -242,47 +249,66 @@ function featureEnabled(
                       feature === "cron-store-generic"
                     ? cronStoreScoped(stack) ===
                       (feature === "cron-store-scoped")
-                    : feature === "cron-read-scoped"
-                      ? cronStoreScoped(stack) &&
-                        featureEnabled(stack, "retention-cron")
-                      : feature === "cron-write-scoped"
-                        ? cronStoreScoped(stack) &&
-                          featureEnabled(stack, "erasure-cron")
-                        : feature === "rate-api"
-                          ? !!stack.rateRejection?.issueRateLimit ||
-                            !!stack.rateRejection?.newIssueCap
-                          : feature === "rate-consumer"
-                            ? !!stack.rateRejection?.issueRateLimit ||
-                              ((stack.recordMode ?? "direct") === "direct" &&
-                                !!stack.rateRejection?.newIssueCap)
-                            : feature === "rate-record"
-                              ? stack.recordMode === "grouped" &&
+                    : feature === "project-delete-scoped" ||
+                        feature === "project-delete-generic"
+                      ? // The cron role hosts the job on a function platform without an archive.
+                        !stack.archive &&
+                        stack.platform.manifest.compute === "function" &&
+                        storeCapabilityScoped(
+                          stack,
+                          PROJECT_PURGE_CAPABILITY,
+                        ) ===
+                          (feature === "project-delete-scoped")
+                      : feature === "project-delete-archive-scoped" ||
+                          feature === "project-delete-archive-generic"
+                        ? !!stack.archive &&
+                          storeCapabilityScoped(
+                            stack,
+                            PROJECT_PURGE_CAPABILITY,
+                          ) ===
+                            (feature === "project-delete-archive-scoped")
+                        : feature === "cron-read-scoped"
+                          ? cronStoreScoped(stack) &&
+                            featureEnabled(stack, "retention-cron")
+                          : feature === "cron-write-scoped"
+                            ? cronStoreScoped(stack) &&
+                              featureEnabled(stack, "erasure-cron")
+                            : feature === "rate-api"
+                              ? !!stack.rateRejection?.issueRateLimit ||
                                 !!stack.rateRejection?.newIssueCap
-                              : feature === "rate-project"
-                                ? stack.recordMode === "grouped" &&
-                                  !!stack.rateRejection?.issueRateLimit
-                                : feature === "archive"
-                                  ? !!stack.archive
-                                  : feature === "direct"
-                                    ? (stack.recordMode ?? "direct") ===
-                                      "direct"
-                                    : feature === "grouped"
-                                      ? stack.recordMode === "grouped"
-                                      : feature === "alerts"
-                                        ? !!stack.alerts
-                                        : feature === "alerts-direct"
-                                          ? !!stack.alerts &&
-                                            (stack.recordMode ?? "direct") ===
-                                              "direct"
-                                          : feature === "alerts-grouped"
-                                            ? !!stack.alerts &&
-                                              stack.recordMode === "grouped"
-                                            : // `features.notifications` alone is rejected by validation:
-                                              // the topic has a consumer only when alerts define one.
-                                              feature === "notifications" &&
-                                              (!!stack.alerts ||
-                                                stack.features
-                                                  ?.notifications === true))
+                              : feature === "rate-consumer"
+                                ? !!stack.rateRejection?.issueRateLimit ||
+                                  ((stack.recordMode ?? "direct") ===
+                                    "direct" &&
+                                    !!stack.rateRejection?.newIssueCap)
+                                : feature === "rate-record"
+                                  ? stack.recordMode === "grouped" &&
+                                    !!stack.rateRejection?.newIssueCap
+                                  : feature === "rate-project"
+                                    ? stack.recordMode === "grouped" &&
+                                      !!stack.rateRejection?.issueRateLimit
+                                    : feature === "archive"
+                                      ? !!stack.archive
+                                      : feature === "direct"
+                                        ? (stack.recordMode ?? "direct") ===
+                                          "direct"
+                                        : feature === "grouped"
+                                          ? stack.recordMode === "grouped"
+                                          : feature === "alerts"
+                                            ? !!stack.alerts
+                                            : feature === "alerts-direct"
+                                              ? !!stack.alerts &&
+                                                (stack.recordMode ??
+                                                  "direct") === "direct"
+                                              : feature === "alerts-grouped"
+                                                ? !!stack.alerts &&
+                                                  stack.recordMode === "grouped"
+                                                : // `features.notifications` alone is rejected by validation:
+                                                  // the topic has a consumer only when alerts define one.
+                                                  feature === "notifications" &&
+                                                  (!!stack.alerts ||
+                                                    stack.features
+                                                      ?.notifications === true))
   );
 }
 /**
@@ -904,14 +930,12 @@ function deploymentFor(
   // before. Two exceptions. `erasure-worker` (M4k3): with a `subjectIndex` section it runs on the
   // `archive` role when there is an archive, and on the `cron` role (lease-only, no engine) when
   // there is none; without the section it is not scheduled on a function platform. `retention`
-  // (the housekeeping job) is scheduled on every function platform: on `archive` with an archive,
+  // and `project-delete` (the project purge) are scheduled on every function platform: on `archive` with an archive,
   // otherwise on `cron`, where it runs the full sweep (statistics buckets, events past each
   // project's retention, and the subject-index maintenance when there is one).
   const archiveSplit =
     !!stack.archive && dedicatesArchiveRole(stack.platform.manifest);
   for (const job of CRON_JOBS) {
-    // TODO(project-delete slice 4): schedule and host `project-delete` (hostedJobs, grants).
-    if (job.name === "project-delete") continue;
     if (
       job.name === "erasure-worker" &&
       stack.platform.manifest.compute === "function" &&
@@ -927,6 +951,9 @@ function deploymentFor(
           (job.name === "erasure-worker" && stack.subjectIndex) ||
           // Without an archive the cron role sweeps retention itself.
           (job.name === "retention" &&
+            stack.platform.manifest.compute === "function") ||
+          // Project purge needs only the active store and the blob prefixes.
+          (job.name === "project-delete" &&
             stack.platform.manifest.compute === "function")))
     ) {
       const jobRole = cronJobRole(job, archiveSplit);

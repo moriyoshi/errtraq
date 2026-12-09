@@ -102,5 +102,13 @@ locals {
     write             = { primary = local.document["write"] }
     delete            = { primary = local.document["delete"] }
     "metadata-delete" = { primary = local.document["delete"] }
+    # Project deletion walks and removes everything a project owns and writes the mark, the key
+    # revocation and the tombstone: the union of the three permission sets. Firestore has no
+    # key-prefix narrowing, so the capability only spares the host role three separate bindings.
+    "project-purge" = { primary = jsonencode(concat(
+      jsondecode(local.document["read"]),
+      jsondecode(local.document["write"]),
+      jsondecode(local.document["delete"]),
+    )) }
   }
 }

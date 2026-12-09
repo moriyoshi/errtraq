@@ -371,9 +371,14 @@ describe("worker handler", () => {
     it("runs every hosted job whose schedule fired and nothing else", async () => {
       const { handler, cronHandler } = make();
       await handler.scheduled({ cron: "*/5 * * * *", scheduledTime: 0 });
-      expect(cronHandler).toHaveBeenCalledTimes(1);
+      // `project-delete` shares the `*/5` expression (no archive in this stack: the cron Worker).
+      expect(cronHandler).toHaveBeenCalledTimes(2);
       expect(cronHandler).toHaveBeenCalledWith(
         "staged-recovery",
+        "1970-01-01T00:00:00.000Z",
+      );
+      expect(cronHandler).toHaveBeenCalledWith(
+        "project-delete",
         "1970-01-01T00:00:00.000Z",
       );
       cronHandler.mockClear();
@@ -733,10 +738,13 @@ describe("the archive role (M6k5)", () => {
       "retention",
     ]);
     cronHandler.mockClear();
-    // staged-recovery and bundle-cleanup belong to the cron Worker; erasure-worker needs a subject index.
+    // staged-recovery and bundle-cleanup belong to the cron Worker; erasure-worker needs a subject
+    // index. `project-delete` shares the `*/5` expression and runs here with the archive.
     await handler.scheduled({ cron: "*/5 * * * *" });
     await handler.scheduled({ cron: "*/15 * * * *" });
-    expect(cronHandler).not.toHaveBeenCalled();
+    expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
+      "project-delete",
+    ]);
   });
 
   it("keeps the function-platform jobs on the cron Worker of an archive stack, and not retention", async () => {
@@ -788,6 +796,7 @@ describe("the archive role (M6k5)", () => {
     await handler.scheduled({ cron: "15 * * * *" });
     expect(cronHandler.mock.calls.map((call) => call[0])).toEqual([
       "staged-recovery",
+      "project-delete",
       "retention",
     ]);
   });

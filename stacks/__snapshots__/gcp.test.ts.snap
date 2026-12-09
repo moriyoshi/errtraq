@@ -55,6 +55,13 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -210,10 +217,10 @@ exports[`gcp-cloudsql > generates Terraform for the google provider > main 1`] =
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
-            "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
             "\${module.queue.policies[\\"produce\\"][\\"shared\\"]}"
           ],
           "public": false,
@@ -467,6 +474,13 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -581,6 +595,7 @@ exports[`gcp-firestore > generates Terraform for the google provider > main 1`] 
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -1072,6 +1087,13 @@ exports[`gcp-firestore-archive > generates Terraform for the google provider > m
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "archive",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "archive",
           "path": "/_errtraq/cron/retention",
@@ -1153,6 +1175,7 @@ exports[`gcp-firestore-archive > generates Terraform for the google provider > m
           "memory_mb": 1024,
           "min_instances": 0,
           "policies": [
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"delete\\"][\\"primary\\"]}",
@@ -1729,6 +1752,13 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -1873,6 +1903,7 @@ exports[`gcp-firestore-bootstrap > generates Terraform for the google provider >
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -2288,6 +2319,13 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -2402,6 +2440,7 @@ exports[`gcp-firestore-per-topic > generates Terraform for the google provider >
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -2889,6 +2928,13 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -3004,6 +3050,7 @@ exports[`gcp-firestore-ui > generates Terraform for the google provider > main 1
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",
@@ -3511,6 +3558,13 @@ exports[`gcp-firestore-web > generates Terraform for the google provider > main 
           "schedule": "*/15 * * * *",
           "time_zone": "UTC"
         },
+        "project-delete": {
+          "function_id": "cron",
+          "path": "/_errtraq/cron/project-delete",
+          "retry_count": 3,
+          "schedule": "*/5 * * * *",
+          "time_zone": "UTC"
+        },
         "retention": {
           "function_id": "cron",
           "path": "/_errtraq/cron/retention",
@@ -3625,6 +3679,7 @@ exports[`gcp-firestore-web > generates Terraform for the google provider > main 
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"cron\\"]}",

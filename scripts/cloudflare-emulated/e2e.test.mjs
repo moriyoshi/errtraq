@@ -183,5 +183,47 @@ describe.skipIf(process.env.ERRTRAQ_CF_E2E !== "1")(
           .outcome,
       ).toBe("ok");
     });
+    it("purges a project marked for deletion when the project-delete job ticks", async () => {
+      const db = await stackRun.mf.getD1Database("ERRTRAQ_STORE_D1", "cron");
+      const count = async (table) =>
+        (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n;
+      expect(await count("events")).toBeGreaterThan(0);
+      // The mark `requestProjectDeletion` writes (the DELETE route's job): the slug renamed, the
+      // deletion record on the stored project. Requested long ago, so the settle delay has passed.
+      const row = await db.prepare("SELECT pk, data FROM projects").first();
+      const stored = JSON.parse(row.data);
+      const renamed = `${stored.slug}-deleted-${stored.id}`;
+      await db
+        .prepare("UPDATE projects SET lookup = ?, data = ? WHERE pk = ?")
+        .bind(
+          renamed,
+          JSON.stringify({
+            ...stored,
+            slug: renamed,
+            deletion: {
+              state: "pending",
+              requestedAt: "2020-01-01T00:00:00.000Z",
+              originalSlug: stored.slug,
+            },
+          }),
+          row.pk,
+        )
+        .run();
+      const state = async () =>
+        JSON.parse((await db.prepare("SELECT data FROM projects").first()).data)
+          .deletion.state;
+      // The job works in bounded passes and finishes with a clean pass; a few ticks reach the
+      // tombstone.
+      for (let tick = 0; tick < 6 && (await state()) !== "deleted"; tick++)
+        expect(
+          (await (await worker("cron")).scheduled({ cron: "*/5 * * * *" }))
+            .outcome,
+        ).toBe("ok");
+      expect(await state()).toBe("deleted");
+      for (const table of ["events", "issues", "keys"])
+        expect(await count(table), table).toBe(0);
+      // The project row stays as the tombstone: its id is never reused.
+      expect(await count("projects")).toBe(1);
+    }, 60_000);
   },
 );

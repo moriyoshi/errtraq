@@ -133,6 +133,7 @@ describe("DynamoDB stack with the S3 Tables archive (M4i)", () => {
       "bundle-cleanup": "cron",
       "archive-planner": "archive",
       retention: "archive",
+      "project-delete": "archive",
     });
   });
   it("delivers the stack-wide archive retention to the archive function's plan only", () => {

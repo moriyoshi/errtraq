@@ -1,6 +1,7 @@
 import {
   type BootstrapVault,
   bootstrapDeployed,
+  requestProjectDeletion,
 } from "@moriyoshi/errtraq-core";
 import { MemoryActiveStore, MemoryKV } from "@moriyoshi/errtraq-testing";
 import { describe, expect, it, vi } from "vitest";
@@ -263,6 +264,34 @@ describe("deployed bootstrap", () => {
     expect(String(error)).not.toContain(
       JSON.parse(f.getSecret() ?? "null").dsn,
     );
+  });
+  it("fails closed, without serving or rewriting the stale DSN, once the bootstrap project is deleted (Q9)", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    const saved = f.getSecret();
+    const { projectId } = JSON.parse(saved ?? "null");
+    const project = await f.store.projects.getAny(projectId);
+    expect(project).toBeDefined();
+    await requestProjectDeletion(
+      f.store,
+      project as NonNullable<typeof project>,
+      undefined,
+      "2026-12-10T00:00:00.000Z" as never,
+    );
+    // The slug is free at once, so the run creates a new project with a new id and key, but the
+    // vault claim is create-or-read: it keeps the old document, which no longer matches. The
+    // operator learns of it from the failure; nothing serves the revoked DSN as current.
+    await expect(bootstrapDeployed(f.options)).rejects.toThrow(
+      "Bootstrap secret does not match this deployment",
+    );
+    expect(f.getSecret()).toBe(saved);
+    const fresh = await f.store.projects.getProjectBySlug(
+      project?.orgId as never,
+      "project",
+    );
+    expect(fresh?.id).not.toBe(projectId);
+    // TODO(project-delete): the vault has no replace operation, so the new DSN cannot be
+    // published until the operator removes the old secret (Q9 in PROJECT_DELETE_PLAN.md).
   });
   it("uses Secrets Manager create-or-read and never exposes provider messages", async () => {
     const calls: string[] = [];

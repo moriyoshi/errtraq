@@ -767,7 +767,7 @@ function secretIdentifier(
 }
 /**
  * The scheduled jobs of a cluster and the role that runs each. `archive-planner` needs an archive,
- * `erasure-worker` a subject index. With an archive the planner, `retention` and `erasure-worker`
+ * `erasure-worker` a subject index; `project-delete` runs everywhere. With an archive the planner, `retention` and `erasure-worker`
  * run on the `archive` role (its engine, lease and grants live only there, as on Lambda); without
  * one `cron` runs `retention`, the event and statistics sweep (as on standalone).
  */
@@ -775,8 +775,6 @@ export function hostedCronJobs(
   stack: Pick<StackConfig, "subjectIndex"> & { archive?: unknown },
 ): { name: string; schedule: string; role: "cron" | "archive" }[] {
   return CRON_JOBS.filter((job) => {
-    // TODO(project-delete slice 4): host `project-delete` once its worker is wired.
-    if (job.name === "project-delete") return false;
     if (job.name === "archive-planner") return !!stack.archive;
     if (job.name === "erasure-worker") return !!stack.subjectIndex;
     return true;

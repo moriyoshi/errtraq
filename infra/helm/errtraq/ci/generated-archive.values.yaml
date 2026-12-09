@@ -51,6 +51,14 @@ cronJobs:
       - "bundle-cleanup"
     schedule: "*/15 * * * *"
     workload: "cron"
+  project-delete:
+    command:
+      - "node"
+      - "/app/archive/index.mjs"
+      - "--job"
+      - "project-delete"
+    schedule: "*/5 * * * *"
+    workload: "archive"
   retention:
     command:
       - "node"

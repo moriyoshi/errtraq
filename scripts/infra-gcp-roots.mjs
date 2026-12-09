@@ -468,8 +468,8 @@ ${view.functions
     error_message = "The archive service is invoked by Pub/Sub push and Cloud Scheduler through the invoker identities, and is never public."
   }
   assert {
-    condition = jsonencode({ for key, job in module.platform.test_crons : key => job.function if job.function == "archive" }) == jsonencode({ archive-planner = "archive", retention = "archive" }) && jsonencode({ for key, subscription in module.platform.test_subscriptions : key => subscription.function if subscription.function == "archive" }) == jsonencode({ archive_project = "archive" })
-    error_message = "The planner and retention jobs and the archive.project subscription target the archive service."
+    condition = jsonencode({ for key, job in module.platform.test_crons : key => job.function if job.function == "archive" }) == jsonencode({ archive-planner = "archive", project-delete = "archive", retention = "archive" }) && jsonencode({ for key, subscription in module.platform.test_subscriptions : key => subscription.function if subscription.function == "archive" }) == jsonencode({ archive_project = "archive" })
+    error_message = "The planner, project-delete and retention jobs and the archive.project subscription target the archive service."
   }
 `
     : "";

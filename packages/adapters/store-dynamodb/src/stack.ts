@@ -64,8 +64,8 @@ export const infra: InfraDescriptor<Config> = {
     // Project deletion (`ActiveStore.purge` and the mark, key revoke and tombstone writes) and
     // nothing else: reads and BatchWriteItem deletes under the key prefixes a project owns, four
     // named index queries, and PutItem under `PROJECT|`, `PROJECTSLUG|`, `KEY|` and `KEYID|`. No
-    // generic `write`, `delete` or `metadata-delete` is needed with it. TODO(project-delete slice
-    // 3): the requirement rows (`project-delete-scoped`) select it for the host role.
+    // generic `write`, `delete` or `metadata-delete` is needed with it. The `project-delete-scoped`
+    // requirement rows select it for the host role.
     "project-purge": { primary: out("policies", "project-purge", "primary") },
     // The store's durable KV facet (`KV|*` items): a delete scoped to them alone, so a role that
     // only removes durable KV entries does not hold the metadata deletes.

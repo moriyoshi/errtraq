@@ -8,5 +8,5 @@ output "project_id" {
 }
 output "policies" {
   value       = local.policies
-  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,write.primary,delete.primary,metadata-delete.primary; JSON binding documents ({ role, resource, condition? } lists) keyed by capability and resource purpose"
+  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,write.primary,delete.primary,metadata-delete.primary,project-purge.primary; JSON binding documents ({ role, resource, condition? } lists) keyed by capability and resource purpose"
 }

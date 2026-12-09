@@ -70,7 +70,12 @@ describe.each(["gcp-firestore", "gcp-cloudsql"] as const)("%s", (name) => {
       view.triggers
         .flatMap((trigger) => (trigger.kind === "cron" ? [trigger.name] : []))
         .sort(),
-    ).toEqual(["bundle-cleanup", "retention", "staged-recovery"]);
+    ).toEqual([
+      "bundle-cleanup",
+      "project-delete",
+      "retention",
+      "staged-recovery",
+    ]);
   });
 });
 describe("gcp-cloudsql bootstrap", () => {
@@ -253,6 +258,7 @@ describe("gcp-firestore-archive", () => {
         .sort(),
     ).toEqual([
       "archive:archive-planner",
+      "archive:project-delete",
       "archive:retention",
       "cron:bundle-cleanup",
       "cron:staged-recovery",
