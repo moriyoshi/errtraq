@@ -1119,3 +1119,22 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   ids cannot hold a space (`identifier-limits.ts`), and the one remaining free-form key query is the facet
   (`tagValues`) group-by, which the existing "stores keys as byte strings" test already covers with `"a"` vs `"a "`.
   Only a comment was added there; an event-id lookup test is impossible (the identifier rule rejects the trailing space).
+
+## 2026-12-10 — Real sentry-cli e2e with a JWT and the release app
+
+- sentry-cli 3.8.2 (published 2026-10-22), obtained with `mkdir -p .agents-workspace/tmp/sentry-cli && cd .agents-workspace/tmp/sentry-cli && npm install --prefix . --no-save @sentry/cli@3.8.2`; the arm64 binary is
+  `.agents-workspace/tmp/sentry-cli/node_modules/@sentry/cli-darwin/bin/sentry-cli` (the optional per-platform package;
+  `node_modules/.bin/sentry-cli` is the npm wrapper). Not added to the repo's package.json.
+- The existing API e2e (`sentry-cli.e2e.test.ts`, `ERRTRAQ_SENTRY_CLI` set) passed unchanged with the Errtraq JWT on
+  the first run: releases new, sourcemaps inject/upload (twice), finalize, deploys new, releases list, symbolication.
+  No product bug found, so nothing in packages/http or packages/core changed.
+- New describe "against the release app": `createReleaseApp` on its own loopback port with a `release:write`-only token
+  runs releases new, inject, upload, finalize and deploys new (bundle stored `active`, release finalized); a path outside
+  the release surface on that origin is 404; `createApiApp({ releaseElsewhere: true, releaseUrl })` makes
+  `sourcemaps upload` exit non-zero while `releases list` still works. The existing test has no bundle delete, so none
+  was added.
+- Finding: sentry-cli 3.8.2 does not surface the refusal's `detail` (even at `SENTRY_LOG_LEVEL=debug` the 404 body is
+  not logged); it prints "Release not found. Ensure that you configured the correct release...". The release URL named
+  in the 404 is therefore asserted with a direct `fetch` of the same token (POST releases), not from the CLI output. A
+  sentry-cli user pointed at the API origin sees a misleading message; the release URL only reaches them through docs or
+  the UI.

@@ -10,7 +10,7 @@ import {
   ConsumerService,
   WebCryptoIdGen,
 } from "@moriyoshi/errtraq-core";
-import { createApiApp } from "@moriyoshi/errtraq-http";
+import { createApiApp, createReleaseApp } from "@moriyoshi/errtraq-http";
 import {
   createTestAuth,
   FakeClock,
@@ -189,4 +189,163 @@ describe.skipIf(!cli)("sentry-cli against the API app", () => {
     expect(body).toContain("console.log('hi');");
     expect(body).toContain('"symbolicated":true');
   }
+});
+
+/**
+ * The `release` role: `createReleaseApp` on its own origin with a token that carries only
+ * `release:write` (a CI token), and an API app that refuses the same upload and names that origin.
+ */
+describe.skipIf(!cli)("sentry-cli against the release app", () => {
+  const store = new MemoryActiveStore();
+  const blobs = new MemoryBlobStore();
+  const servers: ReturnType<typeof serve>[] = [];
+  let dir: string;
+  let projectId: string;
+  let releaseEnv: Record<string, string>;
+  let apiEnv: Record<string, string>;
+  let releaseUrl: string;
+  let debugId: string;
+
+  const listen = async (app: {
+    fetch: Parameters<typeof serve>[0]["fetch"];
+  }) => {
+    const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+
+  beforeAll(async () => {
+    const clock = new FakeClock();
+    const boot = await bootstrapProject({
+      store,
+      kv: new MemoryKV(clock),
+      ids: new WebCryptoIdGen(),
+      orgSlug: "org",
+      projectSlug: "project",
+    });
+    projectId = boot.project.id;
+    const ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
+    const releaseToken = await ta.mint("org", ["release:write"]);
+    const apiToken = await ta.mint("org", ["event:read", "event:write"]);
+    const common = { store, clock, blobs, auth: ta.settings };
+    releaseUrl = await listen(createReleaseApp(common));
+    const apiOrigin = await listen(
+      createApiApp({ ...common, releaseElsewhere: true, releaseUrl }),
+    );
+    dir = await mkdtemp(join(tmpdir(), "errtraq-sentry-cli-release-"));
+    const base = {
+      PATH: process.env.PATH ?? "",
+      HOME: dir,
+      SENTRY_ORG: "org",
+      SENTRY_PROJECT: "project",
+      SENTRY_DISABLE_UPDATE_CHECK: "1",
+    };
+    releaseEnv = {
+      ...base,
+      SENTRY_URL: releaseUrl,
+      SENTRY_AUTH_TOKEN: releaseToken,
+    };
+    apiEnv = { ...base, SENTRY_URL: apiOrigin, SENTRY_AUTH_TOKEN: apiToken };
+    await mkdir(join(dir, "dist"));
+    await writeFile(
+      join(dir, "dist", "app.js"),
+      "console.log('hi');\n//# sourceMappingURL=app.js.map\n",
+    );
+    await writeFile(
+      join(dir, "dist", "app.js.map"),
+      JSON.stringify({
+        version: 3,
+        file: "app.js",
+        sources: ["src/app.ts"],
+        sourcesContent: ["console.log('hi');"],
+        names: [],
+        mappings: "AAAA",
+      }),
+    );
+  });
+  afterAll(async () => {
+    for (const server of servers) server.close();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+  const sentryWith = (env: Record<string, string>, ...args: string[]) =>
+    run(cli as string, args, { env, cwd: dir, timeout: 60_000 });
+
+  it("runs the release flow with a release:write-only token", async () => {
+    const sentry = (...args: string[]) => sentryWith(releaseEnv, ...args);
+    await sentry("releases", "new", "v1");
+    await sentry("sourcemaps", "inject", "dist");
+    const injected = await readFile(join(dir, "dist", "app.js"), "utf8");
+    debugId = /debugId=([0-9a-f-]{36})/.exec(injected)?.[1] as string;
+    expect(debugId).toBeTruthy();
+    await sentry("sourcemaps", "upload", "--release", "v1", "dist");
+    const bundle = await store.releases.findBundleByDebugId(
+      projectId as never,
+      debugId,
+    );
+    expect(bundle?.state).toBe("active");
+    await sentry("releases", "finalize", "v1");
+    await sentry("deploys", "new", "--release", "v1", "-e", "production");
+    expect(
+      (await store.releases.getReleaseByVersion(projectId as never, "v1"))
+        ?.finalizedAt,
+    ).toBeTruthy();
+  });
+
+  it("serves nothing but the release surface on the release origin", async () => {
+    const response = await fetch(
+      `${releaseUrl}/api/0/projects/org/project/issues/`,
+      { headers: { authorization: `Bearer ${releaseEnv.SENTRY_AUTH_TOKEN}` } },
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("refuses an upload on the API origin and names the release URL, reads still work", async () => {
+    await writeFile(
+      join(dir, "dist", "other.js"),
+      "console.log('other');\n//# sourceMappingURL=other.js.map\n",
+    );
+    await writeFile(
+      join(dir, "dist", "other.js.map"),
+      JSON.stringify({
+        version: 3,
+        file: "other.js",
+        sources: ["src/other.ts"],
+        sourcesContent: ["console.log('other');"],
+        names: [],
+        mappings: "AAAA",
+      }),
+    );
+    await sentryWith(apiEnv, "sourcemaps", "inject", "dist");
+    const failure = await sentryWith(
+      apiEnv,
+      "sourcemaps",
+      "upload",
+      "--release",
+      "v1",
+      "dist",
+    ).then(
+      () => undefined,
+      (error: { code?: number; stdout?: string; stderr?: string }) => error,
+    );
+    expect(failure).toBeDefined();
+    expect(failure?.code).not.toBe(0);
+    // sentry-cli (3.8.2) reports the 404 as "Release not found" and drops the body, so the
+    // naming of the release URL is checked on the wire with the same token.
+    const direct = await fetch(
+      `${apiEnv.SENTRY_URL}/api/0/organizations/org/releases/`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiEnv.SENTRY_AUTH_TOKEN}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ version: "v2", projects: ["project"] }),
+      },
+    );
+    expect(direct.status).toBe(404);
+    expect(JSON.stringify(await direct.json())).toContain(releaseUrl);
+    const listed = await sentryWith(apiEnv, "releases", "list");
+    expect(listed.stdout).toContain("v1");
+  });
 });
