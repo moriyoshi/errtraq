@@ -9,6 +9,7 @@ import {
   PROXY_HOSTNAMES_ENV,
   PUBLIC_API_URL_ENV,
   PUBLIC_INGEST_URL_ENV,
+  RELEASE_URL_ENV,
 } from "./stack.js";
 
 /** The Workers `env` object: strings (variables, secrets) and host objects (D1, R2, Queue bindings). */
@@ -116,20 +117,32 @@ export function cloudflareProxyHostnames(value: string | undefined): string[] {
 export function cloudflareApiOptions(env: Readonly<Record<string, string>>): {
   ingestUrl?: string;
   publicApiUrl?: string;
+  releaseUrl?: string;
   auth?: AuthSettings;
   cors?: { origins: string[] };
   proxyHostnames?: string[];
 } {
   const ingestUrl = cloudflareIngestUrl(env[PUBLIC_INGEST_URL_ENV]);
   const publicApiUrl = publicApiOrigin(env[PUBLIC_API_URL_ENV]);
+  const releaseUrl = publicApiOrigin(env[RELEASE_URL_ENV]);
   const auth = cloudflareAuthSettings(env[AUTH_CONFIG_ENV]);
   const cors = cloudflareApiCors(env[API_CORS_ORIGINS_ENV]);
   const proxyHostnames = cloudflareProxyHostnames(env[PROXY_HOSTNAMES_ENV]);
   return {
     ...(ingestUrl ? { ingestUrl } : {}),
     ...(publicApiUrl ? { publicApiUrl } : {}),
+    ...(releaseUrl ? { releaseUrl } : {}),
     ...(auth ? { auth } : {}),
     ...(cors ? { cors } : {}),
     ...(proxyHostnames.length ? { proxyHostnames } : {}),
   };
+}
+/** The settings of the release Worker: the sign-in settings only (no UI, no CORS, no proxy trust). */
+export function cloudflareReleaseOptions(
+  env: Readonly<Record<string, string>>,
+): {
+  auth?: AuthSettings;
+} {
+  const auth = cloudflareAuthSettings(env[AUTH_CONFIG_ENV]);
+  return auth ? { auth } : {};
 }

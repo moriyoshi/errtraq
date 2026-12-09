@@ -802,6 +802,246 @@ run "issuer_service_with_the_signing_key_binding" {
     error_message = "The issuer settings and the key version reach the issuer service only."
   }
 }
+# R2b: the release service is public (like ingest), has its own URL, never sits behind IAP and shares nothing.
+run "release_service_on_its_own_public_url" {
+  command = apply
+  variables {
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = false
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+      release = {
+        roles         = ["release"]
+        http          = ["release"]
+        public        = true
+        command       = ["node", "/app/release/index.mjs"]
+        memory_mb     = 1024
+        cpu           = 1
+        timeout_sec   = 120
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers     = {}
+    cron_triggers      = {}
+    release_public_url = "https://release.example.com"
+    auth_config        = { issuers = [{ issuer = "https://idp.example.com", audience = "errtraq" }], proxy = { preset = "google-iap" } }
+    iap                = { members = ["user:operator@example.com"] }
+  }
+  assert {
+    condition     = google_cloud_run_v2_service.function["release"].invoker_iam_disabled == true && google_cloud_run_v2_service.function["release"].iap_enabled == null && google_cloud_run_v2_service.function["api"].iap_enabled == true && output.release_url == "https://mock-service-abc123-ew.a.run.app" && jsonencode(sort(keys(google_cloud_run_v2_service_iam_member.iap_invoker))) == jsonencode(["api"])
+    error_message = "The release service is public through invoker_iam_disabled, outside IAP (which guards the API service only), and has its own URL."
+  }
+  assert {
+    condition = (
+      one([for env in google_cloud_run_v2_service.function["api"].template[0].containers[0].env : env.value if env.name == "ERRTRAQ_RELEASE_URL"]) == "https://release.example.com" &&
+      length([for env in google_cloud_run_v2_service.function["release"].template[0].containers[0].env : env.name if env.name == "ERRTRAQ_RELEASE_URL"]) == 0
+    )
+    error_message = "Only the API service receives the release origin."
+  }
+  assert {
+    condition     = alltrue([for id in ["api", "release"] : length([for env in google_cloud_run_v2_service.function[id].template[0].containers[0].env : env.name if env.name == "ERRTRAQ_AUTH_CONFIG"]) == 1])
+    error_message = "The release service authenticates callers with the same sign-in settings as the API."
+  }
+  assert {
+    condition     = google_cloud_run_v2_service.function["release"].template[0].timeout == "120s" && google_cloud_run_v2_service.function["release"].template[0].containers[0].resources[0].limits.memory == "1024Mi"
+    error_message = "The release service carries the sizing the stack gives it."
+  }
+}
+run "release_url_is_empty_without_the_role" {
+  command = plan
+  variables {
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = true
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = output.release_url == ""
+    error_message = "release_url is empty without a release service."
+  }
+}
+run "reject_a_private_release" {
+  command = plan
+  variables {
+    functions = {
+      release = {
+        roles         = ["release"]
+        http          = ["release"]
+        public        = false
+        command       = ["node", "/app/release/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "reject_a_grouped_release" {
+  command = plan
+  variables {
+    functions = {
+      shared = {
+        roles         = ["api", "release"]
+        http          = ["api", "release"]
+        public        = true
+        command       = ["node", "/app/shared/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "reject_a_release_sharing_a_service_with_another_role" {
+  command = plan
+  variables {
+    functions = {
+      shared = {
+        roles         = ["consumer", "release"]
+        http          = ["release"]
+        public        = true
+        command       = ["node", "/app/shared/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "reject_a_release_without_its_url" {
+  command = plan
+  variables {
+    functions = {
+      release = {
+        roles         = ["release"]
+        http          = []
+        public        = false
+        command       = ["node", "/app/release/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.functions]
+}
+run "reject_a_release_public_url_with_a_path" {
+  command = plan
+  variables {
+    functions = {
+      api = {
+        roles         = ["api"]
+        http          = ["api"]
+        public        = true
+        command       = ["node", "/app/api/index.mjs"]
+        memory_mb     = 512
+        cpu           = 1
+        timeout_sec   = 30
+        concurrency   = 80
+        min_instances = 0
+        max_instances = 20
+        ingress       = "all"
+        vpc_egress    = "private-ranges-only"
+        environment   = {}
+        secrets       = {}
+        policies      = []
+        secret_reads  = []
+      }
+    }
+    queue_triggers     = {}
+    cron_triggers      = {}
+    release_public_url = "https://release.example.com/path"
+  }
+  expect_failures = [var.release_public_url]
+}
 run "reject_a_key_ring_wide_binding" {
   command = plan
   variables {

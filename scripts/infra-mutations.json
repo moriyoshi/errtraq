@@ -3244,8 +3244,8 @@
     "provider": "cloudflare",
     "module": "worker-app",
     "file": "main.tf",
-    "find": "contains(fn.http, \"api\") ? merge(local.auth_vars, local.cors_vars) : {}",
-    "replace": "merge(local.auth_vars, local.cors_vars)"
+    "find": "contains(fn.http, \"api\") ? merge(local.auth_vars, local.cors_vars, local.release_url_vars) : {}",
+    "replace": "merge(local.auth_vars, local.cors_vars, local.release_url_vars)"
   },
   {
     "id": "cf-worker-drop-ui-hash",
@@ -3785,8 +3785,48 @@
     "provider": "google",
     "module": "cloud-run-app",
     "file": "outputs.tf",
-    "find": "for role in [\"ingest\", \"api\", \"issuer\", \"bootstrap\"] : role",
-    "replace": "for role in [\"ingest\", \"api\", \"bootstrap\"] : role"
+    "find": "for role in [\"ingest\", \"api\", \"issuer\", \"release\", \"bootstrap\"] : role",
+    "replace": "for role in [\"ingest\", \"api\", \"release\", \"bootstrap\"] : role"
+  },
+  {
+    "id": "run-release-private-allowed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "contains(fn.http, \"release\") && fn.public))",
+    "replace": "contains(fn.http, \"release\")))"
+  },
+  {
+    "id": "run-release-grouping-allowed",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "variables.tf",
+    "find": "(!contains(fn.roles, \"release\") || (length(fn.roles) == 1 && length(fn.http) == 1 &&",
+    "replace": "(!contains(fn.roles, \"release\") || (length(fn.http) == 1 &&"
+  },
+  {
+    "id": "run-release-url-not-delivered",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "var.release_public_url != null ? { ERRTRAQ_RELEASE_URL = var.release_public_url } : {},",
+    "replace": "{},"
+  },
+  {
+    "id": "run-release-auth-config-dropped",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "contains(fn.http, \"release\") && local.auth_config_json != null ?",
+    "replace": "false ?"
+  },
+  {
+    "id": "run-release-behind-iap",
+    "provider": "google",
+    "module": "cloud-run-app",
+    "file": "main.tf",
+    "find": "if contains(fn.http, \"api\") })\n  iap_agent",
+    "replace": "if contains(fn.http, \"api\") || contains(fn.http, \"release\") })\n  iap_agent"
   },
   {
     "id": "run-issuer-config-optional",
@@ -3910,6 +3950,24 @@
     "provider": "google",
     "root": "gcp-fs-issuer",
     "operation": "gcp-issuer-key-version-to-api"
+  },
+  {
+    "id": "gcp-root-release-blob-write-to-api",
+    "provider": "google",
+    "root": "gcp-fs-release",
+    "operation": "gcp-release-blob-write-to-api"
+  },
+  {
+    "id": "gcp-root-release-drop-blob-write",
+    "provider": "google",
+    "root": "gcp-fs-release",
+    "operation": "gcp-release-drop-blob-write"
+  },
+  {
+    "id": "gcp-root-release-private",
+    "provider": "google",
+    "root": "gcp-fs-release",
+    "operation": "gcp-release-private"
   },
   {
     "id": "gcp-root-issuer-private",

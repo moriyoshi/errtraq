@@ -6,11 +6,16 @@
 {{- $ingestWorkload := "" }}
 {{- $apiWorkload := "" }}
 {{- $issuerWorkload := "" }}
+{{- $releaseWorkload := "" }}
 {{- range $name, $w := .Values.workloads }}
 {{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
 {{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
 {{- if has "issuer" $w.http }}{{ $issuerWorkload = $name }}{{ end }}
+{{- if has "release" $w.http }}{{ $releaseWorkload = $name }}{{ end }}
 {{- end }}
+{{- /* The release role has an origin of its own (sentry-cli takes a root base URL only). */}}
+{{- if and $releaseWorkload (not $hosts.release) }}{{ fail "exposure.hosts.release is required: the release workload is exposed on its own host" }}{{ end }}
+{{- if and $releaseWorkload (or (eq (toString $hosts.release) (toString $hosts.api)) (eq (toString $hosts.release) (toString $hosts.ingest)) (eq (toString $hosts.release) (toString $hosts.issuer))) }}{{ fail "exposure.hosts.release must differ from the other hosts" }}{{ end }}
 {{- /* The token issuer is the audience of client assertions, so it has an origin of its own. */}}
 {{- if and $issuerWorkload (not $hosts.issuer) }}{{ fail "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" }}{{ end }}
 {{- if and $issuerWorkload (or (eq (toString $hosts.issuer) (toString $hosts.api)) (eq (toString $hosts.issuer) (toString $hosts.ingest))) }}{{ fail "exposure.hosts.issuer must differ from the ingest and API hosts" }}{{ end }}
@@ -108,5 +113,29 @@ spec:
       backendRefs:
         - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
           port: {{ (index $root.Values.workloads $issuerWorkload).port }}
+{{- end }}
+{{- if $releaseWorkload }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "errtraq.fullname" $root }}-release
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+spec:
+  parentRefs:
+    {{- toYaml (required "exposure.parentRefs is required for the Gateway API" $e.parentRefs) | nindent 4 }}
+  hostnames:
+    - {{ $hosts.release }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "errtraq.workloadName" (dict "root" $root "name" $releaseWorkload) }}
+          port: {{ (index $root.Values.workloads $releaseWorkload).port }}
 {{- end }}
 {{- end }}

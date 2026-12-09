@@ -22,7 +22,7 @@ helm upgrade --install errtraq infra/helm/errtraq --namespace errtraq --create-n
 | CronJob | `cronJobs.<name>` | `concurrencyPolicy: Forbid`, runs `<bundle> --job <name>` |
 | Job (hook) | `bootstrap` | `pre-install`, `pre-upgrade`, deleted on success (an ordinary Job on the install of a release with the quick-start subcharts); the only pod with the bootstrap role's secrets |
 | NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required; with `networkPolicy.egress.enabled`, DNS for all, `egress.to` for every workload except the issuer, and `networkPolicy.issuerEgress.to` for the issuer alone |
-| Ingress or HTTPRoute | release | `exposure.kind`; the chart installs no controller, class or Gateway; the issuer workload (role `issuer`) is routed on its own host `exposure.hosts.issuer` |
+| Ingress or HTTPRoute | release | `exposure.kind`; the chart installs no controller, class or Gateway; the issuer workload (role `issuer`) is routed on its own host `exposure.hosts.issuer`; the release workload (role `release`, sentry-cli uploads) on its own host `exposure.hosts.release`, at the root (sentry-cli takes a base URL without a path) |
 | Secret | release | only with `secrets.mode: inline` outside production |
 
 Secrets are `secretKeyRef` entries into the workloads that hold them (`workloads.<id>.secrets`), read from the Secret

@@ -33,6 +33,7 @@
     "bootstrap_url": "string",
     "ingest_url": "string",
     "issuer_url": "string",
+    "release_url": "string",
     "script_names": {
       "api": "string",
       "bootstrap": "string",

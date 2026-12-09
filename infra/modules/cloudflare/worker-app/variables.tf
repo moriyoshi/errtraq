@@ -100,6 +100,17 @@ variable "functions" {
   }
   validation {
     condition = alltrue([for id, fn in var.functions :
+      # The release role (R2b) is its own Worker on its own route, outside Cloudflare Access: CI authenticates with a Bearer token.
+      !contains(fn.roles, "release") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "release") && fn.exposure.kind != "none")
+    ])
+    error_message = "The release Worker serves the release role alone, over HTTP, on a route of its own (workers_dev or custom_domain)."
+  }
+  validation {
+    condition     = length([for fn in values(var.functions) : fn if contains(fn.http, "release")]) <= 1
+    error_message = "At most one Worker may serve the release role."
+  }
+  validation {
+    condition = alltrue([for id, fn in var.functions :
       !contains(fn.roles, "bootstrap") || (contains(fn.secret_names, "ERRTRAQ_BOOTSTRAP_TOKEN") && length(fn.http) == 0)
     ])
     error_message = "The bootstrap Worker serves no ingest or API role and needs the ERRTRAQ_BOOTSTRAP_TOKEN secret."

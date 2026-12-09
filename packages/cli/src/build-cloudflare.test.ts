@@ -17,6 +17,7 @@ import loaded from "../../../stacks/cloudflare.js";
 import bootstrap from "../../../stacks/cloudflare-bootstrap.js";
 import hyperdriveStack from "../../../stacks/cloudflare-hyperdrive.js";
 import issuerStack from "../../../stacks/cloudflare-issuer.js";
+import releaseStack from "../../../stacks/cloudflare-release.js";
 import uiStack from "../../../stacks/cloudflare-ui.js";
 import { buildStack } from "./build.js";
 import { generateInfra } from "./infra.js";
@@ -147,6 +148,33 @@ describe("Cloudflare build", () => {
       // Only the issuer Worker's plan names the signer's secret binding.
       expect(other, id).not.toContain("ERRTRAQ_SIGNER_JWK");
     }
+  }, 60000);
+  it("builds the release Worker with createReleaseApp's inputs and the API with releaseElsewhere (R2b)", async () => {
+    const output = resolve(temp, "cf-release");
+    const manifest = await buildStack(
+      releaseStack,
+      repo,
+      output,
+      resolve(repo, "stacks/cloudflare-release.ts"),
+    );
+    expect(Object.keys(manifest.artifacts).sort()).toEqual([
+      "api",
+      "consumer",
+      "cron",
+      "ingest",
+      "release",
+    ]);
+    const bundle = await readFile(resolve(output, "release/index.mjs"), "utf8");
+    expect(bundle).not.toMatch(/from\s*"node:/);
+    expect(bundle).toContain("ERRTRAQ_STORE_D1");
+    expect(bundle).toContain("ERRTRAQ_BLOB_R2");
+    expect(bundle).toMatch(/roles:\["release"\],http:\["release"\]/);
+    // The plan of every Worker records that the stack deploys the role, so the API refuses writes.
+    expect(bundle).toMatch(/release:(!0|true)/);
+    const api = await readFile(resolve(output, "api/index.mjs"), "utf8");
+    expect(api).toMatch(/release:(!0|true)/);
+    expect(api).toMatch(/roles:\["api"\],http:\["api"\]/);
+    expect(containsLocalPath(bundle, repo)).toBe(false);
   }, 60000);
   it("generates Terraform that uploads each bundle by its relative path", async () => {
     const build = resolve(temp, "cf-infra-build");

@@ -349,7 +349,8 @@
           "properties": {
             "ingest": { "type": "string" },
             "api": { "type": "string" },
-            "issuer": { "type": "string" }
+            "issuer": { "type": "string" },
+            "release": { "type": "string" }
           }
         },
         "parentRefs": { "type": "array", "items": { "type": "object" } },

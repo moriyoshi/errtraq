@@ -1,6 +1,6 @@
 locals {
   role_urls = {
-    for role in ["ingest", "api", "issuer", "bootstrap"] : role => one([
+    for role in ["ingest", "api", "issuer", "release", "bootstrap"] : role => one([
       for id, fn in var.functions : google_cloud_run_v2_service.function[id].uri if contains(role == "bootstrap" ? fn.roles : fn.http, role)
     ])
   }
@@ -20,6 +20,10 @@ output "web_url" {
 output "issuer_url" {
   value       = local.role_urls["issuer"] == null ? "" : local.role_urls["issuer"]
   description = "errtraq-type=string; errtraq-keys=; Public token issuer service URL, empty without an issuer function"
+}
+output "release_url" {
+  value       = local.role_urls["release"] == null ? "" : local.role_urls["release"]
+  description = "errtraq-type=string; errtraq-keys=; Public release service URL (sentry-cli's SENTRY_URL), empty without a release function"
 }
 output "bootstrap_url" {
   value       = local.role_urls["bootstrap"] == null ? "" : local.role_urls["bootstrap"]

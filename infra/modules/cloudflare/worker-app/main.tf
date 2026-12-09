@@ -13,9 +13,14 @@ locals {
   ingest_urls    = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "ingest") && local.urls[id] != ""]
   api_urls       = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "api") && local.urls[id] != ""]
   issuer_urls    = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "issuer") && local.urls[id] != ""]
+  release_urls   = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].http, "release") && local.urls[id] != ""]
   bootstrap_urls = [for id in sort(keys(var.functions)) : local.urls[id] if contains(var.functions[id].roles, "bootstrap") && local.urls[id] != ""]
-  # The sign-in settings and the browser origins reach only the Workers that serve the API.
-  auth_vars = var.auth_config == null ? {} : { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) }
+  # The sign-in settings reach the Workers that serve the API or the release surface; the browser
+  # origins reach the API only. The release origin is derived from the release Worker's own route
+  # (a script name and a hostname, never an attribute of its resource), so the API's variable
+  # creates no dependency cycle; it tells the API where to send a refused release write.
+  release_url_vars = length(local.release_urls) > 0 ? { ERRTRAQ_RELEASE_URL = local.release_urls[0] } : {}
+  auth_vars        = var.auth_config == null ? {} : { ERRTRAQ_AUTH_CONFIG = jsonencode(var.auth_config) }
   # The issuer settings reach only the Worker that has the issuer role.
   issuer_vars = var.issuer_config == null ? {} : { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) }
   cors_vars   = var.api_cors_origins == null ? {} : { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) }
@@ -36,7 +41,8 @@ locals {
   vars = {
     for id, fn in var.functions : id => merge(
       fn.vars,
-      contains(fn.http, "api") ? merge(local.auth_vars, local.cors_vars) : {},
+      contains(fn.http, "api") ? merge(local.auth_vars, local.cors_vars, local.release_url_vars) : {},
+      contains(fn.http, "release") && !contains(fn.http, "api") ? local.auth_vars : {},
       contains(fn.roles, "issuer") ? local.issuer_vars : {},
       lookup(local.ui_vars, id, {}),
     )

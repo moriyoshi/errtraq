@@ -350,6 +350,92 @@ run "rejects_an_issuer_worker_without_settings" {
   }
   expect_failures = [var.issuer_config]
 }
+run "the_release_worker_has_its_own_route_and_the_api_learns_its_origin" {
+  command = apply
+  variables {
+    auth_config = {
+      issuers = [{ preset = "errtraq", issuer = "errtraq:example", jwks = { keys = [] } }]
+    }
+    api_cors_origins = ["https://ui.example.com"]
+    functions = {
+      api     = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "custom_domain", hostname = "api.example.com", zone_id = "fedcba9876543210fedcba9876543210" }, r2 = { ERRTRAQ_BLOB_R2 = "example-blob" } }
+      release = { roles = ["release"], http = ["release"], artifact = "tests/index.mjs", cpu_ms = 60000, exposure = { kind = "custom_domain", hostname = "release.example.com", zone_id = "fedcba9876543210fedcba9876543210" }, d1 = { ERRTRAQ_STORE_D1 = "11111111-1111-1111-1111-111111111111" }, r2 = { ERRTRAQ_BLOB_R2 = "example-blob" } }
+    }
+  }
+  assert {
+    condition     = output.release_url == "https://release.example.com" && output.api_url == "https://api.example.com"
+    error_message = "The release Worker has its own URL."
+  }
+  assert {
+    condition     = one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_RELEASE_URL"]).text == "https://release.example.com" && length([for binding in cloudflare_workers_script.function["release"].bindings : binding if binding.name == "ERRTRAQ_RELEASE_URL"]) == 0
+    error_message = "The API Worker learns the release origin from the module; the release Worker does not need it."
+  }
+  assert {
+    condition     = length([for binding in cloudflare_workers_script.function["release"].bindings : binding if binding.name == "ERRTRAQ_AUTH_CONFIG"]) == 1 && length([for binding in cloudflare_workers_script.function["release"].bindings : binding if binding.name == "ERRTRAQ_API_CORS_ORIGINS"]) == 0
+    error_message = "The release Worker gets the sign-in settings but no browser origins."
+  }
+  assert {
+    condition     = cloudflare_workers_script.function["release"].limits.cpu_ms == 60000 && length(cloudflare_workers_custom_domain.function) == 2 && cloudflare_workers_custom_domain.function["release"].hostname == "release.example.com" && cloudflare_workers_custom_domain.function["release"].service == "example-release"
+    error_message = "The release script carries its limits and its custom domain."
+  }
+  assert {
+    condition     = length(cloudflare_workers_script.function["release"].bindings) == length([for binding in cloudflare_workers_script.function["release"].bindings : binding if contains(["plain_text", "d1", "r2_bucket"], binding.type)])
+    error_message = "The release Worker has variables and D1 and R2 bindings only."
+  }
+}
+run "the_release_origin_follows_a_workers_dev_route" {
+  command = apply
+  variables {
+    functions = {
+      api     = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+      release = { roles = ["release"], http = ["release"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  assert {
+    condition     = output.release_url == "https://example-release.operator.workers.dev" && one([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_RELEASE_URL"]).text == "https://example-release.operator.workers.dev"
+    error_message = "A workers.dev release route yields the script's address."
+  }
+}
+run "no_release_role_means_an_empty_url_and_no_variable" {
+  command = apply
+  variables {
+    functions = {
+      api = { roles = ["api"], http = ["api"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  assert {
+    condition     = output.release_url == "" && length([for binding in cloudflare_workers_script.function["api"].bindings : binding if binding.name == "ERRTRAQ_RELEASE_URL"]) == 0
+    error_message = "Without the role there is no release URL and the API gets no variable."
+  }
+}
+run "rejects_a_release_worker_that_shares_a_script" {
+  command = plan
+  variables {
+    functions = {
+      shared = { roles = ["api", "release"], http = ["api", "release"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_a_release_worker_without_a_route" {
+  command = plan
+  variables {
+    functions = {
+      release = { roles = ["release"], http = ["release"], artifact = "tests/index.mjs", exposure = { kind = "none" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+run "rejects_two_release_workers" {
+  command = plan
+  variables {
+    functions = {
+      one = { roles = ["release"], http = ["release"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+      two = { roles = ["release"], http = ["release"], artifact = "tests/index.mjs", exposure = { kind = "workers_dev", subdomain = "operator" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
 run "the_api_worker_serves_the_ui_as_static_assets" {
   command = apply
   variables {

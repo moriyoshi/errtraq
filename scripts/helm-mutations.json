@@ -272,5 +272,12 @@
     "find": "{{- else -}}{{- with $envs }}{{ toYaml . }}",
     "replace": "{{- else -}}{{- with $root.Values.extraEnv }}{{ toYaml . }}",
     "fixture": "extra-volumes"
+  },
+  {
+    "name": "release-routed-on-api-host",
+    "file": "templates/ingress.yaml",
+    "fixture": "release",
+    "find": "    - host: {{ $hosts.release }}",
+    "replace": "    - host: {{ $hosts.api }}"
   }
 ]

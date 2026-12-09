@@ -533,3 +533,102 @@ describe("erasure by subject (M4k3)", () => {
     expect(statsSweep).toHaveBeenCalled();
   });
 });
+
+describe("release role (R2b)", () => {
+  it("serves the release surface and whoami from the release service and nothing else", async () => {
+    const store = new MemoryActiveStore();
+    const blob = new MemoryBlobStore();
+    await bootstrapProject({
+      store,
+      kv: new MemoryKV(),
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "web",
+    });
+    const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
+    const headers = {
+      ...(await ta.headers("org", ["release:write", "event:read"])),
+      "content-type": "application/json",
+    };
+    const send = (
+      handler: (request: Request) => Promise<Response>,
+      method: string,
+      path: string,
+      body?: unknown,
+    ) =>
+      handler(
+        new Request(`https://service.test${path}`, {
+          method,
+          headers,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      );
+    const release = createHandler({
+      roles: ["release"],
+      http: ["release"],
+      auth: ta.settings,
+      adapters: { store, blob },
+    });
+    expect((await send(release, "GET", "/api/0/")).status).toBe(200);
+    // No ingest, no UI and no other API route answers on this origin.
+    expect(
+      (await send(release, "GET", "/api/0/projects/org/web/keys/")).status,
+    ).toBe(404);
+    expect((await send(release, "POST", "/api/1/envelope/", {})).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await send(release, "POST", "/api/0/organizations/org/releases/", {
+          version: "1.0.0",
+          projects: ["web"],
+        })
+      ).status,
+    ).toBe(201);
+    expect(() =>
+      createHandler({ roles: ["release"], http: ["release"], adapters: {} }),
+    ).toThrow("Release adapters are missing");
+    // The API names the release origin for writes and keeps the reads.
+    const apiOptions = {
+      roles: ["api" as const],
+      http: ["api" as const],
+      auth: ta.settings,
+      adapters: { store, blob },
+    };
+    const api = createHandler({
+      ...apiOptions,
+      releaseUrl: "https://release.example.test",
+    });
+    const refused = await send(
+      api,
+      "POST",
+      "/api/0/organizations/org/releases/",
+      { version: "1.0.1", projects: ["web"] },
+    );
+    expect(refused.status).toBe(404);
+    expect(await refused.text()).toContain("https://release.example.test");
+    expect(
+      (await send(api, "GET", "/api/0/organizations/org/releases/")).status,
+    ).toBe(200);
+    // The stack deploys the role but no URL is known: still refused.
+    const unnamed = createHandler({ ...apiOptions, releaseElsewhere: true });
+    expect(
+      (
+        await send(unnamed, "POST", "/api/0/organizations/org/releases/", {
+          version: "1.0.2",
+          projects: ["web"],
+        })
+      ).status,
+    ).toBe(404);
+    // Without the role the API serves the surface itself.
+    const plain = createHandler(apiOptions);
+    expect(
+      (
+        await send(plain, "POST", "/api/0/organizations/org/releases/", {
+          version: "1.0.3",
+          projects: ["web"],
+        })
+      ).status,
+    ).toBe(201);
+  });
+});

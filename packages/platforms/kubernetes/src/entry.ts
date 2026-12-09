@@ -183,7 +183,9 @@ async function build(
         });
       }
       const api =
-        options.http.includes("api") || options.roles.includes("notifier");
+        options.http.includes("api") ||
+        options.http.includes("release") ||
+        options.roles.includes("notifier");
       return createRoleRuntime({
         roles: options.roles,
         http: options.http,
@@ -206,6 +208,11 @@ async function build(
           : { invocationTimeoutMs: options.timeoutMs }),
         logger,
         ...(api ? await kubernetesApiOptions(environment) : {}),
+        // R2b: with the role deployed, the API workload refuses release-surface writes (it holds
+        // no bundle blob write grant where the platform enforces one).
+        ...(options.http.includes("api") && options.plan.release === true
+          ? { releaseElsewhere: true }
+          : {}),
       });
     },
   };

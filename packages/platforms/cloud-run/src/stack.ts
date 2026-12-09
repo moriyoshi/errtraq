@@ -44,6 +44,13 @@ export const BOOTSTRAP_SECRET_ENV = "ERRTRAQ_BOOTSTRAP_SECRET_NAME";
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
 export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
+/** Delivered to the API service: the origin of the `release` role (R2b), named in its refusals. */
+export const RELEASE_URL_ENV = "ERRTRAQ_RELEASE_URL";
+/**
+ * Defaults of the release role: assembling a bundle reads up to 32 MiB of chunks, concatenates
+ * them and writes the result, so it gets more time and memory than the API's 30 s and 512 MB.
+ */
+export const RELEASE_ROLE_DEFAULTS = { timeoutSec: 120, memoryMb: 1024 };
 /** JSON array of exact origins; the application adds the CORS headers (Cloud Run has no URL-level CORS). */
 export const API_CORS_ORIGINS_ENV = "ERRTRAQ_API_CORS_ORIGINS";
 /** Directory of the built UI inside the image; `errtraq build` copies the UI there. */
@@ -113,6 +120,7 @@ const role = z.enum([
   "notifier",
   "bootstrap",
   "issuer",
+  "release",
 ]);
 /**
  * An IAM member that may invoke the bootstrap service. Only named principals: `allUsers` and
@@ -222,7 +230,7 @@ export const configSchema = z
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
     http: z
-      .array(z.enum(["ingest", "api", "issuer"]))
+      .array(z.enum(["ingest", "api", "issuer", "release"]))
       .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     /** Container image of every function (built by `errtraq build`, pushed by the operator, D12). */
@@ -286,6 +294,16 @@ export const configSchema = z
      * are never trusted for this. Absent, the request URL is used. A literal or a stack variable.
      */
     publicApiUrl: configReference(apiPublicOrigin).optional(),
+    /**
+     * The origin of the `release` role (`https://release.example.com`), delivered to the API so it
+     * answers a release-surface write with a 404 naming it. Only the operator can supply it, a
+     * literal or a stack variable (a custom domain, or the release service URL once the first
+     * apply has printed `release_url`): the service resource that holds the API's environment
+     * would reference itself through the release service's `uri` (a Terraform cycle). Absent, the
+     * API still refuses those writes (it holds no blob write grant) without naming a URL. Invalid
+     * without the `release` role.
+     */
+    releaseUrl: configReference(apiPublicOrigin).optional(),
     /**
      * Origins allowed to call the API from a browser when the UI is hosted elsewhere. The
      * application adds the CORS headers to `/api/0/*` only (Cloud Run has no URL-level CORS). It
@@ -410,6 +428,22 @@ export const configSchema = z
           "iap applies to the API service only; the issuer service is public (clients authenticate with private_key_jwt)",
       });
   })
+  .superRefine((config, ctx) => {
+    const release = config.roles.includes("release");
+    if (config.releaseUrl !== undefined && !release)
+      ctx.addIssue({
+        code: "custom",
+        message: "releaseUrl is invalid without the release role",
+        path: ["releaseUrl"],
+      });
+    // CI reaches the service from outside the project's network.
+    if (release && config.settings.release?.ingress === "internal")
+      ctx.addIssue({
+        code: "custom",
+        message:
+          'The release service must be reachable by CI (ingress "all" or "internal-and-cloud-load-balancing"), not "internal"',
+      });
+  })
   .refine(
     (config) =>
       config.roles.includes("bootstrap") ===
@@ -505,12 +539,17 @@ export const configSchema = z
       ...(config.roles.includes("issuer")
         ? { issuer: { ...ISSUER_ROLE_DEFAULTS, ...config.settings.issuer } }
         : {}),
+      ...(config.roles.includes("release")
+        ? { release: { ...RELEASE_ROLE_DEFAULTS, ...config.settings.release } }
+        : {}),
     },
-    // The issuer role always has its own origin.
-    http:
-      config.roles.includes("issuer") && !config.http.includes("issuer")
-        ? [...config.http, "issuer" as const]
-        : config.http,
+    // The issuer and release roles always have their own origin.
+    http: [
+      ...config.http,
+      ...(["issuer", "release"] as const).filter(
+        (role) => config.roles.includes(role) && !config.http.includes(role),
+      ),
+    ],
   }));
 export type Config = z.input<typeof configSchema>;
 type Resolved = z.output<typeof configSchema>;
@@ -550,6 +589,7 @@ export const manifest: PlatformManifest = {
     logLevel: "string",
     publicIngestUrl: "string",
     publicApiUrl: "string",
+    releaseUrl: "string",
     "ui.publicUrl": "string",
     "oidc.issuer": "string",
     "oidc.audience": "string",
@@ -581,6 +621,8 @@ export const manifest: PlatformManifest = {
   supportsAlerts: true,
   // TI-c: the `issuer` role is a service of its own on its own URL.
   supportsIssuer: true,
+  // R2b: the `release` role is a service of its own on its own public URL.
+  supportsRelease: true,
   reservedBindings: [
     "PORT",
     "ERRTRAQ_HOST",
@@ -599,6 +641,7 @@ export const manifest: PlatformManifest = {
     PUBLIC_API_URL_ENV,
     PUBLIC_INGEST_URL_ENV,
     AUTH_CONFIG_ENV,
+    RELEASE_URL_ENV,
     ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
     UI_DIR_ENV,
@@ -671,6 +714,12 @@ function assertEnvironmentFits(
       : []),
     ...(config.publicApiUrl
       ? ([[PUBLIC_API_URL_ENV, valueBytes(config.publicApiUrl)]] as [
+          string,
+          number,
+        ][])
+      : []),
+    ...(config.releaseUrl
+      ? ([[RELEASE_URL_ENV, valueBytes(config.releaseUrl)]] as [
           string,
           number,
         ][])
@@ -829,6 +878,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       api_url: "string",
       web_url: "string",
       issuer_url: "string",
+      release_url: "string",
       bootstrap_url: "string",
       service_account_emails: { map: "string" },
     },
@@ -876,6 +926,14 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       (issuerFunction.roles.length !== 1 || issuerFunction === apiFunction)
     )
       throw new Error("The issuer role needs a service of its own");
+    const releaseFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("release"),
+    );
+    if (
+      releaseFunction &&
+      (releaseFunction.roles.length !== 1 || releaseFunction === apiFunction)
+    )
+      throw new Error("The release role needs a service of its own");
     const cloudSql = deployment.functions.some((fn) =>
       fn.envBindings.some(
         (item) =>
@@ -899,6 +957,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       ...(config.publicIngestUrl
         ? { ingest_public_url: config.publicIngestUrl }
         : {}),
+      ...(config.releaseUrl ? { release_public_url: config.releaseUrl } : {}),
       ...(config.apiCorsOrigins
         ? { api_cors_origins: config.apiCorsOrigins }
         : {}),

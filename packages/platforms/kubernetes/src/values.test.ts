@@ -7,6 +7,7 @@ import kubernetesStack from "../../../../stacks/kubernetes.ts";
 import archiveStack from "../../../../stacks/kubernetes-archive.ts";
 import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
 import mysqlStack from "../../../../stacks/kubernetes-mysql.ts";
+import releaseStack from "../../../../stacks/kubernetes-release.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
 import { generateKubernetes, kubernetesValues } from "./values.js";
 import { toYaml } from "./yaml.js";
@@ -52,6 +53,18 @@ describe("values generator", () => {
     await expect(files["README.md"]).toMatchFileSnapshot(
       "__snapshots__/issuer.README.md",
     );
+  });
+  it("matches the golden values of the stack with the release role (R2b)", async () => {
+    const { files } = generateKubernetes(resolveStack(releaseStack), {
+      imageDigest: digest,
+    });
+    await expect(files["values.generated.yaml"]).toMatchFileSnapshot(
+      `${fixtures}/generated-release.values.yaml`,
+    );
+    await expect(files["README.md"]).toMatchFileSnapshot(
+      "__snapshots__/release.README.md",
+    );
+    expect(files["README.md"]).toContain("not split on Kubernetes");
   });
   it("matches the golden values of the stack with the archive role (K-D6)", async () => {
     const { files } = generateKubernetes(resolveStack(archiveStack), {

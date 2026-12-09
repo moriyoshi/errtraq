@@ -43,6 +43,17 @@ describe("Cloud Run API options from the environment", () => {
   it("is empty without settings", async () => {
     expect(await cloudRunApiOptions({})).toEqual({});
   });
+  it("parses the release origin and refuses one with a path", async () => {
+    expect(
+      await cloudRunApiOptions({
+        ERRTRAQ_RELEASE_URL: "https://release.example.test",
+      }),
+    ).toEqual({ releaseUrl: "https://release.example.test" });
+    expect(await cloudRunApiOptions({ ERRTRAQ_RELEASE_URL: "" })).toEqual({});
+    await expect(
+      cloudRunApiOptions({ ERRTRAQ_RELEASE_URL: "https://x.test/path" }),
+    ).rejects.toThrow();
+  });
   it("parses what the module delivers", async () => {
     const options = await cloudRunApiOptions({
       ERRTRAQ_PUBLIC_INGEST_URL: "https://ingest.example.com",

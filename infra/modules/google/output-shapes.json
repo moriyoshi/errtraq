@@ -8,6 +8,7 @@
     "bootstrap_url": "string",
     "ingest_url": "string",
     "issuer_url": "string",
+    "release_url": "string",
     "service_account_emails": {
       "api": "string",
       "bootstrap": "string",

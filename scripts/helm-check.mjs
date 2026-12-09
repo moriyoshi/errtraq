@@ -114,6 +114,23 @@ const fixtures = [
     ],
     production: true,
   },
+  // The release role (R2b): its own Deployment, Service and host, outside the API's origin.
+  {
+    name: "release",
+    files: ["generated-release", "overlay-production"],
+    production: true,
+    roleUsers: "POSTGRES",
+  },
+  {
+    name: "release-gateway",
+    files: [
+      "generated-release",
+      "overlay-production",
+      "overlay-release-gateway",
+    ],
+    production: true,
+    roleUsers: "POSTGRES",
+  },
   // The archive role (K-D6): its own Deployment and CronJobs on the archive image, a cloud identity
   // (IRSA here) on its ServiceAccount and the API's, no static credential anywhere for it.
   {
@@ -229,6 +246,24 @@ const negatives = [
       "negative/issuer-tls-two-cas",
     ],
     expect: "secretName or configMapName, not both",
+  },
+  {
+    name: "release-host-shared",
+    files: [
+      "generated-release",
+      "overlay-production",
+      "negative/release-host-shared",
+    ],
+    expect: "exposure.hosts.release must differ",
+  },
+  {
+    name: "release-without-host",
+    files: [
+      "generated-release",
+      "overlay-production",
+      "negative/release-no-host",
+    ],
+    expect: "exposure.hosts.release is required",
   },
   {
     name: "nats-auth-without-secret",
@@ -634,6 +669,7 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
       for (const path of rule.http.paths)
         if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
   failures.push(...assertIssuer({ objects, values, issuerNames, byKind }));
+  failures.push(...assertRelease({ objects, values, byKind, podOf }));
   failures.push(...assertArchive({ objects, values, byKind, pods, podOf }));
   failures.push(...assertExtras({ values, pods, podOf }));
   return failures;
@@ -956,6 +992,118 @@ export function assertNatsAuth({ values, byKind, pods, podOf }) {
       fail("the NATS server does not start with --auth from its token");
     if (!env.some((e) => e.name === "NATS_TOKEN" && e.valueFrom?.secretKeyRef))
       fail("the NATS token does not come from a Secret reference");
+  }
+  return failures;
+}
+
+/**
+ * The release role, only when the stack has it: its own Deployment and Service, a host of its own
+ * routed to it alone (no path prefix of another host), no UI, no queue or KV setting on its pod, and
+ * the API told where it is. Without the role nothing release shaped may be rendered.
+ */
+function assertRelease({ objects, values, byKind, podOf }) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+  const names = Object.entries(values.workloads ?? {})
+    .filter(([, w]) => (w.roles ?? []).includes("release"))
+    .map(([name]) => name);
+  const envNames = (deployment) =>
+    podOf(deployment).spec.containers.flatMap((c) =>
+      (c.env ?? []).map((e) => e.name),
+    );
+  if (!names.length) {
+    for (const item of objects)
+      if (/release/.test(item.metadata?.name ?? ""))
+        fail(
+          `${item.kind}/${item.metadata.name}: a release object without the release role`,
+        );
+    for (const item of byKind("Deployment"))
+      if (envNames(item).includes("ERRTRAQ_RELEASE_URL"))
+        fail(
+          `${item.metadata.name}: carries ERRTRAQ_RELEASE_URL without the role`,
+        );
+    return failures;
+  }
+  const services = names.map((name) => `${RELEASE}-${name}`);
+  for (const name of names) {
+    const w = values.workloads[name];
+    const full = `${RELEASE}-${name}`;
+    const deployment = byKind("Deployment").find(
+      (item) => item.metadata.name === full,
+    );
+    if (!deployment) fail(`${name}: the release workload has no Deployment`);
+    if (!byKind("Service").some((s) => s.metadata.name === full))
+      fail(`${name}: the release workload has no Service`);
+    if (w.roles.length !== 1)
+      fail(
+        `${name}: the release role shares a workload with ${w.roles.join(",")}`,
+      );
+    if (deployment) {
+      const probe = deployment.spec.template.spec.containers[0]?.readinessProbe;
+      if (!probe) fail(`${name}: the release pod has no readiness probe`);
+      const own = envNames(deployment);
+      for (const other of [
+        "ERRTRAQ_UI_DIR",
+        "ERRTRAQ_PUBLIC_INGEST_URL",
+        "ERRTRAQ_RELEASE_URL",
+      ])
+        if (own.includes(other))
+          fail(`${name}: the release pod receives ${other}`);
+    }
+    if (!byKind("ServiceAccount").some((a) => a.metadata.name === full))
+      fail(`${name}: the release workload has no ServiceAccount of its own`);
+  }
+  // The API is told the origin (the stack derived it from the host) and no other pod is.
+  const host = values.exposure?.hosts?.release;
+  for (const deployment of byKind("Deployment")) {
+    const holds = envNames(deployment).includes("ERRTRAQ_RELEASE_URL");
+    const api =
+      podOf(deployment).metadata.labels["app.kubernetes.io/component"] ===
+      "api";
+    if (api && host && !holds)
+      fail(
+        `${deployment.metadata.name}: the API is not told the release origin`,
+      );
+    if (!api && holds)
+      fail(
+        `${deployment.metadata.name}: carries ERRTRAQ_RELEASE_URL, which is the API's alone`,
+      );
+  }
+  if (values.exposure?.kind) {
+    if (!host) fail("exposure has no release host");
+    const routes = [
+      ...byKind("Ingress").flatMap((ingress) =>
+        ingress.spec.rules.flatMap((rule) =>
+          rule.http.paths.map((path) => ({
+            host: rule.host,
+            path: path.path,
+            service: path.backend.service.name,
+          })),
+        ),
+      ),
+      ...byKind("HTTPRoute").flatMap((route) =>
+        route.spec.rules.flatMap((rule) =>
+          rule.backendRefs.flatMap((ref) =>
+            route.spec.hostnames.map((h) => ({
+              host: h,
+              path: "/",
+              service: ref.name,
+            })),
+          ),
+        ),
+      ),
+    ];
+    for (const route of routes) {
+      const toRelease = services.includes(route.service);
+      if (toRelease && (route.host !== host || route.path !== "/"))
+        fail(
+          `the release service is routed on ${route.host}${route.path}, not the root of its own host`,
+        );
+      if (!toRelease && route.host === host)
+        fail(`${route.service} is routed on the release host`);
+    }
+    if (host && !routes.some((route) => route.host === host))
+      fail("the release host is not routed");
   }
   return failures;
 }

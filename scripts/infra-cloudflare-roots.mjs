@@ -31,13 +31,15 @@ export const cloudflareFixtures = {
   "cloudflare-alerts": await load("cloudflare-alerts.ts"),
   // TI-c: the token issuer Worker (its own route, the signing key as a Worker secret, no resource bindings).
   "cloudflare-issuer": await load("cloudflare-issuer.ts"),
+  // R2b: the release Worker (its own route, outside Access); the API learns its origin from the module.
+  "cloudflare-release": await load("cloudflare-release.ts"),
   // MySQL through Hyperdrive: the Hyperdrive configuration (password from a sensitive variable) and
   // its binding, with nodejs_compat, on every Worker that holds the store.
   "cloudflare-hyperdrive": await load("cloudflare-hyperdrive.ts"),
 };
 // The sign-in, CORS, UI-hash and UI-shell variables are compared by name (their values are JSON,
 // a hash and the rendered page; the shell's bytes are pinned by ui-shell-parity.test.ts).
-const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_UI_SHELL", "ERRTRAQ_ISSUER_CONFIG"]`;
+const generatedVariables = `["ERRTRAQ_AUTH_CONFIG", "ERRTRAQ_API_CORS_ORIGINS", "ERRTRAQ_UI_ASSETS_SHA256", "ERRTRAQ_UI_SHELL", "ERRTRAQ_ISSUER_CONFIG", "ERRTRAQ_RELEASE_URL"]`;
 const probe = `
 output "test_bindings" {
   value = { for id, script in cloudflare_workers_script.function : id => sort([for b in script.bindings : "\${b.name}|\${b.type}|\${b.type == "assets" ? "" : b.type == "plain_text" ? b.text : b.type == "d1" || b.type == "hyperdrive" ? b.id : b.type == "r2_bucket" ? b.bucket_name : b.queue_name}" if !contains(${generatedVariables}, b.name)]) }
@@ -110,7 +112,7 @@ run "generated_root" {
     error_message = "The secrets the operator must set differ from the deployment view."
   }
   assert {
-    condition     = output.ingest_url == output.expected_ingest_url && output.api_url == output.expected_api_url
+    condition     = output.ingest_url == output.expected_ingest_url && output.api_url == output.expected_api_url && module.platform.release_url == output.expected_release_url
     error_message = "Stack HTTP outputs must be the exposed Worker URLs."
   }
 }
@@ -331,8 +333,13 @@ export function prepareCloudflareRoot(parent, name, version) {
       view.functions.map((fn) => [
         fn.id,
         [
-          ...(fn.http.includes("api") && (config.issuers || config.proxyAuth)
+          ...((fn.http.includes("api") || fn.http.includes("release")) &&
+          (config.issuers || config.proxyAuth)
             ? ["ERRTRAQ_AUTH_CONFIG"]
+            : []),
+          // R2b: the release origin, derived by the module from the release Worker's route.
+          ...(fn.http.includes("api") && config.exposure.release
+            ? ["ERRTRAQ_RELEASE_URL"]
             : []),
           ...(fn.http.includes("api") && config.apiCorsOrigins
             ? ["ERRTRAQ_API_CORS_ORIGINS"]
@@ -359,6 +366,7 @@ export function prepareCloudflareRoot(parent, name, version) {
     ),
     expected_ingest_url: urlOf("ingest"),
     expected_api_url: urlOf("api"),
+    expected_release_url: urlOf("release"),
   };
   writeFileSync(
     resolve(target, "expectations.tf.json"),

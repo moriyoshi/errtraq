@@ -227,6 +227,25 @@ function archiveSection(
     "",
   ];
 }
+/** The README section of a stack with the `release` role (R2b): origin, credentials, ingress limits. */
+function releaseSection(values: Record<string, YamlValue>): string[] {
+  const workloads = values.workloads as Record<string, { roles: string[] }>;
+  const name = Object.keys(workloads).find((id) =>
+    workloads[id]?.roles.includes("release"),
+  );
+  if (name === undefined) return [];
+  const host = (values.exposure as { hosts?: { release?: string } } | undefined)
+    ?.hosts?.release;
+  return [
+    "## Release uploads (sentry-cli)",
+    "",
+    `- The \`${name}\` workload serves the release surface (releases, source maps and debug files uploaded by \`sentry-cli\`) and \`/api/0/auth/\`, and nothing else, on an origin of its own${host ? ` (\`${host}\`)` : ""}: sentry-cli refuses a base URL with a path, so set \`SENTRY_URL\` to that origin. It authenticates with the same sign-in settings as the API (a Bearer token with \`release:write\` or \`event:write\`).`,
+    "- The API workload answers a write to the release surface with a 404 naming that origin (reads keep working, so the UI still lists releases). It receives the origin as `ERRTRAQ_RELEASE_URL` when the stack gives `exposure.releaseHost` or `releaseUrl`.",
+    "- **The object store credential is not split on Kubernetes.** The blob selection's key pair (or identity) goes to every workload that reads or writes blobs, the API included, and the store's own policy decides what it may do. The API's refusal above is what keeps bundle writes on this workload; do not rely on it as a credential boundary. Per-role database users are enforced (the release workload has a user of its own).",
+    '- The upload request bodies are up to about 3.1 MiB: raise the ingress controller\'s body limit for the release host (for nginx, `exposure.annotations."nginx.ingress.kubernetes.io/proxy-body-size": 4m`), and its timeouts if assembling a 32 MiB bundle runs long. The workload gets 1 GiB of memory and a 150 second shutdown drain by default (`settings.release`).',
+    "",
+  ];
+}
 /** What the README says about database users: per-role users where the stack names them. */
 function databaseUserLines(values: Record<string, YamlValue>): string[] {
   const workloads = values.workloads as Record<
@@ -344,6 +363,7 @@ function readme(
     "",
     ...issuerSection(stack, values, secrets),
     ...archiveSection(stack, values),
+    ...releaseSection(values),
     "## What the platform does and does not enforce",
     "",
     "- Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.",

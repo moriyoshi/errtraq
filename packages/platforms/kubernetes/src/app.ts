@@ -40,6 +40,7 @@ import {
 import {
   createApiApp,
   createIngestApp,
+  createReleaseApp,
   type UiHandler,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
@@ -84,6 +85,10 @@ export interface RoleRuntimeOptions {
   invocationTimeoutMs?: number;
   ingestUrl?: string;
   publicApiUrl?: string;
+  /** Origin of the `release` role: the API names it when it refuses a release-surface write. */
+  releaseUrl?: string;
+  /** The stack deploys the `release` role (`plan.release`): the API refuses release writes even without `releaseUrl`. */
+  releaseElsewhere?: boolean;
   auth?: AuthSettings;
   cors?: { origins: string[] };
   ui?: UiHandler;
@@ -253,7 +258,26 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
           : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
+        ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
+      }),
+    );
+  }
+  if (options.http.includes("release")) {
+    // R2b: the release surface and whoami on an origin of its own; the bundle blob write grant
+    // lives here. No UI, no ingest, no CORS.
+    if (!adapters.store || !adapters.blob)
+      throw new Error("Release adapters are missing");
+    app.route(
+      "/",
+      createReleaseApp({
+        store: adapters.store,
+        blobs: adapters.blob,
+        clock,
+        logger: log,
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
       }),
     );

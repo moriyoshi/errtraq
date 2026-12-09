@@ -807,6 +807,22 @@ try {
       case "gcp-issuer-private":
         platform.functions.issuer.public = false;
         break;
+      // R2b, the Cloud Run release role: only the release service writes bundles to the bucket, and
+      // it is public (CI sends a Bearer token) while the API service sits behind IAP.
+      case "gcp-release-blob-write-to-api":
+        platform.functions.api.policies.push(
+          ["$", '{module.blob.policies["write"]["primary"]}'].join(""),
+        );
+        break;
+      case "gcp-release-drop-blob-write":
+        platform.functions.release.policies =
+          platform.functions.release.policies.filter(
+            (policy) => !policy.includes('blob.policies["write"]'),
+          );
+        break;
+      case "gcp-release-private":
+        platform.functions.release.public = false;
+        break;
       // M7g2b, the Cloud Run archive role: the warehouse write grant stays with the archive service,
       // the planner stays on it, and the archive service is never public.
       case "gcp-archive-api-write":

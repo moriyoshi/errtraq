@@ -10,6 +10,7 @@ import {
   DEFAULT_PORT,
   PUBLIC_API_URL_ENV,
   PUBLIC_INGEST_URL_ENV,
+  RELEASE_URL_ENV,
   UI_DIR_ENV,
 } from "./stack.js";
 import { createDirectoryUiHandler } from "./ui-files.js";
@@ -92,18 +93,21 @@ export const healthPort = (environment: Environment) =>
 export async function kubernetesApiOptions(environment: Environment): Promise<{
   ingestUrl?: string;
   publicApiUrl?: string;
+  releaseUrl?: string;
   auth?: AuthSettings;
   cors?: { origins: string[] };
   ui?: UiHandler;
 }> {
   const ingestUrl = kubernetesIngestUrl(environment[PUBLIC_INGEST_URL_ENV]);
   const publicApiUrl = publicApiOrigin(environment[PUBLIC_API_URL_ENV]);
+  const releaseUrl = publicApiOrigin(environment[RELEASE_URL_ENV]);
   const auth = kubernetesAuthSettings(environment[AUTH_CONFIG_ENV]);
   const cors = kubernetesApiCors(environment[API_CORS_ORIGINS_ENV]);
   const uiDirectory = environment[UI_DIR_ENV];
   return {
     ...(ingestUrl ? { ingestUrl } : {}),
     ...(publicApiUrl ? { publicApiUrl } : {}),
+    ...(releaseUrl ? { releaseUrl } : {}),
     ...(auth ? { auth } : {}),
     ...(cors ? { cors } : {}),
     ...(uiDirectory

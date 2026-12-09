@@ -22,6 +22,7 @@ import {
   composeRoleWorkers,
   createApiApp,
   createIngestApp,
+  createReleaseApp,
   type UiHandler,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
@@ -89,6 +90,16 @@ export interface HandlerOptions {
   ingestUrl?: string;
   /** Configured public origin of the API, for `Link` headers and permalinks. */
   publicApiUrl?: string;
+  /**
+   * Origin of the stack's `release` role (`ERRTRAQ_RELEASE_URL`). With it the API answers a write
+   * to the release surface with a 404 naming it (R2b).
+   */
+  releaseUrl?: string;
+  /**
+   * The stack deploys the `release` role (`plan.release`): the API refuses release-surface writes
+   * even without `releaseUrl`, since it holds no blob write grant.
+   */
+  releaseElsewhere?: boolean;
   /** Sign-in settings (OIDC Bearer JWT, signed proxy assertions). */
   auth?: AuthSettings;
   /** Exact origins allowed to call `/api/0/*` from a browser. Cloud Run has no URL-level CORS. */
@@ -224,7 +235,26 @@ export function createHandler(
           : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
+        ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
+      }),
+    );
+  }
+  if (options.http.includes("release")) {
+    // R2b: the release surface and whoami on an origin of its own (sentry-cli's SENTRY_URL). It
+    // holds the bundle blob write grant the API lacks; there is no UI, no ingest and no CORS.
+    if (!adapters.store || !adapters.blob)
+      throw new Error("Release adapters are missing");
+    app.route(
+      "/",
+      createReleaseApp({
+        store: adapters.store,
+        blobs: adapters.blob,
+        clock,
+        logger: log,
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
       }),
     );

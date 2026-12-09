@@ -7,11 +7,16 @@
 {{- $ingestWorkload := "" }}
 {{- $apiWorkload := "" }}
 {{- $issuerWorkload := "" }}
+{{- $releaseWorkload := "" }}
 {{- range $name, $w := .Values.workloads }}
 {{- if has "ingest" $w.http }}{{ $ingestWorkload = $name }}{{ end }}
 {{- if has "api" $w.http }}{{ $apiWorkload = $name }}{{ end }}
 {{- if has "issuer" $w.http }}{{ $issuerWorkload = $name }}{{ end }}
+{{- if has "release" $w.http }}{{ $releaseWorkload = $name }}{{ end }}
 {{- end }}
+{{- /* The release role (sentry-cli uploads) has an origin of its own: sentry-cli refuses a base URL with a path, so it is never a prefix of the API host. */}}
+{{- if and $releaseWorkload (not $hosts.release) }}{{ fail "exposure.hosts.release is required: the release workload is exposed on its own host" }}{{ end }}
+{{- if and $releaseWorkload (or (eq (toString $hosts.release) (toString $hosts.api)) (eq (toString $hosts.release) (toString $hosts.ingest)) (eq (toString $hosts.release) (toString $hosts.issuer))) }}{{ fail "exposure.hosts.release must differ from the other hosts" }}{{ end }}
 {{- /* The token issuer is the audience of client assertions, so it has an origin of its own: a host that is neither the ingest nor the API host. */}}
 {{- if and $issuerWorkload (not $hosts.issuer) }}{{ fail "exposure.hosts.issuer is required: the issuer workload is exposed on its own host" }}{{ end }}
 {{- /* An issuer that terminates TLS itself (issuer.tls) never sits behind this Ingress: it would terminate the TLS again and the client certificate would not reach the pod. It is exposed by its own Service (issuer-tls.yaml checks that). */}}
@@ -37,7 +42,7 @@ spec:
   {{- if $e.tlsSecretName }}
   tls:
     - hosts:
-        {{- range $host := (list $hosts.ingest $hosts.api (ternary "" $hosts.issuer (not (not $issuerTls))) | compact | uniq) }}
+        {{- range $host := (list $hosts.ingest $hosts.api $hosts.release (ternary "" $hosts.issuer (not (not $issuerTls))) | compact | uniq) }}
         - {{ $host }}
         {{- end }}
       secretName: {{ $e.tlsSecretName }}
@@ -108,6 +113,18 @@ spec:
             backend:
               service:
                 name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
+                port:
+                  name: http
+{{- end }}
+{{- if $releaseWorkload }}
+    - host: {{ $hosts.release }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $releaseWorkload) }}
                 port:
                   name: http
 {{- end }}

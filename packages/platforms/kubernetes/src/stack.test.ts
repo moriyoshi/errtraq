@@ -1,5 +1,10 @@
 import { fsBlob } from "@moriyoshi/errtraq-blob-fs/stack";
-import { resolveStack, validateStack, variable } from "@moriyoshi/errtraq-core";
+import {
+  deriveDeployment,
+  resolveStack,
+  validateStack,
+  variable,
+} from "@moriyoshi/errtraq-core";
 import { memoryKv } from "@moriyoshi/errtraq-kv-memory/stack";
 import { memoryQueue } from "@moriyoshi/errtraq-queue-memory/stack";
 import { natsQueue } from "@moriyoshi/errtraq-queue-nats/stack";
@@ -10,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import awsStack from "../../../../stacks/aws-dynamodb.ts";
 import kubernetesStack from "../../../../stacks/kubernetes.ts";
 import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
+import releaseStack from "../../../../stacks/kubernetes-release.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
 import {
   configSchema,
@@ -17,6 +23,7 @@ import {
   infra,
   kubernetes,
   manifest,
+  RELEASE_ROLE_DEFAULTS,
   valuesInputs,
 } from "./stack.js";
 import { generateKubernetes, kubernetesValues } from "./values.js";
@@ -662,5 +669,147 @@ describe("the token issuer role", () => {
       const plain = kubernetesValues(resolveStack(issuerStack)).values;
       expect(plain).not.toHaveProperty("issuer");
     });
+  });
+});
+
+describe("the release role (R2b)", () => {
+  const exposure = {
+    kind: "ingress",
+    ingestHost: "ingest.example.com",
+    apiHost: "errtraq.example.com",
+    releaseHost: "releases.example.com",
+    tlsSecretName: "errtraq-tls",
+  };
+  const releaseConfig = (extra: Record<string, unknown> = {}) => ({
+    image,
+    roles: ["ingest", "api", "release", "bootstrap"],
+    split: ["ingest", "api", "release", "bootstrap"],
+    publicIngestUrl: "https://ingest.example.com",
+    exposure,
+    ...extra,
+  });
+  const values = () => {
+    const stack = resolveStack(releaseStack);
+    const tree = kubernetesValues(stack, {
+      imageDigest: `sha256:${"a".repeat(64)}`,
+    }).values as {
+      workloads: Record<
+        string,
+        {
+          http: string[];
+          env: Record<string, string>;
+          secrets: string[];
+          resources: { limits: Record<string, string> };
+          terminationGracePeriodSeconds: number;
+          autoscaling: { enabled: boolean };
+        }
+      >;
+      exposure: { hosts: Record<string, string> };
+    };
+    return tree;
+  };
+  it("is accepted, serves its own origin and has sensible defaults", () => {
+    expect(manifest.supportsRelease).toBe(true);
+    expect(messages(releaseConfig())).toEqual([]);
+    const config = configSchema.parse(
+      releaseConfig({ http: ["ingest", "api"] }),
+    );
+    expect(config.http).toEqual(["ingest", "api", "release"]);
+    expect(config.settings.release).toEqual(RELEASE_ROLE_DEFAULTS);
+    expect(
+      configSchema.parse(
+        releaseConfig({ settings: { release: { memoryMb: 2048 } } }),
+      ).settings.release,
+    ).toEqual({ timeoutSec: 120, memoryMb: 2048 });
+  });
+  it("needs a workload and a host of its own, and is invalid without the role", () => {
+    expect(
+      messages(releaseConfig({ split: ["ingest", "api", "bootstrap"] })).join(),
+    ).toContain("release role must be in split");
+    expect(
+      messages(
+        releaseConfig({ exposure: { ...exposure, releaseHost: undefined } }),
+      ).join(),
+    ).toContain("needs exposure.releaseHost");
+    expect(
+      messages(
+        releaseConfig({
+          exposure: { ...exposure, releaseHost: "errtraq.example.com" },
+        }),
+      ).join(),
+    ).toContain("releaseHost must differ");
+    expect(
+      messages(
+        releaseConfig({ releaseUrl: "https://other.example.com" }),
+      ).join(),
+    ).toContain("releaseUrl must be on exposure.releaseHost");
+    const plain = {
+      image,
+      roles: ["api"],
+      split: ["api"],
+      http: ["api"],
+    };
+    expect(
+      messages({ ...plain, releaseUrl: "https://releases.example.com" }).join(),
+    ).toContain("releaseUrl is invalid without the release role");
+    expect(
+      messages({
+        ...plain,
+        publicIngestUrl: "https://ingest.example.com",
+        exposure: { ...exposure, ingestHost: "i.example.com" },
+      }).join(),
+    ).toContain("only valid with the release role");
+  });
+  it("renders its own workload, host and resources; the API learns the origin", () => {
+    const tree = values();
+    const release = tree.workloads.release;
+    expect(release?.http).toEqual(["release"]);
+    expect(release?.resources.limits.memory).toBe("1024Mi");
+    expect(release?.terminationGracePeriodSeconds).toBe(150);
+    expect(release?.autoscaling.enabled).toBe(true);
+    expect(tree.exposure.hosts.release).toBe("releases.example.com");
+    expect(release?.env.ERRTRAQ_AUTH_CONFIG).toBeDefined();
+    expect(release?.env.ERRTRAQ_RELEASE_URL).toBeUndefined();
+    expect(tree.workloads.api?.env.ERRTRAQ_RELEASE_URL).toBe(
+      "https://releases.example.com",
+    );
+    // Nothing else learns the origin, and the origin can be overridden.
+    for (const [name, workload] of Object.entries(tree.workloads))
+      if (name !== "api")
+        expect(workload.env.ERRTRAQ_RELEASE_URL).toBeUndefined();
+    const overridden = valuesInputs(
+      releaseConfig({ releaseUrl: "https://releases.example.com" }) as never,
+      deriveDeployment(resolveStack(releaseStack)),
+      { name: "x" },
+    ) as { workloads: Record<string, { env: Record<string, string> }> };
+    expect(overridden.workloads.api?.env.ERRTRAQ_RELEASE_URL).toBe(
+      "https://releases.example.com",
+    );
+  });
+  it("gives the release workload its own database credential and the blob key pair, and no queue or KV", () => {
+    const secrets = (id: string) => values().workloads[id]?.secrets ?? [];
+    expect(secrets("release")).toContain("ERRTRAQ_DATABASE_URL_RELEASE");
+    expect(secrets("release")).not.toContain("ERRTRAQ_DATABASE_URL_API");
+    expect(secrets("api")).not.toContain("ERRTRAQ_DATABASE_URL_RELEASE");
+    const view = deriveDeployment(resolveStack(releaseStack));
+    const release = view.functions.find((fn) => fn.id === "release");
+    expect(
+      release?.secretBindings
+        .filter((item) => item.selection === "store")
+        .map((item) => item.binding.name),
+    ).toEqual(["ERRTRAQ_POSTGRES_SECRET_RELEASE"]);
+    // The blob key pair is delivered to every blob-using workload (not split on Kubernetes).
+    expect(secrets("release")).toContain("ERRTRAQ_S3_ACCESS_KEY_ID");
+    expect(secrets("api")).toContain("ERRTRAQ_S3_ACCESS_KEY_ID");
+    expect(secrets("release").join()).not.toMatch(/NATS|REDIS/);
+  });
+  it("leaves a stack without the role unchanged", () => {
+    const stack = resolveStack(kubernetesStack);
+    const tree = JSON.stringify(
+      kubernetesValues(stack, { imageDigest: `sha256:${"a".repeat(64)}` })
+        .values,
+    );
+    expect(tree).not.toContain("release");
+    expect(tree).not.toContain("RELEASE_URL");
   });
 });

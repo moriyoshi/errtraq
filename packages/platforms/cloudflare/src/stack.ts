@@ -34,6 +34,12 @@ export const LOG_LEVEL_ENV = "ERRTRAQ_LOG_LEVEL";
 export const INGEST_RATE_LIMIT_ENV = "ERRTRAQ_INGEST_RATE_LIMIT";
 export const PUBLIC_INGEST_URL_ENV = "ERRTRAQ_PUBLIC_INGEST_URL";
 export const PUBLIC_API_URL_ENV = "ERRTRAQ_PUBLIC_API_URL";
+/**
+ * The `release` role's origin, delivered to the API Worker (R2b). The module derives it from the
+ * release Worker's own route (a name and a hostname, not a resource attribute), so there is no
+ * platform setting for it.
+ */
+export const RELEASE_URL_ENV = "ERRTRAQ_RELEASE_URL";
 /** The sign-in settings (JSON); only the Worker that serves the API receives it. */
 export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
 /** The origins allowed to call `/api/0/*` from a browser (a JSON array); only the API Worker receives it. */
@@ -160,6 +166,7 @@ const role = z.enum([
   "archive",
   "notifier",
   "issuer",
+  "release",
 ]);
 const accountId = z.string().regex(/^[0-9a-f]{32}$/);
 const hostname = z
@@ -229,7 +236,7 @@ export const queueTriggerExtrasSchema = z.strictObject({
 });
 
 const exposureEntry = z.partialRecord(
-  z.enum(["ingest", "api", "bootstrap", "issuer"]),
+  z.enum(["ingest", "api", "bootstrap", "issuer", "release"]),
   exposure,
 );
 export const configSchema = z
@@ -239,7 +246,7 @@ export const configSchema = z
     roles: z.array(role).min(1).default(["ingest", "api", "consumer", "cron"]),
     split: z.array(role).default(["ingest", "api", "consumer", "cron"]),
     http: z
-      .array(z.enum(["ingest", "api", "issuer"]))
+      .array(z.enum(["ingest", "api", "issuer", "release"]))
       .default(["ingest", "api"]),
     settings: z.partialRecord(role, settingsSchema).default({}),
     compatibilityDate: z
@@ -395,23 +402,41 @@ export const configSchema = z
     for (const name of config.http)
       if (!config.roles.includes(name))
         issue(`http names the ${name} role, which is not in roles`);
-    // The issuer role always has its own origin: it is exposed whether or not http says so.
+    // The issuer and release roles always have their own origin: exposed whether or not http says so.
     if (config.roles.includes("issuer") && !config.exposure.issuer)
       issue(
         "exposure.issuer is required: the issuer role is served over HTTP and a Worker has no route until one is named",
       );
-    for (const name of ["ingest", "api", "issuer"] as const)
+    if (config.roles.includes("release") && !config.exposure.release)
+      issue(
+        "exposure.release is required: the release role is served over HTTP and a Worker has no route until one is named",
+      );
+    // CI cannot pass Cloudflare Access: the release host must stay outside the application that covers the API.
+    const releaseRoute = config.exposure.release;
+    if (
+      usesAccess(config.proxyAuth) &&
+      releaseRoute &&
+      "hostname" in releaseRoute &&
+      accessHostnames(config).includes(releaseRoute.hostname)
+    )
+      issue(
+        "exposure.release must not be the API's hostname: the release host stays outside Cloudflare Access, which CI cannot pass (it authenticates with a Bearer token)",
+      );
+    for (const name of ["ingest", "api", "issuer", "release"] as const)
       if (config.http.includes(name) && !config.exposure[name])
         issue(
           `exposure.${name} is required: the ${name} role is served over HTTP and a Worker has no route until one is named`,
         );
     if (config.exposure.bootstrap && !config.roles.includes("bootstrap"))
       issue("exposure.bootstrap needs the bootstrap role");
-    for (const name of ["ingest", "api", "issuer"] as const)
+    for (const name of ["ingest", "api", "issuer", "release"] as const)
       if (
         config.exposure[name] &&
         !config.http.includes(name) &&
-        !(name === "issuer" && config.roles.includes("issuer"))
+        !(
+          (name === "issuer" || name === "release") &&
+          config.roles.includes(name)
+        )
       )
         issue(`exposure.${name} needs ${name} in http`);
     // Two HTTP roles in one Worker share its routes, so they must agree on how it is reached.
@@ -429,11 +454,13 @@ export const configSchema = z
   })
   .transform((config) => ({
     ...config,
-    // The issuer role always has its own origin.
-    http:
-      config.roles.includes("issuer") && !config.http.includes("issuer")
-        ? [...config.http, "issuer" as const]
-        : config.http,
+    // The issuer and release roles always have their own origin.
+    http: [
+      ...config.http,
+      ...(["issuer", "release"] as const).filter(
+        (name) => config.roles.includes(name) && !config.http.includes(name),
+      ),
+    ],
   }));
 export type Config = z.input<typeof configSchema>;
 type Resolved = z.output<typeof configSchema>;
@@ -493,6 +520,8 @@ export const manifest: PlatformManifest = {
   supportsAlerts: true,
   // TI-c: the `issuer` role is a Worker of its own on its own route, signing with a Worker secret.
   supportsIssuer: true,
+  // R2b: the `release` role is a Worker of its own on its own route, outside Cloudflare Access.
+  supportsRelease: true,
   notifierRoleSettings: {},
   archiveRoleSettings: { cpuMs: ARCHIVE_CPU_MS },
   reservedBindings: [
@@ -500,6 +529,7 @@ export const manifest: PlatformManifest = {
     INGEST_RATE_LIMIT_ENV,
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
+    RELEASE_URL_ENV,
     AUTH_CONFIG_ENV,
     ISSUER_CONFIG_ENV,
     API_CORS_ORIGINS_ENV,
@@ -607,9 +637,12 @@ function secretNames(fn: Fn): string[] {
 }
 function exposureInput(fn: Fn, config: Resolved): Record<string, InfraValue> {
   const roles = fn.roles.filter(
-    (name): name is "ingest" | "api" | "bootstrap" | "issuer" =>
+    (name): name is "ingest" | "api" | "bootstrap" | "issuer" | "release" =>
       name === "bootstrap" ||
-      ((name === "ingest" || name === "api" || name === "issuer") &&
+      ((name === "ingest" ||
+        name === "api" ||
+        name === "issuer" ||
+        name === "release") &&
         fn.http.includes(name)),
   );
   const chosen = roles
@@ -710,6 +743,7 @@ export const infra: InfraDescriptor<Config, Settings> = {
       api_url: "string",
       bootstrap_url: "string",
       issuer_url: "string",
+      release_url: "string",
       script_names: { map: "string" },
       secret_names: { map: "string[]" },
     },
@@ -727,6 +761,11 @@ export const infra: InfraDescriptor<Config, Settings> = {
     );
     if (issuerFunction && issuerFunction.roles.length !== 1)
       throw new Error("The issuer role needs a Worker of its own");
+    const releaseFunction = deployment.functions.find((fn) =>
+      fn.roles.includes("release"),
+    );
+    if (releaseFunction && releaseFunction.roles.length !== 1)
+      throw new Error("The release role needs a Worker of its own");
     if (
       config.ui &&
       !deployment.functions.some(

@@ -4,11 +4,15 @@ import { createServer as netServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  bootstrapProject,
   createJwkTokenSigner,
   generateErrtraqKeyPair,
 } from "@moriyoshi/errtraq-core";
 import type { DeployedPlan, Logger } from "@moriyoshi/errtraq-core/runtime";
 import {
+  createTestAuth,
+  DeterministicIdGen,
+  FakeClock,
   MemoryActiveStore,
   MemoryBlobStore,
   MemoryKV,
@@ -625,5 +629,172 @@ describe("the issuer workload", () => {
     await refused.exited;
     expect(refused.codes).toEqual([1]);
     expect(refused.logger.lines.join("\n")).toContain("Initialization failed");
+  });
+});
+
+describe("the release workload (R2b)", () => {
+  const send = async (
+    runtime: { fetch?: (request: Request) => Promise<Response> },
+    headers: Record<string, string>,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) =>
+    (await runtime.fetch?.(
+      new Request(`http://x${path}`, {
+        method,
+        headers: { ...headers, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    )) as Response;
+  async function setup() {
+    const f = fixture();
+    await bootstrapProject({
+      store: f.instances.store,
+      kv: new MemoryKV(new FakeClock()),
+      ids: new DeterministicIdGen(),
+      orgSlug: "org",
+      projectSlug: "web",
+    });
+    const ta = await createTestAuth({ now: Math.floor(Date.now() / 1000) });
+    const headers = await ta.headers("org", ["release:write", "event:read"]);
+    return { f, ta, headers };
+  }
+  it("serves the release surface and whoami, and 404s everything else", async () => {
+    const { f, ta, headers } = await setup();
+    const release = createRoleRuntime({
+      roles: ["release"],
+      http: ["release"],
+      adapters: f.instances,
+      auth: ta.settings,
+      logger: silent(),
+    });
+    expect(release.pull).toBeUndefined();
+    expect((await send(release, headers, "GET", "/api/0/")).status).toBe(200);
+    expect(
+      (await send(release, headers, "GET", "/api/0/projects/org/web/keys/"))
+        .status,
+    ).toBe(404);
+    expect(
+      (await send(release, headers, "POST", "/api/1/envelope/", {})).status,
+    ).toBe(404);
+    expect(
+      (
+        await send(
+          release,
+          headers,
+          "POST",
+          "/api/0/organizations/org/releases/",
+          {
+            version: "1.0.0",
+            projects: ["web"],
+          },
+        )
+      ).status,
+    ).toBe(201);
+    expect(await release.ready()).toBe(true);
+    expect(() =>
+      createRoleRuntime({
+        roles: ["release"],
+        http: ["release"],
+        adapters: {},
+        logger: silent(),
+      }),
+    ).toThrow("Release adapters are missing");
+  });
+  it("makes the API refuse release writes, naming the origin when it is known", async () => {
+    const { f, ta, headers } = await setup();
+    const path = "/api/0/organizations/org/releases/";
+    const api = (extra: { releaseUrl?: string; releaseElsewhere?: boolean }) =>
+      createRoleRuntime({
+        roles: ["api"],
+        http: ["api"],
+        adapters: f.instances,
+        auth: ta.settings,
+        logger: silent(),
+        ...extra,
+      });
+    const named = await send(
+      api({
+        releaseUrl: "https://releases.example.test",
+        releaseElsewhere: true,
+      }),
+      headers,
+      "POST",
+      path,
+      { version: "2.0.0", projects: ["web"] },
+    );
+    expect(named.status).toBe(404);
+    expect(await named.text()).toContain("https://releases.example.test");
+    // Deployed role but no URL known: still refused.
+    const unnamed = await send(
+      api({ releaseElsewhere: true }),
+      headers,
+      "POST",
+      path,
+      { version: "2.0.1", projects: ["web"] },
+    );
+    expect(unnamed.status).toBe(404);
+    // Reads keep working; without the role the API serves the surface itself.
+    expect(
+      (await send(api({ releaseElsewhere: true }), headers, "GET", path))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await send(api({}), headers, "POST", path, {
+          version: "2.0.2",
+          projects: ["web"],
+        })
+      ).status,
+    ).toBe(201);
+  });
+  it("derives releaseElsewhere from the plan and the origin from the environment", async () => {
+    const { f, ta, headers } = await setup();
+    const port = await freePort();
+    const healthPort = await freePort();
+    const codes: number[] = [];
+    const exited = new Promise<void>((resolve) => {
+      void runRole({
+        stackName: "x",
+        plan: { ...f.plan, release: true },
+        modules: f.modules,
+        kinds: f.kinds,
+        roles: ["api"],
+        http: ["api"],
+        argv: [],
+        environment: {
+          ERRTRAQ_HOST: "127.0.0.1",
+          ERRTRAQ_PORT: String(port),
+          ERRTRAQ_HEALTH_PORT: String(healthPort),
+          ERRTRAQ_AUTH_CONFIG: JSON.stringify(ta.settings),
+          ERRTRAQ_RELEASE_URL: "https://releases.example.test",
+        },
+        logger: silent(),
+        exit: (code) => {
+          codes.push(code);
+          resolve();
+        },
+      });
+    });
+    let response: Response | undefined;
+    for (let attempt = 0; attempt < 50 && !response; attempt += 1)
+      try {
+        response = await fetch(
+          `http://127.0.0.1:${port}/api/0/organizations/org/releases/`,
+          {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify({ version: "3.0.0", projects: ["web"] }),
+          },
+        );
+      } catch {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    expect(response?.status).toBe(404);
+    expect(await response?.text()).toContain("https://releases.example.test");
+    process.emit("SIGTERM");
+    await exited;
+    expect(codes).toEqual([0]);
   });
 });

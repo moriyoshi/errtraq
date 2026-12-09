@@ -26,6 +26,7 @@ import { deadLetterBindings } from "./dead-letters.js";
 import {
   cloudflareApiOptions,
   cloudflareRateLimit,
+  cloudflareReleaseOptions,
   resourceBindings,
   stringEnvironment,
   type WorkerEnv,
@@ -207,6 +208,10 @@ export function defineWorker(definition: WorkerDefinition): WorkerEntry {
             ? (({ publicApiUrl }) => (publicApiUrl ? { publicApiUrl } : {}))(
                 cloudflareApiOptions(strings),
               )
+            : {}),
+          ...(definition.plan.release ? { releaseElsewhere: true } : {}),
+          ...(definition.http.includes("release")
+            ? cloudflareReleaseOptions(strings)
             : {}),
           ...(definition.http.includes("api") && strings[UI_SHELL_ENV]
             ? { uiShell: strings[UI_SHELL_ENV] }

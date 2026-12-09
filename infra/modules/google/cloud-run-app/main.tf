@@ -95,11 +95,17 @@ locals {
   issuer_env = {
     for id, fn in var.functions : id => contains(fn.roles, "issuer") && var.issuer_config != null ? { ERRTRAQ_ISSUER_CONFIG = jsonencode(var.issuer_config) } : {}
   }
+  # The release service authenticates callers with the API's sign-in settings (never behind IAP, so the
+  # proxy audience of local.auth_config_json is the API's and harmless here: no assertion arrives).
+  release_env = {
+    for id, fn in var.functions : id => contains(fn.http, "release") && local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {}
+  }
   api_env = {
     for id, fn in var.functions : id => contains(fn.http, "api") ? merge(
       var.ingest_public_url != null ? { ERRTRAQ_PUBLIC_INGEST_URL = var.ingest_public_url } : {},
       length(var.api_cors_origins) > 0 ? { ERRTRAQ_API_CORS_ORIGINS = jsonencode(var.api_cors_origins) } : {},
       local.auth_config_json != null ? { ERRTRAQ_AUTH_CONFIG = local.auth_config_json } : {},
+      var.release_public_url != null ? { ERRTRAQ_RELEASE_URL = var.release_public_url } : {},
       # The API service serves the UI unless a web front does; either sends this shell as it is.
       !local.web && local.ui_shell != null ? { ERRTRAQ_UI_SHELL = local.ui_shell } : {},
     ) : {}
@@ -146,7 +152,7 @@ resource "google_cloud_run_v2_service" "function" {
       # Secret bindings carry the secret's resource name: the runtime reads the value through the
       # Secret Manager API, so the value never appears in the service configuration.
       dynamic "env" {
-        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], local.issuer_env[each.key], local.public_api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
+        for_each = merge(each.value.environment, each.value.secrets, local.grant_users_env[each.key], local.api_env[each.key], local.issuer_env[each.key], local.release_env[each.key], local.public_api_env[each.key], { ERRTRAQ_PUSH_SERVICE_ACCOUNT = "${local.push_account_id}@${var.project_id}.iam.gserviceaccount.com", ERRTRAQ_SCHEDULER_SERVICE_ACCOUNT = "${local.scheduler_account_id}@${var.project_id}.iam.gserviceaccount.com" })
         content {
           name  = env.key
           value = env.value

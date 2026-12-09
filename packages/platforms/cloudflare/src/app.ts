@@ -42,6 +42,7 @@ import {
 import {
   createApiApp,
   createIngestApp,
+  createReleaseApp,
   type FetchLike,
 } from "@moriyoshi/errtraq-http";
 import { Hono } from "hono";
@@ -134,6 +135,13 @@ export interface HandlerOptions {
   ingestUrl?: string;
   /** Configured public origin of the API, for `Link` headers and permalinks. */
   publicApiUrl?: string;
+  /**
+   * Origin of the stack's `release` role (`ERRTRAQ_RELEASE_URL`); the API names it when it refuses
+   * a write to the release surface (R2b).
+   */
+  releaseUrl?: string;
+  /** The stack deploys the `release` role (`plan.release`): the API refuses release-surface writes. */
+  releaseElsewhere?: boolean;
   /** Sign-in settings (OIDC Bearer JWT, errtraq-signed JWTs, signed proxy assertions); none refuses every API call. */
   auth?: AuthSettings;
   /**
@@ -341,6 +349,8 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
           : {}),
         ...(options.ingestUrl ? { ingestUrl: options.ingestUrl } : {}),
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
+        ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
         ...(options.authFetch ? { authFetch: options.authFetch } : {}),
@@ -352,6 +362,24 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
                 ),
             }
           : {}),
+      }),
+    );
+  }
+  if (options.http.includes("release")) {
+    // R2b: the release surface and whoami on an origin of its own (sentry-cli's SENTRY_URL), outside
+    // Cloudflare Access: no proxy trust, no UI, no CORS. It holds the bundle blob write the API lacks.
+    if (!adapters.store || !adapters.blob)
+      throw new Error("Release adapters are missing");
+    app.route(
+      "/",
+      createReleaseApp({
+        store: adapters.store,
+        blobs: adapters.blob,
+        clock,
+        logger: log,
+        ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
+        ...(options.auth ? { auth: options.auth } : {}),
+        ...(options.authFetch ? { authFetch: options.authFetch } : {}),
       }),
     );
   }

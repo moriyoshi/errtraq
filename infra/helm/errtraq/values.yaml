@@ -127,7 +127,9 @@ exposure:
   hosts: {}
   parentRefs: []
   uiAtRoot: false
-  # Pass-through, for example the cert-manager issuer or a controller's body size limit.
+  # Pass-through, for example the cert-manager issuer or a controller's body size limit. The release
+  # host (hosts.release) takes request bodies of about 3.1 MiB: nginx needs
+  # nginx.ingress.kubernetes.io/proxy-body-size: 4m (its default is 1m).
   annotations: {}
 
 networkPolicy:

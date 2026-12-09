@@ -43,6 +43,14 @@ export const AUTH_CONFIG_ENV = "ERRTRAQ_AUTH_CONFIG";
 export { ISSUER_CONFIG_ENV };
 /** The issuer's own TLS files (JSON `{ certFile, keyFile, clientCaFile? }`), set when `tokenIssuer.tls` is. */
 export const ISSUER_TLS_ENV = "ERRTRAQ_ISSUER_TLS";
+/** Carries the `release` role's origin to the API workload (R2b). */
+export const RELEASE_URL_ENV = "ERRTRAQ_RELEASE_URL";
+/**
+ * Defaults of the release role: assembling a bundle reads up to 32 MiB of chunks, concatenates
+ * them and writes the result, so it gets 1 GiB and a longer drain than the API (a pod stopped
+ * mid-assemble fails the upload, which sentry-cli retries). `timeoutSec` sizes that drain only.
+ */
+export const RELEASE_ROLE_DEFAULTS = { timeoutSec: 120, memoryMb: 1024 };
 /** Where the chart mounts the issuer's server certificate and key (a kubernetes.io/tls Secret) and client CA. */
 export const ISSUER_TLS_DIRECTORY = "/var/run/errtraq/issuer-tls";
 export const ISSUER_CLIENT_CA_DIRECTORY = "/var/run/errtraq/issuer-client-ca";
@@ -172,6 +180,11 @@ const exposure = z
      * the audience of client assertions, so it gets an origin (and a route) of its own.
      */
     issuerHost: hostname.optional(),
+    /**
+     * The `release` role's own host (R2b): sentry-cli takes a root base URL only, so the release
+     * surface never shares the API's origin. Valid with the release role only.
+     */
+    releaseHost: hostname.optional(),
     className: z.string().min(1).max(253).optional(),
     /** Name of a pre-created (or cert-manager managed) TLS Secret. */
     tlsSecretName: dnsLabel.optional(),
@@ -192,6 +205,14 @@ const exposure = z
       value.issuerHost === undefined ||
       ![value.host, value.ingestHost, value.apiHost].includes(value.issuerHost),
     "issuerHost must differ from the ingest and API hosts: the issuer has an origin of its own",
+  )
+  .refine(
+    (value) =>
+      value.releaseHost === undefined ||
+      ![value.host, value.ingestHost, value.apiHost, value.issuerHost].includes(
+        value.releaseHost,
+      ),
+    "releaseHost must differ from the other hosts: the release role has an origin of its own",
   )
   .refine(
     (value) =>
@@ -297,7 +318,7 @@ export const configSchema = z
       .array(role)
       .default(["ingest", "api", "consumer", "cron", "bootstrap"]),
     http: z
-      .array(z.enum(["ingest", "api", "issuer"]))
+      .array(z.enum(["ingest", "api", "issuer", "release"]))
       .default(["ingest", "api"]),
     settings: z.partialRecord(role, settings).default({}),
     /** Registry path of the image `errtraq build` produced; the digest comes from `infra generate --image-digest`. */
@@ -315,6 +336,13 @@ export const configSchema = z
     rateLimit: z.number().int().positive().safe().nullable().default(60),
     publicIngestUrl: ingestPublicUrl.optional(),
     publicApiUrl: apiPublicOrigin.optional(),
+    /**
+     * The origin of the `release` role, delivered to the API so it answers a release-surface write
+     * with a 404 naming it. Derived from `exposure.releaseHost` when that is set (see
+     * `releaseUrl()`); this overrides the derivation (a CDN or another front door). Invalid
+     * without the release role.
+     */
+    releaseUrl: apiPublicOrigin.optional(),
     apiCorsOrigins: z.array(corsOrigin).min(1).max(20).optional(),
     /**
      * Serve the web UI from the api role. `infra generate` renders its shell with the settings the
@@ -481,6 +509,27 @@ export const configSchema = z
       issue("apiCorsOrigins needs the api role exposed over HTTP");
     if (config.exposure && config.http.length === 0)
       issue("exposure needs at least one role served over HTTP");
+    if (config.roles.includes("release")) {
+      if (!config.split.includes("release"))
+        issue(
+          "The release role must be in split: it is the only workload that holds the bundle blob write grant, on an origin of its own",
+        );
+      if (config.exposure && config.exposure.releaseHost === undefined)
+        issue(
+          "The release role needs exposure.releaseHost when exposure is set: it is served on its own host",
+        );
+      if (
+        config.exposure?.releaseHost !== undefined &&
+        config.releaseUrl !== undefined &&
+        new URL(config.releaseUrl).hostname !== config.exposure.releaseHost
+      )
+        issue("releaseUrl must be on exposure.releaseHost");
+    } else {
+      if (config.exposure?.releaseHost !== undefined)
+        issue("exposure.releaseHost is only valid with the release role");
+      if (config.releaseUrl !== undefined)
+        issue("releaseUrl is invalid without the release role");
+    }
     const grouped = (name: "ingest" | "api") =>
       config.roles.includes(name) && !config.split.includes(name);
     if (
@@ -494,11 +543,19 @@ export const configSchema = z
   })
   .transform((config) => ({
     ...config,
-    // The issuer role always has its own origin.
-    http:
-      config.roles.includes("issuer") && !config.http.includes("issuer")
-        ? [...config.http, "issuer" as const]
-        : config.http,
+    // The issuer and release roles always have an origin of their own.
+    http: [
+      ...config.http,
+      ...(["issuer", "release"] as const).filter(
+        (name) => config.roles.includes(name) && !config.http.includes(name),
+      ),
+    ],
+    settings: config.roles.includes("release")
+      ? {
+          ...config.settings,
+          release: { ...RELEASE_ROLE_DEFAULTS, ...config.settings.release },
+        }
+      : config.settings,
   }));
 export type Config = z.input<typeof configSchema>;
 export type Resolved = z.output<typeof configSchema>;
@@ -618,12 +675,16 @@ export const manifest: PlatformManifest = {
   // The issuer is its own Deployment, Service and host; its signer is a Secret (signer-secret) or
   // an existing cloud KMS key reached with the pod's workload identity.
   supportsIssuer: true,
+  // R2b: the release role is its own Deployment, Service and optional host; its blob write grant
+  // is the bundle store's (see the grant note at `RELEASE_ROLE_DEFAULTS`).
+  supportsRelease: true,
   notifierRoleSettings: {},
   reservedBindings: [
     LOG_LEVEL_ENV,
     INGEST_RATE_LIMIT_ENV,
     PUBLIC_INGEST_URL_ENV,
     PUBLIC_API_URL_ENV,
+    RELEASE_URL_ENV,
     AUTH_CONFIG_ENV,
     ISSUER_CONFIG_ENV,
     ISSUER_TLS_ENV,
@@ -656,6 +717,7 @@ const AUTOSCALED_ROLES: readonly FunctionRole[] = [
   "api",
   "consumer",
   "issuer",
+  "release",
 ];
 
 const envName = /^[A-Z][A-Z0-9_]{0,62}$/;
@@ -818,7 +880,7 @@ function workloadInputs(
   const s = fn.settings;
   const http = fn.http.filter((name) => fn.roles.includes(name));
   const worker = fn.roles.some((item) =>
-    ["consumer", "record", "notifier", "archive"].includes(item),
+    ["consumer", "record", "notifier", "archive", "release"].includes(item),
   );
   const env: Record<string, string> = {};
   for (const item of fn.envBindings)
@@ -836,6 +898,9 @@ function workloadInputs(
   if (publicApi && (http.includes("api") || fn.roles.includes("notifier")))
     env[PUBLIC_API_URL_ENV] = publicApi;
   if (http.includes("api")) {
+    const release = releaseUrl(config);
+    if (release) env[RELEASE_URL_ENV] = release;
+    // The API refuses release-surface writes whenever the stack deploys the role.
     if (hasAuthSettings(config))
       env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
     if (config.apiCorsOrigins)
@@ -850,6 +915,9 @@ function workloadInputs(
         ).html;
     }
   }
+  // The release role authenticates with the same sign-in settings as the API.
+  if (http.includes("release") && hasAuthSettings(config))
+    env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
   if (fn.roles.includes("issuer")) {
     const { policy, tls } = splitIssuerSettings(
       config.tokenIssuer as Record<string, unknown>,
@@ -992,6 +1060,18 @@ export function publicIngestUrl(config: Resolved): string | undefined {
   const e = config.exposure;
   const host = e?.host ?? e?.ingestHost;
   return host ? `${e?.tlsSecretName ? "https" : "http"}://${host}` : undefined;
+}
+/**
+ * The origin the API names when it refuses a release-surface write: configured, or derived from
+ * `exposure.releaseHost` (same scheme rule as the other hosts), or none.
+ */
+export function releaseUrl(config: Resolved): string | undefined {
+  if (!config.roles.includes("release")) return undefined;
+  if (config.releaseUrl) return config.releaseUrl;
+  const e = config.exposure;
+  return e?.releaseHost
+    ? `${e.tlsSecretName ? "https" : "http"}://${e.releaseHost}`
+    : undefined;
 }
 export function publicApiUrl(config: Resolved): string | undefined {
   if (config.publicApiUrl) return config.publicApiUrl;
@@ -1154,6 +1234,7 @@ function exposureInputs(config: Resolved): InfraValue {
       ...(config.http.includes("ingest") ? { ingest: ingestHost } : {}),
       ...(config.http.includes("api") ? { api: apiHost } : {}),
       ...(e.issuerHost ? { issuer: e.issuerHost } : {}),
+      ...(e.releaseHost ? { release: e.releaseHost } : {}),
     },
   };
 }

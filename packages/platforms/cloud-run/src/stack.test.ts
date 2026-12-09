@@ -830,3 +830,145 @@ describe("cloud-run UI hosting and API settings", () => {
       expect("vpc" in fn).toBe(false);
   });
 });
+
+describe("cloud-run release role (R2b)", () => {
+  const releaseView = () =>
+    ({
+      functions: [
+        {
+          id: "api",
+          roles: ["api"],
+          settings: {},
+          artifact: { functionId: "api" },
+          http: ["api"],
+          envBindings: [],
+          secretBindings: [],
+          platformBindings: [],
+          policies: [],
+          secretReads: [],
+        },
+        {
+          id: "release",
+          roles: ["release"],
+          settings: { timeoutSec: 120, memoryMb: 1024 },
+          artifact: { functionId: "release" },
+          http: ["release"],
+          envBindings: [],
+          secretBindings: [],
+          platformBindings: [],
+          policies: [],
+          secretReads: [],
+        },
+      ],
+      triggers: [],
+    }) as never;
+  const roles = ["ingest", "api", "consumer", "cron", "release"];
+  it("accepts the role, exposes it on its own origin and sizes it for a bundle assemble", () => {
+    const platform = cloudRun({ ...base, roles } as never);
+    expect(platform.manifest.supportsRelease).toBe(true);
+    const config = platform.config as {
+      http: string[];
+      settings: Record<string, unknown>;
+    };
+    expect(config.http).toEqual(["ingest", "api", "release"]);
+    expect(config.settings.release).toEqual({
+      timeoutSec: 120,
+      memoryMb: 1024,
+    });
+    expect(
+      (
+        cloudRun({
+          ...base,
+          roles,
+          settings: { release: { timeoutSec: 300 } },
+        } as never).config as { settings: Record<string, unknown> }
+      ).settings.release,
+    ).toEqual({ timeoutSec: 300, memoryMb: 1024 });
+    expect(platform.infra.module.outputs).toMatchObject({
+      release_url: "string",
+    });
+    expect(manifest.reservedBindings).toContain("ERRTRAQ_RELEASE_URL");
+    expect(manifest.infrastructureConfigReferences).toHaveProperty(
+      "releaseUrl",
+    );
+  });
+  it("makes the release service a public service of its own with its sizing, and the origin reaches the API module input", () => {
+    const inputs = run(
+      {
+        roles: ["api", "release"],
+        split: ["api", "release"],
+        releaseUrl: variable("RELEASE_URL"),
+      },
+      releaseView(),
+    ) as Inputs & {
+      release_public_url: unknown;
+      functions: Record<string, Record<string, unknown>>;
+    };
+    expect(inputs.release_public_url).toEqual(variable("RELEASE_URL"));
+    expect(inputs.functions.release).toMatchObject({
+      roles: ["release"],
+      http: ["release"],
+      public: true,
+      timeout_sec: 120,
+      memory_mb: 1024,
+      ingress: "all",
+    });
+    expect(inputs.functions.api).toMatchObject({ public: true });
+    // The release service never serves the UI.
+    expect(inputs.functions.release?.environment).not.toHaveProperty(
+      "ERRTRAQ_UI_DIR",
+    );
+  });
+  it("keeps the release service public beside an API service behind IAP", () => {
+    const inputs = run(
+      {
+        roles: ["api", "release"],
+        split: ["api", "release"],
+        proxyAuth: iapProxy(),
+        iap: { members: ["user:a@example.com"] },
+      },
+      releaseView(),
+    );
+    expect(inputs.functions.api?.public).toBe(false);
+    expect(inputs.functions.release?.public).toBe(true);
+  });
+  it("refuses a release origin without the role, a private ingress and a shared service", () => {
+    expect(() =>
+      cloudRun({
+        ...base,
+        releaseUrl: "https://release.example.test",
+      } as never),
+    ).toThrow(/releaseUrl is invalid without the release role/);
+    expect(() =>
+      cloudRun({
+        ...base,
+        roles,
+        releaseUrl: "https://release.example.test/path",
+      } as never),
+    ).toThrow();
+    expect(() =>
+      cloudRun({
+        ...base,
+        roles,
+        settings: { release: { ingress: "internal" } },
+      } as never),
+    ).toThrow(/release service must be reachable/);
+    expect(
+      (
+        cloudRun({
+          ...base,
+          roles,
+          releaseUrl: variable("RELEASE_URL"),
+        } as never).config as { releaseUrl?: unknown }
+      ).releaseUrl,
+    ).toEqual(variable("RELEASE_URL"));
+    const shared = releaseView() as unknown as {
+      functions: { roles: string[]; http: string[] }[];
+    };
+    shared.functions[1]!.roles = ["api", "release"];
+    const selection = cloudRun({ ...base, roles: ["api", "release"] } as never);
+    expect(() =>
+      selection.infra.inputs(selection.config, shared as never),
+    ).toThrow(/release role needs a service of its own/);
+  });
+});

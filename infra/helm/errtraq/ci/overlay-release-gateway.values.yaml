@@ -1,0 +1,9 @@
+# The release role behind the Gateway API: an HTTPRoute of its own on the release host; the API and
+# ingest keep theirs.
+exposure:
+  kind: gateway-api
+  className: ""
+  tlsSecretName: ""
+  parentRefs:
+    - name: public
+      sectionName: https

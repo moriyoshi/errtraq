@@ -63,6 +63,9 @@ export const gcpFixtures = {
   "gcp-fs-alerts": await load("gcp-firestore-alerts.ts"),
   // TI-c: the token issuer service, its Cloud KMS key and the key-scoped signing binding.
   "gcp-fs-issuer": await load("gcp-firestore-issuer.ts"),
+  // R2b: the release service on its own public URL beside an API service behind IAP; only it holds
+  // the bundle blob write grant, and the API receives the release origin to name in its refusals.
+  "gcp-fs-release": await load("gcp-firestore-release.ts"),
   // KV slice 4: Memorystore for Valkey with IAM on the operator's network, created by the stack
   // and over an existing instance (only the connection grant).
   "gcp-memorystore": await load("gcp-memorystore.ts"),
@@ -111,6 +114,7 @@ const delivered = [
   "ERRTRAQ_PUBLIC_API_URL",
   "ERRTRAQ_PUBLIC_INGEST_URL",
   "ERRTRAQ_AUTH_CONFIG",
+  "ERRTRAQ_RELEASE_URL",
   "ERRTRAQ_ISSUER_CONFIG",
   "ERRTRAQ_API_CORS_ORIGINS",
   "ERRTRAQ_UI_DIR",
@@ -491,6 +495,33 @@ ${view.functions
   }
 `
       : "";
+  // R2b: the release service is public and outside IAP (which guards the API service), receives the
+  // sign-in settings but not the release origin (the API does), and alone holds GCS write and delete
+  // besides the services that stage artifacts; the API holds the one read grant on the bucket.
+  const releaseAssertion =
+    name === "gcp-fs-release"
+      ? `  assert {
+    condition = jsonencode(module.platform.test_iap) == jsonencode({ invokers = ["api"], accessors = ["api|user:operator@example.com"], enabled = ["api"] }) && contains(module.platform.test_invokers.public, "release") && !contains(module.platform.test_invokers.public, "api")
+    error_message = "IAP guards the API service only; the release service skips the invoker check like ingest."
+  }
+  assert {
+    condition = module.platform.test_env.api.ERRTRAQ_RELEASE_URL == "https://release.example.test" && !contains(keys(module.platform.test_env.release), "ERRTRAQ_RELEASE_URL") && !contains(keys(module.platform.test_env.ingest), "ERRTRAQ_RELEASE_URL")
+    error_message = "Only the API service receives the release origin."
+  }
+  assert {
+    condition = jsondecode(module.platform.test_env.release.ERRTRAQ_AUTH_CONFIG).proxy.preset == jsondecode(module.platform.test_env.api.ERRTRAQ_AUTH_CONFIG).proxy.preset && !contains(keys(module.platform.test_env.release), "ERRTRAQ_UI_DIR") && !contains(keys(module.platform.test_env.ingest), "ERRTRAQ_AUTH_CONFIG")
+    error_message = "The release service authenticates with the API's sign-in settings and serves no UI."
+  }
+  assert {
+    condition = alltrue([for id in ["api", "release"] : length([for binding in module.platform.test_bindings[id] : binding if strcontains(binding, "/buckets/")]) == (id == "release" ? 3 : 1)]) && alltrue([for binding in module.platform.test_bindings.api : !strcontains(binding, "write") && !strcontains(binding, "delete") if strcontains(binding, "/buckets/")])
+    error_message = "The release service reads, writes and deletes the bucket; the API only reads it."
+  }
+  assert {
+    condition = jsonencode(module.platform.test_service_audiences.release) == jsonencode([output.expected_audience]) && output.release_url == "https://mock-abc123-ew.a.run.app"
+    error_message = "The release service has its own URL output."
+  }
+`
+      : "";
   const withKvAssertion =
     kvAssertion + vpcAssertion
       ? test.replace(
@@ -501,14 +532,14 @@ ${view.functions
   if (kvAssertion + vpcAssertion && withKvAssertion === test)
     throw new Error("The KV assertion has no place in the root test");
   const withRoleAssertion =
-    roleSecretAssertion + archiveAssertion + webAssertion
+    roleSecretAssertion + archiveAssertion + webAssertion + releaseAssertion
       ? withKvAssertion.replace(
           "  assert {\n    condition = output.ingest_url",
-          `${roleSecretAssertion}${archiveAssertion}${webAssertion}  assert {\n    condition = output.ingest_url`,
+          `${roleSecretAssertion}${archiveAssertion}${webAssertion}${releaseAssertion}  assert {\n    condition = output.ingest_url`,
         )
       : withKvAssertion;
   if (
-    roleSecretAssertion + archiveAssertion + webAssertion &&
+    roleSecretAssertion + archiveAssertion + webAssertion + releaseAssertion &&
     withRoleAssertion === withKvAssertion
   )
     throw new Error("The role secret assertion has no place in the root test");

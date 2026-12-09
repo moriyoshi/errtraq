@@ -184,8 +184,8 @@ variable "functions" {
   validation {
     condition = alltrue([for id, fn in var.functions :
       can(regex("^[a-z][a-z0-9]{0,8}$", id)) &&
-      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer"], role)]) &&
-      alltrue([for role in fn.http : contains(["ingest", "api", "issuer"], role) && contains(fn.roles, role)]) &&
+      length(fn.roles) > 0 && alltrue([for role in fn.roles : contains(["ingest", "api", "consumer", "record", "cron", "archive", "notifier", "bootstrap", "issuer", "release"], role)]) &&
+      alltrue([for role in fn.http : contains(["ingest", "api", "issuer", "release"], role) && contains(fn.roles, role)]) &&
       length(fn.command) > 0 &&
       fn.memory_mb >= 128 && fn.memory_mb <= 32768 && floor(fn.memory_mb) == fn.memory_mb &&
       fn.cpu >= 0.08 && fn.cpu <= 8 &&
@@ -208,12 +208,16 @@ variable "functions" {
       # The issuer role (TI-c) is its own public service: it alone may sign tokens, so no other role shares it,
       # and the app authenticates its clients (private_key_jwt) like ingest and API do. Public here means the
       # run.invoker check is skipped (invoker_iam_disabled), never a grant to allUsers.
-      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && fn.public && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG")))
+      (!contains(fn.roles, "issuer") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "issuer") && fn.public && !contains(keys(fn.environment), "ERRTRAQ_ISSUER_CONFIG") && !contains(keys(fn.secrets), "ERRTRAQ_ISSUER_CONFIG"))) &&
+      # The release role (R2b) is its own public service: it alone holds the bundle blob write grant, so no other
+      # role shares it, it must be reachable (sentry-cli needs its origin), and it is never behind IAP (CI sends a
+      # Bearer token). Public means the run.invoker check is skipped, never a grant to allUsers.
+      (!contains(fn.roles, "release") || (length(fn.roles) == 1 && length(fn.http) == 1 && contains(fn.http, "release") && fn.public))
     ])
     error_message = "Functions need a short lowercase id (service account ids hold <name>-<id> within 30 characters), valid roles, limits, ingress, distinct bindings and Secret Manager resource names for their secret reads; bootstrap and notifier stand alone."
   }
   validation {
-    condition     = alltrue([for role in ["ingest", "api", "issuer"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
+    condition     = alltrue([for role in ["ingest", "api", "issuer", "release"] : length([for fn in values(var.functions) : fn if contains(fn.http, role)]) <= 1])
     error_message = "Each HTTP role may be exposed by at most one function."
   }
   validation {
@@ -251,6 +255,15 @@ variable "issuer_config" {
   validation {
     condition     = (var.issuer_config != null) == anytrue([for fn in values(var.functions) : contains(fn.roles, "issuer")])
     error_message = "issuer_config is required with an issuer service and invalid without one."
+  }
+}
+variable "release_public_url" {
+  type        = string
+  description = "Origin of the release role (R2b) delivered to the API service as ERRTRAQ_RELEASE_URL, so the API answers release-surface writes with a 404 naming it. Operator-supplied: the API service's environment cannot reference the release service URL (the services are one resource block, so the reference is a cycle)."
+  default     = null
+  validation {
+    condition     = var.release_public_url == null ? true : can(regex("^https?://[^/?#@]+$", var.release_public_url))
+    error_message = "release_public_url must be an HTTP(S) origin without a path, credentials, query or fragment."
   }
 }
 variable "queue_triggers" {
