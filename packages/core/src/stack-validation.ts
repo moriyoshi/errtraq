@@ -203,14 +203,6 @@ export function alertLastFiredEnabled(stack: StackConfig): boolean {
     !durableKvJoinsVpc(stack)
   );
 }
-const API_BUNDLE_BLOB_ROWS_LIVE = false;
-function deploysRole(stack: StackConfig, role: FunctionRole): boolean {
-  const roles = ownValue(
-    (stack.platform.config ?? {}) as Record<string, unknown>,
-    "roles",
-  );
-  return Array.isArray(roles) && roles.includes(role);
-}
 function featureEnabled(
   stack: StackConfig,
   feature?: RequirementFeature,
@@ -218,12 +210,6 @@ function featureEnabled(
 ): boolean {
   return (
     (feature === undefined && milestone === undefined) ||
-    // The API's bundle blob rows (M3) have never been live: a milestone-only row grants nothing and
-    // `stacks/aws-dynamodb.test.ts` pins the API without blob write. `API_BUNDLE_BLOB_ROWS_LIVE`
-    // keeps that until the owner decides to grant them; the release role does not wait for it.
-    (feature === "release-inline"
-      ? API_BUNDLE_BLOB_ROWS_LIVE && !deploysRole(stack, "release")
-      : false) ||
     // Only a store that declares an `admin` capability (a database administrator secret
     // delivered to the bootstrap role) has anything to grant for it.
     (feature === "store-admin"

@@ -37,8 +37,6 @@ export interface PortRequirement {
  * on the generic `read`, `write` and `metadata-delete`), and, with a scoped store, `cron-read-scoped`
  * (the retention sweep, which needs the generic `read`) and `cron-write-scoped` (the erasure
  * worker, whose ledger, issue repair and subject-index metadata need the generic `write`).
- * `release-inline` holds only when the stack does not deploy the `release` role: the API then
- * serves bundle uploads itself and keeps blob `write` and `delete`; with the role it keeps `read`.
  */
 export type RequirementFeature =
   | "archive"
@@ -63,8 +61,7 @@ export type RequirementFeature =
   | "alerts"
   | "alerts-direct"
   | "alerts-grouped"
-  | "alerts-last-fired"
-  | "release-inline";
+  | "alerts-last-fired";
 /**
  * The blob purpose of the erasure design: the Parquet subject index (`subject-index/`) and the
  * erasure ledger's file lists (`erasure/`). One purpose rather than two keeps the per-function
@@ -189,22 +186,8 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     capability: "metadata-delete",
     purpose: "primary",
   },
-  {
-    kind: "blob",
-    role: "api",
-    capability: "write",
-    purpose: "primary",
-    milestone: "M3",
-    feature: "release-inline",
-  },
-  {
-    kind: "blob",
-    role: "api",
-    capability: "delete",
-    purpose: "primary",
-    milestone: "M3",
-    feature: "release-inline",
-  },
+  // The API holds blob `read` only (below): bundle uploads on a function platform go to the `release`
+  // role, which alone writes and deletes bundle blobs (owner decision 2026-12-09).
   {
     kind: "store",
     role: "consumer",

@@ -997,3 +997,11 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   `projects` writable (alert rules). `CreateContext.release` reaches the store from `DeployedPlan.release`.
 - A platform's own `manifest.configSchema` (a `z.enum` of roles) rejects `release` until R2b; tests of core's rules
   replace it with `z.unknown()` (`stacks/release-role.test.ts`).
+
+## 2026-12-09 — The API holds no blob write on function platforms (owner decision)
+
+- The API's blob `write`/`delete` rows were tagged `milestone: "M3"` with no feature and so never granted anything
+  (`featureEnabled` is false for such a row). On Lambda and Cloud Run the API therefore cannot write bundle blobs, and
+  sentry-cli uploads through it fail there; Cloudflare's R2 binding is whole-resource, so they work there.
+- Owner decision: keep it that way. The rows and the interim `release-inline` condition were removed; bundle uploads on a
+  function platform go to the `release` role (R2b). The docs must say so per platform (R2c).
