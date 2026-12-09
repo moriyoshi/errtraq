@@ -173,6 +173,31 @@ describe("derived capability policy expectations", () => {
       },
     ]);
   });
+  it("scopes project deletion to the namespaces a project owns", () => {
+    const { Statement } = capabilityPolicy(
+      { selection: "store", capability: "project-purge", purpose: "primary" },
+      resources,
+    );
+    expect(Statement.map((s) => s.Action)).toEqual([
+      ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+      ["dynamodb:Query"],
+      ["dynamodb:BatchWriteItem"],
+      ["dynamodb:PutItem"],
+    ]);
+    expect(Statement[1]?.Resource).toEqual([
+      "table/index/entity-list",
+      "table/index/issue-last",
+      "table/index/issue-id",
+      "table/index/erasure-project",
+    ]);
+    const deletes =
+      Statement[2]?.Condition["ForAllValues:StringLike"][
+        "dynamodb:LeadingKeys"
+      ];
+    expect(deletes).toContain("IS|*");
+    expect(deletes).not.toContain("EV|*");
+    expect(deletes).not.toContain("PROJECT|*");
+  });
   it("scopes durable KV writes to the KV namespace alone", () => {
     const policy = capabilityPolicy(
       { selection: "store", capability: "kv-write", purpose: "primary" },

@@ -9,7 +9,6 @@ import type {
   ProjectId,
 } from "@moriyoshi/errtraq-core";
 import {
-  UNSUPPORTED_PURGE,
   withIdentifierLimits,
   withProjectLifecycle,
 } from "@moriyoshi/errtraq-core/store";
@@ -27,6 +26,7 @@ import { DynamoStoreKV } from "./kv.js";
 import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { backfillProjectOrgIndexes, projectRepository } from "./projects.js";
+import { purgeRepository } from "./purge.js";
 import { recordEvent, recordEvents } from "./record-event.js";
 import { releaseRepository } from "./releases.js";
 import type { Config } from "./stack.js";
@@ -64,8 +64,7 @@ export class DynamoStore implements ActiveStore {
     recordEvents: true,
     issueStats: true,
     tagFacets: true,
-    // TODO(project-delete slice 2): implement `purge` and declare true.
-    projectPurge: false,
+    projectPurge: true,
   };
   private readonly endpoint: string;
   private shards?: number;
@@ -260,8 +259,7 @@ export class DynamoStore implements ActiveStore {
   recordEvents = recordEvents(this, () => this.loadShards());
   // getAny and listPendingDeletion are added by withProjectLifecycle in the constructor.
   projects = projectRepository(this) as ActiveStore["projects"];
-  // TODO(project-delete slice 2): replace with the DynamoDB ProjectPurgeRepo.
-  purge: ActiveStore["purge"] = UNSUPPORTED_PURGE;
+  purge: ActiveStore["purge"] = purgeRepository(this);
   issues: ActiveStore["issues"] = issueRepository(
     this,
     async (projectId, issueId) =>

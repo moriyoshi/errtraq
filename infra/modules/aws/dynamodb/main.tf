@@ -114,6 +114,21 @@ locals {
       { Effect = "Allow", Action = ["dynamodb:Query"], Resource = ["${aws_dynamodb_table.this.arn}/index/entity-list", "${aws_dynamodb_table.this.arn}/index/issue-id"] },
       { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["BUNDLE|*", "DEBUG|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }
     ] }) }
+    # The cron/archive host of project deletion (`ActiveStore.purge`, plus the mark, key revoke and
+    # tombstone writes) and nothing else. Reads are `GetItem`/`BatchGetItem`/`Query` on the
+    # namespaces a project owns; index queries (no leading-key condition) are confined to the four
+    # indexes the purge walks (`entity-list`, `issue-last`, `issue-id`, `erasure-project`); deletes
+    # are `BatchWriteItem` under the owned prefixes alone (`IS|`, `ISSUEID|`, `HB|`, `FV|`, `FT|`,
+    # `REL|`, `RELEASE|`, `BUNDLE|`, `DEBUG|`, `KEY|`, `KEYID|`, `ARCHIVE|`, `ERASURE|`,
+    # `SUBJECTMANIFEST|`); `PutItem` only under `PROJECT|`, `PROJECTSLUG|`, `KEY|` and `KEYID|` (the
+    # deletion mark, the tombstone and the key revocation). No `UpdateItem`, no `EV|` (events go
+    # through `delete`), no org, KV or token namespace.
+    project-purge = { primary = jsonencode({ Version = "2012-10-17", Statement = [
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["PROJECT|*", "PROJECTSLUG|*", "IS|*", "ISSUEID|*", "HB|*", "FV|*", "FT|*", "REL|*", "RELEASE|*", "BUNDLE|*", "DEBUG|*", "KEY|*", "KEYID|*", "ARCHIVE|*", "ERASURE|*", "SUBJECTMANIFEST|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } },
+      { Effect = "Allow", Action = ["dynamodb:Query"], Resource = [for name in ["entity-list", "issue-last", "issue-id", "erasure-project"] : "${aws_dynamodb_table.this.arn}/index/${name}"] },
+      { Effect = "Allow", Action = ["dynamodb:BatchWriteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["IS|*", "ISSUEID|*", "HB|*", "FV|*", "FT|*", "REL|*", "RELEASE|*", "BUNDLE|*", "DEBUG|*", "KEY|*", "KEYID|*", "ARCHIVE|*", "ERASURE|*", "SUBJECTMANIFEST|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } },
+      { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["PROJECT|*", "PROJECTSLUG|*", "KEY|*", "KEYID|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }
+    ] }) }
     kv-delete = { primary = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["dynamodb:DeleteItem"], Resource = [aws_dynamodb_table.this.arn], Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["KV|*"] }, "Null" = { "dynamodb:LeadingKeys" = "false" } } }] }) }
     # What a durable KV `put` (PutItem) and `increment` (UpdateItem; its GetItem is the read grant)
     # issue, on the `KV|*` namespace alone. The store's generic write reaches every item.

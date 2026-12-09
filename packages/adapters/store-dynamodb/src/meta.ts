@@ -10,6 +10,7 @@ import {
 } from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError, DynamoTransactionCanceledError } from "./errors.js";
 import { partition, sortKey } from "./keys.js";
+import { indexPartition } from "./projects.js";
 import {
   contentionDelay,
   type Driver,
@@ -20,14 +21,23 @@ import {
   s,
 } from "./repository-base.js";
 
-const archivePk = (projectId: string) => partition("ARCHIVE", projectId);
+export const archivePk = (projectId: string) => partition("ARCHIVE", projectId);
 const erasurePk = (projectId: string, id: string) =>
   partition("ERASURE", projectId, id);
 const manifestPk = (projectId: string, day: string) =>
   partition("SUBJECTMANIFEST", projectId, day);
 const globalHash = partition("ERASUREIDX", "all");
-const projectHash = (projectId: string) =>
+/** The `erasure-project` partition (GSI9) of a project's ledger: every state, keyed by request ID. */
+export const projectHash = (projectId: string) =>
   partition("ERASUREIDX", "project", projectId);
+/**
+ * Sparse `entity-list` (GSI7) pair of a subject manifest, so the project purge can list a project's
+ * days. A manifest last written before this pair existed is indexed by its next compare-and-set.
+ */
+export const manifestIndex = (projectId: string, day: string) => ({
+  partition: indexPartition("subject-manifests", projectId),
+  sort: sortKey(day),
+});
 const stateHash = (state: string) => partition("ERASUREIDX", "state", state);
 const projectStateHash = (projectId: string, state: string) =>
   partition("ERASUREIDX", "project-state", projectId, state);
@@ -104,7 +114,11 @@ export function metaRepository(driver: Driver): MetaRepo {
       )
         throw new SubjectLeaseLostError("The archive lease is not current");
       const item = {
-        ...dataItem(manifestPk(projectId, day), next),
+        ...dataItem(
+          manifestPk(projectId, day),
+          next,
+          manifestIndex(projectId, day),
+        ),
         version: { N: String(next.version) },
       };
       for (let attempt = 0; attempt < 12; attempt++) {

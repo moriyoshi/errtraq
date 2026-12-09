@@ -317,7 +317,7 @@ export function projectRepository(driver: Driver): StoredProjectRepo {
     },
   };
 }
-export { indexPartition, markerLookup, writeUnique };
+export { indexPartition, markerLookup, ownerKey, writeUnique };
 
 /**
  * Add the `project-org` index attributes to projects written before that index existed. It pages

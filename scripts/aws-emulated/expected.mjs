@@ -46,6 +46,51 @@ export function capabilityPolicy(grant, resources) {
         leading("BUNDLE|*", "DEBUG|*"),
       ),
     ];
+  } else if (selection === "store" && capability === "project-purge") {
+    // Project deletion (see the dynamodb module's policy comment).
+    const arn = resources.store;
+    if (!arn) throw new Error("Unsupported store project-purge policy");
+    const leading = (...keys) => ({
+      Condition: {
+        "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
+        Null: { "dynamodb:LeadingKeys": "false" },
+      },
+    });
+    const owned = [
+      "IS|*",
+      "ISSUEID|*",
+      "HB|*",
+      "FV|*",
+      "FT|*",
+      "REL|*",
+      "RELEASE|*",
+      "BUNDLE|*",
+      "DEBUG|*",
+      "KEY|*",
+      "KEYID|*",
+      "ARCHIVE|*",
+      "ERASURE|*",
+      "SUBJECTMANIFEST|*",
+    ];
+    statements = [
+      statement(
+        ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query"],
+        [arn],
+        leading("PROJECT|*", "PROJECTSLUG|*", ...owned),
+      ),
+      statement(
+        ["dynamodb:Query"],
+        ["entity-list", "issue-last", "issue-id", "erasure-project"].map(
+          (name) => `${arn}/index/${name}`,
+        ),
+      ),
+      statement(["dynamodb:BatchWriteItem"], [arn], leading(...owned)),
+      statement(
+        ["dynamodb:PutItem"],
+        [arn],
+        leading("PROJECT|*", "PROJECTSLUG|*", "KEY|*", "KEYID|*"),
+      ),
+    ];
   } else if (selection === "store" || selection === "kv") {
     const arn = resources[selection];
     const actions = {

@@ -76,7 +76,11 @@ holds instead of metadata-delete). bundle-cleanup is the whole access of the cro
 metadata-delete: GetItem, BatchGetItem and Query on the table under `BUNDLE|*`, `DEBUG|*`
 and `PROJECT|*`, Query on the `entity-list` and `issue-id` indexes (no leading-key
 condition on an index query), and PutItem and DeleteItem under `BUNDLE|*` and `DEBUG|*`
-alone. kv-write grants PutItem and UpdateItem (what a durable KV `put` and `increment` issue)
+alone. project-purge is the access of the project-deletion host: GetItem, BatchGetItem and Query on
+the namespaces a project owns, Query on the `entity-list`, `issue-last`, `issue-id` and `erasure-project` indexes, BatchWriteItem under
+the owned prefixes (`IS|`, `ISSUEID|`, `HB|`, `FV|`, `FT|`, `REL|`, `RELEASE|`, `BUNDLE|`, `DEBUG|`, `KEY|`, `KEYID|`,
+`ARCHIVE|`, `ERASURE|`, `SUBJECTMANIFEST|`; never `EV|`, `PROJECT|` or an org, KV or token item) and PutItem under `PROJECT|`,
+`PROJECTSLUG|`, `KEY|` and `KEYID|` (the deletion mark, the tombstone and key revocation); no UpdateItem. kv-write grants PutItem and UpdateItem (what a durable KV `put` and `increment` issue)
 constrained to the `KV|*` namespace alone: the notifier, whose only write is the last-fired
 time of an alert rule, holds it instead of the table-wide write. The KV adapter's own table
 keeps its PutItem/UpdateItem/GetItem and DeleteItem policies. PITR can retain erased

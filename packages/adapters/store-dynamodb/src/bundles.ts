@@ -31,8 +31,17 @@ const index = (bundle: ArtifactBundle) => ({
   partition: indexPartition("bundles", bundle.projectId, bundle.releaseId),
   sort: sortKey(bundle.id),
 });
-const pendingPartition = (project: string) =>
+export const pendingPartition = (project: string) =>
   indexPartition("pending-bundles", project);
+/**
+ * Bundles being deleted leave the release listing (no `bundles|project|release` entry) but keep a
+ * sparse entry here so the project purge still reaches one that a crashed `deleteBundle` left.
+ */
+export const deletingPartition = (project: string) =>
+  indexPartition("bundles-deleting", project);
+export const bundleReleasePartition = (project: string, release: string) =>
+  indexPartition("bundles", project, release);
+export const debugMarkerKey = debugKey;
 type State = { item: Item; bundle: ArtifactBundle };
 async function state(d: Driver, key: string): Promise<State | null> {
   const item = await get(d, key);
@@ -50,7 +59,16 @@ function bundlePut(
     Put: {
       TableName: d.table,
       Item: {
-        ...dataItem(key, bundle, deleting ? undefined : index(bundle)),
+        ...dataItem(
+          key,
+          bundle,
+          deleting
+            ? {
+                partition: deletingPartition(bundle.projectId),
+                sort: sortKey(bundle.id),
+              }
+            : index(bundle),
+        ),
         generation: old?.generation ?? s(crypto.randomUUID()),
         ...(bundle.state === "pending" && bundle.pendingExpiresAt && !deleting
           ? {

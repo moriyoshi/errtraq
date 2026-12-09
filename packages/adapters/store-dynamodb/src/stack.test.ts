@@ -49,6 +49,24 @@ describe("DynamoDB store deployment configuration", () => {
         infra.capabilities[other]?.primary,
       );
   });
+  it("scopes project deletion to its own policy output, apart from every generic one", () => {
+    expect(infra.capabilities["project-purge"]?.primary).toEqual(
+      out("policies", "project-purge", "primary"),
+    );
+    for (const other of [
+      "read",
+      "write",
+      "delete",
+      "metadata-delete",
+      "bundle-cleanup",
+      "project-read",
+      "kv-delete",
+      "kv-write",
+    ])
+      expect(infra.capabilities["project-purge"]?.primary).not.toEqual(
+        infra.capabilities[other]?.primary,
+      );
+  });
   it("scopes grouped-consumer project reads to a distinct policy output", () => {
     expect(infra.capabilities["project-read"]?.primary).toEqual(
       out("policies", "project-read", "primary"),
