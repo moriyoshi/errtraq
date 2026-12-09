@@ -27,6 +27,7 @@
     "---Integrations---",
     "grafana",
     "---Reference---",
+    "api",
     "adapters",
     "cli",
     "---Contributing---",

@@ -24,4 +24,108 @@ curl -H "Authorization: Bearer <jwt>" \
 
 Sending the same event ID twice records it once: ingest and processing are idempotent on the event ID.
 
-{/* TODO(docs): add Python and browser SDK snippets, and a worked example of the issue and event API responses. */}
+## Other SDKs
+
+The DSN is the only setting. In Python:
+
+```py
+import sentry_sdk
+
+sentry_sdk.init(dsn="http://<public-key>@127.0.0.1:8787/<project-id>")
+sentry_sdk.capture_exception(Exception("hello errtraq"))
+sentry_sdk.flush(timeout=2)
+```
+
+In a browser, with `@sentry/browser`:
+
+```ts
+import * as Sentry from "@sentry/browser";
+
+Sentry.init({ dsn: "http://<public-key>@127.0.0.1:8787/<project-id>" });
+Sentry.captureException(new Error("hello errtraq"));
+```
+
+A browser sends the event cross-origin, so the ingest endpoint answers CORS preflights on the envelope and store routes (allowing any origin, unless the
+platform turns that off). Use the DSN's public key only, never an API token, in browser code.
+
+## What the API returns
+
+Once the consumer has run, the issue list shows one issue. This is a worked example against a project `web` in the
+organization `my-org`, after two events of the same error. The responses are trimmed to the meaningful fields, and IDs
+and timestamps are illustrative.
+
+```sh
+curl -H "Authorization: Bearer <jwt>" \
+  http://127.0.0.1:8787/api/0/projects/my-org/web/issues
+```
+
+```json
+[
+  {
+    "id": "1",
+    "title": "Error: hello errtraq",
+    "culprit": "main",
+    "level": "error",
+    "type": "error",
+    "metadata": { "type": "Error", "value": "hello errtraq" },
+    "status": "unresolved",
+    "count": "2",
+    "firstSeen": "2024-01-01T00:00:01.000Z",
+    "lastSeen": "2024-01-01T00:00:02.000Z",
+    "project": { "id": "1", "name": "web", "slug": "web" },
+    "permalink": "http://127.0.0.1:8787/organizations/my-org/issues/1/",
+    "platform": "node",
+    "userCount": 0
+  }
+]
+```
+
+`count` is a string, as in Sentry. The `Link` response header carries the next-page cursor
+(`rel="next"; results="false"` on the last page); see [pagination](/docs/api/issues-and-events#conventions). The issue
+itself, `GET /api/0/issues/1`, returns the same fields plus `stats`: the hourly (`24h`) and daily (`30d`) event counts as
+`[unixSeconds, count]` pairs, when the store keeps issue statistics.
+
+The newest event of the issue, `GET /api/0/issues/1/events/latest`:
+
+```json
+{
+  "id": "5e1d0c0a9b7f4c3e8a6d2b1f0c9e8d72",
+  "eventID": "5e1d0c0a9b7f4c3e8a6d2b1f0c9e8d72",
+  "groupID": "1",
+  "projectID": "1",
+  "title": "Error: hello errtraq",
+  "culprit": "main",
+  "type": "error",
+  "platform": "node",
+  "dateCreated": "2024-01-01T00:00:02.000Z",
+  "dateReceived": "2024-01-01T00:00:02.000Z",
+  "entries": [
+    {
+      "type": "exception",
+      "data": {
+        "values": [
+          {
+            "type": "Error",
+            "value": "hello errtraq",
+            "stacktrace": {
+              "frames": [{ "filename": "app.js", "function": "main", "lineno": 12, "in_app": true }]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "tags": [
+    { "key": "environment", "value": "production" },
+    { "key": "release", "value": "1.4.2" }
+  ],
+  "user": null,
+  "release": "1.4.2",
+  "environment": "production",
+  "previousEventID": "5e1d0c0a9b7f4c3e8a6d2b1f0c9e8d71",
+  "nextEventID": null
+}
+```
+
+`previousEventID` is the next older event and `nextEventID` the next newer one (`null` at the end), so a client can
+page through an issue. All routes are listed on [Issues and events API](/docs/api/issues-and-events).

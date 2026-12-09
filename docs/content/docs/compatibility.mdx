@@ -14,7 +14,7 @@ Errtraq targets **error events** plus **releases and sourcemaps** (`sentry-cli` 
 | DSN key authentication (`X-Sentry-Auth` or `sentry_key` query parameter) | Supported |
 | Request body encodings gzip, deflate and br | Supported |
 | Transactions, replays, profiles, sessions, attachments | Accepted and dropped (not stored) |
-| Issue and event read and update API under `/api/0/` | Minimal subset, in progress |
+| Issue and event read and update API under `/api/0/` | Subset; see [Issues and events API](/docs/api/issues-and-events) |
 | Grafana's Sentry data source (Issues, Events, per-issue Events Stats) | Supported, one project per query; see [Grafana](/docs/grafana) |
 | Errtraq's own Grafana plugin, with the signed-in user's identity forwarded | Available as an unsigned zip; see [Grafana](/docs/grafana#errtraq-data-source-plugin) |
 | Releases, chunk upload, artifact bundles (`sentry-cli sourcemaps upload`, debug IDs) | Available |
@@ -45,4 +45,9 @@ refuses release writes on every host it serves and names the release endpoint.
 Events are grouped into issues by a fingerprint: the client-supplied `fingerprint` if present, otherwise the exception
 type and in-app frames, falling back to the message.
 
-{/* TODO(docs): document the issue and event API endpoints once the surface stabilizes. */}
+## Issue and event API
+
+The read and update routes under `/api/0/` follow Sentry's shapes for organizations, projects, issues, events, tags and
+the Discover subset Grafana uses. Routes, scopes, query parameters and pagination are listed on
+[Issues and events API](/docs/api/issues-and-events). Anything Errtraq cannot answer exactly (an unknown filter, an
+aggregate, free text on a store without a text index) is refused with a 400 rather than approximated.

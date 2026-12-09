@@ -112,4 +112,18 @@ Examples: [`stacks/aws-elasticache-durable.ts`](https://github.com/moriyoshi/err
 - **MySQL** and **libSQL** (`mysql(...)`, `libsql(...)`): external databases you run, mainly for the standalone and Kubernetes platforms. MySQL also runs on Cloudflare Workers through Hyperdrive (`mysql({ mode: "hyperdrive", ... })`; see [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive)) and is the one store that serves free-text [issue search](/docs/adapters#issue-search).
 - **D1** (`d1Store(...)`): the Cloudflare Workers store.
 
-{/* TODO(docs): per-adapter option tables for sqlite, postgres, dynamoStore, sqsQueue, s3Blob and dynamoKv. */}
+## Adapter options
+
+Each selection helper takes its own options, validated when the stack loads. The option tables (type, default, meaning)
+live on the adapter pages, next to the capabilities and the infrastructure each adapter provisions:
+
+| Helper | Options |
+| --- | --- |
+| `sqlite({ path })`, `postgres(...)`, `mysql(...)`, `libsql(...)`, `d1Store(...)` | [SQL stores](/docs/adapters/store-sql): [SQLite](/docs/adapters/store-sql#sqlite), [PostgreSQL](/docs/adapters/store-sql#postgresql) (IAM and Cloud SQL modes) |
+| `dynamoStore({ indexShards })` | [DynamoDB store](/docs/adapters/store-dynamodb#the-helper-and-its-options) |
+| `sqsQueue({ mode, ... })` | [SQS queue](/docs/adapters/queue-sqs#the-helper-and-its-options) |
+| `s3Blob({ ... })`, `existingS3Blob({ ... })` | [S3 blob store](/docs/adapters/blob-s3) |
+| `dynamoKv({ ... })` | [DynamoDB KV](/docs/adapters/kv-dynamodb#the-helper-and-its-options) |
+
+The other adapters are on their own pages under [adapters](/docs/adapters). Calling a helper with no argument
+(`dynamoStore()`, `s3Blob()`) uses the defaults in those tables.

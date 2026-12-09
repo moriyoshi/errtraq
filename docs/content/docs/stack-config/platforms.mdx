@@ -48,7 +48,7 @@ those minus `record`, each as its own function.
 | `roles` | ingest, api, consumer, cron | Roles to deploy. Add `bootstrap` for [remote bootstrap](/docs/aws/bootstrap). |
 | `split` | the same four | Roles that get their own function. Roles not listed share one function. |
 | `http` | ingest, api | Roles exposed through a function URL. |
-| `settings` | `{}` | Per-role `memoryMb` (128 to 10240, default 512), `timeoutSec` (1 to 900, default 30), `architecture` (`x86_64` or `arm64`), `urlAuth` (`NONE` or `AWS_IAM`) and `reservedConcurrency`. |
+| `settings` | `{}` | Per-role `memoryMb` (128 to 10240, default 512), `timeoutSec` (1 to 900, default 30), `architecture` (`x86_64` or `arm64`), `urlAuth` (`NONE` or `AWS_IAM`), `reservedConcurrency` and `ephemeralStorageMb` (512 to 10240). |
 | `releaseUrl` | none | Origin of the `release` role (a literal or a string `variable()`, no path), for the 404 the API gives a release write. Terraform cannot hand it over (a function URL depends on the API function), so set it to a custom domain in front of the release function, or paste the `release_url` output after the first apply. Without it the API still refuses release writes, without naming a URL. |
 | `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |
 | `logLevel` | `info` | Minimum application log level: `debug`, `info`, `warn`, or `error`; accepts a string `variable()`. Terraform delivers the reserved `ERRTRAQ_LOG_LEVEL` to every function. |
@@ -77,7 +77,41 @@ notifier holds no volatile KV, so with an ElastiCache or MemoryDB `kv` it stays 
 outside the VPC and records nothing unless `alerts.lastTriggered` is `"always"`, which puts it in the VPC and needs the NAT
 gateway (see [alert delivery](/docs/concepts/alerts)).
 
-{/* TODO(docs): document cron retry options, the lambda-app alarms, and per-role queue trigger settings. */}
+### Cron schedules, queue triggers and alarms
+
+**Cron jobs.** Each scheduled job (`staged-recovery` every 5 minutes, `bundle-cleanup` every 15 minutes, and with an
+archive or erasure the archive planner, retention and the erasure worker) is an EventBridge rule that invokes its
+function with `{ "job": "<name>" }`. EventBridge retries a failed invocation; two platform options bound that:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `cronRetryAttempts` | `185` | Retries of a failed cron invocation, 0 to 185 (EventBridge's own maximum). |
+| `cronMaxEventAgeSec` | `86400` | How long EventBridge keeps retrying one invocation, 60 to 86400 seconds. |
+| `cronDlqArn` | none | An existing SQS queue (ARN) that receives the invocations that exhausted their retries. Never created here, and no alarm watches it: alert on its depth yourself. |
+
+**Queue triggers.** Every physical queue the stack has (`shared`, or `ingest`, `archive_project` and `notifications` with
+`per-topic`, plus `record` in grouped mode) is one event source mapping onto the function that hosts the consumer, with
+`ReportBatchItemFailures`, so only the failed messages of a batch are retried. The settings come from the
+[`sqsQueue` selection](/docs/adapters/queue-sqs#the-helper-and-its-options) and apply per queue, not per role:
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `batchSize` | `10` | 1 to 10 messages per invocation. The `archive.project` queue of a `per-topic` stack always uses 1. |
+| `maxConcurrency` | none | 2 to 1000 concurrent invocations of the mapping. On the `archive.project` queue, `archiveMaxConcurrency` (default 5). |
+| `visibilityTimeoutSec` | `180`; `archiveVisibilityTimeoutSec` (default `1800`) for `archive.project` | Validation requires at least six times the timeout of the function that hosts the queue's consumer (so the default 30 second timeout fits the default 180). The module also refuses a visibility timeout below the function timeout. |
+| `maxReceiveCount` and `dlq` | `5` and on | Receives before a message moves to the dead-letter queue. At least 5 on this platform, so the consumer can acknowledge a missing claim before redrive. The `record` queue always has a dead-letter queue. |
+
+Raise a function's `timeoutSec` in `settings.<role>` and the queue's visibility timeout together.
+
+**Alarms.** The generated stack always creates CloudWatch alarms; an SNS topic is optional and only decides who is told.
+Without `alarmTopicArn` the alarms change state and nothing is sent. Set `alarmTopicArn` on the platform for the function
+alarms and on the `sqsQueue` selection for the queue alarms; both take an existing topic that Errtraq never creates.
+
+| Alarm | Fires when |
+| --- | --- |
+| `<stack>-<function>-errors` (one per function) | The function's `Errors` metric is above 0 in a 5 minute window. A window with no invocations is healthy, and partial batch item failures are not function errors. |
+| `<stack>-<queue>-dlq-messages` (one per dead-letter queue) | `ApproximateNumberOfMessagesVisible` is above 0: a message exhausted its receives. See [dead-letter queues](/docs/runbook/dead-letter-queues). |
+| `<stack>-<queue>-queue-age` (one per queue) | The oldest message has waited more than 900 seconds for three consecutive 5 minute periods: the consumer is stuck or throttled. |
 
 ## cloudRun
 

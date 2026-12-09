@@ -28,4 +28,65 @@ In grouped mode the consumer has no store grants except a read-only project-read
 per-issue rate limit is enabled. The `record` role is added automatically for grouped stacks. The bootstrap example
 stack pins `recordMode: "direct"` with an explicit role list.
 
-{/* TODO(docs): describe when to prefer each mode, with throughput and cost trade-offs. */}
+## Choosing a mode
+
+The two modes differ in where contention on one issue is resolved.
+
+In **direct** mode every event is one conditional store transaction. Events of different issues do not interact, but
+many concurrent events of one hot issue all write the same issue row (its count, last-seen pointer and counters), so
+they collide and retry. The retries are safe: the record operation is idempotent and a collision is retried, not lost.
+There is nothing else to run: one queue, no `record` role.
+
+In **grouped** mode the consumer only normalizes and publishes a record keyed by the issue. A separate `record` role
+receives the records of one issue serially and commits up to ten of them (and at most 3 MiB) in one transaction, so a
+hot issue costs a fraction of a transaction per event and has no write collisions. The price is a second queue hop (the
+`record` queue and its dead-letter queue), a second function or process to size and monitor, and a little more latency
+to the stored event.
+
+| | Direct | Grouped |
+| --- | --- | --- |
+| Store transactions for a hot issue | One per event, retried on collision | One per group of up to ten events |
+| Queue | One | One plus the issue-keyed `record` queue |
+| Consumer store grants | Read and write | None except a read-only `project-read`, only with the per-issue limit |
+| Queue requirement | Any | Per-key serial delivery (see above) |
+| Store requirement | Any | A store that supports grouped writes (`recordEvents`): DynamoDB, Firestore, SQL (SQLite, PostgreSQL, MySQL, libSQL) and the in-memory store |
+| Default | Standalone, and every platform that is not Lambda with SQS | AWS Lambda with SQS |
+
+Prefer **direct** when:
+
+- the queue cannot group (Cloudflare Queues), which makes it the only choice there;
+- traffic is spread over many issues, or small, so the collisions are rare and the extra stage buys nothing;
+- you want the fewest moving parts, as on a single standalone process.
+
+Prefer **grouped** when:
+
+- a few issues take most of the traffic (a crash loop, a bad release): their events then arrive in a burst for one issue
+  row, which is exactly the case direct mode handles worst;
+- the store charges or limits per transaction or per contended item (DynamoDB, Firestore), so fewer, larger transactions
+  matter more than the extra queue requests;
+- you want the write path to scale and be granted separately from normalization.
+
+### What has been measured
+
+These are recorded results with their conditions, not guarantees for your stack.
+
+- **Real AWS, DynamoDB, 500 same-issue events at HTTP concurrency 5** (sandbox account with a Lambda concurrency limit
+  of 10, region ap-northeast-1; the ingest poller took every slot, so ingest answered 429 for part of the burst: 185 of
+  500 in direct mode, 36 in grouped mode). Every accepted event was counted exactly once and none reached the
+  dead-letter queue. Direct mode saw 302 conditional-check failures and 204 transaction conflicts, all retried, with
+  no throttling. Grouped mode saw none of either, because the per-issue message group serializes the writes.
+- **Real AWS, grouped path under load** (rate limit bypassed): 200 same-issue events plus 20 background events drained
+  within 10 seconds, and 500 plus 50 about 13 seconds after the last send. Peak concurrency was 10 for the consumer and
+  4 for the record role.
+- **DynamoDB Local, batched store path, one sequential writer, groups of ten**: 20 transactions for 200 events and 50 for
+  500, that is 0.10 transactions per event with no retries. This measures the store operation only, on an emulator,
+  not AWS throughput.
+- **Switching modes** on a stack with a backlog is safe: a 100-event backlog queued in direct mode was recorded once
+  after the switch to grouped.
+
+There is no recorded cost comparison in money or in provisioned capacity units: the measurements above count
+transactions and retries, not bills. Estimate cost from your own traffic: grouped adds requests to one more queue and
+invocations of the `record` role, and removes retried transactions on hot issues.
+
+A hot issue is still bounded by how fast one group can be committed, because grouped mode serializes it by design. If
+one issue must absorb a sustained, very high rate, measure it on your store before you rely on either mode.

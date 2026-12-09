@@ -1,0 +1,160 @@
+---
+title: Issues and events API
+description: The read and update routes under /api/0/ for organizations, projects, issues and events, with the scope each needs and what is Sentry compatible.
+---
+
+The API serves a subset of Sentry's `/api/0/` routes plus a few Errtraq additions. Every route needs a Bearer token (or
+an identity-aware proxy session, see [authentication](/docs/auth)); a DSN key never authenticates it. This page lists
+the organization, project, issue and event routes. Releases, chunk upload and artifact bundles are covered in
+[sourcemaps](/docs/getting-started/sourcemaps), alert rules in [alert rules](/docs/alerts/rules#through-the-api) and
+erasure requests in the [erasure runbook](/docs/runbook/erasure-requests).
+
+Every resource is scoped to the organization of the token. A resource of another organization answers 404, not 403.
+
+## Scopes
+
+The scope a request needs follows from its method and path, before the route runs:
+
+| Request | Scope needed |
+| --- | --- |
+| `GET /api/0/organizations`, `GET /api/0/organizations/{org}`, `GET /api/0/organizations/{org}/teams` | `org:read` |
+| `GET /api/0/organizations/{org}/projects`, `GET /api/0/projects/{org}/{project}` | `project:read` |
+| Every other `GET` on the routes below | `event:read` |
+| `PUT` on issues | `event:write` |
+
+`event:read` implies `org:read` and `project:read`, so a token with `event:read` reaches every read below. A token
+with only `org:read` or `project:read` reaches just those metadata reads and gets 403 elsewhere. A route that is not in
+the metadata list fails closed to `event:read`. See [scopes and grants](/docs/auth/scopes-and-grants) for the full list.
+
+## Conventions
+
+- **Errors.** A JSON body `{ "detail": "..." }` with the status: 400 for an unsupported filter, query, sort or cursor, 403
+  for a missing scope, 404 for an unknown or foreign resource, 409 for a version conflict, 503 with `Retry-After` when
+  the KV is unavailable. An unexpected failure answers 500 with a `requestId` to find in the logs.
+- **Strict query parameters.** A parameter a route does not list is refused with 400 (`Unsupported filter: <name>`), never
+  ignored. A store that cannot serve a filter rejects it the same way; it does not scan.
+- **Pagination.** List routes take `cursor` and `limit` (`per_page` is accepted as an alias on most). `limit` is 1 to 100
+  and defaults to 100; anything else is a 400. The next cursor is in the `Link` header, in Sentry's format
+  (`rel="next"; results="true"; cursor="..."`). Pass the cursor back unchanged; it is opaque. `results="false"` marks the
+  last page. A filtered page can be short or empty and still carry a next cursor, so follow `results`, not the item count.
+- **Time ranges.** `start` and `end` are ISO 8601 (a time without a zone is UTC) and select `[start, end)`.
+  `statsPeriod` is `<n>s`, `m`, `h`, `d` or `w` (for example `24h`, `14d`) and means the last period; it cannot be
+  combined with `start` or `end` on the events routes. A `statsPeriod` events list keeps its window across pages through
+  the cursor.
+- **Caching.** Responses carry `Cache-Control: private, no-store`.
+- **CSRF.** A request authenticated through an identity-aware proxy session also needs the CSRF header on a write.
+
+## Organizations and projects
+
+| Method and path | Notes |
+| --- | --- |
+| `GET /api/0/organizations` | The caller's organization, as a one-item list. |
+| `GET /api/0/organizations/{org}` | `{ id, slug, name }`. |
+| `GET /api/0/organizations/{org}/projects` | Paged (`cursor`, `limit`). |
+| `GET /api/0/projects/{org}/{project}` | Sentry's project shape, plus `errtraq.retentionDays` and `errtraq.rateLimits`. |
+| `GET /api/0/projects/{org}/{project}/keys` | DSN keys without the secret. `dsn.public` is present only when the stack knows its public ingest URL. |
+| `GET /api/0/organizations/{org}/teams` | Always an empty list: Errtraq has no teams. It exists for Grafana's project picker. |
+| `GET /api/0/organizations/{org}/tags` | The tag keys Errtraq counts: `level`, `environment`, `release`, `server_name`, `browser.name`, `os.name` and `runtime.name`. |
+
+## Issues
+
+| Method and path | Scope | Notes |
+| --- | --- | --- |
+| `GET /api/0/projects/{org}/{project}/issues` | `event:read` | The issue list. |
+| `GET /api/0/organizations/{org}/issues?project={id}` | `event:read` | The same list, addressed by organization. Exactly one `project` (the project ID) is required. `limit` up to 10000 is accepted and at most 100 is served, because Grafana asks for 10000 and does not page. |
+| `GET /api/0/issues/{id}` | `event:read` | One issue. When the store has issue statistics it adds `stats` (`24h` and `30d` series) and `timeBasis`. |
+| `PUT /api/0/issues/{id}` | `event:write` | Body `{ "status": "resolved" }` (or `unresolved`, `ignored`). Returns the updated issue. |
+| `PUT /api/0/projects/{org}/{project}/issues?id=1&id=2` | `event:write` | The same status change for 1 to 100 `id` parameters. Returns `{ status, statusDetails }`. |
+
+Issue list parameters:
+
+| Parameter | Meaning |
+| --- | --- |
+| `query` | Terms ANDed: `is:unresolved`, `is:resolved`, `is:ignored`, and free text (bare words or a `"quoted phrase"`). Free text needs a store with a text index; see [issue search](/docs/adapters#issue-search). Any other `key:value` term is a 400. |
+| `status` | `unresolved`, `resolved` or `ignored`. A conflicting `is:` term is a 400. |
+| `sort` | `lastSeen` (default), `firstSeen` or `count`; Sentry's `date`, `new` and `freq` are mapped to them. |
+| `start`, `end` | Bound `lastSeen`. A store that cannot combine the range with the chosen sort rejects it. |
+| `statsPeriod` | `24h` or `14d` only. Adds a `stats` series per issue; it does not filter. |
+| `cursor`, `limit`, `per_page` | Pagination, as above. |
+
+An issue has no environment, so `environment` filters are refused. `PUT` on `/projects/.../issues` without `id` (Sentry's
+"update everything matching the query") is not supported. Each issue in a bulk update is its own compare-and-set write:
+all IDs are checked first, but a failure part-way leaves the earlier issues updated.
+
+Resolving an issue evaluates alert rules with the `resolved` trigger, when the stack has alerts.
+
+### Tags
+
+| Method and path | Notes |
+| --- | --- |
+| `GET /api/0/issues/{id}/tags` | Top values per tag key. |
+| `GET /api/0/issues/{id}/tags/{key}` | One key, from the allow-list above (404 otherwise). |
+| `GET /api/0/issues/{id}/tags/{key}/values` | Paged values of one key. |
+
+All three need a store that reports tag facets, and answer 400 on one that does not.
+
+## Events
+
+| Method and path | Notes |
+| --- | --- |
+| `GET /api/0/issues/{id}/events` | The issue's events, newest first. Takes `query`, `start`, `end`, `statsPeriod`, `cursor` and `limit` (not `per_page`). |
+| `GET /api/0/issues/{id}/events/latest` | The newest event, or the newest matching one when a scope is given. |
+| `GET /api/0/issues/{id}/events/oldest` | The oldest event, with the same scope. |
+| `GET /api/0/issues/{id}/events/{event}` | One event by ID; 404 when it belongs to another issue. |
+| `GET /api/0/projects/{org}/{project}/events` | The project's events, newest first. A flat list without entries. Takes `start`, `end`, `statsPeriod`, `cursor`, `limit`. |
+| `GET /api/0/projects/{org}/{project}/events/{event}` | One event with its neighbours. |
+
+The single-event routes return the full event: `entries` (exception, message, breadcrumbs and request), tags, user,
+release, environment, and the `extra`, `context`, `contexts` and `sdk` blocks when the SDK sent them. They also carry
+`previousEventID` (older) and `nextEventID` (newer), `null` at the ends. On the issue routes you can pass the same
+`query`, `start`, `end` and `statsPeriod` as the list, and `latest`, `oldest` and the neighbours then stay inside it, so
+a pager does not leave the list it came from. This scoping is an Errtraq addition.
+
+Events are read from the active store and, when the stack has an archive, from the archive too, so an archived event is
+still found by ID.
+
+### Event query
+
+The `query` of an events list is a space separated list of `key:value` terms, all of which must match. Keys are
+`level`, `environment`, `release` and any tag name. Matching is case sensitive.
+
+| Form | Meaning |
+| --- | --- |
+| `level:error` | Exact value. `*` is a wildcard. |
+| `release:"1.4 beta"` | A quoted value, so it may contain spaces. |
+| `environment:[prod,staging]` | Any of the list. |
+| `!environment:prod` or `environment:!prod` | Negation (not both at once); an absent field also satisfies it. |
+
+Free text, an empty key or value, a malformed list or quote, more than 10 terms, more than 50 list items or a value over
+256 characters is a 400. Nothing is silently ignored. Inside a value, `\*` is a literal star and `\\` a backslash.
+
+### Event counts per issue (Errtraq extension)
+
+`GET /api/0/issues/{id}/event-counts` returns the issue's events counted per hour (`statsPeriod=24h`) or per day
+(`7d`, `14d` or `30d`, the default), optionally filtered with `query`. The answer is `{ step, points, examined,
+complete }`, where `points` is a list of `[unixSeconds, count]`. It counts by a bounded walk of the events, so
+`complete: false` means only the newest `examined` events of the window were counted.
+
+## Organization-level routes for Grafana
+
+These follow Sentry's Discover routes as far as Errtraq can answer them exactly. Each takes exactly one `project`
+(its ID) and needs `event:read`. Anything beyond what is listed is a 400, not an approximation. See
+[Grafana](/docs/grafana) for the setup.
+
+| Route | What it serves |
+| --- | --- |
+| `GET /api/0/organizations/{org}/events` | A table of events, newest first (`sort=-timestamp`, the default) or oldest first (`sort=timestamp`). `field` picks columns: `id`, `title`, `message`, `timestamp`, `level`, `environment`, `release`, `issue`, `issue.id`, `project`, `project.id`, `culprit`, `platform` and `event.type`, or a tag as `tags[key]`. At most 30 fields; no aggregates and no `user.*` columns. `query` takes the events grammar plus `issue:<id>`, and `environment` may repeat. One page of at most 100 rows. A filter that matches too few of the events it may examine is refused with a request to narrow the range. |
+| `GET /api/0/organizations/{org}/events-stats` | Event counts over time. Only `yAxis=count()` is supported, grouped by `issue` (or `title`), or for one issue with `query=issue:<id>`. Needs `start` or `statsPeriod`, a range of at most 31 days, an `interval` rounded up to whole hours (minimum 1h) and `topEvents` from 1 to 10. Needs a store with issue statistics. Environment filters are refused. |
+
+## Sentry compatibility at a glance
+
+| Compatible subset | Errtraq specific |
+| --- | --- |
+| Issue list, issue detail, status update, bulk status update | `errtraq` block on the project (retention and rate limits) |
+| Issue events, latest and oldest, event detail with neighbours | `event-counts`; `query`, `statsPeriod` scoping of the single-event routes |
+| Project events and event detail | `approximateDropped` on an issue when [rate rejection](/docs/concepts/rate-rejection) is on |
+| Issue tags and tag values (allow-listed keys) | Strict refusal of every parameter or filter that cannot be served |
+| Organization events and events-stats (Grafana subset) | Alert rules, erasure requests, release role split |
+
+Not implemented: assignment, comments, bookmarks, merges, issue deletion, searches beyond the grammar above, and
+per-user counts (`userCount` is always 0).
