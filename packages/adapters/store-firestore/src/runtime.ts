@@ -5,7 +5,6 @@ import type {
   Logger,
 } from "@moriyoshi/errtraq-core";
 import {
-  UNSUPPORTED_PURGE,
   withIdentifierLimits,
   withProjectLifecycle,
 } from "@moriyoshi/errtraq-core/store";
@@ -22,6 +21,7 @@ import { FirestoreStoreKV } from "./kv.js";
 import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { projectRepository } from "./projects.js";
+import { projectPurgeRepository } from "./purge.js";
 import { recordEvent, recordEvents } from "./record-event.js";
 import { releaseRepository } from "./releases.js";
 import { type Config, DATABASE_BINDING } from "./stack.js";
@@ -56,16 +56,14 @@ export class FirestoreStore implements ActiveStore {
     textSearch: false,
     lastSeenRangeOnOtherSort: false,
     recordEvents: true,
-    // TODO(project-delete slice 2): implement `purge` and declare true.
-    projectPurge: false,
+    projectPurge: true,
     issueStats: true,
     tagFacets: true,
   };
   recordEvent: ActiveStore["recordEvent"];
   recordEvents: ActiveStore["recordEvents"];
   projects: ActiveStore["projects"];
-  // TODO(project-delete slice 2): replace with the Firestore ProjectPurgeRepo.
-  purge: ActiveStore["purge"] = UNSUPPORTED_PURGE;
+  purge: ActiveStore["purge"];
   issues: ActiveStore["issues"];
   events: ActiveStore["events"];
   releases: ActiveStore["releases"];
@@ -79,6 +77,7 @@ export class FirestoreStore implements ActiveStore {
     this.recordEvents = recordEvents(client);
     // getAny and listPendingDeletion are added by withProjectLifecycle below.
     this.projects = projectRepository(client) as ActiveStore["projects"];
+    this.purge = projectPurgeRepository(client);
     this.issues = issueRepository(client);
     this.events = eventRepository(client);
     this.releases = releaseRepository(client);
