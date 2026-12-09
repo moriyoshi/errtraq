@@ -17,7 +17,7 @@ roles are packaged (functions, services, Workers, workloads).
 
 | Piece | What it is |
 | --- | --- |
-| Roles | `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`, `archive`, `bootstrap` and `issuer`. Which of them a platform supports differs; see [platforms](/docs/stack-config/platforms). |
+| Roles | `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`, `archive`, `bootstrap`, `issuer` and `release`. Which of them a platform supports differs; see [platforms](/docs/stack-config/platforms). |
 | Topics | `events` (ingest to consumer), `record` (grouped mode only), `notifications` (alerts only) and `archive.project` (archive only). A cloud queue is either `shared` (one physical queue) or `per-topic`. |
 | Ports | `ActiveStore`, `Queue`, `BlobStore`, `KV` and `ArchiveStore`. See [ports and adapters](/docs/concepts/ports-and-adapters). |
 | Adapters | One package per technology, each exporting `manifest`, `create(config, bindings)` and `infra`. |

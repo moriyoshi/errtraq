@@ -40,7 +40,7 @@ Runs everything in one Node.js process.
 
 ## awsLambda
 
-Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `bootstrap` and `issuer`. The defaults are the first four of
+Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `bootstrap`, `issuer` and `release`. The defaults are the first four of
 those minus `record`, each as its own function.
 
 | Option | Default | Description |
@@ -49,6 +49,7 @@ those minus `record`, each as its own function.
 | `split` | the same four | Roles that get their own function. Roles not listed share one function. |
 | `http` | ingest, api | Roles exposed through a function URL. |
 | `settings` | `{}` | Per-role `memoryMb` (128 to 10240, default 512), `timeoutSec` (1 to 900, default 30), `architecture` (`x86_64` or `arm64`), `urlAuth` (`NONE` or `AWS_IAM`) and `reservedConcurrency`. |
+| `releaseUrl` | none | Origin of the `release` role (a literal or a string `variable()`, no path), for the 404 the API gives a release write. Terraform cannot hand it over (a function URL depends on the API function), so set it to a custom domain in front of the release function, or paste the `release_url` output after the first apply. Without it the API still refuses release writes, without naming a URL. |
 | `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |
 | `logLevel` | `info` | Minimum application log level: `debug`, `info`, `warn`, or `error`; accepts a string `variable()`. Terraform delivers the reserved `ERRTRAQ_LOG_LEVEL` to every function. |
 | `runtime` | `nodejs26.x` | Lambda runtime: `nodejs26.x` or `nodejs22.x`. Keep `nodejs22.x` only for existing deployments (22 is deprecated 2027-05-30, 26 on 2029-04-30). Bundles target the matching Node major. |
@@ -60,6 +61,13 @@ those minus `record`, each as its own function.
 | `alarmTopicArn` | none | Existing SNS topic notified by function alarms. The queue alarms (including the dead-letter queue depth alarm) use the `alarmTopicArn` of the SQS queue selection. See [dead-letter queues](/docs/runbook/dead-letter-queues). |
 | `ui` | none | The shared fields of [the `ui` block](#the-ui-block), plus `cdn`, `aliases`, `certificateArn`, `wafAclArn` and `priceClass`. `ui: {}` serves the UI from the API function; `cdn: true` (or any CloudFront setting) serves it from S3 behind CloudFront. See [web UI hosting](/docs/aws/build-and-generate#web-ui-hosting). |
 | `alb` | none | Serve the API and the web UI through an existing Application Load Balancer HTTPS listener: `listenerArn` (literal or `variable()`), `host`, `priority` (1 to 50000) and optional `auth` (`{ cognito: { userPoolArn, clientId, domain } }` or `{ oidc: { issuer, authorizationEndpoint, tokenEndpoint, userInfoEndpoint, clientId, clientSecret, scope? } }`). Needs `api` in `http` and in `split`; `publicApiUrl` defaults to `https://<host>` and `proxyAuth` gets the load balancer as signer. `clientSecret` must be `variable()` of a `sensitive: true` variable and lands in Terraform state. Without `auth` no rule is created and you forward to the `alb_target_group_arn` output. See [behind an Application Load Balancer](/docs/aws/alb). |
+
+**The `release` role** serves only the release surface from its own function and function URL (add it to `roles` and `http`;
+`urlAuth` stays `NONE`, because CI authenticates with a Bearer token). Defaults: `timeoutSec` 120 and `memoryMb` 1024, for
+chunk uploads and assembly. It is the only function with blob write and delete; the API keeps blob read, so on Lambda the API
+cannot upload sourcemaps and `sentry-cli` must use the release URL (`SENTRY_URL`). Take the origin from the `release_url`
+output (declare it with `output("platform", "release_url")`) or a custom domain, and give it to the API as `releaseUrl`. See
+[uploading sourcemaps](/docs/getting-started/sourcemaps#separate-release-endpoint).
 
 The platform itself creates no VPC, subnets, security groups, NAT gateway or endpoints; it attaches functions to the
 ones you name. The ElastiCache and MemoryDB KVs can create a network for you (no NAT by default). **A function in a VPC has no
@@ -93,6 +101,7 @@ names; enable it only when needed.
 | `vpc` | none | `{ network, subnetwork }` for Direct VPC egress. Each value is a literal, a `variable()` reference, or an `output()` reference to a module that creates the network (the [Memorystore KV](/docs/gcp/memorystore-kv) with `vpc: { created: {} }`: `output("kv", "network")` and `output("kv", "subnetwork")`). Required when an adapter that needs the VPC is selected. Per-role `settings.<role>.vpcEgress` is `private-ranges-only` (default) or `all-traffic`. |
 | `vpcAttach` | `all` | `all`: every service joins the VPC. `required`: only the services holding an adapter that needs the VPC (Memorystore) join, and the rest (the alert notifier, unless `alerts.lastTriggered` is `"always"` over a VPC-only `durableKv`) keep default internet egress. Use `required` only when every other backend is reachable outside the VPC (Firestore, Pub/Sub, Cloud Storage); with a VPC-only database keep `all`, or the services left outside lose it. |
 | `tokenIssuer` | none | The [token issuer](/docs/gcp/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; the stack also needs a `signer`. |
+| `releaseUrl` | none | Origin of the `release` service (a literal or a string `variable()`), for the 404 the API gives a release write. All services are one Terraform resource block, so the API cannot reference the release service's URL: use a custom domain, or the `release_url` output after the first apply. |
 | `ui` | none | The shared fields of [the `ui` block](#the-ui-block), plus `service`, `publicUrl` and `settings`. `ui: {}`: the API service serves the UI. `ui: { service: "web" }`: a web front of its own (`<stack>-web`) serves it and forwards `/api/0/*` to the API service; `iap` then guards the web front and the API service stays public for Bearer JWT clients. With `service: "web"`, `publicUrl` is the web front's origin for alert links (default: its run.app URL) and `settings` sizes it (256 MB by default). Terraform renders the UI's shell into `ERRTRAQ_UI_SHELL` of the API service or of the web front. See [web UI sign-in](/docs/gcp/web-ui-sign-in#on-a-web-front). |
 | `iap` | none | `{ members }`: Identity-Aware Proxy directly on the API service, or on the web front with `ui.service: "web"`. Needs `proxyAuth` with the `google-iap` preset. |
 
@@ -101,12 +110,18 @@ private addresses use the VPC and public traffic leaves Cloud Run directly; a se
 internet access without Cloud NAT (alert webhooks, OIDC JWKS fetches and any external API fail). The Memorystore KV can
 create a network for you (no Cloud NAT by default).
 
+**The `release` role** is a service of its own, public like the issuer (`invoker_iam_disabled`), so it stays outside IAP while
+`iap` guards the API service; `settings.release.ingress` may not be `internal`. It is the only service with blob write and
+delete; the API keeps blob read, so on Cloud Run `sentry-cli` uploads **require** the release URL as `SENTRY_URL`. It gets
+the API's `ERRTRAQ_AUTH_CONFIG`, so a Bearer token from your `issuers` is the only credential there. See
+[uploading sourcemaps](/docs/getting-started/sourcemaps#separate-release-endpoint).
+
 See [Google Cloud deployment](/docs/gcp) for ingress, service account and bootstrap guidance.
 
 ## cloudflare
 
 `cloudflare({ accountId, ... })` from `@moriyoshi/errtraq-platform-cloudflare/stack`. Roles are `ingest`, `api`, `consumer`,
-`cron`, `bootstrap`, `archive`, `notifier` and `issuer`; the defaults are the first four, each as its own Worker. Recording is
+`cron`, `bootstrap`, `archive`, `notifier`, `issuer` and `release`; the defaults are the first four, each as its own Worker. Recording is
 direct only: there is no `record` role and grouped mode is rejected.
 
 | Option | Default | Description |
@@ -120,10 +135,18 @@ direct only: there is no `record` role and grouped mode is rejected.
 | `ui` | none | The shared fields of [the `ui` block](#the-ui-block). Serves the UI from the API Worker, which holds the rendered shell in `ERRTRAQ_UI_SHELL`. The API role needs its own Worker. See [the web UI on Cloudflare](/docs/cloudflare/ui). |
 | `issuers`, `proxyAuth` | none | Sign-in settings (see [signing in](/docs/auth)). `proxyAuth` takes signed assertions such as the `cloudflare-access` preset; unsigned identity headers are refused. Together they must serialize to at most 5 KB. |
 | `tokenIssuer` | none | The [token issuer](/docs/cloudflare/token-issuer) policy (`publicUrl`, lifetimes, `clients`). Required with the `issuer` role, invalid without it; needs `exposure.issuer` and a `signer`. |
+| `exposure.release` | none | Required with the `release` role: `{ hostname, zoneId }` or `{ workersDevSubdomain }`, and not the hostname Cloudflare Access covers. |
 | `rateLimit` | `60` | Event items per minute per DSN key; `null` disables. |
 | `logLevel` | `info` | `debug`, `info`, `warn` or `error`; accepts `variable()`. |
 | `bootstrapSecretName` | `errtraq-dsn` | The key under which the bootstrap Worker keeps the DSN document. |
 | `compatibilityDate` | the platform's pinned date | The Workers compatibility date of every script. |
+
+**The `release` role** is a Worker of its own on `exposure.release`. Access covers an application by hostname, so a separate
+hostname stays outside it; the release Worker never trusts an Access assertion, so a Bearer token (`release:write`) is the only
+credential. The API Worker learns the release origin from the same exposure, so there is no `releaseUrl` setting; the
+`release_url` output is the `SENTRY_URL`. R2 bindings are whole-resource, so the API Worker keeps its R2 binding and can still
+upload sourcemaps itself: here the role separates the host and the store grants, not the blob grant. `settings.release.cpuMs`
+sets its CPU limit (no default).
 
 Secrets are never Terraform inputs: you set them on each Worker after the apply. See
 [Cloudflare deployment](/docs/cloudflare).
@@ -132,7 +155,7 @@ Secrets are never Terraform inputs: you set them on each Worker after the apply.
 
 `kubernetes({ image, ... })` from `@moriyoshi/errtraq-platform-kubernetes/stack`. One workload per role, installed with a
 Helm chart; the stack generates the chart values. Roles are `ingest`, `api`, `consumer`, `record`, `cron`, `notifier`,
-`bootstrap` and `issuer`; the defaults are `ingest`, `api`, `consumer`, `cron` and `bootstrap`, each in a workload of its own.
+`bootstrap`, `issuer` and `release`; the defaults are `ingest`, `api`, `consumer`, `cron` and `bootstrap`, each in a workload of its own.
 `cron` runs as one CronJob per job and `bootstrap` as a Helm hook Job. Backing services are all existing ones: use
 `natsQueue` (the queue; a credential is optional), Redis or Valkey (the KV), an S3-compatible blob store and PostgreSQL, MySQL
 or libSQL.
@@ -143,12 +166,20 @@ or libSQL.
 | `archiveImage` | required with an archive | Registry path of the archive image (`Dockerfile.archive`: the base image plus DuckDB and its extensions), used by the `archive` and `api` workloads. Its digest is added with `--archive-image-digest` or `archiveImageDigest`. |
 | `roles`, `split`, `http` | see above; the same; ingest, api | Roles to deploy, roles that get a workload of their own, and roles served over HTTP. `bootstrap` must be in `split`, and so must `notifier` when the stack has alerts. Roles left out of `split` share one `shared` Deployment. |
 | `settings.<role>` | `{}` | `replicas`, `resources`, `autoscaling` (`enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`), `pdb`, `terminationGracePeriodSeconds`, `memoryMb`, `timeoutSec` and `architecture`. Ingest, API and consumers autoscale between 2 and 10 replicas by default. |
-| `exposure` | none | `{ kind: "ingress" \| "gateway-api", host \| ingestHost + apiHost, issuerHost, className, tlsSecretName, parentRefs }`. Without it nothing is routed. `issuerHost` is required with the `issuer` role and must differ from the other hosts. |
+| `exposure` | none | `{ kind: "ingress" \| "gateway-api", host \| ingestHost + apiHost, issuerHost, releaseHost, className, tlsSecretName, parentRefs }`. Without it nothing is routed. `issuerHost` is required with the `issuer` role and `releaseHost` with the `release` role; each must differ from the other hosts. |
+| `releaseUrl` | derived from `exposure.releaseHost` | Origin of the `release` workload, for the 404 the API gives a release write (https when `tlsSecretName` is set). Set it only to override the derived value. |
 | `publicIngestUrl`, `publicApiUrl` | derived from `exposure` | Public origins for the DSN host and for links in alerts; the bootstrap role needs an HTTPS ingest URL. |
 | `apiCorsOrigins`, `ui` | none | As on the other platforms. The API workload serves the UI from the image; `errtraq infra generate` renders the shell into its Helm values, so `ui` holds literals only. |
 | `issuers`, `proxyAuth` | none | Sign-in settings with literal values only; `proxyAuth` takes signed assertions. |
 | `tokenIssuer` | none | The [token issuer](/docs/kubernetes/token-issuer) policy (`publicUrl`, lifetimes, `clients`), literals only. Required with the `issuer` role, which must be in `split`, and invalid without it; the stack also needs a `signer`. |
 | `rateLimit`, `logLevel` | `60`, `info` | As on the other platforms. |
 | `bootstrap` | `{ orgSlug: "default", projectSlug: "default" }` | The organization and project the hook Job creates, and the KV key of the DSN document. |
+
+**The `release` role** is a Deployment and Service of its own, routed at `/` of `releaseHost` (it must be in `split`), with a
+database user of its own (`roleUsers.release`) and a 1024Mi memory limit and `timeoutSec` 120 by default. The S3 key pair is
+shared by every workload that needs blob, so the grant is not a credential boundary here: the API could write bundle blobs, and
+the 404 it gives release writes is the only barrier. The host and the SQL user are the real separation. Chunk uploads are up to
+about 3.1 MiB, and nginx's default body limit is 1m: set the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` on
+the ingress. See [uploading sourcemaps](/docs/getting-started/sourcemaps#separate-release-endpoint).
 
 See [Kubernetes deployment](/docs/kubernetes).

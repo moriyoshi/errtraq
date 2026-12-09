@@ -10,6 +10,10 @@ uploads and nothing else; `event:write` would also do, with access to issues. `s
 request, chunk uploads included (it forces the same header on the upload URL the server returns). The token is checked
 on each request, so fetch it right before the upload and keep the upload shorter than its lifetime.
 
+If the stack deploys the `release` role, set `SENTRY_URL` to the release origin: it serves only the release surface and can sit
+outside the sign-in proxy that guards the API. On AWS Lambda and Cloud Run the role is required for uploads. See
+[the release endpoint](/docs/getting-started/sourcemaps#separate-release-endpoint).
+
 ## GitHub Actions
 
 ```ts

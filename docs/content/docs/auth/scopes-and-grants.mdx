@@ -17,7 +17,7 @@ Anything else is refused when the stack is validated or the token is checked.
 | `project:read` | The project list and detail of the organization (`/api/0/organizations/{org}/projects`, `/api/0/projects/{org}/{project}`), and `GET /api/0/`. |
 | `event:read` | Every other read: issues, events, tags, DSN keys, releases and artifact bundles. It also grants `org:read` and `project:read`. |
 | `event:write` | Writes: issue updates, releases, deploys, sourcemap uploads and bundle deletes. It also grants `release:write`, so with it alone the release reads and `GET /api/0/` work too, and nothing else is read. |
-| `release:write` | The release surface only, for CI: releases and deploys (read and write), chunk upload, bundle assembly, the artifact bundle listing and bundle deletion, and `GET /api/0/`. Nothing else, issues and events included. |
+| `release:write` | The release surface only, for CI: releases and deploys (read and write), chunk upload, bundle assembly, the artifact bundle listing and bundle deletion, and `GET /api/0/`. Nothing else, issues and events included. The recommended CI setup is a `release:write` token used against the stack's [release endpoint](/docs/getting-started/sourcemaps#separate-release-endpoint). |
 | `erasure:read`, `erasure:write` | The erasure requests API, on top of `event:read` / `event:write`. Never implied by another scope. |
 | `alerts:read`, `alerts:write` | The alert rules API ([alert rules](/docs/alerts/rules#through-the-api)), on top of `event:read` / `event:write`. Never implied by another scope. |
 

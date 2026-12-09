@@ -20,6 +20,34 @@ sentry-cli deploys new --release "$VERSION" -e production
 Bundles must carry debug IDs, so run `inject` first. Legacy release-file uploads, commits and refs are rejected with a
 clear error. Bundles are limited to 32 MiB.
 
+## Separate release endpoint
+
+A stack can deploy the optional `release` role: a workload of its own that serves only the release surface (releases,
+deploys, chunk upload, assemble, the artifact bundle listing and bundle deletion, and `GET /api/0/`) on its own origin.
+Point `SENTRY_URL` at that origin. `sentry-cli` needs a root URL, so the role has a host of its own and is never served
+under a path prefix of the API's host.
+
+```sh
+export SENTRY_URL=https://releases.example.com SENTRY_AUTH_TOKEN=<jwt with release:write>
+```
+
+Once the role is deployed, the main API answers release writes (POST, PUT and DELETE on that surface) with a 404 whose
+detail names the release URL. Reads stay: the UI still lists releases and bundles. The release origin takes the same
+sign-in settings as the API and accepts Bearer tokens only, so it can sit outside a sign-in proxy (Cloudflare Access,
+IAP) that CI cannot pass. A `release:write` token is enough there (see [scopes](/docs/auth/scopes-and-grants)).
+
+Whether you need the role depends on the platform:
+
+| Platform | The main API uploads itself? |
+| --- | --- |
+| AWS Lambda, Cloud Run | No. The API holds blob read only, so sourcemap uploads **require** the `release` role. |
+| Cloudflare Workers, Kubernetes | Yes. The role is optional: it moves uploads to a host of their own (and, on Kubernetes with SQL, to a database user of their own). |
+| standalone | Yes. Standalone has no `release` role. |
+
+See [AWS Lambda](/docs/stack-config/platforms#awslambda), [Cloud Run](/docs/stack-config/platforms#cloudrun),
+[Cloudflare](/docs/stack-config/platforms#cloudflare) and [Kubernetes](/docs/stack-config/platforms#kubernetes) for
+enabling it.
+
 ## Delete or replace a bundle
 
 A debug ID belongs to one bundle per project, so an upload that shares debug IDs with a different bundle is refused;

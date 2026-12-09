@@ -6,7 +6,7 @@ description: Five layers, each depending only on the one below.
 | Layer | Contents |
 | --- | --- |
 | L4 Entrypoints | Per-platform handlers (AWS Lambda, Cloud Run, Cloudflare Workers, Node server, Kubernetes workloads), generated per stack |
-| L3 Apps | Hono apps: ingest, api, queue consumer, cron, notifier, token issuer |
+| L3 Apps | Hono apps: ingest, api, queue consumer, cron, notifier, token issuer, release |
 | L2 Core services | Ingest, normalize, grouping, symbolication, federated query, archival, erasure, alerts |
 | L1 Ports | `ActiveStore`, `Queue`, `BlobStore`, `KV`, `ArchiveStore`; clock, id and logger (there is no scheduler port: cron is declared in the infrastructure and each platform delivers the ticks) |
 | L0 Adapters | Implementations of the ports for a given technology |

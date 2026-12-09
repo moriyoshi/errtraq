@@ -1576,6 +1576,32 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   trusted; the choice is sealed into the state (`p`) and the callback completes with that upstream. A rule's optional
   `provider` pins it; it is required with `email` when both are configured.
 
+### Release role (R2)
+
+Sourcemap uploads (`sentry-cli`, `.agents-docs/RELEASE_UPLOAD_PLAN.md`) can be served by an optional **`release` role**: a
+function role in `FUNCTION_ROLES` and `ALWAYS_SPLIT_ROLES` (never grouped with `api`, or the point is lost), HTTP-exposed on
+its own origin like `issuer`, and enabled by the manifest flag `supportsRelease` (Lambda, Cloud Run, Workers, Kubernetes;
+standalone has no role). sentry-cli refuses a base URL with a path, so the origin is a host of its own, never a prefix.
+
+* **App.** `createReleaseApp` in `packages/http` is the API app restricted to the release surface and whoami (every other
+  path 404), with the API's auth settings, no UI and no CORS.
+* **The API beside it.** With the role in the plan the API keeps release reads and answers release writes with a 404 naming
+  `releaseUrl` (`releaseElsewhere`, from `plan.release`, so the refusal holds even when no URL is known). The API's blob rows
+  are read only on every platform: bundle write and delete are `release` rows (store `read`, `write`, `metadata-delete`; blob
+  `read`, `write`, `delete`). The API's former milestone rows for bundle blob write never granted anything and were removed
+  (owner decision), so on Lambda and Cloud Run an upload through the API fails and the role is required there.
+* **SQL.** The `release` per-role user holds what the auth path and the release tables need; `StackShape.release` narrows the
+  `api` user to SELECT on those tables.
+* **Where the API learns the origin.** Lambda and Cloud Run: the operator-supplied `releaseUrl` (a function URL or a service
+  in the same resource block would make Terraform reference itself), pasted from the `release_url` output after the first
+  apply or a custom domain. Cloudflare: derived in the module from `exposure.release`. Kubernetes: `exposure.releaseHost`
+  (or `releaseUrl`), delivered to the API workload only.
+* **What the split protects.** Lambda and Cloud Run: the blob write grant is real, and the host sits outside IAP (public, like
+  the issuer). Cloudflare: a host outside Access, which never trusts an Access assertion on the release Worker; R2 bindings are
+  whole-resource, so the API keeps write. Kubernetes: its own host and SQL user, but one shared S3 key pair, so the grant is not
+  a credential boundary and the API's refusal is the only barrier there; the ingress needs `proxy-body-size: 4m` for chunk
+  uploads.
+
 ### Deployed bootstrap
 
 Bootstrap (migrations, the first organization, project and DSN key, and the bootstrap
