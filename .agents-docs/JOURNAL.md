@@ -1148,3 +1148,21 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
 - So the API's refusal of release-surface writes (`releaseUrl` / `releaseElsewhere`) is a 403 with the release URL in
   `detail`; the real sentry-cli 3.8.2 e2e asserts the CLI's output names it. The release app's own "not on this
   surface" answer stays 404 (a path that does not exist there).
+
+## 2026-12-10 — Python SDK end-to-end check
+
+- Real `sentry-sdk` **2.35.0** (CPython 3.14.6) against `createIngestApp` + `IngestService` on a loopback port, the
+  in-memory queue drained by `ConsumerService`, and `createApiApp` answering the assertions
+  (`packages/platforms/standalone/src/python-sdk.e2e.test.ts`, driver `python-sdk.fixture.py` beside it). Opt-in via
+  `ERRTRAQ_PYTHON`; skipped otherwise.
+- Repeat it (nothing global, nothing in lockfiles):
+  `python3 -m venv .agents-workspace/tmp/py-sentry && .agents-workspace/tmp/py-sentry/bin/pip install 'sentry-sdk==2.35.0'`
+  then `ERRTRAQ_PYTHON=$PWD/.agents-workspace/tmp/py-sentry/bin/python pnpm exec vitest run packages/platforms/standalone/src/python-sdk.e2e.test.ts`.
+- Asserted: all 3 envelopes sent with `Content-Encoding: gzip` and answered 200; stderr (SDK `debug=True`) has only
+  `[sentry] DEBUG:` lines, so no transport error; the message is its own issue (level warning, empty culprit); the same
+  exception captured twice is one issue with count 2; the `raise ... from` chain is recorded cause first
+  (KeyError then ValueError) with the fixture's filename/function/lineno/in_app and context_line; tag, user, custom
+  context, release and environment are present on both events.
+- Findings: no ingest/consumer/API bug surfaced. Not fixed, out of scope: the issue JSON's `userCount` is hardcoded to
+  0 (`api-mappers.ts`) even though events carry a user. The fixture's line numbers are asserted, so edit it with care.
+  The SDK sends the chain oldest-cause-first, as Sentry's schema expects.
