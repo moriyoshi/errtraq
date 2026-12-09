@@ -215,10 +215,8 @@ export async function maintainSubjectIndex(
         await options.leases.renew(lease);
         const token = leaseTokenOf(lease);
         if (!token) throw new Error("The archive lease has no holder");
-        const before = (await options.index.days(project.id)).length;
-        await options.index.expire(project.id, cutoff, token);
-        result.expired +=
-          before - (await options.index.days(project.id)).length;
+        // An expired day keeps its empty manifest, so it stays in `days`: count what `expire` did.
+        result.expired += await options.index.expire(project.id, cutoff, token);
       } catch (error) {
         options.logger.warn("Subject index maintenance failed", {
           projectId: project.id,

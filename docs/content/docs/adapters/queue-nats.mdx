@@ -41,7 +41,7 @@ queue: natsQueue({
 | `ackWaitSec` | integer 5 to 3600 | `60` | Consumer `ack_wait`: how long after a consumer stops its messages return. Running handlers extend it with in-progress acks, so it does not bound handler time. |
 | `maxDeliveryAttempts` | integer 1 to 1000 | `5` | Consumer `max_deliver`, and the attempt at which a failing message is dead-lettered. |
 | `dlq` | boolean | `true` | A dead-letter stream per queue. The `record` queue always has one. |
-| `dlqRetentionSec` | integer 60 to 31536000 | `1209600` (14 days) | Retention of dead-lettered messages. |
+| `dlqRetentionSec` | integer 60 to 31536000 | `1209600` (14 days) | Retention of dead-lettered messages. An [erasure request](/docs/runbook/erasure-requests) completes only after this retention, because a dead-lettered event can be replayed into the main queue. |
 | `groupPartitions` | integer 1 to 256 | `16` | Partitions of the grouped `record` queue. Fixed once the queue holds messages: changing it re-maps keys, so drain it first. |
 | `batchSize` | integer 1 to 256 | `10` | Most messages handed to a handler in one call. |
 | `shutdownGraceMs` | integer 0 to 300000 | `30000` | After an abort, how long to wait for an in-flight handler. |

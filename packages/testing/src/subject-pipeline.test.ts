@@ -440,9 +440,11 @@ describe("maintainSubjectIndex", () => {
     expect(await c.found(await c.keysOf(SUBJECT))).toEqual([id(21)]);
     // The archive catches up: the event leaves the active store and its day may expire.
     await c.store.events.deleteBatch(c.projectId, [id(21) as EventId]);
-    await maintainSubjectIndex(options, later);
-    // (`expired` counts days that disappear; an expired day keeps its empty manifest.)
+    // An expired day keeps its empty manifest, so `expired` counts the days expired in this run.
+    expect((await maintainSubjectIndex(options, later)).expired).toBe(1);
     expect(await c.found(await c.keysOf(SUBJECT))).toEqual([]);
+    // The day is already expired: a later run has nothing to do.
+    expect((await maintainSubjectIndex(options, later)).expired).toBe(0);
   });
 });
 

@@ -421,12 +421,14 @@ export class ParquetSubjectIndex implements SubjectIndex {
 
   // ---- expire -------------------------------------------------------------------------------
 
+  /** Resolves to the number of days this call expired (a day expired earlier, left with only its empty manifest, does not count). */
   async expire(
     projectId: ProjectId,
     beforeDay: Day,
     lease: ProjectLeaseToken,
-  ): Promise<void> {
+  ): Promise<number> {
     await this.checkLease(projectId, lease);
+    let expired = 0;
     for (const [day, files] of [...(await this.listDays(projectId))].sort(
       ([a], [b]) => compare(a, b),
     )) {
@@ -467,7 +469,9 @@ export class ParquetSubjectIndex implements SubjectIndex {
       if (doomed.length === 0) continue;
       if (!published) for (const key of doomed) await this.blobs.delete(key);
       else await this.cleanup(projectId, day, published, lease, doomed);
+      expired++;
     }
+    return expired;
   }
 
   /** The UTC days that hold any index file of the project, ascending (for maintenance). */

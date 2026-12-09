@@ -1108,3 +1108,14 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
 - Grants: no change. The cron role already holds primary blob `read`, `list` and `delete` (the `artifacts/` prefix is
   in every module's primary purpose), and the DynamoDB `bundle-cleanup` policy already allows `GetItem` on `BUNDLE|*`,
   which is all `getBundle` issues. `deleteBundle`'s doc now says orphans are swept.
+
+## 2026-12-09 — Subject index expiry counter and the MySQL PAD SPACE check
+
+- `SubjectIndex.expire` now resolves to the number of days it expired in that call (the in-memory index too), and
+  `maintainSubjectIndex` adds that to `expired` instead of diffing `days()`. A day already expired, left with only its
+  empty manifest, counts nothing on later runs. The pipeline test now expects `expired` 1 on the run that expires the
+  day and 0 on the next.
+- MySQL PAD SPACE: no query was left that needed a new test. Keys are `varbinary(255)` (byte-wise, no PAD SPACE), event
+  ids cannot hold a space (`identifier-limits.ts`), and the one remaining free-form key query is the facet
+  (`tagValues`) group-by, which the existing "stores keys as byte strings" test already covers with `"a"` vs `"a "`.
+  Only a comment was added there; an event-id lookup test is impossible (the identifier rule rejects the trailing space).

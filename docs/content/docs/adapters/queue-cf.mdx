@@ -34,7 +34,7 @@ queue: cloudflareQueue({ accountId: ACCOUNT_ID, mode: "shared" }),
 | `retryDelaySec` | integer from 0 | none | Default delay before a retried message is redelivered. A per-retry delay overrides it. |
 | `dlq` | boolean | `true` | Create a dead-letter queue per queue. Without it an exhausted message is deleted. |
 | `dlqPull` | boolean | `true` | Attach an HTTP pull consumer to each dead-letter queue. `errtraq queue replay-dlq` needs it: it reads the queue through the Queues API. |
-| `dlqRetentionSec` | integer 60 to 1209600 | Cloudflare default | Retention of dead-lettered messages. |
+| `dlqRetentionSec` | integer 60 to 1209600 | Cloudflare default | Retention of dead-lettered messages. An [erasure request](/docs/runbook/erasure-requests) completes only after this retention (Cloudflare's default of 4 days when unset), because a dead-lettered event can be replayed into the main queue. |
 
 ## Capabilities and limits
 

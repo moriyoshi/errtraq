@@ -446,6 +446,10 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       "ａ",
       "😀",
     ]);
+    // The remaining query on free-form keys is the facet read above (a `group by` on the key
+    // column): a PAD SPACE collation would fold "a" and "a " into one row. Event ids cannot hold
+    // a space, so point lookups and `deleteBatch` are not affected. This replaces the check that
+    // `deleteBySubject` used to carry ("removing a must not remove a with a trailing space").
   });
 
   it("round-trips non-ASCII documents and rejects values over the key bound", async () => {

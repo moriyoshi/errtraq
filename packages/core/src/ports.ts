@@ -687,12 +687,12 @@ export interface SubjectIndex {
     day: Day,
     lease: ProjectLeaseToken,
   ): Promise<void>;
-  /** Drop days strictly older than `beforeDay`. */
+  /** Drop days strictly older than `beforeDay`; resolves to the number of days this call expired. */
   expire(
     projectId: ProjectId,
     beforeDay: Day,
     lease: ProjectLeaseToken,
-  ): Promise<void>;
+  ): Promise<number>;
 }
 
 /** The part of the index the erasure worker (M4j) uses. */

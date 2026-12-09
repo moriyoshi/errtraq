@@ -138,13 +138,17 @@ export class InMemorySubjectIndex implements SubjectIndex {
     projectId: ProjectId,
     beforeDay: Day,
     lease: ProjectLeaseToken,
-  ): Promise<void> {
+  ): Promise<number> {
     InMemorySubjectIndex.lease(projectId, lease);
+    const expired = new Set<string>();
     for (const [key, entry] of this.entries)
       if (
         entry.projectId === projectId &&
         entry.receivedAt.slice(0, 10) < beforeDay
-      )
+      ) {
+        expired.add(entry.receivedAt.slice(0, 10));
         this.entries.delete(key);
+      }
+    return expired.size;
   }
 }
