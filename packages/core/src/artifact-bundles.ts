@@ -328,6 +328,10 @@ export class ArtifactBundleService {
    * stops using it), then its bundle and manifest files. `absent` when no such bundle exists;
    * a bundle still being uploaded is a `ConflictError` (pending bundles go through the cleanup
    * protocol). Replacing a bundle is a delete followed by an upload.
+   *
+   * The row goes first, so a failed blob delete leaves files nobody references (a retried
+   * DELETE answers `absent` and cannot find them). The `bundle-cleanup` job's orphan sweep
+   * (`sweepOrphanBundleBlobs`) removes them later.
    */
   async deleteBundle(
     projectId: ProjectId,
@@ -532,6 +536,10 @@ export class ArtifactBundleService {
       }
     }
     await releases.verifyAndActivateBundle(projectId, id, parsed.debugIds);
+    // The orphan sweep may have deleted the bundle file of an earlier, deleted bundle with this
+    // checksum between our put and the activation; the key is content addressed, so put it back.
+    if (!(await blobs.head(bundle.blobKey)))
+      await blobs.put(bundle.blobKey, data, { size: data.length });
   }
 }
 

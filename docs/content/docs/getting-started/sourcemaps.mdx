@@ -81,3 +81,6 @@ the event.
 
 Pending uploads that were never assembled are removed by the `bundle-cleanup` job. It runs every 15 minutes on AWS;
 the standalone stack runs it itself and also expires abandoned `artifacts/chunks/` after 7 days.
+
+The same job sweeps bundle and manifest files that no bundle refers to any more (for example after a deletion whose file
+removal failed), a couple of hours after they became unreferenced.

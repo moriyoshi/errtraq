@@ -1086,3 +1086,25 @@ Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Son
   `gcp-firestore.ts` because `ui: {}` needs the built UI.
 - Existing mutation `run-issuer-url-missing` had to follow the new role list in outputs.tf; five module mutations and
   three root mutations (`gcp-release-*`) pin the release rules.
+
+## 2026-12-09 — Orphan bundle blob sweep
+
+- `sweepOrphanBundleBlobs` (`packages/core/src/bundle-orphan-sweep.ts`) runs at the end of every `runBundleCleanup`
+  (same 15-minute job), bounded by `BundleCleanupLimits.orphanSweep` (500 keys examined, 100 deletes, pages of 100) and
+  resuming from the blob `cron/bundle-orphan-sweep-cursor` (`{p: "manifests"|"bundles", c?: list cursor}`; removed when
+  the lap ends; a stale cursor restarts the phase). Counts (examined, deletedManifests, deletedBundles, skipped,
+  stopped) are logged as "Bundle orphan sweep finished"; `runBundleCleanup` still returns the pending-bundle count.
+- Rules: a manifest is orphaned when its embedded expiry plus 1 hour (`ORPHAN_MANIFEST_MARGIN_MS`; the register window
+  between writing a manifest and `beginBundle` is seconds, a live attempt ends one TTL after the expiry) is past and
+  the row for (project, checksum) is absent or names another manifest key. A bundle file goes only when the row is
+  absent and no manifest key exists under its checksum, checked twice (row first, then manifest listing, because
+  uploads write manifest, then row, then bundle file). Keys that do not parse (non-SHA-1 checksum, bad timestamp
+  segment, wrong depth) are counted as skipped and never deleted. Manifests are swept before bundle files in a run, so
+  a deleted bundle's two files can go in the same run once the manifest is past the margin.
+- Residual race: an upload of the same checksum writing manifest, row and bundle file entirely between the sweep's
+  second check and its delete. Narrowed, not closed: `ArtifactBundleService.register` now heads the bundle file after
+  `verifyAndActivateBundle` and puts it again from the in-memory data when missing, so only a delete landing after
+  that head check loses the file (a symbolication 404 until the bundle is uploaded again).
+- Grants: no change. The cron role already holds primary blob `read`, `list` and `delete` (the `artifacts/` prefix is
+  in every module's primary purpose), and the DynamoDB `bundle-cleanup` policy already allows `GetItem` on `BUNDLE|*`,
+  which is all `getBundle` issues. `deleteBundle`'s doc now says orphans are swept.

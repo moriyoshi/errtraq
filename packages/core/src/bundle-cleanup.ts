@@ -1,5 +1,9 @@
 import { expireOrphanedBlobs } from "./blob-orphan-expiry.js";
 import {
+  type BundleOrphanSweepLimits,
+  sweepOrphanBundleBlobs,
+} from "./bundle-orphan-sweep.js";
+import {
   type ArtifactBundleId,
   type Cursor,
   type ProjectId,
@@ -79,6 +83,8 @@ export interface BundleCleanupLimits {
   /** Pending bundles cleaned per project per run, so one busy project cannot take the budget. */
   maxBundlesPerProject: number;
   pageSize: number;
+  /** Bounds of the orphan blob sweep that follows the pending-bundle cleanup. */
+  orphanSweep?: BundleOrphanSweepLimits;
 }
 export const DEFAULT_BUNDLE_CLEANUP_LIMITS: BundleCleanupLimits = {
   maxBundles: 25,
@@ -149,6 +155,9 @@ export const ABANDONED_CHUNK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
  * it there is no persisted state: when there are more projects than `maxProjects`, each
  * run examines a circular window of the project order whose start is a hash of the run time.
  * One project cleans at most `maxBundlesPerProject` bundles. Returns the number of bundles cleaned.
+ *
+ * Afterwards the run sweeps orphaned bundle and manifest blobs (see `sweepOrphanBundleBlobs`)
+ * under its own bounds and persisted position; its counts are logged, not returned.
  */
 export async function runBundleCleanup(
   deps: {
@@ -159,6 +168,7 @@ export async function runBundleCleanup(
       | "claimPendingBundleCleanup"
       | "clearPendingBundleDebugIds"
       | "finishPendingBundleCleanup"
+      | "getBundle"
     >;
     blobs: BlobStore;
     logger: Pick<Logger, "info" | "warn" | "error">;
@@ -345,6 +355,24 @@ export async function runBundleCleanup(
       deps.logger.warn("Bundle cleanup reached its project limit", {
         projects: limits.maxProjects,
       });
+  }
+  try {
+    const swept = await sweepOrphanBundleBlobs(
+      deps,
+      now,
+      limits.orphanSweep ?? undefined,
+    );
+    if (
+      swept.deletedManifests ||
+      swept.deletedBundles ||
+      swept.skipped ||
+      swept.stopped
+    )
+      deps.logger.info("Bundle orphan sweep finished", { ...swept });
+  } catch (error) {
+    deps.logger.error("Bundle orphan sweep failed", {
+      error: redactLogText(String(error)),
+    });
   }
   if (isExpiringBlobStore(deps.blobs)) {
     const cutoff = toTimestamp(
