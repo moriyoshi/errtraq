@@ -295,9 +295,6 @@ export function composeRoleWorkers(options: RoleWorkerOptions): RoleWorkers {
             archival ??
             createLeaseHolder({
               store: adapters.store,
-              blobs: adapters.blob,
-              queue: adapters.queue.producer,
-              logger: log,
               clock,
               ...(options.archiveInvocationTimeoutMs === undefined
                 ? {}

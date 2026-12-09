@@ -515,6 +515,26 @@ describe("stack", () => {
   });
 });
 
+describe("Cloudflare dead-letter retention", () => {
+  it("declares the stack's dlqRetentionSec, or the service default the module leaves", () => {
+    expect(setup().queue.capabilities.deadLetterRetentionSec).toBe(345600);
+    expect(
+      new CfQueue({
+        bindings: {},
+        topics: {},
+        consumers: [],
+        deadLetterRetentionSec: 86400,
+      }).capabilities.deadLetterRetentionSec,
+    ).toBe(86400);
+    expect(
+      create({
+        config: { accountId: "a", dlqRetentionSec: 7200 },
+        bindings: {},
+      } as never).capabilities.deadLetterRetentionSec,
+    ).toBe(7200);
+  });
+});
+
 describe("Cloudflare queue retention", () => {
   it("declares the service default of 4 days, or the configured one", () => {
     expect(setup().queue.capabilities.retentionSec).toBe(345600);

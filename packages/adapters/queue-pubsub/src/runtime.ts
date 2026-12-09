@@ -8,6 +8,7 @@ import type {
 import { validateQueueBody } from "@moriyoshi/errtraq-core/queue";
 import {
   KEY_ATTRIBUTE,
+  PUBSUB_DLQ_RETENTION_SEC,
   PUBSUB_ENTRY_OVERHEAD_BYTES,
   PUBSUB_MAIN_RETENTION_SEC,
   PUBSUB_MAX_ATTRIBUTE_VALUE_BYTES,
@@ -153,6 +154,7 @@ export class PubsubQueue
       physicalQueues[route.physical] ??= { grouping: "none", delay: false };
     this.capabilities = {
       retentionSec: options.retentionSec ?? PUBSUB_MAIN_RETENTION_SEC,
+      deadLetterRetentionSec: PUBSUB_DLQ_RETENTION_SEC,
       delivery: "push",
       maxBytes: PUBSUB_MAX_BYTES,
       delay: false,

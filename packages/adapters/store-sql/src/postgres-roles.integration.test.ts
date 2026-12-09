@@ -642,12 +642,8 @@ suite("Postgres per-role users", () => {
     expect(await store.projects.get(projectId)).not.toBeNull();
     // The erasure worker's lease (archive_states), its purge of the subject's events (events,
     // issues), its ledger transition (erasures) and a subject-index manifest.
-    const queue = new MemoryQueue();
     const leases = createLeaseHolder({
       store,
-      blobs,
-      queue: queue.producer,
-      logger,
       clock: { now: () => toTimestamp(new Date()) },
     });
     const lease = await leases.acquire(projectId);

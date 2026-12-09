@@ -1,4 +1,3 @@
-import { UnsupportedQueryError } from "@moriyoshi/errtraq-core/store";
 import { describe, expect, it, vi } from "vitest";
 import { DynamoTransactionCanceledError } from "./errors.js";
 import {
@@ -172,7 +171,7 @@ describe("DynamoDB store runtime", () => {
     expect(error).toBeInstanceOf(DynamoStoreError);
     expect(JSON.stringify(error)).not.toContain("secret-value");
   });
-  it("validates construction and clearly rejects subject deletion", async () => {
+  it("validates construction", async () => {
     expect(() =>
       create({ config: {}, bindings: {}, dependencies: {} }),
     ).toThrow("table binding");
@@ -182,13 +181,6 @@ describe("DynamoDB store runtime", () => {
       dependencies: {},
       environment: { AWS_REGION: "us-east-1" },
     });
-    await expect(
-      store.events.deleteBySubject(
-        "p" as never,
-        { kind: "eventIds", eventIds: [] },
-        "2025-01-01T00:00:00.000Z" as never,
-        1,
-      ),
-    ).rejects.toBeInstanceOf(UnsupportedQueryError);
+    expect(store.events.capabilities.deleteStrategy).toBe("explicit");
   });
 });

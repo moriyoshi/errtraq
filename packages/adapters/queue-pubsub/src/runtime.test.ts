@@ -228,6 +228,23 @@ describe("producer", () => {
   });
 });
 
+describe("dead-letter retention", () => {
+  it("declares the dead-letter subscriptions' retention, equal to the module's literal", async () => {
+    expect(new PubsubQueue(base()).capabilities.deadLetterRetentionSec).toBe(
+      1209600,
+    );
+    const { readFileSync } = await import("node:fs");
+    const tf = readFileSync(
+      new URL(
+        "../../../../infra/modules/google/pubsub/main.tf",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(tf).toMatch(/message_retention_duration\s*=\s*"1209600s"/);
+  });
+});
+
 describe("retention", () => {
   it("declares the push subscriptions' retention (604800 s), or the configured one", () => {
     expect(new PubsubQueue(base()).capabilities.retentionSec).toBe(604800);

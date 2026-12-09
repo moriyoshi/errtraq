@@ -377,9 +377,6 @@ export function createRoleRuntime(options: RoleRuntimeOptions): RoleRuntime {
             archival ??
             createLeaseHolder({
               store: adapters.store,
-              blobs: adapters.blob,
-              queue: adapters.queue.producer,
-              logger: log,
               clock,
               ...(options.invocationTimeoutMs === undefined
                 ? {}

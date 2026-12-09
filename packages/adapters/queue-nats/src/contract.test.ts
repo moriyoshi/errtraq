@@ -52,7 +52,15 @@ describe("queue-nats behaviour", () => {
         record: { grouping: "per-key-serial", delay: false },
       },
       retentionSec: 604800,
+      deadLetterRetentionSec: 1209600,
     });
+    expect(
+      makeQueue(fake, { dlqRetentionSec: 7200 }).capabilities
+        .deadLetterRetentionSec,
+    ).toBe(7200);
+    expect(
+      makeQueue(fake, { dlq: false }).capabilities.deadLetterRetentionSec,
+    ).toBeUndefined();
     expect(queue.capabilities.maxBytes).toBe(65536 - 8192);
     expect((queue as Queue).push).toBeUndefined();
     expect(makeQueue(fake, { dlq: false }).capabilities.dlq).toBe(false);

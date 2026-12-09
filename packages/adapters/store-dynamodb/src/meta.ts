@@ -112,6 +112,10 @@ export function metaRepository(driver: Driver): MetaRepo {
           await driver.request("TransactWriteItems", {
             TransactItems: [
               {
+                // The version alone fences the lease: the owner and expiry live in the same item
+                // and change only through `acquire` (a takeover), `renew` and `release`, each a
+                // CAS that advances `version`. An unchanged version therefore means the owner read
+                // above still holds the lease at commit time, so no owner condition is needed.
                 ConditionCheck: {
                   TableName: driver.table,
                   Key: { PK: s(archivePk(projectId)), SK: s("DATA") },

@@ -1,7 +1,7 @@
 import {
-  type ArchivalOptions,
   type ArchiveLease,
-  ArchiveWorker,
+  ArchiveLeaseHolder,
+  type ArchiveLeaseHolderOptions,
 } from "./archival.js";
 import type { Day, ProjectId, Timestamp } from "./domain.js";
 import {
@@ -38,6 +38,7 @@ import {
 } from "./subject-storage.js";
 
 const DAY_MS = 86_400_000;
+const FAR_FUTURE = "9999-12-31T23:59:59.999Z" as Timestamp;
 
 /** The reducer configuration a stack's `subjectIndex` section describes. */
 export function reducerConfigOf(
@@ -128,22 +129,14 @@ export function createSubjectRuntime(options: SubjectRuntimeOptions) {
   return { reducer, index, indexer, suppression, service };
 }
 
-const unavailableArchive = new Proxy({} as ArchiveStore, {
-  get: () => () => {
-    throw new Error("No archive is selected");
-  },
-});
-
 /**
- * The lease discipline without an archive. The archive worker's `acquire`, `renew` and `release`
- * only read and write the project's archive state, so a stack with a subject index but no archive
- * borrows them (the index and the erasure worker are fenced by the same lease); any use of the
- * archive itself throws. Do not call `handle` or `driveBatchToCompletion` on it.
+ * The lease discipline without an archive. A stack with a subject index but no archive holds the
+ * same per-project lease (the index and the erasure worker are fenced by it) without any archive.
  */
 export function createLeaseHolder(
-  options: Omit<ArchivalOptions, "archive">,
-): ArchiveWorker {
-  return new ArchiveWorker({ ...options, archive: unavailableArchive });
+  options: ArchiveLeaseHolderOptions,
+): ArchiveLeaseHolder {
+  return new ArchiveLeaseHolder(options);
 }
 
 /** The fencing token of a held archive lease (what the index validates). */
@@ -159,8 +152,8 @@ export function leaseTokenOf(lease: ArchiveLease): ProjectLeaseToken | null {
 
 export interface SubjectIndexMaintenanceOptions {
   index: ParquetSubjectIndex;
-  store: Pick<ActiveStore, "projects">;
-  leases: Pick<ArchiveWorker, "acquire" | "release" | "renew">;
+  store: Pick<ActiveStore, "projects" | "events">;
+  leases: Pick<ArchiveLeaseHolder, "acquire" | "release" | "renew">;
   logger: Pick<Logger, "info" | "warn">;
   /** Days kept beyond a project's hot retention (default 1). */
   expiryMarginDays?: number;
@@ -188,12 +181,28 @@ export async function maintainSubjectIndex(
       }
       try {
         const days = await options.index.days(project.id);
-        const cutoff = new Date(
+        const retentionCutoff = new Date(
           Date.parse(now) -
             (project.retentionDays + (options.expiryMarginDays ?? 1)) * DAY_MS,
         )
           .toISOString()
           .slice(0, 10) as Day;
+        // An event still in the active store (not yet archived, or not yet deleted by retention)
+        // can be erased only through its index entry: never expire the day it was received on.
+        // This holds with or without an archive: whatever remains in the active store is
+        // exactly the set the erasure worker has to find.
+        const oldestActive = (
+          await options.store.events.scanOlderThan(project.id, FAR_FUTURE, {
+            limit: 1,
+          })
+        ).items[0];
+        const oldestActiveDay = oldestActive
+          ? (oldestActive.receivedAt.slice(0, 10) as Day)
+          : undefined;
+        const cutoff =
+          oldestActiveDay && oldestActiveDay < retentionCutoff
+            ? oldestActiveDay
+            : retentionCutoff;
         for (const day of days) {
           if (day >= today) continue;
           await options.leases.renew(lease);
@@ -236,9 +245,9 @@ export interface ErasureHostOptions {
   queue: Pick<Queue, "capabilities">;
   /** Present on the archive role; absent on a host without an archive (the worker passes through). */
   archive?: ArchiveStore;
-  /** The archive lease discipline: the archival worker, or `createLeaseHolder` without an archive. */
+  /** The archive lease discipline: the archival worker (an `ArchiveLeaseHolder`), or `createLeaseHolder` without an archive. */
   leases: Pick<
-    ArchiveWorker,
+    ArchiveLeaseHolder,
     "acquire" | "renew" | "release" | "driveBatchToCompletion"
   >;
   logger: Pick<Logger, "info" | "warn" | "error">;

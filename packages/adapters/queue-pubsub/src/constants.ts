@@ -28,3 +28,9 @@ export const KEY_ATTRIBUTE = "errtraq-key";
  * An unacknowledged message older than this is dropped from the subscription.
  */
 export const PUBSUB_MAIN_RETENTION_SEC = 604800;
+
+/**
+ * `message_retention_duration` of the dead-letter subscriptions the `google/pubsub` module creates
+ * (1209600 s, 14 days). A dead-lettered message can be replayed until then.
+ */
+export const PUBSUB_DLQ_RETENTION_SEC = 1209600;

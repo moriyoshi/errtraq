@@ -455,9 +455,6 @@ export function createHandler(options: HandlerOptions): WorkerHandler {
             archival ??
             createLeaseHolder({
               store: adapters.store,
-              blobs: adapters.blob,
-              queue: adapters.queue.producer,
-              logger: log,
               clock,
               invocationTimeoutMs:
                 options.invocationTimeoutMs ?? DEFAULT_CRON_BUDGET_MS,

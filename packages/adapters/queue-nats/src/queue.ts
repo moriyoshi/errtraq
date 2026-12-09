@@ -149,6 +149,9 @@ export class NatsQueue implements Queue {
       dlq: this.config.dlq,
       grouping: this.groupedPhysicals.size ? "per-key-serial" : "none",
       retentionSec: this.config.retentionSec,
+      ...(this.config.dlq
+        ? { deadLetterRetentionSec: this.config.dlqRetentionSec }
+        : {}),
       ...(this.groupedPhysicals.size
         ? {
             physicalQueues: Object.fromEntries(

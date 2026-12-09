@@ -666,9 +666,6 @@ export function create({
         (subjects
           ? createLeaseHolder({
               store: bindings.store,
-              blobs: bindings.blob,
-              queue: bindings.queue.producer,
-              logger,
               clock,
             })
           : undefined);
@@ -688,19 +685,20 @@ export function create({
               clock,
             })
           : undefined;
-      const maintenance = subjects
-        ? (firedAt: Timestamp) =>
-            maintainSubjectIndex(
-              {
-                index: subjects.index,
-                store: bindings.store,
-                leases: leases as ArchiveWorker,
-                logger,
-                expiryMarginDays: subjectIndex?.expiryMarginDays,
-              },
-              firedAt,
-            )
-        : undefined;
+      const maintenance =
+        subjects && leases
+          ? (firedAt: Timestamp) =>
+              maintainSubjectIndex(
+                {
+                  index: subjects.index,
+                  store: bindings.store,
+                  leases,
+                  logger,
+                  expiryMarginDays: subjectIndex?.expiryMarginDays,
+                },
+                firedAt,
+              )
+          : undefined;
       const cronHandler =
         bindings.cronHandler ??
         createCronHandler(

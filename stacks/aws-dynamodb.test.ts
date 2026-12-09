@@ -745,7 +745,6 @@ describe("AWS descriptor stacks", () => {
       lastSeenRangeOnOtherSort: false,
       recordEvents: true,
       deleteStrategy: "explicit",
-      deleteBySubject: false,
     });
     // The staging purpose was dropped with write-ahead staging (D5).
     expect(s3Blob().infra.capabilities.write?.staging).toBeUndefined();

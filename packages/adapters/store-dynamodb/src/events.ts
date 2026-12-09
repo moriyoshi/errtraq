@@ -10,7 +10,6 @@ import {
   eventCursorScope,
   InvalidCursorError,
   pageLimit,
-  UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core/store";
 import { DynamoStoreError } from "./errors.js";
 import { eventTimeSort, partition } from "./keys.js";
@@ -240,7 +239,7 @@ export function eventRepository(
   shards: () => number | Promise<number>,
 ): EventRepo {
   return {
-    capabilities: { deleteStrategy: "explicit", deleteBySubject: false },
+    capabilities: { deleteStrategy: "explicit" },
     get: async (project, id) =>
       itemData<StoredEvent>(await get(d, eventKey(project, id))),
     listByIssue: async (query) => {
@@ -297,14 +296,6 @@ export function eventRepository(
             true,
           );
       }
-    },
-    // The events table has no subject-addressable index (a field GSI would store the plaintext
-    // or digest as a key and hot-partition on common values); finding a subject's rows without
-    // one is a table scan. Erasure goes through the SubjectIndex and `deleteBatch` instead.
-    deleteBySubject: async () => {
-      throw new UnsupportedQueryError(
-        "Subject deletion needs a table scan on DynamoDB; erase through the subject index",
-      );
     },
   };
 }

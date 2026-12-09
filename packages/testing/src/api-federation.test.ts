@@ -138,11 +138,24 @@ it("serves events, latest and detail across the watermark through the API", asyn
   expect(byProject.status).toBe(200);
 });
 
-it("returns not found for archived events when no archive is configured", async () => {
+it("falls back to the newest remaining event when the pointer's event is gone", async () => {
   const c = await setup(false);
   await c.store.events.deleteBatch(c.projectId, [
     c.rows[3]?.eventId as EventId,
   ]);
+  const latest = await c.app.request("/api/0/issues/issue-1/events/latest/", {
+    headers,
+  });
+  expect(latest.status).toBe(200);
+  expect((await latest.json()).eventID).toBe("event-3");
+});
+
+it("returns not found for latest when no event remains and no archive is configured", async () => {
+  const c = await setup(false);
+  await c.store.events.deleteBatch(
+    c.projectId,
+    c.rows.map((r) => r.eventId),
+  );
   const latest = await c.app.request("/api/0/issues/issue-1/events/latest/", {
     headers,
   });

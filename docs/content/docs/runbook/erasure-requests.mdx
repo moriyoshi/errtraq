@@ -51,9 +51,13 @@ value.
 
 ## Finishing early: confirm the drain
 
-`done` waits until no queued event of the subject can still arrive: the request time plus the main queue's retention
-plus a margin. On Cloudflare Queues that is 4 days by default (plus an hour); a queue that declares no retention waits for
-you. If you know the queue holds nothing of the subject (it is empty, or you replayed or purged its dead-letter queue),
+`done` waits until no queued event of the subject can still arrive: the request time plus the longer of the main
+queue's retention and, when the queue has a dead-letter queue, the dead-letter retention, plus a margin (an hour). A
+dead-lettered event can be replayed back into the main queue, so its retention counts. On Amazon SQS and Google Cloud
+Pub/Sub the dead-letter retention is 14 days, so a request completes about 14 days after it was made (the data is
+already gone from every reader and the archive rewrite is done by then). On NATS it is `dlqRetentionSec` (14 days by
+default); on Cloudflare Queues it is `dlqRetentionSec` of the stack, or Cloudflare's default of 4 days when that is unset. A
+queue that declares no retention makes the request wait for you. If you know the queue holds nothing of the subject (it is empty, or you replayed or purged its dead-letter queue),
 confirm it, and the next tick finishes the request:
 
 ```sh
@@ -64,10 +68,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 ## Things to know
 
 - A dead-lettered event of the subject sits outside the request's reach. Replayed while the request is unfinished, it is
-  dropped by the consumer; replayed after `done`, nothing stops it from being recorded. Check the
-  [dead-letter queues](/docs/runbook/dead-letter-queues) before you confirm a drain.
+  dropped by the consumer; replayed after `done`, nothing stops it from being recorded. That is why `done` waits for the
+  dead-letter retention. Check the [dead-letter queues](/docs/runbook/dead-letter-queues) before you confirm a drain,
+  and do not replay after you confirm one early.
+- A request touching many archive files rewrites them in chunks of 50 (`hardEraseChunkSize`), renewing the archive
+  lease between chunks; a crash resumes by repeating the chunks.
 - On an archive in Iceberg format v3, the rewrite step waits for the catalog's own maintenance, so a request can stay in
   `archive-masked` (the data is already invisible to every reader). Cloudflare's own archive writer does the rewrite
-  itself.
+  itself. On S3 Tables, lower the snapshot age with [`errtraq archive apply-table-maintenance`](/docs/cli/archive)
+  to shorten the wait.
 - A large payload stored as a separate object is deleted with its event; an [orphaned one](/docs/runbook/orphaned-blobs)
   that nothing references is removed by its expiry, not by the request.
+
+## Storage modes of the subject fields
+
+The stack's `subjectIndex` section chooses, for each identity field (`userId`, `email`, `username`, `ipAddress`), how
+the value is kept on the stored event, under `fields.<field>.storage`. Erasure finds events through a keyed digest in
+the subject index whatever the mode; the mode only decides what stays on the event itself. **`raw` is the default and
+the right choice unless you have a reason to change it.**
+
+| Mode | Kept on the event | Display (UI, API) | Erasure |
+| --- | --- | --- | --- |
+| `raw` (default) | The value as received. | Shown. | The event is deleted, and the value with it. |
+| `reduced` | Only the digest, no readable value. | Not shown; equality still works. | Same, and a leak of the store exposes no plaintext. |
+| `drop` | Nothing. | Not shown. | Same; the event can no longer be tied to the person except through the index. |
+
+Trade-offs to weigh before you change a field:
+
+- `reduced` and `drop` apply to the promoted identity field only. The event payload, large payloads stored as separate
+  objects and any staged envelope still carry whatever the client sent, so neither mode scrubs a person's data; erasure
+  still has to delete the event.
+- A value the field's reducer rejects (an email that is not an email) cannot be digested, so under `reduced` it is
+  dropped rather than stored raw.
+- A `reduced` field depends on the peppers. Keep every pepper that signed a stored digest listed under `peppers` until
+  those events are gone; the request reads all of them, and a rotation of `writePepper` alone loses nothing.
+- Changing the mode affects new events only. Events already stored keep the form they were written in.

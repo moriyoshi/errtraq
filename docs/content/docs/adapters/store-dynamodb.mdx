@@ -36,7 +36,6 @@ The helper takes no other key. Region and credentials come from the Lambda platf
 | `textSearch` | no. Free text in the issue list is rejected with a 400. |
 | `lastSeenRangeOnOtherSort` | no. A last-seen range filter works only with the matching sort. |
 | `deleteStrategy` | `explicit`: erasure deletes items itself, not through a database feature. |
-| `deleteBySubject` | no |
 
 A query the table has no index for is rejected, never scanned. See [issue search](/docs/adapters#issue-search).
 

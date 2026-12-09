@@ -269,6 +269,22 @@ export class HmacSubjectReducer implements SubjectReducer {
     return `${SUBJECT_NORMALIZATION_VERSION}.${config.writePepper}`;
   }
 
+  /**
+   * Every version label a digest of this field may carry (one per configured pepper); empty when
+   * the field is not indexed. A reduced stored digest does not record its pepper, so duplicate
+   * repair indexes it under all of them.
+   */
+  async readVersions(
+    projectId: ProjectId,
+    field: SubjectField,
+  ): Promise<readonly string[]> {
+    const config = await this.configOf(projectId);
+    if (config?.fields[field] !== "hmac") return [];
+    return config.peppers.map(
+      (pepper) => `${SUBJECT_NORMALIZATION_VERSION}.${pepper.id}`,
+    );
+  }
+
   async readKeys(projectId: ProjectId, field: SubjectField, value: string) {
     const config = await this.configOf(projectId);
     if (config?.fields[field] !== "hmac") return [];

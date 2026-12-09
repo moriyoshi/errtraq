@@ -24,7 +24,6 @@ export const manifest: AdapterManifest = {
     issueStats: true,
     tagFacets: true,
     deleteStrategy: "explicit",
-    deleteBySubject: false,
   },
 };
 /** HCL module contract; policies are module outputs, not provider IAM in TypeScript. */

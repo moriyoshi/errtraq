@@ -75,6 +75,11 @@ export class QueueSendError extends Error {
 export interface CfQueueOptions {
   /** Retention of queues the stack did not create with the module's default (345600). */
   retentionSec?: number;
+  /**
+   * Retention of the dead-letter queues: the stack's `dlqRetentionSec`. A dead-letter queue is an
+   * ordinary queue, so without it the module leaves the same service default as the main queues.
+   */
+  deadLetterRetentionSec?: number;
   bindings: Record<string, unknown>;
   topics: Record<string, Route>;
   consumers: readonly ConsumerRoute[];
@@ -86,6 +91,8 @@ export class CfQueue implements Queue<CfMessageBatch, void> {
   constructor(private readonly options: CfQueueOptions) {
     this.capabilities = {
       retentionSec: options.retentionSec ?? CF_QUEUE_MAIN_RETENTION_SEC,
+      deadLetterRetentionSec:
+        options.deadLetterRetentionSec ?? CF_QUEUE_MAIN_RETENTION_SEC,
       delivery: "push",
       maxBytes: CF_QUEUE_MAX_BYTES,
       delay: true,
@@ -317,10 +324,19 @@ export class CfQueue implements Queue<CfMessageBatch, void> {
   };
 }
 export function create({
+  config,
   bindings,
   topics = {},
   queueConsumers = [],
   logger,
 }: CreateContext<Config, Record<string, unknown>>): CfQueue {
-  return new CfQueue({ bindings, topics, consumers: queueConsumers, logger });
+  return new CfQueue({
+    ...(config.dlqRetentionSec === undefined
+      ? {}
+      : { deadLetterRetentionSec: config.dlqRetentionSec }),
+    bindings,
+    topics,
+    consumers: queueConsumers,
+    logger,
+  });
 }

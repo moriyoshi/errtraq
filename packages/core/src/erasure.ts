@@ -402,8 +402,20 @@ export interface ErasureWorkerOptions {
   index: ErasureSubjectIndex;
   suppression: ErasureSuppression;
   kv: Pick<KV, "get" | "delete">;
-  /** Main queue: `capabilities.retentionSec` feeds the D8 completion deadline. */
-  queue: { capabilities: Pick<Queue["capabilities"], "retentionSec"> };
+  /**
+   * Main queue: `retentionSec` and, with a dead-letter queue, `deadLetterRetentionSec` feed the D8
+   * completion deadline.
+   */
+  queue: {
+    capabilities: Partial<
+      Pick<
+        Queue["capabilities"],
+        "retentionSec" | "deadLetterRetentionSec" | "dlq"
+      >
+    >;
+  };
+  /** Files per `hardErase` call (default 50); the lease is renewed between chunks. */
+  hardEraseChunkSize?: number;
   logger: Pick<Logger, "info" | "warn" | "error">;
   clock: Clock;
   /** Margin added to the queue retention before `done` (default one hour). */
@@ -827,9 +839,12 @@ export class ErasureWorker {
         // deletion vectors (D3): the request waits (the rejection is logged by `run`), never
         // pretending to be erased.
         const files = await this.readFiles(request.filesBlobKey);
-        rewriteSnapshotId = (
-          await archive.hardErase({ erasureId: request.id, files })
-        ).snapshotId;
+        rewriteSnapshotId = await this.hardEraseChunked(
+          archive,
+          request.id,
+          files,
+          lease,
+        );
       }
       return this.transition(lease, request, "archive-erased", {
         rewriteSnapshotId,
@@ -837,17 +852,55 @@ export class ErasureWorker {
     });
   }
 
-  /** Earliest time the main queue provably holds no pre-request message (D8), or null if unknown. */
+  /**
+   * `hardErase` in chunks of `hardEraseChunkSize` files, each under a derived id (`<id>~h<n>`;
+   * the plain id when one chunk suffices), renewing the lease between chunks. `hardErase` is
+   * idempotent per id, so a crash resumes by repeating the chunks. Returns the last chunk's
+   * snapshot id.
+   */
+  private async hardEraseChunked(
+    archive: ArchiveStore,
+    erasureId: ErasureId,
+    files: string[],
+    lease: ArchiveLease | null,
+  ): Promise<string | null> {
+    const size = Math.max(1, this.options.hardEraseChunkSize ?? 50);
+    if (files.length <= size)
+      return (await archive.hardErase({ erasureId, files })).snapshotId;
+    let snapshotId: string | null = null;
+    for (let n = 0; n * size < files.length; n++) {
+      if (n > 0 && lease) await this.options.leases?.renew(lease);
+      snapshotId = (
+        await archive.hardErase({
+          erasureId: `${erasureId}~h${n}` as ErasureId,
+          files: files.slice(n * size, (n + 1) * size),
+        })
+      ).snapshotId;
+    }
+    return snapshotId;
+  }
+
+  /**
+   * Earliest time the queues provably hold no pre-request message (D8), or null if unknown: the
+   * later of the main queue's retention and, when the queue has a dead-letter queue (a replay
+   * moves its messages back), the dead-letter retention. A dead-letter queue with no declared
+   * retention is unknown.
+   */
   private drainDeadline(request: ErasureRequest): number | null {
-    const retention = this.options.queue.capabilities.retentionSec;
-    if (retention === undefined) return null;
+    const { retentionSec, deadLetterRetentionSec, dlq } =
+      this.options.queue.capabilities;
+    if (retentionSec === undefined) return null;
+    if (dlq && deadLetterRetentionSec === undefined) return null;
+    const retention = dlq
+      ? Math.max(retentionSec, deadLetterRetentionSec ?? 0)
+      : retentionSec;
     const margin = this.options.drainMarginSec ?? DEFAULT_DRAIN_MARGIN_SEC;
     return Date.parse(request.requestedAt) + (retention + margin) * 1000;
   }
 
   /**
-   * D8: `done` only after `requestedAt + main-queue retention + margin` (a queued message cannot
-   * outlive the queue's retention) or an operator confirmation; the suppression record is
+   * D8: `done` only after `requestedAt + max(main-queue retention, dead-letter retention) +
+   * margin` (a queued or dead-lettered message cannot outlive its queue's retention) or an operator confirmation; the suppression record is
    * retained until then. At that point a final reconcile purges late events committed past the
    * suppression check and masks the archive once more under a derived erasure id.
    */
@@ -887,10 +940,12 @@ export class ErasureWorker {
           before: request.requestedAt,
         });
         if (masked.files.length) {
-          await archive.hardErase({
-            erasureId: reconcileId,
-            files: masked.files,
-          });
+          await this.hardEraseChunked(
+            archive,
+            reconcileId,
+            masked.files,
+            lease,
+          );
           swept = true;
         }
         if (request.filesBlobKey || swept)

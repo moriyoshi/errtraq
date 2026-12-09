@@ -40,7 +40,13 @@ export const SUBJECT_USER_PROPERTY = {
 >;
 
 export interface SubjectIndexerOptions {
-  reducer: SubjectReducer;
+  reducer: SubjectReducer & {
+    /** Every readable version label; absent on a reducer that only knows its write version. */
+    readVersions?(
+      projectId: ProjectId,
+      field: SubjectField,
+    ): Promise<readonly string[]>;
+  };
   /** Per-field storage mode; a function may vary it by project. */
   storage?:
     | SubjectStoragePolicy
@@ -144,10 +150,11 @@ export class SubjectIndexer {
 
   /**
    * The keys of an event that is already persisted (duplicate repair): `raw` fields are reduced
-   * again, `reduced` fields are the stored digest under the current write version, and fields
-   * that were dropped fall back to the keys derived from the arriving copy of the event (the
-   * same event id, so the same identity), `fallback`. A pepper rotation between the first write
-   * and the repair labels a reduced field with the new write version.
+   * again, `reduced` fields are the stored digest under every readable key-version label (the
+   * digest does not record the pepper it was made with, so a rotation between the first write
+   * and the repair cannot mislabel it), and fields that were dropped fall back to the keys
+   * derived from the arriving copy of the event (the same event id, so the same identity),
+   * `fallback`.
    */
   async keysOfStored(
     persisted: Pick<StoredEvent, "projectId" | "user">,
@@ -164,11 +171,16 @@ export class SubjectIndexer {
         });
         if (key) keys.push(key);
       } else if (mode === "reduced" && value) {
-        const version = await this.options.reducer.writeVersion(
-          persisted.projectId,
-          field,
-        );
-        if (version) keys.push({ field, version, digest: value });
+        // The digest does not say which pepper produced it, so it is indexed under every readable
+        // version: extra entries only widen the match, and erasure re-checks each event.
+        const { reducer } = this.options;
+        const versions = reducer.readVersions
+          ? await reducer.readVersions(persisted.projectId, field)
+          : [await reducer.writeVersion(persisted.projectId, field)].filter(
+              (version): version is string => version !== null,
+            );
+        for (const version of versions)
+          keys.push({ field, version, digest: value });
       } else {
         const key = fallback.find((candidate) => candidate.field === field);
         if (key) keys.push(key);

@@ -138,14 +138,125 @@ async function readAll(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   return new Uint8Array(await new Response(body).arrayBuffer());
 }
 
-export class ArchiveWorker {
-  private readonly timeoutMs: number;
+export interface ArchiveLeaseHolderOptions {
+  store: Pick<ActiveStore, "meta">;
+  clock: Clock;
+  /** Invocation time budget; the lease lasts twice as long. */
+  invocationTimeoutMs?: number;
+  /** Lease owner ids; must be unique per run (the default is a random UUID). */
+  newOwner?: () => string;
+}
+
+/**
+ * The per-project archive lease discipline, apart from the archive itself: `acquire`, `renew` and
+ * `release` only read and write the project's `ArchiveState`, each a CAS on `version` that doubles
+ * as fencing. The archival worker extends it; a stack with a subject index but no archive uses it
+ * alone (the index and the erasure worker are fenced by the same lease).
+ */
+export class ArchiveLeaseHolder {
+  protected readonly timeoutMs: number;
+
+  constructor(protected readonly leaseOptions: ArchiveLeaseHolderOptions) {
+    this.timeoutMs =
+      leaseOptions.invocationTimeoutMs ?? DEFAULT_ARCHIVE_INVOCATION_TIMEOUT_MS;
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1)
+      throw new RangeError("invocationTimeoutMs must be a positive integer");
+  }
+
+  protected nowMs(): number {
+    return Date.parse(this.leaseOptions.clock.now());
+  }
+  protected leaseUntil(): Timestamp {
+    return toTimestamp(
+      new Date(this.nowMs() + ARCHIVE_LEASE_FACTOR * this.timeoutMs),
+    );
+  }
+
+  /**
+   * Take the lease by CAS (creating the state at version 0 when absent). Null when another holder's
+   * lease is live or a concurrent CAS won.
+   */
+  async acquire(projectId: ProjectId): Promise<ArchiveLease | null> {
+    const { meta } = this.leaseOptions.store;
+    const owner = this.leaseOptions.newOwner?.() ?? crypto.randomUUID();
+    const lease = { owner, until: this.leaseUntil() };
+    const current = await meta.getArchiveState(projectId);
+    if (current?.lease && current.lease.until > this.leaseOptions.clock.now())
+      return null;
+    const next: ArchiveState = current
+      ? { ...current, version: current.version + 1, lease }
+      : { projectId, version: 0, archivedThrough: EPOCH, seq: 0, lease };
+    try {
+      await meta.compareAndSetArchiveState(
+        projectId,
+        current ? current.version : null,
+        next,
+      );
+    } catch (error) {
+      if (error instanceof VersionConflictError) return null;
+      throw error;
+    }
+    return { owner, state: next, attempt: 0 };
+  }
+
+  /** CAS the next state; a version conflict means the lease was lost. Renews the lease. */
+  protected async advance(
+    lease: ArchiveLease,
+    change: (next: ArchiveState) => void,
+    renew = true,
+  ): Promise<void> {
+    const previous = lease.state;
+    const next: ArchiveState = structuredClone(previous);
+    change(next);
+    next.version = previous.version + 1;
+    if (renew) next.lease = { owner: lease.owner, until: this.leaseUntil() };
+    else delete next.lease;
+    try {
+      await this.leaseOptions.store.meta.compareAndSetArchiveState(
+        previous.projectId,
+        previous.version,
+        next,
+      );
+    } catch (error) {
+      if (error instanceof VersionConflictError)
+        throw new ArchiveLeaseLostError();
+      throw error;
+    }
+    lease.state = next;
+  }
+
+  /**
+   * Extend the lease with a CAS (fencing): throws `ArchiveLeaseLostError` when another holder took
+   * over. Erasure calls it between pages and before every ledger transition.
+   */
+  async renew(lease: ArchiveLease): Promise<void> {
+    await this.advance(lease, () => {});
+  }
+
+  /** Release the lease (clears it with a CAS); housekeeping and erasure use it after their work. */
+  async release(lease: ArchiveLease): Promise<void> {
+    await this.advance(lease, () => {}, false);
+  }
+
+  /**
+   * Finish the batch in flight, if any, under an already held lease. Without an archive no batch
+   * can exist, so this is a no-op; a lease that claims one is a corrupted ledger.
+   */
+  async driveBatchToCompletion(
+    _projectId: ProjectId,
+    lease: ArchiveLease,
+  ): Promise<void> {
+    if (lease.state.batch)
+      throw new ArchivalError("No archive is selected to finish the batch");
+  }
+}
+
+export class ArchiveWorker extends ArchiveLeaseHolder {
   private readonly limits: BatchLimits;
   private readonly chunk: number;
 
   constructor(private readonly options: ArchivalOptions) {
-    this.timeoutMs =
-      options.invocationTimeoutMs ?? DEFAULT_ARCHIVE_INVOCATION_TIMEOUT_MS;
+    super(options);
     // Batches stay within what the archive store accepts (`ArchiveStore.batchLimits`) whatever
     // the platform passes: a larger worker bound made every run of a big backlog fail with the
     // store's BatchTooLargeError (the GCP archive run, 2026-12-06).
@@ -158,19 +269,8 @@ export class ArchiveWorker {
         }
       : own;
     this.chunk = options.deleteChunk ?? DEFAULT_DELETE_CHUNK;
-    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1)
-      throw new RangeError("invocationTimeoutMs must be a positive integer");
     if (!Number.isSafeInteger(this.chunk) || this.chunk < 1)
       throw new RangeError("deleteChunk must be a positive integer");
-  }
-
-  private nowMs(): number {
-    return Date.parse(this.options.clock.now());
-  }
-  private leaseUntil(): Timestamp {
-    return toTimestamp(
-      new Date(this.nowMs() + ARCHIVE_LEASE_FACTOR * this.timeoutMs),
-    );
   }
 
   /** Queue handler for the `archive.project` topic (also used for continuations). */
@@ -283,72 +383,6 @@ export class ArchiveWorker {
       return result("continued", lagMs);
     }
     return result("done", lagMs);
-  }
-
-  /**
-   * Take the lease by CAS (creating the state at version 0 when absent). Null when another holder's
-   * lease is live or a concurrent CAS won.
-   */
-  async acquire(projectId: ProjectId): Promise<ArchiveLease | null> {
-    const { meta } = this.options.store;
-    const owner = this.options.newOwner?.() ?? crypto.randomUUID();
-    const lease = { owner, until: this.leaseUntil() };
-    const current = await meta.getArchiveState(projectId);
-    if (current?.lease && current.lease.until > this.options.clock.now())
-      return null;
-    const next: ArchiveState = current
-      ? { ...current, version: current.version + 1, lease }
-      : { projectId, version: 0, archivedThrough: EPOCH, seq: 0, lease };
-    try {
-      await meta.compareAndSetArchiveState(
-        projectId,
-        current ? current.version : null,
-        next,
-      );
-    } catch (error) {
-      if (error instanceof VersionConflictError) return null;
-      throw error;
-    }
-    return { owner, state: next, attempt: 0 };
-  }
-
-  /** CAS the next state; a version conflict means the lease was lost. Renews the lease. */
-  private async advance(
-    lease: ArchiveLease,
-    change: (next: ArchiveState) => void,
-    renew = true,
-  ): Promise<void> {
-    const previous = lease.state;
-    const next: ArchiveState = structuredClone(previous);
-    change(next);
-    next.version = previous.version + 1;
-    if (renew) next.lease = { owner: lease.owner, until: this.leaseUntil() };
-    else delete next.lease;
-    try {
-      await this.options.store.meta.compareAndSetArchiveState(
-        previous.projectId,
-        previous.version,
-        next,
-      );
-    } catch (error) {
-      if (error instanceof VersionConflictError)
-        throw new ArchiveLeaseLostError();
-      throw error;
-    }
-    lease.state = next;
-  }
-
-  /**
-   * Extend the lease with a CAS (fencing): throws `ArchiveLeaseLostError` when another holder took
-   * over. Erasure calls it between pages and before every ledger transition.
-   */
-  async renew(lease: ArchiveLease): Promise<void> {
-    await this.advance(lease, () => {});
-  }
-
-  /** Release the lease (clears it with a CAS); housekeeping and erasure use it after their work. */
-  async release(lease: ArchiveLease): Promise<void> {
-    await this.advance(lease, () => {}, false);
   }
 
   /** Re-inline an overflow payload; the staged object must be self-contained. */
@@ -527,7 +561,7 @@ export class ArchiveWorker {
    * Finish the batch in flight, if any, under an already held lease (used by the erasure worker).
    * Resumes from `batch.state`, probing `hasBatch` first when committing.
    */
-  async driveBatchToCompletion(
+  override async driveBatchToCompletion(
     projectId: ProjectId,
     lease: ArchiveLease,
   ): Promise<void> {

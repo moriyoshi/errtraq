@@ -37,7 +37,6 @@ export const manifest: AdapterManifest = {
     issueStats: true,
     tagFacets: true,
     deleteStrategy: "explicit",
-    deleteBySubject: false,
   },
 };
 

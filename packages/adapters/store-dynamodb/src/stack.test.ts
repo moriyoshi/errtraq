@@ -1,6 +1,6 @@
 import { out } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
-import { configSchema, infra, manifest } from "./stack.js";
+import { configSchema, infra } from "./stack.js";
 
 describe("DynamoDB store deployment configuration", () => {
   it("accepts one through four integral index shards", () => {
@@ -10,7 +10,6 @@ describe("DynamoDB store deployment configuration", () => {
       expect(configSchema.safeParse({ indexShards }).success).toBe(false);
   });
   it("declares separate metadata and event deletion capabilities", () => {
-    expect(manifest.capabilities.deleteBySubject).toBe(false);
     expect(infra.capabilities["metadata-delete"]?.primary).not.toEqual(
       infra.capabilities.delete?.primary,
     );

@@ -47,6 +47,10 @@ export interface ErasureScenario {
   worker(options?: {
     faults?: FaultInjector;
     retentionSec?: number | null;
+    /** Declares a dead-letter queue; its retention is `deadLetterRetentionSec` (none when absent). */
+    dlq?: boolean;
+    deadLetterRetentionSec?: number;
+    hardEraseChunkSize?: number;
     drainMarginSec?: number;
     archive?: ArchiveStore;
     noArchive?: boolean;
@@ -182,8 +186,17 @@ export async function erasureScenario(
           capabilities:
             o.retentionSec === null
               ? {}
-              : { retentionSec: o.retentionSec ?? 100 },
+              : {
+                  retentionSec: o.retentionSec ?? 100,
+                  dlq: o.dlq ?? false,
+                  ...(o.deadLetterRetentionSec === undefined
+                    ? {}
+                    : { deadLetterRetentionSec: o.deadLetterRetentionSec }),
+                },
         },
+        ...(o.hardEraseChunkSize
+          ? { hardEraseChunkSize: o.hardEraseChunkSize }
+          : {}),
         logger,
         clock: s.clock,
         drainMarginSec: o.drainMarginSec ?? 0,
@@ -458,6 +471,114 @@ export function erasureSuite(
       expect((await e.request(created.id)).state).toBe("done");
       expect(await e.service.confirmDrain(projectId, created.id)).toBe(false);
       await expectSubjectGone(e);
+      await expectNoPii(e, created.id);
+    });
+
+    it("waits for an operator when the queue has a dead-letter queue with no declared retention", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      e.s.clock.advance(365 * 86_400_000);
+      await e.worker({ retentionSec: 100, dlq: true }).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      await e.worker({ retentionSec: 100, dlq: true }).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      expect(await e.service.confirmDrain(projectId, created.id)).toBe(true);
+      await e.worker({ retentionSec: 100, dlq: true }).run();
+      expect((await e.request(created.id)).state).toBe("done");
+    });
+
+    it("uses a dead-letter retention longer than the main queue's as the completion deadline", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      const options = {
+        retentionSec: 3600,
+        dlq: true,
+        deadLetterRetentionSec: 7200,
+        drainMarginSec: 600,
+      };
+      await e.worker(options).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      // Past the main queue's deadline (4200 s), short of the dead-letter one (7800 s).
+      e.s.clock.advance(7799_000);
+      await e.worker(options).run();
+      expect((await e.request(created.id)).state).toBe("archive-erased");
+      e.s.clock.advance(2_000);
+      await e.worker(options).run();
+      expect((await e.request(created.id)).state).toBe("done");
+    });
+
+    it("ignores the dead-letter retention of a queue without a dead-letter queue", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      const options = {
+        retentionSec: 3600,
+        dlq: false,
+        deadLetterRetentionSec: 7200,
+      };
+      await e.worker(options).run();
+      e.s.clock.advance(3601_000);
+      await e.worker(options).run();
+      expect((await e.request(created.id)).state).toBe("done");
+    });
+
+    it("hard-erases a many-file mask in chunks under derived ids and records the last snapshot", async () => {
+      const e = await erasureScenario(factory);
+      const created = await e.service.request(projectId, {
+        kind: "email",
+        value: SUBJECT,
+      });
+      // The real masked file plus fabricated names the engine never sees (so any engine runs this).
+      const fake = ["f1", "f2", "f3", "f4"].map((n) => `no-such-file-${n}`);
+      const calls: { erasureId: string; files: string[] }[] = [];
+      const inner = e.s.archive;
+      const archive = new Proxy(inner, {
+        get(target, property) {
+          const value = Reflect.get(target, property, target) as unknown;
+          if (property === "deleteWhere")
+            return async (...a: Parameters<ArchiveStore["deleteWhere"]>) => {
+              const r = await target.deleteWhere(...a);
+              return r.files.length
+                ? { ...r, files: [...r.files, ...fake] }
+                : r;
+            };
+          if (property === "hardErase")
+            return async (...[r]: Parameters<ArchiveStore["hardErase"]>) => {
+              calls.push({ erasureId: r.erasureId, files: r.files });
+              const real = r.files.filter((f) => !fake.includes(f));
+              return real.length
+                ? target.hardErase({ ...r, files: real })
+                : { snapshotId: `noop-${r.erasureId}` };
+            };
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as ArchiveStore;
+      await e.worker({ archive, hardEraseChunkSize: 2 }).run();
+      const done = await e.request(created.id);
+      expect(done.state).toBe("archive-erased");
+      const erase = calls.filter((c) => !c.erasureId.endsWith("~reconcile"));
+      expect(erase.length).toBeGreaterThan(1);
+      expect(erase.every((c) => c.files.length <= 2)).toBe(true);
+      expect(erase.map((c) => c.erasureId)).toEqual(
+        erase.map((_, n) => `${created.id}~h${n}`),
+      );
+      expect(erase.flatMap((c) => c.files)).toEqual(
+        expect.arrayContaining(fake),
+      );
+      expect(done.rewriteSnapshotId).toBeTruthy();
+      expect(done.rewriteSnapshotId).toContain(
+        erase[erase.length - 1]?.erasureId ?? "never",
+      );
+      e.s.clock.advance(101_000);
+      await e.worker({ archive, hardEraseChunkSize: 2 }).run();
       await expectNoPii(e, created.id);
     });
 

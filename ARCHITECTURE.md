@@ -106,12 +106,11 @@ interface IssueRepo {
   repairAfterErasure(projectId, issueId): Promise<Issue>;   // best-effort latest-event pointer repair; never changes count or seen times
 }
 interface EventRepo {
-  capabilities: { deleteStrategy: 'explicit' | 'ttl'; deleteBySubject: boolean };   // false where a subject lookup would be a table scan (DynamoDB, Firestore)
+  capabilities: { deleteStrategy: 'explicit' | 'ttl' };   // `deleteBySubject` and its capability were removed (SUBJECT_INDEX_DESIGN stage 4); erasure goes through the SubjectIndex and `deleteBatch`
   get(projectId, eventId): Promise<StoredEvent | null>;
   listByIssue(q: EventQuery): Promise<EventPage>;                          // keyset paging, see Federation; `q.issueId` omitted lists the whole project (served by every store from its project/time index, never a scan)
   scanOlderThan(projectId, cutoff, { cursor?, limit? }): Promise<Page<StoredEvent>>;   // archival source, ascending, cutoff exclusive
   deleteBatch(projectId, ids): Promise<void>;
-  deleteBySubject(...): Promise<{ deleted; hasMore; issueCounts; payloadBlobKeys }>; // SQL and memory; rejects UnsupportedQueryError when the capability is false
 }
 interface ReleaseRepo {
   getBundle(projectId, bundleId): Promise<ArtifactBundle | null>; // any state; lets a retry adopt the stored row
@@ -1090,12 +1089,12 @@ every reader, but the bytes remain in the Parquet file and in older snapshots. S
 request is a two-phase ledger entry (`ErasureRequest` in `MetaRepo`, CAS transitions, exposed
 at `POST/GET /api/0/projects/{org}/{project}/erasure-requests/` — an Errtraq extension, Sentry
 has no equivalent). The state table below describes the planned M4 workflow; it is not a
-currently available endpoint. Main-queue drain proof remains a blocker to claiming completion.
+currently available endpoint. Completion is gated by the drain rule below (D8), not by a missing proof.
 
 | State | Work | Timing |
 |---|---|---|
 | `received` | Persist request; publish selector to `KV` suppression list so the consumer drops still-queued events from that subject with `receivedAt ≤ requestedAt`. | Synchronous |
-| `active-purged` | Under the project's **archive lease** (serializes with the archival worker): first drive any in-flight archive batch to completion so no committing batch is in flight, then use the planned SubjectIndex to identify active event IDs, delete them and their overflow blobs, and repair latest-event pointers without decrementing counts. Completion remains blocked on proving main-queue drain. | Minutes |
+| `active-purged` | Under the project's **archive lease** (serializes with the archival worker): first drive any in-flight archive batch to completion so no committing batch is in flight, then use the planned SubjectIndex to identify active event IDs, delete them and their overflow blobs, and repair latest-event pointers without decrementing counts. Completion waits for the drain rule below. | Minutes |
 | `archive-masked` | `archive.deleteWhere` → one snapshot adding DVs; record `maskSnapshotId` and a blob key holding the touched file list (the list can exceed a key-value store's item size). From here no query returns the data. | Minutes |
 | `archive-erased` | `archive.hardErase(files)` rewrites just the touched data files without the deleted rows (cheap: files are one project-batch each), then `expireSnapshots` once the pre-rewrite snapshots age past the table's max snapshot age (set to 7 days) and orphan files are removed. | Cron, well inside the 30-day GDPR window |
 | `done` | Stamp completion time; replace the stored selector with a salted hash so the ledger is an audit trail that holds no PII. | — |
@@ -1103,10 +1102,18 @@ currently available endpoint. Main-queue drain proof remains a blocker to claimi
 **Ledger worker (M4j).** The `erasure-worker` job (`ErasureWorker`, core `erasure.ts`) resumes every
 unfinished request from its stored state; each transition is a CAS on the ledger version, and
 archive-touching steps run under the project's archive lease with the batch in flight driven to
-completion first. Completion follows D8: `done` only after `requestedAt` + main-queue retention
-(`Queue.capabilities.retentionSec`) + a margin, or an operator confirmation (`POST
-.../erasure-requests/{id}/confirm-drain/`, scope `erasure:write`); a queue that declares no retention
-waits for the operator. The KV suppression record (HMAC-keyed, `receivedAt <= requestedAt`, held until
+completion first. `hardErase` receives the touched files in chunks (default 50, `hardEraseChunkSize`)
+under derived ids `<id>~h<n>` (the plain id when one chunk suffices), with the lease renewed between
+chunks; `rewriteSnapshotId` is the last chunk's. Completion follows D8: `done` only after
+`requestedAt` + `max(main-queue retention, dead-letter retention)` + a margin
+(`Queue.capabilities.retentionSec`, and `deadLetterRetentionSec` when `dlq` is true; a replay
+(`errtraq queue replay-dlq`) moves dead-lettered messages back, so they count), or an operator
+confirmation (`POST .../erasure-requests/{id}/confirm-drain/`, scope `erasure:write`). A queue that
+declares no main retention, or has a dead-letter queue without a declared dead-letter retention,
+waits for the operator. On SQS and Pub/Sub (14-day dead-letter retention in their Terraform modules)
+a request therefore completes about 14 days after it was made; Cloudflare uses the stack's
+`dlqRetentionSec` (or the 4-day service default the main queues also assume, when the module leaves it unset)
+and NATS its `dlqRetentionSec`. The `done` gate is a time bound, not a probe of the queues. The KV suppression record (HMAC-keyed, `receivedAt <= requestedAt`, held until
 completion) is checked by the consumer in both modes and again by the record handler, and a lookup
 failure retries the delivery rather than admitting the event. At completion a final reconcile purges
 late active events and masks the archive once more under the derived id `<id>~reconcile`, catching

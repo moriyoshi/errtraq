@@ -1206,13 +1206,15 @@ export function createApiApp(options: {
     const issue = await scopedIssue(c.req.param("id"), c.get("token"));
     if (!issue) return c.json({ detail: "Not found" }, 404);
     const scope = eventScope(c);
+    // The pointer's event can be gone (erasure, retention); fall back to the newest remaining
+    // event through the federated reader and 404 only when none is left.
     const event = isScoped(scope)
       ? await firstEvent(issue, "desc", undefined, scope)
-      : await events.getEvent(
+      : ((await events.getEvent(
           issue.projectId,
           issue.lastEventId,
           issue.lastEventReceivedAt,
-        );
+        )) ?? (await firstEvent(issue, "desc")));
     return event
       ? c.json(await renderEventWithNeighbours(event, issue, scope))
       : c.json({ detail: "Not found" }, 404);

@@ -916,3 +916,28 @@ reviewed and committed by Claude. Findings worth keeping:
   `sslcert`/`sslkey`/`sslrootcert` are read from files by `pg`. No adapter has a client-certificate option (TODO 137).
 - Vendor facts checked (U7): CloudFront OAC `always` vs `no-override`; Pub/Sub ordering key 1 KB and ack deadline
   10-600 s; Azure's v2 tenant keys URL serves the v1 signing keys; GitHub Actions and GitLab RS256 and key URLs.
+
+## 2026-12-09 — Erasure and archive maintenance follow-ups
+
+Plan and owner decisions in `.agents-docs/ERASURE_MAINTENANCE_PLAN.md`; five Sonnet units, reviewed by Claude.
+
+- The D8 drain gate covered only the main queue. Dead-letter queues keep messages longer (14 days on SQS and Pub/Sub)
+  and a replay after `done` (suppression retracted) would resurrect erased events, so completion now waits for the
+  longer retention (owner decision). A Cloudflare DLQ with no `dlqRetentionSec` declares the same 4-day service default
+  as the main queues; leaving it undeclared would have stopped every existing Cloudflare erasure from completing on its
+  own.
+- Subject index expiry was by project retention only. When archiving lags, events stay in the active store past
+  retention while their index days expire, and erasure (which finds active rows through the index) misses them. The
+  cutoff is now also bounded by the oldest event still in the active store (`scanOlderThan` is ascending, limit 1),
+  which covers a lagging archive and the no-archive case alike; the archive watermark was rejected as a gate because it
+  is a high-water mark, not a guarantee that nothing older remains.
+- After a pepper rotation, duplicate repair of a `reduced` field could not know which key version made the stored
+  digest; indexing it under every readable label only widens the match, and erasure re-checks each event.
+- `EventRepo.deleteBySubject` had no production caller and two adapters declared it while throwing; removed. Its SQL
+  columns stay written (TODO).
+- S3 Tables maintenance: the AWS reference pages render client-side (WebFetch gets only the title); the shapes came
+  from the botocore service model. The PUT answers 204 with no body, which `awsRequest`'s `json` protocol rejects, so
+  the PUT uses the `s3` protocol. S3 Tables' `maxSnapshotAgeHours` (default 120) and the worker's 7-day
+  `expireSnapshots` are independent clocks; the shorter decides erasure latency.
+- A vitest run can leave `packages/adapters/node_modules/.vite`, which makes `scripts/check-layering.mjs` fail with
+  ENOENT; delete the cache directory.

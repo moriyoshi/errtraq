@@ -50,6 +50,11 @@ export interface SqsResponse {
  * A message not received within this period is deleted by SQS.
  */
 export const SQS_MAIN_RETENTION_SEC = 345600;
+/**
+ * `message_retention_seconds` of the dead-letter queues the `aws/sqs` module creates (1209600 s,
+ * the 14-day SQS maximum). A dead-lettered message can be replayed until then.
+ */
+export const SQS_DLQ_RETENTION_SEC = 1209600;
 export interface SqsOptions {
   /** Retention of queues the stack did not create with the module's value (default 345600). */
   retentionSec?: number;
@@ -96,6 +101,7 @@ export class SqsQueue implements Queue<SqsEvent, SqsResponse> {
     }
     this.capabilities = {
       retentionSec: options.retentionSec ?? SQS_MAIN_RETENTION_SEC,
+      deadLetterRetentionSec: SQS_DLQ_RETENTION_SEC,
       delivery: "push",
       maxBytes: SQS_MAX_BYTES,
       delay: true,

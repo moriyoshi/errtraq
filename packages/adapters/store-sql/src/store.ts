@@ -49,12 +49,6 @@ export interface SqlStoreOptions {
   clock?: Clock;
 }
 const pk = (...parts: string[]) => JSON.stringify(parts);
-const SUBJECT_COLUMNS = {
-  userId: "user_id",
-  email: "user_email",
-  username: "user_name",
-  ipAddress: "user_ip",
-} as const;
 const decode = <T>(data: unknown): T => JSON.parse(String(data)) as T;
 const limitOf = pageLimit;
 const encoder = new TextEncoder();
@@ -831,7 +825,7 @@ export function createSqlStore({
         }),
     },
     events: {
-      capabilities: { deleteStrategy: "explicit", deleteBySubject: true },
+      capabilities: { deleteStrategy: "explicit" },
       get: (projectId, id) => byKey("events", pk(projectId, id)),
       listByIssue: async (q) => {
         let query = db
@@ -930,71 +924,6 @@ export function createSqlStore({
               )
               .execute(),
           );
-      },
-      deleteBySubject: async (projectId, selector, before, limit) => {
-        const size = limitOf(limit);
-        // Events are immutable once written, so selecting and then deleting by id needs no
-        // transaction (D1 has none); a concurrent delete only makes the second step a no-op.
-        let rows: StoredEvent[];
-        if (selector.kind === "eventIds") {
-          const ids = [...new Set(selector.eventIds)];
-          rows = [];
-          for (let i = 0; i < ids.length; i += dialect.maxParameters - 1)
-            rows.push(
-              ...(
-                await db
-                  .selectFrom("events")
-                  .select("data")
-                  .where("project_id", "=", projectId)
-                  .where(
-                    "event_id",
-                    "in",
-                    ids.slice(i, i + dialect.maxParameters - 1),
-                  )
-                  .execute()
-              ).map((r) => decode<StoredEvent>(r.data)),
-            );
-          rows.sort(
-            (a, b) =>
-              compareUtf8(a.receivedAt, b.receivedAt) ||
-              compareUtf8(a.eventId, b.eventId),
-          );
-        } else {
-          rows = (
-            await db
-              .selectFrom("events")
-              .select("data")
-              .where("project_id", "=", projectId)
-              .where(SUBJECT_COLUMNS[selector.kind], "=", selector.value)
-              .where("received_at", "<=", before)
-              .orderBy("received_at")
-              .orderBy("event_id")
-              .limit(size + 1)
-              .execute()
-          ).map((r) => decode<StoredEvent>(r.data));
-        }
-        const removed = rows.slice(0, size);
-        const issueCounts = new Map<string, number>();
-        for (const event of removed)
-          issueCounts.set(
-            event.issueId,
-            (issueCounts.get(event.issueId) ?? 0) + 1,
-          );
-        await store.events.deleteBatch(
-          projectId,
-          removed.map((event) => event.eventId),
-        );
-        return {
-          deleted: removed.length,
-          hasMore: rows.length > removed.length,
-          issueCounts: [...issueCounts].map(([issueId, count]) => ({
-            issueId: issueId as Issue["id"],
-            count,
-          })),
-          payloadBlobKeys: removed.flatMap((event) =>
-            event.payloadBlobKey ? [event.payloadBlobKey] : [],
-          ),
-        };
       },
     },
     releases: {

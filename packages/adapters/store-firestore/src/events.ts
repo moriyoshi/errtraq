@@ -12,7 +12,6 @@ import {
   eventCursorScope,
   InvalidCursorError,
   pageLimit,
-  UnsupportedQueryError,
 } from "@moriyoshi/errtraq-core/store";
 import {
   encodeFields,
@@ -69,7 +68,7 @@ export async function readEvent(doc: RawDocument): Promise<StoredEvent> {
 export function eventRepository(client: FirestoreClient): EventRepo {
   const readAll = (docs: RawDocument[]) => Promise.all(docs.map(readEvent));
   return {
-    capabilities: { deleteStrategy: "explicit", deleteBySubject: false },
+    capabilities: { deleteStrategy: "explicit" },
     get: async (projectId, eventId) => {
       const doc = await client.get(eventPath(projectId, eventId));
       return doc ? readEvent(doc) : null;
@@ -179,14 +178,6 @@ export function eventRepository(client: FirestoreClient): EventRepo {
       await commitChunked(
         client,
         [...new Set(ids)].map((id) => remove(eventPath(projectId, id))),
-      );
-    },
-    // The identity fields live inside the JSON body, which is exempt from indexing (indexes.ts),
-    // so finding a subject's events would be a collection scan. Indexing the plaintext or digest
-    // fields is a separate decision; erasure goes through the SubjectIndex and `deleteBatch`.
-    deleteBySubject: async () => {
-      throw new UnsupportedQueryError(
-        "Subject deletion needs a collection scan on Firestore; erase through the subject index",
       );
     },
   };

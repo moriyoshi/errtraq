@@ -522,6 +522,20 @@ describe("SQS alarm topic", () => {
   });
 });
 
+describe("SQS dead-letter retention", () => {
+  it("declares the dead-letter queues' retention, equal to the module's literal", async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    expect(make(fetcher).capabilities.deadLetterRetentionSec).toBe(1209600);
+    const { readFileSync } = await import("node:fs");
+    const tf = readFileSync(
+      new URL("../../../../infra/modules/aws/sqs/main.tf", import.meta.url),
+      "utf8",
+    );
+    const dlq = tf.slice(tf.indexOf('resource "aws_sqs_queue" "dlq"'));
+    expect(dlq).toMatch(/message_retention_seconds\s*=\s*1209600\b/);
+  });
+});
+
 describe("SQS retention", () => {
   it("declares the retention of the module's main queues, or the configured one", () => {
     const fetcher = vi.fn() as unknown as typeof fetch;

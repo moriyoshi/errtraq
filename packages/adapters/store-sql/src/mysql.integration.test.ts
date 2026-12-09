@@ -410,25 +410,6 @@ suite(`MySQL ${process.env.ERRTRAQ_TEST_MYSQL_VERSION ?? ""}`, () => {
       "ａ",
       "😀",
     ]);
-    // Removing "a" must not remove "a " (PAD SPACE collations would match both).
-    const gone = await store.events.deleteBySubject(
-      PROJECT,
-      { kind: "email", value: "a" },
-      at(100),
-      10,
-    );
-    expect(gone.deleted).toBe(1);
-    expect((await store.events.get(PROJECT, "e1" as EventId))?.release).toBe(
-      "a ",
-    );
-    // Case is significant: "B" does not match "b".
-    const none = await store.events.deleteBySubject(
-      PROJECT,
-      { kind: "email", value: "b" },
-      at(100),
-      10,
-    );
-    expect(none.deleted).toBe(0);
   });
 
   it("round-trips non-ASCII documents and rejects values over the key bound", async () => {

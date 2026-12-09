@@ -29,7 +29,6 @@ import type {
   SubjectEventRef,
   SubjectField,
   SubjectManifestRef,
-  SubjectSelector,
   Timestamp,
 } from "./domain.js";
 import type { FunctionRole } from "./stack.js";
@@ -119,7 +118,8 @@ export interface IssueRepo {
    * Best-effort, idempotent pointer repair after erasure removed events of the issue. When the
    * event named by `lastEventId` no longer exists in the store, `lastEventId` and
    * `lastEventReceivedAt` move to the newest remaining event (by receivedAt, then eventId); when
-   * none remains the pointer is left as it is (readers tolerate a missing event). It never
+   * none remains the pointer is left as it is (readers tolerate a missing event: `/events/latest`
+   * falls back to the newest event through the federated reader and 404s only when none remains). It never
    * changes `count`, `firstSeen`, `lastSeen` or the status, and never decrements anything.
    * Throws NotFoundError if the project/issue pair is absent.
    */
@@ -135,11 +135,6 @@ export interface IssueRepo {
 export interface EventRepo {
   readonly capabilities: {
     deleteStrategy: "explicit" | "ttl";
-    /** Whether `deleteBySubject` works. A store reports `false` when it would have to scan the
-     * event table to find a subject's rows (DynamoDB, Firestore); the call then rejects with
-     * UnsupportedQueryError and the erasure worker goes through the `SubjectIndex` and
-     * `deleteBatch` instead. */
-    deleteBySubject: boolean;
   };
 
   get(projectId: ProjectId, eventId: EventId): Promise<StoredEvent | null>;
@@ -154,27 +149,6 @@ export interface EventRepo {
     options?: { cursor?: Cursor; limit?: number },
   ): Promise<Page<StoredEvent>>;
   deleteBatch(projectId: ProjectId, ids: EventId[]): Promise<void>;
-  /**
-   * Delete up to `limit` events matching the selector, ascending by (receivedAt, eventId), so
-   * repeated calls drain the subject. A field selector matches the stored identity field exactly
-   * (the plaintext under raw storage, the digest under reduced storage) and only events with
-   * `receivedAt <= before`; an `eventIds` selector names its rows and ignores `before`.
-   * `hasMore` is true when matching rows remain; `issueCounts` is the number of events removed
-   * per issue (informational: `Issue.count` is never decremented); `payloadBlobKeys` are the
-   * overflow keys of the removed events, for the caller to delete. Idempotent. Rejects with
-   * UnsupportedQueryError when `capabilities.deleteBySubject` is false (no table scan).
-   */
-  deleteBySubject(
-    projectId: ProjectId,
-    selector: SubjectSelector,
-    before: Timestamp,
-    limit: number,
-  ): Promise<{
-    deleted: number;
-    hasMore: boolean;
-    issueCounts: Array<{ issueId: IssueId; count: number }>;
-    payloadBlobKeys: string[];
-  }>;
 }
 
 /** A release version already owned by another ID raises ConflictError. */
@@ -488,6 +462,14 @@ export interface QueueCapabilities {
    * completion waits for an operator confirmation.
    */
   retentionSec?: number;
+  /**
+   * How long the dead-letter queue keeps a message, in seconds; meaningful when `dlq` is true. A
+   * dead-lettered message can be replayed into the main queue (`errtraq queue replay-dlq`) after
+   * its erasure request completed, so the erasure worker (D8) waits for
+   * `max(retentionSec, deadLetterRetentionSec)`. A queue with `dlq: true` that declares none makes
+   * completion wait for an operator confirmation.
+   */
+  deadLetterRetentionSec?: number;
   delivery: "push" | "pull" | "both";
   maxBytes: number;
   delay: boolean;

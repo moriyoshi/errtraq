@@ -3,6 +3,7 @@ import {
   bootstrapProject,
   ConsumerService,
   type Cursor,
+  createLeaseHolder,
   type Delivery,
   ErasureService,
   ErasureSuppression,
@@ -421,6 +422,70 @@ describe("maintainSubjectIndex", () => {
     const keys = await c.blobs.list("subject-index/");
     expect(keys.items.some((key) => key.includes("/compact/"))).toBe(true);
     expect(keys.items.some((key) => key.includes("/append/"))).toBe(false);
+  });
+
+  it("keeps the index day of an event the archive has not yet taken, and expires it once it has", async () => {
+    const c = await setup("direct");
+    await c.deliver(await c.send(envelope(id(21), SUBJECT)));
+    const holder = createLeaseHolder({ store: c.store, clock: c.clock });
+    const options = {
+      index: c.index,
+      store: c.store,
+      leases: holder,
+      logger: c.logger,
+    };
+    // Far past retention plus margin, yet the event is still in the active store (archiving lags).
+    const later = "2026-01-01T00:00:00.000Z" as Timestamp;
+    expect((await maintainSubjectIndex(options, later)).expired).toBe(0);
+    expect(await c.found(await c.keysOf(SUBJECT))).toEqual([id(21)]);
+    // The archive catches up: the event leaves the active store and its day may expire.
+    await c.store.events.deleteBatch(c.projectId, [id(21) as EventId]);
+    await maintainSubjectIndex(options, later);
+    // (`expired` counts days that disappear; an expired day keeps its empty manifest.)
+    expect(await c.found(await c.keysOf(SUBJECT))).toEqual([]);
+  });
+});
+
+describe("duplicate repair of a reduced field", () => {
+  it("indexes the stored digest under every readable key version after a rotation", async () => {
+    const secrets = {
+      read: async (secretId: string) => `secret-${secretId}`,
+    };
+    const config = (peppers: string[], writePepper: string) => ({
+      fields: { email: "hmac" as const },
+      peppers: peppers.map((p) => ({ id: p, secretId: p })),
+      writePepper,
+    });
+    const before = new HmacSubjectReducer({
+      secrets,
+      config: config(["p1"], "p1"),
+    });
+    const after = new HmacSubjectReducer({
+      secrets,
+      config: config(["p1", "p2"], "p2"),
+    });
+    const projectId = "proj" as never;
+    const [written] = await before.readKeys(projectId, "email", SUBJECT);
+    if (!written) throw new Error("no key");
+    const indexer = new SubjectIndexer({
+      reducer: after,
+      storage: { email: "reduced" },
+    });
+    const keys = await indexer.keysOfStored(
+      { projectId, user: { email: written.digest } },
+      [],
+    );
+    // The digest was made under p1, but the write version is now p2: both labels are indexed.
+    expect(keys.map((key) => key.version).sort()).toEqual(
+      (await after.readVersions(projectId, "email")).slice().sort(),
+    );
+    const lookup = await after.readKeys(projectId, "email", SUBJECT);
+    expect(
+      lookup.some((key) =>
+        keys.some((k) => k.version === key.version && k.digest === key.digest),
+      ),
+    ).toBe(true);
+    expect(keys.length).toBe(2);
   });
 });
 
