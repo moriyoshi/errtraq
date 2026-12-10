@@ -1,0 +1,50 @@
+# Authenticated variant of the local archive stack (M4i follow-up): the stock Lakekeeper validates
+# OIDC bearer tokens issued by Keycloak. Authorization stays allowall; only authentication is on.
+#   docker compose -p errtraq-archive -f docker/archive/compose.yaml -f docker/archive/compose.auth.yaml up -d --wait
+# (normally via `pnpm archive:smoke:auth`). Dev-only secrets; nothing here is for production.
+#
+# Issuer pitfall: Keycloak puts its configured hostname into the token `iss` claim, and Lakekeeper
+# compares it with the issuer from the discovery document at OPENID_PROVIDER_URI. Both are
+# http://keycloak:8080/realms/errtraq, so every caller (Lakekeeper, the runner) reaches Keycloak
+# in-network under that exact name; KC_HOSTNAME pins it regardless of the request Host header.
+x-platform: &platform
+  platform: ${ARCHIVE_PLATFORM:-linux/arm64}
+
+services:
+  keycloak:
+    <<: *platform
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://keycloak:8080
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      # The image has no curl; probe the management port (9000) readiness endpoint with bash.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"status": "UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  lakekeeper:
+    environment:
+      LAKEKEEPER__OPENID_PROVIDER_URI: http://keycloak:8080/realms/errtraq
+      LAKEKEEPER__OPENID_AUDIENCE: lakekeeper
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  runner:
+    environment:
+      ARCHIVE_AUTH: oauth2
+      KEYCLOAK_URL: http://keycloak:8080

@@ -47,3 +47,11 @@ export function redactCredentials(
       if (value) out = out.split(value).join("[redacted]");
   return out;
 }
+
+/** Remove one secret value from a message. */
+export function redactValue(
+  message: string,
+  value: string | undefined,
+): string {
+  return value ? message.split(value).join("[redacted]") : message;
+}

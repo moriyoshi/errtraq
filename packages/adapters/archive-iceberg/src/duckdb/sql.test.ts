@@ -7,7 +7,12 @@ import type {
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import { configSchema } from "../stack.js";
-import { attachSql, instanceOptions, s3SecretSql } from "./attach.js";
+import {
+  attachSql,
+  icebergSecretSql,
+  instanceOptions,
+  s3SecretSql,
+} from "./attach.js";
 import {
   appendStatement,
   batchEventIdsStatement,
@@ -352,10 +357,48 @@ describe("engine settings", () => {
     expect(() => attachSql(none.catalog, none.engine)).toThrow(/warehouse/);
     const noSig = settings({ catalogType: "s3_tables" });
     expect(() => attachSql(noSig.catalog, noSig.engine)).toThrow(/sigv4/);
-    const bearer = settings({}, { auth: { type: "bearer", tokenSecret: "t" } });
-    expect(() => attachSql(bearer.catalog, bearer.engine)).toThrow(
-      /without authentication/,
+    const gid = settings({}, { auth: { type: "google-id-token" } });
+    expect(() => attachSql(gid.catalog, gid.engine)).toThrow(
+      /none, bearer or oauth2 only \(auth.type google-id-token\)/,
     );
+    const sig = settings({}, { auth: { type: "sigv4", region: "us-east-1" } });
+    expect(() => attachSql(sig.catalog, sig.engine)).toThrow(/sigv4\)/);
+  });
+  it("attaches bearer and oauth2 through the iceberg secret", () => {
+    const bearer = settings({}, { auth: { type: "bearer", tokenSecret: "t" } });
+    expect(attachSql(bearer.catalog, bearer.engine)).toBe(
+      "ATTACH 'errtraq' AS lake (TYPE iceberg, ENDPOINT 'http://lk:8181/catalog', SECRET errtraq_iceberg, ACCESS_DELEGATION_MODE 'none')",
+    );
+    expect(icebergSecretSql(bearer.catalog, "tok'en")).toBe(
+      "CREATE OR REPLACE SECRET errtraq_iceberg (TYPE iceberg, TOKEN 'tok''en')",
+    );
+    const oauth = settings(
+      {},
+      {
+        auth: {
+          type: "oauth2",
+          clientId: "cid",
+          clientSecretSecret: "s",
+          tokenEndpoint: "http://kc/token",
+          scope: "lakekeeper",
+        },
+      },
+    );
+    expect(attachSql(oauth.catalog, oauth.engine)).toContain(
+      "SECRET errtraq_iceberg",
+    );
+    expect(icebergSecretSql(oauth.catalog, "sec")).toBe(
+      "CREATE OR REPLACE SECRET errtraq_iceberg (TYPE iceberg, CLIENT_ID 'cid', CLIENT_SECRET 'sec', OAUTH2_SERVER_URI 'http://kc/token', OAUTH2_SCOPE 'lakekeeper')",
+    );
+    const bare = settings(
+      {},
+      { auth: { type: "oauth2", clientId: "c", clientSecretSecret: "s" } },
+    );
+    expect(icebergSecretSql(bare.catalog, "x")).toBe(
+      "CREATE OR REPLACE SECRET errtraq_iceberg (TYPE iceberg, CLIENT_ID 'c', CLIENT_SECRET 'x', OAUTH2_SCOPE 'catalog')",
+    );
+    expect(() => icebergSecretSql(bare.catalog, undefined)).toThrow(/empty/);
+    expect(icebergSecretSql(settings().catalog, "x")).toBeUndefined();
   });
 });
 

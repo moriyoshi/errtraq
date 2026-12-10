@@ -69,11 +69,53 @@ export function attachSql(
       );
     return `ATTACH ${warehouse} AS ${CATALOG_ALIAS} (TYPE iceberg, ENDPOINT_TYPE s3_tables)`;
   }
-  if (catalog.auth.type !== "none")
-    // TODO(M4i): bearer and oauth2 attach through a DuckDB `iceberg` secret; not verified yet.
+  const auth = catalog.auth;
+  if (auth.type === "google-id-token" || auth.type === "sigv4")
     throw new EngineConfigurationError(
-      `archive-iceberg: the DuckDB engine attaches Lakekeeper without authentication only (auth.type ${catalog.auth.type})`,
+      `archive-iceberg: the DuckDB engine attaches Lakekeeper with auth.type none, bearer or oauth2 only (auth.type ${auth.type})`,
     );
   // Static S3 credentials; vended credentials are off (Lakekeeper with sts-enabled false).
-  return `ATTACH ${warehouse} AS ${CATALOG_ALIAS} (TYPE iceberg, ENDPOINT ${quoteLiteral(catalog.uri)}, AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none')`;
+  const options = [
+    "TYPE iceberg",
+    `ENDPOINT ${quoteLiteral(catalog.uri)}`,
+    ...(auth.type === "none"
+      ? ["AUTHORIZATION_TYPE 'none'"]
+      : [`SECRET ${ICEBERG_SECRET}`]),
+    "ACCESS_DELEGATION_MODE 'none'",
+  ];
+  return `ATTACH ${warehouse} AS ${CATALOG_ALIAS} (${options.join(", ")})`;
+}
+
+/** The name of the DuckDB `iceberg` secret that carries the catalog credentials. */
+export const ICEBERG_SECRET = "errtraq_iceberg";
+
+/**
+ * `CREATE SECRET` of TYPE iceberg for bearer and oauth2 catalog auth, or `undefined` for auth that
+ * needs none. `secretValue` is the resolved `tokenSecret` (bearer) or `clientSecretSecret` (oauth2);
+ * it is passed in so this stays pure. With oauth2 and no `tokenEndpoint` the extension's own
+ * default applies (`<endpoint>/v1/oauth/tokens`, like the TS REST client's last fallback), and the
+ * scope defaults to `catalog` as in the TS client.
+ */
+export function icebergSecretSql(
+  catalog: ParsedConfig["catalog"],
+  secretValue: string | undefined,
+): string | undefined {
+  const auth = catalog.auth;
+  if (auth.type !== "bearer" && auth.type !== "oauth2") return undefined;
+  if (!secretValue)
+    throw new EngineConfigurationError(
+      `archive-iceberg: the resolved ${auth.type === "bearer" ? "token" : "client secret"} is empty`,
+    );
+  const parts = ["TYPE iceberg"];
+  if (auth.type === "bearer") parts.push(`TOKEN ${quoteLiteral(secretValue)}`);
+  else {
+    parts.push(
+      `CLIENT_ID ${quoteLiteral(auth.clientId)}`,
+      `CLIENT_SECRET ${quoteLiteral(secretValue)}`,
+    );
+    if (auth.tokenEndpoint)
+      parts.push(`OAUTH2_SERVER_URI ${quoteLiteral(auth.tokenEndpoint)}`);
+    parts.push(`OAUTH2_SCOPE ${quoteLiteral(auth.scope ?? "catalog")}`);
+  }
+  return `CREATE OR REPLACE SECRET ${ICEBERG_SECRET} (${parts.join(", ")})`;
 }

@@ -6,10 +6,11 @@ import type { ParsedConfig } from "../stack.js";
 import {
   attachSql,
   EXTENSIONS,
+  icebergSecretSql,
   instanceOptions,
   s3SecretSql,
 } from "./attach.js";
-import { expiryMs, redactCredentials } from "./recovery.js";
+import { expiryMs, redactCredentials, redactValue } from "./recovery.js";
 import type {
   EngineSession,
   EngineSettings,
@@ -21,6 +22,8 @@ export interface OpenSessionOptions {
   engine: EngineSettings;
   /** Resolved lazily, once per opened session. */
   credentials: () => Promise<S3Credentials | undefined>;
+  /** The resolved catalog `tokenSecret` / `clientSecretSecret` value (bearer and oauth2 auth only). */
+  catalogSecret?: () => Promise<string | undefined>;
   /** The S3 region, already resolved from the config and the environment. */
   region: string;
 }
@@ -98,6 +101,24 @@ export async function openDuckDbSession(
       for (const name of EXTENSIONS) await session.run(`INSTALL ${name}`);
     for (const name of EXTENSIONS) await session.run(`LOAD ${name}`);
     await applySecret();
+    const secretValue =
+      catalog.auth.type === "bearer" || catalog.auth.type === "oauth2"
+        ? await options.catalogSecret?.()
+        : undefined;
+    const catalogSecret = icebergSecretSql(catalog, secretValue);
+    if (catalogSecret) {
+      try {
+        await session.run(catalogSecret);
+      } catch (error) {
+        // DuckDB can echo the statement (or the token endpoint's reply); keep the value out.
+        throw new Error(
+          `archive-iceberg: creating the catalog secret failed: ${redactValue(
+            error instanceof Error ? error.message : String(error),
+            secretValue,
+          )}`,
+        );
+      }
+    }
     await session.run(attach);
     // Without this a session does not see its own commits (S3 Tables spike).
     await session.run("SET iceberg_use_metadata_log = false");

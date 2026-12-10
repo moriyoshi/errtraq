@@ -3,6 +3,8 @@
 // stack down (compose down -v). Opt-in; NOT part of `pnpm test`. Nothing is installed on the host.
 //
 //   pnpm archive:smoke
+//   pnpm archive:smoke:auth   (adds docker/archive/compose.auth.yaml: Keycloak + authenticated Lakekeeper,
+//                              DuckDB attaching with oauth2 client credentials, plus negative checks)
 //   WINTERBAUME_LINUX_BINARY=/abs/path/winterbaume-server pnpm archive:smoke
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -12,8 +14,15 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const compose = resolve(root, "docker/archive/compose.yaml");
-const project = "errtraq-archive-smoke";
+const authMode =
+  process.argv.includes("--auth") || process.env.ARCHIVE_SMOKE_AUTH === "1";
+const composeFiles = [
+  resolve(root, "docker/archive/compose.yaml"),
+  ...(authMode ? [resolve(root, "docker/archive/compose.auth.yaml")] : []),
+].flatMap((file) => ["-f", file]);
+const project = authMode
+  ? "errtraq-archive-smoke-auth"
+  : "errtraq-archive-smoke";
 const version = "0.2.11";
 
 function skip(message) {
@@ -57,7 +66,7 @@ const env = {
   ARCHIVE_PLATFORM: platform,
 };
 const dc = (args, options = {}) =>
-  spawnSync("docker", ["compose", "-p", project, "-f", compose, ...args], {
+  spawnSync("docker", ["compose", "-p", project, ...composeFiles, ...args], {
     env,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -87,8 +96,7 @@ function exec(script) {
         "compose",
         "-p",
         project,
-        "-f",
-        compose,
+        ...composeFiles,
         "exec",
         "-T",
         "runner",
@@ -119,7 +127,9 @@ function exec(script) {
 
 let exitCode = 1;
 try {
-  console.log(`archive smoke: platform ${platform}, winterbaume ${binary}`);
+  console.log(
+    `archive smoke${authMode ? " (auth: Keycloak + Lakekeeper authn)" : ""}: platform ${platform}, winterbaume ${binary}`,
+  );
   const up = dc(["up", "-d", "--build", "--wait"]);
   if (up.status !== 0)
     throw new Error(`compose up failed:\n${up.stdout}\n${up.stderr}`);
@@ -147,6 +157,14 @@ try {
     );
     console.log("   D11 fallback: see .agents-docs/M4D_LOCAL_ARCHIVE_SPIKE.md");
   }
+
+  const authChecks =
+    parsed.ok && authMode
+      ? await exec("auth-checks.mjs")
+      : { out: "", err: "" };
+  if (parsed.ok && authMode && !authChecks.out.includes("AUTH_CHECKS_DONE"))
+    console.log(`auth checks did not finish:\n${authChecks.err}`);
+  spike.out += `\n${authChecks.out}`;
 
   const results = spike.out
     .split("\n")
@@ -187,6 +205,11 @@ try {
     Q4: "Lakekeeper maintenance task queues in the open-source image",
     Q5: "winterbaume under multipart and range traffic",
     Q6: "M4b operations (archive_batch probe, batchEventIds, day pruning, sort order)",
+    ...(authMode
+      ? {
+          Q7: "Lakekeeper authentication (401 without token / wrong audience, 200 with)",
+        }
+      : {}),
   };
   let failed = false;
   console.log("\n=== results ===");
@@ -210,7 +233,11 @@ try {
       );
   }
   exitCode = failed ? 1 : 0;
-  console.log(failed ? "\nSMOKE FAIL" : "\nSMOKE PASS");
+  console.log(
+    failed
+      ? `\nSMOKE FAIL${authMode ? " (auth)" : ""}`
+      : `\nSMOKE PASS${authMode ? " (auth)" : ""}`,
+  );
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
 } finally {

@@ -1,6 +1,8 @@
 // Runs inside the runner container: creates the bucket in winterbaume, bootstraps Lakekeeper
 // and creates the warehouse (sts-enabled false, path-style, s3-compat flavor).
 // Prints one JSON object on the last stdout line: { ok, status, body, ... }.
+import { authHeaders } from "./lib.mjs";
+
 const WB = process.env.WINTERBAUME_URL ?? "http://winterbaume:5555";
 const LK = process.env.LAKEKEEPER_URL ?? "http://lakekeeper:8181";
 export const BUCKET = "errtraq-archive";
@@ -9,7 +11,10 @@ export const WAREHOUSE = "errtraq";
 async function json(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "content-type": "application/json" } : {},
+    headers: {
+      ...(await authHeaders()),
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

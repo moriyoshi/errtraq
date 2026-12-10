@@ -15,6 +15,8 @@ import { DuckDbArchiveStore } from "./store.js";
 export {
   attachSql,
   EXTENSIONS,
+  ICEBERG_SECRET,
+  icebergSecretSql,
   instanceOptions,
   s3SecretSql,
 } from "./attach.js";
@@ -89,8 +91,23 @@ export function create({
       };
     return undefined;
   };
+  const catalogSecret = async (): Promise<string | undefined> => {
+    const { auth } = catalog;
+    const id =
+      auth.type === "bearer"
+        ? auth.tokenSecret
+        : auth.type === "oauth2"
+          ? auth.clientSecretSecret
+          : undefined;
+    if (!id) return undefined;
+    if (!secretSource)
+      throw new EngineConfigurationError(
+        "archive-iceberg: catalog auth requires a secret source",
+      );
+    return secretSource.read(id);
+  };
   const openSession: SessionFactory = () =>
-    openDuckDbSession({ catalog, engine, credentials, region });
+    openDuckDbSession({ catalog, engine, credentials, catalogSecret, region });
   return new DuckDbArchiveStore({
     namespace: parsed.namespace,
     engine,
