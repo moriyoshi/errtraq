@@ -2,7 +2,7 @@ import {
   bootstrapProject,
   DEFAULT_PROJECT_RETENTION_DAYS,
 } from "./bootstrap.js";
-import type { ProjectRateLimits } from "./domain.js";
+import type { ProjectId, ProjectRateLimits } from "./domain.js";
 import { ConflictError } from "./errors.js";
 import { WebCryptoIdGen } from "./ids.js";
 import type { ActiveStore, KV, Logger } from "./ports.js";
@@ -15,6 +15,19 @@ export interface BootstrapVault {
     name: string,
     candidate: string,
   ): Promise<{ identifier: string; value: string; created?: boolean }>;
+  /**
+   * Compare-and-swap of the stored document: install `candidate` only while the stored value is
+   * still `expected` (exactly as `claim` returned it). Returns the document that is authoritative
+   * afterwards and whether this call installed `candidate`; when another caller changed the
+   * document first, nothing is written and that caller's document is returned with
+   * `replaced: false`. Optional: a vault without it keeps failing closed on a stale document.
+   * Implementations without an atomic conditional write must say so.
+   */
+  replace?(
+    name: string,
+    expected: string,
+    candidate: string,
+  ): Promise<{ identifier: string; value: string; replaced: boolean }>;
 }
 export interface BootstrapOptions {
   stackName: string;
@@ -32,6 +45,8 @@ export interface BootstrapOptions {
   /** Per-project rate limit overrides for a new project, validated against `rateRejection`. */
   rateLimits?: ProjectRateLimits;
   rateRejection?: RateRejectionConfig;
+  /** Receives the notice that a stale document was replaced (ids and location only, never the DSN). */
+  logger?: Pick<Logger, "info">;
 }
 /** What a bootstrap run did; ids, slugs and flags only, never the DSN. */
 export interface BootstrapOutcome {
@@ -88,22 +103,54 @@ export async function bootstrapDeployedDetailed(
     projectId: created.project.id,
     dsn: dsn.toString(),
   };
-  const result = await options.vault.claim(
-    options.secretName,
-    JSON.stringify(identity),
-  );
-  let saved: unknown;
-  try {
-    saved = JSON.parse(result.value);
-  } catch {
-    throw new Error("Bootstrap secret has an invalid format");
-  }
-  if (!saved || typeof saved !== "object" || Array.isArray(saved))
-    throw new Error("Bootstrap secret has an invalid format");
-  const obj = saved as Record<string, unknown>;
+  const candidate = JSON.stringify(identity);
+  let result: { identifier: string; value: string; created?: boolean } =
+    await options.vault.claim(options.secretName, candidate);
+  const parse = (value: string): Record<string, unknown> => {
+    let saved: unknown;
+    try {
+      saved = JSON.parse(value);
+    } catch {
+      throw new Error("Bootstrap secret has an invalid format");
+    }
+    if (!saved || typeof saved !== "object" || Array.isArray(saved))
+      throw new Error("Bootstrap secret has an invalid format");
+    return saved as Record<string, unknown>;
+  };
   // A secret written before API tokens were removed still carries a `token` field; it is ignored.
-  if (Object.entries(identity).some(([key, value]) => obj[key] !== value))
-    throw new Error("Bootstrap secret does not match this deployment");
+  const mismatch = (obj: Record<string, unknown>) =>
+    Object.entries(identity).some(([key, value]) => obj[key] !== value);
+  let obj = parse(result.value);
+  if (mismatch(obj)) {
+    // Only a document of this very deployment whose project is deleted is stale. An unknown
+    // project (maybe another deployment's secret), another stack or org, or an unreadable
+    // document keeps failing closed.
+    const oldProjectId = obj.projectId;
+    if (
+      obj.stack === identity.stack &&
+      obj.orgId === identity.orgId &&
+      options.vault.replace &&
+      typeof oldProjectId === "string" &&
+      oldProjectId !== identity.projectId &&
+      (await options.store.projects.getAny(oldProjectId as ProjectId))?.deletion
+    ) {
+      const replaced = await options.vault.replace(
+        options.secretName,
+        result.value,
+        candidate,
+      );
+      result = { identifier: replaced.identifier, value: replaced.value };
+      obj = parse(replaced.value);
+      if (replaced.replaced)
+        options.logger?.info("Bootstrap secret replaced: project deleted", {
+          oldProjectId,
+          newProjectId: identity.projectId,
+          location: replaced.identifier,
+        });
+    }
+    if (mismatch(obj))
+      throw new Error("Bootstrap secret does not match this deployment");
+  }
   return {
     secretId: result.identifier,
     secretCreated: result.created === true,
@@ -295,6 +342,7 @@ export async function runRemoteBootstrap(
       retentionDays: options.retentionDays,
       maxRetentionDays: options.maxRetentionDays,
       rateRejection: options.rateRejection,
+      ...(options.logger ? { logger: options.logger } : {}),
       ...(parsed.rateLimits ? { rateLimits: parsed.rateLimits } : {}),
     });
     options.logger?.info("Remote bootstrap complete", {

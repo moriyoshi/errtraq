@@ -40,7 +40,15 @@ export interface GcpBootstrapVaultOptions {
  * that finds no version 1 adds its candidate and then reads version 1 back, so concurrent
  * bootstraps converge on whichever candidate became version 1 and the others are discarded. The
  * returned identifier names version 1 (operators read that version; later versions are ignored).
- * Requires `secretmanager.secrets.create`, `secretmanager.versions.add` and
+ * `replace` supersedes that value when its project was deleted: it adds the candidate as a new
+ * version and then moves the secret's `errtraq-bootstrap-version` annotation to it with the
+ * secret's `etag` as the precondition, so the move is a true compare-and-swap (a concurrent move
+ * changes the etag and Secret Manager answers 409 ABORTED). The annotation names the canonical
+ * version; a secret without it is canonical at version 1. A losing replace leaves its added
+ * version behind, unreferenced. Version 1 and other superseded versions stay enabled and keep the
+ * old DSN document; delete them as part of the project's cleanup if that matters.
+ * Requires `secretmanager.secrets.create`, `secretmanager.secrets.get`,
+ * `secretmanager.secrets.update`, `secretmanager.versions.add` and
  * `secretmanager.versions.access` on that one secret id (IAM condition, module in G6).
  */
 export function gcpBootstrapVault(
@@ -57,7 +65,7 @@ export function gcpBootstrapVault(
     options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   // Only the status leaves this function: provider bodies can echo request data.
   const call = async (
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json?: Record<string, unknown> }> => {
@@ -104,12 +112,81 @@ export function gcpBootstrapVault(
       throw new Error("Unable to read bootstrap secret");
     }
   };
+  const VERSION_ANNOTATION = "errtraq-bootstrap-version";
+  const encode = (value: string) =>
+    btoa(String.fromCharCode(...new TextEncoder().encode(value)));
+  /** The secret's etag, annotations and canonical version name (version 1 when unannotated). */
+  const metadata = async (secret: string) => {
+    const got = await call("GET", secret);
+    if (got.status !== 200) throw new Error("Unable to read bootstrap secret");
+    const annotations: Record<string, string> = {};
+    const raw = got.json?.annotations;
+    if (raw && typeof raw === "object" && !Array.isArray(raw))
+      for (const [key, value] of Object.entries(raw))
+        if (typeof value === "string") annotations[key] = value;
+    const pinned = annotations[VERSION_ANNOTATION];
+    if (pinned !== undefined && !/^[1-9][0-9]{0,17}$/.test(pinned))
+      throw new Error("Unable to read bootstrap secret");
+    return {
+      etag: typeof got.json?.etag === "string" ? got.json.etag : undefined,
+      annotations,
+      version: `${secret}/versions/${pinned ?? "1"}`,
+    };
+  };
   return {
+    async replace(name, expected, candidate) {
+      if (!BOOTSTRAP_SECRET_NAME.test(name))
+        throw new Error("Invalid bootstrap secret name");
+      const secret = `projects/${options.projectId}/secrets/${name}`;
+      const state = async () => {
+        const meta = await metadata(secret);
+        const read = await call("GET", `${meta.version}:access`);
+        if (read.status !== 200)
+          throw new Error("Unable to read bootstrap secret");
+        return { meta, value: decode(read.json) };
+      };
+      const before = await state();
+      if (before.value !== expected || !before.meta.etag)
+        return {
+          identifier: before.meta.version,
+          value: before.value,
+          replaced: false,
+        };
+      const added = await call("POST", `${secret}:addVersion`, {
+        payload: { data: encode(candidate) },
+      });
+      const number = /\/versions\/([1-9][0-9]{0,17})$/.exec(
+        String(added.json?.name ?? ""),
+      )?.[1];
+      if (added.status !== 200 || !number)
+        throw new Error("Unable to replace bootstrap secret");
+      const moved = await call("PATCH", `${secret}?updateMask=annotations`, {
+        etag: before.meta.etag,
+        annotations: {
+          ...before.meta.annotations,
+          [VERSION_ANNOTATION]: number,
+        },
+      });
+      if (moved.status === 200)
+        return {
+          identifier: `${secret}/versions/${number}`,
+          value: candidate,
+          replaced: true,
+        };
+      // ABORTED (409) or a failed precondition (412): another writer moved the pointer first.
+      if (moved.status !== 409 && moved.status !== 412)
+        throw new Error("Unable to replace bootstrap secret");
+      const now = await state();
+      return {
+        identifier: now.meta.version,
+        value: now.value,
+        replaced: false,
+      };
+    },
     async claim(name, candidate) {
       if (!BOOTSTRAP_SECRET_NAME.test(name))
         throw new Error("Invalid bootstrap secret name");
       const secret = `projects/${options.projectId}/secrets/${name}`;
-      const first = `${secret}/versions/1`;
       const created = await call(
         "POST",
         `projects/${options.projectId}/secrets?secretId=${encodeURIComponent(name)}`,
@@ -118,18 +195,21 @@ export function gcpBootstrapVault(
       // 409: another caller (or an earlier attempt) created the secret.
       if (created.status !== 200 && created.status !== 409)
         throw new Error("Unable to create bootstrap secret");
+      const first = `${secret}/versions/1`;
+      // A replaced secret names its canonical version in an annotation; otherwise it is version 1.
+      const canonical = (await metadata(secret)).version;
       for (let attempt = 0; attempt < 8; attempt++) {
-        const read = await call("GET", `${first}:access`);
+        const read = await call("GET", `${canonical}:access`);
         if (read.status === 200)
-          return { identifier: first, value: decode(read.json) };
+          return { identifier: canonical, value: decode(read.json) };
+        if (canonical !== first)
+          throw new Error("Unable to read bootstrap secret");
         if (read.status !== 404 && read.status !== 400)
           throw new Error("Unable to read bootstrap secret");
         // No version 1 yet (or it is not enabled): add ours and read version 1 back.
         const added = await call("POST", `${secret}:addVersion`, {
           payload: {
-            data: btoa(
-              String.fromCharCode(...new TextEncoder().encode(candidate)),
-            ),
+            data: encode(candidate),
           },
         });
         if (added.status === 200) {

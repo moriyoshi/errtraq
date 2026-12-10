@@ -1188,6 +1188,8 @@ export function prepareRoot(parent, name, version) {
               Effect: "Allow",
               Action: [
                 "secretsmanager:CreateSecret",
+                "secretsmanager:PutSecretValue",
+                "secretsmanager:UpdateSecretVersionStage",
                 "secretsmanager:DescribeSecret",
                 "secretsmanager:GetSecretValue",
               ],

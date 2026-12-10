@@ -50,16 +50,31 @@ outside the job's reach:
 ## After deleting the bootstrap project
 
 Bootstrap ([AWS](/docs/aws/bootstrap), [Google Cloud](/docs/gcp/bootstrap), [Cloudflare](/docs/cloudflare/bootstrap), [Kubernetes](/docs/kubernetes)) creates one project and stores its DSN in a vault. If you delete that project and then
-run bootstrap again, the run creates a new project (the old slug is free) but the vault still holds the old document, so
-the run **fails closed** with `Bootstrap secret does not match this deployment` and the new DSN is not published. Remove
-the old document first, then bootstrap again:
+run bootstrap again, the run creates a new project (the old slug is free) and **replaces** the vault document with the
+new DSN. The `Bootstrap secret replaced: project deleted` info line names the old and new project ids and the
+location, never the DSN. Nothing else is needed; the old project's DSN stops working as soon as the deletion is marked.
 
-| Platform | Where the old document is | Remove it |
+The replacement is deliberately narrow. The run replaces the stored document only when it is readable, names this
+stack and organization, and names a project that this store knows as deleted (pending or finished). Otherwise it
+**fails closed** with `Bootstrap secret does not match this deployment` (or `Bootstrap secret has an invalid format`),
+for example when the secret belongs to another deployment or to a project the store has never seen. Then remove the old
+document yourself, and bootstrap again:
+
+| Platform | Where the document is | Remove it |
 | --- | --- | --- |
 | AWS | The Secrets Manager secret named by `bootstrapSecretName` | Delete the secret (`aws secretsmanager delete-secret --force-delete-without-recovery`, since a secret scheduled for deletion keeps its name reserved). |
 | Google Cloud | The Secret Manager secret with the id `bootstrapSecretName` | `gcloud secrets delete <id>`. |
 | Kubernetes | The key `bootstrap/<name>` in the stack's durable KV (the `Bootstrap DSN stored` log line prints it as `location`) | Delete that KV key. |
 | Cloudflare | The key `bootstrap/<name>` in the stack's KV (D1) | Delete that row. |
+
+Concurrent bootstrap runs converge on one document. On AWS the swap is atomic: `AWSCURRENT` moves only while it still
+points at the version that held the old document. On Google Cloud it is atomic on the secret's etag: the new DSN is
+added as a new secret version and the secret's `errtraq-bootstrap-version` annotation is pointed at it; the old
+version stays (still holding the old, revoked DSN) and can be destroyed. The KV vaults (Kubernetes, Cloudflare) have no
+conditional write, so they re-read after writing; two runs that race hold the same document anyway. A stack deployed
+before this change needs the extra permissions the modules now grant (`secretsmanager:PutSecretValue` and
+`UpdateSecretVersionStage` on AWS, `secretmanager.secrets.update` on Google Cloud); apply the updated Terraform first,
+or the run fails with a permission error and you can remove the old document as above.
 
 The deletion of the project itself is not affected. Creating the replacement project is always safe: its id is new.
 

@@ -1,3 +1,4 @@
+import type { BootstrapVault } from "@moriyoshi/errtraq-core";
 import { describe, expect, it, vi } from "vitest";
 import {
   bootstrapSecretName,
@@ -11,6 +12,11 @@ const project = "example-project";
 function fakeSecretManager() {
   const secrets = new Map<string, string[]>();
   const calls: string[] = [];
+  /** Annotations and etag per secret; the etag changes on every metadata update. */
+  const meta = new Map<
+    string,
+    { annotations: Record<string, string>; etag: number }
+  >();
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
@@ -20,6 +26,32 @@ function fakeSecretManager() {
       if (secrets.has(id)) return new Response("{}", { status: 409 });
       secrets.set(id, []);
       return Response.json({ name: `projects/${project}/secrets/${id}` });
+    }
+    const secretPath = /^\/v1\/projects\/[^/]+\/secrets\/([^/:]+)$/.exec(
+      url.pathname,
+    );
+    if (secretPath) {
+      const id = secretPath[1] ?? "";
+      if (!secrets.has(id)) return new Response("{}", { status: 404 });
+      const state = meta.get(id) ?? { annotations: {}, etag: 1 };
+      meta.set(id, state);
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as {
+          etag: string;
+          annotations: Record<string, string>;
+        };
+        if (url.searchParams.get("updateMask") !== "annotations")
+          return new Response("{}", { status: 400 });
+        if (body.etag !== `etag-${state.etag}`)
+          return new Response("{}", { status: 409 });
+        state.annotations = body.annotations;
+        state.etag++;
+      }
+      return Response.json({
+        name: `projects/${project}/secrets/${id}`,
+        etag: `etag-${state.etag}`,
+        annotations: state.annotations,
+      });
     }
     const add = /^\/v1\/projects\/[^/]+\/secrets\/([^/:]+):addVersion$/.exec(
       url.pathname,
@@ -47,7 +79,7 @@ function fakeSecretManager() {
     }
     return new Response("{}", { status: 400 });
   }) as typeof fetch;
-  return { secrets, calls, fetcher };
+  return { secrets, meta, calls, fetcher };
 }
 const vault = (fetcher: typeof fetch) =>
   gcpBootstrapVault({
@@ -55,7 +87,7 @@ const vault = (fetcher: typeof fetch) =>
     tokens,
     fetch: fetcher,
     sleep: async () => {},
-  });
+  }) as Required<BootstrapVault>;
 
 describe("Secret Manager bootstrap vault", () => {
   it("creates the secret and version 1, returning the candidate as created", async () => {
@@ -99,6 +131,63 @@ describe("Secret Manager bootstrap vault", () => {
     const result = await vault(racing).claim("s", "mine");
     expect(result).toMatchObject({ value: "theirs" });
     expect(result).not.toHaveProperty("created");
+  });
+  it("replaces the document by moving the canonical-version annotation under the etag", async () => {
+    const sm = fakeSecretManager();
+    const v = vault(sm.fetcher);
+    await v.claim("s", "old");
+    const replaced = await v.replace("s", "old", "new");
+    expect(replaced).toEqual({
+      identifier: `projects/${project}/secrets/s/versions/2`,
+      value: "new",
+      replaced: true,
+    });
+    expect(sm.secrets.get("s")).toEqual(["old", "new"]);
+    expect(sm.meta.get("s")?.annotations).toEqual({
+      "errtraq-bootstrap-version": "2",
+    });
+    // A later claim reads the canonical version, not version 1, and never rewrites it.
+    const again = await v.claim("s", "other");
+    expect(again).toMatchObject({ value: "new" });
+    expect(again).not.toHaveProperty("created");
+    expect(sm.secrets.get("s")).toEqual(["old", "new"]);
+  });
+  it("does not replace a document that is no longer the expected one", async () => {
+    const sm = fakeSecretManager();
+    const v = vault(sm.fetcher);
+    await v.claim("s", "old");
+    await v.replace("s", "old", "winner");
+    const lost = await v.replace("s", "old", "late");
+    expect(lost).toMatchObject({ value: "winner", replaced: false });
+    expect(sm.secrets.get("s")).toEqual(["old", "winner"]);
+  });
+  it("loses the swap when a writer moves the annotation between the read and the patch (our added version stays unreferenced)", async () => {
+    const sm = fakeSecretManager();
+    await vault(sm.fetcher).claim("s", "old");
+    let raced = false;
+    const racing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(":addVersion") && !raced) {
+        raced = true;
+        // The other writer adds its version and moves the pointer first.
+        sm.secrets.get("s")?.push("theirs");
+        const state = sm.meta.get("s");
+        if (state) {
+          state.annotations = { "errtraq-bootstrap-version": "2" };
+          state.etag++;
+        }
+      }
+      return sm.fetcher(input, init);
+    }) as typeof fetch;
+    const result = await vault(racing).replace("s", "old", "mine");
+    expect(result).toEqual({
+      identifier: `projects/${project}/secrets/s/versions/2`,
+      value: "theirs",
+      replaced: false,
+    });
+    expect(sm.meta.get("s")?.annotations["errtraq-bootstrap-version"]).toBe(
+      "2",
+    );
+    expect(sm.secrets.get("s")).toEqual(["old", "theirs", "mine"]);
   });
   it("scrubs failures and rejects names the IAM condition would not allow", async () => {
     const failing = vi.fn(async () => {

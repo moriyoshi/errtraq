@@ -415,8 +415,8 @@ resource "google_project_iam_custom_role" "bootstrap_secret" {
   project     = var.project_id
   role_id     = "${replace(var.name, "-", "_")}_bootstrap_secret"
   title       = "errtraq ${var.name} bootstrap secret"
-  description = "Create, read and version the bootstrap secret; bound with a condition on its name."
-  permissions = ["secretmanager.secrets.create", "secretmanager.secrets.get", "secretmanager.versions.add", "secretmanager.versions.access"]
+  description = "Create, read, version and re-point the bootstrap secret; bound with a condition on its name."
+  permissions = ["secretmanager.secrets.create", "secretmanager.secrets.get", "secretmanager.secrets.update", "secretmanager.versions.add", "secretmanager.versions.access"]
   stage       = "GA"
 }
 resource "google_project_iam_member" "bootstrap_secret" {

@@ -22,8 +22,9 @@ errtraq bootstrap --stack stack.ts \
 The command prints only the secret name. Read the latest version of the secret to get the DSN, and treat it as a
 credential. The API takes JWTs only, so no API token is created; see [signing in to the API](/docs/auth).
 
-You need the store and KV access of the selected adapters plus permission to create the secret and add and access
-its versions.
+You need the store and KV access of the selected adapters plus permission to create the secret, add and access
+its versions and update it (`secretmanager.secrets.update`, used only to replace the DSN after the bootstrap project was
+deleted; see [deleting projects](/docs/runbook/deleting-projects)).
 
 ## Remote bootstrap (`--remote`)
 

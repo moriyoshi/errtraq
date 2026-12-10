@@ -22,7 +22,7 @@ export type MigratableKv = KV & { migrate?(): Promise<void> };
  * Kubernetes API access to publish it. The claim converges: the candidate of one org and
  * project is always the same document.
  */
-export function kvBootstrapVault(kv: KV): BootstrapVault {
+export function kvBootstrapVault(kv: KV): Required<BootstrapVault> {
   return {
     async claim(name, candidate) {
       const key = `bootstrap/${name}`;
@@ -35,6 +35,21 @@ export function kvBootstrapVault(kv: KV): BootstrapVault {
         value,
         ...(existing === null && value === candidate ? { created: true } : {}),
       };
+    },
+    // The KV port has no conditional write, so this is read, check, write, read back: a caller that
+    // changed the document between the check and the write can be overwritten (callers hold the
+    // same candidate in practice, so concurrent runs still converge on one document).
+    async replace(name, expected, candidate) {
+      const key = `bootstrap/${name}`;
+      const identifier = `kv:${key}`;
+      const current = await kv.get(key);
+      if (current === null) throw new Error("Unable to read bootstrap secret");
+      if (current !== expected)
+        return { identifier, value: current, replaced: false };
+      await kv.put(key, candidate);
+      const value = await kv.get(key);
+      if (value === null) throw new Error("Unable to read bootstrap secret");
+      return { identifier, value, replaced: value === candidate };
     },
   };
 }

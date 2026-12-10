@@ -323,7 +323,7 @@ run "functions_triggers_and_urls" {
   assert {
     condition = alltrue([
       toset(keys(google_project_iam_member.bootstrap_secret)) == toset(["bootstrap"]),
-      toset(google_project_iam_custom_role.bootstrap_secret[0].permissions) == toset(["secretmanager.secrets.create", "secretmanager.secrets.get", "secretmanager.versions.add", "secretmanager.versions.access"]),
+      toset(google_project_iam_custom_role.bootstrap_secret[0].permissions) == toset(["secretmanager.secrets.create", "secretmanager.secrets.get", "secretmanager.secrets.update", "secretmanager.versions.add", "secretmanager.versions.access"]),
       google_project_iam_member.bootstrap_secret["bootstrap"].condition[0].expression == "resource.name == \"projects/123456789012/secrets/errtraq-bootstrap\" || resource.name.startsWith(\"projects/123456789012/secrets/errtraq-bootstrap/\")",
       google_project_iam_member.bootstrap_secret["bootstrap"].member == "serviceAccount:${google_service_account.function["bootstrap"].email}",
     ])

@@ -52,6 +52,7 @@ const SECRET_TESTS = [
   "secretmanager.versions.access",
   "secretmanager.versions.add",
   "secretmanager.secrets.get",
+  "secretmanager.secrets.update",
   "secretmanager.secrets.delete",
   "secretmanager.secrets.setIamPolicy",
 ];

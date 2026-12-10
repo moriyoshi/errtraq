@@ -1372,3 +1372,39 @@ never exposed in the CLI) enumerates projects through `projects.list` plus `list
 `attribute_not_exists(GSI7PK)` and, for bundles, `attribute_exists(deleting)`; a lost race rereads. The update bumps `revision`
 so a writer that read the legacy item retries. `openDeployedStack` gained `{ blob: true }`, which constructs the `blob` selection
 from whichever function holds it. The emulated case in `contract.emulated.test.ts` was not run (no DynamoDB Local here).
+
+## 2026-12-10 — Bootstrap vault replace after project deletion (Q9)
+
+Owner-approved fix for the Q9 finding of "Project deletion slice 4". `BootstrapVault` gained an optional
+`replace(name, expected, candidate)` returning `{ identifier, value, replaced }` (the authoritative document afterwards; a lost
+swap returns the winner's document with `replaced: false`). `bootstrapDeployed` calls it only when the claimed document does not
+match, parses, has this deployment's `stack` and `orgId`, names a different `projectId`, and `store.projects.getAny(projectId)` returns a
+record with `deletion` set (pending or done). Unknown project (`null`), another stack or org, and an unparseable document keep the old
+fail-closed error; a vault without `replace` (test fakes) also fails closed. After a replace the identity check runs again on the
+returned document. The replacement is logged at info (`Bootstrap secret replaced: project deleted`: `oldProjectId`, `newProjectId`,
+`location`); `BootstrapOptions` and `RemoteBootstrapOptions` take the logger. The operator CLI paths pass none, so a local run does not log it.
+
+CAS per backend:
+- AWS Secrets Manager: true CAS on the version id. GetSecretValue (version id and value, must equal `expected`), PutSecretValue of
+  the candidate under a private `errtraq-pending-<uuid>` stage (AWSCURRENT untouched), then UpdateSecretVersionStage moving `AWSCURRENT` to
+  the new version with `RemoveFromVersionId` = the old version, which Secrets Manager refuses once another writer moved the label. On a
+  refusal the staging label is dropped and the current document is reread; a changed version id means the race was lost. No residual race.
+  The refusal code (InvalidParameterException / InvalidRequestException) is not verified against the real API (no cloud here); any other
+  failure surfaces as "Unable to replace bootstrap secret". New IAM: `PutSecretValue`, `UpdateSecretVersionStage` (lambda-app module,
+  tftest, `scripts/infra-roots.mjs`). Pitfall: `awsRequest` drops an error code that contains a credential value, so a test using access
+  key id `id` hides `InvalidParameterException`; use realistic fake credentials.
+- GCP Secret Manager: versions are immutable and the old canonical was "version 1", so the canonical version is now named by the secret
+  annotation `errtraq-bootstrap-version` (absent = version 1, backward compatible). `claim` therefore does one extra GET of the secret.
+  `replace` reads the secret (etag, annotations), reads the canonical version (must equal `expected`), adds the candidate as a new
+  version, then PATCHes `?updateMask=annotations` with the `etag` in the body; a concurrent pointer move changes the etag and the API
+  answers 409 (412 also treated as lost), then the winner's document is returned. True CAS on the pointer. Residual: a losing writer leaves
+  its added version unreferenced; superseded versions (including version 1 with the old DSN) stay enabled. New IAM:
+  `secretmanager.secrets.update` (cloud-run-app module, tftest, `scripts/gcp-verify/iam.mjs`). The etag-on-PATCH behaviour is unverified
+  against the real API and was only exercised against a fake.
+- Kubernetes and Cloudflare KV: the `KV` port has no conditional write, so no CAS. `replace` does get, compare with `expected` (mismatch =
+  return current), put, get back, `replaced = (value === candidate)`. Residual race: a writer between the compare and the put can be
+  overwritten (last writer wins), and two racing runs can both see `replaced: true` when they put different documents. In practice both
+  runs derive the same candidate (same org, one live project per slug), so they converge. A KV conditional write would close it (port change).
+
+Verification and the emulated lanes are in the report of this task. The Cloudflare bootstrap Worker wrapper forwards `replace` and keeps
+the document it returns for the response DSN.

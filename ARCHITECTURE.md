@@ -1686,10 +1686,17 @@ placement, and its requirement rows are store and KV `read` and `write`, which i
 bootstrap repository calls need (project IDs come from the KV counter). For DynamoDB these are
 the ordinary table policies; for Postgres IAM the same connect grant every runtime role has. Its
 only other IAM statement, created by the `lambda-app` module, allows `secretsmanager:CreateSecret`,
-`DescribeSecret` and `GetSecretValue` on `arn:...:secret:<bootstrapSecretName>-??????`, the one
-secret name fixed in the platform config and delivered as `ERRTRAQ_BOOTSTRAP_SECRET_NAME`. The
-function creates the secret with its value (create-or-read, so concurrent and repeated runs
-converge), so `PutSecretValue` is not needed and nothing secret passes through Terraform.
+`PutSecretValue`, `UpdateSecretVersionStage`, `DescribeSecret` and `GetSecretValue` on
+`arn:...:secret:<bootstrapSecretName>-??????`, the one secret name fixed in the platform config and
+delivered as `ERRTRAQ_BOOTSTRAP_SECRET_NAME`. The function creates the secret with its value
+(create-or-read, so concurrent and repeated runs converge) and nothing secret passes through
+Terraform. `BootstrapVault.replace` (a compare-and-swap on the expected document) is used only
+when the stored document names this deployment's stack and org and a project that the store knows
+as deleted (`ProjectStore.getAny` returns a record with `deletion`): the bootstrap run then
+publishes the new project's DSN instead of failing. An unknown project, another stack or org, or
+an unreadable document still fails closed. On AWS the swap moves `AWSCURRENT` with
+`RemoveFromVersionId` set to the version that held the expected document; the `PutSecretValue` and
+`UpdateSecretVersionStage` actions exist for it.
 
 The request accepts only non-secret fields (`orgSlug`, `projectSlug`, `ingestUrl`, optional
 tighter `rateLimits`; unknown fields are refused) and is validated with the local path's rules,

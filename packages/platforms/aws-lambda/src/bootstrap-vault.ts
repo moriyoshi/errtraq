@@ -6,6 +6,11 @@ import { createSecretsManagerSource, SecretReadError } from "./secrets.js";
  * Secrets Manager create-or-read for the bootstrap secret. The winner of CreateSecret writes the
  * DSN and first token; every other caller reads that value, so concurrent bootstraps converge.
  * Shared by the operator CLI and the deployed bootstrap function.
+ *
+ * `replace` is a true compare-and-swap on the secret's version id: the new value is put under a
+ * private staging label, then `AWSCURRENT` is moved to it with `RemoveFromVersionId` set to the
+ * version that held the expected value, which Secrets Manager refuses once another writer moved
+ * the label. Needs `secretsmanager:PutSecretValue` and `secretsmanager:UpdateSecretVersionStage`.
  */
 export function awsBootstrapVault(
   environment: Readonly<Record<string, string | undefined>>,
@@ -49,7 +54,10 @@ export function awsBootstrapVault(
       if (
         error instanceof AwsRequestError &&
         (error.code === "ResourceExistsException" ||
-          error.code === "ResourceNotFoundException")
+          error.code === "ResourceNotFoundException" ||
+          // A stage move whose precondition no longer holds (replace) answers with one of these.
+          error.code === "InvalidParameterException" ||
+          error.code === "InvalidRequestException")
       )
         throw error;
       throw new Error("Secrets Manager bootstrap operation failed");
@@ -101,6 +109,72 @@ export function awsBootstrapVault(
         }
       }
       throw new Error("Unable to read bootstrap secret");
+    },
+    async replace(name, expected, candidate) {
+      const current = async () => {
+        try {
+          const got = await request("GetSecretValue", { SecretId: name });
+          if (
+            typeof got.ARN !== "string" ||
+            typeof got.VersionId !== "string" ||
+            typeof got.SecretString !== "string"
+          )
+            throw new Error();
+          return {
+            arn: got.ARN,
+            versionId: got.VersionId,
+            value: got.SecretString,
+          };
+        } catch {
+          throw new Error("Unable to read bootstrap secret");
+        }
+      };
+      const old = await current();
+      if (old.value !== expected)
+        return { identifier: old.arn, value: old.value, replaced: false };
+      const stage = `errtraq-pending-${crypto.randomUUID()}`;
+      let versionId: unknown;
+      try {
+        versionId = (
+          await request("PutSecretValue", {
+            SecretId: name,
+            SecretString: candidate,
+            ClientRequestToken: crypto.randomUUID(),
+            VersionStages: [stage],
+          })
+        ).VersionId;
+        if (typeof versionId !== "string") throw new Error();
+      } catch {
+        throw new Error("Unable to replace bootstrap secret");
+      }
+      const dropStage = async () => {
+        try {
+          await request("UpdateSecretVersionStage", {
+            SecretId: name,
+            VersionStage: stage,
+            RemoveFromVersionId: versionId,
+          });
+        } catch {
+          // An unreferenced staging label is harmless; the version is deprecated by AWS.
+        }
+      };
+      try {
+        await request("UpdateSecretVersionStage", {
+          SecretId: name,
+          VersionStage: "AWSCURRENT",
+          MoveToVersionId: versionId,
+          RemoveFromVersionId: old.versionId,
+        });
+      } catch (error) {
+        await dropStage();
+        // The precondition fails when another writer moved AWSCURRENT first: report its document.
+        const now = await current();
+        if (error instanceof AwsRequestError && now.versionId !== old.versionId)
+          return { identifier: now.arn, value: now.value, replaced: false };
+        throw new Error("Unable to replace bootstrap secret");
+      }
+      await dropStage();
+      return { identifier: old.arn, value: candidate, replaced: true };
     },
   };
 }

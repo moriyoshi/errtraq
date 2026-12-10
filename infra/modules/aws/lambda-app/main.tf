@@ -24,7 +24,7 @@ locals {
   vpc_policy    = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] }] })
   bootstrap_secret_policies = { for id, fn in local.bootstrap_functions : id => jsonencode({ Version = "2012-10-17", Statement = [{
     Effect   = "Allow"
-    Action   = ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+    Action   = ["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecretVersionStage", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
     Resource = ["arn:${data.aws_partition.current[0].partition}:secretsmanager:${data.aws_region.current[0].region}:${data.aws_caller_identity.current[0].account_id}:secret:${var.bootstrap_secret_name}-??????"]
   }] }) }
 }
@@ -82,7 +82,7 @@ resource "aws_iam_role_policy" "secret_reads" {
   role     = aws_iam_role.function[each.key].id
   policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = distinct(each.value.secret_reads) }] })
 }
-# The bootstrap function creates (or, on a rerun, reads) exactly one secret and may do nothing else
+# The bootstrap function creates (or, on a rerun, reads or replaces) exactly one secret and may do nothing else
 # with Secrets Manager. Secrets Manager appends a hyphen and six characters to the name in the ARN.
 resource "aws_iam_role_policy" "bootstrap_secret" {
   for_each = local.bootstrap_functions

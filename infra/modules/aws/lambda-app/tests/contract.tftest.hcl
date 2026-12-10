@@ -664,7 +664,7 @@ run "bootstrap_function" {
     cron_triggers  = {}
   }
   assert {
-    condition     = toset(keys(aws_iam_role_policy.bootstrap_secret)) == toset(["bootstrap"]) && aws_iam_role_policy.bootstrap_secret["bootstrap"].role == aws_iam_role.function["bootstrap"].id && jsonencode(jsondecode(aws_iam_role_policy.bootstrap_secret["bootstrap"].policy)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], Resource = ["arn:aws:secretsmanager:us-east-1:000000000000:secret:errtraq/bootstrap/example-??????"] }] })
+    condition     = toset(keys(aws_iam_role_policy.bootstrap_secret)) == toset(["bootstrap"]) && aws_iam_role_policy.bootstrap_secret["bootstrap"].role == aws_iam_role.function["bootstrap"].id && jsonencode(jsondecode(aws_iam_role_policy.bootstrap_secret["bootstrap"].policy)) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecretVersionStage", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], Resource = ["arn:aws:secretsmanager:us-east-1:000000000000:secret:errtraq/bootstrap/example-??????"] }] })
     error_message = "Only the bootstrap function may create and read exactly the bootstrap secret."
   }
   assert {

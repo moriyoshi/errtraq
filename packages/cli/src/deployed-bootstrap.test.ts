@@ -19,6 +19,13 @@ function fixture() {
       value ??= candidate;
       return { identifier: arn, value };
     },
+    async replace(_name, expected, candidate) {
+      if (value === expected) {
+        value = candidate;
+        return { identifier: arn, value, replaced: true };
+      }
+      return { identifier: arn, value: value ?? "", replaced: false };
+    },
   };
   const options = {
     stackName: "stack",
@@ -265,11 +272,8 @@ describe("deployed bootstrap", () => {
       JSON.parse(f.getSecret() ?? "null").dsn,
     );
   });
-  it("fails closed, without serving or rewriting the stale DSN, once the bootstrap project is deleted (Q9)", async () => {
-    const f = fixture();
-    await bootstrapDeployed(f.options);
-    const saved = f.getSecret();
-    const { projectId } = JSON.parse(saved ?? "null");
+  async function deleteBootstrapProject(f: ReturnType<typeof fixture>) {
+    const { projectId } = JSON.parse(f.getSecret() ?? "null");
     const project = await f.store.projects.getAny(projectId);
     expect(project).toBeDefined();
     await requestProjectDeletion(
@@ -278,20 +282,108 @@ describe("deployed bootstrap", () => {
       undefined,
       "2026-12-10T00:00:00.000Z" as never,
     );
-    // The slug is free at once, so the run creates a new project with a new id and key, but the
-    // vault claim is create-or-read: it keeps the old document, which no longer matches. The
-    // operator learns of it from the failure; nothing serves the revoked DSN as current.
-    await expect(bootstrapDeployed(f.options)).rejects.toThrow(
-      "Bootstrap secret does not match this deployment",
+    return project as NonNullable<typeof project>;
+  }
+  it("replaces the document of a deleted bootstrap project and publishes the new DSN (Q9)", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    const old = JSON.parse(f.getSecret() ?? "null");
+    const project = await deleteBootstrapProject(f);
+    const info = vi.fn();
+    expect(await bootstrapDeployed({ ...f.options, logger: { info } })).toBe(
+      arn,
     );
-    expect(f.getSecret()).toBe(saved);
     const fresh = await f.store.projects.getProjectBySlug(
-      project?.orgId as never,
+      project.orgId,
       "project",
     );
-    expect(fresh?.id).not.toBe(projectId);
-    // TODO(project-delete): the vault has no replace operation, so the new DSN cannot be
-    // published until the operator removes the old secret (Q9 in PROJECT_DELETE_PLAN.md).
+    expect(fresh?.id).not.toBe(old.projectId);
+    const saved = JSON.parse(f.getSecret() ?? "null");
+    expect(saved.projectId).toBe(fresh?.id);
+    expect(saved.dsn).not.toBe(old.dsn);
+    expect(info).toHaveBeenCalledTimes(1);
+    const [, fields] = info.mock.calls[0] as [string, Record<string, string>];
+    expect(fields).toEqual({
+      oldProjectId: old.projectId,
+      newProjectId: fresh?.id,
+      location: arn,
+    });
+    expect(JSON.stringify(info.mock.calls)).not.toContain(saved.dsn);
+    // A rerun is idempotent: no further replacement.
+    await bootstrapDeployed({ ...f.options, logger: { info } });
+    expect(info).toHaveBeenCalledTimes(1);
+  });
+  it("converges concurrent runs after the bootstrap project is deleted", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    await deleteBootstrapProject(f);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => bootstrapDeployed(f.options)),
+    );
+    expect(results).toEqual(Array(6).fill(arn));
+    const saved = JSON.parse(f.getSecret() ?? "null");
+    const org = (await f.store.projects.getOrgBySlug("org"))?.id;
+    expect(
+      (await f.store.projects.getProjectBySlug(org as never, "project"))?.id,
+    ).toBe(saved.projectId);
+  });
+  it("does not replace when another writer won the compare-and-swap, and fails closed on a stranger", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    await deleteBootstrapProject(f);
+    const stranger = JSON.stringify({
+      ...JSON.parse(f.getSecret() ?? "null"),
+      projectId: "someone-else",
+    });
+    const vault: BootstrapVault = {
+      claim: f.options.vault.claim,
+      async replace() {
+        return { identifier: arn, value: stranger, replaced: false };
+      },
+    };
+    await expect(bootstrapDeployed({ ...f.options, vault })).rejects.toThrow(
+      "Bootstrap secret does not match this deployment",
+    );
+  });
+  it("keeps failing closed when the stored project is unknown to the store", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    const stored = JSON.parse(f.getSecret() ?? "null");
+    const replace = vi.spyOn(
+      f.options.vault as Required<BootstrapVault>,
+      "replace",
+    );
+    // Another deployment's secret: same stack and org id, but this store has never seen the project.
+    const foreign = JSON.stringify({ ...stored, projectId: "9999999" });
+    const vault: BootstrapVault = {
+      claim: async () => ({ identifier: arn, value: foreign }),
+      replace,
+    };
+    await expect(bootstrapDeployed({ ...f.options, vault })).rejects.toThrow(
+      "Bootstrap secret does not match this deployment",
+    );
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("keeps failing closed for a deleted project of another stack or org, or an unreadable document", async () => {
+    const f = fixture();
+    await bootstrapDeployed(f.options);
+    const stored = JSON.parse(f.getSecret() ?? "null");
+    await deleteBootstrapProject(f);
+    const replace = vi.fn();
+    for (const value of [
+      JSON.stringify({ ...stored, stack: "other" }),
+      JSON.stringify({ ...stored, orgId: "other-org" }),
+      "not json",
+    ]) {
+      const vault: BootstrapVault = {
+        claim: async () => ({ identifier: arn, value }),
+        replace,
+      };
+      await expect(bootstrapDeployed({ ...f.options, vault })).rejects.toThrow(
+        /^Bootstrap secret (does not match this deployment|has an invalid format)$/,
+      );
+    }
+    expect(replace).not.toHaveBeenCalled();
   });
   it("uses Secrets Manager create-or-read and never exposes provider messages", async () => {
     const calls: string[] = [];
@@ -383,6 +475,120 @@ describe("deployed bootstrap", () => {
       identifier: arn,
       value: candidate,
       created: true,
+    });
+  });
+  describe("Secrets Manager replace", () => {
+    const env = {
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "AKIAEXAMPLE0000000",
+      AWS_SECRET_ACCESS_KEY: "example-secret-0000000000",
+    };
+    /** A one-secret Secrets Manager with version stages and the precondition on stage moves. */
+    function fakeSecret(onPut?: () => void) {
+      const versions = new Map<string, string>([["v1", "old"]]);
+      const stages = new Map<string, string>([["AWSCURRENT", "v1"]]);
+      const calls: Record<string, unknown>[] = [];
+      const fetcher: typeof fetch = async (_url, init) => {
+        const action = (
+          new Headers(init?.headers).get("x-amz-target") ?? ""
+        ).replace("secretsmanager.", "");
+        const body = JSON.parse(String(init?.body));
+        calls.push({ action, ...body });
+        if (action === "GetSecretValue") {
+          const id = stages.get("AWSCURRENT") ?? "";
+          return Response.json({
+            ARN: arn,
+            VersionId: id,
+            SecretString: versions.get(id),
+          });
+        }
+        if (action === "PutSecretValue") {
+          onPut?.();
+          const id = `v${versions.size + 1}`;
+          versions.set(id, body.SecretString);
+          for (const stage of body.VersionStages) stages.set(stage, id);
+          return Response.json({ VersionId: id });
+        }
+        if (action === "UpdateSecretVersionStage") {
+          if (stages.get(body.VersionStage) !== body.RemoveFromVersionId)
+            return Response.json(
+              { __type: "InvalidParameterException", message: "not attached" },
+              { status: 400 },
+            );
+          if (body.MoveToVersionId)
+            stages.set(body.VersionStage, body.MoveToVersionId);
+          else stages.delete(body.VersionStage);
+          return Response.json({ ARN: arn });
+        }
+        throw new Error(`Unexpected ${action}`);
+      };
+      return { versions, stages, calls, fetcher };
+    }
+    it("moves AWSCURRENT to the new version only while the expected version holds it", async () => {
+      const sm = fakeSecret();
+      const vault = awsBootstrapVault(
+        env,
+        sm.fetcher,
+      ) as Required<BootstrapVault>;
+      expect(await vault.replace("bootstrap", "old", "new")).toEqual({
+        identifier: arn,
+        value: "new",
+        replaced: true,
+      });
+      expect(sm.stages.get("AWSCURRENT")).toBe("v2");
+      expect([...sm.stages.keys()]).toEqual(["AWSCURRENT"]);
+      const move = sm.calls.find(
+        (c) => c.action === "UpdateSecretVersionStage" && c.MoveToVersionId,
+      );
+      expect(move).toMatchObject({
+        VersionStage: "AWSCURRENT",
+        MoveToVersionId: "v2",
+        RemoveFromVersionId: "v1",
+      });
+    });
+    it("returns the current document without writing when it is not the expected one", async () => {
+      const sm = fakeSecret();
+      const vault = awsBootstrapVault(
+        env,
+        sm.fetcher,
+      ) as Required<BootstrapVault>;
+      expect(await vault.replace("bootstrap", "stale", "new")).toEqual({
+        identifier: arn,
+        value: "old",
+        replaced: false,
+      });
+      expect(sm.calls.map((c) => c.action)).toEqual(["GetSecretValue"]);
+    });
+    it("loses the swap to a writer that moved AWSCURRENT first and reports its document", async () => {
+      const sm = fakeSecret(() => {
+        // The other writer completes its whole swap while ours is between put and move.
+        sm.versions.set("vw", "winner");
+        sm.stages.set("AWSCURRENT", "vw");
+      });
+      const vault = awsBootstrapVault(
+        env,
+        sm.fetcher,
+      ) as Required<BootstrapVault>;
+      expect(await vault.replace("bootstrap", "old", "late")).toEqual({
+        identifier: arn,
+        value: "winner",
+        replaced: false,
+      });
+      expect(sm.stages.get("AWSCURRENT")).toBe("vw");
+      // Our private staging label was dropped again.
+      expect([...sm.stages.keys()]).toEqual(["AWSCURRENT"]);
+    });
+    it("keeps provider messages and the candidate out of its errors", async () => {
+      const vault = awsBootstrapVault(env, async () =>
+        Response.json(
+          { __type: "AccessDeniedException", message: "secret-candidate" },
+          { status: 400 },
+        ),
+      ) as Required<BootstrapVault>;
+      const error = await vault
+        .replace("bootstrap", "old", "secret-candidate")
+        .catch((value: unknown) => value);
+      expect(String(error)).toBe("Error: Unable to read bootstrap secret");
     });
   });
 });
