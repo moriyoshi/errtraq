@@ -1,5 +1,6 @@
 import {
   type ActiveStore,
+  type BlobStore,
   type BootstrapVault,
   bootstrapDeployed,
   bootstrapRetentionPolicy,
@@ -57,7 +58,14 @@ export async function openDeployedStack(
       "loadModule" | "secretSource" | "gcp" | "lambdaEnvironment" | "report"
     >
   >,
-): Promise<{ store: ActiveStore; kv: KV; close(): Promise<void> }> {
+  options?: { blob?: boolean },
+): Promise<{
+  store: ActiveStore;
+  kv: KV;
+  /** Present when `options.blob` asked for the stack's blob store. */
+  blob?: BlobStore;
+  close(): Promise<void>;
+}> {
   const platformId = stack.platform.manifest.id;
   if (platformId !== "aws-lambda" && platformId !== "cloud-run")
     throw new Error(
@@ -101,6 +109,28 @@ export async function openDeployedStack(
       ...holder.bindings,
     ]);
   }
+  // The blob store is held by other functions than ingest, so it comes from one that holds it.
+  let blobHolder:
+    | { id: string; selection: (typeof plan.selections)[number] }
+    | undefined;
+  if (options?.blob) {
+    for (const item of deriveDeployment(stack).functions) {
+      const selection = deployedPlan(stack, item.id).selections.find(
+        (candidate) => candidate.path === "blob",
+      );
+      if (selection) {
+        blobHolder = { id: item.id, selection };
+        break;
+      }
+    }
+    if (!blobHolder || Object.keys(blobHolder.selection.dependsOn).length)
+      throw new Error("No function holds an independent blob store (blob)");
+    plan.selections = [...plan.selections, blobHolder.selection];
+    needed.set(blobHolder.id, [
+      ...(needed.get(blobHolder.id) ?? []),
+      ...blobHolder.selection.bindings,
+    ]);
+  }
   const storePath = plan.selections.find(
     (selection) => selection.kind === "store",
   )?.path;
@@ -110,8 +140,13 @@ export async function openDeployedStack(
   if (
     !storePath ||
     (stack.durableKv && !kvPath) ||
-    plan.selections.length !== (stack.durableKv ? 2 : 1) ||
-    plan.selections.some((selection) => Object.keys(selection.dependsOn).length)
+    plan.selections.length !==
+      (stack.durableKv ? 2 : 1) + (blobHolder ? 1 : 0) ||
+    plan.selections.some(
+      (selection) =>
+        selection !== blobHolder?.selection &&
+        Object.keys(selection.dependsOn).length,
+    )
   )
     throw new Error(
       "Bootstrap requires independent store and durable KV selections",
@@ -162,6 +197,7 @@ export async function openDeployedStack(
   return {
     store,
     kv: kvPath ? (built.instances.get(kvPath) as KV) : store.kv,
+    ...(blobHolder ? { blob: built.instances.get("blob") as BlobStore } : {}),
     close: () => built.close(),
   };
 }

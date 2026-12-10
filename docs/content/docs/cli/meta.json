@@ -12,6 +12,7 @@
     "keys",
     "token",
     "queue",
+    "dynamodb",
     "archive",
     "cloudsql"
   ]

@@ -51,6 +51,7 @@ Google application default credentials). Each command page lists what it reads.
 | [`keys generate`, `keys public`](/docs/cli/keys) | Write an ES256 key pair; print the public key set of a private key. |
 | [`token mint`, `fetch`, `secret generate`, `purge-legacy`](/docs/cli/token) | Mint or fetch API tokens, generate a client secret, purge legacy token records. |
 | [`queue replay-dlq`](/docs/cli/queue) | Move dead-lettered messages back to their source queue. |
+| [`dynamodb backfill-purge-index`](/docs/cli/dynamodb) | Re-put the index entries that project deletion reads on an older DynamoDB table. |
 | [`archive apply-table-maintenance`](/docs/cli/archive) | Apply snapshot (and optionally compaction) settings to the S3 Tables archive table. |
 | [`cloudsql retire-user`](/docs/cli/cloudsql) | Retire a Cloud SQL IAM database user before Terraform deletes it. |
 

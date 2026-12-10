@@ -27,6 +27,11 @@ import { purgeLegacyTokens } from "./legacy-tokens.js";
 import { metaRepository } from "./meta.js";
 import { backfillProjectOrgIndexes, projectRepository } from "./projects.js";
 import { purgeRepository } from "./purge.js";
+import {
+  backfillDeletingBundleIndexes,
+  backfillSubjectManifestIndexes,
+  type PurgeIndexBackfillOptions,
+} from "./purge-backfill.js";
 import { recordEvent, recordEvents } from "./record-event.js";
 import { releaseRepository } from "./releases.js";
 import type { Config } from "./stack.js";
@@ -233,6 +238,26 @@ export class DynamoStore implements ActiveStore {
     inventory: readonly { projectId: string; bundleId: string }[],
   ) {
     return backfillBundleIndexes(this, inventory);
+  }
+  /**
+   * Add the sparse project-purge index entry to the subject manifests of an operator-supplied
+   * `(projectId, day)` inventory that predate it. No table scan; a dry run unless `execute`.
+   */
+  backfillSubjectManifestIndexes(
+    inventory: readonly { projectId: string; day: string }[],
+    options?: PurgeIndexBackfillOptions,
+  ) {
+    return backfillSubjectManifestIndexes(this, inventory, options);
+  }
+  /**
+   * Add the sparse project-purge index entry to `deleting` bundles of an operator-supplied
+   * `(projectId, bundleId)` inventory that predate it. No table scan; a dry run unless `execute`.
+   */
+  backfillDeletingBundleIndexes(
+    inventory: readonly { projectId: string; bundleId: string }[],
+    options?: PurgeIndexBackfillOptions,
+  ) {
+    return backfillDeletingBundleIndexes(this, inventory, options);
   }
   /**
    * Add the `project-org` index attributes to projects written before that index existed (needed

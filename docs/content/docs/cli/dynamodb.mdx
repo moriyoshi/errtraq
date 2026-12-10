@@ -1,0 +1,61 @@
+---
+title: errtraq dynamodb
+description: Re-put the index entries that project deletion reads, on a DynamoDB table that archived before project deletion existed.
+---
+
+```text
+errtraq dynamodb backfill-purge-index --stack <file> [--manifests] [--bundles <inventory.json>] [--execute]
+```
+
+## What it does
+
+[Project deletion](/docs/runbook/deleting-projects) finds a project's subject-index manifests and its `deleting`
+bundles through sparse indexes. Items of those two kinds written before the release that added project deletion have
+no index entry, so the purge cannot reach them. This command adds the entry. It never scans the table: for each
+project the store lists (including projects pending deletion) it reads the items named by an inventory, and writes one
+conditional update per item that lacks the entry. It is a dry run unless you pass `--execute`: without it, the command
+prints, per project and kind, how many items it listed, how many lack the entry, and changes nothing.
+
+- `--manifests` takes the inventory from the blob store: it lists `subject-index/v1/p/<project>/d/` once per project
+  and uses each day found. A day with no manifest item is counted as absent and never created.
+- `--bundles <inventory.json>` takes a JSON array of `{ "projectId": "...", "bundleId": "..." }` for bundles that a
+  crashed delete left in the `deleting` state. Nothing in DynamoDB lists such a bundle, so you supply the IDs (for
+  example from the function logs or a point-in-time export). A bundle that is not `deleting` is never touched.
+  Entries for a project the store does not list are skipped and reported.
+
+Each write requires that the item exists, has no entry yet, and (for bundles) is still `deleting`, and it advances the
+item's revision so a concurrent writer retries on top of it. Running the command again changes nothing.
+
+## Options
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stack <file>` | path | required | The stack file (an AWS Lambda stack on DynamoDB). |
+| `--manifests` | switch, no value | off | Backfill subject-index manifests, listing the days from the blob store. |
+| `--bundles <file>` | path | none | Backfill the `deleting` bundles in this JSON inventory. |
+| `--execute` | switch, no value | off | Write the entries. |
+
+At least one of `--manifests` and `--bundles` is required. Each option may be given once.
+
+## Environment
+
+| Variable | Used for |
+| --- | --- |
+| `AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Operator credentials. The operator needs `dynamodb:GetItem` and `dynamodb:UpdateItem` on the table (and, to list projects, `dynamodb:Query` on its indexes), and `s3:ListBucket` on the blob bucket for `--manifests`. |
+| `ERRTRAQ_STORE_TABLE` and the stack's blob bucket binding (`validate` lists them) | Deployed binding values; any not set are read from the deployed function that holds them. |
+
+## Exit codes
+
+`0` on success (including a dry run). `1` on a usage error, an unreadable or invalid inventory, a store that is not
+DynamoDB, or an AWS failure.
+
+## Example
+
+```sh
+errtraq dynamodb backfill-purge-index --stack stack.ts --manifests --bundles deleting-bundles.json
+errtraq dynamodb backfill-purge-index --stack stack.ts --manifests --bundles deleting-bundles.json --execute
+```
+
+## Used in
+
+- [Deleting a project](/docs/runbook/deleting-projects#an-existing-dynamodb-table)

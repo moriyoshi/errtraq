@@ -1361,3 +1361,14 @@ with one project-scoped Query per project; stopped for both families, nothing bu
   markers are keyed by debug ID, and the chunks share the bundle's PK). Only an operator inventory of bundle IDs works
   (the existing `backfillBundleIndexes` takes one, but skips `deleting` rows by design).
 - The runbook (`deleting-projects.mdx`, "An existing DynamoDB table") already documents the leftovers and the manual removal.
+
+## 2026-12-10 — DynamoDB purge index backfill built on operator inventories
+
+The owner chose the blob listing for manifests and an operator inventory for `deleting` bundles. `errtraq dynamodb backfill-purge-index`
+(`cli/src/dynamodb-command.ts`; a provider-named group like `cloudsql retire-user`, since the existing `backfillBundleIndexes` was
+never exposed in the CLI) enumerates projects through `projects.list` plus `listPendingDeletion`, lists days per project under
+`subject-index/v1/p/<p>/d/` and calls `DynamoStore.backfillSubjectManifestIndexes` / `backfillDeletingBundleIndexes`
+(`store-dynamodb/src/purge-backfill.ts`): GetItem, then one UpdateItem conditioned on `attribute_exists(PK)`,
+`attribute_not_exists(GSI7PK)` and, for bundles, `attribute_exists(deleting)`; a lost race rereads. The update bumps `revision`
+so a writer that read the legacy item retries. `openDeployedStack` gained `{ blob: true }`, which constructs the `blob` selection
+from whichever function holds it. The emulated case in `contract.emulated.test.ts` was not run (no DynamoDB Local here).

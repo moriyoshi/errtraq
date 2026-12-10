@@ -73,6 +73,17 @@ project deletion carry no index entry and are unreachable for the purge:
 
 On a table that has them, deleting a project writes its tombstone while those items remain. They hold no event data (a
 manifest references subject-index files, a bundle row references a source map bundle), and tables created, and items
-written, since the change are not affected. There is no backfill tool yet: before using project deletion on an existing
-table that archived with a subject index, either accept the leftovers or remove them by hand
-(`SUBJECTMANIFEST|<projectId>|...` items and `BUNDLE|...` items of that project in the `deleting` state).
+written, since the change are not affected. To index them before using project deletion on an existing table, run
+[`errtraq dynamodb backfill-purge-index`](/docs/cli/dynamodb). It is a dry run unless you pass `--execute`, never scans
+the table, and can be repeated:
+
+```sh
+errtraq dynamodb backfill-purge-index --stack stack.ts --manifests --bundles deleting-bundles.json
+```
+
+- `--manifests` lists each project's subject-index days from the blob store and indexes the manifests it finds.
+- `--bundles` takes a JSON inventory of the bundle IDs a crashed delete left in the `deleting` state (DynamoDB cannot list
+  them without an index, so you supply them).
+
+Without the backfill you can also accept the leftovers or remove them by hand (`SUBJECTMANIFEST|<projectId>|...` items
+and `BUNDLE|...` items of that project in the `deleting` state).

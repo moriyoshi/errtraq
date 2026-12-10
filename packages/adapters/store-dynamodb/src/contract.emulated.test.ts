@@ -228,6 +228,62 @@ describe.skipIf(!endpoint)("DynamoDB store emulator", () => {
       unchanged: 2,
     });
   });
+  it("backfills the purge indexes of legacy subject manifests and deleting bundles idempotently", async () => {
+    const store = await makeStore();
+    const base = { projectId: "1", day: "2026-01-01" };
+    const put = (PK: string, extra: Record<string, { S: string }>) =>
+      api("PutItem", {
+        TableName: store.table,
+        Item: {
+          PK: { S: PK },
+          SK: { S: "DATA" },
+          data: { S: "{}" },
+          revision: { S: "legacy" },
+          ...extra,
+        },
+      });
+    // Legacy rows: no GSI7 attributes (a manifest, a deleting bundle and a live bundle).
+    await put(partition("SUBJECTMANIFEST", "1", base.day), {});
+    await put(partition("BUNDLE", "1", "dying"), { deleting: { S: "1" } });
+    await put(partition("BUNDLE", "1", "live"), {});
+    const manifests = [base, { ...base, day: "2026-01-02" }];
+    const bundles = ["dying", "live"].map((bundleId) => ({
+      projectId: "1",
+      bundleId,
+    }));
+    expect(await store.backfillSubjectManifestIndexes(manifests)).toMatchObject(
+      { missingIndex: 1, updated: 0, missing: 1 },
+    );
+    expect(
+      await store.backfillSubjectManifestIndexes(manifests, { execute: true }),
+    ).toMatchObject({ updated: 1, missing: 1 });
+    expect(
+      await store.backfillDeletingBundleIndexes(bundles, { execute: true }),
+    ).toMatchObject({ updated: 1, notDeleting: 1 });
+    expect(
+      await store.backfillSubjectManifestIndexes(manifests, { execute: true }),
+    ).toMatchObject({ updated: 0, unchanged: 1 });
+    expect(
+      await store.backfillDeletingBundleIndexes(bundles, { execute: true }),
+    ).toMatchObject({ updated: 0, unchanged: 1, notDeleting: 1 });
+    const read = async (PK: string) =>
+      (
+        await api("GetItem", {
+          TableName: store.table,
+          Key: { PK: { S: PK }, SK: { S: "DATA" } },
+          ConsistentRead: true,
+        })
+      ).Item;
+    expect(
+      (await read(partition("SUBJECTMANIFEST", "1", base.day))).GSI7PK.S,
+    ).toContain("ENTITY|");
+    expect((await read(partition("BUNDLE", "1", "dying"))).GSI7PK.S).toContain(
+      "ENTITY|",
+    );
+    expect(
+      (await read(partition("BUNDLE", "1", "live"))).GSI7PK,
+    ).toBeUndefined();
+  });
   it("measures grouped queue contention end to end on DynamoDB Local", async () => {
     for (const total of [200, 500]) {
       const store = await makeStore();
