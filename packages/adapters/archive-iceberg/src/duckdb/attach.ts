@@ -75,6 +75,9 @@ export function attachSql(
       `archive-iceberg: the DuckDB engine attaches Lakekeeper with auth.type none, bearer or oauth2 only (auth.type ${auth.type})`,
     );
   // Static S3 credentials; vended credentials are off (Lakekeeper with sts-enabled false).
+  // `catalog.ignoreServerUri` has no DuckDB counterpart: the iceberg extension follows the
+  // `overrides.uri` of GET /v1/config and has no ATTACH option to stop it (probed 2026-12-10). A
+  // proxied Lakekeeper must advertise a reachable URI itself (`LAKEKEEPER__BASE_URI`).
   const options = [
     "TYPE iceberg",
     `ENDPOINT ${quoteLiteral(catalog.uri)}`,
