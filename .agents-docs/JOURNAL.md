@@ -1440,3 +1440,25 @@ Both `kvBootstrapVault`s: `claim` is now `putIf(key, null, candidate)` then `get
 ## 2026-12-10 — DuckDB iceberg ATTACH follows the server-advertised URI
 
 The iceberg extension (DuckDB 2.0.1, ext `f979b5b28a`) switches to the `overrides.uri` of Lakekeeper's `/v1/config` after ATTACH. `duckdb_databases()` still shows the configured ENDPOINT, but every request goes to the advertised URI, and no ATTACH option ignores it (`IGNORE_SERVER_URI` and `OVERRIDE_URI` are "Unhandled options"; the binary's option strings are `endpoint`, `endpoint_type`, `authorization_type`, `access_delegation_mode`, `default_region`, `oauth2_*`, `support_nested_namespaces`, `max_table_staleness`). We documented `LAKEKEEPER__BASE_URI` (Lakekeeper advertises `<base>/catalog` verbatim) instead of refusing `ignoreServerUri` in the engine: a refusal would break setups whose advertised URI is fine, and a wrong one already fails loudly on the first statement.
+
+## 2026-12-10 — MySQL lock-bucket contention
+
+Scratch benchmark (deleted) on MySQL 8.4 in Docker (tmpfs, `--innodb-flush-log-at-trx-commit=2`): `recordEvent` from N concurrent writers spread over pools of 4 connections (one `mysqlDialect` pool per simulated process, as deployed), random issues, 5 s per cell, one run each, so roughly 10 % noise. The `lock` was wrapped to take bucket `fnv1a(key) % B` for B 1024 (shipped) or 65536 (extra rows seeded).
+
+| issues | writers | B | ops/s | p50 ms | p95 ms | p99 ms | row-lock waits/op | wait ms/op |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 200 | 32 | 1024 | 1086 | 23.9 | 64.9 | 109.3 | 0.140 | 2.27 |
+| 200 | 32 | 65536 | 1023 | 26.7 | 65.1 | 96.1 | 0.113 | 2.03 |
+| 2000 | 32 | 1024 | 1244 | 22.9 | 46.6 | 68.4 | 0.035 | 0.44 |
+| 2000 | 32 | 65536 | 933 | 30.6 | 68.8 | 94.2 | 0.012 | 0.20 |
+| 200 | 128 | 1024 | 979 | 102.2 | 318.6 | 517.6 | 0.419 | 45.38 |
+| 200 | 128 | 65536 | 1137 | 91.8 | 253.5 | 371.0 | 0.385 | 29.08 |
+| 2000 | 128 | 1024 | 958 | 106.5 | 319.9 | 518.3 | 0.152 | 13.51 |
+| 2000 | 128 | 65536 | 1145 | 99.2 | 222.9 | 297.7 | 0.057 | 3.50 |
+| 2000 | 64 (+3 ms hold) | 1024 | 945 | 51.2 | 161.9 | 253.7 | 0.085 | 3.37 |
+| 2000 | 64 (+3 ms hold) | 65536 | 956 | 55.3 | 144.1 | 235.2 | 0.027 | 1.24 |
+| 1 (hot) | 32 | 1024 | 219 | 144.8 | 164.2 | 173.7 | 0.999 | 138.43 |
+
+* Bucket collisions show up as lock waits at every size, but only matter at about 128 writers per database: 1024 buckets then cost about 16 % throughput and nearly double p99 on 2000 issues. At 32 writers the differences are within noise. Matches the birthday estimate (about 6 % of writers collide at 64, 12 % at 128).
+* Changing `LOCK_BUCKETS` changes every key's bucket; old and new code running side by side would lock different rows for the same issue and lose mutual exclusion in `recordOccurrence`. A widening therefore needs the count persisted by a migration step and used by all code before a later switch. Not done.
+* Harness pitfall: a hand-built `mysql2` pool without `mysqlPoolConfig`'s wire options and the session statement hung `migrate()` with the server idle; build pools with `mysqlDialect(url)`.
