@@ -358,6 +358,28 @@
         "annotations": {
           "type": "object",
           "additionalProperties": { "type": "string" }
+        },
+        "hostAnnotations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ingest": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "api": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "issuer": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "release": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          }
         }
       }
     },

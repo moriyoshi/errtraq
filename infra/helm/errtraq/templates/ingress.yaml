@@ -1,4 +1,4 @@
-{{- /* Only the named public paths are routed: ingest gets /api/ (the SDK endpoints; /api/0/ stays with the API by longest prefix), the API gets /api/0/ and the UI at /. On separate hosts the ingest host routes /api/ only. Probes live on a separate port and are never routed. */}}
+{{- /* One Ingress per exposure host (the ingest and API surfaces share one when they share a host), so controller annotations such as client-certificate (mTLS) settings can be set on one host without touching the others: exposure.annotations goes on every Ingress, exposure.hostAnnotations.<ingest|api|issuer|release> on top of it for that host's Ingress. Only the named public paths are routed: ingest gets /api/ (the SDK endpoints; /api/0/ stays with the API by longest prefix), the API gets /api/0/ and the UI at /. On separate hosts the ingest host routes /api/ only. Probes live on a separate port and are never routed. */}}
 {{- if eq .Values.exposure.kind "ingress" }}
 {{- $root := . }}
 {{- $e := .Values.exposure }}
@@ -22,110 +22,24 @@
 {{- /* An issuer that terminates TLS itself (issuer.tls) never sits behind this Ingress: it would terminate the TLS again and the client certificate would not reach the pod. It is exposed by its own Service (issuer-tls.yaml checks that). */}}
 {{- $issuerTls := and $issuerWorkload .Values.issuer.tls.enabled }}
 {{- if and $issuerWorkload (or (eq (toString $hosts.issuer) (toString $hosts.api)) (eq (toString $hosts.issuer) (toString $hosts.ingest))) }}{{ fail "exposure.hosts.issuer must differ from the ingest and API hosts" }}{{ end }}
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: {{ include "errtraq.fullname" . }}
-  labels:
-    app.kubernetes.io/name: {{ .Chart.Name }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-  {{- with $e.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-spec:
-  {{- with $e.className }}
-  ingressClassName: {{ . }}
-  {{- end }}
-  {{- if $e.tlsSecretName }}
-  tls:
-    - hosts:
-        {{- range $host := (list $hosts.ingest $hosts.api $hosts.release (ternary "" $hosts.issuer (not (not $issuerTls))) | compact | uniq) }}
-        - {{ $host }}
-        {{- end }}
-      secretName: {{ $e.tlsSecretName }}
-  {{- end }}
-  rules:
-    {{- if and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
-    {{- /* One host serves both surfaces. */}}
-    {{- range $host := (list $hosts.ingest $hosts.api | compact | uniq) }}
-    - host: {{ $host }}
-      http:
-        paths:
-          - path: /api/0/
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
-                port:
-                  name: http
-          - path: /api/
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $ingestWorkload) }}
-                port:
-                  name: http
-          {{- if $root.Values.exposure.uiAtRoot }}
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
-                port:
-                  name: http
-          {{- end }}
-    {{- end }}
-    {{- else }}
-    {{- if $ingestWorkload }}
-    - host: {{ $hosts.ingest }}
-      http:
-        paths:
-          - path: /api/
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $ingestWorkload) }}
-                port:
-                  name: http
-    {{- end }}
-    {{- if $apiWorkload }}
-    - host: {{ $hosts.api }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $apiWorkload) }}
-                port:
-                  name: http
-    {{- end }}
-    {{- end }}
+{{- $apiPaths := list (dict "path" "/" "workload" $apiWorkload) }}
+{{- if and $ingestWorkload $apiWorkload (eq (toString $hosts.ingest) (toString $hosts.api)) }}
+{{- /* One host serves both surfaces. */}}
+{{- $paths := list (dict "path" "/api/0/" "workload" $apiWorkload) (dict "path" "/api/" "workload" $ingestWorkload) }}
+{{- if $root.Values.exposure.uiAtRoot }}{{ $paths = append $paths (dict "path" "/" "workload" $apiWorkload) }}{{ end }}
+{{ include "errtraq.ingress" (dict "root" $root "suffix" "" "host" $hosts.ingest "surfaces" (list "ingest" "api") "paths" $paths) }}
+{{- else }}
+{{- if $ingestWorkload }}
+{{ include "errtraq.ingress" (dict "root" $root "suffix" "" "host" $hosts.ingest "surfaces" (list "ingest") "paths" (list (dict "path" "/api/" "workload" $ingestWorkload))) }}
+{{- end }}
+{{- if $apiWorkload }}
+{{ include "errtraq.ingress" (dict "root" $root "suffix" (ternary "-api" "" (not (not $ingestWorkload))) "host" $hosts.api "surfaces" (list "api") "paths" $apiPaths) }}
+{{- end }}
+{{- end }}
 {{- if and $issuerWorkload (not $issuerTls) }}
-    - host: {{ $hosts.issuer }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $issuerWorkload) }}
-                port:
-                  name: http
+{{ include "errtraq.ingress" (dict "root" $root "suffix" "-issuer" "host" $hosts.issuer "surfaces" (list "issuer") "paths" (list (dict "path" "/" "workload" $issuerWorkload))) }}
 {{- end }}
 {{- if $releaseWorkload }}
-    - host: {{ $hosts.release }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $releaseWorkload) }}
-                port:
-                  name: http
+{{ include "errtraq.ingress" (dict "root" $root "suffix" "-release" "host" $hosts.release "surfaces" (list "release") "paths" (list (dict "path" "/" "workload" $releaseWorkload))) }}
 {{- end }}
 {{- end }}

@@ -26,7 +26,7 @@ else. See [backing services](#backing-services).
 
 This is the common case and needs nothing special from Errtraq. The chart's Ingress lists the ingest and API hosts under
 `tls` with the Secret named by the stack's `exposure.tlsSecretName`, and passes `exposure.annotations` through to the
-Ingress.
+Ingresses (one per host).
 
 An `Issuer` or `ClusterIssuer` first. For a public ACME CA with an HTTP-01 solver:
 
@@ -285,25 +285,35 @@ kubelet, but Node reads `NODE_EXTRA_CA_CERTS` once at start-up: restart the pods
 ## Client certificates at the Ingress
 
 An Ingress controller can ask browsers or callers for a client certificate (the ingress-nginx `auth-tls-*` annotations are
-an example), and `exposure.annotations` passes annotations through. Errtraq does not support this as a way to
-authenticate, for these reasons:
+an example). The chart renders one Ingress per exposure host, so you can put such annotations on one host without
+touching the others. `exposure.annotations` goes on every Ingress; `exposure.hostAnnotations.<ingest|api|issuer|release>`
+is merged on top for that host's Ingress only (the host-specific value wins; when ingest and the API share a host, both
+apply to their single Ingress). An existing values file that sets only `exposure.annotations` renders the same
+annotations as before, on each Ingress.
 
-- The chart renders one Ingress for all hosts, and controller annotations apply to the whole Ingress. A client certificate
-  requirement would apply to the ingest host too, where Sentry SDKs authenticate by the DSN key and are not set up to
-  present one.
-- Errtraq does not read the certificate or the controller's forwarded copy of it (a certificate in a header is never
-  trusted), so the caller still needs a token or a [proxy assertion](/docs/auth/identity-aware-proxies). The certificate
-  would be an extra gate, not an identity.
-- The token issuer is the exception, because it verifies the certificate itself. See above.
+```yaml
+exposure:
+  hostAnnotations:
+    api:
+      nginx.ingress.kubernetes.io/auth-tls-verify-client: "on"
+      nginx.ingress.kubernetes.io/auth-tls-secret: errtraq/client-ca
+    release:
+      nginx.ingress.kubernetes.io/proxy-body-size: 4m
+```
 
-If you want a client-certificate gate in front of the API for machines, route a separate host to it with your own
-Ingress objects, as on the [oauth2-proxy page](/docs/kubernetes/oauth2-proxy#routes), and configure the controller on that
-Ingress alone. Errtraq neither tests nor documents that setup.
+The ingest host's Ingress carries neither client-certificate annotation, so Sentry SDKs, which authenticate by the DSN key
+and present no certificate, keep working. Errtraq itself does not read the client certificate or the controller's
+forwarded copy of it (a certificate in a header is never trusted), so the caller still needs a token or a
+[proxy assertion](/docs/auth/identity-aware-proxies). The certificate is an extra gate in front of the host, not an
+identity. The token issuer is the exception, because it verifies the certificate itself. See above.
+
+When ingest and the API share one host, the annotations apply to both surfaces, so a client-certificate requirement there
+would also reach ingest; give them separate hosts if you need the gate on the API alone.
 
 ## Not supported today
 
 - A client certificate on the connections from Errtraq to Redis or Valkey, NATS and S3: the adapters have no setting for
   one. (The files can be mounted with `extraVolumes`, see above, but nothing reads them.) A private CA works through
   `NODE_EXTRA_CA_CERTS` where the driver uses Node's trust.
-- Client-certificate authentication of people or SDKs at the Ingress as an identity.
+- Client-certificate authentication of people or SDKs at the Ingress as an identity (the controller can gate a host, but Errtraq does not read the certificate).
 - Chart-managed cert-manager resources: the chart creates no `Certificate`, `Issuer` or CRD.

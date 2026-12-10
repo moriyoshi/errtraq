@@ -1503,7 +1503,6 @@ spec:
   tls:
     - hosts:
         - ingest.example.com
-        - errtraq.example.com
       secretName: errtraq-tls
   rules:
     - host: ingest.example.com
@@ -1516,6 +1515,23 @@ spec:
                 name: errtraq-ci-ingest
                 port:
                   name: http
+---
+# Source: errtraq/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: errtraq-ci-api
+  labels:
+    app.kubernetes.io/name: errtraq
+    app.kubernetes.io/instance: errtraq-ci
+    app.kubernetes.io/managed-by: Helm
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - errtraq.example.com
+      secretName: errtraq-tls
+  rules:
     - host: errtraq.example.com
       http:
         paths:

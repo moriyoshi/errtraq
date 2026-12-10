@@ -396,3 +396,49 @@ imagePullSecrets:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+
+{{- /* One Ingress for one host. The global exposure.annotations first, then exposure.hostAnnotations.<surface> for each surface on the host (a later surface wins). TLS lists this host only. */}}
+{{- define "errtraq.ingress" -}}
+{{- $root := .root }}
+{{- $e := $root.Values.exposure }}
+{{- $annotations := deepCopy ($e.annotations | default dict) }}
+{{- range $surface := .surfaces }}
+{{- $annotations = merge (deepCopy (get ($e.hostAnnotations | default dict) $surface | default dict)) $annotations }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "errtraq.fullname" $root }}{{ .suffix }}
+  labels:
+    app.kubernetes.io/name: {{ $root.Chart.Name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $e.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $e.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ .host }}
+      secretName: {{ $e.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ .host }}
+      http:
+        paths:
+          {{- range $p := .paths }}
+          - path: {{ $p.path }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "errtraq.workloadName" (dict "root" $root "name" $p.workload) }}
+                port:
+                  name: http
+          {{- end }}
+{{- end }}

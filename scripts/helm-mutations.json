@@ -69,8 +69,8 @@
   {
     "name": "ingress-routes-health",
     "file": "templates/ingress.yaml",
-    "find": "          - path: /api/\n            pathType: Prefix\n            backend:\n              service:\n                name: {{ include \"errtraq.workloadName\" (dict \"root\" $root \"name\" $ingestWorkload) }}\n                port:\n                  name: http\n    {{- end }}\n    {{- if $apiWorkload }}",
-    "replace": "          - path: /health\n            pathType: Prefix\n            backend:\n              service:\n                name: {{ include \"errtraq.workloadName\" (dict \"root\" $root \"name\" $ingestWorkload) }}\n                port:\n                  name: http\n    {{- end }}\n    {{- if $apiWorkload }}"
+    "find": "(list (dict \"path\" \"/api/\" \"workload\" $ingestWorkload))) }}\n{{- end }}\n{{- if $apiWorkload }}",
+    "replace": "(list (dict \"path\" \"/health\" \"workload\" $ingestWorkload))) }}\n{{- end }}\n{{- if $apiWorkload }}"
   },
   {
     "name": "secret-for-every-workload",
@@ -116,15 +116,15 @@
   {
     "name": "issuer-on-the-api-host",
     "file": "templates/ingress.yaml",
-    "find": "    - host: {{ $hosts.issuer }}",
-    "replace": "    - host: {{ $hosts.api }}",
+    "find": "\"suffix\" \"-issuer\" \"host\" $hosts.issuer",
+    "replace": "\"suffix\" \"-issuer\" \"host\" $hosts.api",
     "fixture": "issuer"
   },
   {
     "name": "issuer-route-dropped",
     "file": "templates/ingress.yaml",
-    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n    - host:",
-    "replace": "{{- if false }}\n    - host:",
+    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n{{ include",
+    "replace": "{{- if false }}\n{{ include",
     "fixture": "issuer"
   },
   {
@@ -213,8 +213,8 @@
   {
     "name": "mtls-issuer-in-the-ingress",
     "file": "templates/ingress.yaml",
-    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n    - host:",
-    "replace": "{{- if $issuerWorkload }}\n    - host:",
+    "find": "{{- if and $issuerWorkload (not $issuerTls) }}\n{{ include",
+    "replace": "{{- if $issuerWorkload }}\n{{ include",
     "fixture": "issuer-mtls"
   },
   {
@@ -277,7 +277,14 @@
     "name": "release-routed-on-api-host",
     "file": "templates/ingress.yaml",
     "fixture": "release",
-    "find": "    - host: {{ $hosts.release }}",
-    "replace": "    - host: {{ $hosts.api }}"
+    "find": "\"suffix\" \"-release\" \"host\" $hosts.release",
+    "replace": "\"suffix\" \"-release\" \"host\" $hosts.api"
+  },
+  {
+    "name": "host-annotations-on-every-ingress",
+    "file": "templates/_helpers.tpl",
+    "fixture": "ingress-host-annotations",
+    "find": "{{- $annotations = merge (deepCopy (get ($e.hostAnnotations | default dict) $surface | default dict)) $annotations }}",
+    "replace": "{{- $annotations = merge $annotations (deepCopy ($e.hostAnnotations | default dict | values | first | default dict)) }}"
   }
 ]

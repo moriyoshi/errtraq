@@ -131,6 +131,12 @@ exposure:
   # host (hosts.release) takes request bodies of about 3.1 MiB: nginx needs
   # nginx.ingress.kubernetes.io/proxy-body-size: 4m (its default is 1m).
   annotations: {}
+  # The chart renders one Ingress per exposure host. `annotations` above goes on every one of them;
+  # hostAnnotations.<ingest|api|issuer|release> is merged on top for that host's Ingress only (the
+  # host-specific value wins). For example, ingress-nginx client-certificate verification on the
+  # issuer host alone: hostAnnotations.issuer."nginx.ingress.kubernetes.io/auth-tls-verify-client": "on".
+  # Errtraq does not read the client certificate. When ingest and api share a host, both apply.
+  hostAnnotations: {}
 
 networkPolicy:
   enabled: true

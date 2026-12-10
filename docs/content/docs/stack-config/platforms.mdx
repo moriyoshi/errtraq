@@ -214,6 +214,6 @@ database user of its own (`roleUsers.release`) and a 1024Mi memory limit and `ti
 shared by every workload that needs blob, so the grant is not a credential boundary here: the API could write bundle blobs, and
 the 403 it gives release writes is the only barrier. The host and the SQL user are the real separation. Chunk uploads are up to
 about 3.1 MiB, and nginx's default body limit is 1m: set the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` on
-the ingress. See [uploading sourcemaps](/docs/getting-started/sourcemaps#separate-release-endpoint).
+the release host's Ingress (`exposure.hostAnnotations.release` on Kubernetes). See [uploading sourcemaps](/docs/getting-started/sourcemaps#separate-release-endpoint).
 
 See [Kubernetes deployment](/docs/kubernetes).

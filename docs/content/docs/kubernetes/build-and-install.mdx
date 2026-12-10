@@ -70,10 +70,13 @@ works from the chart directory ([`infra/helm/errtraq`](https://github.com/moriyo
 
 ## Public routes
 
-`exposure.kind: ingress` renders one `networking.k8s.io/v1` Ingress. On two hosts the ingest host routes `/api/` to
+`exposure.kind: ingress` renders one `networking.k8s.io/v1` Ingress per host (the ingest and API surfaces share one when
+they share a host; the issuer and release hosts each get their own). On two hosts the ingest host routes `/api/` to
 ingest and the API host routes `/` to the API (the UI included). On one host `/api/0/` goes to the API, the rest of
 `/api/` to ingest, and `/` to the API when the stack serves the UI. `exposure.kind: gateway-api` renders HTTPRoutes with
-the same rules against your `parentRefs`. Pass controller-specific settings through `exposure.annotations`. The probes
+the same rules against your `parentRefs`. Pass controller-specific settings through `exposure.annotations`, which goes on every Ingress, and
+`exposure.hostAnnotations.<ingest|api|issuer|release>`, which is merged on top for that host's Ingress only (see
+[client certificates at the Ingress](/docs/kubernetes/mtls#client-certificates-at-the-ingress)). The probes
 are on a separate port (8081) that no Service or route exposes.
 
 The UI comes prebuilt in `@moriyoshi/errtraq-ui` (installed beside the CLI; `errtraq build` copies it into the image) and signs in with a JWT or single sign-on, or, behind an identity-aware proxy, in

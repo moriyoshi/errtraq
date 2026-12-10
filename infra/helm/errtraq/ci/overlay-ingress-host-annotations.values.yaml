@@ -1,0 +1,12 @@
+# Per-host Ingress annotations: ingress-nginx client-certificate verification on the issuer and API
+# hosts only, a global annotation on every Ingress. The ingest Ingress must carry neither mTLS key.
+exposure:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  hostAnnotations:
+    api:
+      nginx.ingress.kubernetes.io/auth-tls-verify-client: "on"
+      nginx.ingress.kubernetes.io/auth-tls-secret: ci/client-ca
+    issuer:
+      nginx.ingress.kubernetes.io/auth-tls-verify-client: "optional"
+      nginx.ingress.kubernetes.io/auth-tls-secret: ci/client-ca

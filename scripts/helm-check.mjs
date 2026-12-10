@@ -114,6 +114,17 @@ const fixtures = [
     ],
     production: true,
   },
+  // Per-host Ingress annotations: mTLS-style settings on the API and issuer hosts must not reach
+  // the ingest Ingress, and the release host keeps its body-size limit.
+  {
+    name: "ingress-host-annotations",
+    files: [
+      "generated-issuer",
+      "overlay-production",
+      "overlay-ingress-host-annotations",
+    ],
+    production: true,
+  },
   // The release role (R2b): its own Deployment, Service and host, outside the API's origin.
   {
     name: "release",
@@ -668,6 +679,41 @@ export function assertRendered(text, valuesFiles, { production, roleUsers }) {
     for (const rule of ingress.spec.rules)
       for (const path of rule.http.paths)
         if (/health|ready/.test(path.path)) fail(`Ingress routes ${path.path}`);
+  // One Ingress per host, with the global annotations plus its own surface's (hostAnnotations).
+  if (exposed === "ingress") {
+    const hosts = values.exposure.hosts ?? {};
+    const global = values.exposure.annotations ?? {};
+    const perHost = values.exposure.hostAnnotations ?? {};
+    for (const ingress of byKind("Ingress")) {
+      if (ingress.spec.rules.length !== 1)
+        fail(
+          `${ingress.metadata.name}: an Ingress must carry exactly one host`,
+        );
+      const host = ingress.spec.rules[0].host;
+      const surfaces = Object.keys(hosts).filter((key) => hosts[key] === host);
+      const expected = { ...global };
+      for (const surface of surfaces) Object.assign(expected, perHost[surface]);
+      const actual = ingress.metadata.annotations ?? {};
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        const sort = (o) => JSON.stringify(Object.entries(o).sort());
+        if (sort(actual) !== sort(expected))
+          fail(
+            `${ingress.metadata.name} (${host}): annotations ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
+          );
+      }
+      if (
+        host === hosts.ingest &&
+        host !== hosts.api &&
+        Object.keys(actual).some((key) => /auth-tls/.test(key))
+      )
+        fail(
+          `${ingress.metadata.name}: the ingest Ingress carries an auth-tls annotation`,
+        );
+      for (const entry of ingress.spec.tls ?? [])
+        if (entry.hosts.length !== 1 || entry.hosts[0] !== host)
+          fail(`${ingress.metadata.name}: tls hosts are not just ${host}`);
+    }
+  }
   failures.push(...assertIssuer({ objects, values, issuerNames, byKind }));
   failures.push(...assertRelease({ objects, values, byKind, podOf }));
   failures.push(...assertArchive({ objects, values, byKind, pods, podOf }));
