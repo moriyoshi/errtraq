@@ -65,6 +65,11 @@ export interface ContractOptions {
   clock?: Clock;
   advance?: (milliseconds: number) => void | Promise<void>;
   skip?: { ttl?: boolean; delay?: boolean; push?: boolean; pull?: boolean };
+  /**
+   * Concurrent increments of one KV key (default 50). Lowered only for an emulator whose
+   * locking serialises them far below the real service (the Firestore emulator).
+   */
+  parallelIncrements?: number;
 }
 const project = "1" as ProjectId;
 const otherProject = "2" as ProjectId;
@@ -2939,12 +2944,13 @@ export function kvContract(
     });
     it("atomically increments in parallel", async () => {
       const kv = await factory();
+      const n = options.parallelIncrements ?? 50;
       const results = await Promise.all(
-        Array.from({ length: 50 }, () => kv.increment("counter", 1)),
+        Array.from({ length: n }, () => kv.increment("counter", 1)),
       );
-      expect(new Set(results).size).toBe(50);
-      expect(await kv.get("counter")).toBe("50");
-      expect(await kv.increment("counter", -2)).toBe(48);
+      expect(new Set(results).size).toBe(n);
+      expect(await kv.get("counter")).toBe(String(n));
+      expect(await kv.increment("counter", -2)).toBe(n - 2);
     });
     it("rejects non-decimal counter contents", async () => {
       const kv = await factory();

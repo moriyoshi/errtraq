@@ -37,7 +37,9 @@ async function makeStore() {
 }
 
 describe.skipIf(!host)("Firestore store emulator", () => {
-  activeStoreContract(makeStore);
+  // The emulator serialises contended transactions far below real Firestore (200 concurrent
+  // increments were exact there, TODO.md "hot KV counter"); 50 never finish within 120 s.
+  activeStoreContract(makeStore, { parallelIncrements: 10 });
   it("rejects a large transaction atomically and records its deliveries in bounded groups", async () => {
     const store = await makeStore();
     const projectId = "1" as ProjectId;
