@@ -28,6 +28,13 @@ issuers: [
 ],
 ```
 
+With a variable, `jwks: variable("ISSUER_JWKS")` and `variables: { ISSUER_JWKS: { type: "json", sensitive: false } }`
+keep the key set out of the stack file; rotating a key is then a variable change and an apply. Examples:
+[`stacks/aws-dynamodb-jwt.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/aws-dynamodb-jwt.ts) (Lambda),
+[`stacks/gcp-firestore-web.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/gcp-firestore-web.ts) (Cloud Run)
+and [`stacks/cloudflare-issuer.ts`](https://github.com/moriyoshi/errtraq/blob/main/stacks/cloudflare-issuer.ts)
+(Workers).
+
 Mint a token (only the token is printed on stdout):
 
 ```sh
