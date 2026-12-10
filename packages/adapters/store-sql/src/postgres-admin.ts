@@ -274,6 +274,13 @@ export interface AdminConnection {
   ssl?: pg.ClientConfig["ssl"];
   flavor?: ProvisionFlavor;
   admin: AdminCredentials;
+  /**
+   * The endpoint is a connection proxy (RDS Proxy, a transaction-mode pooler). It refuses
+   * `statement_timeout` as a startup option and a session `SET` does not stick or pins the
+   * connection, so the bound is only the client's `query_timeout`. Direct connections also get a
+   * server-side `SET statement_timeout` after connecting.
+   */
+  viaProxy?: boolean;
   /** Test seam; the default opens a TLS-verified `pg` client. */
   connect?: (
     config: pg.ClientConfig,
@@ -298,7 +305,8 @@ export async function provisionIamUser(
             servername: options.host,
           },
     connectionTimeoutMillis: 5000,
-    statement_timeout: 30000,
+    // Never a `statement_timeout` startup option: RDS Proxy refuses it (0A000).
+    query_timeout: 30000,
   };
   let client: (Queryable & { end(): Promise<void> }) | undefined;
   try {
@@ -309,6 +317,7 @@ export async function provisionIamUser(
           await real.connect();
           return real;
         })();
+    if (!options.viaProxy) await client.query("SET statement_timeout = 30000");
     await ensureIamUsers(
       client,
       options.user,

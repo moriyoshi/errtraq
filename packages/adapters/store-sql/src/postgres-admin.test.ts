@@ -148,6 +148,42 @@ describe("Postgres IAM user provisioning", () => {
     });
     expect(end).toHaveBeenCalledOnce();
   });
+  it("sends no statement_timeout startup option and bounds statements after connect", async () => {
+    const run = async (viaProxy: boolean) => {
+      const queries: string[] = [];
+      let seen: Record<string, unknown> = {};
+      await provisionIamUser({
+        host: "h",
+        port: 5432,
+        database: "errtraq",
+        user: "app_user",
+        ca: "ca",
+        admin: { username: "postgres", password: "pw" },
+        viaProxy,
+        connect: async (config) => {
+          seen = config as Record<string, unknown>;
+          return {
+            async query(text: string) {
+              queries.push(text);
+              return { rows: [{ exists: false }], rowCount: 0 };
+            },
+            async end() {},
+          };
+        },
+      }).catch(() => undefined);
+      return { seen, queries };
+    };
+    const direct = await run(false);
+    expect(direct.seen).not.toHaveProperty("statement_timeout");
+    expect(direct.seen).toMatchObject({ query_timeout: 30000 });
+    expect(direct.queries[0]).toBe("SET statement_timeout = 30000");
+    const proxied = await run(true);
+    expect(proxied.seen).not.toHaveProperty("statement_timeout");
+    expect(proxied.seen).toMatchObject({ query_timeout: 30000 });
+    expect(proxied.queries.some((q) => /statement_timeout/.test(q))).toBe(
+      false,
+    );
+  });
   it("reports failures by fixed message and code only", async () => {
     const end = vi.fn(async () => {});
     const failing = {
