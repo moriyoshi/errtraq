@@ -94,8 +94,9 @@ access, denies non-TLS requests, enforces bucket ownership, uses SSE-S3, and lea
 disabled so ordinary object deletion does not retain old object versions. Primary permissions
 cover the current `envelopes/`, `payloads/`, and reserved `artifacts/` namespaces; staging
 permissions cover only the configured staging prefix. The `cron` purpose covers `cron/` alone (the
-`bundle-cleanup` cursor), so a role holding it needs no write on the primary prefixes; until the
-`blob-s3` descriptor declares it, `cron/` also stays in the primary prefixes. New primary
+`bundle-cleanup` cursor), so a role holding it needs no write on the primary prefixes; the `archive-overflow` purpose
+covers `archive-overflow/` alone (the archive worker's batch manifests), so only the archive role writes it, and neither
+prefix is in the primary prefixes. (An adapter that declares no such purpose keeps the prefix under primary.) New primary
 namespaces require policy updates. Abandoned envelopes expire after 14 days by default and archive staging after seven;
 operators must choose retention periods longer than their recovery windows. Incomplete multipart
 uploads are aborted after seven days. Grouped-record claim checks under `payloads/records/`

@@ -176,21 +176,25 @@
     "bucket_name": "string",
     "policies": {
       "delete": {
+        "archive-overflow": "json-document",
         "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "list": {
+        "archive-overflow": "json-document",
         "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "read": {
+        "archive-overflow": "json-document",
         "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"
       },
       "write": {
+        "archive-overflow": "json-document",
         "cron": "json-document",
         "primary": "json-document",
         "subject-index": "json-document"

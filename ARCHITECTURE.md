@@ -249,7 +249,8 @@ and the key pair as secret bindings (all by identifier or all by value);
 Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded, and the archive's overflow manifest key is `archive-overflow/<projectId>/<seq>-<owner>-<attempt>.json` (owner escaped as `_hh` per byte, no `%`); older keys still decode (`manifestProjectId` reads the legacy `<projectId>%2F<seq>` form too);
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 Besides `primary`, `blob-s3` and `blob-gcs` declare the `subject-index` purpose (`subject-index/`, `erasure/`) and the
-`cron` purpose (`cron/`, the cron jobs' own state: the `bundle-cleanup` cursor), each with prefix-scoped policies. A
+`cron` purpose (`cron/`, the cron jobs' own state: the `bundle-cleanup` cursor) and the `archive-overflow` purpose
+(`archive-overflow/`, the archive worker's batch manifests), each with prefix-scoped policies. A
 purpose is an IAM and descriptor concept only: the blob runtimes apply one prefix list to every purpose, so a purpose
 needs no second binding.
 - `blob-r2-binding` (runtime `workers`) is the preferred R2 adapter: it uses the Worker's `R2Bucket`
@@ -1236,7 +1237,8 @@ payloads; issues and statistics; bundles; releases; blobs by prefix (`envelopes/
 (taking the archive lease only if files exist); after `settleSec` (3600, which must exceed the archive lease) and a pass
 that found nothing, `purgeProjectArchive` once (taking the lease creates the `archive_states` row, so this precedes the
 `meta` family); keys and meta. It stops at the first step that hit its budget. The organization-scoped
-`artifacts/chunks/` and the `cron/` cursors are not project-owned and stay. A failed project throws an
+`artifacts/chunks/` and the `cron/` cursors are not project-owned and stay. Without an archive the worker does not list
+`archive-overflow/` (no archive worker wrote it, and the `cron` role holds no grant on that purpose). A failed project throws an
 `AggregateError` at the end of the tick; other projects still run.
 
 **Late events: drop at commit.** A project row is the commit-time check of the pipeline. The direct consumer
@@ -1762,8 +1764,10 @@ on function platforms (the single-process platform keeps hosting everything in o
   capability, any other keeps `read`, `write`, `delete` and `metadata-delete`, which the `archive` role gains. The job keeps
   the name `retention` so that cron triggers, scheduler resources and the standalone `cronJobs`
   names do not change.
-- Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `write`,
-  `delete`, `list` (overflow payloads and the `archive-overflow/` batch manifests) and archive
+- Requirement rows: `archive` gets store `read`, `write`, `delete`, primary blob `read`, `delete`,
+  `list` (overflow payloads and the purge's prefix sweeps), the `archive-overflow` blob purpose `read`, `write`, `delete`,
+  `list` (the batch manifests; `archive-overflow-purpose`, and where the blob adapter declares no such purpose the
+  `archive-overflow-shared` row gives the primary purpose its `write` instead), and archive
   `read`, `write`, `delete`; `api` gets archive `read` (federated queries); `consumer` and `cron`
   hold no archive grant. With a `subjectIndex` section `archive` also gets KV `read`, `write`, `delete`
   and the `subject-index` blob purpose (`read`, `write`, `delete`, `list`); `api` gets KV `read`, `write`;

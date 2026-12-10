@@ -28,7 +28,10 @@ describe("derived capability policy expectations", () => {
       { selection: "blob", capability: "write", purpose: "primary" },
       resources,
     );
-    expect(blob.Statement[0].Resource).toContain("bucket/archive-overflow/*");
+    // The batch manifests belong to the `archive-overflow` purpose, not to the primary one.
+    expect(blob.Statement[0].Resource).not.toContain(
+      "bucket/archive-overflow/*",
+    );
     // The cursor prefix belongs to the `cron` purpose, not to the primary one.
     expect(blob.Statement[0].Resource).not.toContain("bucket/cron/*");
     expect(() =>
@@ -61,6 +64,17 @@ describe("derived capability policy expectations", () => {
         resources,
       );
       expect(policy.Statement[0].Resource).toEqual(["bucket/cron/*"]);
+    }
+  });
+  it("confines the archive-overflow blob purpose to the manifest prefix", () => {
+    for (const capability of ["read", "write", "delete"]) {
+      const policy = capabilityPolicy(
+        { selection: "blob", capability, purpose: "archive-overflow" },
+        resources,
+      );
+      expect(policy.Statement[0].Resource).toEqual([
+        "bucket/archive-overflow/*",
+      ]);
     }
   });
   it("gives bundle cleanup only the project, pending-bundle and marker access", () => {

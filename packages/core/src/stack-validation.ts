@@ -68,6 +68,7 @@ import {
   TOPICS,
 } from "./stack-model.js";
 import {
+  ARCHIVE_OVERFLOW_PURPOSE,
   BUNDLE_CLEANUP_CAPABILITY,
   CRON_BLOB_PURPOSE,
   dedicatesArchiveRole,
@@ -237,78 +238,90 @@ function featureEnabled(
                 ? // The cron role sweeps retention itself when no archive owns it.
                   !stack.archive &&
                   stack.platform.manifest.compute === "function"
-                : feature === "cron-blob-purpose" ||
-                    feature === "cron-blob-shared"
-                  ? // An adapter that can scope a grant to `cron/` declares the purpose.
+                : feature === "archive-overflow-purpose" ||
+                    feature === "archive-overflow-shared"
+                  ? // The archive worker's manifests: a scoped purpose where the adapter declares one.
+                    !!stack.archive &&
                     Object.hasOwn(
                       stack.blob.infra.resources,
-                      CRON_BLOB_PURPOSE,
+                      ARCHIVE_OVERFLOW_PURPOSE,
                     ) ===
-                    (feature === "cron-blob-purpose")
-                  : feature === "cron-store-scoped" ||
-                      feature === "cron-store-generic"
-                    ? cronStoreScoped(stack) ===
-                      (feature === "cron-store-scoped")
-                    : feature === "project-delete-scoped" ||
-                        feature === "project-delete-generic"
-                      ? // The cron role hosts the job on a function platform without an archive.
-                        !stack.archive &&
-                        stack.platform.manifest.compute === "function" &&
-                        storeCapabilityScoped(
-                          stack,
-                          PROJECT_PURGE_CAPABILITY,
-                        ) ===
-                          (feature === "project-delete-scoped")
-                      : feature === "project-delete-archive-scoped" ||
-                          feature === "project-delete-archive-generic"
-                        ? !!stack.archive &&
+                      (feature === "archive-overflow-purpose")
+                  : feature === "cron-blob-purpose" ||
+                      feature === "cron-blob-shared"
+                    ? // An adapter that can scope a grant to `cron/` declares the purpose.
+                      Object.hasOwn(
+                        stack.blob.infra.resources,
+                        CRON_BLOB_PURPOSE,
+                      ) ===
+                      (feature === "cron-blob-purpose")
+                    : feature === "cron-store-scoped" ||
+                        feature === "cron-store-generic"
+                      ? cronStoreScoped(stack) ===
+                        (feature === "cron-store-scoped")
+                      : feature === "project-delete-scoped" ||
+                          feature === "project-delete-generic"
+                        ? // The cron role hosts the job on a function platform without an archive.
+                          !stack.archive &&
+                          stack.platform.manifest.compute === "function" &&
                           storeCapabilityScoped(
                             stack,
                             PROJECT_PURGE_CAPABILITY,
                           ) ===
-                            (feature === "project-delete-archive-scoped")
-                        : feature === "cron-read-scoped"
-                          ? cronStoreScoped(stack) &&
-                            featureEnabled(stack, "retention-cron")
-                          : feature === "cron-write-scoped"
+                            (feature === "project-delete-scoped")
+                        : feature === "project-delete-archive-scoped" ||
+                            feature === "project-delete-archive-generic"
+                          ? !!stack.archive &&
+                            storeCapabilityScoped(
+                              stack,
+                              PROJECT_PURGE_CAPABILITY,
+                            ) ===
+                              (feature === "project-delete-archive-scoped")
+                          : feature === "cron-read-scoped"
                             ? cronStoreScoped(stack) &&
-                              featureEnabled(stack, "erasure-cron")
-                            : feature === "rate-api"
-                              ? !!stack.rateRejection?.issueRateLimit ||
-                                !!stack.rateRejection?.newIssueCap
-                              : feature === "rate-consumer"
+                              featureEnabled(stack, "retention-cron")
+                            : feature === "cron-write-scoped"
+                              ? cronStoreScoped(stack) &&
+                                featureEnabled(stack, "erasure-cron")
+                              : feature === "rate-api"
                                 ? !!stack.rateRejection?.issueRateLimit ||
-                                  ((stack.recordMode ?? "direct") ===
-                                    "direct" &&
-                                    !!stack.rateRejection?.newIssueCap)
-                                : feature === "rate-record"
-                                  ? stack.recordMode === "grouped" &&
-                                    !!stack.rateRejection?.newIssueCap
-                                  : feature === "rate-project"
+                                  !!stack.rateRejection?.newIssueCap
+                                : feature === "rate-consumer"
+                                  ? !!stack.rateRejection?.issueRateLimit ||
+                                    ((stack.recordMode ?? "direct") ===
+                                      "direct" &&
+                                      !!stack.rateRejection?.newIssueCap)
+                                  : feature === "rate-record"
                                     ? stack.recordMode === "grouped" &&
-                                      !!stack.rateRejection?.issueRateLimit
-                                    : feature === "archive"
-                                      ? !!stack.archive
-                                      : feature === "direct"
-                                        ? (stack.recordMode ?? "direct") ===
-                                          "direct"
-                                        : feature === "grouped"
-                                          ? stack.recordMode === "grouped"
-                                          : feature === "alerts"
-                                            ? !!stack.alerts
-                                            : feature === "alerts-direct"
-                                              ? !!stack.alerts &&
-                                                (stack.recordMode ??
-                                                  "direct") === "direct"
-                                              : feature === "alerts-grouped"
+                                      !!stack.rateRejection?.newIssueCap
+                                    : feature === "rate-project"
+                                      ? stack.recordMode === "grouped" &&
+                                        !!stack.rateRejection?.issueRateLimit
+                                      : feature === "archive"
+                                        ? !!stack.archive
+                                        : feature === "direct"
+                                          ? (stack.recordMode ?? "direct") ===
+                                            "direct"
+                                          : feature === "grouped"
+                                            ? stack.recordMode === "grouped"
+                                            : feature === "alerts"
+                                              ? !!stack.alerts
+                                              : feature === "alerts-direct"
                                                 ? !!stack.alerts &&
-                                                  stack.recordMode === "grouped"
-                                                : // `features.notifications` alone is rejected by validation:
-                                                  // the topic has a consumer only when alerts define one.
-                                                  feature === "notifications" &&
-                                                  (!!stack.alerts ||
-                                                    stack.features
-                                                      ?.notifications === true))
+                                                  (stack.recordMode ??
+                                                    "direct") === "direct"
+                                                : feature === "alerts-grouped"
+                                                  ? !!stack.alerts &&
+                                                    stack.recordMode ===
+                                                      "grouped"
+                                                  : // `features.notifications` alone is rejected by validation:
+                                                    // the topic has a consumer only when alerts define one.
+                                                    feature ===
+                                                      "notifications" &&
+                                                    (!!stack.alerts ||
+                                                      stack.features
+                                                        ?.notifications ===
+                                                        true))
   );
 }
 /**

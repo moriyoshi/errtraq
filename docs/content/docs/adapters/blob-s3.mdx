@@ -35,9 +35,16 @@ The `s3` module for AWS ([`infra/modules/aws/s3`](https://github.com/moriyoshi/e
 outputs the bucket name, its ARN and one IAM policy document per capability. The functions receive the name as
 `ERRTRAQ_BLOB_BUCKET`.
 
-One bucket serves three purposes: `primary`, `subject-index` (the erasure index) and `cron` (the cron jobs' state under
-`cron/`). Each has its own `read`, `write`, `delete` and `list` policy, so the cron role holds no write on the primary
-prefixes.
+One bucket serves four purposes: `primary`, `subject-index` (the erasure index), `cron` (the cron jobs' state under
+`cron/`) and `archive-overflow` (the archive worker's batch manifests under `archive-overflow/`). Each has its own
+`read`, `write`, `delete` and `list` policy, so the cron role holds no write on the primary prefixes and only the archive
+role can write the manifests. A purpose is an IAM scope over a prefix of the same bucket: the runtime needs no second
+binding.
+
+Upgrading an existing stack: `terraform apply` rewrites the policy documents (`primary` loses `archive-overflow/`, the new
+`archive-overflow` documents appear) and the archive role's grants; no bucket or role is replaced. Apply the infrastructure
+and the new code together (the usual one deployment): a role never loses a grant it still needs in the new code, and the
+new code's archive role holds the new grants in the same apply.
 
 ## `existingS3Blob`: a bucket that exists
 

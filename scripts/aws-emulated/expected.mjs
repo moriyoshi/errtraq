@@ -200,12 +200,14 @@ export function capabilityPolicy(grant, resources) {
     const arn = resources.blob;
     const prefixes =
       purpose === "primary"
-        ? ["envelopes/", "payloads/", "artifacts/", "archive-overflow/"]
+        ? ["envelopes/", "payloads/", "artifacts/"]
         : purpose === "subject-index"
           ? ["subject-index/", "erasure/"]
           : purpose === "cron"
             ? ["cron/"]
-            : undefined;
+            : purpose === "archive-overflow"
+              ? ["archive-overflow/"]
+              : undefined;
     const actions = {
       read: ["s3:GetObject"],
       write: ["s3:PutObject", "s3:AbortMultipartUpload"],

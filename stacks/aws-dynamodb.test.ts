@@ -66,13 +66,9 @@ const STORE_INDEXES = [
   "project-org",
   "facet-count",
 ];
-const S3_PREFIXES = [
-  "envelopes/",
-  "payloads/",
-  "artifacts/",
-  "archive-overflow/",
-];
+const S3_PREFIXES = ["envelopes/", "payloads/", "artifacts/"];
 const CRON_S3_PREFIXES = ["cron/"];
+const OVERFLOW_S3_PREFIXES = ["archive-overflow/"];
 const doc = (...statements: unknown[]) =>
   JSON.stringify({ Version: "2012-10-17", Statement: statements });
 const leadingKeys = (...prefixes: string[]) => ({
@@ -87,10 +83,15 @@ function estimatePolicy(
   const store = TABLE_ARN("store-v2");
   const kv = TABLE_ARN("kv");
   const bucket = `arn:aws:s3:::${ESTIMATE_NAME}-blob-123456789012`;
-  // The `cron` blob purpose is confined to its own prefix; every other purpose (a queue's is its
-  // physical queue) is estimated with the primary prefixes, an upper bound for it.
+  // The `cron` and `archive-overflow` blob purposes are confined to their own prefixes; every
+  // other purpose (a queue's is its physical queue) is estimated with the primary prefixes, an
+  // upper bound for it.
   const prefixes =
-    selection === "blob" && purpose === "cron" ? CRON_S3_PREFIXES : S3_PREFIXES;
+    selection === "blob" && purpose === "cron"
+      ? CRON_S3_PREFIXES
+      : selection === "blob" && purpose === "archive-overflow"
+        ? OVERFLOW_S3_PREFIXES
+        : S3_PREFIXES;
   const objects = prefixes.map((prefix) => `${bucket}/${prefix}*`);
   const listCondition = {
     StringLike: { "s3:prefix": prefixes.map((prefix) => `${prefix}*`) },

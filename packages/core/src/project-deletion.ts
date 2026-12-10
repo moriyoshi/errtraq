@@ -639,7 +639,9 @@ export class ProjectDeletionWorker {
     result: PassResult,
   ): Promise<number> {
     let deleted = 0;
-    for (const prefix of projectBlobPrefixes(projectId)) {
+    for (const prefix of projectBlobPrefixes(projectId, {
+      archive: !!this.options.archive,
+    })) {
       const n = await this.sweepPrefix(prefix, this.rowBudget - deleted);
       deleted += n.deleted;
       if (n.hasMore) {

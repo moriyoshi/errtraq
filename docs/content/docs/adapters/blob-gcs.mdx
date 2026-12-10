@@ -49,9 +49,11 @@ The `gcs` module for Google ([`infra/modules/google/gcs`](https://github.com/mor
 retentions keep the module's defaults. It outputs the bucket name, its id and IAM policy documents. The services receive
 the name as `ERRTRAQ_BLOB_BUCKET`.
 
-One bucket serves three purposes: `primary`, `subject-index` (the erasure index) and `cron` (the cron jobs' state under
-`cron/`). Each has its own `read`, `write`, `delete` and `list` policy; the module grants `cron` under an object-name
-prefix condition.
+One bucket serves four purposes: `primary`, `subject-index` (the erasure index), `cron` (the cron jobs' state under
+`cron/`) and `archive-overflow` (the archive worker's batch manifests under `archive-overflow/`). Each has its own
+`read`, `write`, `delete` and `list` policy; the module grants all but `primary` under an object-name prefix condition.
+The `primary` purpose is the whole bucket, so on GCS the roles that hold a primary write (ingest, the consumer) can still
+write `archive-overflow/`; what narrows is the archive role, which no longer holds a bucket-wide write.
 
 ## Used in
 

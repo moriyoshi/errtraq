@@ -1118,6 +1118,13 @@ describe("blob key accounting", () => {
       "archive-overflow/12%2F",
       "erasure/12/",
     ]);
+    // Without an archive the role hosting the purge holds no `archive-overflow` grant, so the
+    // prefix is not listed (no archive worker has ever written a manifest there).
+    expect(
+      projectBlobPrefixes("12" as ProjectId, { archive: false }).filter(
+        (prefix) => prefix.startsWith("archive-overflow/"),
+      ),
+    ).toEqual([]);
     expect(subjectIndexPrefix("12" as ProjectId)).toBe(
       "subject-index/v1/p/12/",
     );

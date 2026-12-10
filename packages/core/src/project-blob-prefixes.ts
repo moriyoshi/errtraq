@@ -10,7 +10,20 @@ import type { ProjectId } from "./domain.js";
  * `cron/` (global cursors). The subject index is separate (`subjectIndexPrefix`): it is deleted
  * under the project's archive lease.
  */
-export function projectBlobPrefixes(projectId: ProjectId): readonly string[] {
+export function projectBlobPrefixes(
+  projectId: ProjectId,
+  options: { archive?: boolean } = {},
+): readonly string[] {
+  // The archive worker alone writes `archive-overflow/`, and only a stack with an archive grants
+  // its purpose to the role hosting the purge; without an archive the prefix is not listed.
+  const overflow =
+    options.archive === false
+      ? []
+      : [
+          `archive-overflow/${projectId}/`,
+          // The legacy manifest form `<projectId>%2F<seq>-...` (`manifestProjectId` still reads it).
+          `archive-overflow/${projectId}%2F`,
+        ];
   return [
     `envelopes/${projectId}/`,
     `payloads/${projectId}/`,
@@ -18,9 +31,7 @@ export function projectBlobPrefixes(projectId: ProjectId): readonly string[] {
     `artifacts/bundles/${projectId}/`,
     `artifacts/manifests/${projectId}/`,
     `artifacts/deploys/${projectId}/`,
-    `archive-overflow/${projectId}/`,
-    // The legacy manifest form `<projectId>%2F<seq>-...` (`manifestProjectId` still reads it).
-    `archive-overflow/${projectId}%2F`,
+    ...overflow,
     `erasure/${projectId}/`,
   ];
 }

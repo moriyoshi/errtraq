@@ -93,6 +93,13 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
     expect(store).not.toContain("store:write:primary");
     expect(store).not.toContain("store:metadata-delete:primary");
   });
+  it("holds no grant on the archive-overflow purpose without an archive", async () => {
+    const stack = await direct(true);
+    expect(validateStack(stack)).toEqual([]);
+    expect(
+      grants(stack).filter((item) => item.endsWith(":archive-overflow")),
+    ).toEqual([]);
+  });
   it("keeps the generic write for the erasure worker's ledger and metadata", async () => {
     const { default: base } = await import("./aws-dynamodb-per-topic.js");
     const { awsLambda } = await load();

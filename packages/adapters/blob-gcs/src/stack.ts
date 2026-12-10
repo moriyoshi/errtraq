@@ -64,27 +64,34 @@ export const infra: InfraDescriptor<Config> = {
     "subject-index": out("bucket_id"),
     // The cron jobs' state (`cron/`): the module grants it under an object-name prefix condition.
     cron: out("bucket_id"),
+    // The archive worker's batch manifests (`archive-overflow/`): the same bucket, a policy of its
+    // own, so ingest and the consumer cannot write that prefix.
+    "archive-overflow": out("bucket_id"),
   },
   capabilities: {
     read: {
       primary: out("policies", "read", "primary"),
       "subject-index": out("policies", "read", "subject-index"),
       cron: out("policies", "read", "cron"),
+      "archive-overflow": out("policies", "read", "archive-overflow"),
     },
     write: {
       primary: out("policies", "write", "primary"),
       "subject-index": out("policies", "write", "subject-index"),
       cron: out("policies", "write", "cron"),
+      "archive-overflow": out("policies", "write", "archive-overflow"),
     },
     delete: {
       primary: out("policies", "delete", "primary"),
       "subject-index": out("policies", "delete", "subject-index"),
       cron: out("policies", "delete", "cron"),
+      "archive-overflow": out("policies", "delete", "archive-overflow"),
     },
     list: {
       primary: out("policies", "list", "primary"),
       "subject-index": out("policies", "list", "subject-index"),
       cron: out("policies", "list", "cron"),
+      "archive-overflow": out("policies", "list", "archive-overflow"),
     },
   },
   bindings: [

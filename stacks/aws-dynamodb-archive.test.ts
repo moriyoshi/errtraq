@@ -252,4 +252,70 @@ describe("DynamoDB stack with the S3 Tables archive (M4i)", () => {
     expect(fallback).toContain("metadata-delete");
     expect(fallback).not.toContain("kv-delete");
   });
+  describe("the archive-overflow blob purpose (the batch manifests)", () => {
+    const blobGrants = (
+      resolved: ReturnType<typeof resolveStack>,
+      id: string,
+    ) =>
+      deriveAccess(resolved)
+        .grants.filter(
+          (grant) => grant.functionId === id && grant.selection === "blob",
+        )
+        .map((grant) => `${grant.capability}:${grant.purpose}`)
+        .sort();
+    // The same blob selection as an adapter that cannot scope a grant to a key prefix.
+    const withoutPurpose = (blob: StackConfig["blob"]): StackConfig["blob"] => {
+      const { "archive-overflow": _resource, ...resources } =
+        blob.infra.resources;
+      return {
+        ...blob,
+        infra: {
+          ...blob.infra,
+          resources,
+          capabilities: Object.fromEntries(
+            Object.entries(blob.infra.capabilities).map(
+              ([capability, { "archive-overflow": _policy, ...rest }]) => [
+                capability,
+                rest,
+              ],
+            ),
+          ),
+        },
+      };
+    };
+    it("confines the manifests to the purpose: the archive role loses its primary write, nobody else gains it", () => {
+      const stack = resolveStack(raw);
+      expect(validateStack(stack)).toEqual([]);
+      // Payloads (read, delete) and the purge's prefix sweeps (list) stay on the primary purpose.
+      expect(
+        blobGrants(stack, "archive").filter((item) =>
+          item.endsWith(":primary"),
+        ),
+      ).toEqual(["delete:primary", "list:primary", "read:primary"]);
+      expect(
+        blobGrants(stack, "archive").filter((item) =>
+          item.endsWith(":archive-overflow"),
+        ),
+      ).toEqual([
+        "delete:archive-overflow",
+        "list:archive-overflow",
+        "read:archive-overflow",
+        "write:archive-overflow",
+      ]);
+      // Every other role (ingest and consumer hold a primary write) has no grant on the purpose,
+      // the cron role included: with an archive the archive role hosts the project purge.
+      for (const id of ["ingest", "api", "consumer", "record", "cron"])
+        expect(blobGrants(stack, id).join()).not.toContain("archive-overflow");
+    });
+    it("keeps the manifests on the primary purpose when the blob adapter declares no purpose", () => {
+      const stack = resolveStack({ ...raw, blob: withoutPurpose(raw.blob) });
+      expect(validateStack(stack)).toEqual([]);
+      expect(blobGrants(stack, "archive")).toEqual([
+        "delete:primary",
+        "list:primary",
+        "read:primary",
+        "write:primary",
+      ]);
+    });
+  });
 });

@@ -97,8 +97,11 @@ locals {
   # The erasure design's purpose (`subject-index/` and `erasure/`) and the cron jobs' own state
   # (`cron/`, the `bundle-cleanup` cursor) are granted with an IAM condition on the object name
   # prefixes, so a binding of such a purpose reaches only those prefixes. The primary purpose is the
-  # whole bucket; the cron role holds its write on `cron/` alone.
-  scoped_prefixes = { "subject-index" = ["subject-index/", "erasure/"], "cron" = ["cron/"] }
+  # whole bucket; the cron role holds its write on `cron/` alone. The `archive-overflow` purpose
+  # (the archive worker's batch manifests, `archive-overflow/`) is scoped the same way: the archive
+  # role's write is now confined to `archive-overflow/`, but primary stays bucket-wide, so the
+  # roles that hold a primary write (ingest, consumer) can still write that prefix on GCS.
+  scoped_prefixes = { "subject-index" = ["subject-index/", "erasure/"], "cron" = ["cron/"], "archive-overflow" = ["archive-overflow/"] }
   policies = {
     for capability in keys(local.permissions) : capability => merge({
       primary = jsonencode([{

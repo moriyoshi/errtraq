@@ -60,6 +60,8 @@ export type RequirementFeature =
   | "retention-cron"
   | "cron-blob-purpose"
   | "cron-blob-shared"
+  | "archive-overflow-purpose"
+  | "archive-overflow-shared"
   | "cron-store-scoped"
   | "cron-store-generic"
   | "cron-read-scoped"
@@ -84,6 +86,14 @@ export const SUBJECT_INDEX_PURPOSE = "subject-index";
  * else in the bucket; an adapter that cannot keeps the cursor in the primary purpose.
  */
 export const CRON_BLOB_PURPOSE = "cron";
+/**
+ * The blob purpose of the archive worker's batch manifests (`archive-overflow/`). Same rule as
+ * `cron`: a blob adapter that can scope a grant to a key prefix declares it, so only the roles that
+ * handle manifests (the archive role, and the role hosting `project-delete`) hold a grant there and
+ * no ingest or consumer role can write the prefix; an adapter that cannot keeps the manifests in
+ * the primary purpose.
+ */
+export const ARCHIVE_OVERFLOW_PURPOSE = "archive-overflow";
 /** The store capability that carries everything `bundle-cleanup` does (see `cron-store-scoped`). */
 export const BUNDLE_CLEANUP_CAPABILITY = "bundle-cleanup";
 /** The store capability that carries everything the `project-delete` job does (see `project-delete-scoped`). */
@@ -418,14 +428,35 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
     feature: "archive" as const,
     milestone: "M4" as const,
   })),
-  // Overflow payloads (read, delete) and the `archive-overflow/` batch manifests (write, list,
-  // delete) live in the primary bucket; the staging purpose was dropped (D5).
-  ...(["read", "write", "delete", "list"] as const).map((capability) => ({
+  // Overflow payloads live in the primary purpose and the `archive-overflow/` batch manifests in
+  // the `archive-overflow` purpose where the blob adapter declares it; the staging purpose was
+  // dropped (D5).
+  // With an `archive-overflow` purpose the manifests (read, write, delete, list) are confined to it
+  // and the primary rows are the payloads' and project deletion's: `read` (the payload to
+  // archive), `delete` (the archived payload, the purge sweeps) and `list` (the purge sweeps); the
+  // role writes nothing in the primary purpose. Without one, the primary purpose holds all four.
+  ...(["read", "delete", "list"] as const).map((capability) => ({
     kind: "blob" as const,
     role: "archive" as const,
     capability,
     purpose: "primary",
     feature: "archive" as const,
+    milestone: "M4" as const,
+  })),
+  {
+    kind: "blob",
+    role: "archive",
+    capability: "write",
+    purpose: "primary",
+    feature: "archive-overflow-shared",
+    milestone: "M4",
+  },
+  ...(["read", "write", "delete", "list"] as const).map((capability) => ({
+    kind: "blob" as const,
+    role: "archive" as const,
+    capability,
+    purpose: ARCHIVE_OVERFLOW_PURPOSE,
+    feature: "archive-overflow-purpose" as const,
     milestone: "M4" as const,
   })),
   ...(["read", "write", "delete"] as const).map((capability) => ({

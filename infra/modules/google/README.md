@@ -32,8 +32,9 @@ each grant after its role.
   enforced, no versioning, no soft delete), lifecycle rules that mirror the S3 module, and custom roles
   `read` (`storage.objects.get`), `list` (`storage.objects.list`), `write` (`create` and `delete`, since an
   overwrite deletes) and `delete`, bound on the bucket. No staging prefix. The `primary` documents are
-  the whole bucket; the `subject-index` (`subject-index/`, `erasure/`) and `cron` (`cron/`, the
-  `bundle-cleanup` cursor) documents carry an object-name prefix condition.
+  the whole bucket; the `subject-index` (`subject-index/`, `erasure/`), `cron` (`cron/`, the
+  `bundle-cleanup` cursor) and `archive-overflow` (`archive-overflow/`, the archive worker's batch manifests)
+  documents carry an object-name prefix condition.
 * `lakekeeper-firestore`: the GCP archive tier's Iceberg REST catalog (M7g2): the owner's lakekeeper-firestore image as a private Cloud Run
   service (`run.invoker` only) with a Firestore database of its own (the catalog's composite indexes, exemptions and TTL policy), the
   warehouse bucket `<stack>-<project>-archive` and custom roles `read`, `write` and `delete` on it. `read` also carries

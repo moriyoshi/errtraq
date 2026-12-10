@@ -8,5 +8,5 @@ output "bucket_arn" {
 }
 output "policies" {
   value       = local.policies
-  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,read.subject-index,read.cron,write.primary,write.subject-index,write.cron,delete.primary,delete.subject-index,delete.cron,list.primary,list.subject-index,list.cron; JSON-encoded capability policies keyed by resource purpose"
+  description = "errtraq-type=map(map(json-document)); errtraq-keys=read.primary,read.subject-index,read.cron,read.archive-overflow,write.primary,write.subject-index,write.cron,write.archive-overflow,delete.primary,delete.subject-index,delete.cron,delete.archive-overflow,list.primary,list.subject-index,list.cron,list.archive-overflow; JSON-encoded capability policies keyed by resource purpose"
 }
