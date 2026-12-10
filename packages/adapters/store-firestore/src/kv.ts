@@ -146,6 +146,40 @@ export class FirestoreStoreKV implements KV {
       ]),
     );
   }
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const path = this.path(key);
+    if (typeof value !== "string")
+      throw new TypeError("KV value must be a string");
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    this.expiry(options?.ttlSec); // validate before any request
+    // One transaction (a read and a write): Firestore fails the commit of a transaction whose
+    // read document changed and retries it, so the compare and the write cannot interleave.
+    return this.guard(() =>
+      this.client.runTransaction(async (tx) => {
+        const doc = await tx.get(path);
+        const live = doc && !this.expired(doc) ? doc : undefined;
+        if ((live ? this.value(live) : null) !== expected) return false;
+        const expiry = this.expiry(options?.ttlSec);
+        await tx.commit([
+          {
+            kind: "set",
+            path,
+            fields: this.fields(
+              value,
+              expiry === undefined ? undefined : new Date(expiry).toISOString(),
+            ),
+          },
+        ]);
+        return true;
+      }),
+    );
+  }
   async delete(key: string): Promise<void> {
     const path = this.path(key);
     await this.guard(() => this.client.commit([{ kind: "delete", path }]));

@@ -21,7 +21,8 @@ export interface BootstrapVault {
    * afterwards and whether this call installed `candidate`; when another caller changed the
    * document first, nothing is written and that caller's document is returned with
    * `replaced: false`. Optional: a vault without it keeps failing closed on a stale document.
-   * Implementations without an atomic conditional write must say so.
+   * An implementation must be atomic (a version-id swap, an etag precondition, `KV.putIf`); one
+   * that cannot be does not implement this method.
    */
   replace?(
     name: string,

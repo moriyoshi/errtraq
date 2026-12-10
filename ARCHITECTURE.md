@@ -364,6 +364,18 @@ live counter keeps its original expiry (a fixed window, not a sliding one); `put
 together, so a `put` without `ttlSec` makes the key permanent. A value that is not a safe-integer decimal makes
 `increment` throw `InvalidCounterError` without writing.
 
+`putIf(key, expected, value, { ttlSec? })` is the compare-and-swap write, required of every KV: it writes only when the
+live value equals `expected` (`null` matches an absent or expired key), resolves to whether it wrote, replaces value and
+expiry together like `put`, and a refusal is `false`, not an error. There is no optional form: an adapter that cannot do
+it atomically does not exist (Workers KV, which cannot, is not a KV adapter; Cloudflare uses `kv-d1`). Mechanisms:
+memory kinds are synchronous; `kv-d1` and the D1/libSQL store facet use one guarded `UPDATE ... RETURNING` (or an
+`INSERT ... ON CONFLICT DO UPDATE ... WHERE expired`); the transactional SQL facet takes the same per-key lock as
+`increment` (and `put` now does too); DynamoDB (adapter and store facet) is a `PutItem` conditioned on the revision read
+(or `attribute_not_exists`); Firestore is a precondition on the `updateTime` read (the store facet a transaction);
+`kv-nats` publishes with `Nats-Expected-Last-Subject-Sequence`; `kv-redis` runs a Lua script (`EVAL`, one key). No grant
+changes: each needs only the actions `put` and `increment` already hold. The Kubernetes and Cloudflare bootstrap vaults
+use it for `claim` (`putIf(key, null, candidate)`) and `replace` (`putIf(key, expected, candidate)`).
+
 `store-sql/libsql` (M7i) is a second executor under the D1 store's single-batch operations (`libsqlBinding` implements
 `D1Binding` over `@libsql/client/http`), selected with `libsql({ url, authToken? })`, runtimes `node` and `workers`,
 an external database with no Terraform module; batch atomicity comes from the server (one write batch is one
@@ -1242,10 +1254,11 @@ snapshot, a late replay) would otherwise merge into a new project.
 **Residuals.** "Done" does not include physical removal of archive bytes (snapshot expiry; dropping a project's whole
 data files is not scheduled), PITR backups or object versions. A stale archive holder that stalls longer than a full
 lease can append after `purgeProjectArchive`; the settle time makes it very unlikely and it is accepted. After the
-bootstrap project is deleted, `bootstrapDeployed` creates a new project but every vault claim is create-or-read, so the
-run fails closed until the operator removes the old vault document (a replace operation on `BootstrapVault` is not
-built). On DynamoDB, subject manifests and `deleting` bundles written before the sparse GSI7 partitions for them
-(`ENTITY|subject-manifests|<p>`, `bundles-deleting|<p>`) are unreachable for `deleteFamily` until a backfill exists.
+bootstrap project is deleted, `bootstrapDeployed` replaces the vault document with `BootstrapVault.replace` (a
+compare-and-swap, described under the AWS bootstrap) when the stored document is this stack's and org's and its project
+is marked deleted; any other mismatch fails closed. On DynamoDB, subject manifests and `deleting` bundles written before
+the sparse GSI7 partitions for them (`ENTITY|subject-manifests|<p>`, `bundles-deleting|<p>`) are unreachable for
+`deleteFamily` until `errtraq dynamodb backfill-purge-index` has run.
 Operator notes are in the user runbook ("Deleting a project").
 
 ## Stack configuration + infra abstraction

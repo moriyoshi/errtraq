@@ -166,6 +166,83 @@ export class DynamoStoreKV implements KV {
       },
     });
   }
+  /**
+   * Compare-and-swap on the item's revision: read (consistent), compare the live value with
+   * `expected`, then PutItem conditioned on the revision just read (or on the item not existing).
+   * A concurrent writer changes the revision, the condition fails and the loop re-reads, so the
+   * outcome is decided by the winner's value. An expired item the TTL sweep has not removed is
+   * replaced by its revision. Needs only `PutItem`, which every KV write role already holds.
+   */
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const Key = this.key(key);
+    if (typeof value !== "string")
+      throw new TypeError("KV value must be a string");
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    this.expiry(options?.ttlSec); // validate before any request
+    for (let attempt = 0; attempt < 128; attempt++) {
+      const observed = await this.read(key);
+      const live =
+        observed &&
+        (observed.expiresMs === undefined || observed.expiresMs > this.now())
+          ? observed
+          : undefined;
+      if ((live?.value ?? null) !== expected) return false;
+      const revision = crypto.randomUUID(),
+        expiry = this.expiry(options?.ttlSec);
+      const values: Data = { ":previous": { S: observed?.revision ?? "" } };
+      try {
+        await this.send("PutItem", {
+          TableName: this.options.table,
+          Item: {
+            ...Key,
+            value: { S: value },
+            revision: { S: revision },
+            ...(decimal(value)
+              ? { counter: { N: String(Number(value)) } }
+              : {}),
+            ...(expiry
+              ? {
+                  expiresMs: { N: String(expiry.ms) },
+                  ttlEpoch: { N: String(expiry.seconds) },
+                }
+              : {}),
+          },
+          ConditionExpression: observed
+            ? "#r = :previous"
+            : "attribute_not_exists(PK)",
+          ...(observed
+            ? {
+                ExpressionAttributeNames: { "#r": "revision" },
+                ExpressionAttributeValues: values,
+              }
+            : {}),
+        });
+        return true;
+      } catch (error) {
+        if (
+          !(error instanceof KVError) ||
+          error.providerCode !== "ConditionalCheckFailedException"
+        )
+          throw error;
+        if (error.ambiguous) {
+          const after = await this.read(key);
+          if (after?.revision === revision) return true;
+          throw new KVUnavailableError(
+            "DynamoDB putIf outcome is ambiguous",
+            undefined,
+            true,
+          );
+        }
+      }
+    }
+    throw new KVUnavailableError("DynamoDB putIf contention limit reached");
+  }
   async delete(key: string): Promise<void> {
     await this.send("DeleteItem", {
       TableName: this.options.table,

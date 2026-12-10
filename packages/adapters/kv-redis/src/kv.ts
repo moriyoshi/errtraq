@@ -51,6 +51,23 @@ local n = redis.call('INCRBY', KEYS[1], ARGV[1])
 if ARGV[2] ~= '' then redis.call('PEXPIRE', KEYS[1], ARGV[2], 'NX') end
 return n`;
 
+/**
+ * Compare-and-swap in one atomic step. KEYS[1] key; ARGV[1] "1" when a value is expected and "0"
+ * when the key must be absent; ARGV[2] the expected value; ARGV[3] the new value; ARGV[4] TTL in
+ * milliseconds or "". Returns 1 when it wrote, 0 when the key did not match. A plain `SET` clears
+ * any previous TTL, so the write replaces the value and the expiry together; a zero TTL is already
+ * expired (`SET ... PX 0` is an error) and leaves the key absent. The script touches the one
+ * key, so it is valid on a cluster, and it needs only the commands put and increment use.
+ */
+export const PUT_IF_SCRIPT = `local cur = redis.call('GET', KEYS[1])
+if ARGV[1] == '1' then
+  if cur ~= ARGV[2] then return 0 end
+elseif cur then return 0 end
+if ARGV[4] == '0' then redis.call('DEL', KEYS[1])
+elseif ARGV[4] ~= '' then redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
+else redis.call('SET', KEYS[1], ARGV[3]) end
+return 1`;
+
 export interface RedisKVOptions {
   transport: RedisTransport;
   keyPrefix?: string;
@@ -108,6 +125,33 @@ export class RedisKV implements KV {
       await this.send(
         ms === undefined ? ["SET", k, value] : ["SET", k, value, "PX", ms],
       );
+  }
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const k = this.key(key);
+    if (typeof value !== "string")
+      throw new TypeError("KV value must be a string");
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    const ms = this.ttlMs(options?.ttlSec);
+    const reply = await this.send([
+      "EVAL",
+      PUT_IF_SCRIPT,
+      1,
+      k,
+      expected === null ? "0" : "1",
+      expected ?? "",
+      value,
+      ms === undefined ? "" : String(ms),
+    ]);
+    const wrote = typeof reply === "string" ? Number(reply) : reply;
+    if (wrote !== 0 && wrote !== 1)
+      throw new KVError("Unexpected Redis putIf reply");
+    return wrote === 1;
   }
   async delete(key: string): Promise<void> {
     await this.send(["DEL", this.key(key)]);

@@ -1,4 +1,4 @@
-import { INCREMENT_SCRIPT } from "./kv.js";
+import { INCREMENT_SCRIPT, PUT_IF_SCRIPT } from "./kv.js";
 
 interface Entry {
   value: string;
@@ -86,12 +86,37 @@ export class FakeRedis {
       case "DEL":
         return this.data.delete(text(0)) ? 1 : 0;
       case "EVAL": {
+        if (args[0] === PUT_IF_SCRIPT)
+          return this.putIf(
+            text(2),
+            args[3] === "1",
+            text(4),
+            text(5),
+            text(6),
+          );
         if (args[0] !== INCREMENT_SCRIPT) throw new Error("ERR unknown script");
         return this.increment(text(2), Number(args[3]), text(4));
       }
       default:
         throw new Error(`ERR unknown command '${String(name)}'`);
     }
+  }
+  private putIf(
+    key: string,
+    hasExpected: boolean,
+    expected: string,
+    value: string,
+    ttl: string,
+  ): number {
+    const current = this.live(key);
+    if (hasExpected ? current?.value !== expected : current) return 0;
+    if (ttl === "0") this.data.delete(key);
+    else
+      this.data.set(key, {
+        value,
+        ...(ttl === "" ? {} : { expiresAt: this.now + Number(ttl) }),
+      });
+    return 1;
   }
   private increment(key: string, by: number, ttl: string): number {
     const MAX = Number.MAX_SAFE_INTEGER;

@@ -108,6 +108,62 @@ export class NatsKV implements KV {
     );
   }
 
+  /**
+   * Compare-and-swap on the key's revision (the same mechanism as `increment`): read the entry,
+   * compare its live value with `expected`, publish with `Nats-Expected-Last-Subject-Sequence` set
+   * to the revision read (0 when absent). A concurrent writer changes the revision, the publish
+   * is refused and the loop re-reads, so the winner's value decides the outcome. An expired entry
+   * the server has not collected is replaced by its revision.
+   */
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const token = encodeKey(key);
+    const bytes = this.bytes(value);
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    const ms = this.ttlMs(options?.ttlSec);
+    const started = this.now();
+    for (let attempt = 0; attempt < this.casAttempts; attempt++) {
+      const stored = await this.transport.get(token);
+      const current = this.live(stored);
+      if ((current ? decoder.decode(current.value) : null) !== expected)
+        return false;
+      const now = this.now();
+      try {
+        // A zero TTL is already expired, and `Nats-TTL` has a 1 s minimum: write nothing live.
+        if (ms === 0) {
+          await this.transport.put(token, bytes, {
+            expectedRevision: stored ? stored.revision : 0,
+            expiresAt: now,
+            serverTtlSec: 1,
+          });
+        } else
+          await this.transport.put(token, bytes, {
+            expectedRevision: stored ? stored.revision : 0,
+            ...(ms === undefined
+              ? {}
+              : {
+                  expiresAt: now + ms,
+                  serverTtlSec: serverTtlSec(now + ms, now),
+                }),
+          });
+        return true;
+      } catch (error) {
+        if (!(error instanceof KvRevisionConflict)) throw error;
+      }
+      if (this.now() - started >= this.overallTimeoutMs) break;
+      await this.sleep(this.random() * Math.min(64, 2 ** Math.min(attempt, 6)));
+    }
+    throw new KVThrottledError(
+      "NATS KV conditional write lost to concurrent writers too many times",
+      "cas-exhausted",
+    );
+  }
+
   async delete(key: string): Promise<void> {
     await this.transport.remove(encodeKey(key));
   }

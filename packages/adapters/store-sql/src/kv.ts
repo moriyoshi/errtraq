@@ -53,8 +53,8 @@ export interface SqlKvOptions {
  * The durable KV facet over the store's own database, for the engines that run interactive
  * transactions (Postgres, MySQL, Node SQLite). A row is `(pk, value, expires_at)`; `expires_at`
  * is epoch milliseconds, and an expired row is invisible to every read and is removed by the
- * next writes (a bounded sweep of 16 per write). `increment` runs under the dialect's lock for
- * the key, so concurrent increments serialize; a live counter keeps its original expiry.
+ * next writes (a bounded sweep of 16 per write). `put`, `putIf` and `increment` run under the dialect's lock
+ * for the key, so concurrent writers of one key serialize; a live counter keeps its original expiry.
  */
 export function sqlKv(options: SqlKvOptions): KV {
   const { db, dialect, clock } = options;
@@ -98,12 +98,44 @@ export function sqlKv(options: SqlKvOptions): KV {
       const now = nowMs(clock);
       const expires = expiryMs(now, putOptions?.ttlSec);
       await options.transaction(async (trx) => {
+        // Under the key's lock, so a blind write cannot land between a `putIf` read and write.
+        await dialect.lock(trx, `kv:${k}`);
         await dialect.upsert(trx, KV_TABLE, {
           pk: k,
           value,
           expires_at: expires,
         });
         await sweep(trx, now);
+      });
+    },
+    async putIf(key, expected, value, putOptions) {
+      const k = checkKey(key);
+      if (typeof value !== "string")
+        throw new TypeError("KV value must be a string");
+      if (expected !== null && typeof expected !== "string")
+        throw new TypeError("KV expected value must be a string or null");
+      expiryMs(0, putOptions?.ttlSec); // validate before any write
+      return options.transaction(async (trx) => {
+        // The same per-key lock as `increment`, so the read and the write cannot interleave.
+        await dialect.lock(trx, `kv:${k}`);
+        const now = nowMs(clock);
+        const row = await trx
+          .selectFrom(KV_TABLE)
+          .select(["value", "expires_at"])
+          .where("pk", "=", k)
+          .executeTakeFirst();
+        const live =
+          row && (row.expires_at === null || Number(row.expires_at) > now)
+            ? String(row.value)
+            : null;
+        if (live !== expected) return false;
+        await dialect.upsert(trx, KV_TABLE, {
+          pk: k,
+          value,
+          expires_at: expiryMs(now, putOptions?.ttlSec),
+        });
+        await sweep(trx, now);
+        return true;
       });
     },
     async delete(key) {

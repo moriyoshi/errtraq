@@ -32,6 +32,26 @@ class FakeDynamo {
       return item ? { Item: structuredClone(item) } : {};
     }
     if (action === "PutItem") {
+      const condition = String(input.ConditionExpression ?? "");
+      const existing = this.items.get(id);
+      const previous = ((input.ExpressionAttributeValues ?? {}) as Item)[
+        ":previous"
+      ] as Data | undefined;
+      const ok =
+        condition === ""
+          ? true
+          : condition === "attribute_not_exists(PK)"
+            ? existing === undefined
+            : condition === "#r = :previous"
+              ? existing?.revision?.S === previous?.S
+              : (() => {
+                  throw new Error(`Unexpected condition ${condition}`);
+                })();
+      if (!ok)
+        throw new DynamoStoreError(
+          "conditional",
+          "ConditionalCheckFailedException",
+        );
       this.items.set(id, structuredClone(input.Item as Item));
       return {};
     }

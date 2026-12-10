@@ -22,6 +22,11 @@ function setup(
     put: vi.fn(async (key, value) => {
       values.set(key, value);
     }),
+    putIf: vi.fn(async (key, expected, value) => {
+      if ((values.get(key) ?? null) !== expected) return false;
+      values.set(key, value);
+      return true;
+    }),
     delete: vi.fn(async (key) => {
       values.delete(key);
     }),

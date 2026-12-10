@@ -1408,3 +1408,24 @@ CAS per backend:
 
 Verification and the emulated lanes are in the report of this task. The Cloudflare bootstrap Worker wrapper forwards `replace` and keeps
 the document it returns for the response DSN.
+
+## 2026-12-10 — Helm chart: one Ingress per exposure host
+
+`templates/ingress.yaml` now renders one Ingress per host through the `errtraq.ingress` helper in `_helpers.tpl`. Names: the ingest Ingress (or the shared ingest and API one) keeps `<fullname>`; a split API host is `<fullname>-api` (still `<fullname>` when there is no ingest workload), then `-issuer` and `-release`. Upgrading a split stack therefore adds the `-api` Ingress and trims the first one's `tls` hosts; a shared-host stack renders as before. Annotations: `exposure.annotations` on every Ingress, `exposure.hostAnnotations.<ingest|api|issuer|release>` merged on top (host-specific wins; a shared ingest and API host takes both). Old values files render the same annotations on each Ingress. TLS lists that Ingress's host only. `scripts/helm-check.mjs` asserts one host per Ingress and the per-host annotations (fixture `ingress-host-annotations`, plus a mutation); the ingress mutations in `helm-mutations.json` were re-anchored on the new template text. HTTPRoutes are unchanged.
+
+## 2026-12-10 — KV.putIf (compare-and-swap) and atomic Kubernetes/Cloudflare bootstrap vault replace
+
+Closes the residual race of the Q9 entry. `KV` gained a required `putIf(key, expected: string | null, value, { ttlSec? }): Promise<boolean>`: writes only when the live value equals `expected` (`null` = absent or TTL-expired), replaces value and expiry together like `put`, a refusal is `false`. Required, not a capability: every KV can do it (Workers KV, which cannot, is not an adapter; Cloudflare uses `kv-d1`). Contract cases added first to `kvContract` (match, mismatch, null vs absent/present/empty string, counter text, N concurrent writers from one expectation -> exactly one wins, expired = absent, written TTL honoured, no ttl = permanent). The TTL case skips with `skip.ttl` (Redis and NATS lanes use real clocks), so expired-as-absent there is covered by the fake-clock unit suites only.
+
+Per adapter:
+- memory kinds (`kv-memory`, `store-memory`, testing `MemoryKV`): synchronous compare and write (no await between; an earlier draft with `await this.get` would have interleaved).
+- `kv-d1`, D1/libSQL store facet: one statement. Value expected: `UPDATE ... WHERE key=? AND value=? AND live RETURNING`. Null: `INSERT ... ON CONFLICT DO UPDATE ... WHERE expired RETURNING`. A returned row = wrote.
+- SQL store facet (Postgres, MySQL, Node SQLite): in a transaction under `dialect.lock('kv:<key>')`, the same lock as `increment`. `put` now takes that lock too, so a blind put cannot land between a putIf read and write.
+- `kv-dynamodb` and `store-dynamodb`: consistent GetItem, then PutItem with `ConditionExpression` `#r = :previous` (the revision read) or `attribute_not_exists(PK)`; on `ConditionalCheckFailedException` re-read and re-decide (up to 128 rounds; ambiguous outcome checked by revision like `increment`).
+- `kv-firestore`: get, then commit of a full set with precondition `updateTime` (or `exists: false`); precondition/already-exists/not-found re-reads. `store-firestore`: inside `runTransaction`.
+- `kv-nats`: publish with `Nats-Expected-Last-Subject-Sequence` = revision read (0 absent), the `increment` mechanism; `ttl 0` writes an already-expired entry.
+- `kv-redis`: Lua script `PUT_IF_SCRIPT` via `EVAL` (one key, cluster-safe, same REST and TCP path as `increment`); fake matches it byte for byte.
+
+Grants: none changed. Every write role already holds the action `put`/`increment` use (PutItem, Firestore commit, Redis `+eval` and `+set`, NATS publish, SQL write privileges).
+
+Both `kvBootstrapVault`s: `claim` is now `putIf(key, null, candidate)` then `get` (`created` = the putIf result), `replace` is get, compare, `putIf(key, expected, candidate)`, re-get; `replaced` is the putIf result and a lost swap returns the winner's document. Tests include a rival writer landing between the compare and the swap. Runbook, ARCHITECTURE.md (KV section) and the `BootstrapVault.replace` doc comment no longer carry the caveat.

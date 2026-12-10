@@ -131,21 +131,25 @@ export class FirestoreKV implements KV {
     return this.guard(async () => {
       const doc = await this.options.client.get(path);
       if (!doc || this.expired(doc)) return null;
-      const value = doc.fields.v;
-      const n = doc.fields.n;
-      const counter = doc.fields.c;
-      if (
-        counter &&
-        "booleanValue" in counter &&
-        counter.booleanValue &&
-        n &&
-        "integerValue" in n
-      )
-        return String(Number(n.integerValue));
-      if (!value || !("stringValue" in value))
-        throw new KVError("Invalid Firestore KV document");
-      return value.stringValue;
+      return this.valueOf(doc);
     });
+  }
+
+  private valueOf(doc: RawDocument): string {
+    const value = doc.fields.v;
+    const n = doc.fields.n;
+    const counter = doc.fields.c;
+    if (
+      counter &&
+      "booleanValue" in counter &&
+      counter.booleanValue &&
+      n &&
+      "integerValue" in n
+    )
+      return String(Number(n.integerValue));
+    if (!value || !("stringValue" in value))
+      throw new KVError("Invalid Firestore KV document");
+    return value.stringValue;
   }
 
   async put(
@@ -174,6 +178,72 @@ export class FirestoreKV implements KV {
         },
       ]),
     );
+  }
+
+  /**
+   * Compare-and-swap: read the document, compare its live value with `expected`, then commit a
+   * full set with a precondition on the `updateTime` just read (or `exists: false` when absent),
+   * so a concurrent write fails the precondition and the loop re-reads. An expired document the
+   * TTL sweep has not removed is replaced by its `updateTime`. The write is an ordinary `set`, so
+   * it needs no permission beyond what `put` holds.
+   */
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const path = this.path(key);
+    if (typeof value !== "string")
+      throw new TypeError("KV value must be a string");
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    this.expiry(options?.ttlSec); // validate before any request
+    const { client } = this.options;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const outcome = await this.guard(async () => {
+        const doc = await client.get(path);
+        const live = doc && !this.expired(doc) ? doc : undefined;
+        if ((live ? this.valueOf(live) : null) !== expected) return false;
+        const expiry = this.expiry(options?.ttlSec);
+        try {
+          await client.commit([
+            {
+              kind: "set",
+              path,
+              fields: encodeFields({
+                v: value,
+                ...(decimal(value) ? { n: Number(value) } : {}),
+                ...(expiry === undefined
+                  ? {}
+                  : {
+                      [TTL_FIELD]: new FsTimestamp(
+                        new Date(expiry).toISOString(),
+                      ),
+                    }),
+              }),
+              precondition: doc
+                ? { updateTime: doc.updateTime }
+                : { exists: false },
+            },
+          ]);
+          return true;
+        } catch (error) {
+          if (
+            error instanceof FirestoreAlreadyExistsError ||
+            error instanceof FirestorePreconditionError ||
+            error instanceof FirestoreNotFoundError ||
+            // Contending commits can be aborted (the emulator does, always unambiguously).
+            (error instanceof FirestoreAbortedError && !error.ambiguous)
+          )
+            return undefined;
+          throw error;
+        }
+      });
+      if (outcome !== undefined) return outcome;
+      await this.sleep(attempt);
+    }
+    throw new KVUnavailableError("Firestore putIf contention limit reached");
   }
 
   async delete(key: string): Promise<void> {

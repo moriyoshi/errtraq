@@ -76,6 +76,26 @@ export class MemoryKV implements KV {
         : { expires: Date.parse(this.clock.now()) + options.ttlSec * 1000 }),
     });
   }
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const row = this.values.get(key);
+    const live =
+      row &&
+      (row.expires === undefined || Date.parse(this.clock.now()) < row.expires);
+    // No await between the read and the write, so nothing interleaves.
+    if ((live ? row.value : null) !== expected) return false;
+    this.values.set(key, {
+      value,
+      ...(options?.ttlSec === undefined
+        ? {}
+        : { expires: Date.parse(this.clock.now()) + options.ttlSec * 1000 }),
+    });
+    return true;
+  }
   async delete(key: string) {
     this.values.delete(key);
   }

@@ -3001,6 +3001,79 @@ export function kvContract(
       await options.advance(60_000);
       expect(await kv.get("k")).toBe("permanent");
     });
+    it("putIf writes when the current value matches and refuses when it differs", async () => {
+      const kv = await factory();
+      await kv.put("k", "one");
+      expect(await kv.putIf("k", "one", "two")).toBe(true);
+      expect(await kv.get("k")).toBe("two");
+      expect(await kv.putIf("k", "one", "three")).toBe(false);
+      expect(await kv.get("k")).toBe("two");
+      expect(await kv.putIf("k", "TWO", "three")).toBe(false);
+      expect(await kv.putIf("k", "", "three")).toBe(false);
+      expect(await kv.get("k")).toBe("two");
+    });
+    it("putIf with a null expectation creates an absent key and refuses a present one", async () => {
+      const kv = await factory();
+      expect(await kv.putIf("k", null, "one")).toBe(true);
+      expect(await kv.get("k")).toBe("one");
+      expect(await kv.putIf("k", null, "two")).toBe(false);
+      expect(await kv.get("k")).toBe("one");
+      // The empty string is a value, not absence.
+      expect(await kv.putIf("empty", null, "")).toBe(true);
+      expect(await kv.putIf("empty", null, "x")).toBe(false);
+      expect(await kv.get("empty")).toBe("");
+      await kv.delete("k");
+      expect(await kv.putIf("k", "one", "two")).toBe(false);
+      expect(await kv.get("k")).toBeNull();
+      expect(await kv.putIf("k", null, "three")).toBe(true);
+    });
+    it("putIf compares a counter by its decimal text", async () => {
+      const kv = await factory();
+      await kv.increment("counter", 5);
+      expect(await kv.putIf("counter", "5", "text")).toBe(true);
+      expect(await kv.get("counter")).toBe("text");
+    });
+    it("lets exactly one concurrent putIf from the same expectation win", async () => {
+      const kv = await factory();
+      const n = options.parallelIncrements ?? 20;
+      const fromAbsent = await Promise.all(
+        Array.from({ length: n }, (_, i) => kv.putIf("race", null, `w${i}`)),
+      );
+      expect(fromAbsent.filter(Boolean)).toHaveLength(1);
+      const winner = fromAbsent.indexOf(true);
+      expect(await kv.get("race")).toBe(`w${winner}`);
+      const fromValue = await Promise.all(
+        Array.from({ length: n }, (_, i) =>
+          kv.putIf("race", `w${winner}`, `x${i}`),
+        ),
+      );
+      expect(fromValue.filter(Boolean)).toHaveLength(1);
+      expect(await kv.get("race")).toBe(`x${fromValue.indexOf(true)}`);
+    });
+    it("putIf treats an expired key as absent and honours the written TTL", async () => {
+      if (options.skip?.ttl) return;
+      if (!options.advance)
+        throw new Error("TTL contract needs a controllable clock");
+      const kv = await factory();
+      await kv.put("k", "old", { ttlSec: 10 });
+      expect(await kv.putIf("k", null, "refused")).toBe(false);
+      expect(await kv.putIf("k", "old", "fresh", { ttlSec: 10 })).toBe(true);
+      await options.advance(9999);
+      expect(await kv.get("k")).toBe("fresh");
+      await options.advance(1);
+      expect(await kv.get("k")).toBeNull();
+      // An expired value neither matches its own text nor refuses a null expectation.
+      await kv.put("e", "old", { ttlSec: 10 });
+      await options.advance(10_000);
+      expect(await kv.putIf("e", "old", "x")).toBe(false);
+      expect(await kv.putIf("e", null, "new")).toBe(true);
+      expect(await kv.get("e")).toBe("new");
+      // The write replaces the expiry: no ttlSec makes the key permanent.
+      await kv.put("p", "a", { ttlSec: 10 });
+      expect(await kv.putIf("p", "a", "b")).toBe(true);
+      await options.advance(60_000);
+      expect(await kv.get("p")).toBe("b");
+    });
   });
 }
 

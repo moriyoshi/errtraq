@@ -43,6 +43,14 @@ const EXPIRED = `(${TABLE}.expires_ms IS NOT NULL AND ${TABLE}.expires_ms<=?4)`;
  */
 const INCREMENT = `INSERT INTO ${TABLE} (key,value,expires_ms) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=CASE WHEN ${EXPIRED} THEN excluded.value ELSE CAST(CAST(${TABLE}.value AS INTEGER)+CAST(?2 AS INTEGER) AS TEXT) END, expires_ms=CASE WHEN ${EXPIRED} THEN excluded.expires_ms ELSE ${TABLE}.expires_ms END WHERE ${EXPIRED} OR (${VALID_COUNTER} AND abs(CAST(${TABLE}.value AS INTEGER)+CAST(?2 AS INTEGER))<=${MAX_SAFE}) RETURNING value`;
 const PUT = `INSERT INTO ${TABLE} (key,value,expires_ms) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_ms=excluded.expires_ms`;
+/**
+ * Compare-and-swap, one statement each, so D1 needs no transaction. Over a live value: an UPDATE
+ * guarded on the value and on the row not being expired. From absent: an INSERT whose conflict
+ * update fires only over a row past its logical expiry. RETURNING yields a row only when written.
+ * ?1 key, ?2 new value, ?3 expiry ms or NULL, ?4 now ms, ?5 expected value.
+ */
+const PUT_IF_VALUE = `UPDATE ${TABLE} SET value=?2, expires_ms=?3 WHERE key=?1 AND value=?5 AND (expires_ms IS NULL OR expires_ms>?4) RETURNING key`;
+const PUT_IF_ABSENT = `INSERT INTO ${TABLE} (key,value,expires_ms) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_ms=excluded.expires_ms WHERE ${EXPIRED} RETURNING key`;
 const GET = `SELECT value FROM ${TABLE} WHERE key=?1 AND (expires_ms IS NULL OR expires_ms>?2)`;
 const DELETE = `DELETE FROM ${TABLE} WHERE key=?1`;
 const SWEEP = `DELETE FROM ${TABLE} WHERE key IN (SELECT key FROM ${TABLE} WHERE expires_ms IS NOT NULL AND expires_ms<=?1 ORDER BY expires_ms LIMIT ${SWEEP_LIMIT})`;
@@ -114,6 +122,27 @@ export class D1KV implements KV {
       this.db.prepare(SWEEP).bind(now),
       this.db.prepare(PUT).bind(k, value, expires),
     ]);
+  }
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean> {
+    const k = this.key(key);
+    if (typeof value !== "string")
+      throw new TypeError("KV value must be a string");
+    if (expected !== null && typeof expected !== "string")
+      throw new TypeError("KV expected value must be a string or null");
+    const now = this.now();
+    const expires = this.expiry(now, options?.ttlSec);
+    const [, result] = await this.db.batch([
+      this.db.prepare(SWEEP).bind(now),
+      expected === null
+        ? this.db.prepare(PUT_IF_ABSENT).bind(k, value, expires, now)
+        : this.db.prepare(PUT_IF_VALUE).bind(k, value, expires, now, expected),
+    ]);
+    return (result?.results.length ?? 0) > 0;
   }
   async delete(key: string): Promise<void> {
     await this.db.prepare(DELETE).bind(this.key(key)).all();

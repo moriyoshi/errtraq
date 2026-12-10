@@ -23,6 +23,12 @@ const EXPIRED = `(${T}.expires_at IS NOT NULL AND ${T}.expires_at<=?4)`;
  */
 const INCREMENT = `INSERT INTO ${T} (pk,value,expires_at) VALUES (?1,?2,?3) ON CONFLICT(pk) DO UPDATE SET value=CASE WHEN ${EXPIRED} THEN excluded.value ELSE CAST(CAST(${T}.value AS INTEGER)+CAST(?2 AS INTEGER) AS TEXT) END, expires_at=CASE WHEN ${EXPIRED} THEN excluded.expires_at ELSE ${T}.expires_at END WHERE ${EXPIRED} OR (${VALID_COUNTER} AND abs(CAST(${T}.value AS INTEGER)+CAST(?2 AS INTEGER))<=${MAX_SAFE}) RETURNING value`;
 const PUT = `INSERT INTO ${T} (pk,value,expires_at) VALUES (?1,?2,?3) ON CONFLICT(pk) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at`;
+/**
+ * Compare-and-swap, one statement each (see the `kv-d1` adapter). ?1 key, ?2 new value, ?3 expiry
+ * ms or NULL, ?4 now ms, ?5 expected value.
+ */
+const PUT_IF_VALUE = `UPDATE ${T} SET value=?2, expires_at=?3 WHERE pk=?1 AND value=?5 AND (expires_at IS NULL OR expires_at>?4) RETURNING pk`;
+const PUT_IF_ABSENT = `INSERT INTO ${T} (pk,value,expires_at) VALUES (?1,?2,?3) ON CONFLICT(pk) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at WHERE ${EXPIRED} RETURNING pk`;
 const GET = `SELECT value FROM ${T} WHERE pk=?1 AND (expires_at IS NULL OR expires_at>?2)`;
 const DELETE = `DELETE FROM ${T} WHERE pk=?1`;
 const SWEEP = `DELETE FROM ${T} WHERE pk IN (SELECT pk FROM ${T} WHERE expires_at IS NOT NULL AND expires_at<=?1 ORDER BY expires_at LIMIT ${SWEEP_LIMIT})`;
@@ -52,6 +58,22 @@ export function d1Kv(db: D1Binding, clock?: Clock): KV {
         db.prepare(SWEEP).bind(now),
         db.prepare(PUT).bind(k, value, expires),
       ]);
+    },
+    async putIf(key, expected, value, options) {
+      const k = checkKey(key);
+      if (typeof value !== "string")
+        throw new TypeError("KV value must be a string");
+      if (expected !== null && typeof expected !== "string")
+        throw new TypeError("KV expected value must be a string or null");
+      const now = nowMs(clock);
+      const expires = expiryMs(now, options?.ttlSec);
+      const [, result] = await db.batch([
+        db.prepare(SWEEP).bind(now),
+        expected === null
+          ? db.prepare(PUT_IF_ABSENT).bind(k, value, expires, now)
+          : db.prepare(PUT_IF_VALUE).bind(k, value, expires, now, expected),
+      ]);
+      return (result?.results.length ?? 0) > 0;
     },
     async delete(key) {
       await db.prepare(DELETE).bind(checkKey(key)).all();

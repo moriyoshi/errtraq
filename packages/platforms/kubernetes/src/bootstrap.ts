@@ -26,19 +26,18 @@ export function kvBootstrapVault(kv: KV): Required<BootstrapVault> {
   return {
     async claim(name, candidate) {
       const key = `bootstrap/${name}`;
-      const existing = await kv.get(key);
-      if (existing === null) await kv.put(key, candidate);
+      // Write only over an absent key, so a concurrent claim never overwrites the winner.
+      const created = await kv.putIf(key, null, candidate);
       const value = await kv.get(key);
       if (value === null) throw new Error("Unable to read bootstrap secret");
       return {
         identifier: `kv:${key}`,
         value,
-        ...(existing === null && value === candidate ? { created: true } : {}),
+        ...(created ? { created: true } : {}),
       };
     },
-    // The KV port has no conditional write, so this is read, check, write, read back: a caller that
-    // changed the document between the check and the write can be overwritten (callers hold the
-    // same candidate in practice, so concurrent runs still converge on one document).
+    // Compare-and-swap on the stored document (`KV.putIf`): a writer that changed it after the
+    // check makes the swap refuse, and the winner's document is returned with `replaced: false`.
     async replace(name, expected, candidate) {
       const key = `bootstrap/${name}`;
       const identifier = `kv:${key}`;
@@ -46,10 +45,10 @@ export function kvBootstrapVault(kv: KV): Required<BootstrapVault> {
       if (current === null) throw new Error("Unable to read bootstrap secret");
       if (current !== expected)
         return { identifier, value: current, replaced: false };
-      await kv.put(key, candidate);
+      const replaced = await kv.putIf(key, expected, candidate);
       const value = await kv.get(key);
       if (value === null) throw new Error("Unable to read bootstrap secret");
-      return { identifier, value, replaced: value === candidate };
+      return { identifier, value, replaced };
     },
   };
 }

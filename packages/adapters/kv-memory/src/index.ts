@@ -45,6 +45,17 @@ export class MemoryKV implements KV {
         : { expiresAt: Date.parse(this.clock.now()) + options.ttlSec * 1000 }),
     });
   }
+  async putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ) {
+    // Synchronous between the read and the write, so it is atomic on the event loop.
+    if ((this.current(key)?.value ?? null) !== expected) return false;
+    await this.put(key, value, options);
+    return true;
+  }
   async delete(key: string) {
     this.rows.delete(key);
   }

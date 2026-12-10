@@ -79,6 +79,11 @@ const kv = (() => {
     },
     get: async (key) => m.get(key) ?? null,
     put: async (key, value) => void m.set(key, value),
+    putIf: async (key, expectedValue, value) => {
+      if ((m.get(key) ?? null) !== expectedValue) return false;
+      m.set(key, value);
+      return true;
+    },
     delete: async (key) => void m.delete(key),
   };
 })();

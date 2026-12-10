@@ -811,6 +811,19 @@ export interface KV {
   ): Promise<number>;
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: { ttlSec?: number }): Promise<void>;
+  /**
+   * Compare-and-swap: atomically write `value` only when the key's current value equals
+   * `expected` (`null` matches an absent or TTL-expired key); resolves to whether it wrote. A
+   * refusal is `false`, not an error, and writes nothing. Like `put`, the write replaces the value
+   * and the expiry together (no `ttlSec` makes the key permanent). Required of every KV: an
+   * implementation that cannot do it atomically does not exist, it does not approximate it.
+   */
+  putIf(
+    key: string,
+    expected: string | null,
+    value: string,
+    options?: { ttlSec?: number },
+  ): Promise<boolean>;
   delete(key: string): Promise<void>;
 }
 

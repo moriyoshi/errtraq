@@ -70,8 +70,9 @@ document yourself, and bootstrap again:
 Concurrent bootstrap runs converge on one document. On AWS the swap is atomic: `AWSCURRENT` moves only while it still
 points at the version that held the old document. On Google Cloud it is atomic on the secret's etag: the new DSN is
 added as a new secret version and the secret's `errtraq-bootstrap-version` annotation is pointed at it; the old
-version stays (still holding the old, revoked DSN) and can be destroyed. The KV vaults (Kubernetes, Cloudflare) have no
-conditional write, so they re-read after writing; two runs that race hold the same document anyway. A stack deployed
+version stays (still holding the old, revoked DSN) and can be destroyed. The KV vaults (Kubernetes, Cloudflare) are atomic
+too: the swap is the KV's compare-and-swap write, which refuses when the stored document changed since it was read, and
+the run that lost reports the winner's document. A stack deployed
 before this change needs the extra permissions the modules now grant (`secretsmanager:PutSecretValue` and
 `UpdateSecretVersionStage` on AWS, `secretmanager.secrets.update` on Google Cloud); apply the updated Terraform first,
 or the run fails with a permission error and you can remove the old document as above.
