@@ -1,7 +1,13 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   renderArchiveRunStack,
   renderRunStack,
@@ -10,6 +16,19 @@ import {
   writeRunStack,
   writeSqlRunStack,
 } from "./stack.mjs";
+
+const scratchDirectories = [];
+/** A fresh directory under `.agents-workspace/tmp`, removed after the file's tests. */
+function scratch(prefix) {
+  mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
+  const directory = mkdtempSync(join(resolve(".agents-workspace/tmp"), prefix));
+  scratchDirectories.push(directory);
+  return directory;
+}
+afterAll(() => {
+  for (const directory of scratchDirectories)
+    rmSync(directory, { recursive: true, force: true });
+});
 
 describe("run stack derivation", () => {
   it("reads project, region and operator from the environment only", () => {
@@ -32,10 +51,7 @@ describe("run stack derivation", () => {
     expect(() => renderRunStack({ rateLimit: 0 })).toThrow("rateLimit");
   });
   it("copies the example stacks with .ts specifiers beside the stack", async () => {
-    mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
-    const directory = mkdtempSync(
-      join(resolve(".agents-workspace/tmp"), "g8-stack-"),
-    );
+    const directory = scratch("g8-stack-");
     await writeRunStack(resolve("."), directory);
     expect(readFileSync(join(directory, "gcp-firestore.ts"), "utf8")).toContain(
       'from "./gcp-env.ts"',
@@ -88,10 +104,7 @@ describe("Cloud SQL run stack (run 2)", () => {
     expect(() => renderSqlRunStack({ stackName: "x" })).toThrow("20");
   });
   it("writes the stack beside the env helper", async () => {
-    mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
-    const directory = mkdtempSync(
-      join(resolve(".agents-workspace/tmp"), "g8-sql-stack-"),
-    );
+    const directory = scratch("g8-sql-stack-");
     const file = await writeSqlRunStack(resolve("."), directory, {
       variant: "private-ip",
     });
@@ -104,10 +117,6 @@ describe("Cloud SQL run stack (run 2)", () => {
 
 describe("archive run stack (GCP archive run)", () => {
   afterEach(() => vi.unstubAllEnvs());
-  const scratch = (prefix) => {
-    mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
-    return mkdtempSync(join(resolve(".agents-workspace/tmp"), prefix));
-  };
   /** Write the stack and its example beside it, set the environment, and load it as the generator would. */
   async function load(options) {
     const directory = scratch("ga-stack-");

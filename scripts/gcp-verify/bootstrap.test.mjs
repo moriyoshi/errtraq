@@ -1,11 +1,16 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { bootstrapCommand, runBootstrap } from "./bootstrap.mjs";
 import { PROJECT, REGION } from "./testing.mjs";
 
 describe("bootstrap helper", () => {
+  const scratchDirectories = [];
+  afterAll(() => {
+    for (const directory of scratchDirectories)
+      rmSync(directory, { recursive: true, force: true });
+  });
   it("builds the remote bootstrap command from the outputs", () => {
     const args = bootstrapCommand({
       stackFile: "s.ts",
@@ -21,6 +26,7 @@ describe("bootstrap helper", () => {
   it("passes the token only through the child environment and scrubs the output", async () => {
     mkdirSync(resolve(".agents-workspace/tmp"), { recursive: true });
     const dir = mkdtempSync(join(resolve(".agents-workspace/tmp"), "g8-"));
+    scratchDirectories.push(dir);
     const outputs = join(dir, "o.json");
     writeFileSync(
       outputs,
