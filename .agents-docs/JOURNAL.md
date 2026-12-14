@@ -1523,3 +1523,11 @@ The subnet group must use `local.subnet_ids` because `var.subnet_ids` bypasses t
 ## 2026-12-14 — Managed KV verification scope
 
 The December 2 runs are recorded in [managed KV results](./LTM/managed-kv-and-runs.md#run-results). A14 policy counts predate the December 12 IAM deduplication. Run C held a connection with token refresh for 70 minutes and did not measure subnet address usage (C8). The plan and TODO now distinguish those results from remaining checks.
+
+## 2026-12-15 — Review of the Codex TODO sweep (364bd26)
+
+Claude reviewed 364bd26 and found no defects. Full `pnpm typecheck`, `pnpm lint` and `pnpm test` passed (6323 tests passed, 1684 skipped); the new `packages/ui/e2e/global-setup.test.ts` also runs in the default vitest path. The Playwright UI lane was not run.
+
+* The IAM connect deduplication is sound: the `read`, `write` and `delete` outputs of `rds-iam-access`, `elasticache`(`-iam-access`) and `memorydb`(`-iam-access`) all evaluate to `local.connect_policy`, so collapsing them to `read/primary` changes only Terraform addresses (indexed `capability-*` resources may renumber), not access.
+* `project-delete-subject-{cron,archive}` gate the same way as `project-delete-{generic,archive-*}` (cron only on a function platform without an archive) and skip `secret-binding` adapters.
+* Minor, not fixed: `scripts/infra-roots.mjs` hard-codes the three root names whose bootstrap grant collapses to `store:read`, so a new IAM SQL root needs adding there. Cloudflare cron and archive now receive an `ERRTRAQ_BLOB_R2_SUBJECT_INDEX` binding to the same bucket, which is unused without a subject index (harmless). The isolated bulk fixture runs the whole global setup (four UI builds, fake providers, proxies) for one test, which is slow; a separate project on the shared server would be cheaper.
