@@ -819,15 +819,24 @@ function assertBootstrapScope(name, stack, view) {
       // A password-secret store has no IAM grant: its credential travels as a secret binding.
       // The project id counter is durable KV and lives in the store (`ActiveStore.kv`), so the
       // bootstrap function holds no KV grant.
+      // Capabilities whose descriptor rows name the same policy output (the IAM SQL stores' one
+      // connect policy) are attached once, under the first.
       SECRET_ROLE_ROOTS[name]
         ? []
-        : [
-              "bootstrap-postgres",
-              "postgres-iam-roles",
-              "mysql-iam-roles",
-            ].includes(name)
-          ? ["store:read"] // Both capabilities share one IAM connect policy.
-          : ["store:read", "store:write"],
+        : ["read", "write"]
+            .filter(
+              (capability, index, all) =>
+                all.findIndex(
+                  (other) =>
+                    JSON.stringify(
+                      stack.store.infra.capabilities[other]?.primary,
+                    ) ===
+                    JSON.stringify(
+                      stack.store.infra.capabilities[capability]?.primary,
+                    ),
+                ) === index,
+            )
+            .map((capability) => `store:${capability}`),
     )
   )
     throw new Error(`Incorrect bootstrap grants in ${name}: ${grants}`);
