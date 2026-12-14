@@ -67,7 +67,18 @@ async function uiVariant(directory: string, settings: UiSettings) {
  * real Sentry SDK, and serves the built UI with `vite preview` (same-origin `/api/0` proxy, the
  * production CSP in force). Returns the teardown.
  */
-export default async function globalSetup(): Promise<() => Promise<void>> {
+export default function globalSetup(): Promise<() => Promise<void>> {
+  return startUiHarness("full");
+}
+
+/**
+ * The harness behind `globalSetup`. `plain` stops after the server, the seed and the plain UI:
+ * no single sign-on, GitHub or proxy UIs and no Vite dev server, for a test that needs only an
+ * isolated server.
+ */
+export async function startUiHarness(
+  scope: "full" | "plain",
+): Promise<() => Promise<void>> {
   const tmp = resolve(repo, ".agents-workspace/tmp");
   await mkdir(tmp, { recursive: true });
   const dataDir = await mkdtemp(join(tmp, "ui-e2e-"));
@@ -199,6 +210,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       logLevel: "error",
     });
     process.env.ERRTRAQ_UI_URL = `http://127.0.0.1:${port}`;
+    if (scope === "plain") {
+      process.env.ERRTRAQ_TOKEN = token;
+      return teardown;
+    }
     // The UI with single sign-on against the fake provider, served beside the plain one. The
     // production CSP, rendered with the provider's origin, is in force there too.
     const ssoDir = await uiVariant(join(dataDir, "ui-sso"), {

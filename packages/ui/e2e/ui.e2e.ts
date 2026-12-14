@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import globalSetup from "./global-setup.ts";
+import { startUiHarness } from "./global-setup.ts";
 import { seedBulk } from "./seed.mjs";
 
 const base = () => process.env.ERRTRAQ_UI_URL ?? "";
@@ -24,7 +24,7 @@ const it = test.extend<{ isolatedBulk: undefined }>({
       );
       let teardown: (() => Promise<void>) | undefined;
       try {
-        teardown = await globalSetup();
+        teardown = await startUiHarness("plain");
         await use(undefined);
       } finally {
         try {
