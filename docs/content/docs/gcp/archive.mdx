@@ -91,7 +91,8 @@ curl -sS --fail-with-body -X POST "$URL/management/v1/bootstrap" -H "Authorizati
 * Not covered by the real run: more than one catalog instance at a time, and a catalog with `ingress: "internal"`.
 * Secret values the stack names (the suppression secret and peppers of an erasure stack) must be text, for example
   `openssl rand -base64 32`. Cloud Run reads secrets as UTF-8; a binary payload fails every read with `SecretReadError`,
-  and the services that need it answer 503 until a text version replaces it.
+  and the services that need it answer 503 until a text version replaces it. An ingest delivery can exhaust its retries
+  during that failure; see [dead-letter queues](/docs/runbook/dead-letter-queues#after-a-secret-read-failure) for recovery.
 
 ## What the real run showed
 

@@ -73,67 +73,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const dataDir = await mkdtemp(join(tmp, "ui-e2e-"));
   let output = "";
   let errors = "";
-  const idp: FakeIdp = await startFakeIdp(await freePort());
-  const serverPort = await freePort();
-  const devUiPort = await freePort();
-  // The GitHub sign-in: a fake GitHub, the token issuer's port and signing key, and the origin of
-  // the UI build that signs in through it.
-  const githubSecret = randomBytes(16).toString("hex");
-  const github: FakeGitHub = await startFakeGitHub(
-    await freePort(),
-    githubSecret,
-  );
-  const issuerPort = await freePort();
-  const githubUiPort = await freePort();
-  const issuerUrl = `http://127.0.0.1:${issuerPort}`;
-  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const privateJwk = {
-    ...privateKey.export({ format: "jwk" }),
-    kid: "e2e-issuer",
-    alg: "ES256",
-    use: "sig",
-  };
-  const { d: _private, ...publicJwk } = privateJwk;
-  const issuerKeyFile = join(dataDir, "issuer-signer.jwk");
-  await writeFile(issuerKeyFile, JSON.stringify(privateJwk), { mode: 0o600 });
-  const server: ChildProcess = spawn(
-    process.execPath,
-    [
-      "--experimental-strip-types",
-      "packages/cli/dist/bin.js",
-      "dev",
-      "--stack",
-      "stacks/local-oidc.ts",
-    ],
-    {
-      cwd: repo,
-      env: {
-        ...process.env,
-        ERRTRAQ_DATA_DIR: dataDir,
-        ERRTRAQ_PORT: String(serverPort),
-        ERRTRAQ_HOST: "127.0.0.1",
-        // The key list builds DSNs from this origin, so the settings page shows a real one.
-        ERRTRAQ_PUBLIC_URL: `http://127.0.0.1:${serverPort}`,
-        ERRTRAQ_OIDC_ISSUER: idp.issuer,
-        ERRTRAQ_DEV_UI_ORIGIN: `http://127.0.0.1:${devUiPort}`,
-        ERRTRAQ_E2E_GITHUB_URL: github.url,
-        ERRTRAQ_E2E_GITHUB_SECRET: githubSecret,
-        ERRTRAQ_E2E_GITHUB_UI_ORIGIN: `http://127.0.0.1:${githubUiPort}`,
-        ERRTRAQ_E2E_SEALING_KEY: randomBytes(32).toString("base64url"),
-        ERRTRAQ_E2E_ISSUER_URL: issuerUrl,
-        ERRTRAQ_E2E_ISSUER_PORT: String(issuerPort),
-        ERRTRAQ_E2E_ISSUER_KEY_FILE: issuerKeyFile,
-        ERRTRAQ_E2E_ISSUER_JWKS: JSON.stringify({ keys: [publicJwk] }),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  server.stdout?.setEncoding("utf8").on("data", (c: string) => {
-    output += c;
-  });
-  server.stderr?.setEncoding("utf8").on("data", (c: string) => {
-    errors += c;
-  });
+  let closeIdp: (() => Promise<void>) | undefined;
+  let closeGithub: (() => Promise<void>) | undefined;
+  let childProcess: ChildProcess | undefined;
   let previewServer: Awaited<ReturnType<typeof preview>> | undefined;
   let ssoServer: Awaited<ReturnType<typeof preview>> | undefined;
   let githubUi: Awaited<ReturnType<typeof preview>> | undefined;
@@ -149,17 +91,81 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await devUi?.close();
     await new Promise((r) => (signingProxy ? signingProxy.close(r) : r(0)));
     await new Promise((r) => (gatedProxy ? gatedProxy.close(r) : r(0)));
-    await idp.close();
-    await github.close();
-    if (server.exitCode === null) {
-      const exited = new Promise((r) => server.once("exit", r));
-      server.kill("SIGTERM");
+    await closeIdp?.();
+    await closeGithub?.();
+    if (childProcess && childProcess.exitCode === null) {
+      const exited = new Promise((r) => childProcess?.once("exit", r));
+      childProcess.kill("SIGTERM");
       await Promise.race([exited, new Promise((r) => setTimeout(r, 8000))]);
-      if (server.exitCode === null) server.kill("SIGKILL");
+      if (childProcess.exitCode === null) childProcess.kill("SIGKILL");
     }
     await rm(dataDir, { recursive: true, force: true });
   };
   try {
+    const idp: FakeIdp = await startFakeIdp(await freePort());
+    closeIdp = () => idp.close();
+    const serverPort = await freePort();
+    const devUiPort = await freePort();
+    // The GitHub sign-in: a fake GitHub, the token issuer's port and signing key, and the origin of
+    // the UI build that signs in through it.
+    const githubSecret = randomBytes(16).toString("hex");
+    const github: FakeGitHub = await startFakeGitHub(
+      await freePort(),
+      githubSecret,
+    );
+    closeGithub = () => github.close();
+    const issuerPort = await freePort();
+    const githubUiPort = await freePort();
+    const issuerUrl = `http://127.0.0.1:${issuerPort}`;
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const privateJwk = {
+      ...privateKey.export({ format: "jwk" }),
+      kid: "e2e-issuer",
+      alg: "ES256",
+      use: "sig",
+    };
+    const { d: _private, ...publicJwk } = privateJwk;
+    const issuerKeyFile = join(dataDir, "issuer-signer.jwk");
+    await writeFile(issuerKeyFile, JSON.stringify(privateJwk), { mode: 0o600 });
+    const server: ChildProcess = spawn(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "packages/cli/dist/bin.js",
+        "dev",
+        "--stack",
+        "stacks/local-oidc.ts",
+      ],
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          ERRTRAQ_DATA_DIR: dataDir,
+          ERRTRAQ_PORT: String(serverPort),
+          ERRTRAQ_HOST: "127.0.0.1",
+          // The key list builds DSNs from this origin, so the settings page shows a real one.
+          ERRTRAQ_PUBLIC_URL: `http://127.0.0.1:${serverPort}`,
+          ERRTRAQ_OIDC_ISSUER: idp.issuer,
+          ERRTRAQ_DEV_UI_ORIGIN: `http://127.0.0.1:${devUiPort}`,
+          ERRTRAQ_E2E_GITHUB_URL: github.url,
+          ERRTRAQ_E2E_GITHUB_SECRET: githubSecret,
+          ERRTRAQ_E2E_GITHUB_UI_ORIGIN: `http://127.0.0.1:${githubUiPort}`,
+          ERRTRAQ_E2E_SEALING_KEY: randomBytes(32).toString("base64url"),
+          ERRTRAQ_E2E_ISSUER_URL: issuerUrl,
+          ERRTRAQ_E2E_ISSUER_PORT: String(issuerPort),
+          ERRTRAQ_E2E_ISSUER_KEY_FILE: issuerKeyFile,
+          ERRTRAQ_E2E_ISSUER_JWKS: JSON.stringify({ keys: [publicJwk] }),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    childProcess = server;
+    server.stdout?.setEncoding("utf8").on("data", (c: string) => {
+      output += c;
+    });
+    server.stderr?.setEncoding("utf8").on("data", (c: string) => {
+      errors += c;
+    });
     await until(
       `server startup: ${errors}`,
       async () => output.includes("Listening:") && output.includes("JWT:"),

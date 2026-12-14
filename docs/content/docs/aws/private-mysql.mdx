@@ -33,6 +33,8 @@ store: mysql({
   cannot be signed the connection fails; the adapter never falls back to a stored password.
 - By default IAM mode uses **one database user** for all store capabilities, so SQL privileges, not IAM, control what
   each function can do. `errtraq validate` prints this scope. Set `roleUsers` (below) to give each role a user of its own.
+- The identical IAM connect policy is attached once per function. When upgrading an older generated stack, review the
+  Terraform plan: removing duplicate policies can renumber later `capability-*` policy resources on the same role.
 - `prx-` resource IDs select an RDS Proxy endpoint (and the system CA bundle, since a proxy certificate chains to the
   public Amazon roots). The adapter sets session variables on every pooled connection, and a proxy pins a connection
   that does; MySQL is direct or session-pooled only, so a proxy gives no multiplexing here. Not yet proven.

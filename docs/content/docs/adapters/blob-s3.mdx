@@ -61,8 +61,8 @@ blob: existingS3Blob({
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `bucket` | string or `env(...)` | required | The bucket name. |
-| `region` | string | required | Region the service signs for. |
-| `endpoint` | URL | required | The service's S3 endpoint. |
+| `region` | string, `env(...)` or `variable(...)` | required | Region the service signs for. |
+| `endpoint` | URL, `env(...)` or `variable(...)` | required | The service's S3 endpoint. |
 | `accessKeyId`, `secretAccessKey` | `variable(...)` or runtime `env(...)` | required | The key pair. All given references must be the same kind: variables (secret-store identifiers, read at first use) or `env` references (the values themselves). |
 | `sessionToken` | `variable(...)` or runtime `env(...)` | none | Optional session token, same kind as the others. |
 | `forcePathStyle` | boolean | adapter default | Path-style addressing, for emulators such as winterbaume and for services that need it. |
@@ -72,6 +72,11 @@ blob: existingS3Blob({
 The retention options of `s3Blob` are not accepted, because nothing is provisioned: lifecycle rules are yours to set. The
 module is `local/blob-s3-existing`. The bucket's own access control is the only one: one key pair serves every role, and
 the selection declares the `secret-binding` authorization.
+
+On standalone, runtime `env(...)` references read the key values directly from the process environment. With
+`variable(...)`, each stack variable instead names an environment variable holding the corresponding secret.
+The endpoint and region also accept runtime environment or stack variable references on platforms that support
+config references. Their resolved values must be a valid HTTP(S) endpoint and a non-empty region.
 
 ## Capabilities and limits
 

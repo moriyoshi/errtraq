@@ -205,7 +205,9 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
     const stack = await direct(false);
     expect(only(grants(stack), "blob:")).toEqual([
       "blob:delete:primary",
+      "blob:delete:subject-index",
       "blob:list:primary",
+      "blob:list:subject-index",
       "blob:read:primary",
       "blob:write:primary",
     ]);
@@ -217,7 +219,9 @@ describe("cron role: AWS Lambda with DynamoDB", () => {
     expect(blob).toEqual([
       "blob:delete:cron",
       "blob:delete:primary",
+      "blob:delete:subject-index",
       "blob:list:primary",
+      "blob:list:subject-index",
       "blob:read:cron",
       "blob:read:primary",
       "blob:write:cron",
@@ -310,7 +314,9 @@ describe("cron role: Cloud Run with GCS", () => {
     expect(cron).toEqual([
       "blob:delete:cron",
       "blob:delete:primary",
+      "blob:delete:subject-index",
       "blob:list:primary",
+      "blob:list:subject-index",
       "blob:read:cron",
       "blob:read:primary",
       "blob:write:cron",

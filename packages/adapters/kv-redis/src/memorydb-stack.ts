@@ -142,9 +142,11 @@ const manifest: AdapterManifest = {
   },
 };
 const policyCapabilities = {
+  // IAM only permits connecting; the user's ACL distinguishes commands. Every module capability
+  // has the same policy, so one reference avoids duplicate attachments.
   read: { primary: out("policies", "read", "primary") },
-  write: { primary: out("policies", "write", "primary") },
-  delete: { primary: out("policies", "delete", "primary") },
+  write: { primary: out("policies", "read", "primary") },
+  delete: { primary: out("policies", "read", "primary") },
 };
 
 /**

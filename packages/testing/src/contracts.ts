@@ -2808,6 +2808,8 @@ export function queueContract(
 }
 
 export interface BlobContractOptions extends ContractOptions {
+  /** Put valid test keys under this allowed prefix when the adapter restricts its key space. */
+  keyPrefix?: string;
   /**
    * The service rejects object keys outside a small ASCII set (Supabase Storage: no non-ASCII
    * characters, `%`, `~` or `#`), so the case that orders non-ASCII keys cannot run. errtraq's own
@@ -2819,6 +2821,7 @@ export function blobStoreContract(
   factory: Factory<BlobStore>,
   options: BlobContractOptions = {},
 ): void {
+  const key = (suffix: string) => `${options.keyPrefix ?? ""}${suffix}`;
   describe("BlobStore contract", () => {
     it("rejects nonportable object keys on every key operation", async () => {
       const b = await factory();
@@ -2846,51 +2849,53 @@ export function blobStoreContract(
       const b = await factory();
       const first = new TextEncoder().encode("first");
       const second = new TextEncoder().encode("second");
-      await b.put("p/a", first, {
+      await b.put(key("p/a"), first, {
         contentType: "text/plain",
         size: first.length,
       });
-      await b.put("p/b", stream(second), { size: second.length });
+      await b.put(key("p/b"), stream(second), { size: second.length });
       // A service may append parameters to the stored type (Supabase Storage adds `; charset=UTF-8`).
-      const head = await b.head("p/a");
+      const head = await b.head(key("p/a"));
       expect(head).toMatchObject({ size: 5 });
       expect(head?.contentType?.split(";")[0]?.trim()).toBe("text/plain");
-      const one = await b.get("p/a"),
-        two = await b.get("p/b");
+      const one = await b.get(key("p/a")),
+        two = await b.get(key("p/b"));
       if (!one || !two) throw new Error("Missing blob");
       expect(await bytes(one)).toEqual(first);
       expect(await bytes(two)).toEqual(second);
-      await b.delete("p/a");
-      await b.delete("p/a");
-      expect(await b.get("p/a")).toBeNull();
-      expect(await b.head("p/a")).toBeNull();
-      expect(await b.get("missing")).toBeNull();
+      await b.delete(key("p/a"));
+      await b.delete(key("p/a"));
+      expect(await b.get(key("p/a"))).toBeNull();
+      expect(await b.head(key("p/a"))).toBeNull();
+      expect(await b.get(key("missing"))).toBeNull();
     });
     it("overwrites an existing blob and its metadata", async () => {
       const b = await factory();
-      await b.put("key", new TextEncoder().encode("old"), {
+      await b.put(key("key"), new TextEncoder().encode("old"), {
         contentType: "text/plain",
       });
       const replacement = new TextEncoder().encode("new value");
-      await b.put("key", replacement, {
+      await b.put(key("key"), replacement, {
         contentType: "application/json",
         size: replacement.length,
       });
-      expect(await b.head("key")).toMatchObject({
+      expect(await b.head(key("key"))).toMatchObject({
         size: replacement.length,
         contentType: "application/json",
       });
-      const body = await b.get("key");
+      const body = await b.get(key("key"));
       if (!body) throw new Error("Missing blob");
       expect(await bytes(body)).toEqual(replacement);
     });
     it("reads byte ranges", async () => {
       const b = await factory();
-      await b.put("range", new TextEncoder().encode("abcdef"));
-      const part = await b.get("range", { range: { offset: 2, length: 3 } });
+      await b.put(key("range"), new TextEncoder().encode("abcdef"));
+      const part = await b.get(key("range"), {
+        range: { offset: 2, length: 3 },
+      });
       if (!part) throw new Error("Missing blob");
       expect(new TextDecoder().decode(await bytes(part))).toBe("cde");
-      const tail = await b.get("range", { range: { offset: 4 } });
+      const tail = await b.get(key("range"), { range: { offset: 4 } });
       if (!tail) throw new Error("Missing blob");
       expect(new TextDecoder().decode(await bytes(tail))).toBe("ef");
     });
@@ -2898,31 +2903,31 @@ export function blobStoreContract(
       "orders non-ASCII keys by UTF-8 bytes",
       async () => {
         const b = await factory();
-        for (const key of ["p/😀", "p/～", "p/a"])
-          await b.put(key, new Uint8Array());
-        const rows = await collect((cursor) => b.list("p/", cursor, 1));
-        expect(rows).toEqual(["p/a", "p/～", "p/😀"]);
+        for (const suffix of ["p/😀", "p/～", "p/a"])
+          await b.put(key(suffix), new Uint8Array());
+        const rows = await collect((cursor) => b.list(key("p/"), cursor, 1));
+        expect(rows).toEqual(["p/a", "p/～", "p/😀"].map(key));
       },
     );
     it("rejects malformed cursors and invalid limits", async () => {
       const b = await factory();
-      await expect(b.list("p/", "abc" as Cursor, 1)).rejects.toBeInstanceOf(
-        InvalidCursorError,
-      );
+      await expect(
+        b.list(key("p/"), "abc" as Cursor, 1),
+      ).rejects.toBeInstanceOf(InvalidCursorError);
       for (const limit of [0, -1, 1.5, 10001])
-        await expect(b.list("p/", undefined, limit)).rejects.toBeInstanceOf(
-          InvalidCursorError,
-        );
+        await expect(
+          b.list(key("p/"), undefined, limit),
+        ).rejects.toBeInstanceOf(InvalidCursorError);
     });
     it("lists a prefix across all pages without duplicates", async () => {
       const b = await factory();
-      for (const key of ["p/3", "p/1", "p/2", "p/4", "other"])
-        await b.put(key, new Uint8Array());
-      const firstPage = await b.list("p/", undefined, 2);
+      for (const suffix of ["p/3", "p/1", "p/2", "p/4", "other"])
+        await b.put(key(suffix), new Uint8Array());
+      const firstPage = await b.list(key("p/"), undefined, 2);
       expect(firstPage.items.length).toBeLessThanOrEqual(2);
       expect(firstPage.nextCursor).not.toBeNull();
-      const keys = await collect((cursor) => b.list("p/", cursor, 2));
-      expect(keys).toEqual(["p/1", "p/2", "p/3", "p/4"]);
+      const keys = await collect((cursor) => b.list(key("p/"), cursor, 2));
+      expect(keys).toEqual(["p/1", "p/2", "p/3", "p/4"].map(key));
     });
   });
 }

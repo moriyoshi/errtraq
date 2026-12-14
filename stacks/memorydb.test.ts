@@ -54,6 +54,16 @@ const functionsOf = (json: ReturnType<typeof root>["json"]) =>
   );
 
 describe("MemoryDB KV example stacks", () => {
+  it.each([created, existing, roleUsers])(
+    "attaches one connect policy per KV-holding function",
+    (stack) => {
+      const { json } = root(stack);
+      for (const fn of functionsOf(json).filter((f) =>
+        f.policies.some(policyOf),
+      ))
+        expect(fn.policies.filter(policyOf)).toHaveLength(1);
+    },
+  );
   it("validates the created cluster and the existing endpoint on Lambda", () => {
     expect(messages(created)).toEqual([]);
     expect(messages(existing)).toEqual([]);

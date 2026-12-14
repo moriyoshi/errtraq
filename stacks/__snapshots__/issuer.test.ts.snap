@@ -139,6 +139,8 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.blob.policies[\\"list\\"][\\"subject-index\\"]}",
+            "\${module.blob.policies[\\"delete\\"][\\"subject-index\\"]}",
             "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",
@@ -437,7 +439,8 @@ exports[`the issuer role on cloudflare > renders the issuer settings and the sig
             "ERRTRAQ_QUEUE_SHARED": "\${module.queue.queues[\\"shared\\"][\\"name\\"]}"
           },
           "r2": {
-            "ERRTRAQ_BLOB_R2": "\${module.blob.bucket_name}"
+            "ERRTRAQ_BLOB_R2": "\${module.blob.bucket_name}",
+            "ERRTRAQ_BLOB_R2_SUBJECT_INDEX": "\${module.blob.bucket_name}"
           },
           "roles": [
             "cron"
@@ -795,6 +798,8 @@ exports[`the issuer role on gcp > renders the issuer settings and the signer wir
             "\${module.store.policies[\\"write\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"metadata-delete\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.blob.policies[\\"list\\"][\\"subject-index\\"]}",
+            "\${module.blob.policies[\\"delete\\"][\\"subject-index\\"]}",
             "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",

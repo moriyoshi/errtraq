@@ -1,3 +1,4 @@
+import { describe } from "vitest";
 import {
   activeStoreContract,
   archiveStoreContract,
@@ -23,6 +24,9 @@ activeStoreContract(() => new MemoryActiveStore(ttlClock, "ttl"), {
   advance: (ms) => ttlClock.advance(ms),
 });
 blobStoreContract(() => new MemoryBlobStore());
+describe("BlobStore contract with a scoped prefix", () => {
+  blobStoreContract(() => new MemoryBlobStore(), { keyPrefix: "payloads/" });
+});
 const clock = new FakeClock();
 kvContract(() => new MemoryKV(clock), {
   clock,

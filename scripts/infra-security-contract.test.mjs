@@ -318,6 +318,14 @@ describe("MemoryDB contract", () => {
   it("holds for the module", () => {
     expect(memorydbContract("infra/modules/aws/memorydb")).toEqual([]);
   });
+  it("flags a different engine or a subnet group bypassing the created VPC", () => {
+    expect(
+      mutated('engine                   = "valkey"', 'engine = "redis"'),
+    ).toEqual(["the cluster must use Valkey"]);
+    expect(
+      mutated("subnet_ids  = local.subnet_ids", "subnet_ids = var.subnet_ids"),
+    ).toEqual(["the subnet group must use the selected network's subnets"]);
+  });
   it("flags an open or widened ingress", () => {
     expect(
       mutated(

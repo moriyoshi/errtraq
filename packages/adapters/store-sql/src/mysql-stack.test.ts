@@ -126,6 +126,13 @@ describe("RDS and Aurora MySQL IAM selection", () => {
     expect(iam.infra.bindings.some((b) => b.kind === "secret")).toBe(false);
     const view = deriveDeployment(resolveStack(stack));
     for (const fn of view.functions.filter((item) =>
+      item.policies.some((grant) => grant.selection === "store"),
+    ))
+      expect(
+        fn.policies.filter((grant) => grant.selection === "store"),
+        fn.id,
+      ).toHaveLength(1);
+    for (const fn of view.functions.filter((item) =>
       item.roles.some((role) => ["ingest", "api", "record"].includes(role)),
     ))
       expect(

@@ -1469,3 +1469,57 @@ Scratch benchmark (deleted) on MySQL 8.4 in Docker (tmpfs, `--innodb-flush-log-a
 * With the purpose, the archive role's primary blob rows are `read`, `delete`, `list` (overflow payloads, the purge's prefix sweeps) and it holds no primary `write`; the purpose carries `read`, `write`, `delete`, `list` (manifest put, get, housekeeping list and delete, project purge). Features `archive-overflow-purpose` / `-shared` mirror `cron-blob-purpose` / `-shared` but also require an archive.
 * The `cron` role without an archive gets no grant on the purpose: giving it `list` and `delete` there pushed the per-topic cron inline policy to 8654 of 10240 characters (the test keeps 20 % free). Instead `projectBlobPrefixes(projectId, { archive })` drops the `archive-overflow/` prefixes when the stack has no archive (no archive worker ever wrote them). The `erasure/<project>/` prefix is still listed unconditionally, so a stack with no `subjectIndex` on the cron host lists a prefix its role cannot list on S3 (existing behaviour, not changed here; see TODO).
 * Rollout order: code first, then infrastructure, or both in one apply. New code on old IAM works (the old primary grant still covers the prefix). New IAM under old code breaks only the old `project-delete` on the cron role of a stack without an archive (it lists `archive-overflow/`, now denied) until the new code lands; archive stacks are unaffected because the archive role holds the new purpose in the same apply. GCS is not narrowed for ingest and the consumer: primary stays bucket-wide there.
+
+## 2026-12-12 — TODO sweep review
+
+* The M5b project cursor follow-up was stale: the cron job enables `persistCursor`, and `runBundleCleanup` stores its position at `cron/bundle-cleanup-cursor`. The non-persistent rotating window remains available to other callers.
+* Release deploy creation still reads and rewrites one blob. Concurrent writers can lose deploys or bypass the cap; a cross-process atomic contract and migration are needed, so the source TODO remains open.
+* The UI bulk-seed test still writes 150 events to the shared server. Resolving its issue would not remove the events or statistics; isolation needs a separate project or server fixture, so the follow-up remains open.
+* Project deletion always sweeps `erasure/`, including files left after a subject index is disabled. Its host now gets scoped list and delete on the `subject-index` blob purpose regardless of current index configuration; the separate subject-index file purge still requires the subject runtime and lease. The AWS policy change has not been verified on a real account.
+
+## 2026-12-12 — Archive TODO reconciliation
+
+* The Lakekeeper and S3 Tables append spikes and the deletion-vector reader investigation were already completed; the native Workers archive was subsequently exercised on Cloudflare. Closed the corresponding stale TODOs, while retaining the separate DuckDB v3 physical-erasure and real-cloud checks. Corrected stale planning language in ARCHITECTURE.md that still said Lakekeeper testing and subject erasure were unavailable.
+* Removing `subjectIndex` before project deletion still skips the separate subject-index file and marker cleanup; the new unconditional permission only covers the `erasure/` file-list sweep. An existing bucket's operator-provided credentials must allow that sweep.
+* The UI virtualization test now starts an isolated local server for its 150-event seed, restores the worker environment and tears the server down; a following test checks that the shared project has no bulk issue. Direct emulator configurations keep their existing server behavior, while the standard emulator runners do not select this test. The shared setup can leave an early-started fake provider running if initialization fails before its teardown is established; this pre-existing startup limitation also applies to the fixture.
+* The full infrastructure mutation inventory passed in four disjoint `INFRA_MUTATE_ID` groups: 676 module and 140 generated-root mutations detected (816 total). Each run used its own temporary directory.
+
+## 2026-12-12 — UI setup early failure cleanup
+
+The UI e2e setup registers teardown before starting its fake identity providers and records each resource as it starts. If later startup fails, it now closes the providers already started and removes the run's temporary directory. A regression test injects a GitHub-provider startup failure after the identity provider starts.
+
+## 2026-12-12 — Scoped blob contract for existing S3
+
+`blobStoreContract` accepts an optional key prefix for valid keys, while keeping invalid-key tests unchanged. The default in-memory suite exercises both unscoped and prefixed forms; the winterbaume lane runs the full contract on `existingS3Blob` through `create()` with secret-source credentials under `payloads/`. The broader existing-S3 follow-up remains open for standalone configuration and real services.
+
+## 2026-12-12 — Standalone secret values for existing S3
+
+Standalone declares external value-secret delivery: `constructStack` already resolves runtime environment references into adapter bindings, and standalone has no Terraform output. `existingS3Blob` can therefore take `env(...)` for the key pair without an extra layer of environment variable names. A test validates the stack, checks missing-value failure and signs an S3 request with the delivered credentials; it also verifies that Terraform generation is not applicable. The endpoint and region remain literals and real-service tests remain open.
+
+## 2026-12-12 — Existing S3 endpoint and region references
+
+`existingS3Blob` accepts runtime environment and stack variable references for its endpoint and region, while `s3Blob` keeps its existing configuration contract. The S3 runtime checks resolved values before constructing the client, including rejecting non-strings and invalid endpoints. Tests cover standalone resolution and a deployed AWS plan through its generated config bindings and a signed request. Real-service verification remains open.
+
+## 2026-12-12 — Dead-letter recovery after a secret failure
+
+The dead-letter runbook now describes the Cloud Run archive run's invalid UTF-8 secret failure and recovery. Replaying an ingest claim requires its staged envelope; the recovery job may already have processed it, or the default 14-day lifecycle may have removed it. A missing envelope cannot be reconstructed by replay. The original real-run message was not replayed; this closes the documentation alternative only.
+
+## 2026-12-12 — Cloud Run archive status reconciliation
+
+The old G-archive TODO and ARCHITECTURE.md still said the Cloud Run archive was unavailable and Lambda had a separate worker composition. M7g2 shipped the archive, the 2026-12-06 real-project run exercised it, and Lambda adopted `composeRoleWorkers` in 9f84742. Updated those entries; an archive stack in the GCP emulator lane remains open.
+
+## 2026-12-12 — Cloudflare and Kubernetes status reconciliation
+
+The same architecture review corrected two other stale status descriptions: Cloudflare run 1 completed the M6k0 probe and runbook section 11, and the Helm chart automatically makes the bootstrap Job an ordinary Job on fresh installs with quick-start subcharts (upgrades use the hook). Their remaining limitations stay in TODO and the runbooks.
+
+## 2026-12-12 — Deduplicate IAM connect policies
+
+ElastiCache, MemoryDB and the RDS IAM SQL selections exposed separate read, write and delete policy references even though the corresponding Terraform module outputs contain the same connect-only document. The selections now use one reference for those capabilities; `deriveAccess` still records each capability and deployment deduplicates the common reference. Per-role policy outputs remain unchanged. Existing Lambda roots may renumber indexed `capability-*` resources when regenerated, so operators should review the Terraform plan.
+
+## 2026-12-13 — MemoryDB source contract
+
+The subnet group must use `local.subnet_ids` because `var.subnet_ids` bypasses the created network. The source check scopes this assignment to the subnet group and the Valkey engine to the cluster. Both targeted mutations now fail both checks (Terraform and source).
+
+## 2026-12-14 — Managed KV verification scope
+
+The December 2 runs are recorded in [managed KV results](./LTM/managed-kv-and-runs.md#run-results). A14 policy counts predate the December 12 IAM deduplication. Run C held a connection with token refresh for 70 minutes and did not measure subnet address usage (C8). The plan and TODO now distinguish those results from remaining checks.

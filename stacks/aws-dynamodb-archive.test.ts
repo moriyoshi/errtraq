@@ -312,7 +312,9 @@ describe("DynamoDB stack with the S3 Tables archive (M4i)", () => {
       expect(validateStack(stack)).toEqual([]);
       expect(blobGrants(stack, "archive")).toEqual([
         "delete:primary",
+        "delete:subject-index",
         "list:primary",
+        "list:subject-index",
         "read:primary",
         "write:primary",
       ]);

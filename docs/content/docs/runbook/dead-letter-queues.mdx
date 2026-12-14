@@ -70,3 +70,22 @@ IAM of the deployment):
 
 Replay moves messages one platform queue at a time. The notifications DLQ holds notifications the channels refused or
 timed out on: replaying it sends them again, so an alert may arrive twice if the first attempt got through.
+
+## After a secret read failure
+
+A consumer that cannot read a secret needed for subject indexing or suppression retries the delivery. If the failure
+lasts through the queue's retry budget, the message can reach the ingest DLQ. On Cloud Run, for example, a Secret Manager
+version containing binary data that is not UTF-8 can cause `SecretReadError`; the real archive run observed this with an
+ingest envelope. Check the service logs and restore access to a valid secret before replaying. For subject-index secrets,
+preserve the configured keys and follow the [erasure runbook](/docs/runbook/erasure-requests) when rotating them.
+
+Use `--queue ingest` to identify the physical queue and dry-run the replay, then add `--execute` when ready. In shared
+mode this moves messages from the shared DLQ, which may contain other topics too; inspect the reported queue and investigate
+other failures before replaying. A successful replay means the source queue accepted the message, not that processing
+finished. Check the consumer logs and the affected event afterwards.
+
+An ingest message points to a staged envelope in blob storage. The staged-recovery job may already have re-enqueued it
+and a consumer processed it, or retention may have removed it: raw envelopes expire after 14 days by default,
+independently of the DLQ.
+If the staged envelope is missing, replay cannot recreate the event; the consumer retries a normal delivery for a limited
+number of attempts, logs `Staged envelope is missing`, and acknowledges it. See [orphaned blobs and expiry](/docs/runbook/orphaned-blobs).

@@ -1959,6 +1959,24 @@ describe("infrastructure model", () => {
         .map(
           (grant) => `${grant.selection}.${grant.capability}.${grant.purpose}`,
         );
+    it("grants the purge host erasure prefix listing and deletion even without a subject index", () => {
+      for (const archive of [false, true]) {
+        const v = withSubjectIndex(archive ? withArchive(stack()) : stack());
+        delete v.subjectIndex;
+        expect(validateStack(v)).toEqual([]);
+        const host = archive ? "archive" : "cron";
+        expect(grantsOf(v, host)).toEqual(
+          expect.arrayContaining([
+            "blob.list.subject-index",
+            "blob.delete.subject-index",
+          ]),
+        );
+        expect(grantsOf(v, host)).not.toContain("blob.write.subject-index");
+        expect(grantsOf(v, archive ? "cron" : "api")).not.toContain(
+          "blob.list.subject-index",
+        );
+      }
+    });
     it("grants suppression KV and the subject index blobs only with a subject index", () => {
       const without = stack();
       expect(grantsOf(without, "api")).not.toContain("kv.write.primary");

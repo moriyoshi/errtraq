@@ -902,7 +902,7 @@ for(const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{if(stopping){if
     // D6: an archive-iceberg stack runs the whole pipeline in this one process, so the image
     // carries the DuckDB native binding (external to the bundle). The `iceberg` and `httpfs`
     // extensions are installed by DuckDB at first start (engine.extensionMode runtime-install,
-    // needs egress); baking them is the AWS image recipe (TODO(M4i)).
+    // needs egress); the AWS image recipe bakes them in.
     const duckdbLayer =
       stack.archive?.manifest.id === "archive-iceberg"
         ? `# DuckDB native binding for the archive engine (external to the bundle).\nRUN npm install --prefix /app --omit=dev --no-audit --no-fund --no-package-lock @duckdb/node-api@${DUCKDB_NODE_API_VERSION} && chown -R node:node /app\n`

@@ -429,6 +429,13 @@ export function memorydbContract(directory) {
   const cluster = text.match(
     /resource "aws_memorydb_cluster" "this" \{([\s\S]*?)\n\}/,
   )?.[1];
+  if (!/^\s*engine\s*=\s*"valkey"\s*$/m.test(cluster ?? ""))
+    violations.push("the cluster must use Valkey");
+  const subnetGroup = text.match(
+    /resource "aws_memorydb_subnet_group" "this" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!/^\s*subnet_ids\s*=\s*local\.subnet_ids\s*$/m.test(subnetGroup ?? ""))
+    violations.push("the subnet group must use the selected network's subnets");
   if (!cluster || !/acl_name\s*=\s*aws_memorydb_acl\.this\.name/.test(cluster))
     violations.push("the cluster must use the module's ACL");
   if (!cluster || !/tls_enabled\s*=\s*true/.test(cluster))

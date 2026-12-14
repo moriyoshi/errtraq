@@ -92,7 +92,8 @@ locals {
   # the staging prefix was dropped with write-ahead staging (D5). `cron/` holds the cron jobs' state
   # blobs (the `bundle-cleanup` cursor) under the `cron` purpose.
   # `subject-index/` (the Parquet subject index) and `erasure/` (the erasure ledger's file lists)
-  # are a purpose of their own: only the roles of the erasure design receive its policies.
+  # are a purpose of their own: erasure roles receive its policies, and the project purge host
+  # receives list and delete even when the subject index is disabled.
   # The `cron` purpose is the `bundle-cleanup` cursor alone (`cron/`), so the cron role holds its blob
   # write there and nowhere else; `cron/` is not part of the primary purpose.
   prefixes = {

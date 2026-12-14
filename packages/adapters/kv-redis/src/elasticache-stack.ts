@@ -135,9 +135,11 @@ const manifest: AdapterManifest = {
   },
 };
 const policyCapabilities = {
+  // All three module outputs are the same IAM Connect policy; the cache user's ACL enforces the
+  // command split. Reuse one output so deployment attaches it only once per function.
   read: { primary: out("policies", "read", "primary") },
-  write: { primary: out("policies", "write", "primary") },
-  delete: { primary: out("policies", "delete", "primary") },
+  write: { primary: out("policies", "read", "primary") },
+  delete: { primary: out("policies", "read", "primary") },
 };
 
 /**

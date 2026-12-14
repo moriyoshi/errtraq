@@ -40,7 +40,6 @@ exports[`the durable KV group on AWS (ElastiCache plus DynamoDB) > matches the g
       ],
       "policies": [
         "\${module.kv.policies["read"]["primary"]}",
-        "\${module.kv.policies["write"]["primary"]}",
         "\${module.durable_kv.policies["read"]["primary"]}",
       ],
       "roles": [
@@ -71,7 +70,6 @@ exports[`the durable KV group on AWS (ElastiCache plus DynamoDB) > matches the g
       ],
       "policies": [
         "\${module.kv.policies["read"]["primary"]}",
-        "\${module.kv.policies["write"]["primary"]}",
       ],
       "roles": [
         "ingest",

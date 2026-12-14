@@ -674,7 +674,10 @@ export function create({
   };
   const region =
     config.region ?? value("AWS_REGION") ?? value("AWS_DEFAULT_REGION");
-  if (!region) throw new Error("Missing S3 region (AWS_REGION)");
+  if (typeof region !== "string" || !region)
+    throw new Error("Missing or invalid S3 region (AWS_REGION)");
+  if (config.endpoint !== undefined && typeof config.endpoint !== "string")
+    throw new Error("Invalid S3 endpoint");
   return new S3BlobStore({
     bucket,
     region,

@@ -91,6 +91,9 @@ kv: elasticacheKv({ // or memorydbKv
 - Every function that holds the KV gets `elasticache:Connect` or `memorydb:Connect` on exactly two ARNs, the cache or
   cluster and the user. IAM does not separate reads, writes and deletes: the user's ACL is the limit (see per-role users
   below).
+- Each function attaches that connect policy once even when it needs several KV capabilities. When upgrading a stack
+  generated before this change, review the Terraform plan: removing duplicate policies can also renumber later
+  `capability-*` policy resources on the same role.
 - The function's endpoint, cache or cluster name and user arrive as the environment variables `ERRTRAQ_KV_REDIS_HOST`,
   `ERRTRAQ_KV_REDIS_PORT`, `ERRTRAQ_KV_REDIS_CACHE_NAME` and `ERRTRAQ_KV_REDIS_USER`. The runtime signs a token with the
   function's own role credentials (a SigV4 presign for `elasticache`, or for `memorydb` with no `ResourceType`),

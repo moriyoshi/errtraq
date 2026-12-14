@@ -160,6 +160,8 @@ exports[`aws-dynamodb-alb-ui > passes the listener rule to the module and surfac
             "\${module.store.policies["bundle-cleanup"]["primary"]}",
             "\${module.store.policies["read"]["primary"]}",
             "\${module.blob.policies["delete"]["primary"]}",
+            "\${module.blob.policies["list"]["subject-index"]}",
+            "\${module.blob.policies["delete"]["subject-index"]}",
             "\${module.store.policies["project-purge"]["primary"]}",
             "\${module.blob.policies["read"]["cron"]}",
             "\${module.blob.policies["write"]["cron"]}",

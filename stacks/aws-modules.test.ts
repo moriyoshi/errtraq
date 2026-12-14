@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  deriveAccess,
   deriveDeployment,
   isOutputRef,
   type OutputType,
@@ -61,17 +62,24 @@ const postgresStack = resolveStack({
   }),
 });
 describe("AWS module descriptor contracts", () => {
-  it("delivers the shared RDS write policy once per function", () => {
+  it("delivers the shared RDS connect policy once while retaining read and write grants", () => {
     const api = deriveDeployment(postgresStack).functions.find(
       (fn) => fn.id === "api",
     );
-    const write =
+    const connect =
       api?.policies.filter(
         (grant) =>
           grant.selection === "store" &&
-          grant.policyOutput?.path?.join("/") === "write/primary",
+          grant.policyOutput?.path?.join("/") === "read/primary",
       ) ?? [];
-    expect(write).toHaveLength(1);
+    expect(connect).toHaveLength(1);
+    expect(
+      deriveAccess(postgresStack)
+        .grants.filter(
+          (grant) => grant.functionId === "api" && grant.selection === "store",
+        )
+        .map((grant) => grant.capability),
+    ).toEqual(expect.arrayContaining(["read", "write"]));
   });
   for (const selectedStack of [stack, perTopic, postgresStack]) {
     const view = deriveDeployment(selectedStack);

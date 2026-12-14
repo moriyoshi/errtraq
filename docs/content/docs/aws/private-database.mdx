@@ -30,6 +30,8 @@ store: postgres({
   allow only `rds-db:connect` for that user, so SQL privileges, not IAM, control what each function can do. Any
   function holding the connect grant inherits the privileges of that user. `errtraq validate` prints this scope.
   Set `roleUsers` (below) to give each role a user of its own.
+- The identical IAM connect policy is attached once per function. When upgrading an older generated stack, review the
+  Terraform plan: removing duplicate policies can renumber later `capability-*` policy resources on the same role.
 
 ## One database user per role (`roleUsers`)
 

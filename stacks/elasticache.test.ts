@@ -1,4 +1,5 @@
 import {
+  deriveAccess,
   deriveDeployment,
   output,
   resolveStack,
@@ -57,6 +58,27 @@ const functionsOf = (json: ReturnType<typeof root>["json"]) =>
   );
 
 describe("ElastiCache KV example stacks", () => {
+  it.each([created, existing, roleUsers])(
+    "attaches one connect policy per KV-holding function and retains its capability grants",
+    (stack) => {
+      const { json, view } = root(stack);
+      for (const fn of functionsOf(json).filter((f) =>
+        f.policies.some(policyOf),
+      ))
+        expect(fn.policies.filter(policyOf)).toHaveLength(1);
+      const grants = deriveAccess(stack).grants;
+      expect(
+        view.functions.some((fn) => {
+          const capabilities = grants
+            .filter((g) => g.functionId === fn.id && g.selection === "kv")
+            .map((g) => g.capability);
+          return (
+            capabilities.includes("read") && capabilities.includes("write")
+          );
+        }),
+      ).toBe(true);
+    },
+  );
   it("validates the created cache and the existing endpoint on Lambda", () => {
     expect(messages(created)).toEqual([]);
     expect(messages(existing)).toEqual([]);

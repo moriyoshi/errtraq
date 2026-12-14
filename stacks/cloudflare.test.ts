@@ -74,6 +74,7 @@ describe("the Cloudflare example stack", () => {
     ]);
     expect(names(fn(view, "cron").platformBindings)).toEqual([
       "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_BLOB_R2_SUBJECT_INDEX",
       "ERRTRAQ_QUEUE_SHARED",
       "ERRTRAQ_STORE_D1",
     ]);
@@ -378,6 +379,7 @@ describe("the native archive (M6k5)", () => {
     expect(names(item.platformBindings)).toEqual([
       "ERRTRAQ_ARCHIVE_R2",
       "ERRTRAQ_BLOB_R2",
+      "ERRTRAQ_BLOB_R2_SUBJECT_INDEX",
       "ERRTRAQ_QUEUE_ARCHIVE_PROJECT",
       "ERRTRAQ_STORE_D1",
     ]);

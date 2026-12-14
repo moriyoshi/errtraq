@@ -56,7 +56,7 @@ describe.skipIf(!endpoint)("S3 emulator", () => {
       await bucketRequest(bucket, "DELETE");
     }
   });
-  it("serves an existing bucket selected with existingS3Blob, credentials from a secret source", async () => {
+  async function makeExistingStore() {
     const bucket = `errtraq-${randomUUID().replaceAll("-", "")}`;
     await bucketRequest(bucket, "PUT");
     const selection = existingS3Blob({
@@ -92,12 +92,19 @@ describe.skipIf(!endpoint)("S3 emulator", () => {
         credentials: () => credentials,
       }),
     });
+    return store;
+  }
+  it("serves an existing bucket selected with existingS3Blob, credentials from a secret source", async () => {
+    const store = await makeExistingStore();
     await store.put("payloads/p/a", new TextEncoder().encode("hello"));
     expect(await store.head("payloads/p/a")).toMatchObject({ size: 5 });
     expect((await store.list("payloads/p/")).items).toEqual(["payloads/p/a"]);
     expect(await store.head("payloads/p/missing")).toBeNull();
   });
   blobStoreContract(makeStore);
+  describe("existing S3 bucket selected through create", () => {
+    blobStoreContract(makeExistingStore, { keyPrefix: "payloads/" });
+  });
   // The Parquet subject index over real S3 semantics: whole-object puts, listing and range reads.
   subjectIndexContract(
     "parquet on S3",

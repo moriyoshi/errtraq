@@ -1,9 +1,46 @@
 import { expect, type Page, test } from "@playwright/test";
+import globalSetup from "./global-setup.ts";
 import { seedBulk } from "./seed.mjs";
 
 const base = () => process.env.ERRTRAQ_UI_URL ?? "";
 const token = () => process.env.ERRTRAQ_TOKEN ?? "";
 const issuesUrl = /\/default\/default\/issues(\?.*)?$/;
+
+// Bulk events must not change the shared server's issues or project-wide statistics. Start a
+// separate instance for this test and restore the worker's environment even if the test fails.
+const it = test.extend<{ isolatedBulk: undefined }>({
+  isolatedBulk: [
+    async ({ page: _page }, use, testInfo) => {
+      // The emulator lane supplies its own deployed server and has no global setup. Keep the
+      // virtualization check on that server; its runner owns the deployment's lifecycle.
+      if (!testInfo.config.globalSetup) {
+        await use(undefined);
+        return;
+      }
+      const before = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) =>
+          key.startsWith("ERRTRAQ_"),
+        ),
+      );
+      let teardown: (() => Promise<void>) | undefined;
+      try {
+        teardown = await globalSetup();
+        await use(undefined);
+      } finally {
+        try {
+          await teardown?.();
+        } finally {
+          for (const key of Object.keys(process.env)) {
+            if (key.startsWith("ERRTRAQ_") && !(key in before))
+              delete process.env[key];
+          }
+          Object.assign(process.env, before);
+        }
+      }
+    },
+    { timeout: 120_000 },
+  ],
+});
 
 async function login(page: Page) {
   await page.goto(`${base()}/`);
@@ -962,8 +999,9 @@ test("proxy mode: a session that ended is renewed by one top-level navigation, w
   expect(page.url()).not.toContain("_errtraq_renew");
 });
 
-test("virtualizes a long events list: few rows in the DOM, more pages as it scrolls", async ({
+it("virtualizes a long events list: few rows in the DOM, more pages as it scrolls", async ({
   page,
+  isolatedBulk: _isolatedBulk,
 }) => {
   test.setTimeout(120_000);
   const dsn = process.env.ERRTRAQ_DSN ?? "";
@@ -972,13 +1010,15 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
       `${process.env.ERRTRAQ_API_TARGET}/api/0/projects/default/default/issues/`,
       { headers: { authorization: `Bearer ${token()}` } },
     );
-    const rows = (await response.json()) as { title: string; count: string }[];
+    const rows = (await response.json()) as {
+      title: string;
+      count: string;
+    }[];
     return Number(
       rows.find((r) => r.title.includes("bulk failure"))?.count ?? 0,
     );
   };
-  // Added last on purpose: it changes the issue and event counts the earlier tests assert. A
-  // repeated run adds to the same issue, so the totals are relative to what was there.
+  // Count relative to the initial state so retries cannot assume an empty issue.
   const total = (await bulkCount()) + 150;
   await seedBulk(dsn, 150);
   // Ingest is queued: wait until the consumer has recorded every event.
@@ -1119,4 +1159,17 @@ test("virtualizes a long events list: few rows in the DOM, more pages as it scro
   // Back at the top, the first rows are rendered again.
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(projectRows.first()).toHaveAttribute("aria-rowindex", "2");
+});
+
+test("bulk virtualization leaves the shared project unchanged", async ({
+  page: _page,
+}, testInfo) => {
+  test.skip(!testInfo.config.globalSetup, "The emulator lane owns its server");
+  const response = await fetch(
+    `${process.env.ERRTRAQ_API_TARGET}/api/0/projects/default/default/issues/`,
+    { headers: { authorization: `Bearer ${token()}` } },
+  );
+  expect(response.ok).toBe(true);
+  const rows = (await response.json()) as { title: string }[];
+  expect(rows.some((row) => row.title.includes("bulk failure"))).toBe(false);
 });

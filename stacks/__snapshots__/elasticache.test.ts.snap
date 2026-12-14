@@ -58,7 +58,6 @@ exports[`ElastiCache KV example stacks > matches the generated Terraform of the 
   },
   "kvPolicies": [
     "\${module.kv.policies["read"]["primary"]}",
-    "\${module.kv.policies["write"]["primary"]}",
   ],
 }
 `;

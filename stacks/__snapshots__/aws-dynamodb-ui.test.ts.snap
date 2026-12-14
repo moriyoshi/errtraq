@@ -130,6 +130,8 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
             "\${module.store.policies[\\"bundle-cleanup\\"][\\"primary\\"]}",
             "\${module.store.policies[\\"read\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"delete\\"][\\"primary\\"]}",
+            "\${module.blob.policies[\\"list\\"][\\"subject-index\\"]}",
+            "\${module.blob.policies[\\"delete\\"][\\"subject-index\\"]}",
             "\${module.store.policies[\\"project-purge\\"][\\"primary\\"]}",
             "\${module.blob.policies[\\"read\\"][\\"cron\\"]}",
             "\${module.blob.policies[\\"write\\"][\\"cron\\"]}",

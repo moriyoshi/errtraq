@@ -304,6 +304,8 @@ export const manifest: PlatformManifest = {
   ],
   authorization: "none",
   bindingKinds: ["env", "secret"],
+  // Runtime environment values reach adapters directly and are never emitted as infrastructure.
+  valueSecrets: "external",
   // The process's secret source reads the reference as the name of an environment variable.
   secretReference: {
     pattern: "^[A-Za-z_][A-Za-z0-9_]*$",

@@ -47,10 +47,10 @@ describe("memorydbKv", () => {
       "read",
       "write",
     ]);
-    for (const [capability, rows] of Object.entries(infra.capabilities))
+    for (const rows of Object.values(infra.capabilities))
       expect(rows.primary).toMatchObject({
         name: "policies",
-        path: [capability, "primary"],
+        path: ["read", "primary"],
       });
   });
   it("creates a MemoryDB cluster module with the VPC, and the existing form only the policy", () => {

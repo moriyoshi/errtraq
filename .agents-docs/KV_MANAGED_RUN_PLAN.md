@@ -1,11 +1,13 @@
 # Managed KV real-account runs: plan (KV slice 9)
 
-Status: plan only (2026-12-01). Nothing here has been run against AWS or Google Cloud. The owner reviews and
+The owner ran A through D on 2026-12-02. See the [recorded results](./LTM/managed-kv-and-runs.md#run-results) for actual coverage. C8 and the optional 12-hour check remain open.
+
+For future runs, the owner reviews and
 approves every resource-creating operation, Terraform plan and apply, IAM change and destroy. Agents prepare and
 review; they do not touch the cloud or run an apply. Record results, including inconclusive checks, in a later
 JOURNAL entry; a plan or an offline test is not a run result.
 
-The runs close the `(verify)` items of the managed-KV work: `KV_MANAGED_PLAN.md` section 13, the "Unconfirmed"
+The runs target the `(verify)` items of the managed-KV work: `KV_MANAGED_PLAN.md` section 13, the "Unconfirmed"
 lists of `infra/modules/aws/{elasticache,memorydb,private-network}/README.md` and
 `infra/modules/google/{memorystore,private-network}/README.md`, and the owner-run parts of the KV TODO entries.
 Account, profile, project, region, VPC and resource identifiers stay out of the repository: each run's stack

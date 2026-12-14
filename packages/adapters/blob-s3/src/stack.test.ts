@@ -1,4 +1,7 @@
 import {
+  configReferenceBindingName,
+  constructDeployedPlan,
+  deployedPlan,
   deriveDeployment,
   env,
   out,
@@ -6,9 +9,11 @@ import {
   validateStack,
   variable,
 } from "@moriyoshi/errtraq-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import aws from "../../../../stacks/aws-dynamodb.js";
 import supabase from "../../../../stacks/supabase.js";
 import { generate } from "../../../infra-gen/src/index.js";
+import { create } from "./runtime.js";
 import {
   BLOB_ACCESS_KEY_ID_BINDING,
   configSchema,
@@ -145,5 +150,84 @@ describe("existingS3Blob", () => {
       }),
     );
     expect(files).not.toMatch(/hashicorp\/aws|blob-s3-existing/);
+  });
+  it("delivers existing-bucket endpoint and region references to deployed functions", async () => {
+    const endpoint = env("S3_ENDPOINT");
+    const region = variable("s3_region");
+    const stack = resolveStack({
+      ...Object.fromEntries(Object.entries(aws)),
+      variables: {
+        s3_region: { type: "string", sensitive: false },
+        s3_key_id: { type: "string", sensitive: false },
+        s3_key_secret: { type: "string", sensitive: false },
+      },
+      blob: existingS3Blob({
+        ...options,
+        endpoint,
+        region,
+        accessKeyId: variable("s3_key_id"),
+        secretAccessKey: variable("s3_key_secret"),
+      }),
+    });
+    const view = deriveDeployment(stack);
+    const ingest = view.functions.find((fn) => fn.roles.includes("ingest"));
+    const names = ingest?.envBindings.map((item) => item.binding.name);
+    expect(names).toContain(configReferenceBindingName(endpoint));
+    expect(names).toContain(configReferenceBindingName(region));
+    const result = generate(stack, {
+      outputDirectory: "infra/generated/example",
+      modulesDirectory: "infra/modules",
+      generationEnv: { S3_ENDPOINT: "https://s3.example.test" },
+      artifactPaths: Object.fromEntries(
+        view.functions.map((fn) => [fn.id, `build/${fn.id}.zip`]),
+      ),
+    });
+    expect(result.kind).toBe("terraform");
+    expect(JSON.stringify(result)).toContain(
+      configReferenceBindingName(region),
+    );
+    expect(JSON.stringify(result)).toContain(
+      configReferenceBindingName(endpoint),
+    );
+    const plan = deployedPlan(stack, ingest?.id ?? "missing");
+    const selection = plan.selections.find((item) => item.path === "blob");
+    if (!selection) throw new Error("Missing blob selection");
+    const fetchSpy = vi.fn(
+      async (_url: unknown, _options: RequestInit) =>
+        new Response(null, { status: 204 }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const built = await constructDeployedPlan(
+        { ...plan, selections: [selection] },
+        {
+          [configReferenceBindingName(endpoint)]: "https://s3.example.test",
+          [configReferenceBindingName(region)]: "eu-west-1",
+          ERRTRAQ_BLOB_BUCKET: "example",
+          ERRTRAQ_BLOB_ACCESS_KEY_ID: "key-id-ref",
+          ERRTRAQ_BLOB_SECRET_ACCESS_KEY: "key-secret-ref",
+        },
+        async () => ({ create }),
+        undefined,
+        {
+          read: async (id) =>
+            id === "key-id-ref" ? "deployed-access-key" : "secret-value",
+        },
+      );
+      try {
+        const blob = built.instances.get("blob") as ReturnType<typeof create>;
+        await blob.delete("payloads/project/event");
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+          "s3.example.test",
+        );
+        expect(
+          new Headers(fetchSpy.mock.calls[0]?.[1].headers).get("authorization"),
+        ).toContain("/eu-west-1/s3/aws4_request");
+      } finally {
+        await built.close();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

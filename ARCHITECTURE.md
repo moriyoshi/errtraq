@@ -245,7 +245,10 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
 event payload overflow, sourcemap artifact bundles, and Iceberg data files. One `blob-s3`
 adapter (aws4fetch-based, Workers-safe) covers S3, R2's S3 endpoint, winterbaume and GCS interop;
 `existingS3Blob` selects an existing S3-compatible bucket (Supabase Storage, R2, MinIO) with no Terraform module
-and the key pair as secret bindings (all by identifier or all by value);
+and the key pair as secret bindings (all by identifier or all by value). Standalone resolves runtime
+environment references as secret values directly; it produces no Terraform infrastructure. The existing
+bucket's endpoint and region may also use runtime environment or stack variable references on platforms
+that support config references;
 Supabase Storage takes only a small ASCII key set (no `%`, `#`, `~` or non-ASCII), so the staged-envelope and manifest keys write their timestamp literally (`timestampKeySegment`, `:` kept) instead of percent-encoded, and the archive's overflow manifest key is `archive-overflow/<projectId>/<seq>-<owner>-<attempt>.json` (owner escaped as `_hh` per byte, no `%`); older keys still decode (`manifestProjectId` reads the legacy `<projectId>%2F<seq>` form too);
 `blob-gcs` is the native GCS JSON API adapter (G1); an Azure adapter would be a thin addition (M8).
 Besides `primary`, `blob-s3` and `blob-gcs` declare the `subject-index` purpose (`subject-index/`, `erasure/`) and the
@@ -292,7 +295,7 @@ interface ArchiveStore {
 - Read/write *engine* is a sub-port because no mature pure-JS Iceberg writer exists:
   - `duckdb` engine (default for local + Lambda/Cloud Run): DuckDB iceberg extension attached to the REST catalog for both append and query.
   - No Athena engine: Athena cannot read format-v3 tables. On Cloudflare the catalog's SQL is read-only, so Workers stacks use the **native** engine instead (`archive-iceberg/src/native`, M6k and M6l: a pure-JS committer and reader over the REST catalog and a `BlobStore`; see "Cloudflare Workers platform (M6g)").
-  - **Spike results** (2026-11, see `.agents-docs/M4_ICEBERG_SPIKE_RESEARCH.md`, `DUCKDB_LAMBDA_SPIKE.md`, `S3TABLES_DV_SPIKE.md`): DuckDB 2.0 on S3 Tables creates v3 tables, appends, prunes the batch-id probe, and writes merged deletion vectors that other readers honor. It runs on Lambda (Node 22) best as a container image with the extensions baked in (cold start 1.2 to 2.3 s at 1024 MB; `home_directory` must point at `/tmp`). It cannot set snapshot summary properties, so append idempotency stays with the `archive_batch` column and pre-check. The adapter must set `iceberg_use_metadata_log = false` (a session otherwise does not see its own commits) and retry commit conflicts. Still open: Lakekeeper + winterbaume locally, and the physical-erasure path below.
+  - **Spike results** (2026-11, see `.agents-docs/M4_ICEBERG_SPIKE_RESEARCH.md`, `DUCKDB_LAMBDA_SPIKE.md`, `S3TABLES_DV_SPIKE.md`): DuckDB 2.0 on S3 Tables creates v3 tables, appends, prunes the batch-id probe, and writes merged deletion vectors that other readers honor. It runs on Lambda (Node 22) best as a container image with the extensions baked in (cold start 1.2 to 2.3 s at 1024 MB; `home_directory` must point at `/tmp`). It cannot set snapshot summary properties, so append idempotency stays with the `archive_batch` column and pre-check. The adapter must set `iceberg_use_metadata_log = false` (a session otherwise does not see its own commits) and retry commit conflicts. Lakekeeper with winterbaume was tested locally in `.agents-docs/M4D_LOCAL_ARCHIVE_SPIKE.md`; the physical-erasure limitation is described below.
 - **Federation** (core `EventQueryService`): issues never leave the active store (small, mutable);
   only events are archived. `meta` holds a per-project `archivedThrough` watermark. The active
   store is **always** queried; the archive is queried additionally iff the range starts before
@@ -425,7 +428,9 @@ ACL, through `infra/modules/aws/memorydb` (an `aws_memorydb_cluster` with TLS, a
 IAM user, and `memorydb:Connect` on the cluster and user ARNs) and the policy-only `memorydb-iam-access`. MemoryDB
 acknowledges writes after a Multi-AZ transaction log, so unlike ElastiCache Serverless it keeps data; it bills per
 node-hour (tens of USD a month for one shard with one replica). Its `kvPersistence` is `persistent` (ElastiCache and
-Memorystore declare `volatile`), which is what the durable group checks. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
+Memorystore declare `volatile`), which is what the durable group checks. Their read, write and delete capabilities
+reference one shared IAM connect-policy output; capability grants remain distinct for validation and the user's ACL
+enforces the commands. The `memorystoreKv` selection (`kv-redis/memorystore/stack`, KV
 slice 4) is the GCP counterpart, `gcp-iam` auth on Cloud Run only (it requires `ambient-credentials`, so Lambda,
 Workers and standalone are rejected). Created by the stack on the operator's network (module
 `infra/modules/google/memorystore`: a Private Service Connect service connection policy, omitted when the operator has
@@ -1050,11 +1055,10 @@ request path.
 `write.delete.mode = merge-on-read`, so row deletes are **deletion vectors** (one Puffin
 `deletion-vector-v1` blob per affected data file) instead of file rewrites.
 
-**Finding the subject's rows**: subject erasure is unavailable until M4. The planned independent
-`SubjectIndex` is written inline by the consumer, with Parquet files in blob storage. Archive
-queries use reduced subject-key columns. See `.agents-docs/SUBJECT_INDEX_DESIGN.md`; proving
-completion in the presence of a committed but unindexed event still in the main queue is an M4
-blocker. Dropping a promoted field does not scrub a raw value from the nested payload.
+**Finding the subject's rows**: the independent `SubjectIndex` is written inline by the consumer,
+with Parquet files in blob storage. Archive queries use reduced subject-key columns. See
+`.agents-docs/SUBJECT_INDEX_DESIGN.md`; completion follows the queue drain rule below. Dropping a
+promoted field does not scrub a raw value from the nested payload.
 M4k1 ships the `SubjectReducer` (HMAC-SHA-256, normalization `n1`, `readKeys` for every pepper
 and `writeKey` for the current one) and the `SubjectIndex` contract with an in-memory implementation;
 the Parquet implementation and the consumer's inline append are M4k2.
@@ -1107,15 +1111,14 @@ erasure design must explicitly account for backup retention and operational dele
 every reader, but the bytes remain in the Parquet file and in older snapshots. So an erasure
 request is a two-phase ledger entry (`ErasureRequest` in `MetaRepo`, CAS transitions, exposed
 at `POST/GET /api/0/projects/{org}/{project}/erasure-requests/` — an Errtraq extension, Sentry
-has no equivalent). The state table below describes the planned M4 workflow; it is not a
-currently available endpoint. Completion is gated by the drain rule below (D8), not by a missing proof.
+has no equivalent). Completion is gated by the drain rule below (D8).
 
 | State | Work | Timing |
 |---|---|---|
 | `received` | Persist request; publish selector to `KV` suppression list so the consumer drops still-queued events from that subject with `receivedAt ≤ requestedAt`. | Synchronous |
-| `active-purged` | Under the project's **archive lease** (serializes with the archival worker): first drive any in-flight archive batch to completion so no committing batch is in flight, then use the planned SubjectIndex to identify active event IDs, delete them and their overflow blobs, and repair latest-event pointers without decrementing counts. Completion waits for the drain rule below. | Minutes |
+| `active-purged` | Under the project's **archive lease** (serializes with the archival worker): first drive any in-flight archive batch to completion so no committing batch is in flight, then use the SubjectIndex to identify active event IDs, delete them and their overflow blobs, and repair latest-event pointers without decrementing counts. Completion waits for the drain rule below. | Minutes |
 | `archive-masked` | `archive.deleteWhere` → one snapshot adding DVs; record `maskSnapshotId` and a blob key holding the touched file list (the list can exceed a key-value store's item size). From here no query returns the data. | Minutes |
-| `archive-erased` | `archive.hardErase(files)` rewrites just the touched data files without the deleted rows (cheap: files are one project-batch each), then `expireSnapshots` once the pre-rewrite snapshots age past the table's max snapshot age (set to 7 days) and orphan files are removed. | Cron, well inside the 30-day GDPR window |
+| `archive-erased` | `archive.hardErase(files)` removes deleted rows from the touched data files when supported by the engine; snapshot expiry and orphan removal complete physical deletion. The DuckDB v3 limitation is described below. | Engine and maintenance dependent |
 | `done` | Stamp completion time; replace the stored selector with a salted hash so the ledger is an audit trail that holds no PII. | — |
 
 **Ledger worker (M4j).** The `erasure-worker` job (`ErasureWorker`, core `erasure.ts`) resumes every
@@ -1238,7 +1241,10 @@ payloads; issues and statistics; bundles; releases; blobs by prefix (`envelopes/
 that found nothing, `purgeProjectArchive` once (taking the lease creates the `archive_states` row, so this precedes the
 `meta` family); keys and meta. It stops at the first step that hit its budget. The organization-scoped
 `artifacts/chunks/` and the `cron/` cursors are not project-owned and stay. Without an archive the worker does not list
-`archive-overflow/` (no archive worker wrote it, and the `cron` role holds no grant on that purpose). A failed project throws an
+`archive-overflow/` (no archive worker wrote it, and the `cron` role holds no grant on that purpose). The purge host
+holds `list` and `delete` on the `subject-index` blob purpose even without a configured subject index, so it can
+sweep `erasure/` files left by an earlier configuration. The separate subject-index file step still requires a configured
+subject index and lease holder. A failed project throws an
 `AggregateError` at the end of the tick; other projects still run.
 
 **Late events: drop at commit.** A project row is the commit-time check of the pipeline. The direct consumer
@@ -1308,7 +1314,7 @@ Without the setting, ZIPs use direct upload and the CLI rejects ZIPs above a con
 use relative paths and marked directories. The standalone build includes a non-root Node 22
 container with a persistent data volume; its explicit container host setting exposes the server
 to the container network while ordinary local runs default to loopback. Postgres can use a bring-your-own RDS IAM identity, with an exact database-user connect policy;
-one database user is shared by the store capabilities, and SQL privileges, rather than IAM,
+the store capabilities reference the same connect policy, and SQL privileges, rather than IAM,
 control read, write and delete. MySQL has the same two IAM modes (RDS or Aurora, and Cloud SQL), sharing the
 `rds-iam-access` and `cloudsql-iam-access` modules; the IAM token is the password, sent with `mysql_clear_password` over verified TLS,
 and the driver is never given a stored password. Lambda can use operator-provided subnet and security-group IDs;
@@ -1769,7 +1775,8 @@ on function platforms (the single-process platform keeps hosting everything in o
   `list` (the batch manifests; `archive-overflow-purpose`, and where the blob adapter declares no such purpose the
   `archive-overflow-shared` row gives the primary purpose its `write` instead), and archive
   `read`, `write`, `delete`; `api` gets archive `read` (federated queries); `consumer` and `cron`
-  hold no archive grant. With a `subjectIndex` section `archive` also gets KV `read`, `write`, `delete`
+  hold no archive grant. The purge host always gets `list` and `delete` on the `subject-index` blob purpose when
+  the adapter declares it. With a `subjectIndex` section `archive` also gets KV `read`, `write`, `delete`
   and the `subject-index` blob purpose (`read`, `write`, `delete`, `list`); `api` gets KV `read`, `write`;
   `consumer` and `record` get KV `read`; `consumer` gets the `subject-index` blob `write` (and, in the
   direct mode, store `delete` to purge a suppressed delivery's committed event); without an archive the
@@ -1900,10 +1907,10 @@ token (`sts-enabled: false`, `gcp-system-identity`), both from the metadata serv
 `googleAccessToken` host bindings. The archive service holds the bucket roles `read`, `write` and `delete` and the invoker; the api
 service `read` and the invoker (the invoker is part of `read` because every read goes through the catalog). The warehouse, namespace
 and table are created by the archive service at first use (`ensureWarehouse`, idempotent), and `cloud-run-app` binds the module's
-`projects/<p>/locations/<l>/services/<svc>` policy documents with `google_cloud_run_v2_service_iam_member`. The handler composition
-shared by the function platforms is `composeRoleWorkers` in `packages/http` (Cloud Run uses it; `aws-lambda` still has its own copy,
-`TODO(G-archive)`). Verified offline and on the local Lakekeeper lane only: a real project has not run it (the owner checks are
-listed in `infra/modules/google/lakekeeper-firestore/README.md` and `docs/content/docs/gcp/archive.mdx`).
+`projects/<p>/locations/<l>/services/<svc>` policy documents with `google_cloud_run_v2_service_iam_member`. Both Cloud Run and
+Lambda use `composeRoleWorkers` in `packages/http`. A real-project run on 2026-12-06 verified catalog access, archival,
+federated reads and subject erasure; its results and remaining limits are in `docs/content/docs/gcp/archive.mdx` and
+`.agents-docs/GCP_ARCHIVE_RUN_PLAN.md`. An archive stack in the GCP emulator lane remains open.
 The design record is `.agents-docs/GCP_PLAN.md`; the emulator gaps are `.agents-docs/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
 2026-11) deployed Firestore and Cloud SQL stacks with six split roles and grouped recording to a real project: ingest through
 record, push token and ingress behaviour, Cloud SQL IAM and the per-instance CA, and the Firestore TTL lag (about 14 hours, so TTL
@@ -1922,8 +1929,8 @@ Postgres, Valkey, NATS and an S3 store, which are not for production.
   an environment or secret binding proves a role's use of a resource, as on Workers, and a queue producer binding may be of
   that kind. NATS queue names are literals, accepted through the platform's `literalQueueNamePattern`.
 * **Bootstrap.** By default a Helm `pre-install,pre-upgrade` hook, so the store is migrated before pods that need it become
-  ready. A hook runs before any release resource exists, so with the quick-start subcharts `bootstrap.hook: false` renders
-  it as an ordinary resource that retries until the database answers.
+  ready. On a fresh install with any quick-start subchart, the chart instead renders an ordinary Job that retries until the
+  database answers; upgrades use the `pre-upgrade` hook. `bootstrap.hook: false` uses an ordinary Job on upgrades too.
 * **Probes** listen on a second port, so no public route exposes them; `/ready` reads the store, KV and blob store (the
   blob probe key must lie inside a purpose the blob adapter delivers, `cron/ready`). Pods start in parallel, so a first
   `ENOTFOUND` from a not yet ready headless Service is a start-up race that the Job or kubelet retry absorbs.
@@ -1978,10 +1985,10 @@ a live database; no cloud account has run the Lambda, Cloud Run, RDS or Cloud SQ
 | **M3** | AWS runtime adapters, postgres dialect, deployed secrets and real deployment | First cloud target |
 | **M4** | Archive: REST catalog client, DuckDB engine, archival job, federated query, erasure requests with v3 deletion vectors; Lakekeeper+winterbaume in compose; engine spike | Hot/cold tiering |
 | **M5** | Releases, chunk upload, artifact bundles, JS symbolication. M5a (done): the sentry-cli upload path. M5b (done): JS symbolication, bundle-cleanup cron. Cloudflare moves to M6 | sentry-cli compatibility |
-| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the real-account probe M6k0 and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 are owner-run and open | Most constrained runtime |
+| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the owner ran the M6k0 probe and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 in Cloudflare run 1 (2026-12-01 to 2026-12-04). Remaining real-account checks are recorded in the runbook and TODO. | Most constrained runtime |
 | **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; the archive tier came later (M7g2) | Second cloud |
 | **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
-| **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. M7g2 done locally (2026-12-01; the Cloud Run archive role on lakekeeper-firestore, D9: native engine, GCS `BlobStore`, catalog module, `composeRoleWorkers`; the BigLake probe M7g1 stays prepared and unrun). Open: the real-project checks of M7g2 and the owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
+| **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. M7g2: the Cloud Run archive role on lakekeeper-firestore, D9 (native engine, GCS `BlobStore`, catalog module, `composeRoleWorkers`) was exercised on a real project on 2026-12-06; the BigLake probe M7g1 stays prepared and unrun. Open: the emulator archive lane and owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
 | **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented, offline-verified (`pnpm helm:check`) and passing the local-cluster lane (K8s-d, `pnpm test:k8s-emulated`, run on a local k3s); K8s-e added per-role database users on every role, the `issuer` role (with opt-in mTLS) and the `archive` role under workload identity, and the platform is on `bindings` authorization with presence (K-D8). No real EKS or GKE cluster has run it, and the archive pods are only dry-run against a local API server. See "Kubernetes platform" and `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
 | **Post-M7** | Done (2026-11 to 12): the token issuer (TI-a to TI-g), managed KV stack forms (ElastiCache Serverless, MemoryDB, Memorystore) with the durable KV group and `kv-nats`, the ALB exposure of the Lambda platform, per-role database users, and the real-account runs KV A to D and ALB-b 1 to 3 | Machine clients, managed KV, existing load balancers, least privilege |
 | **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |

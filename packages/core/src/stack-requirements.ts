@@ -70,6 +70,8 @@ export type RequirementFeature =
   | "project-delete-generic"
   | "project-delete-archive-scoped"
   | "project-delete-archive-generic"
+  | "project-delete-subject-cron"
+  | "project-delete-subject-archive"
   | "alerts"
   | "alerts-direct"
   | "alerts-grouped"
@@ -310,10 +312,22 @@ export const PORT_REQUIREMENTS: readonly PortRequirement[] = [
   { kind: "blob", role: "cron", capability: "delete", purpose: "primary" },
   // `project-delete` (the project purge) runs on the cron role without an archive and on the
   // archive role with one. Its blob (read, list, delete on the primary purpose) and, with a
-  // subject index, durable KV and `subject-index` blob rows are held already (`cron` above,
-  // `archive` below, the erasure rows). The store side is the `project-purge` capability where the
+  // subject index, durable KV rows are held already (`cron` above, `archive` below). The purge
+  // always sweeps `erasure/`, so its host needs list and delete on the subject-index purpose even
+  // when no subject index is currently configured. The store side is the `project-purge` capability where the
   // store declares one, else the generic rows. A store without a `project-purge` capability needs
   // `metadata-delete` for the key revoke and the tombstone, which the archive role lacks.
+  ...(["cron", "archive"] as const).flatMap((role) =>
+    (["list", "delete"] as const).map((capability) => ({
+      kind: "blob" as const,
+      role,
+      capability,
+      purpose: SUBJECT_INDEX_PURPOSE,
+      feature: (role === "cron"
+        ? "project-delete-subject-cron"
+        : "project-delete-subject-archive") as RequirementFeature,
+    })),
+  ),
   {
     kind: "store",
     role: "cron",

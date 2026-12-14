@@ -306,10 +306,12 @@ function rdsSelection(input: MysqlIamConfig): AdapterSelection {
       "project-read": { primary: out("policies", "read", "primary") },
       "release-read": { primary: out("policies", "read", "primary") },
       read: { primary: out("policies", "read", "primary") },
-      write: { primary: out("policies", "write", "primary") },
-      delete: { primary: out("policies", "delete", "primary") },
-      "metadata-delete": { primary: out("policies", "write", "primary") },
-      "kv-delete": { primary: out("policies", "write", "primary") },
+      // The RDS module's outputs all grant the same connect permission; SQL privileges enforce
+      // the operations. One reference keeps the attachment unique.
+      write: { primary: out("policies", "read", "primary") },
+      delete: { primary: out("policies", "read", "primary") },
+      "metadata-delete": { primary: out("policies", "read", "primary") },
+      "kv-delete": { primary: out("policies", "read", "primary") },
       // Delivered only as the secret binding below, to the bootstrap role: no policy output.
       ...(config.adminSecret ? { admin: { primary: null } } : {}),
     },

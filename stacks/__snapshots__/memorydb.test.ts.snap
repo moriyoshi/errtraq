@@ -54,7 +54,6 @@ exports[`MemoryDB KV example stacks > matches the generated Terraform of the cre
   },
   "kvPolicies": [
     "\${module.kv.policies["read"]["primary"]}",
-    "\${module.kv.policies["write"]["primary"]}",
   ],
 }
 `;

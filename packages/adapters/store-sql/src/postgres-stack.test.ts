@@ -61,6 +61,13 @@ it("validates IAM configuration and requires AWS credentials from the platform",
   ).toEqual({ primary: null });
   const view = deriveDeployment(resolveStack(stack));
   for (const fn of view.functions.filter((item) =>
+    item.policies.some((grant) => grant.selection === "store"),
+  ))
+    expect(
+      fn.policies.filter((grant) => grant.selection === "store"),
+      fn.id,
+    ).toHaveLength(1);
+  for (const fn of view.functions.filter((item) =>
     item.roles.some((role) => ["ingest", "api", "record"].includes(role)),
   )) {
     expect(

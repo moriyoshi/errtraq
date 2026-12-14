@@ -69,6 +69,7 @@ const STORE_INDEXES = [
 const S3_PREFIXES = ["envelopes/", "payloads/", "artifacts/"];
 const CRON_S3_PREFIXES = ["cron/"];
 const OVERFLOW_S3_PREFIXES = ["archive-overflow/"];
+const SUBJECT_S3_PREFIXES = ["subject-index/", "erasure/"];
 const doc = (...statements: unknown[]) =>
   JSON.stringify({ Version: "2012-10-17", Statement: statements });
 const leadingKeys = (...prefixes: string[]) => ({
@@ -84,14 +85,16 @@ function estimatePolicy(
   const kv = TABLE_ARN("kv");
   const bucket = `arn:aws:s3:::${ESTIMATE_NAME}-blob-123456789012`;
   // The `cron` and `archive-overflow` blob purposes are confined to their own prefixes; every
-  // other purpose (a queue's is its physical queue) is estimated with the primary prefixes, an
-  // upper bound for it.
+  // subject-index purpose covers the index and erasure file lists; other purposes are estimated
+  // with the primary prefixes, an upper bound for them.
   const prefixes =
     selection === "blob" && purpose === "cron"
       ? CRON_S3_PREFIXES
       : selection === "blob" && purpose === "archive-overflow"
         ? OVERFLOW_S3_PREFIXES
-        : S3_PREFIXES;
+        : selection === "blob" && purpose === "subject-index"
+          ? SUBJECT_S3_PREFIXES
+          : S3_PREFIXES;
   const objects = prefixes.map((prefix) => `${bucket}/${prefix}*`);
   const listCondition = {
     StringLike: { "s3:prefix": prefixes.map((prefix) => `${prefix}*`) },
@@ -591,7 +594,9 @@ describe("AWS descriptor stacks", () => {
     expect(policyKeys("cron")).toEqual([
       "blob:delete:cron",
       "blob:delete:primary",
+      "blob:delete:subject-index",
       "blob:list:primary",
+      "blob:list:subject-index",
       "blob:read:cron",
       "blob:read:primary",
       "blob:write:cron",
@@ -1025,8 +1030,8 @@ describe("AWS descriptor stacks", () => {
       }
       // The cron role is the widest: with the retention sweep it holds store delete as well, and
       // with the project purge its policy (four store policies, three `cron` blob, three primary
-      // blob and one queue produce).
-      expect(Math.max(...sizes.map((item) => item.grants))).toBe(11);
+      // blob, two subject-index blob and one queue produce).
+      expect(Math.max(...sizes.map((item) => item.grants))).toBe(13);
       // The mirror covers every grant shape the stack uses; an unknown one throws instead of
       // being counted as zero.
       expect(() =>

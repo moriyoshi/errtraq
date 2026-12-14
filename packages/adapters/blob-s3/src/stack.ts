@@ -2,6 +2,7 @@ import {
   type AdapterManifest,
   type AdapterSelection,
   type Binding,
+  configReference,
   type EnvRef,
   type InfraDescriptor,
   isEnvRef,
@@ -57,6 +58,11 @@ export const configSchema = z.strictObject({
   secretDelivery: z.enum(["identifier", "value"]).optional(),
 });
 export type Config = z.input<typeof configSchema>;
+const existingStackConfigSchema = configSchema.extend({
+  region: configReference(z.string().min(1)),
+  endpoint: configReference(z.url()),
+});
+type ExistingStackConfig = z.input<typeof existingStackConfigSchema>;
 export const manifest: AdapterManifest = {
   id: "blob-s3",
   kind: "blob",
@@ -143,7 +149,7 @@ export function s3Blob(config: Config = {}): AdapterSelection<Config> {
  * The selection carries `existing: {}` as `kv-redis` and the Postgres secret mode do, and the
  * bucket's own access control is the only one: one key pair for every role.
  */
-export const existingInfra: InfraDescriptor<Config> = {
+export const existingInfra: InfraDescriptor<ExistingStackConfig> = {
   module: { provider: "local", component: "blob-s3-existing", outputs: {} },
   inputs: () => ({}),
   resources: { primary: "external", "subject-index": "external" },
@@ -167,9 +173,9 @@ export interface ExistingS3Options
   > {
   /** The bucket name: a literal or a runtime environment reference (`env("BUCKET")`). */
   bucket: string | EnvRef;
-  region: string;
+  region: ExistingStackConfig["region"];
   /** The S3 endpoint of the service, for example `https://<ref>.storage.supabase.co/storage/v1/s3`. */
-  endpoint: string;
+  endpoint: ExistingStackConfig["endpoint"];
   /**
    * The access key pair. Each is a variable reference (the secret-store identifier, read at first
    * use; on the standalone platform the name of an environment variable) or a runtime environment
@@ -189,7 +195,7 @@ export interface ExistingS3Options
 /** An S3-compatible bucket that already exists; nothing is provisioned. */
 export function existingS3Blob(
   options: ExistingS3Options,
-): AdapterSelection<Config> {
+): AdapterSelection<ExistingStackConfig> {
   const {
     bucket,
     accessKeyId,
@@ -221,10 +227,14 @@ export function existingS3Blob(
       ? { withheldFrom: [...withholdKeysFrom] }
       : {}),
   });
-  const config = configSchema.parse({ ...rest, secretDelivery: delivery });
+  const config = existingStackConfigSchema.parse({
+    ...rest,
+    secretDelivery: delivery,
+  });
   return {
     manifest: {
       ...manifest,
+      configSchema: existingStackConfigSchema,
       adapterAuthorization: "secret-binding",
       capabilities: {
         authorizationScope:

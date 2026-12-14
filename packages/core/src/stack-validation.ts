@@ -76,6 +76,7 @@ import {
   PROJECT_PURGE_CAPABILITY,
   QUEUE_CAPABILITIES,
   type RequirementFeature,
+  SUBJECT_INDEX_PURPOSE,
   SUBJECT_SECRET_ROLES,
   TOPIC_ROUTES,
   topicRoute,
@@ -216,6 +217,20 @@ function featureEnabled(
   feature?: RequirementFeature,
   milestone?: "M3" | "M4" | "M7",
 ): boolean {
+  if (
+    feature === "project-delete-subject-cron" ||
+    feature === "project-delete-subject-archive"
+  ) {
+    return (
+      Object.hasOwn(stack.blob.infra.resources, SUBJECT_INDEX_PURPOSE) &&
+      // An existing bucket with one static key pair has no separate purpose binding: its
+      // primary credential (or the archive workload identity) already covers the bucket.
+      stack.blob.manifest.adapterAuthorization !== "secret-binding" &&
+      (feature === "project-delete-subject-archive"
+        ? !!stack.archive
+        : !stack.archive && stack.platform.manifest.compute === "function")
+    );
+  }
   return (
     (feature === undefined && milestone === undefined) ||
     // Only a store that declares an `admin` capability (a database administrator secret

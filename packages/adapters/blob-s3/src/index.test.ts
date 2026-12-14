@@ -262,6 +262,20 @@ describe("S3 request signing", () => {
       vi.unstubAllGlobals();
     }
   });
+  it("rejects non-string endpoint and region after config references resolve", () => {
+    for (const config of [
+      { region: true, endpoint: "https://s3.example.test" },
+      { region: "us-east-1", endpoint: true },
+    ]) {
+      expect(() =>
+        create({
+          config: config as never,
+          bindings: { ERRTRAQ_BLOB_BUCKET: "example" },
+          dependencies: {},
+        }),
+      ).toThrow(/invalid S3 (region|endpoint)/i);
+    }
+  });
   it("accepts explicit Web runtime credential bindings", async () => {
     const requests: Headers[] = [];
     vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {

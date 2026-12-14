@@ -128,7 +128,7 @@ describe("optional bootstrap role", () => {
     // The IAM connect grant is the same one the runtime roles use: no extra database access.
     expect(
       bootstrap?.policies.map((p) => `${p.selection}:${p.capability}`).sort(),
-    ).toEqual(["store:read", "store:write"]);
+    ).toEqual(["store:read"]);
   });
   it("leaves runtime roles alone when adminSecret is configured but bootstrap is not", () => {
     const stack = {
