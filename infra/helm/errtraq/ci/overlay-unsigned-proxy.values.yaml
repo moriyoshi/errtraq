@@ -1,0 +1,11 @@
+# A stack that trusts unsigned identity headers (proxyAuth kind unsigned) sets this in the generated
+# values; the operator then names the proxy pods, not just their namespace.
+networkPolicy:
+  trustedProxy: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: auth
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: oauth2-proxy

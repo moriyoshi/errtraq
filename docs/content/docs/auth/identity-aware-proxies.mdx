@@ -26,8 +26,9 @@ in, so every scenario below keeps ingest off the proxied host.
   the load balancer's ARN), the expiry and the lifetime cap are all checked. An assertion without a binding to this
   deployment (`audience` or `signer`) is refused when the stack is validated.
 - **Never a plain header,** with one exception. `kind: "unsigned"` trusts headers the proxy sets, and only on the
-  standalone platform, with `trustUnsignedHeaders: true` and a shared secret the proxy injects. Every other platform
-  refuses it, because the origin is reachable without the proxy. See [plain headers](/docs/auth/proxy-auth#plain-headers-standalone-only).
+  standalone and Kubernetes platforms, with `trustUnsignedHeaders: true` and a shared secret the proxy injects (on
+  Kubernetes also a NetworkPolicy that admits only the proxy pods). Every other platform
+  refuses it, because the origin is reachable without the proxy. See [plain headers](/docs/auth/proxy-auth#plain-headers).
 - **The assertion only where the proxy is the front door.** The AWS Lambda platform ignores an ALB assertion on a
   request that came through the function URL, and Cloudflare honours an Access assertion only on the API's custom
   domain. Cloud Run with `iap` has no other address to replay to.
@@ -272,7 +273,7 @@ Setup on the proxy side:
 5. Nothing to build for the UI: `proxyAuth` puts it in proxy mode, and `ui.proxyLogoutUrl` sets where "Sign out" goes.
 
 Settings that are not literal are refused on Kubernetes, so write the values out. On standalone you provision the
-proxy yourself. Plain headers (`oauth2-proxy` and similar) work on standalone only, with a shared secret.
+proxy yourself. Plain headers (`oauth2-proxy` and similar) work on standalone and Kubernetes only, with a shared secret.
 
 **Verify.** Request the UI through the proxy and sign in, and read the assertion's payload in the browser's request
 headers: `iss` and `aud` must equal your `issuer` and `audience`. A request straight to the API Service with no
@@ -344,7 +345,7 @@ function URL, an Access service token or bypass). See each scenario above.
 | 403 from the proxy, not Errtraq | The person is not admitted by the proxy's policy, or a CORS preflight was blocked: turn on Access's "Bypass options requests to origin". |
 | Stack refused: `iap needs proxyAuth with the "google-iap" preset` | `iap` without the matching `proxyAuth`. Add it. |
 | Stack refused: Cloudflare Access needs a custom domain | `exposure.api` is on `workers.dev`. Use a custom domain, or sign in with `issuers`. |
-| Stack refused: unsigned headers not supported | Plain headers work on standalone only. Use a signed preset. |
+| Stack refused: unsigned headers not supported | Plain headers work on standalone and Kubernetes only. Use a signed preset. |
 | UI shows an error after a reload | The proxy keeps answering 401. Check that `proxyAuth` is in the stack and that its grants exist. |
 
 The full list of validation messages is on [Configuration: proxyAuth](/docs/auth/proxy-auth#errors-you-will-see).

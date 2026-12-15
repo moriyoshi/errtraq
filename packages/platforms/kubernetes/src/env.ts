@@ -8,6 +8,7 @@ import {
   API_CORS_ORIGINS_ENV,
   AUTH_CONFIG_ENV,
   DEFAULT_PORT,
+  PROXY_SECRET_REFERENCE,
   PUBLIC_API_URL_ENV,
   PUBLIC_INGEST_URL_ENV,
   RELEASE_URL_ENV,
@@ -16,9 +17,15 @@ import {
 import { createDirectoryUiHandler } from "./ui-files.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
-/** Parse the sign-in settings JSON; missing or empty means none. */
+/**
+ * Parse the sign-in settings JSON; missing or empty means none. The shared secret of unsigned
+ * identity headers is delivered as `env:<NAME>` and read from that environment variable (a
+ * `secretKeyRef`); anything else, or a missing value, fails start-up rather than trusting headers
+ * without a secret.
+ */
 export function kubernetesAuthSettings(
   value: string | undefined,
+  environment: Environment = {},
 ): AuthSettings | undefined {
   if (value === undefined || value === "") return undefined;
   let raw: unknown;
@@ -26,6 +33,22 @@ export function kubernetesAuthSettings(
     raw = JSON.parse(value);
   } catch {
     throw new Error("Invalid sign-in settings JSON");
+  }
+  const proxy = (raw as { proxy?: unknown } | null)?.proxy;
+  if (
+    proxy &&
+    typeof proxy === "object" &&
+    (proxy as { kind?: unknown }).kind === "unsigned"
+  ) {
+    const reference = PROXY_SECRET_REFERENCE.exec(
+      String((proxy as { secret?: unknown }).secret),
+    );
+    const secret = reference ? environment[reference[1] as string] : undefined;
+    if (!secret)
+      throw new Error(
+        "The shared secret of the unsigned identity headers is not delivered to this pod",
+      );
+    raw = { ...(raw as object), proxy: { ...proxy, secret } };
   }
   return parseAuthSettings(raw);
 }
@@ -101,7 +124,10 @@ export async function kubernetesApiOptions(environment: Environment): Promise<{
   const ingestUrl = kubernetesIngestUrl(environment[PUBLIC_INGEST_URL_ENV]);
   const publicApiUrl = publicApiOrigin(environment[PUBLIC_API_URL_ENV]);
   const releaseUrl = publicApiOrigin(environment[RELEASE_URL_ENV]);
-  const auth = kubernetesAuthSettings(environment[AUTH_CONFIG_ENV]);
+  const auth = kubernetesAuthSettings(
+    environment[AUTH_CONFIG_ENV],
+    environment,
+  );
   const cors = kubernetesApiCors(environment[API_CORS_ORIGINS_ENV]);
   const uiDirectory = environment[UI_DIR_ENV];
   return {

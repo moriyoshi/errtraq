@@ -81,7 +81,7 @@ standalone({
 });
 ```
 
-## Plain headers (standalone only)
+## Plain headers
 
 `kind: "unsigned"` trusts identity headers the proxy sets. Anyone who can reach the origin can forge them, so it needs
 `trustUnsignedHeaders: true` and a shared secret the proxy injects on every request.
@@ -97,8 +97,10 @@ standalone({
 | `emailVerified` | boolean | `false` | Treat `email` as verified. |
 | `grants` | list of 1 to 50 grants | required | |
 
-AWS Lambda, Cloud Run, Cloudflare and Kubernetes refuse unsigned headers: the origin is reachable without the proxy and
-the shared secret would sit in the environment.
+AWS Lambda, Cloud Run and Cloudflare refuse unsigned headers: the origin is reachable without the proxy and
+the shared secret would sit in the environment. Kubernetes accepts them: the secret is a key of a Kubernetes Secret
+delivered to the API (and release) workloads only, and the chart requires a NetworkPolicy that admits the proxy pods alone.
+See [behind oauth2-proxy](/docs/kubernetes/oauth2-proxy#plain-headers-and-a-shared-secret).
 
 ## Per platform
 
@@ -108,7 +110,7 @@ the shared secret would sit in the environment.
 | AWS Lambda | Signed only. The `alb` option attaches the API to an Application Load Balancer you run and can create its sign-in rules; the preset then defaults to `aws-alb` and the signer to the listener's load balancer, so `proxyAuth` needs only `grants`. With `alb.auth: "none"`, `proxyAuth` is refused. See [behind an Application Load Balancer](/docs/aws/alb). |
 | Cloud Run | Signed only. `iap: { members }` puts Identity-Aware Proxy in front of the API service and needs `proxyAuth` with `preset: "google-iap"`; the audience defaults to the service's. The API must be in a service of its own. See [web UI hosting on Google Cloud](/docs/gcp/build-and-push#web-ui-hosting). |
 | Cloudflare | Signed only. The `cloudflare-access` preset needs `exposure.api` to be a custom domain (`hostname` and `zoneId`) covered by the Access application; a `workers.dev` host is refused. Set `maxLifetimeSec` to the Access session length. See [Cloudflare Access](/docs/cloudflare/access). |
-| Kubernetes | Signed only. Literals only: no references. |
+| Kubernetes | Signed (literals only: no references) and unsigned. For unsigned, `secret` is a reference to a Secret key and the NetworkPolicy must name the proxy pods. |
 
 Size and reference rules are the same as for [issuers](/docs/auth/issuers#per-platform): `variable` references only, and
 only for `proxyAuth.issuer`, `audience`, `signer` and `team`.
@@ -128,7 +130,7 @@ only for `proxyAuth.issuer`, `audience`, `signer` and `team`.
 | `proxy.secret must be a config reference (env or variable), not a literal` | Unsigned secret written into the stack file. |
 | `proxy.secret must be at least 16 characters` | |
 | `proxy.mapping is required for the custom preset` | |
-| `Unsigned identity headers are not supported on <platform>` | Unsigned headers outside standalone. |
+| `Unsigned identity headers are not supported on <platform>` | Unsigned headers on AWS Lambda, Cloud Run or Cloudflare. |
 | `iap needs proxyAuth with the "google-iap" preset` | Cloud Run `iap` without the matching `proxyAuth`. |
 
 State-changing requests authenticated by a proxy must carry `X-Errtraq-Csrf: 1`; the UI sends it.

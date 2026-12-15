@@ -64,7 +64,9 @@ content, and no reloader is bundled.
   dropped and the `RuntimeDefault` seccomp profile, which fits the `restricted` Pod Security Standard.
 - NetworkPolicy isolates ingress per release and needs a CNI that enforces it. The notifier is the only role that calls
   out to operator-chosen hosts; list its egress peers in `networkPolicy.egress.to`.
-- Unsigned identity-header sign-in (`proxyAuth` plain headers) is not supported here; use a signed assertion preset.
+- Unsigned identity-header sign-in (`proxyAuth` plain headers) needs the shared secret as a Secret key and a NetworkPolicy
+  whose `ingressFrom` entries each select the proxy pods (`networkPolicy.trustedProxy`, set by the generated values); the chart
+  refuses to render otherwise. Prefer a signed assertion preset. See [behind oauth2-proxy](/docs/kubernetes/oauth2-proxy#plain-headers-and-a-shared-secret).
 - The chart cannot check that your Postgres, Redis or bucket are encrypted or kept off the public network, nor set bucket
   lifecycle rules: apply the retention rules the stack documents to your bucket (the prefixes and ages are listed in
   [Orphaned blobs and expiry](/docs/runbook/orphaned-blobs)).

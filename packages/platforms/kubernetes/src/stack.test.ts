@@ -1,6 +1,7 @@
 import { fsBlob } from "@moriyoshi/errtraq-blob-fs/stack";
 import {
   deriveDeployment,
+  env,
   resolveStack,
   validateStack,
   variable,
@@ -86,14 +87,74 @@ describe("kubernetes platform config", () => {
       }),
     ).not.toEqual([]);
   });
-  it("refuses unsigned proxy headers and references in the sign-in settings", () => {
+  it("accepts unsigned proxy headers only with the shared secret as a Secret key reference", () => {
     const base = {
       roles: ["ingest", "api"],
       split: ["ingest", "api"],
     };
+    const unsigned = {
+      kind: "unsigned",
+      trustUnsignedHeaders: true,
+      preset: "oauth2-proxy",
+      secretHeader: "x-proxy-secret",
+      grants: [
+        {
+          claim: "groups",
+          value: "viewers",
+          org: "default",
+          scopes: ["event:read"],
+        },
+      ],
+    };
     expect(
-      messages({ ...base, proxyAuth: { kind: "unsigned" } }).join(),
-    ).toMatch(/Unsigned identity headers|proxy/);
+      messages({
+        ...base,
+        proxyAuth: { ...unsigned, secret: variable("PROXY_SECRET") },
+      }),
+    ).toEqual([]);
+    expect(
+      messages({
+        ...base,
+        proxyAuth: { ...unsigned, secret: env("PROXY_SECRET") },
+      }),
+    ).toEqual([]);
+    // A literal secret, a missing one and a name that is not a Secret key are refused.
+    expect(
+      messages({
+        ...base,
+        proxyAuth: { ...unsigned, secret: "a-literal-secret-value-123" },
+      }).join(),
+    ).toContain("must be a config reference");
+    expect(messages({ ...base, proxyAuth: unsigned })).not.toEqual([]);
+    expect(
+      messages({
+        ...base,
+        proxyAuth: { ...unsigned, secret: variable("proxy-secret") },
+      }).join(),
+    ).toContain("upper case letters");
+    expect(
+      messages({
+        ...base,
+        proxyAuth: { ...unsigned, secret: variable("ERRTRAQ_AUTH_CONFIG") },
+      }).join(),
+    ).toContain("reserved");
+    // The exception is the secret alone: references elsewhere stay refused.
+    expect(
+      messages({
+        ...base,
+        proxyAuth: {
+          ...unsigned,
+          secret: variable("PROXY_SECRET"),
+          secretHeader: variable("HEADER"),
+        },
+      }).join(),
+    ).toContain("references are not supported");
+  });
+  it("keeps ui and sign-in settings tied to the api role", () => {
+    const base = {
+      roles: ["ingest", "api"],
+      split: ["ingest", "api"],
+    };
     expect(
       messages({
         ...base,

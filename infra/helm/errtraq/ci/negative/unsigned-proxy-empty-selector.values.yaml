@@ -1,0 +1,4 @@
+networkPolicy:
+  trustedProxy: true
+  ingressFrom:
+    - podSelector: {}

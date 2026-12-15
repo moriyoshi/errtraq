@@ -1,4 +1,8 @@
-import { resolveStack, variable } from "@moriyoshi/errtraq-core";
+import {
+  resolveStack,
+  type StackConfig,
+  variable,
+} from "@moriyoshi/errtraq-core";
 import { existingAwsKmsSigner } from "@moriyoshi/errtraq-signer-aws-kms/stack";
 import { existingGcpKmsSigner } from "@moriyoshi/errtraq-signer-gcp-kms/stack";
 import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
@@ -9,6 +13,7 @@ import issuerStack from "../../../../stacks/kubernetes-issuer.ts";
 import mysqlStack from "../../../../stacks/kubernetes-mysql.ts";
 import releaseStack from "../../../../stacks/kubernetes-release.ts";
 import sharedStack from "../../../../stacks/kubernetes-shared.ts";
+import { kubernetes } from "./stack.js";
 import { generateKubernetes, kubernetesValues } from "./values.js";
 import { toYaml } from "./yaml.js";
 
@@ -325,5 +330,70 @@ describe("per-role database users with MySQL", () => {
     )?.[1];
     expect(readme).toContain("connect as a MySQL user of their own");
     expect(readme).toContain("CREATE USER");
+  });
+});
+
+describe("unsigned identity headers", () => {
+  const secretValue = "s3cr3t-shared-with-the-proxy-0123456789";
+  const stackWith = (secretName: string) =>
+    resolveStack({
+      ...Object.fromEntries(Object.entries(kubernetesStack)),
+      variables: {
+        ...kubernetesStack.variables,
+        [secretName]: { type: "string", sensitive: false },
+      },
+      platform: kubernetes({
+        ...(kubernetesStack.platform.config as Record<string, unknown>),
+        image: "registry.example.com/errtraq/errtraq",
+        proxyAuth: {
+          kind: "unsigned",
+          trustUnsignedHeaders: true,
+          preset: "oauth2-proxy",
+          secretHeader: "x-proxy-secret",
+          secret: variable(secretName),
+          grants: [
+            {
+              claim: "groups",
+              value: "viewers",
+              org: "default",
+              scopes: ["event:read"],
+            },
+          ],
+        },
+      } as never),
+    } as unknown as StackConfig);
+  it("delivers the secret as a Secret key to the api workload only, never as a literal", () => {
+    const { values, secrets, files } = generateKubernetes(
+      stackWith("PROXY_SECRET"),
+      { imageDigest: digest },
+    );
+    const workloads = values.workloads as Record<
+      string,
+      { env: Record<string, string>; secrets: string[] }
+    >;
+    expect(secrets.find((item) => item.name === "PROXY_SECRET")).toMatchObject({
+      workloads: ["api"],
+    });
+    for (const [name, workload] of Object.entries(workloads))
+      expect(workload.secrets.includes("PROXY_SECRET")).toBe(name === "api");
+    const delivered = JSON.parse(
+      workloads.api?.env.ERRTRAQ_AUTH_CONFIG as string,
+    ) as { proxy: { secret: string; kind: string } };
+    expect(delivered.proxy).toMatchObject({
+      kind: "unsigned",
+      secret: "env:PROXY_SECRET",
+    });
+    expect(workloads.api?.env.PROXY_SECRET).toBeUndefined();
+    // The NetworkPolicy coupling is a generated value the chart's schema enforces.
+    expect(values.networkPolicy).toEqual({ trustedProxy: true });
+    for (const text of [files["values.generated.yaml"], files["README.md"]])
+      expect(text).not.toContain(secretValue);
+    expect(files["README.md"]).toContain("Unsigned identity headers");
+  });
+  it("leaves the NetworkPolicy values out without unsigned headers", () => {
+    const { values } = kubernetesValues(resolveStack(kubernetesStack), {
+      imageDigest: digest,
+    });
+    expect(values.networkPolicy).toBeUndefined();
   });
 });

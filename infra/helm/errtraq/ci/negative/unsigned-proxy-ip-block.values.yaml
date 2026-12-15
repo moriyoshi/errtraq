@@ -1,0 +1,8 @@
+networkPolicy:
+  trustedProxy: true
+  ingressFrom:
+    - ipBlock:
+        cidr: 10.0.0.0/8
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: oauth2-proxy

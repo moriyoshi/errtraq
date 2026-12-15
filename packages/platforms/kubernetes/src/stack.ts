@@ -476,21 +476,36 @@ export const configSchema = z
       );
     const raw = rawAuthSettings(config);
     if (hasAuthSettings(config)) {
-      const { value } = withoutReferences(raw);
-      if (JSON.stringify(value) !== JSON.stringify(raw))
+      // Unsigned identity headers: the shared secret is a reference to a Secret key (the one place
+      // a reference is accepted); the rest of the settings are literals, as everywhere here.
+      const unsigned = unsignedProxy(config);
+      const secretRef = unsigned?.secret;
+      const secretIsRef = isEnvRef(secretRef) || isVariableRef(secretRef);
+      const checked =
+        unsigned && secretIsRef
+          ? { ...raw, proxy: { ...unsigned, secret: "x".repeat(32) } }
+          : raw;
+      const { value } = withoutReferences(checked);
+      if (JSON.stringify(value) !== JSON.stringify(checked))
         issue(
-          "Variable and environment references are not supported in issuers and proxyAuth on Kubernetes: a values file holds literals; use literal jwks (the keys are public)",
+          "Variable and environment references are not supported in issuers and proxyAuth on Kubernetes: a values file holds literals; use literal jwks (the keys are public). The one exception is proxyAuth.secret of unsigned identity headers, which is a reference to a Secret key",
         );
       const problem = authSettingsProblem(config);
       if (problem) issue(problem);
       else if (!config.http.includes("api"))
         issue("issuers and proxyAuth need the api role exposed over HTTP");
+      else if (unsigned && secretIsRef) {
+        const name = (secretRef as { name: string }).name;
+        if (!envName.test(name))
+          issue(
+            `proxyAuth.secret names the Secret key ${name}, which must be upper case letters, digits and underscores, starting with a letter`,
+          );
+        else if (manifest.reservedBindings.includes(name))
+          issue(
+            `proxyAuth.secret: the name ${name} is reserved by the platform`,
+          );
+      }
     }
-    if (isObject(config.proxyAuth) && config.proxyAuth.kind === "unsigned")
-      // TODO(K8s-e): plain identity headers need the shared secret as a per-role Secret and the NetworkPolicy coupling of design section 5.
-      issue(
-        "Unsigned identity headers are not supported on Kubernetes yet: use a signed assertion preset",
-      );
     if (config.ui) {
       const { value } = withoutReferences(config.ui);
       if (JSON.stringify(value) !== JSON.stringify(config.ui))
@@ -721,6 +736,44 @@ const AUTOSCALED_ROLES: readonly FunctionRole[] = [
 ];
 
 const envName = /^[A-Z][A-Z0-9_]{0,62}$/;
+/**
+ * `proxyAuth.secret` of the delivered sign-in settings: `env:<NAME>`, the name of the environment
+ * variable a `secretKeyRef` fills in the API and release pods. The secret itself is never in the
+ * settings, the values file or the ConfigMap; the pod substitutes it at start-up (`env.ts`).
+ */
+export const PROXY_SECRET_REFERENCE = /^env:([A-Z][A-Z0-9_]{0,62})$/;
+/** The stack's unsigned proxy settings, if it has them. */
+function unsignedProxy(config: {
+  proxyAuth?: unknown;
+}): Record<string, unknown> | undefined {
+  return isObject(config.proxyAuth) && config.proxyAuth.kind === "unsigned"
+    ? config.proxyAuth
+    : undefined;
+}
+/**
+ * The Secret key (and environment variable) that holds the shared secret of unsigned identity
+ * headers: the name of the `variable(...)` or `env(...)` reference in `proxyAuth.secret`.
+ */
+export function proxySecretName(
+  config: { proxyAuth?: unknown },
+  variables?: StackConfig["variables"],
+): string | undefined {
+  const ref = unsignedProxy(config)?.secret;
+  if (isEnvRef(ref)) return envName.test(ref.name) ? ref.name : undefined;
+  if (isVariableRef(ref)) return secretIdentifier(ref, variables);
+  return undefined;
+}
+/** The sign-in settings as delivered: the shared secret of unsigned headers becomes `env:<NAME>`. */
+function deliveredAuthSettings(
+  config: Resolved,
+  variables: StackConfig["variables"],
+): string {
+  const raw = rawAuthSettings(config);
+  const name = proxySecretName(config, variables);
+  if (name !== undefined && isObject(raw.proxy))
+    raw.proxy = { ...raw.proxy, secret: `env:${name}` };
+  return JSON.stringify(raw);
+}
 function literalEnv(name: string, value: InfraValue): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean")
@@ -902,7 +955,7 @@ function workloadInputs(
     if (release) env[RELEASE_URL_ENV] = release;
     // The API refuses release-surface writes whenever the stack deploys the role.
     if (hasAuthSettings(config))
-      env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
+      env[AUTH_CONFIG_ENV] = deliveredAuthSettings(config, stack.variables);
     if (config.apiCorsOrigins)
       env[API_CORS_ORIGINS_ENV] = JSON.stringify(config.apiCorsOrigins);
     if (config.ui) {
@@ -917,7 +970,7 @@ function workloadInputs(
   }
   // The release role authenticates with the same sign-in settings as the API.
   if (http.includes("release") && hasAuthSettings(config))
-    env[AUTH_CONFIG_ENV] = JSON.stringify(rawAuthSettings(config));
+    env[AUTH_CONFIG_ENV] = deliveredAuthSettings(config, stack.variables);
   if (fn.roles.includes("issuer")) {
     const { policy, tls } = splitIssuerSettings(
       config.tokenIssuer as Record<string, unknown>,
@@ -941,6 +994,17 @@ function workloadInputs(
       config.bootstrap.secretName ?? "errtraq-bootstrap";
   }
   const secretNotes: Record<string, string> = {};
+  // The shared secret of unsigned identity headers reaches only the workloads that verify it (the
+  // ones that got the sign-in settings above), as a Secret key and never as a literal.
+  const proxySecret = proxySecretName(config, stack.variables);
+  if (proxySecret !== undefined && env[AUTH_CONFIG_ENV] !== undefined) {
+    if (env[proxySecret] !== undefined)
+      throw new Error(
+        `proxyAuth.secret names ${proxySecret}, which is also an environment entry of ${fn.id}`,
+      );
+    secretNotes[proxySecret] =
+      "proxyAuth.secret: shared secret of the identity headers";
+  }
   for (const item of fn.secretBindings) {
     const { binding } = item;
     if (binding.secretDelivery === "value") {
@@ -1195,6 +1259,9 @@ export function valuesInputs(
         })),
     },
     ...(config.exposure ? { exposure: exposureInputs(config) } : {}),
+    // Forgeable identity headers are trusted only from the named proxy pods: the chart refuses to
+    // render without a NetworkPolicy whose ingress peers each select pods.
+    ...(unsignedProxy(config) ? { networkPolicy: { trustedProxy: true } } : {}),
     ...issuerValues(config),
   };
 }

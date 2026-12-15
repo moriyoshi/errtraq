@@ -1,0 +1,6 @@
+networkPolicy:
+  trustedProxy: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: auth

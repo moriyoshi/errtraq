@@ -166,6 +166,12 @@ const fixtures = [
     files: ["generated-split", "overlay-production", "overlay-extra-volumes"],
     production: true,
   },
+  // Unsigned identity headers (proxyAuth kind unsigned): the NetworkPolicy admits the named proxy pods.
+  {
+    name: "unsigned-proxy",
+    files: ["generated-split", "overlay-production", "overlay-unsigned-proxy"],
+    production: true,
+  },
   // The bootstrap Job as an ordinary release resource (bootstrap.hook=false), for the subcharts.
   {
     name: "bootstrap-job",
@@ -349,6 +355,42 @@ const negatives = [
       "negative/extra-mount-reserved-path",
     ],
     expect: "is used by the chart",
+  },
+  {
+    name: "unsigned-proxy-namespace-only",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/unsigned-proxy-namespace-only",
+    ],
+    expect: "podSelector",
+  },
+  {
+    name: "unsigned-proxy-ip-block",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/unsigned-proxy-ip-block",
+    ],
+    expect: "/networkPolicy/ingressFrom/0': 'not' failed",
+  },
+  {
+    name: "unsigned-proxy-empty-selector",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/unsigned-proxy-empty-selector",
+    ],
+    expect: "podSelector",
+  },
+  {
+    name: "unsigned-proxy-policy-off",
+    files: [
+      "generated-split",
+      "overlay-production",
+      "negative/unsigned-proxy-policy-off",
+    ],
+    expect: "networkPolicy",
   },
   {
     name: "empty-config-reference",

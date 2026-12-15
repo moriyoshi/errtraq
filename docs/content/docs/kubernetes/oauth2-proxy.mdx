@@ -36,9 +36,10 @@ The chart still renders the Deployments, Services and NetworkPolicy.
 
 ## What Errtraq can verify
 
-Errtraq on Kubernetes accepts signed tokens only. The plain-header `oauth2-proxy` preset (`x-forwarded-user` and friends)
-is standalone only and is refused here: anything that can reach the pod could forge those headers. See
-[plain headers](/docs/auth/proxy-auth#plain-headers-standalone-only).
+Prefer a signed token. The plain-header `oauth2-proxy` preset (`x-forwarded-user` and friends) is accepted too, but
+anything that can reach the API pod could forge those headers, so it comes with a shared secret and a stricter network
+policy; see [plain headers](#plain-headers-and-a-shared-secret) below and
+[proxy auth](/docs/auth/proxy-auth#plain-headers).
 
 oauth2-proxy can hand the upstream two kinds of signed token. Pick the one your provider supports:
 
@@ -216,6 +217,51 @@ On a Gateway API cluster the same three routes are `HTTPRoute` objects that you 
 send the API host to the API Service. cert-manager can issue the certificates for these Ingress objects: see
 [certificates with cert-manager](/docs/kubernetes/mtls#the-ingress-certificate).
 
+## Plain headers and a shared secret
+
+With `proxyAuth` of `kind: "unsigned"` (the `oauth2-proxy` preset) Errtraq reads the identity from headers the proxy sets.
+Nothing in a header proves where it came from, so two things bind the release.
+
+```ts
+proxyAuth: {
+  kind: "unsigned",
+  trustUnsignedHeaders: true,
+  preset: "oauth2-proxy",
+  secretHeader: "x-errtraq-proxy-secret",
+  secret: variable("ERRTRAQ_PROXY_SECRET"),   // a reference, never a literal
+  grants: [{ claim: "groups", value: "admins", org: "default", scopes: ["org:admin"] }],
+},
+```
+
+- **The shared secret is a Secret key.** `secret` must be `variable("NAME")` or `env("NAME")` (upper case letters, digits
+  and underscores). It is the one place a reference is accepted in `proxyAuth`. The value is never in the values file, the
+  ConfigMap or Helm's release history: it is a key of your Secret (`ERRTRAQ_PROXY_SECRET` above), listed in the generated
+  README, and delivered as an environment variable to the workloads that verify it (the API, and the release role when the
+  stack has one), no other. Configure oauth2-proxy to send it in the secret header on every request. A pod that does not
+  receive the key refuses to start rather than trust headers without it. Rotate by changing the Secret and restarting
+  the pods.
+- **Only the proxy pods may reach the API.** The generated values set `networkPolicy.trustedProxy: true`. The chart then
+  refuses to render unless `networkPolicy.enabled` is true and every `networkPolicy.ingressFrom` entry has a non-empty
+  `podSelector` (alone, for pods in the release namespace, or with a `namespaceSelector`). A namespace alone, an `ipBlock` or
+  an empty selector is refused, because the policy would admit more than the proxy. Errtraq cannot tell which pods are your
+  proxy, so it makes you name them:
+
+```yaml
+# cluster.values.yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector:                             # oauth2-proxy, in the same namespace as Errtraq
+        matchLabels:
+          app.kubernetes.io/name: oauth2-proxy
+```
+
+The list applies to every HTTP workload of the release, so with plain headers the ingress controller cannot reach ingest
+unless you also name it with a `podSelector` (its pod labels, with a `namespaceSelector` for its namespace). The shared
+secret and the policy together are the barrier; the NetworkPolicy needs a CNI that enforces it. The oauth2-proxy flags
+that inject the header are as its documentation describes them; this combination has not been run against a real
+oauth2-proxy.
+
 ## Network policy and the origin
 
 The point of the proxy is that nothing else can speak to the API as a person. Errtraq enforces that by verifying the
@@ -268,8 +314,6 @@ equal `audience`.
 
 ## Not supported today
 
-- The plain-header oauth2-proxy preset (`x-forwarded-user`, a shared secret) on Kubernetes. It needs the shared secret as a
-  per-role Secret and a network policy coupling that are not built yet.
 - Per-workload `networkPolicy.ingressFrom`, and a chart Ingress that sends the API host to something other than the API
   Service. Both are why this page has you write the routes.
 - Reading the identity from oauth2-proxy's `X-Auth-Request-*` headers. They are not signed, so Errtraq cannot verify them.

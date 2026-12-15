@@ -293,6 +293,32 @@ function dsnSection(values: Record<string, YamlValue>): string[] {
     "",
   ];
 }
+/** The README section of a stack that trusts unsigned identity headers: the secret and the proxy peers. */
+function unsignedProxySection(
+  values: Record<string, YamlValue>,
+  secrets: RequiredSecret[],
+): string[] {
+  if (
+    !(values.networkPolicy as { trustedProxy?: boolean } | undefined)
+      ?.trustedProxy
+  )
+    return [];
+  const key = secrets.find((item) =>
+    item.purpose.startsWith("proxyAuth.secret"),
+  );
+  return [
+    "## Unsigned identity headers",
+    "",
+    `The stack trusts plain identity headers (\`proxyAuth\` kind \`unsigned\`). Anyone who can reach ${
+      key ? key.workloads.map((name) => `\`${name}\``).join(", ") : "the API"
+    } directly can forge them, so two things bind the release:`,
+    "",
+    `- The shared secret${key ? ` is the Secret key \`${key.name}\`` : ""} and reaches only the workloads that verify it. Configure the proxy to send it in the secret header on every request, and rotate it by updating the Secret and restarting the pods.`,
+    "- `networkPolicy.trustedProxy` is set: the chart refuses to render unless `networkPolicy.enabled` is true and every `networkPolicy.ingressFrom` entry selects the proxy pods with a non-empty `podSelector` (alone, or with a `namespaceSelector`). A namespace alone, an `ipBlock` or an empty selector is refused, because the policy then admits more than the proxy. The entries apply to every HTTP workload of the release, so list the proxy for the API and whatever fronts ingest and the other roles.",
+    '- Replace the `--set networkPolicy.ingressFrom[0].namespaceSelector...` flag of the install command with the proxy\'s selector, for example `networkPolicy.ingressFrom[0].podSelector.matchLabels."app\\.kubernetes\\.io/name"=oauth2-proxy`.',
+    "",
+  ];
+}
 function readme(
   stack: ResolvedStack,
   values: Record<string, YamlValue>,
@@ -364,6 +390,7 @@ function readme(
     ...issuerSection(stack, values, secrets),
     ...archiveSection(stack, values),
     ...releaseSection(values),
+    ...unsignedProxySection(values, secrets),
     "## What the platform does and does not enforce",
     "",
     "- Authorization is by binding presence: a workload receives exactly the environment entries and Secret keys its roles need, and has the whole resource behind each. No per-resource policy is written.",

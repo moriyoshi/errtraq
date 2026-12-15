@@ -143,6 +143,14 @@ networkPolicy:
   # Required while enabled: who may reach the HTTP workloads, for example
   # - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
   ingressFrom: []
+  # Set by the generated values when the stack trusts unsigned identity headers (proxyAuth kind
+  # unsigned). Then enabled must stay true and every ingressFrom entry must select the proxy pods
+  # with a non-empty podSelector (alone, or with a namespaceSelector); a namespaceSelector or an
+  # ipBlock alone is refused, because the identity headers are forgeable by whatever else can reach
+  # the API pods. For example:
+  # - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: auth } }
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: oauth2-proxy } }
+  trustedProxy: false
   egress:
     # Off by default so the first install works; turn it on once `to` lists the backing services.
     enabled: false

@@ -21,7 +21,7 @@ helm upgrade --install errtraq infra/helm/errtraq --namespace errtraq --create-n
 | HorizontalPodAutoscaler, PodDisruptionBudget | workload | follow `autoscaling.enabled` and `pdb.enabled` |
 | CronJob | `cronJobs.<name>` | `concurrencyPolicy: Forbid`, runs `<bundle> --job <name>` |
 | Job (hook) | `bootstrap` | `pre-install`, `pre-upgrade`, deleted on success (an ordinary Job on the install of a release with the quick-start subcharts); the only pod with the bootstrap role's secrets |
-| NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required; with `networkPolicy.egress.enabled`, DNS for all, `egress.to` for every workload except the issuer, and `networkPolicy.issuerEgress.to` for the issuer alone |
+| NetworkPolicy | release, HTTP workload | default deny ingress; `networkPolicy.ingressFrom` is required (with `networkPolicy.trustedProxy`, set by stacks that trust unsigned identity headers, the policy must be on and every entry must select the proxy pods with a `podSelector`); with `networkPolicy.egress.enabled`, DNS for all, `egress.to` for every workload except the issuer, and `networkPolicy.issuerEgress.to` for the issuer alone |
 | Ingress or HTTPRoute | release | `exposure.kind`; one Ingress per host, with `exposure.annotations` on all and `exposure.hostAnnotations.<ingest\|api\|issuer\|release>` on that host's alone; the chart installs no controller, class or Gateway; the issuer workload (role `issuer`) is routed on its own host `exposure.hosts.issuer`; the release workload (role `release`, sentry-cli uploads) on its own host `exposure.hosts.release`, at the root (sentry-cli takes a base URL without a path) |
 | Secret | release | only with `secrets.mode: inline` outside production |
 
