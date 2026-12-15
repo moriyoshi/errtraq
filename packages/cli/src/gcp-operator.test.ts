@@ -92,6 +92,17 @@ describe("remote bootstrap on Cloud Run", () => {
     await expect(
       invokeCloudRunBootstrap(withBootstrap, credentials(), input, denied),
     ).rejects.toThrow(/\(403\).*roles\/run\.invoker/);
+    // A fresh binding takes minutes to apply (real run r1215g): the 403 says to retry first.
+    await expect(
+      invokeCloudRunBootstrap(withBootstrap, credentials(), input, denied),
+    ).rejects.toThrow(/may not be in effect yet: retry/);
+    const missing = (async () =>
+      new Response("detail", { status: 404 })) as typeof fetch;
+    await expect(
+      invokeCloudRunBootstrap(withBootstrap, credentials(), input, missing),
+    ).rejects.toThrow(
+      /^Bootstrap service invocation failed \(404\); check roles\/run\.invoker on the service and the ID token audience$/,
+    );
     await expect(
       invokeCloudRunBootstrap(withBootstrap, credentials(), input, denied),
     ).rejects.not.toThrow(/secret detail/);

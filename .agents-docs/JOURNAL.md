@@ -1635,3 +1635,24 @@ Findings (operator procedure, not product):
   binding was in place: IAM propagation. Retry before suspecting the binding.
 - The owner's project-level `serviceAccountTokenCreator` predates the runs, so "grant temporarily, remove at teardown"
   removed the owner's own binding; it was restored at once. Check for an existing binding before adding a temporary one.
+
+## 2026-12-16 — Fixes for the r1215 real-run findings
+
+Owner request after the AWS and GCP legs: address what the runs found. Implemented by Claude (this session).
+
+- Disposable AWS archive teardown. The table bucket already had `force_destroy`, but Terraform destroys the namespace
+  before the bucket and S3 Tables refuses a namespace that holds tables, and the AWS provider (6.75) has no force option on
+  `aws_s3tables_namespace`. Moving the namespace out of Terraform (engine-created, so the bucket's `force_destroy` takes
+  everything) was rejected: it widens the archive role with `CreateNamespace` and would plan a namespace destroy on every
+  existing production stack. Chosen instead: `errtraq archive drop-tables` (ListTables, DeleteTable with the operator's
+  credentials, refused unless `protection: "disposable"`, dry run unless `--execute`), run before the destroy. The ECR
+  repository now gets `force_delete` from a new `protection` input of `lambda-app`, wired from the stack; two mutations
+  cover it. Neither is run against real AWS yet (TODO).
+- The Cloud Run entry has no DuckDB engine (GCP uses the native engine, which creates its table on first use), so the
+  Lambda `ensureTable` gap fixed in ebc6aa3 has no Cloud Run twin.
+- Cloud Run bootstrap: a 403 now says a binding from the last few minutes may not be in effect yet (r1215g waited about
+  4 minutes). GCP archive docs: build the catalog from a `git archive` with a named build account. G8 run 1 plan: read the
+  project policy before a "temporary" token-creator grant.
+- Gotcha: a `terraform init` inside `infra/modules/<provider>/<module>` leaves a lock file that `infra-mutate.mjs` copies,
+  and the mutation init then fails on the version pin. Remove `.terraform/` and `.terraform.lock.hcl` after running module
+  tests by hand.

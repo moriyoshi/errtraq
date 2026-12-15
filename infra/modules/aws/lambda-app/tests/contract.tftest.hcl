@@ -1053,8 +1053,8 @@ run "container_image_functions" {
     error_message = "ZIP functions are unchanged beside image functions."
   }
   assert {
-    condition     = aws_ecr_repository.image[0].image_tag_mutability == "IMMUTABLE" && one(aws_ecr_repository.image[0].image_scanning_configuration).scan_on_push && one(aws_ecr_repository.image[0].encryption_configuration).encryption_type == "AES256" && aws_ecr_repository.image[0].name == "example" && length(aws_ecr_repository.image) == 1
-    error_message = "The ECR repository must have immutable tags, scanning on push and encryption."
+    condition     = aws_ecr_repository.image[0].image_tag_mutability == "IMMUTABLE" && one(aws_ecr_repository.image[0].image_scanning_configuration).scan_on_push && one(aws_ecr_repository.image[0].encryption_configuration).encryption_type == "AES256" && aws_ecr_repository.image[0].name == "example" && length(aws_ecr_repository.image) == 1 && !aws_ecr_repository.image[0].force_delete
+    error_message = "The ECR repository must have immutable tags, scanning on push and encryption, and keep its images by default."
   }
   assert {
     condition     = jsondecode(aws_ecr_repository_policy.image[0].policy).Statement[0].Principal.Service == "lambda.amazonaws.com" && jsonencode(jsondecode(aws_ecr_repository_policy.image[0].policy).Statement[0].Action) == jsonencode(["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]) && jsondecode(aws_ecr_repository_policy.image[0].policy).Statement[0].Condition.StringLike["aws:sourceArn"] == "arn:aws:lambda:us-east-1:000000000000:function:example-*"
@@ -1083,6 +1083,37 @@ run "no_repository_without_image_functions" {
     condition     = length(aws_ecr_repository.image) == 0
     error_message = "No repository without an image function."
   }
+}
+
+# A disposable stack's destroy must not stop at a repository that still holds the pushed images.
+run "disposable_repository_is_force_deleted" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    protection     = "disposable"
+    image_uri      = "123456789012.dkr.ecr.us-east-1.amazonaws.com/example:v1"
+    functions      = { archive = { roles = ["archive"], http = [], artifact = "tests/artifact.txt", package_type = "Image", memory_mb = 1024, timeout_sec = 300, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = aws_ecr_repository.image[0].force_delete
+    error_message = "A disposable stack's repository must be deleted with its images."
+  }
+}
+
+run "invalid_protection" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    protection     = "keep"
+    functions      = { ingest = { roles = ["ingest"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.protection]
 }
 
 run "image_uri_required_with_image_functions" {

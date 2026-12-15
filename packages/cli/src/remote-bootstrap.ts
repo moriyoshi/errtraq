@@ -256,7 +256,9 @@ export async function invokeCloudRunBootstrap(
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(
-      `Bootstrap service invocation failed (${response.status}); check roles/run.invoker on the service and the ID token audience`,
+      response.status === 403
+        ? "Bootstrap service invocation failed (403); check roles/run.invoker on the service and the ID token audience. A binding created in the last few minutes may not be in effect yet: retry before changing it"
+        : `Bootstrap service invocation failed (${response.status}); check roles/run.invoker on the service and the ID token audience`,
     );
   }
   let body: unknown;

@@ -1,10 +1,11 @@
 ---
 title: errtraq archive
-description: Apply table maintenance settings to the S3 Tables archive table.
+description: Apply table maintenance settings to the S3 Tables archive table, or drop the tables of a disposable stack before its destroy.
 ---
 
 ```text
 errtraq archive apply-table-maintenance --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--table <name>] [--compaction] [--execute]
+errtraq archive drop-tables --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--execute]
 ```
 
 ## What it does
@@ -76,7 +77,28 @@ errtraq archive apply-table-maintenance --stack stack.ts --table-bucket-arn arn:
 errtraq archive apply-table-maintenance --stack stack.ts --execute
 ```
 
+## drop-tables
+
+The archive engine creates the `events` and `erasures` tables, so Terraform does not delete them, and S3 Tables refuses
+to delete a namespace that still holds tables: the destroy of a stack with `protection: "disposable"` stops there. Run
+`drop-tables` before the destroy. It lists the tables of the archive's namespace (`ListTables`) and deletes each one
+(`DeleteTable`), signed with your own AWS credentials; the destroy then removes the namespace and the table bucket.
+
+* It refuses a stack that is not `protection: "disposable"`: the tables hold the archived events.
+* It is a dry run unless you pass `--execute`, and lists the tables it would drop.
+* A namespace that does not exist is nothing to drop and exits 0. A failed delete is reported, the remaining tables are
+  still tried, and the command exits 1.
+* `--table-bucket-arn` and `--namespace` work as above; `--table` and `--compaction` are not accepted.
+
+The table bucket is named `<stack name>-archive` (lowercase). Your AWS identity needs `s3tables:ListTables` on the table bucket and `s3tables:DeleteTable` on its tables.
+
+```sh
+errtraq archive drop-tables --stack stack.ts --table-bucket-arn arn:aws:s3tables:us-east-1:123456789012:bucket/demo-archive
+errtraq archive drop-tables --stack stack.ts --table-bucket-arn arn:aws:s3tables:us-east-1:123456789012:bucket/demo-archive --execute
+```
+
 ## Used in
 
 - [AWS archive](/docs/aws/archive)
+- [AWS teardown](/docs/aws/teardown)
 - [Erasure requests](/docs/runbook/erasure-requests)

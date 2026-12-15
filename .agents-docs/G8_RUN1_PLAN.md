@@ -61,7 +61,9 @@ beyond their defaults. Enabled APIs stay on after the destroy (section 9).
    `gcloud auth print-identity-token --impersonate-service-account=<operator-SA> --audiences=errtraq-push`.
 4. For the iam probe and `--as-push-sa`: your user needs `roles/iam.serviceAccountTokenCreator` on the
    function accounts and on the push account. The simplest is a project-level grant to yourself for the
-   duration of the run (remove it in section 9). Without it those checks report SKIP.
+   duration of the run (remove it in section 9). Without it those checks report SKIP. Read the project policy
+   first: if the binding already exists (it does on errtraq-sandbox, from before the runs), adding it changes nothing,
+   and removing it at teardown takes away the owner's own grant (real run r1215g did, and restored it).
 5. A billing budget alert on the project (console), as the cost guard of section 8.
    **AUTH-a: the API takes JWTs only.** Generate the probes' key before the run: `pnpm exec errtraq keys generate
    --out .agents-workspace/tmp/g8/keys` (the private JWK stays there, mode 0600; never put it in a cloud resource).

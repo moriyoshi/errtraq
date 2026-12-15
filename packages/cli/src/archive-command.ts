@@ -7,7 +7,7 @@ import type { StackConfig } from "@moriyoshi/errtraq-core";
 import { resolveOperatorAwsEnvironment } from "./aws-credentials.js";
 
 export const ARCHIVE_USAGE =
-  "Usage: errtraq archive apply-table-maintenance --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--table <name>] [--compaction] [--execute]\n       (S3 Tables archives only; the table bucket ARN defaults to ERRTRAQ_ARCHIVE_WAREHOUSE; snapshot management is applied, compaction only with --compaction; without --execute nothing is changed)";
+  "Usage: errtraq archive apply-table-maintenance --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--table <name>] [--compaction] [--execute]\n       errtraq archive drop-tables --stack <file> [--table-bucket-arn <arn>] [--namespace <ns>] [--execute]\n       (S3 Tables archives only; the table bucket ARN defaults to ERRTRAQ_ARCHIVE_WAREHOUSE; snapshot management is applied, compaction only with --compaction; drop-tables deletes every table in the namespace of a disposable stack before its destroy; without --execute nothing is changed)";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 const VALUE_FLAGS = [
@@ -77,6 +77,50 @@ export function parseApplyMaintenanceArgs(
   };
 }
 
+export interface DropTablesArgs {
+  stack: string;
+  tableBucketArn?: string;
+  namespace?: string;
+  execute: boolean;
+}
+/** Parse the flags of `errtraq archive drop-tables`; every flag may be given once. */
+export function parseDropTablesArgs(args: readonly string[]): DropTablesArgs {
+  const values = new Map<string, string>();
+  let execute = false;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i] as string;
+    if (flag === "--execute") {
+      if (execute) throw new Error(ARCHIVE_USAGE);
+      execute = true;
+      continue;
+    }
+    const value = args[i + 1];
+    if (
+      !["--stack", "--table-bucket-arn", "--namespace"].includes(flag) ||
+      value === undefined ||
+      value.startsWith("--") ||
+      values.has(flag)
+    )
+      throw new Error(ARCHIVE_USAGE);
+    values.set(flag, value);
+    i++;
+  }
+  const stack = values.get("--stack");
+  if (!stack) throw new Error("archive drop-tables requires --stack");
+  const namespace = values.get("--namespace");
+  if (namespace !== undefined && !IDENTIFIER.test(namespace))
+    throw new Error(
+      "--namespace must be lowercase letters, digits and underscores, starting with a letter",
+    );
+  const arn = values.get("--table-bucket-arn");
+  return {
+    stack,
+    ...(arn === undefined ? {} : { tableBucketArn: arn }),
+    ...(namespace === undefined ? {} : { namespace }),
+    execute,
+  };
+}
+
 /** The values one maintenance type should have. */
 export interface SnapshotSettings {
   minSnapshotsToKeep: number;
@@ -117,7 +161,7 @@ export function resolveDesiredMaintenance(
         archive?.manifest.id === "archive-iceberg"
           ? " on a catalog other than S3 Tables"
           : ""
-      }; table maintenance applies only to an archive-iceberg archive on AWS S3 Tables (s3TablesArchive)`,
+      }; this command applies only to an archive-iceberg archive on AWS S3 Tables (s3TablesArchive)`,
     );
   const defaults = S3_TABLES_MAINTENANCE_DEFAULTS;
   const p = config.s3Tables;
@@ -189,12 +233,49 @@ export async function runArchiveCommand(
   deps: ArchiveCommandDeps,
 ): Promise<ArchiveCommandOutput> {
   const [sub, ...rest] = args;
+  if (sub === "drop-tables") return dropTables(rest, environment, deps);
   if (sub !== "apply-table-maintenance") throw new Error(ARCHIVE_USAGE);
   const parsed = parseApplyMaintenanceArgs(rest);
   const { stack } = await deps.loadStack(parsed.stack);
   const desired = resolveDesiredMaintenance(stack);
-  const arn =
-    parsed.tableBucketArn ?? environment[ARCHIVE_WAREHOUSE_BINDING] ?? "";
+  const { arn, call, baseUrl } = await tablesClient(
+    parsed.tableBucketArn,
+    environment,
+    deps,
+  );
+  const namespace = parsed.namespace ?? desired.namespace;
+  const base = `${baseUrl}/${namespace}/${parsed.table}/maintenance`;
+  const label = `${namespace}.${parsed.table} in ${arn}`;
+  let configuration: Record<string, unknown>;
+  try {
+    const response = await call("GET", base);
+    configuration = object(object(await response.json())?.configuration) ?? {};
+  } catch (error) {
+    if (error instanceof AwsRequestError && error.status === 404)
+      throw new Error(
+        `The table ${label} does not exist (or the table bucket does). The archive engine creates it on the first archive run; run the archive function once, then apply the maintenance`,
+      );
+    throw error;
+  }
+  return applyMaintenance(parsed, desired, configuration, label, call, base);
+}
+
+type TablesCall = (
+  method: string,
+  url: string,
+  body?: unknown,
+) => Promise<Response>;
+
+/**
+ * The table bucket ARN (flag, else `ERRTRAQ_ARCHIVE_WAREHOUSE`) and a SigV4 caller for the
+ * S3 Tables REST API with the operator's credentials. `baseUrl` is `/tables/<encoded ARN>`.
+ */
+async function tablesClient(
+  flagArn: string | undefined,
+  environment: Environment,
+  deps: ArchiveCommandDeps,
+): Promise<{ arn: string; call: TablesCall; baseUrl: string }> {
+  const arn = flagArn ?? environment[ARCHIVE_WAREHOUSE_BINDING] ?? "";
   if (!arn)
     throw new Error(
       `Pass --table-bucket-arn <arn> or set ${ARCHIVE_WAREHOUSE_BINDING} (the s3tables module's table_bucket_arn output)`,
@@ -204,7 +285,6 @@ export async function runArchiveCommand(
     throw new Error(
       `Not a table bucket ARN (arn:aws:s3tables:<region>:<account>:bucket/<name>): ${arn}`,
     );
-  const namespace = parsed.namespace ?? desired.namespace;
   const region = arnMatch[2] as string;
   const resolved = await resolveOperatorAwsEnvironment(environment, {
     required: true,
@@ -219,14 +299,14 @@ export async function runArchiveCommand(
   const domain = (arnMatch[1] as string).startsWith("aws-cn")
     ? "amazonaws.com.cn"
     : "amazonaws.com";
-  const base = `https://s3tables.${region}.${domain}/tables/${encodeURIComponent(arn)}/${namespace}/${parsed.table}/maintenance`;
-  const call = (method: string, url: string, body?: unknown) =>
+  const baseUrl = `https://s3tables.${region}.${domain}/tables/${encodeURIComponent(arn)}`;
+  const call: TablesCall = (method, url, body) =>
     awsRequest({
       service: "s3tables",
       region,
       url,
       method,
-      // The PUT answers 204 with no body, which the `json` protocol would reject.
+      // PUT and DELETE answer 204 with no body, which the `json` protocol would reject.
       protocol: method === "GET" ? "json" : "s3",
       credentials,
       ...(body === undefined
@@ -238,18 +318,17 @@ export async function runArchiveCommand(
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     });
-  const label = `${namespace}.${parsed.table} in ${arn}`;
-  let configuration: Record<string, unknown>;
-  try {
-    const response = await call("GET", base);
-    configuration = object(object(await response.json())?.configuration) ?? {};
-  } catch (error) {
-    if (error instanceof AwsRequestError && error.status === 404)
-      throw new Error(
-        `The table ${label} does not exist (or the table bucket does). The archive engine creates it on the first archive run; run the archive function once, then apply the maintenance`,
-      );
-    throw error;
-  }
+  return { arn, call, baseUrl };
+}
+
+async function applyMaintenance(
+  parsed: ApplyMaintenanceArgs,
+  desired: DesiredMaintenance,
+  configuration: Record<string, unknown>,
+  label: string,
+  call: TablesCall,
+  base: string,
+): Promise<ArchiveCommandOutput> {
   const plan: {
     type: MaintenanceType;
     desired: SnapshotSettings | CompactionSettings;
@@ -308,5 +387,84 @@ export async function runArchiveCommand(
     );
   if (!parsed.execute)
     lines.push("Dry run: nothing was changed (pass --execute to apply).");
+  return { output: lines.join("\n"), ok: !failed };
+}
+
+/**
+ * `drop-tables`: the archive engine creates the tables, not Terraform, and S3 Tables refuses to
+ * delete a namespace that still holds tables, so a destroy of a disposable stack stops there
+ * (real run r1215, 2026-12-15). This deletes every table in the archive's namespace first.
+ * Refused unless the stack is `protection: "disposable"`: the tables are the archived events.
+ *   GET    /tables/{tableBucketARN}?namespace=<ns>[&continuationToken=<t>]
+ *     -> 200 { tables: [{ name, namespace: [<ns>], type, tableARN, ... }], continuationToken? }
+ *   DELETE /tables/{tableBucketARN}/{namespace}/{name} -> 204
+ * Operator IAM: s3tables:ListTables and s3tables:DeleteTable (never granted to the function roles).
+ */
+async function dropTables(
+  args: readonly string[],
+  environment: Environment,
+  deps: ArchiveCommandDeps,
+): Promise<ArchiveCommandOutput> {
+  const parsed = parseDropTablesArgs(args);
+  const { stack } = await deps.loadStack(parsed.stack);
+  const desired = resolveDesiredMaintenance(stack);
+  if (stack.protection !== "disposable")
+    throw new Error(
+      `Stack ${stack.name} is not protection: "disposable"; drop-tables deletes the archived events and runs only before the destroy of a disposable stack`,
+    );
+  const { arn, call, baseUrl } = await tablesClient(
+    parsed.tableBucketArn,
+    environment,
+    deps,
+  );
+  const namespace = parsed.namespace ?? desired.namespace;
+  const names: string[] = [];
+  let token: string | undefined;
+  do {
+    const query = new URLSearchParams({ namespace });
+    if (token) query.set("continuationToken", token);
+    let page: Record<string, unknown> | undefined;
+    try {
+      page = object(await (await call("GET", `${baseUrl}?${query}`)).json());
+    } catch (error) {
+      if (error instanceof AwsRequestError && error.status === 404)
+        return {
+          output: `No namespace ${namespace} in ${arn}: nothing to drop.`,
+          ok: true,
+        };
+      throw error;
+    }
+    for (const table of Array.isArray(page?.tables) ? page.tables : [])
+      if (typeof object(table)?.name === "string")
+        names.push(object(table)?.name as string);
+    token =
+      typeof page?.continuationToken === "string"
+        ? page.continuationToken
+        : undefined;
+  } while (token);
+  const lines = [`Namespace ${namespace} in ${arn}: ${names.length} tables`];
+  let failed = false;
+  for (const name of names) {
+    if (!IDENTIFIER.test(name)) {
+      failed = true;
+      lines.push(`${name}: unexpected table name, skipped`);
+      continue;
+    }
+    if (!parsed.execute) {
+      lines.push(`${name}: would drop`);
+      continue;
+    }
+    try {
+      await call("DELETE", `${baseUrl}/${namespace}/${name}`);
+      lines.push(`${name}: dropped`);
+    } catch (error) {
+      failed = true;
+      lines.push(
+        `${name}: failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (!parsed.execute)
+    lines.push("Dry run: nothing was changed (pass --execute to drop).");
   return { output: lines.join("\n"), ok: !failed };
 }

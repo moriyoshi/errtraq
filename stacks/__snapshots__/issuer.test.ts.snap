@@ -248,6 +248,7 @@ exports[`the issuer role on aws > renders the issuer settings and the signer wir
         }
       },
       "name": "aws-dynamodb-issuer",
+      "protection": "production",
       "queue_triggers": {
         "shared": {
           "batch_size": 10,

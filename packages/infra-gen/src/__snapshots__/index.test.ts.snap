@@ -271,6 +271,7 @@ exports[`Terraform generator > renders the full dynamodb-archive stack determini
       "handler": "index.handler",
       "image_uri": "\${var.image_uri}",
       "name": "aws-dynamodb-archive",
+      "protection": "production",
       "queue_triggers": {
         "archive_project": {
           "batch_size": 1,
@@ -611,6 +612,7 @@ exports[`Terraform generator > renders the full per-topic stack deterministicall
       },
       "handler": "index.handler",
       "name": "aws-dynamodb-per-topic",
+      "protection": "production",
       "queue_triggers": {
         "ingest": {
           "batch_size": 10,
@@ -927,6 +929,7 @@ exports[`Terraform generator > renders the full shared stack deterministically 1
       },
       "handler": "index.handler",
       "name": "aws-dynamodb",
+      "protection": "production",
       "queue_triggers": {
         "record": {
           "batch_size": 10,

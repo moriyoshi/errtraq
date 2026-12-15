@@ -1121,6 +1121,20 @@
     "replace": "force_destroy = true"
   },
   {
+    "id": "lambda-ecr-force-delete-always",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "force_delete         = var.protection == \"disposable\"",
+    "replace": "force_delete         = true"
+  },
+  {
+    "id": "lambda-ecr-force-delete-never",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "force_delete         = var.protection == \"disposable\"",
+    "replace": "force_delete         = false"
+  },
+  {
     "id": "s3tables-unreferenced-removal-disabled",
     "module": "s3tables",
     "file": "main.tf",

@@ -14,6 +14,15 @@ variable "tags" {
     error_message = "Tag keys must be nonempty, at most 128 characters, and not start with aws:."
   }
 }
+variable "protection" {
+  type        = string
+  description = "Production refuses to destroy an image repository that still holds images; disposable deletes them with it."
+  default     = "production"
+  validation {
+    condition     = contains(["production", "disposable"], var.protection)
+    error_message = "protection must be production or disposable."
+  }
+}
 variable "log_retention_days" {
   type        = number
   description = "CloudWatch log group retention in days."

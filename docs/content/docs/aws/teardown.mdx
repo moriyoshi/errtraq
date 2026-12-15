@@ -7,11 +7,13 @@ The stack's `protection` setting decides what `terraform destroy` may delete. Wi
 
 - the DynamoDB tables have deletion protection, and the store has a guard that makes Terraform refuse any plan that
   destroys it (otherwise a destroy would delete the store's schema record before the table refused);
-- the S3 buckets and the S3 Tables bucket are not emptied, so a destroy fails while they hold data.
+- the S3 buckets, the S3 Tables bucket and the ECR repository of the container image functions are not emptied, so a
+  destroy fails while they hold data or images.
 
-With `disposable`, none of these apply and a destroy deletes everything Terraform created, with its contents. Two
-things it did not create stay in the way on an archive stack: the S3 Tables tables and the images in the ECR repository.
-Delete them first, as [the archive page](/docs/aws/archive) shows.
+With `disposable`, none of these apply and a destroy deletes everything Terraform created, with its contents, the
+images in the ECR repository included. One thing it did not create stays in the way on an archive stack: the S3 Tables
+tables, which the archive engine creates. Drop them first with
+[`errtraq archive drop-tables`](/docs/cli/archive#drop-tables), as [the archive page](/docs/aws/archive) shows.
 
 ## A trial stack
 
@@ -74,8 +76,8 @@ Without this step the plan fails with `Instance cannot be destroyed`.
 <Step>
 ### Apply the switch
 
-`terraform plan` now shows only in-place updates (deletion protection off on the tables, the buckets allowed to be
-emptied) and nothing destroyed. Apply it.
+`terraform plan` now shows only in-place updates (deletion protection off on the tables, the buckets and the image
+repository allowed to be emptied) and nothing destroyed. Apply it.
 </Step>
 <Step>
 ### Destroy

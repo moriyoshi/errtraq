@@ -1096,6 +1096,7 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
     return {
       name: stackValue("name"),
       tags: stackValue("tags"),
+      protection: stackValue("protection"),
       // The static site reads the build copy `errtraq build` writes next to the function
       // artifacts; the module derives that directory from the API function's artifact path.
       ...(config.ui && apiFunction

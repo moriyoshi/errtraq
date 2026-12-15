@@ -211,6 +211,7 @@ exports[`aws-dynamodb-ui > passes the UI to the platform module and surfaces its
       "handler": "index.handler",
       "ingest_public_url": "\${var.ingest_public_url}",
       "name": "aws-dynamodb-ui",
+      "protection": "production",
       "queue_triggers": {
         "record": {
           "batch_size": 10,

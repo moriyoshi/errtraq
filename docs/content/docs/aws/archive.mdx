@@ -143,15 +143,16 @@ Now the functions, queues and the table bucket are created. Later releases push 
 
 The archive function creates the `events` and `erasures` tables when it starts; there is nothing to create by hand. The
 tables are created by the engine, not by Terraform, so a destroy cannot remove them, even with
-`protection: "disposable"`: Terraform fails to delete the namespace while it holds tables. Delete them first, then run
-the destroy:
+`protection: "disposable"`: Terraform fails to delete the namespace while it holds tables. On a disposable stack, drop
+them with [`errtraq archive drop-tables`](/docs/cli/archive#drop-tables) first, then run the destroy:
 
 ```sh
-aws s3tables delete-table --table-bucket-arn <bucket ARN> --namespace errtraq --name events
-aws s3tables delete-table --table-bucket-arn <bucket ARN> --namespace errtraq --name erasures
+errtraq archive drop-tables --stack stack.ts --table-bucket-arn <bucket ARN> --execute
+terraform destroy -var image_uri="$REPO:v1"
 ```
 
-The ECR repository is not force-deleted either: delete its images (`aws ecr batch-delete-image`) before the destroy.
+With `protection: "disposable"` the ECR repository is deleted with its images. With `production` it is kept while it
+holds images, like the other stores.
 
 ## Limits
 

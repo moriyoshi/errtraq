@@ -9,6 +9,7 @@ import localStack from "../../../stacks/local.js";
 import {
   ARCHIVE_USAGE,
   parseApplyMaintenanceArgs,
+  parseDropTablesArgs,
   runArchiveCommand,
 } from "./archive-command.js";
 
@@ -356,6 +357,125 @@ describe("archive apply-table-maintenance", () => {
         noArchive,
       ),
     ).rejects.toThrow(/only to an archive-iceberg archive/);
+    expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("archive drop-tables", () => {
+  const disposable = resolveStack({
+    ...(Object.fromEntries(Object.entries(archiveStack)) as StackConfig),
+    protection: "disposable",
+  } as StackConfig);
+  /** A fake S3 Tables: ListTables in two pages (`events`, then `erasures`); DELETE answers 204. */
+  function tables(options: { missing?: boolean; failOn?: string } = {}) {
+    const calls: Call[] = [];
+    const fetch = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const call: Call = {
+          method: init?.method ?? "GET",
+          url: String(input),
+        };
+        calls.push(call);
+        const json = (body: unknown, status = 200) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "content-type": "application/json" },
+          });
+        if (options.missing)
+          return json(
+            { message: "no namespace", __type: "NotFoundException" },
+            404,
+          );
+        if (call.method === "DELETE")
+          return options.failOn && call.url.endsWith(`/${options.failOn}`)
+            ? json({ message: "denied", __type: "AccessDeniedException" }, 403)
+            : new Response(null, { status: 204 });
+        return new URL(call.url).searchParams.get("continuationToken")
+          ? json({ tables: [{ name: "erasures", namespace: ["errtraq"] }] })
+          : json({
+              tables: [{ name: "events", namespace: ["errtraq"] }],
+              continuationToken: "page-2",
+            });
+      },
+    ) as unknown as typeof globalThis.fetch;
+    return { calls, fetch };
+  }
+  const drop = (
+    args: string[],
+    f: ReturnType<typeof tables>,
+    stack: ReturnType<typeof stackWith> = disposable,
+  ) =>
+    runArchiveCommand(["drop-tables", "--stack", "s", ...args], environment, {
+      loadStack: async () => ({ stack }),
+      fetch: f.fetch,
+      sleep: async () => undefined,
+    });
+  const deletes = (f: ReturnType<typeof tables>) =>
+    f.calls.filter((c) => c.method === "DELETE").map((c) => c.url);
+
+  it("parses its flags and nothing else", () => {
+    expect(
+      parseDropTablesArgs([
+        "--stack",
+        "s.ts",
+        "--namespace",
+        "ns",
+        "--execute",
+      ]),
+    ).toEqual({ stack: "s.ts", namespace: "ns", execute: true });
+    expect(() =>
+      parseDropTablesArgs(["--stack", "s", "--table", "events"]),
+    ).toThrow(ARCHIVE_USAGE);
+    expect(() => parseDropTablesArgs(["--execute"])).toThrow(
+      "requires --stack",
+    );
+  });
+
+  it("lists every page and changes nothing without --execute", async () => {
+    const f = tables();
+    const result = await drop(["--table-bucket-arn", ARN], f);
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain("2 tables");
+    expect(result.output).toContain("events: would drop");
+    expect(result.output).toContain("erasures: would drop");
+    expect(deletes(f)).toEqual([]);
+    expect(new URL(f.calls[0]?.url ?? "").searchParams.get("namespace")).toBe(
+      "errtraq",
+    );
+  });
+
+  it("drops each table of the namespace with --execute", async () => {
+    const f = tables();
+    const result = await drop(["--table-bucket-arn", ARN, "--execute"], f);
+    expect(result.ok).toBe(true);
+    const base = `https://s3tables.us-east-1.amazonaws.com/tables/${encodeURIComponent(ARN)}/errtraq`;
+    expect(deletes(f)).toEqual([`${base}/events`, `${base}/erasures`]);
+  });
+
+  it("reports a failed drop and keeps going", async () => {
+    const f = tables({ failOn: "events" });
+    const result = await drop(["--table-bucket-arn", ARN, "--execute"], f);
+    expect(result.ok).toBe(false);
+    expect(result.output).toMatch(/events: failed/);
+    expect(result.output).toContain("erasures: dropped");
+  });
+
+  it("treats a missing namespace as nothing to drop", async () => {
+    const result = await drop(
+      ["--table-bucket-arn", ARN, "--execute"],
+      tables({ missing: true }),
+    );
+    expect(result).toEqual({
+      output: `No namespace errtraq in ${ARN}: nothing to drop.`,
+      ok: true,
+    });
+  });
+
+  it("refuses a stack that is not disposable, before any call", async () => {
+    const f = tables();
+    await expect(
+      drop(["--table-bucket-arn", ARN, "--execute"], f, defaultStack),
+    ).rejects.toThrow(/not protection: "disposable"/);
     expect(f.calls).toHaveLength(0);
   });
 });
