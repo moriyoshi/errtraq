@@ -119,12 +119,16 @@ If the output is not available from the targeted apply, read the URL from the EC
 
 ```sh
 REPO=<account>.dkr.ecr.<region>.amazonaws.com/<repository>
-docker build --platform linux/arm64 -t "$REPO:v1" dist/aws-dynamodb-archive
+docker build --provenance=false --platform linux/arm64 -t "$REPO:v1" dist/aws-dynamodb-archive
 aws ecr get-login-password --region <region> | docker login --username AWS --password-stdin "${REPO%%/*}"
 docker push "$REPO:v1"
 ```
 
 Build for the architecture the stack names (`linux/arm64` by default), even on a machine with another one.
+
+Keep `--provenance=false`. Without it, current Docker pushes an image index holding a provenance attestation, and
+Lambda refuses it ("The image manifest, config or layer media type ... is not supported"). If such an index is already
+pushed, set `image_uri` to the digest of its `linux/arm64` image manifest instead of the tag.
 </Step>
 <Step>
 ### Apply everything
@@ -137,9 +141,17 @@ Now the functions, queues and the table bucket are created. Later releases push 
 </Step>
 </Steps>
 
-The archive function creates the `events` table on its first archival run; there is nothing to create by hand. The
-table bucket is protected in a `production` stack: Terraform refuses to destroy a bucket that still holds tables, and
-`protection: "disposable"` allows teardown with its contents.
+The archive function creates the `events` and `erasures` tables when it starts; there is nothing to create by hand. The
+tables are created by the engine, not by Terraform, so a destroy cannot remove them, even with
+`protection: "disposable"`: Terraform fails to delete the namespace while it holds tables. Delete them first, then run
+the destroy:
+
+```sh
+aws s3tables delete-table --table-bucket-arn <bucket ARN> --namespace errtraq --name events
+aws s3tables delete-table --table-bucket-arn <bucket ARN> --namespace errtraq --name erasures
+```
+
+The ECR repository is not force-deleted either: delete its images (`aws ecr batch-delete-image`) before the destroy.
 
 ## Limits
 

@@ -985,6 +985,14 @@ describe("built stacks", () => {
       expect(
         await readFile(join(output, id, "index.mjs"), "utf8"),
       ).not.toContain("@duckdb");
+    // The archive role creates the table at init; nothing else on Lambda would (real run 2026-12-15).
+    // The API only reads, so it never creates it.
+    expect(
+      await readFile(join(output, "archive", "index.mjs"), "utf8"),
+    ).toContain("Archive table created");
+    expect(
+      await readFile(join(output, "api", "index.mjs"), "utf8"),
+    ).not.toContain("Archive table created");
     // The infra generator accepts the image artifacts and the stack variable for the image URI.
     const generated = join(temp, "aws-archive-infra");
     await generateInfra(

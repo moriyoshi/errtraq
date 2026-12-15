@@ -1576,3 +1576,36 @@ The owner chose option B. The implementation is 9b25dfe, by a Sonnet subagent, r
   * The host Docker config routes `gcr.io` through the `gcloud` credential helper. With an expired `gcloud` login, the pull fails even though the image is public. Pulling with a temporary `DOCKER_CONFIG` holding `{}`, plus an explicit `DOCKER_HOST` for the Colima socket (a fresh config has no `colima` context), avoids the helper.
   * The Colima VM resolved `gcr.io` to an address it could not reach (connect timeout), while the host's answer worked from inside the VM. A temporary `/etc/hosts` line in the VM for the pull got the image; the line was removed afterwards. Docker Hub was reachable throughout, so `fake-gcs-server` pulled normally.
 * Because a missing image is a skip, not a failure, a lane run that exits 0 must be checked for the `PASS archive` lines before it counts as run.
+
+## 2026-12-15 — Real AWS archive run r1215 (Lambda, DynamoDB, S3 Tables)
+
+Part of the owner's "full real cloud stack tests" (AWS, then GCP and Cloudflare). Account errtraq-sandbox, us-east-1,
+a copy of `stacks/aws-dynamodb-archive.ts` named `errtraq-r1215`, `protection: "disposable"`, an `errtraq` JWT issuer.
+All checks passed after one product fix:
+
+- Apply 121 resources; the repeat plan was empty. The @sentry/node end to end grouped 3/1/1 within 4 s; 401 without a
+  token.
+- Inline policy sizes (limit 10240): archive 7567, api 3121, cron 2932, record 2779, consumer 2022, ingest 1685.
+- Project deletion with the archive role: `erasure/2/` removed on the first tick, no `AccessDenied`. The cron role's half
+  (a stack without an archive) was not run.
+- Archive: 20 events seeded 40 days back moved in one batch; the archived event read took 14.1 s cold, the issue list
+  0.6 s; the hot rows were gone (count the `EV|` key prefix: ids are hex-encoded in DynamoDB keys, so a lookup by the
+  raw id proves nothing).
+- Teardown: state empty, both bootstrap secrets deleted, inventory clean.
+
+Findings:
+
+- Product bug, fixed: on Lambda nothing created the DuckDB archive table. The engine creates it only in `ensureTable`,
+  which the Kubernetes archive workload calls and the Lambda entry did not, so every archival run failed with "Table with
+  name events does not exist" and housekeeping logged snapshot-expiry 404s. The Lambda entry of the archive role now runs
+  `ensureTable()` once per instance at init (the api role only reads and does not); regression assertions in
+  `packages/cli/src/build.test.ts`. The Cloud Run entry was not changed: GCP run 1 created its table, so check how before
+  assuming the same gap there.
+- Docker 29 pushes an image index with a provenance attestation and Lambda refuses it ("image manifest ... not
+  supported"). `docker build --provenance=false` (docs updated); the arm64 manifest digest works as a stopgap.
+- A disposable destroy still fails on the S3 Tables namespace (the engine-created tables) and on a non-empty ECR
+  repository; deleted by hand, documented, TODO added.
+- Local probes using the repo's AWS adapters do not read SSO profiles: export the credentials first
+  (`aws configure export-credentials --format env`).
+- Process: every Terraform plan waited for its own approval. The waits ran the AWS leg past the 21:00 stop time before
+  GCP started; the owner asked for one approval per phase (setup, deploy and tests, teardown) from now on.
