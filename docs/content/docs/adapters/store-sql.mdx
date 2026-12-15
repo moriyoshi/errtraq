@@ -54,6 +54,16 @@ delivered as a secret binding. `roleUsers` maps a role (`ingest`, `consumer`, `r
 `archive`) to a second secret naming its own database user, so a function that hosts exactly that role connects with
 narrower privileges. Every secret must be distinct. Supabase uses this mode; see [Using Supabase](/docs/supabase).
 
+**Private CA and client certificate.** In secret mode only, add `tls: { caPath?, certPath?, keyPath? }` (at least one;
+`certPath` and `keyPath` go together). The paths name PEM files on the Node.js runtime, for example a cert-manager Secret
+mounted into the pod. `caPath` replaces the system roots for verifying the server; the certificate and key are presented
+to the server. Server certificate verification stays on. The files are read when the store starts, which fails at once
+if one is unreadable, and again each time a connection opens, so a rotated Secret is picked up by new connections
+(a failed re-read keeps the last good contents). The connection URL must not carry its own TLS settings: `sslmode=require`,
+`verify-ca` and `verify-full` are dropped in favour of `tls`, and `sslmode=disable`, `sslrootcert` and the like are
+refused. `tls` is refused with the IAM modes (RDS uses `sslRootCert`, Cloud SQL pins its own CA), and on Workers, D1 and
+libSQL, which cannot read files.
+
 **RDS or Aurora IAM** (`mode: "iam"`), for [AWS Lambda](/docs/aws/private-database):
 
 | Option | Type | Default | Meaning |
@@ -94,6 +104,10 @@ platform module creates those users. The generated `cloudsql-iam-access` module 
 | RDS or Aurora IAM | `{ mode: "iam", host, port, database, user, region, resourceId, sslRootCert?, adminSecret?, roleUsers? }`, as for PostgreSQL but the port defaults to `3306` and `database` is at most 64 characters | Node.js | [Private MySQL on AWS](/docs/aws/private-mysql) |
 | Cloud SQL IAM | `{ mode: "cloudsql-iam", instanceConnectionName, region, database, connection?, adminSecret? }` | Node.js | [Cloud SQL for MySQL](/docs/gcp/cloud-sql-mysql) |
 | Hyperdrive | see below | Workers | [MySQL through Hyperdrive](/docs/cloudflare/mysql-hyperdrive) |
+
+`{ mode: "secret", secret, roleUsers?, tls? }` takes the same `tls` option as PostgreSQL and passes it to `mysql2` as
+`ssl: { ca, cert, key }` with verification on. The URI must not carry an `ssl` parameter of its own. `tls` is refused with
+the IAM and Hyperdrive modes.
 
 The Hyperdrive mode is the only one that provisions anything:
 

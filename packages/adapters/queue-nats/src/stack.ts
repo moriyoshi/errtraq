@@ -41,56 +41,94 @@ export const natsStreamBinding = (key: string) =>
 const serverUrl = z
   .string()
   .regex(/^(nats|tls):\/\/[^\s,]+$/, "Expected a nats:// or tls:// URL");
-export const configSchema = z.strictObject({
-  /** The operator's existing NATS servers (K-D4: connect to existing services by default). */
-  servers: z.array(serverUrl).min(1),
-  /**
-   * Prepended to every stream, consumer and subject, so one NATS account can hold several stacks.
-   * Streams are `<prefix>_<physical>`, consumers `<prefix>_<physical>_pull` and dead letters
-   * `<prefix>_<physical>_dlq`.
-   */
-  streamPrefix: z
-    .string()
-    .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/)
-    .default("errtraq"),
-  mode: z.enum(["shared", "per-topic"]).default("shared"),
-  /**
-   * `none`: no credential. `token`: the secret is the token. `userpass`: the secret is
-   * `user:password`. `creds`: the secret is the content of a NATS `.creds` file.
-   */
-  auth: z.enum(["none", "token", "userpass", "creds"]).default("none"),
-  /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
-  secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
-  /**
-   * Create the streams and consumers that are absent (never modifying existing ones). Turn off
-   * when the operator provisions them; the adapter then only binds to them.
-   */
-  provision: z.boolean().default(true),
-  storage: z.enum(["file", "memory"]).default("file"),
-  replicas: z.number().int().min(1).max(5).default(1),
-  /** Stream `max_age`; also declared as `capabilities.retentionSec` for the erasure drain. */
-  retentionSec: z.number().int().min(60).max(31_536_000).default(604_800),
-  /**
-   * Consumer `ack_wait`: how long after a consumer stops (crash, partition) its messages return.
-   * Live handlers keep their messages with in-progress acks, so this does not bound handler time.
-   */
-  ackWaitSec: z.number().int().min(5).max(3600).default(60),
-  /** Consumer `max_deliver` and the attempt at which a failing message is dead-lettered. */
-  maxDeliveryAttempts: z.number().int().min(1).max(1000).default(5),
-  dlq: z.boolean().default(true),
-  dlqRetentionSec: z.number().int().min(60).max(31_536_000).default(1_209_600),
-  /**
-   * Partitions of a grouped physical queue (the `record` queue): a message goes to partition
-   * `fnv1a(groupKey) mod groupPartitions`, each partition has one consumer with `max_ack_pending: 1`.
-   * Concurrency of the grouped stage is bounded by this number. Fixed once the queue holds
-   * messages: changing it re-maps keys, so drain the queue first.
-   */
-  groupPartitions: z.number().int().min(1).max(256).default(16),
-  /** Most messages handed to the handler in one call. */
-  batchSize: z.number().int().min(1).max(256).default(10),
-  /** After an abort, how long to wait for an in-flight handler before giving up its messages. */
-  shutdownGraceMs: z.number().int().min(0).max(300_000).default(30_000),
-});
+/**
+ * TLS files read by the NATS client from the local file system (a Node runtime), so a mounted
+ * Secret can rotate under the process. `certPath` and `keyPath` are given together or not at all.
+ */
+export const tlsSchema = z
+  .strictObject({
+    /** PEM file of the CA that signed the servers' certificates (private CA). */
+    caPath: z.string().min(1).optional(),
+    /** PEM client certificate for mutual TLS. */
+    certPath: z.string().min(1).optional(),
+    /** PEM private key of the client certificate. */
+    keyPath: z.string().min(1).optional(),
+  })
+  .refine(
+    (tls) => (tls.certPath === undefined) === (tls.keyPath === undefined),
+    {
+      message: "tls.certPath and tls.keyPath must be given together",
+    },
+  );
+export type TlsConfig = z.output<typeof tlsSchema>;
+
+export const configSchema = z
+  .strictObject({
+    /** The operator's existing NATS servers (K-D4: connect to existing services by default). */
+    servers: z.array(serverUrl).min(1),
+    /**
+     * Prepended to every stream, consumer and subject, so one NATS account can hold several stacks.
+     * Streams are `<prefix>_<physical>`, consumers `<prefix>_<physical>_pull` and dead letters
+     * `<prefix>_<physical>_dlq`.
+     */
+    streamPrefix: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/)
+      .default("errtraq"),
+    mode: z.enum(["shared", "per-topic"]).default("shared"),
+    /**
+     * `none`: no credential. `token`: the secret is the token. `userpass`: the secret is
+     * `user:password`. `creds`: the secret is the content of a NATS `.creds` file.
+     */
+    auth: z.enum(["none", "token", "userpass", "creds"]).default("none"),
+    /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
+    secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
+    /**
+     * Create the streams and consumers that are absent (never modifying existing ones). Turn off
+     * when the operator provisions them; the adapter then only binds to them.
+     */
+    provision: z.boolean().default(true),
+    storage: z.enum(["file", "memory"]).default("file"),
+    replicas: z.number().int().min(1).max(5).default(1),
+    /** Stream `max_age`; also declared as `capabilities.retentionSec` for the erasure drain. */
+    retentionSec: z.number().int().min(60).max(31_536_000).default(604_800),
+    /**
+     * Consumer `ack_wait`: how long after a consumer stops (crash, partition) its messages return.
+     * Live handlers keep their messages with in-progress acks, so this does not bound handler time.
+     */
+    ackWaitSec: z.number().int().min(5).max(3600).default(60),
+    /** Consumer `max_deliver` and the attempt at which a failing message is dead-lettered. */
+    maxDeliveryAttempts: z.number().int().min(1).max(1000).default(5),
+    dlq: z.boolean().default(true),
+    dlqRetentionSec: z
+      .number()
+      .int()
+      .min(60)
+      .max(31_536_000)
+      .default(1_209_600),
+    /**
+     * Partitions of a grouped physical queue (the `record` queue): a message goes to partition
+     * `fnv1a(groupKey) mod groupPartitions`, each partition has one consumer with `max_ack_pending: 1`.
+     * Concurrency of the grouped stage is bounded by this number. Fixed once the queue holds
+     * messages: changing it re-maps keys, so drain the queue first.
+     */
+    groupPartitions: z.number().int().min(1).max(256).default(16),
+    /** Most messages handed to the handler in one call. */
+    batchSize: z.number().int().min(1).max(256).default(10),
+    /** After an abort, how long to wait for an in-flight handler before giving up its messages. */
+    shutdownGraceMs: z.number().int().min(0).max(300_000).default(30_000),
+    /**
+     * Private CA and client certificate (file paths). Needs a `tls://` server; refused otherwise
+     * rather than ignored.
+     */
+    tls: tlsSchema.optional(),
+  })
+  .refine(
+    (config) =>
+      config.tls === undefined ||
+      config.servers.some((server) => server.startsWith("tls://")),
+    { message: "tls needs at least one tls:// server", path: ["tls"] },
+  );
 export type Config = z.input<typeof configSchema>;
 export type ResolvedConfig = z.output<typeof configSchema>;
 

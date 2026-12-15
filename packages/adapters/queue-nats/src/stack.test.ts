@@ -9,6 +9,7 @@ import { assertStackHelper } from "../../../../scripts/adapter-stack-check.js";
 import aws from "../../../../stacks/aws-dynamodb.js";
 import local from "../../../../stacks/local.js";
 import localNats from "../../../../stacks/local-nats.js";
+import { natsTlsOptions } from "./jetstream.js";
 import {
   configSchema,
   natsCredentialsBinding,
@@ -24,6 +25,43 @@ const withQueue = (base: unknown, queue: StackConfig["queue"]) =>
     ...Object.fromEntries(Object.entries(base as object)),
     queue,
   }) as StackConfig;
+
+describe("queue-nats tls files", () => {
+  const tlsServers = ["tls://nats.internal:4222"];
+  it("accepts and refuses the config forms", () => {
+    expect(
+      natsQueue({
+        servers: tlsServers,
+        tls: { caPath: "/ca.pem", certPath: "/c.pem", keyPath: "/k.pem" },
+      }).config,
+    ).toMatchObject({ tls: { caPath: "/ca.pem", keyPath: "/k.pem" } });
+    expect(
+      configSchema.parse({ servers: tlsServers, tls: { caPath: "/ca" } }),
+    ).toMatchObject({ tls: { caPath: "/ca" } });
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { certPath: "/c" } }),
+    ).toThrow("together");
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { keyPath: "/k" } }),
+    ).toThrow("together");
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { x: "y" } }),
+    ).toThrow();
+    expect(() =>
+      configSchema.parse({ servers, tls: { caPath: "/ca" } }),
+    ).toThrow("tls:// server");
+  });
+  it("puts the paths in the client connect options", () => {
+    expect(natsTlsOptions({ servers: tlsServers })).toEqual({ tls: {} });
+    expect(natsTlsOptions({ servers })).toEqual({});
+    expect(
+      natsTlsOptions({
+        servers: tlsServers,
+        tls: { caPath: "/ca", certPath: "/c", keyPath: "/k" },
+      }),
+    ).toEqual({ tls: { caFile: "/ca", certFile: "/c", keyFile: "/k" } });
+  });
+});
 
 describe("queue-nats in a stack", () => {
   it("validates the stack helper without importing runtime code", async () => {

@@ -25,6 +25,7 @@ import {
   SHARED_SECRET_BINDING,
   SHARED_USER_BINDING,
 } from "./postgres-roles.js";
+import { refuseTls, type SqlTlsConfig, sqlTlsSchema } from "./tls-config.js";
 
 /** Binding that delivers the administrator secret ARN to the bootstrap role only. */
 export const ADMIN_SECRET_BINDING = "ERRTRAQ_POSTGRES_ADMIN_SECRET";
@@ -66,7 +67,10 @@ const iamSchema = z.strictObject({
     )
     .optional(),
 });
-const secretModeSchema = z.strictObject({ mode: z.literal("secret") });
+const secretModeSchema = z.strictObject({
+  mode: z.literal("secret"),
+  tls: sqlTlsSchema.optional(),
+});
 const iamModeSchema = iamSchema.omit({
   sslRootCert: true,
   adminSecret: true,
@@ -120,6 +124,12 @@ export type PostgresSecretConfig = {
    * (it creates and grants the users), and a workload that hosts several roles keeps `secret`.
    */
   roleUsers?: Partial<Record<RoleUserName, VariableRef>>;
+  /**
+   * A private CA and/or a client certificate, as PEM file paths read on the Node.js runtime each
+   * time a connection opens (so a rotated mounted Secret is picked up). Server certificate
+   * verification stays on. Only in secret mode; the IAM modes pin their own TLS.
+   */
+  tls?: SqlTlsConfig;
 };
 /** Existing database: a secret identifier or a role-bound RDS IAM identity. */
 export function postgres(
@@ -135,11 +145,13 @@ export function postgres(
       !isVariableRef(secret) ||
       (!isVariableRef(input) &&
         Object.keys(input).some(
-          (key) => !["mode", "secret", "roleUsers"].includes(key),
+          (key) => !["mode", "secret", "roleUsers", "tls"].includes(key),
         ))
     )
       throw new Error("Invalid Postgres secret authentication configuration");
     const roleUsers = isVariableRef(input) ? undefined : input.roleUsers;
+    const tls = isVariableRef(input) ? undefined : input.tls;
+    if (tls !== undefined) sqlTlsSchema.parse(tls);
     if (roleUsers !== undefined) {
       const entries = Object.entries(roleUsers);
       if (
@@ -199,11 +211,15 @@ export function postgres(
         ],
       },
       runtimeModule: "@moriyoshi/errtraq-store-sql/postgres",
-      config: { mode: "secret" },
+      config: { mode: "secret", ...(tls === undefined ? {} : { tls }) },
       existing: {},
     };
   }
-  if (input.mode === "cloudsql-iam") return cloudSqlSelection(input);
+  if (input.mode === "cloudsql-iam") {
+    refuseTls(input, "with Cloud SQL IAM (the connection sets its own CA)");
+    return cloudSqlSelection(input);
+  }
+  refuseTls(input, "with RDS IAM (use sslRootCert for the CA)");
   const config = iamSchema.parse(input);
   const roleUsers = Object.entries(config.roleUsers ?? {}).flatMap(
     ([role, name]) => (name ? [{ role: role as RoleUserName, name }] : []),

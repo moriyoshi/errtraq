@@ -33,6 +33,7 @@ persists. `errtraq validate` warns when such a selection is the explicit `durabl
 | `keyPrefix` | string, up to 256 characters | none | Prepended to every key, so one server can hold several stacks. |
 | `requestTimeoutMs` | integer 1 to 60000 | `5000` | Time limit of one request. On TCP a timeout drops the connection, and a write is not retried. |
 | `openTimeoutMs` | integer 1 to 120000 | `10000` | `tcp` only: time limit of opening a connection (socket, `AUTH`, `HELLO` and cluster discovery together). |
+| `tls` | `{ caPath?, caPem?, certPath?, keyPath? }` | none | `tcp` only, with a `rediss://` URL: a private CA (`caPath` or `caPem`, not both) and a client certificate for mutual TLS (`certPath` and `keyPath` together or neither). Paths are read on every new connection, so a cert-manager Secret mounted into the pod can rotate without a restart. Certificate and host name verification stay on. A `redis://` URL with `tls` fails to connect, and `rest` refuses `tls` at validation. |
 
 Runtimes: `rest` runs on Node.js and Workers. `tcp` runs on Node.js only, so Cloudflare Workers accept only `rest`.
 

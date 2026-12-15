@@ -44,7 +44,8 @@ kv: natsKv({
 | `storage` | `file` | `file` or `memory`. Memory storage loses the bucket, including the erasure suppression list, when the server restarts, and the selection is then declared volatile. |
 | `replicas` | `1` | Stream replicas, 1 to 5. |
 | `overallTimeoutMs` | `10000` | The longest a contended counter update keeps retrying. |
-| `tlsCaPath` | none | PEM file of the CA that signed the servers' certificates, for `tls://` servers. |
+| `tls` | none | `{ caPath, certPath, keyPath }`: file paths the client reads, for `tls://` servers. `caPath` is the CA that signed the servers' certificates (a private CA); `certPath` and `keyPath` are a client certificate for mutual TLS and are given together. Paths, not contents, so a mounted Secret can rotate under the process. Refused without a `tls://` server. Node runtimes only. |
+| `tlsCaPath` | none | Deprecated alias of `tls.caPath`. Giving both is refused. |
 | `reachableFromFunctions` | `false` | Declares that the servers are reachable from function compute; see below. |
 
 With a credential, the server's account permissions, not Errtraq, decide what each role may do with the bucket: every

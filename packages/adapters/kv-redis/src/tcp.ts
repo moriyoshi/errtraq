@@ -65,16 +65,27 @@ export interface TcpEndpoint {
   servername?: string;
   /** PEM of the server's CA when it is not in Node's store. */
   ca?: string;
+  /** PEM of the client certificate (with `key`) for a server that requires one. */
+  cert?: string;
+  key?: string;
   /** Asked on every (re)connect (async) or pushed on a live connection (streaming). */
   credentials?: CredentialsProviderLike;
 }
+/** TLS material of a URL target: file contents read when the connection is opened. */
+export interface TcpTlsMaterial {
+  ca?: string;
+  cert?: string;
+  key?: string;
+}
 export type TcpTarget = { cluster: boolean } & (
-  | { url: string; endpoint?: undefined }
+  | { url: string; tls?: TcpTlsMaterial; endpoint?: undefined }
   | { endpoint: TcpEndpoint; url?: undefined }
 );
 export interface TcpTransportOptions {
   /** The `redis://` or `rediss://` URL (a secret), resolved on first use. */
   url?: () => Promise<string>;
+  /** With `url`: the private CA and client certificate, read on every new connection. */
+  tls?: () => Promise<TcpTlsMaterial>;
   /** A managed endpoint with a credentials provider, resolved on every new connection. */
   endpoint?: () => Promise<TcpEndpoint>;
   /** Use the cluster client, which follows `MOVED`. Every command has exactly one key. */
@@ -143,8 +154,8 @@ export function nodeRedisClient(target: TcpTarget): TcpClientLike {
     if (target.url !== undefined)
       return createClient({
         url: target.url,
-        socket: socketBase,
-      }) as unknown as TcpClientLike;
+        socket: { ...socketBase, ...tlsSocket(target.tls) },
+      } as RedisClientOptions) as unknown as TcpClientLike;
     const { endpoint } = target;
     return createClient({
       socket: { ...socketBase, ...endpointSocket(endpoint, true) },
@@ -166,11 +177,12 @@ export function nodeRedisClient(target: TcpTarget): TcpClientLike {
             host: parsed.hostname,
             port: Number(parsed.port || 6379),
             tls,
+            ...tlsSocket(target.tls),
           },
         },
       ],
       defaults: {
-        socket: { ...socketBase, tls },
+        socket: { ...socketBase, tls, ...tlsSocket(target.tls) },
         ...(parsed.username
           ? { username: decodeURIComponent(parsed.username) }
           : {}),
@@ -202,6 +214,14 @@ export function nodeRedisClient(target: TcpTarget): TcpClientLike {
     destroy: () => cluster.destroy(),
   };
 }
+/** The socket options carrying a private CA and client certificate; certificate checks stay on. */
+export function tlsSocket(tls: TcpTlsMaterial | undefined) {
+  return {
+    ...(tls?.ca ? { ca: tls.ca } : {}),
+    ...(tls?.cert ? { cert: tls.cert } : {}),
+    ...(tls?.key ? { key: tls.key } : {}),
+  };
+}
 function endpointSocket(endpoint: TcpEndpoint, root: boolean) {
   return {
     ...(root ? { host: endpoint.host, port: endpoint.port } : {}),
@@ -209,7 +229,13 @@ function endpointSocket(endpoint: TcpEndpoint, root: boolean) {
     ...(endpoint.tls && root && endpoint.servername
       ? { servername: endpoint.servername }
       : {}),
-    ...(endpoint.tls && endpoint.ca ? { ca: endpoint.ca } : {}),
+    ...(endpoint.tls
+      ? tlsSocket({
+          ...(endpoint.ca ? { ca: endpoint.ca } : {}),
+          ...(endpoint.cert ? { cert: endpoint.cert } : {}),
+          ...(endpoint.key ? { key: endpoint.key } : {}),
+        })
+      : {}),
   };
 }
 
@@ -243,13 +269,22 @@ export class TcpTransport implements RedisTransport {
       .then((client) => client.close().catch(() => client.destroy()))
       .catch(() => {});
   }
+  private async urlTarget(cluster: boolean): Promise<TcpTarget> {
+    const url = await (this.options.url as () => Promise<string>)();
+    const tls = this.options.tls ? await this.options.tls() : undefined;
+    if (tls && Object.keys(tls).length > 0 && !url.startsWith("rediss:"))
+      throw new Error(
+        "Redis tls options need a rediss:// connection URL; a redis:// URL is not encrypted",
+      );
+    return { cluster, url, ...(tls ? { tls } : {}) };
+  }
   private open(): Promise<TcpClientLike> {
     this.recycleIfOld();
     this.client ??= (async () => {
       const cluster = this.options.cluster ?? false;
       const target: TcpTarget = this.options.endpoint
         ? { cluster, endpoint: await this.options.endpoint() }
-        : { cluster, url: await (this.options.url as () => Promise<string>)() };
+        : await this.urlTarget(cluster);
       const client = (this.options.connect ?? nodeRedisClient)(target);
       // node-redis reconnects by itself; an unhandled `error` event would crash the process.
       let lastError: Error | undefined;
@@ -488,6 +523,22 @@ function resolveEndpoint(
   };
 }
 
+function fileReader(options: TcpCreateOptions) {
+  return options.readFile ?? ((path: string) => readFile(path, "utf8"));
+}
+/** The client certificate and key files, read on every connection so a rotated Secret is picked up. */
+async function clientPair(
+  tls: { certPath?: string | undefined; keyPath?: string | undefined },
+  read: (path: string) => Promise<string>,
+): Promise<{ cert?: string; key?: string }> {
+  if (!tls.certPath || !tls.keyPath) return {};
+  const [cert, key] = await Promise.all([
+    read(tls.certPath),
+    read(tls.keyPath),
+  ]);
+  return { cert, key };
+}
+
 /** Build the TCP-transport KV (Node only). */
 export function create(
   context: CreateContext<RedisKvConfig, Record<string, unknown>>,
@@ -515,8 +566,7 @@ export function create(
     );
     const tls = config.tls ?? true;
     const tlsOptions = typeof tls === "object" ? tls : {};
-    const readCa =
-      options.readFile ?? ((path: string) => readFile(path, "utf8"));
+    const readCa = fileReader(options);
     // The CA: a PEM file, PEM text in the config, or the PEM an env binding carries (module output).
     const ca = tlsOptions.caPath
       ? () => readCa(tlsOptions.caPath as string)
@@ -535,12 +585,27 @@ export function create(
         tls: tls !== false,
         ...(tlsOptions.servername ? { servername: tlsOptions.servername } : {}),
         ...(ca ? { ca: await ca() } : {}),
+        ...(await clientPair(tlsOptions, readCa)),
         credentials,
       }),
     };
   } else {
+    const tls = typeof config.tls === "object" ? config.tls : undefined;
+    const read = fileReader(options);
     source = {
       url: secretReader(config, context.bindings, context.secretSource),
+      ...(tls
+        ? {
+            tls: async (): Promise<TcpTlsMaterial> => ({
+              ...(tls.caPath
+                ? { ca: await read(tls.caPath) }
+                : tls.caPem
+                  ? { ca: tls.caPem }
+                  : {}),
+              ...(await clientPair(tls, read)),
+            }),
+          }
+        : {}),
     };
   }
   const maxAgeMs =

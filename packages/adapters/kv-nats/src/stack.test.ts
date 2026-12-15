@@ -11,9 +11,11 @@ import {
 import { describe, expect, it } from "vitest";
 import { assertStackHelper } from "../../../../scripts/adapter-stack-check.js";
 import local from "../../../../stacks/local-nats-kv.js";
+import { natsTlsOptions } from "./connect.js";
 import { mapNatsError } from "./errors.js";
 import {
   configSchema,
+  effectiveTls,
   NATS_KV_BUCKET_BINDING,
   NATS_KV_CREDENTIALS_BINDING,
   natsKv,
@@ -95,6 +97,60 @@ describe("kv-nats in a stack", () => {
       storage: "file",
       provision: true,
     });
+  });
+  it("validates the tls files and the deprecated tlsCaPath alias", () => {
+    const tlsServers = ["tls://nats.internal:4222"];
+    expect(
+      natsKv({
+        servers: tlsServers,
+        tls: { caPath: "/ca.pem", certPath: "/c.pem", keyPath: "/k.pem" },
+      }).config,
+    ).toMatchObject({ tls: { caPath: "/ca.pem", certPath: "/c.pem" } });
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { certPath: "/c" } }),
+    ).toThrow("together");
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { keyPath: "/k" } }),
+    ).toThrow("together");
+    expect(() =>
+      configSchema.parse({ servers: tlsServers, tls: { x: "y" } }),
+    ).toThrow();
+    expect(() =>
+      configSchema.parse({ servers, tls: { caPath: "/ca" } }),
+    ).toThrow("tls:// server");
+    expect(() => configSchema.parse({ servers, tlsCaPath: "/ca" })).toThrow(
+      "tls:// server",
+    );
+    expect(() =>
+      configSchema.parse({
+        servers: tlsServers,
+        tlsCaPath: "/a",
+        tls: { caPath: "/b" },
+      }),
+    ).toThrow("deprecated alias");
+    const alias = configSchema.parse({ servers: tlsServers, tlsCaPath: "/a" });
+    expect(effectiveTls(alias)).toEqual({ caPath: "/a" });
+    expect(
+      effectiveTls(
+        configSchema.parse({
+          servers: tlsServers,
+          tlsCaPath: "/a",
+          tls: { certPath: "/c", keyPath: "/k" },
+        }),
+      ),
+    ).toEqual({ caPath: "/a", certPath: "/c", keyPath: "/k" });
+  });
+  it("puts the tls paths in the client connect options", () => {
+    expect(natsTlsOptions({ servers: ["tls://h:4222"] })).toEqual({ tls: {} });
+    expect(
+      natsTlsOptions({ servers: servers, tls: { caPath: "/ca" } }),
+    ).toEqual({});
+    expect(
+      natsTlsOptions({
+        servers: ["tls://h:4222"],
+        tls: { caPath: "/ca", certPath: "/c", keyPath: "/k" },
+      }),
+    ).toEqual({ tls: { caFile: "/ca", certFile: "/c", keyFile: "/k" } });
   });
   it("is used by the standalone example stack", () => {
     expect((local.kv as { manifest: { id: string } }).manifest.id).toBe(

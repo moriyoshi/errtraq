@@ -9,8 +9,8 @@ export interface ConnectOptions {
   auth: "none" | "token" | "userpass" | "creds";
   /** Read when `auth` is not "none". */
   secret?: () => Promise<string>;
-  /** PEM file of the CA that signed the servers' certificates (`tls://` servers). */
-  tlsCaPath?: string;
+  /** CA and client certificate files, read by the client (`tls://` servers). */
+  tls?: { caPath?: string; certPath?: string; keyPath?: string } | undefined;
   name?: string;
 }
 
@@ -36,9 +36,24 @@ export function assertServerVersion(version: string | undefined): void {
   }
 }
 
+/** The client's `tls` connect option: empty (system roots) unless files are configured. */
+export function natsTlsOptions(
+  options: Pick<ConnectOptions, "servers" | "tls">,
+): { tls?: Record<string, string> } {
+  if (!options.servers.some((server) => server.startsWith("tls://"))) return {};
+  const { caPath, certPath, keyPath } = options.tls ?? {};
+  return {
+    tls: {
+      ...(caPath ? { caFile: caPath } : {}),
+      ...(certPath ? { certFile: certPath } : {}),
+      ...(keyPath ? { keyFile: keyPath } : {}),
+    },
+  };
+}
+
 /**
  * Connect to the operator's servers (duplicated from queue-nats: adapters never import each other).
- * `tls://` servers use TLS with the system roots, or with `tlsCaPath` as the root. Reconnects are
+ * `tls://` servers use TLS with the system roots, or with the `tls` files (CA, client certificate). Reconnects are
  * unbounded: a KV client rides out a server restart, and a request fails with a timeout meanwhile.
  */
 export async function connectNats(
@@ -59,14 +74,11 @@ export async function connectNats(
     credentials.authenticator = credsAuthenticator(
       new TextEncoder().encode(secret),
     );
-  const tls = options.servers.some((server) => server.startsWith("tls://"));
   const nc = await connect({
     servers: options.servers,
     name: options.name ?? "errtraq-kv-nats",
     maxReconnectAttempts: -1,
-    ...(tls
-      ? { tls: options.tlsCaPath ? { caFile: options.tlsCaPath } : {} }
-      : {}),
+    ...natsTlsOptions(options),
     ...credentials,
   });
   try {

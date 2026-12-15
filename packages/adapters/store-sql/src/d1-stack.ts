@@ -6,6 +6,7 @@ import {
   stackValue,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
+import { refuseTls } from "./tls-config.js";
 
 /** Runtime binding name of the `D1Database`, delivered by the platform. */
 export const D1_BINDING = "ERRTRAQ_STORE_D1";
@@ -76,6 +77,7 @@ export const infra: InfraDescriptor<D1Config> = {
 };
 /** D1 as the active store. Migrations run through the bootstrap role's `store.migrate()`. */
 export function d1Store(config: D1Config): AdapterSelection<D1Config> {
+  refuseTls(config, "with D1");
   return {
     manifest,
     infra,

@@ -22,46 +22,101 @@ export const NATS_KV_BUCKET_BINDING = "ERRTRAQ_KV_NATS_BUCKET";
 const serverUrl = z
   .string()
   .regex(/^(nats|tls):\/\/[^\s,]+$/, "Expected a nats:// or tls:// URL");
-export const configSchema = z.strictObject({
-  /**
-   * The operator's existing NATS servers. A server may be an environment or variable reference,
-   * resolved where the function or process runs. NATS 2.11 or later with JetStream enabled.
-   */
-  servers: z.array(configReference(serverUrl)).min(1),
-  /**
-   * The bucket: JetStream stream `KV_<bucket>`, subjects `$KV.<bucket>.>`. One NATS account can
-   * hold several stacks under different bucket names.
-   */
-  bucket: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{1,64}$/)
-    .default("errtraq_kv"),
-  /**
-   * `none`: no credential. `token`: the secret is the token. `userpass`: the secret is
-   * `user:password`. `creds`: the secret is the content of a NATS `.creds` file.
-   */
-  auth: z.enum(["none", "token", "userpass", "creds"]).default("none"),
-  /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
-  secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
-  /**
-   * Create the bucket when absent (never modifying an existing one). Turn off when the operator
-   * provisions it; the adapter then only checks it has the settings it needs.
-   */
-  provision: z.boolean().default(true),
-  /** Memory storage loses the erasure suppression list on a server restart; prefer `file`. */
-  storage: z.enum(["file", "memory"]).default("file"),
-  replicas: z.number().int().min(1).max(5).default(1),
-  /** Longest a contended counter update keeps retrying. */
-  overallTimeoutMs: z.number().int().min(1).max(300_000).default(10_000),
-  /** PEM file of the CA that signed the servers' certificates, for `tls://` servers. */
-  tlsCaPath: z.string().min(1).optional(),
-  /**
-   * The operator declares that the servers are reachable from function compute (Lambda, Cloud
-   * Run): in the function's VPC or on a public address. errtraq does not create that network and
-   * there is no managed NATS on AWS or GCP. Without it only long-lived platforms accept the KV.
-   */
-  reachableFromFunctions: z.boolean().default(false),
-});
+/**
+ * TLS files read by the NATS client from the local file system (a Node runtime), so a mounted
+ * Secret can rotate under the process. `certPath` and `keyPath` are given together or not at all.
+ */
+export const tlsSchema = z
+  .strictObject({
+    /** PEM file of the CA that signed the servers' certificates (private CA). */
+    caPath: z.string().min(1).optional(),
+    /** PEM client certificate for mutual TLS. */
+    certPath: z.string().min(1).optional(),
+    /** PEM private key of the client certificate. */
+    keyPath: z.string().min(1).optional(),
+  })
+  .refine(
+    (tls) => (tls.certPath === undefined) === (tls.keyPath === undefined),
+    {
+      message: "tls.certPath and tls.keyPath must be given together",
+    },
+  );
+export type TlsConfig = z.output<typeof tlsSchema>;
+
+export const configSchema = z
+  .strictObject({
+    /**
+     * The operator's existing NATS servers. A server may be an environment or variable reference,
+     * resolved where the function or process runs. NATS 2.11 or later with JetStream enabled.
+     */
+    servers: z.array(configReference(serverUrl)).min(1),
+    /**
+     * The bucket: JetStream stream `KV_<bucket>`, subjects `$KV.<bucket>.>`. One NATS account can
+     * hold several stacks under different bucket names.
+     */
+    bucket: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .default("errtraq_kv"),
+    /**
+     * `none`: no credential. `token`: the secret is the token. `userpass`: the secret is
+     * `user:password`. `creds`: the secret is the content of a NATS `.creds` file.
+     */
+    auth: z.enum(["none", "token", "userpass", "creds"]).default("none"),
+    /** How the secret binding is delivered: an identifier to resolve, or the value itself. */
+    secretDelivery: z.enum(["identifier", "value"]).default("identifier"),
+    /**
+     * Create the bucket when absent (never modifying an existing one). Turn off when the operator
+     * provisions it; the adapter then only checks it has the settings it needs.
+     */
+    provision: z.boolean().default(true),
+    /** Memory storage loses the erasure suppression list on a server restart; prefer `file`. */
+    storage: z.enum(["file", "memory"]).default("file"),
+    replicas: z.number().int().min(1).max(5).default(1),
+    /** Longest a contended counter update keeps retrying. */
+    overallTimeoutMs: z.number().int().min(1).max(300_000).default(10_000),
+    /** Deprecated alias of `tls.caPath`; giving both is refused. */
+    tlsCaPath: z.string().min(1).optional(),
+    /**
+     * Private CA and client certificate (file paths). Needs a `tls://` server; refused otherwise
+     * rather than ignored.
+     */
+    tls: tlsSchema.optional(),
+    /**
+     * The operator declares that the servers are reachable from function compute (Lambda, Cloud
+     * Run): in the function's VPC or on a public address. errtraq does not create that network and
+     * there is no managed NATS on AWS or GCP. Without it only long-lived platforms accept the KV.
+     */
+    reachableFromFunctions: z.boolean().default(false),
+  })
+  .superRefine((config, context) => {
+    if (config.tlsCaPath !== undefined && config.tls?.caPath !== undefined)
+      context.addIssue({
+        code: "custom",
+        message: "tlsCaPath is a deprecated alias of tls.caPath: give only one",
+        path: ["tlsCaPath"],
+      });
+    if (
+      (config.tlsCaPath !== undefined || config.tls !== undefined) &&
+      !config.servers.some(
+        (server) => typeof server !== "string" || server.startsWith("tls://"),
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        message: "tls needs at least one tls:// server",
+        path: ["tls"],
+      });
+  });
+
+/** The effective TLS files: `tls`, with the deprecated `tlsCaPath` as its `caPath`. */
+export function effectiveTls(config: {
+  tlsCaPath?: string | undefined;
+  tls?: TlsConfig | undefined;
+}): TlsConfig | undefined {
+  if (config.tlsCaPath === undefined) return config.tls;
+  return { ...config.tls, caPath: config.tlsCaPath };
+}
 export type Config = z.input<typeof configSchema>;
 export type ResolvedConfig = z.output<typeof configSchema>;
 

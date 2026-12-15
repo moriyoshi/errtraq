@@ -221,6 +221,56 @@ describe("kv-redis tcp config: IAM auth", () => {
     ])
       expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
   });
+  it("accepts private-CA and client-certificate files on the plain URL form", () => {
+    for (const tls of [
+      { caPath: "/ca.pem" },
+      { caPem: "PEM" },
+      { certPath: "/c.pem", keyPath: "/k.pem" },
+      { caPath: "/ca.pem", certPath: "/c.pem", keyPath: "/k.pem" },
+    ])
+      expect(parse({ tls }).success, JSON.stringify(tls)).toBe(true);
+    const managed = { auth: { kind: "gcp-iam" }, host: "10.0.0.2" };
+    expect(
+      parse({ ...managed, tls: { certPath: "/c.pem", keyPath: "/k.pem" } })
+        .success,
+    ).toBe(true);
+  });
+  it("refuses a lone certificate or key, mixed CA sources and non-file options on the URL form", () => {
+    for (const bad of [
+      { tls: { certPath: "/c.pem" } },
+      { tls: { keyPath: "/k.pem" } },
+      { tls: { caPath: "/ca.pem", caPem: "PEM" } },
+      { tls: { caFrom: "bindings" } },
+      { tls: { servername: "x" } },
+      { tls: true },
+      { tls: false },
+      {
+        auth: { kind: "gcp-iam" },
+        host: "h",
+        tls: { certPath: "/c.pem" },
+      },
+    ])
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+  it("refuses tls on the rest transport with a clear message", () => {
+    const result = configSchema.safeParse({
+      transport: "rest",
+      endpoint: "https://kv.example.test",
+      tls: { caPath: "/ca.pem" },
+    });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues)).toMatch(
+      /not supported by the rest transport/,
+    );
+    expect(() =>
+      redisKv({
+        transport: "rest",
+        endpoint,
+        secret: env("REDIS_TOKEN"),
+        tls: { caPath: "/x" },
+      } as never),
+    ).toThrow(/rest transport/);
+  });
   it("rejects auth on the rest transport", () => {
     expect(
       configSchema.safeParse({

@@ -14,7 +14,7 @@ this page; they are examples of the standard resources.
 | --- | --- | --- |
 | Browser or SDK to the Ingress | Yes. The Ingress terminates it with a Secret you name (`exposure.tlsSecretName`), which cert-manager can create. See [the ingress certificate](#the-ingress-certificate). | No. Errtraq does not ask these callers for a certificate. See [client certificates at the Ingress](#client-certificates-at-the-ingress). |
 | Machine client to the token issuer | Yes, the issuer pod terminates it. | **Yes.** The issuer verifies the client certificate itself, with a server certificate and a client CA that cert-manager can issue. See [mTLS for the token issuer](#mtls-for-the-token-issuer). |
-| Errtraq to PostgreSQL or MySQL | Only with a server certificate that Node already trusts (a public CA), through the connection URL. | No. A private CA or a client certificate needs files in the pod, and the chart cannot mount them. |
+| Errtraq to PostgreSQL, MySQL, Redis or Valkey, or NATS | Yes. A public-CA server works through the URL; a private CA is the adapter's `tls.caPath`. | **Yes.** The adapter's `tls.certPath` and `tls.keyPath` name files you mount with `extraVolumes`. See [backing services](#backing-services). |
 | Errtraq to Redis or Valkey | Only with a server certificate that Node already trusts, through a `rediss://` URL. | No. |
 | Errtraq to NATS JetStream | Only with a server certificate that Node already trusts, through a `tls://` server URL. | No. |
 | Errtraq to the S3-compatible store | An `https://` endpoint, verified against Node's trust store. | No. |
@@ -222,18 +222,21 @@ connection URL in a Secret, plus the adapter settings in the stack. What the cod
 
 | Service | In the stack | TLS to a public-CA server | Private CA, or a client certificate |
 | --- | --- | --- | --- |
-| PostgreSQL | `postgres({ mode: "secret" })`, the URL is the secret | The URL goes to the `pg` driver unchanged, so `?sslmode=verify-full` works when the server's certificate chains to a root Node trusts. | The driver reads `sslrootcert`, `sslcert` and `sslkey` from file paths in the URL. `extraVolumes` can now put the files in the pod ([below](#getting-a-cert-manager-secret-into-the-pods)); Errtraq itself does not test this. |
-| MySQL | `mysql({ mode: "secret" })`, the URL is the secret | The URL goes to `mysql2`, which verifies a public-CA certificate. | Files can be mounted the same way; untested. |
-| Redis or Valkey | `redisKv({ transport: "tcp", secret })`, a `rediss://` URL | Yes, with certificate and host name verification. | The `tls.caPath`, `tls.caPem` options are valid only with the managed-cloud `auth` forms (ElastiCache, Memorystore), not with a URL. No client certificate in any form. |
-| NATS queue (`natsQueue`) | `servers: ["tls://..."]` | Yes, with Node's roots. | No CA or client certificate option. |
-| NATS KV (`natsKv`) | `servers: ["tls://..."]` | Yes. | `tlsCaPath` names a CA file; mount one with `extraVolumes`. No client certificate option. |
+| PostgreSQL | `postgres({ mode: "secret" })`, the URL is the secret | The URL goes to the `pg` driver unchanged, so `?sslmode=verify-full` works when the server's certificate chains to a root Node trusts. | `postgres({ mode: "secret", secret, tls: { caPath, certPath, keyPath } })`. Server verification stays on; the URL must then carry no other `ssl*` parameter and not `sslmode=disable`. Refused with the RDS and Cloud SQL IAM modes, which set their own TLS. |
+| MySQL | `mysql({ mode: "secret" })`, the URL is the secret | The URL goes to `mysql2`, which verifies a public-CA certificate. | `mysql({ mode: "secret", secret, tls: { caPath, certPath, keyPath } })`; the URL must then carry no `ssl` parameter. Refused with the IAM modes and Hyperdrive. |
+| Redis or Valkey | `redisKv({ transport: "tcp", secret })`, a `rediss://` URL | Yes, with certificate and host name verification. | `tls: { caPath, caPem, certPath, keyPath }` adds a private CA and a client certificate (file paths, read when a client connects; node-redis reconnects with what it read, so a rotated Secret is picked up when the client is recreated). The same options also apply to the managed-cloud `auth` forms. |
+| NATS queue (`natsQueue`) | `servers: ["tls://..."]` | Yes, with Node's roots. | `tls: { caPath, certPath, keyPath }` names a CA file and a client certificate and key; mount them with `extraVolumes`. |
+| NATS KV (`natsKv`) | `servers: ["tls://..."]` | Yes. | `tls: { caPath, certPath, keyPath }` names a CA file and a client certificate and key; mount them with `extraVolumes`. `tlsCaPath` still works as an alias of `tls.caPath`. |
 | S3-compatible store | `existingS3Blob({ endpoint: "https://..." })` | Yes. | No CA or client certificate option. |
 
-So, for a database, cache or queue that you reach inside the cluster with a certificate from your own cert-manager CA,
-the adapters have no CA setting of their own. What you can do now:
+The `tls` paths are read on Node only; the Workers stores (D1, libSQL, Hyperdrive) and the Upstash REST transport refuse
+the option. The SQL stores read the files again for each new connection, NATS on each (re)connect, so a rotated
+cert-manager Secret is picked up without a restart. Errtraq's tests check that the drivers receive the files; no lane
+runs against a server that requires a client certificate. For a link with a certificate from your own cert-manager CA:
 
-- Mount your CA and set `NODE_EXTRA_CA_CERTS` (see below), or use a server certificate from a CA that Node trusts for that link (a public CA, or a managed service whose certificate
-  chains to a public root), and select verified TLS in the URL.
+- Mount the CA and the client certificate with `extraVolumes` (see below) and point the adapter's `tls` at them, or set
+  `NODE_EXTRA_CA_CERTS` for a private CA alone, or use a server certificate from a CA that Node trusts for that link (a
+  public CA, or a managed service whose certificate chains to a public root), and select verified TLS in the URL.
 - Keep the link inside the cluster on a private network and protect it with the chart's NetworkPolicy and egress control
   (`networkPolicy.egress`), and, if you need encryption, with a service mesh or CNI encryption (WireGuard or IPsec) that is
   outside Errtraq.
@@ -247,8 +250,7 @@ The chart can mount any Secret or ConfigMap you name into the pods, with `extraV
 Whether a given adapter then reads that file is separate. Node itself honors `NODE_EXTRA_CA_CERTS`, which adds a CA file
 to the roots Node trusts, so a private CA bundle works for any link whose driver uses Node's default trust (a `rediss://`
 Redis URL, a `tls://` NATS server, an `https://` S3 endpoint). A client certificate and key only help where an adapter
-or driver setting points at the file (for example `sslcert` and `sslkey` in a PostgreSQL URL); none of the adapters
-takes a client certificate option of its own.
+setting points at the file: the `tls.certPath` and `tls.keyPath` of the SQL stores, Redis and NATS (see the table above).
 
 ```yaml
 # cluster.values.yaml
@@ -312,8 +314,7 @@ would also reach ingest; give them separate hosts if you need the gate on the AP
 
 ## Not supported today
 
-- A client certificate on the connections from Errtraq to Redis or Valkey, NATS and S3: the adapters have no setting for
-  one. (The files can be mounted with `extraVolumes`, see above, but nothing reads them.) A private CA works through
-  `NODE_EXTRA_CA_CERTS` where the driver uses Node's trust.
+- A private CA or a client certificate on the connection from Errtraq to the S3-compatible store: the adapter has no
+  setting for either. A private CA works through `NODE_EXTRA_CA_CERTS`.
 - Client-certificate authentication of people or SDKs at the Ingress as an identity (the controller can gate a host, but Errtraq does not read the certificate).
 - Chart-managed cert-manager resources: the chart creates no `Certificate`, `Issuer` or CRD.

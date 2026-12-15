@@ -67,6 +67,14 @@ export const restConfigSchema = z.strictObject({
     .url()
     .refine((value) => /^https?:\/\//.test(value), "Expected an http(s) URL"),
   ...common,
+  /** Files cannot be read by the REST transport (Workers has no filesystem): refused, not ignored. */
+  tls: z
+    .unknown()
+    .optional()
+    .refine(
+      (value) => value === undefined,
+      "tls (caPath, certPath, keyPath) is not supported by the rest transport; use transport: tcp",
+    ),
 });
 /**
  * How a managed server is authenticated: a short-lived token is the password (ElastiCache and
@@ -113,6 +121,12 @@ export const tlsSchema = z.union([
      * fills (its `ca_pem` output cannot sit in runtime config). Only with `endpointFrom`.
      */
     caFrom: z.literal("bindings").optional(),
+    /**
+     * A client certificate and its key as PEM files (mutual TLS), read on every connection so a
+     * rotated Secret is picked up; both or neither.
+     */
+    certPath: z.string().min(1).optional(),
+    keyPath: z.string().min(1).optional(),
   }),
 ]);
 export const tcpConfigSchema = z
@@ -141,13 +155,32 @@ export const tcpConfigSchema = z
   .superRefine((value, context) => {
     const issue = (path: string, message: string) =>
       context.addIssue({ code: "custom", path: [path], message });
+    const pairIssue = (tls: { certPath?: string; keyPath?: string }) => {
+      if ((tls.certPath === undefined) !== (tls.keyPath === undefined))
+        issue("tls", "certPath and keyPath go together");
+    };
     if (value.auth === undefined) {
-      for (const key of ["host", "port", "tls", "endpointFrom"] as const)
+      for (const key of ["host", "port", "endpointFrom"] as const)
         if (value[key] !== undefined)
           issue(
             key,
             `${key} is only valid with auth; the connection URL carries its own`,
           );
+      if (value.tls !== undefined) {
+        // The URL carries scheme, host and name; only files (or the CA PEM) are added here.
+        if (typeof value.tls === "boolean")
+          issue("tls", "tls is only valid with auth, except the object form");
+        else {
+          if (value.tls.caFrom !== undefined || value.tls.servername)
+            issue(
+              "tls",
+              "caFrom and servername are only valid with auth; the URL carries its own",
+            );
+          if (value.tls.caPath !== undefined && value.tls.caPem !== undefined)
+            issue("tls", "caPath and caPem are mutually exclusive");
+          pairIssue(value.tls);
+        }
+      }
       return;
     }
     const fromBindings = value.endpointFrom === "bindings";
@@ -173,6 +206,7 @@ export const tcpConfigSchema = z
     }
     if (value.tls === false) issue("tls", "IAM authentication requires TLS");
     if (typeof value.tls === "object") {
+      pairIssue(value.tls);
       const sources = [
         value.tls.caPath,
         value.tls.caPem,
@@ -241,6 +275,16 @@ export type RedisTcpOptions = Common & {
   transport: "tcp";
   /** Time limit of opening a connection in milliseconds (default 10000). */
   openTimeoutMs?: number;
+  /**
+   * A private CA (`caPath` or `caPem`) and a client certificate pair (`certPath` with `keyPath`) for
+   * a `rediss://` URL. Files are read on every connection, so a rotated Secret is picked up.
+   */
+  tls?: {
+    caPath?: string;
+    caPem?: string;
+    certPath?: string;
+    keyPath?: string;
+  };
 };
 export type RedisKvOptions = RedisRestOptions | RedisTcpOptions;
 

@@ -35,8 +35,36 @@ import { ADMIN_SECRET_BINDING } from "./postgres-stack.js";
 import { isSupabaseTransactionPooler } from "./postgres-supabase.js";
 import type { SqlDatabase } from "./schema.js";
 import { createSqlStore } from "./store.js";
+import { type SqlTlsConfig, sqlTlsOptions, sqlTlsSchema } from "./tls.js";
 
 export { infra, manifest } from "./postgres-stack.js";
+
+/**
+ * With configured TLS files the connection string may not also steer TLS: `pg` lets the URL's
+ * `ssl*` parameters override the `ssl` option. Parameters that only ask for TLS are dropped
+ * (the configured verification applies); ones that disable it or name other files are refused.
+ */
+function withoutSslParameters(connectionString: string): string {
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    throw new Error("Invalid Postgres connection string");
+  }
+  for (const name of [...url.searchParams.keys()]) {
+    if (!/^ssl|^uselibpqcompat$/i.test(name)) continue;
+    const value = url.searchParams.get(name) ?? "";
+    if (
+      name.toLowerCase() !== "sslmode" ||
+      !["require", "verify-ca", "verify-full"].includes(value)
+    )
+      throw new Error(
+        `The Postgres connection string must not set ${name} together with tls`,
+      );
+    url.searchParams.delete(name);
+  }
+  return url.toString();
+}
 
 /** Run statements through a Kysely connection (the migrating user's own). */
 function queryableOf(db: SqlDatabase) {
@@ -270,9 +298,20 @@ export async function create({
     const connectionString = await secretSource.read(identifier);
     // Behind Supabase's transaction pooler the server-side timeouts cannot be set (startup
     // parameters are ignored there), so the statement bound is the client's, as through RDS Proxy.
-    dialect = postgresDialect(connectionString, undefined, {
-      viaProxy: isSupabaseTransactionPooler(connectionString),
-    });
+    const tlsConfig =
+      config && typeof config === "object" && "tls" in config
+        ? (sqlTlsSchema.parse(config.tls) as SqlTlsConfig)
+        : undefined;
+    dialect = postgresDialect(
+      tlsConfig
+        ? {
+            connectionString: withoutSslParameters(connectionString),
+            ssl: sqlTlsOptions(tlsConfig),
+          }
+        : connectionString,
+      undefined,
+      { viaProxy: isSupabaseTransactionPooler(connectionString) },
+    );
     // A workload that holds the shared credential and the role credentials is the bootstrap one:
     // after migrating it creates the role users and grants each exactly its matrix.
     if (shared && dedicated.length) {

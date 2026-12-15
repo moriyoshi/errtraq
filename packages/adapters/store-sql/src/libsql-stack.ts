@@ -9,6 +9,7 @@ import {
   type VariableRef,
 } from "@moriyoshi/errtraq-core";
 import { z } from "zod";
+import { refuseTls } from "./tls-config.js";
 
 /** Binding that delivers the auth token (a secret), when the database needs one. */
 export const LIBSQL_TOKEN_BINDING = "ERRTRAQ_LIBSQL_AUTH_TOKEN";
@@ -81,6 +82,7 @@ export interface LibsqlOptions {
  * transaction. Migrations run through the bootstrap role's `store.migrate()`.
  */
 export function libsql(options: LibsqlOptions): AdapterSelection {
+  refuseTls(options, "with libSQL over HTTP");
   const { authToken, ...rest } = options;
   if (
     authToken !== undefined &&

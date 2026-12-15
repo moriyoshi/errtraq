@@ -40,6 +40,7 @@ export async function create(
     servers: config.servers,
     auth: config.auth,
     secret,
+    tls: config.tls,
   });
   const queue = new NatsQueue({
     transport,

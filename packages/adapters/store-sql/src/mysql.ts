@@ -36,6 +36,7 @@ import {
 import { ROLE_USER_ROLES, type StackShape } from "./postgres-roles.js";
 import type { SqlDatabase } from "./schema.js";
 import { createSqlStore } from "./store.js";
+import { sqlTlsOptions, sqlTlsSchema } from "./tls.js";
 
 export { infra, manifest } from "./mysql-stack.js";
 
@@ -255,7 +256,26 @@ export async function create({
         "MySQL requires a secret source to resolve its connection string",
       );
     const connectionString = await secretSource.read(identifier);
-    connection = connectionString;
+    const tlsConfig =
+      config && typeof config === "object" && "tls" in config
+        ? sqlTlsSchema.parse(config.tls)
+        : undefined;
+    if (tlsConfig) {
+      // The URI's own `ssl` parameter would override the option.
+      let hasSsl: boolean;
+      try {
+        hasSsl = new URL(connectionString).searchParams.has("ssl");
+      } catch {
+        throw new Error("Invalid MySQL connection string");
+      }
+      if (hasSsl)
+        throw new Error(
+          "The MySQL connection string must not set ssl together with tls",
+        );
+    }
+    connection = tlsConfig
+      ? { uri: connectionString, ssl: sqlTlsOptions(tlsConfig) }
+      : connectionString;
     // A workload that holds the shared credential and the role credentials is the bootstrap one:
     // after migrating it creates the role users and grants each exactly its matrix.
     if (shared && dedicated.length) {

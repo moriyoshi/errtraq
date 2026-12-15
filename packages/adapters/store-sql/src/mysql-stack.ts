@@ -26,6 +26,7 @@ import {
   mysqlRoleUserBinding,
 } from "./mysql-roles.js";
 import { ROLE_USER_ROLES, type RoleUserName } from "./postgres-roles.js";
+import { refuseTls, type SqlTlsConfig, sqlTlsSchema } from "./tls-config.js";
 
 /** The binding that delivers the secret identifier holding the connection URI. */
 export const MYSQL_SECRET_BINDING = "ERRTRAQ_MYSQL_SECRET";
@@ -94,7 +95,10 @@ const hyperdriveSchema = z.strictObject({
 const hyperdriveRuntimeSchema = z.strictObject({
   mode: z.literal("hyperdrive"),
 });
-const secretModeSchema = z.strictObject({ mode: z.literal("secret") });
+const secretModeSchema = z.strictObject({
+  mode: z.literal("secret"),
+  tls: sqlTlsSchema.optional(),
+});
 const iamModeSchema = iamSchema.omit({
   sslRootCert: true,
   adminSecret: true,
@@ -152,6 +156,12 @@ export type MysqlSecretConfig = {
    * hosts several roles keeps `secret`.
    */
   roleUsers?: Partial<Record<RoleUserName, VariableRef>>;
+  /**
+   * A private CA and/or a client certificate, as PEM file paths read on the Node.js runtime each
+   * time a connection opens (so a rotated mounted Secret is picked up). Server certificate
+   * verification stays on. Only in secret mode; the other modes pin their own TLS.
+   */
+  tls?: SqlTlsConfig;
 };
 /**
  * An existing MySQL 8.4 (or later 8.x or 9.x LTS) database: a `mysql://user:password@host/db`
@@ -170,9 +180,21 @@ export function mysql(
     | MysqlHyperdriveConfig,
 ): AdapterSelection {
   if (!isVariableRef(input) && input && typeof input === "object") {
-    if (input.mode === "iam") return rdsSelection(input);
-    if (input.mode === "cloudsql-iam") return cloudSqlSelection(input);
-    if (input.mode === "hyperdrive") return hyperdriveSelection(input);
+    if (input.mode === "iam") {
+      refuseTls(input, "with RDS IAM (use sslRootCert for the CA)");
+      return rdsSelection(input);
+    }
+    if (input.mode === "cloudsql-iam") {
+      refuseTls(input, "with Cloud SQL IAM (the connection sets its own CA)");
+      return cloudSqlSelection(input);
+    }
+    if (input.mode === "hyperdrive") {
+      refuseTls(
+        input,
+        "on Cloudflare Workers (Hyperdrive holds the origin connection)",
+      );
+      return hyperdriveSelection(input);
+    }
   }
   const secret = isVariableRef(input)
     ? input
@@ -181,12 +203,14 @@ export function mysql(
     !isVariableRef(secret) ||
     (!isVariableRef(input) &&
       Object.keys(input).some(
-        (key) => !["mode", "secret", "roleUsers"].includes(key),
+        (key) => !["mode", "secret", "roleUsers", "tls"].includes(key),
       )) ||
     (!isVariableRef(input) && input.mode !== "secret")
   )
     throw new Error("Invalid MySQL secret authentication configuration");
   const roleUsers = isVariableRef(input) ? undefined : input.roleUsers;
+  const tls = isVariableRef(input) ? undefined : input.tls;
+  if (tls !== undefined) sqlTlsSchema.parse(tls);
   if (roleUsers !== undefined) {
     const entries =
       typeof roleUsers === "object" &&
@@ -247,7 +271,7 @@ export function mysql(
       ],
     },
     runtimeModule: "@moriyoshi/errtraq-store-sql/mysql",
-    config: { mode: "secret" },
+    config: { mode: "secret", ...(tls === undefined ? {} : { tls }) },
     existing: {},
   };
 }

@@ -4,6 +4,7 @@ import { NatsKV } from "./kv.js";
 import {
   type Config,
   configSchema,
+  effectiveTls,
   NATS_KV_CREDENTIALS_BINDING,
 } from "./stack.js";
 
@@ -39,7 +40,7 @@ export async function create(
     servers,
     auth: config.auth,
     ...(secret ? { secret } : {}),
-    ...(config.tlsCaPath ? { tlsCaPath: config.tlsCaPath } : {}),
+    tls: effectiveTls(config),
     bucket: config.bucket,
     storage: config.storage,
     replicas: config.replicas,

@@ -30,6 +30,7 @@ queue: natsQueue({
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `servers` | array of `nats://` or `tls://` URLs, at least one | required | The servers. |
+| `tls` | `{ caPath, certPath, keyPath }` | none | File paths the client reads, for `tls://` servers. `caPath` is a private CA; `certPath` and `keyPath` are a client certificate for mutual TLS and are given together. Paths, not contents, so a mounted Secret can rotate under the process. Refused without a `tls://` server. Without it, a `tls://` server is verified against Node's roots. |
 | `streamPrefix` | string, up to 32 characters | `errtraq` | Prepended to every stream, consumer and subject, so one account can hold several stacks. Streams are `<prefix>_<physical>`, consumers `<prefix>_<physical>_pull`, dead letters `<prefix>_<physical>_dlq`. |
 | `mode` | `shared` or `per-topic` | `shared` | One stream for `ingest`, `archive.project` and `notifications`, or one each. The `record` queue is always its own stream. |
 | `auth` | `none`, `token`, `userpass` or `creds` | `none` | The secret is the token, `user:password`, or the content of a `.creds` file. |

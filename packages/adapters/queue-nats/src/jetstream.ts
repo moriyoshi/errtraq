@@ -32,7 +32,24 @@ export interface ConnectOptions {
   auth: "none" | "token" | "userpass" | "creds";
   /** Read when `auth` is not "none". */
   secret?: () => Promise<string>;
+  /** CA and client certificate files, read by the client (`tls://` servers). */
+  tls?: { caPath?: string; certPath?: string; keyPath?: string } | undefined;
   name?: string;
+}
+
+/** The client's `tls` connect option: empty (system roots) unless files are configured. */
+export function natsTlsOptions(
+  options: Pick<ConnectOptions, "servers" | "tls">,
+): { tls?: Record<string, string> } {
+  if (!options.servers.some((server) => server.startsWith("tls://"))) return {};
+  const { caPath, certPath, keyPath } = options.tls ?? {};
+  return {
+    tls: {
+      ...(caPath ? { caFile: caPath } : {}),
+      ...(certPath ? { certFile: certPath } : {}),
+      ...(keyPath ? { keyFile: keyPath } : {}),
+    },
+  };
 }
 
 const STREAM_NOT_FOUND = 10059;
@@ -378,9 +395,7 @@ export async function connectJetStream(
     servers: options.servers,
     name: options.name ?? "errtraq-queue-nats",
     maxReconnectAttempts: -1,
-    ...(options.servers.some((server) => server.startsWith("tls://"))
-      ? { tls: {} }
-      : {}),
+    ...natsTlsOptions(options),
     ...credentials,
   });
   try {
