@@ -1554,3 +1554,17 @@ Of 117 open TODO items and 4 source `TODO` comments, only five were code-only; t
 * **Cloudflare protection (df569b2).** The check is a descriptor assertion, because `infra:mutate` only mutates HCL inside a module and cannot reach the adapter `inputs()` that forgot the variable.
 * **Not committed:** the GCP emulator archive lane, written but never run, because Docker (Colima) was stopped. It uses no production seam: the fake catalog is served over loopback, and a preload routes the catalog and GCS hosts.
 * **Design only:** the native archive sweep bound, in `ARCHIVE_SWEEP_BOUND_DESIGN.md`. The recommendation is intent records with the manifest list as the commit witness, since a listing cursor alone cannot bound the manifest reads.
+
+## 2026-12-15 — Intent records for the native archive sweep (option B)
+
+The owner chose option B. The implementation is 9b25dfe, by a Sonnet subagent, reviewed by Claude.
+
+* A 409 retry writes a new manifest and manifest list on every attempt. An append is therefore data files plus N (manifest, list) pairs, and a committed operation can still own orphans: the losing attempts. The sweep keeps only what the committed list names.
+* Intent deletes go with the record that names the committed list last. A leftover record holding only data reads as "never committed", and the crash matrix caught it deleting live data that way.
+* **The missing-witness trap.** A committed operation's snapshot can disappear within the grace, because the erasure worker calls `expireSnapshots(now)`. A missing witness then reads as "never committed", which would delete data files that later manifests still carry forward.
+  * The first version recorded the largest cutoff in one object with a read-then-put. Expiries of different projects run under different leases on the shared table, so a housekeeping expiry (now minus 7 days) could overwrite an erasure's cutoff (now) and reopen the trap.
+  * The fix is one immutable marker per expiry, with the cutoff in the name, and the sweep takes the largest. Markers older than the decision horizon are pruned, at most 10 per call.
+  * A deterministic test cannot reproduce the old interleaving. The guarantee comes from never reading before writing.
+* Corrupt intents are moved to `errtraq/intents-corrupt/`; left in place, 50 of them would have exhausted the per-tick bound forever.
+* The daily full sweep also clears the intents of operations it has resolved, including over-age and undecided ones, because it decides by manifest reachability. The marker of its last run is in `errtraq/intent-state/full-sweep.json`.
+* Not run yet: real R2 and the opt-in Lakekeeper and workerd matrix lanes. `pnpm test:workers-smoke` passes. The first call after deploy runs a full sweep, because no marker exists yet.

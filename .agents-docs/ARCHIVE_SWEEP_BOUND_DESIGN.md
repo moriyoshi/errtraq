@@ -1,6 +1,8 @@
 # Bounding the native archive orphan sweep (design note, 2026-12-15)
 
-Status: proposal for owner review. Nothing here is implemented. Source TODO: "M6k5 follow-ups ... the sweep's per-tick bound (listing and manifest reads are unbounded; needs a cursor)".
+Status: the owner chose option B on 2026-12-15. Section 5 questions 2 and 3 took the recommended defaults: the listing sweep stays as a full sweep at most once a day, and one extra intent write and delete per write attempt is accepted. Implemented in 9b25dfe (`native/intents.ts`). Two changes from this note:
+* The expiry guard also covers expiries that run sooner than the retention. The erasure worker calls `expireSnapshots(now)`, so every expiry first writes its own immutable marker under `errtraq/intent-state/expiries/`, and an operation without a witness whose start is at or before the largest marked cutoff stays undecided.
+* Corrupt intents are moved to `errtraq/intents-corrupt/`, so they cannot exhaust the per-tick bound. Source TODO: "M6k5 follow-ups ... the sweep's per-tick bound (listing and manifest reads are unbounded; needs a cursor)".
 
 ## 1. The problem
 
