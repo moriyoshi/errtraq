@@ -1538,3 +1538,19 @@ Claude reviewed 364bd26 and found no defects. Full `pnpm typecheck`, `pnpm lint`
 * Correction: the Cloudflare `ERRTRAQ_BLOB_R2_SUBJECT_INDEX` binding is not noise. On a binding-presence platform a binding is how a purpose is granted, exactly as `erasure-cron` delivers it with a subject index; the R2 runtime itself serves every prefix through the primary binding. Left as is.
 * Correction: the UI variants are copies of `dist/`, not builds. The bulk fixture's cost is the second server, the seed, the preview servers, the proxies and a Vite dev server. No API creates a project, so a separate project on the shared server is not available; the fixture now calls `startUiHarness("plain")`, which stops after the server, the seed and the plain UI.
 * Real-AWS verification of the purge host's `subject-index` list and delete is now its own owner-run TODO.
+
+## 2026-12-15 — TODO sweep: mTLS adapters, Kubernetes unsigned headers, Cloudflare protection
+
+Of 117 open TODO items and 4 source `TODO` comments, only five were code-only; the rest need a real account, a measurement or an owner decision (list in `.agents-workspace/tmp/consolidated-todos.md`). Six Sonnet subagents ran in parallel; Claude reviewed and committed.
+
+* **mTLS to backing services (2f1d01f).** `tls: { caPath, certPath, keyPath }` on the SQL stores (secret mode), kv-redis and both NATS adapters. Review findings fixed before the commit:
+  * The store-sql schema and its `node:fs` reader were in one file, which the D1 and libSQL selections imported, so `errtraq build` for Cloudflare failed to bundle (`Could not resolve "node:fs"`). The schema now lives in the Workers-safe `tls-config.ts`.
+  * Two new tests built their temp path from `process.cwd()`, so they passed only when run from the package directory. They now resolve from `import.meta.dirname`.
+* **TLS caveats.**
+  * Rotation differs by driver. The SQL drivers read the `ssl` getters for every new connection, and NATS reads the files on each (re)connect. node-redis reconnects with what it read when the client was created, like the older `caPath`, so a rotated file reaches Redis only when the client is recreated.
+  * With `tls`, Postgres refuses other `ssl*` URL parameters and `sslmode=disable`, and MySQL refuses an `ssl` parameter, because the drivers let the URL override the `ssl` object.
+  * The SQL IAM modes refuse `tls`.
+* **Kubernetes unsigned headers (b1675bf).** The design (KUBERNETES_DESIGN section 5) left open how to identify the proxy pods. The fail-closed choice: the chart schema requires `networkPolicy.enabled` and every `ingressFrom` peer to carry a non-empty `podSelector`, so namespace-only peers, `ipBlock` and empty selectors are refused. The secret reaches the pod only as a `secretKeyRef`, and the pod refuses to start without it. An agent's claim that `ARCHITECTURE.md` line 1421 said Kubernetes refuses unsigned headers was wrong: that line is about Cloud Run.
+* **Cloudflare protection (df569b2).** The check is a descriptor assertion, because `infra:mutate` only mutates HCL inside a module and cannot reach the adapter `inputs()` that forgot the variable.
+* **Not committed:** the GCP emulator archive lane, written but never run, because Docker (Colima) was stopped. It uses no production seam: the fake catalog is served over loopback, and a preload routes the catalog and GCS hosts.
+* **Design only:** the native archive sweep bound, in `ARCHIVE_SWEEP_BOUND_DESIGN.md`. The recommendation is intent records with the manifest list as the commit witness, since a listing cursor alone cannot bound the manifest reads.
