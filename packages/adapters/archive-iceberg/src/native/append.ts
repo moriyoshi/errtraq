@@ -25,6 +25,7 @@ import type {
   TableMetadata,
 } from "../catalog/types.js";
 import type { AvroSchema, AvroValue } from "./avro.js";
+import type { IntentLog } from "./intents.js";
 import {
   type FormatVersion,
   MANIFEST_STATUS,
@@ -224,6 +225,8 @@ export interface PreparedAppend {
   batchId: string;
   layout: TableLayout;
   manifestPath: string;
+  /** Locations of the data files the manifest adds (named by the intent of each list). */
+  dataPaths: string[];
   manifestLength: bigint;
   addedFiles: number;
   addedRows: bigint;
@@ -240,7 +243,7 @@ export function newSnapshotId(): bigint {
   return id === 0n ? 1n : id;
 }
 
-function metadataDir(metadata: TableMetadata): string {
+export function metadataDir(metadata: TableMetadata): string {
   if (!metadata.location) throw new Error("Table metadata has no location");
   return `${metadata.location.replace(/\/+$/, "")}/metadata`;
 }
@@ -334,6 +337,10 @@ export interface PrepareAppendOptions {
   snapshotId?: bigint;
   /** Clock for the object name's creation time (the orphan sweep reads it). */
   now?: () => number;
+  /** Declares the manifest's name before it is uploaded (`intents.ts`). */
+  intent?: IntentLog;
+  /** A manifest name the caller already declared (`intent` then declares nothing for it). */
+  manifestPath?: string;
 }
 
 /**
@@ -357,7 +364,13 @@ export async function prepareAppend(
     partitionSpecId: layout.specId,
     entries: files.map((f) => entryFor(layout, snapshotId, f)),
   });
-  const manifestPath = `${metadataDir(metadata)}/${objectNonce((options.now ?? Date.now)())}-m0.avro`;
+  const manifestPath =
+    options.manifestPath ??
+    `${metadataDir(metadata)}/${objectNonce((options.now ?? Date.now)())}-m0.avro`;
+  if (options.manifestPath === undefined && options.intent)
+    await options.intent.declare(metadata.location as string, {
+      manifests: [manifestPath],
+    });
   await options.io.write(manifestPath, bytes);
   const addedRows = files.reduce((n, f) => n + f.recordCount, 0n);
   const addedBytes = files.reduce((n, f) => n + f.sizeBytes, 0n);
@@ -366,6 +379,7 @@ export async function prepareAppend(
     batchId: options.batchId,
     layout,
     manifestPath,
+    dataPaths: files.map((f) => f.path),
     manifestLength: BigInt(bytes.byteLength),
     addedFiles: files.length,
     addedRows,
@@ -433,6 +447,7 @@ export async function buildAppendCommit(
   metadata: TableMetadata,
   io: MetadataIO,
   now: () => number = Date.now,
+  intent?: IntentLog,
 ): Promise<AppendCommit> {
   const layout = prepared.layout;
   const version = layout.formatVersion;
@@ -487,6 +502,13 @@ export async function buildAppendCommit(
     });
   }
   const manifestListPath = `${metadataDir(metadata)}/snap-${prepared.snapshotId}-${objectNonce(now())}.avro`;
+  await intent?.declare(metadata.location as string, {
+    list: {
+      path: manifestListPath,
+      manifests: [prepared.manifestPath],
+      data: prepared.dataPaths,
+    },
+  });
   await io.write(
     manifestListPath,
     writeManifestList({

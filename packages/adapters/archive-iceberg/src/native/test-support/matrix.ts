@@ -840,13 +840,17 @@ export function registerMatrix(lane: MatrixLane) {
         rows: events,
       });
       await reached.promise;
-      const uploaded = (await keys("")).length;
+      // the sweep and the expiry write their own small state objects (`intents.ts`)
+      const warehouse = async () =>
+        (await keys("")).filter((k) => !k.includes("/errtraq/intent-state/"))
+          .length;
+      const uploaded = await warehouse();
       expect(uploaded).toBeGreaterThan(0);
       s.clock.advance(60_000);
       const swept = await rig.store.sweepOrphans({ graceMs: 3_600_000 });
       expect(swept.deleted).toEqual([]);
       await rig.store.expireSnapshots(s.clock.now());
-      expect((await keys("")).length).toBe(uploaded);
+      expect(await warehouse()).toBe(uploaded);
       release.open();
       await append;
       expect(await rig.store.hasBatch("inflight", [day, day])).toBe(true);

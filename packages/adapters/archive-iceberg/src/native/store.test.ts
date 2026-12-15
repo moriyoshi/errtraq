@@ -543,7 +543,13 @@ describe("orphan sweep", () => {
     // the three orphans plus the batch's own data file, manifest and manifest list
     expect(result.candidates).toBe(6);
     expect(await keys()).toEqual(
-      [...referenced, metadataJson, foreign, fresh].sort(),
+      [
+        ...referenced,
+        metadataJson,
+        foreign,
+        fresh,
+        "ns/events/errtraq/intent-state/full-sweep.json",
+      ].sort(),
     );
     // Everything the snapshot references survives and still reads.
     expect(await store.hasBatch("kept", batch.dayRange)).toBe(true);
@@ -551,9 +557,11 @@ describe("orphan sweep", () => {
     // A second sweep finds nothing; the fresh orphan goes once its grace has passed.
     expect((await store.sweepOrphans({ graceMs: HOUR })).deleted).toEqual([]);
     clock += 2 * HOUR;
-    expect((await store.sweepOrphans({ graceMs: HOUR })).deleted).toEqual([
-      fresh,
-    ]);
+    // the listing sweep runs once a day: not yet due, and forced
+    expect((await store.sweepOrphans({ graceMs: HOUR })).deleted).toEqual([]);
+    expect(
+      (await store.sweepOrphans({ graceMs: HOUR, fullSweep: "force" })).deleted,
+    ).toEqual([fresh]);
     void fake;
   });
 
@@ -2240,6 +2248,7 @@ describe("hardErase and expireSnapshots", () => {
           !live.has(k) &&
           k !== catalogFile &&
           k !== foreign &&
+          !k.includes("/errtraq/intent-state/") &&
           !k.includes("/errtraq/erasures/"),
       );
       expect(unexpected).toEqual([]);

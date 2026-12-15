@@ -1,9 +1,20 @@
 /**
- * The orphan sweep (M6J section 6.3). Every failed or lost attempt of an append leaves objects no
- * snapshot references: the data files of a batch whose commit never happened, and the manifest
+ * The FULL orphan sweep (M6J section 6.3). Every failed or lost attempt of an append leaves objects
+ * no snapshot references: the data files of a batch whose commit never happened, and the manifest
  * list of each 409 retry. Neither Lakekeeper nor R2 Data Catalog removes them, so archive
  * housekeeping does, under the project archive lease (the caller holds it; this function neither
  * takes nor checks it). Workers-safe.
+ *
+ * This is the backstop, not the per-tick path. It lists every object under `data/` and
+ * `metadata/` and, for a data-file candidate, reads every manifest list and manifest of every
+ * retained snapshot, so its cost grows with the table. `NativeArchiveStore.sweepOrphans` therefore
+ * runs it at most once a day (the time of the last run is a marker object, `intents.ts`), and
+ * handles the orphans of operations that left intent records on every tick instead, from the
+ * intents alone (`intents.ts`). The full sweep still finds what no intent names (objects written
+ * before intents existed, an operation whose intent was lost, intents the per-tick path refuses to
+ * decide) and, when it completes, clears the intents of operations past the grace whose objects it
+ * has resolved. It skips every object named by a live intent (younger than the grace), so it never
+ * races an operation it can identify.
  *
  * Safety rules, each covered by a test:
  * - only objects under the table's `data/` and `metadata/` prefixes are listed;
@@ -35,6 +46,10 @@ export interface SweepOptions {
   graceMs?: number;
   /** Upper bound of objects deleted per call (the rest waits for the next tick). */
   maxDeletes?: number;
+  /** Keys never deleted (the objects of operations still in flight, from their intents). */
+  skipKeys?: ReadonlySet<string>;
+  /** Keys whose presence in the listing is reported back in `seen` (the keys of old intents). */
+  watch?: ReadonlySet<string>;
   now?: () => number;
 }
 
@@ -44,6 +59,10 @@ export interface SweepResult {
   /** Candidates that follow the nonce scheme and are past the grace. */
   candidates: number;
   deleted: string[];
+  /** The `watch` keys found in the listing. */
+  seen?: Set<string>;
+  /** True when `maxDeletes` stopped the deletion with candidates left. */
+  truncated?: boolean;
 }
 
 /** Keys reachable from the snapshots of the loaded metadata: lists, manifests, data files. */
@@ -99,6 +118,7 @@ export async function sweepOrphans(
   const base = metadata.location.replace(/\/+$/, "");
   let scanned = 0;
   const candidates: string[] = [];
+  const seen = new Set<string>();
   for (const area of ["data/", "metadata/"]) {
     const prefix = locations.toKey(`${base}/${area}x`).slice(0, -1);
     let cursor: Cursor | undefined;
@@ -106,6 +126,8 @@ export async function sweepOrphans(
       const page = await blobs.list(prefix, cursor, LIST_PAGE);
       for (const key of page.items) {
         scanned++;
+        if (options.watch?.has(key)) seen.add(key);
+        if (options.skipKeys?.has(key)) continue;
         const created = nonceTimestamp(key);
         if (created !== undefined && now - created >= grace)
           candidates.push(key);
@@ -113,19 +135,36 @@ export async function sweepOrphans(
       cursor = page.nextCursor ?? undefined;
     } while (cursor !== undefined);
   }
-  if (candidates.length === 0) return { scanned, candidates: 0, deleted: [] };
+  if (candidates.length === 0)
+    return {
+      scanned,
+      candidates: 0,
+      deleted: [],
+      ...(options.watch ? { seen } : {}),
+    };
   // Data files and deletion vectors are named by manifest entries; manifests and lists by lists.
   const needsData = candidates.some(
     (key) => key.endsWith(".parquet") || key.endsWith(".puffin"),
   );
   const reachable = await reachableKeys(options, needsData);
   const deleted: string[] = [];
+  let truncated = false;
   for (const key of candidates) {
-    if (deleted.length >= maxDeletes) break;
     if (reachable.has(key)) continue;
+    if (deleted.length >= maxDeletes) {
+      truncated = true;
+      break;
+    }
     // Only data and manifest files of the table are deletable; everything else was filtered above.
     await blobs.delete(key);
     deleted.push(key);
+    seen.delete(key);
   }
-  return { scanned, candidates: candidates.length, deleted };
+  return {
+    scanned,
+    candidates: candidates.length,
+    deleted,
+    ...(options.watch ? { seen } : {}),
+    ...(truncated ? { truncated } : {}),
+  };
 }

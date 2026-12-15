@@ -476,6 +476,15 @@ housekeeping under the lease: list `data/` and `metadata/` objects older than a 
 the files reachable from all snapshots in the loaded metadata plus the metadata log, delete the rest. The catalog never does this
 (section 1.4), so the sweep is a required part of M6k, not optional.
 
+Update 2026-12-15 (intent records, option B of `ARCHIVE_SWEEP_BOUND_DESIGN.md`): the listing sweep above is no longer the per-tick
+path, because its cost (every object listed, every manifest read) grows with the table. Each write path (append, deletion-vector
+commit, physical erasure) now puts an intent record under `<table location>/errtraq/intents/<op>/<seq>.json` before it uploads the
+objects it names, and the per-tick sweep lists only that prefix and decides from the loaded metadata whether a snapshot names the
+operation's manifest list (committed: delete the losing attempts' files; not committed: delete all). Operations past the retention
+window minus a margin, or whose witness an expiry may have removed (one immutable marker per expiry under `errtraq/intent-state/expiries/`, the effective cutoff being the maximum of their names), or whose record
+is unreadable, are left alone and reported. The listing sweep above runs at most once a day (`errtraq/intent-state/full-sweep.json`)
+as the backstop and skips the files of live intents. See `native/intents.ts` and `native/sweep.ts`.
+
 ## 7. Local verification
 
 ### 7.1 What stands in for what

@@ -262,11 +262,20 @@ describe("the native archive on Workers", () => {
     expect(await store.sweepOrphans?.({ graceMs: 60_000 })).toMatchObject({
       deleted: [],
     });
+    // an orphan no intent names waits for the daily listing sweep
     now += 10 * 60_000;
+    expect(await store.sweepOrphans?.({ graceMs: 60_000 })).toMatchObject({
+      deleted: [],
+    });
+    now += 24 * 3_600_000;
     expect(await store.sweepOrphans?.({ graceMs: 60_000 })).toMatchObject({
       deleted: [orphan],
     });
-    expect([...r2.objects.keys()].sort()).toEqual(committed);
+    expect(
+      [...r2.objects.keys()]
+        .filter((k) => !k.includes("/errtraq/intent-state/"))
+        .sort(),
+    ).toEqual(committed);
   });
 });
 

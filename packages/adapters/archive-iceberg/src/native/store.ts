@@ -23,6 +23,7 @@ import type {
   StoredEvent,
   Timestamp,
 } from "@moriyoshi/errtraq-core";
+import { DEFAULT_SNAPSHOT_EXPIRY_DAYS } from "@moriyoshi/errtraq-core";
 import {
   archiveRow,
   UnsupportedQueryError,
@@ -34,6 +35,7 @@ import type { Namespace, TableMetadata } from "../catalog/types.js";
 import {
   type AppendFile,
   dayOfMicros,
+  metadataDir,
   type TableLayout,
   tableLayout,
 } from "./append.js";
@@ -63,7 +65,17 @@ import {
 } from "./delete.js";
 import { type DeleteSelector, scanMatches } from "./delete-scan.js";
 import { expireOldSnapshots } from "./expire.js";
-import { objectNonce } from "./names.js";
+import {
+  DEFAULT_MAX_INTENTS,
+  type IntentLog,
+  type IntentSweepResult,
+  openIntentLog,
+  readFullSweepAt,
+  sweepIntents,
+  viewIntents,
+  writeFullSweepAt,
+} from "./intents.js";
+import { nonceTimestamp, objectNonce } from "./names.js";
 import {
   type ArchiveParquetOptions,
   compareArchiveRows,
@@ -73,7 +85,11 @@ import {
 import { type ReadTrace, readEvent, readPage } from "./read.js";
 import { ReadCache } from "./read-cache.js";
 import { hardEraseFiles } from "./rewrite.js";
-import { type SweepResult, sweepOrphans } from "./sweep.js";
+import {
+  DEFAULT_SWEEP_GRACE_MS,
+  type SweepResult,
+  sweepOrphans,
+} from "./sweep.js";
 import { scanTableForSubject } from "./verify.js";
 
 /**
@@ -122,6 +138,15 @@ export interface NativeArchiveStoreOptions {
    * archive lease timeout plus margin. Default 60 minutes.
    */
   orphanGraceMs?: number;
+  /**
+   * The snapshot retention of the table's expiry in days (default `DEFAULT_SNAPSHOT_EXPIRY_DAYS`).
+   * The intent sweep never decides an operation older than this minus a day (`intents.ts`).
+   */
+  snapshotRetentionDays?: number;
+  /** The listing sweep runs at most this often (default 24 hours; `sweepOrphans` below). */
+  fullSweepIntervalMs?: number;
+  /** Told of what an operator should see (over-age and unreadable intents); default `console.warn`. */
+  onAlert?: (message: string, fields: Record<string, unknown>) => void;
   now?: () => number;
   /** Told of every object the read path reads (manifests, footers, row groups); for tests. */
   trace?: ReadTrace;
@@ -146,6 +171,16 @@ const ROW_OVERHEAD_BYTES = 256;
 
 function rowBytes(row: ArchiveRow): number {
   return encoder.encode(row.event).length + ROW_OVERHEAD_BYTES;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The sweep's result: the listing sweep's counters (zero when it did not run) plus the intents'. */
+export interface StoreSweepResult extends SweepResult {
+  /** What the intent sweep did; `deleted` above includes its keys. */
+  intents: IntentSweepResult;
+  /** Whether the listing sweep ran in this call. */
+  fullSweep: boolean;
 }
 
 export class NativeArchiveStore implements ArchiveStore {
@@ -245,7 +280,13 @@ export class NativeArchiveStore implements ArchiveStore {
         rowCount: Number(existing.rowCount ?? BigInt(rows.length)),
       };
     const layout = tableLayout(metadata);
-    const files = await this.writeFiles(metadata, layout, archive);
+    const intent = this.openIntent();
+    const { files, manifestPath } = await this.writeFiles(
+      metadata,
+      layout,
+      archive,
+      intent,
+    );
     const result = await appendBatch({
       catalog: this.options.catalog,
       namespace: this.options.namespace,
@@ -253,18 +294,32 @@ export class NativeArchiveStore implements ArchiveStore {
       io: this.io,
       batchId,
       files,
+      intent,
+      manifestPath,
       ...(this.options.retry ? { retry: this.options.retry } : {}),
       ...(this.options.now ? { now: this.options.now } : {}),
     });
     return { snapshotId: result.snapshotId, rowCount: Number(result.rowCount) };
   }
 
-  /** One sorted Parquet file per (UTC day, `fileRows` slice), each under a nonce name. */
+  private openIntent(): IntentLog {
+    return openIntentLog({
+      blobs: this.options.blobs,
+      locations: this.options.locations,
+      now: this.now,
+    });
+  }
+
+  /**
+   * One sorted Parquet file per (UTC day, `fileRows` slice), each under a nonce name. Every name
+   * (and the manifest's) is declared in one intent before the first upload.
+   */
   private async writeFiles(
     metadata: TableMetadata,
     layout: TableLayout,
     rows: readonly ArchiveRow[],
-  ): Promise<AppendFile[]> {
+    intent: IntentLog,
+  ): Promise<{ files: AppendFile[]; manifestPath: string }> {
     const dayField = layout.specFields.find((f) => f.transform === "day");
     if (!dayField)
       throw new Error("The table is not partitioned by a day field");
@@ -284,39 +339,49 @@ export class NativeArchiveStore implements ArchiveStore {
     }
     const fileRows = this.options.fileRows ?? this.batchLimits.maxRows;
     const files: AppendFile[] = [];
+    const plan: Array<{
+      dayValue: number;
+      slice: ArchiveRow[];
+      path: string;
+    }> = [];
     for (const [day, group] of [...byDay.entries()].sort(([a], [b]) =>
       a < b ? -1 : 1,
     )) {
       const dayValue = dayOfMicros(timestampMicros(`${day}T00:00:00.000Z`));
       group.sort(compareArchiveRows);
-      for (let offset = 0; offset < group.length; offset += fileRows) {
-        const slice = group.slice(offset, offset + fileRows);
-        const written = writeArchiveParquet(
-          slice,
-          layout,
-          this.options.parquet,
-        );
-        const path = `${base}/data/${dayField.name}=${day}/${objectNonce(this.now())}.parquet`;
-        await this.options.blobs.put(
-          this.options.locations.toKey(path),
-          written.bytes,
-          {
-            contentType: "application/octet-stream",
-            size: written.bytes.byteLength,
-          },
-        );
-        files.push({
-          path,
-          sizeBytes: BigInt(written.bytes.byteLength),
-          recordCount: written.recordCount,
-          partition: { [dayField.name]: dayValue },
-          columns: written.columns,
-          splitOffsets: written.splitOffsets,
-          sortedByDefaultOrder: written.sortedByDefaultOrder,
+      for (let offset = 0; offset < group.length; offset += fileRows)
+        plan.push({
+          dayValue,
+          slice: group.slice(offset, offset + fileRows),
+          path: `${base}/data/${dayField.name}=${day}/${objectNonce(this.now())}.parquet`,
         });
-      }
     }
-    return files;
+    const manifestPath = `${metadataDir(metadata)}/${objectNonce(this.now())}-m0.avro`;
+    await intent.declare(base, {
+      data: plan.map((p) => p.path),
+      manifests: [manifestPath],
+    });
+    for (const { dayValue, slice, path } of plan) {
+      const written = writeArchiveParquet(slice, layout, this.options.parquet);
+      await this.options.blobs.put(
+        this.options.locations.toKey(path),
+        written.bytes,
+        {
+          contentType: "application/octet-stream",
+          size: written.bytes.byteLength,
+        },
+      );
+      files.push({
+        path,
+        sizeBytes: BigInt(written.bytes.byteLength),
+        recordCount: written.recordCount,
+        partition: { [dayField.name]: dayValue },
+        columns: written.columns,
+        splitOffsets: written.splitOffsets,
+        sortedByDefaultOrder: written.sortedByDefaultOrder,
+      });
+    }
+    return { files, manifestPath };
   }
 
   async hasBatch(batchId: string, dayRange: [Day, Day]): Promise<boolean> {
@@ -386,22 +451,126 @@ export class NativeArchiveStore implements ArchiveStore {
   }
 
   /**
-   * Delete the objects of attempts that never committed (see `sweep.ts`). The caller holds the
-   * project's archive lease and passes a grace longer than the lease timeout.
+   * Delete the objects of attempts that never committed. The caller holds the project's archive
+   * lease and passes a grace longer than the lease timeout.
+   *
+   * Every call first resolves the operations that left intent records (`intents.ts`), at most
+   * `maxIntents` of them, oldest first, reading nothing but the intent prefix and the loaded table
+   * metadata. The listing sweep (`sweep.ts`, cost grows with the table) runs on top of that at
+   * most once per `fullSweepIntervalMs` (24 hours), or when `fullSweep: "force"`; `"skip"` never.
+   * It skips the objects of live intents and, when it completes, clears the intents of old
+   * operations it has resolved.
    */
   async sweepOrphans(
-    options: { graceMs?: number; maxDeletes?: number } = {},
-  ): Promise<SweepResult> {
-    return sweepOrphans({
-      blobs: this.options.blobs,
-      locations: this.options.locations,
-      metadata: await this.load(),
+    options: {
+      graceMs?: number;
+      maxDeletes?: number;
+      maxIntents?: number;
+      fullSweep?: "auto" | "force" | "skip";
+    } = {},
+  ): Promise<StoreSweepResult> {
+    const { blobs, locations } = this.options;
+    const metadata = await this.load();
+    if (!metadata.location) throw new Error("Table metadata has no location");
+    const graceMs = options.graceMs ?? DEFAULT_SWEEP_GRACE_MS;
+    const now = this.now();
+    const intents = await sweepIntents({
+      blobs,
+      locations,
+      metadata,
+      graceMs,
+      retentionMs:
+        (this.options.snapshotRetentionDays ?? DEFAULT_SNAPSHOT_EXPIRY_DAYS) *
+        86_400_000,
+      maxIntents: options.maxIntents ?? DEFAULT_MAX_INTENTS,
       now: this.now,
-      ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+    });
+    this.alert(intents);
+    const mode = options.fullSweep ?? "auto";
+    const last =
+      mode === "auto"
+        ? await readFullSweepAt(blobs, locations, metadata.location)
+        : undefined;
+    const due =
+      mode === "force" ||
+      (mode === "auto" &&
+        (last === undefined ||
+          now - last >= (this.options.fullSweepIntervalMs ?? DAY_MS)));
+    if (!due)
+      return {
+        scanned: 0,
+        candidates: 0,
+        deleted: intents.deleted,
+        intents,
+        fullSweep: false,
+      };
+    const view = await viewIntents({
+      blobs,
+      locations,
+      tableLocation: metadata.location,
+      graceMs,
+      now,
+    });
+    const watch = new Set(view.old.flatMap((op) => op.keys));
+    const full = await sweepOrphans({
+      blobs,
+      locations,
+      metadata,
+      now: this.now,
+      graceMs,
+      skipKeys: view.live,
+      watch,
       ...(options.maxDeletes === undefined
         ? {}
         : { maxDeletes: options.maxDeletes }),
     });
+    if (!full.truncated) {
+      // What is left of an old operation's objects is reachable (it is past the grace and the
+      // sweep kept it), or younger than the grace: only the latter keeps its intents.
+      const remaining = [...(full.seen ?? [])].filter(
+        (key) => (nonceTimestamp(key) ?? 0) > now - graceMs,
+      );
+      const blocked = new Set(remaining);
+      for (const op of view.old) {
+        if (op.keys.some((key) => blocked.has(key))) continue;
+        for (const key of op.intentKeys) await blobs.delete(key);
+      }
+    }
+    await writeFullSweepAt(blobs, locations, metadata.location, now);
+    return {
+      scanned: full.scanned,
+      candidates: full.candidates,
+      deleted: [...intents.deleted, ...full.deleted],
+      intents,
+      fullSweep: true,
+    };
+  }
+
+  private alert(result: IntentSweepResult): void {
+    const report =
+      this.options.onAlert ??
+      ((message, fields) => console.warn(message, JSON.stringify(fields)));
+    if (result.expired.length)
+      report(
+        "archive-iceberg: intents older than the snapshot retention window were left alone",
+        { operations: result.expired },
+      );
+    if (result.undecided.length)
+      report(
+        "archive-iceberg: intents left undecided because a snapshot expiry may have removed their commit witness",
+        { operations: result.undecided },
+      );
+    if (result.corrupt.length)
+      report(
+        "archive-iceberg: unreadable or foreign intent records left alone",
+        {
+          keys: result.corrupt.slice(0, 20),
+        },
+      );
+    if (result.failed.length)
+      report("archive-iceberg: intent sweep failed for operations", {
+        operations: result.failed,
+      });
   }
 
   /** The table as the read path needs it: the refs' snapshots only, current as of the call. */
@@ -552,6 +721,7 @@ export class NativeArchiveStore implements ArchiveStore {
       locations: this.options.locations,
       targets: [...matches.values()],
       summary: { [PROJECT_ID_PROPERTY]: projectId },
+      intent: this.openIntent(),
       ...(tag.erasureId === undefined ? {} : { erasureId: tag.erasureId }),
       ...(this.options.retry ? { retry: this.options.retry } : {}),
       ...(this.options.now ? { now: this.options.now } : {}),
@@ -627,6 +797,7 @@ export class NativeArchiveStore implements ArchiveStore {
       locations: this.options.locations,
       files: request.files,
       erasureId: request.erasureId,
+      intent: this.openIntent(),
       parquet: this.options.parquet,
       ...(this.options.retry ? { retry: this.options.retry } : {}),
       ...(this.options.now ? { now: this.options.now } : {}),

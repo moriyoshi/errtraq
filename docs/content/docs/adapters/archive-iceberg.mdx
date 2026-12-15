@@ -150,6 +150,22 @@ as the bindings `ERRTRAQ_ARCHIVE_R2` and `ERRTRAQ_ARCHIVE_BUCKET`, and the catal
 write the catalog; give the API Worker a read-only token under the same name. Guide: [archive on
 Cloudflare](/docs/cloudflare/archive).
 
+## Orphaned archive files on Workers and GCS
+
+The Errtraq committer (`r2CatalogArchive`, `gcsCatalogArchive`) uploads files before the catalog commit, so a crashed or
+conflicting attempt can leave files no snapshot refers to. Housekeeping removes them without listing the table. Before an
+attempt uploads anything, it puts a small JSON record (an intent) under `<table location>/errtraq/intents/`, outside the
+`data/` and `metadata/` folders the catalog owns, naming every file it is about to write. When the commit succeeds it deletes the
+record. On each housekeeping tick the sweep reads only that folder, and for each record older than `orphanGraceMinutes` (at most
+50 records per tick, oldest first) it asks the loaded table metadata whether a snapshot names the attempt's manifest list: a
+committed attempt keeps its files and loses only its failed retries' files, and an attempt that never committed loses all of them.
+
+Three cases are left alone and logged as a warning, so you can see them: a record older than the snapshot retention window (7
+days) minus one day, a record whose commit proof may have been removed by an earlier snapshot expiry, and a record that cannot
+be read. A full listing sweep, which reads every manifest, still runs at most once a day. It removes files that no record names
+(for example from before this behavior existed) and clears the records it has resolved. It never touches the files of a record
+younger than `orphanGraceMinutes`.
+
 ## Used in
 
 [Archive on AWS](/docs/aws/archive), [on Google Cloud](/docs/gcp/archive),

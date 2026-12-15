@@ -25,7 +25,10 @@ import type { IcebergRestCatalog } from "../../catalog/client.js";
 import type { TableMetadata } from "../../catalog/types.js";
 import { type LocationMapper, s3LocationMapper } from "../blob-io.js";
 import type { CommitRetryOptions } from "../commit.js";
-import { NativeArchiveStore } from "../store.js";
+import {
+  NativeArchiveStore,
+  type NativeArchiveStoreOptions,
+} from "../store.js";
 import { fakeCatalog } from "./fake-catalog.js";
 import { injectBlobs, injectCatalogFetch, type RigHooks } from "./inject.js";
 
@@ -45,6 +48,8 @@ export interface RigStore extends ArchiveStore {
   sweepOrphans(options?: {
     graceMs?: number;
     maxDeletes?: number;
+    maxIntents?: number;
+    fullSweep?: "auto" | "force" | "skip";
   }): Promise<{ deleted: string[] }>;
   scanForSubject(needle: string): Promise<string[]>;
 }
@@ -95,6 +100,8 @@ export interface RigOptions {
   retry?: CommitRetryOptions;
   /** The store's read cache (`read-cache.ts`); absent: none. */
   readCache?: { maxBytes: number; ttlMs: number };
+  /** More options of a local rig's store (`intents.test.ts`: alerts, retention, sweep cadence). */
+  storeOptions?: Partial<NativeArchiveStoreOptions>;
 }
 
 /** A `FaultControl` over a local injector. */
@@ -144,6 +151,7 @@ export async function buildLocalRig(parts: LocalParts): Promise<NativeRig> {
       ...(options.fileRows ? { fileRows: options.fileRows } : {}),
       ...(options.readCache ? { readCache: options.readCache } : {}),
       ...(orphanGraceMs === undefined ? {} : { orphanGraceMs }),
+      ...options.storeOptions,
     });
   const store = make(
     parts.catalog((inner) => injectCatalogFetch(inner, faults, hooks)),

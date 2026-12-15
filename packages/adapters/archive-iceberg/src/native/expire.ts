@@ -22,7 +22,9 @@
  * once the snapshots that used it expire, and a Puffin file still holding one live vector stays.
  * If the call dies between the commit and the removal, the next call still finds the DELETED
  * entries' files and the strays; only the manifests and lists of snapshots already gone from the
- * metadata can then wait for the sweep (`sweep.ts`) instead. Workers-safe.
+ * metadata can then wait for the sweep (`sweep.ts`) instead. Before it removes a snapshot it
+ * records the cutoff (`recordExpiry`, `intents.ts`) so the intent sweep never mistakes a committed
+ * operation whose snapshot was just expired for one that never committed. Workers-safe.
  */
 import type { BlobStore, Cursor } from "@moriyoshi/errtraq-core";
 import type { IcebergRestCatalog } from "../catalog/client.js";
@@ -39,6 +41,7 @@ import type {
 } from "../catalog/types.js";
 import { type LocationMapper, readAllBytes } from "./blob-io.js";
 import { CommitExhaustedError, type CommitRetryOptions } from "./commit.js";
+import { recordExpiry } from "./intents.js";
 import { MANIFEST_STATUS, readManifest, readManifestList } from "./manifest.js";
 import { nonceTimestamp } from "./names.js";
 import { DEFAULT_SWEEP_GRACE_MS } from "./sweep.js";
@@ -183,6 +186,15 @@ export async function expireOldSnapshots(
     }
     const expiring = snapshotsToExpire(metadata, options.olderThanMs);
     if (expiring.length === 0) break;
+    // The intent sweep reads a missing commit witness as "never committed" unless told that an
+    // expiry reached back past the operation's start (`intents.ts`): record the cutoff first.
+    if (metadata.location)
+      await recordExpiry(
+        blobs,
+        locations,
+        metadata.location,
+        options.olderThanMs,
+      );
     try {
       await options.catalog.commit(options.namespace, options.table, {
         requirements: [

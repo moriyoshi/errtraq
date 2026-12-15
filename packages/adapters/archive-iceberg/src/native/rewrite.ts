@@ -56,6 +56,7 @@ import {
 } from "./append.js";
 import { blobMetadataIO, type LocationMapper } from "./blob-io.js";
 import { CommitExhaustedError, type CommitRetryOptions } from "./commit.js";
+import type { IntentLog } from "./intents.js";
 import {
   FILE_CONTENT,
   MANIFEST_STATUS,
@@ -100,6 +101,8 @@ export interface HardEraseOptions {
   parquet?: ArchiveParquetOptions | undefined;
   retry?: CommitRetryOptions;
   now?: () => number;
+  /** Declares every object before it is uploaded and clears the intents on commit (`intents.ts`). */
+  intent?: IntentLog;
 }
 
 export interface HardEraseResult {
@@ -286,6 +289,8 @@ export async function hardEraseFiles(
   let unknown = false;
   /** New files already written, by the inputs they were built from (reusable on a retry). */
   const written = new Map<string, Rewritten | null>();
+  /** Declared data files that do not exist: never uploaded, or deleted as unused. */
+  const gone: string[] = [];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (attempt > 1) {
@@ -389,20 +394,45 @@ export async function hardEraseFiles(
     const replaced: Target[] = [];
     const results = new Map<Target, Rewritten>();
     const used = new Set<string>();
-    for (const target of targets) {
-      if (target.vectors.length === 0) continue;
-      const signature = `${target.entry.dataFile.filePath}|${target.vectors
+    const signatureOf = (target: Target) =>
+      `${target.entry.dataFile.filePath}|${target.vectors
         .map(
           (v) =>
             `${v.entry.dataFile.filePath}@${v.entry.dataFile.contentOffset}`,
         )
         .sort()
         .join(",")}`;
+    // Name every file this attempt may write and declare them in one intent, before any upload.
+    const paths = new Map<string, string>();
+    for (const target of targets) {
+      if (target.vectors.length === 0) continue;
+      const signature = signatureOf(target);
+      if (!written.has(signature))
+        paths.set(
+          signature,
+          `${directoryOf(target.entry.dataFile.filePath)}/${objectNonce(now())}.parquet`,
+        );
+    }
+    if (options.intent && paths.size > 0)
+      await options.intent.declare(metadata.location as string, {
+        data: [...paths.values()],
+      });
+    for (const target of targets) {
+      if (target.vectors.length === 0) continue;
+      const signature = signatureOf(target);
       used.add(signature);
       let result = written.get(signature);
       if (result === undefined) {
-        result = await rewriteFile(ctx, options, layout, target, now);
+        result = await rewriteFile(
+          ctx,
+          options,
+          layout,
+          target,
+          paths.get(signature) as string,
+        );
         written.set(signature, result);
+        // a declared name nothing was uploaded under
+        if (!result?.added) gone.push(paths.get(signature) as string);
       }
       if (result === null) continue; // no masked row after all: leave the file alone
       replaced.push(target);
@@ -414,8 +444,10 @@ export async function hardEraseFiles(
     if (!unknown)
       for (const [signature, result] of written)
         if (!used.has(signature)) {
-          for (const file of result?.added ? [result.added.file.path] : [])
+          for (const file of result?.added ? [result.added.file.path] : []) {
             await options.blobs.delete(options.locations.toKey(file));
+            gone.push(file);
+          }
           written.delete(signature);
         }
     if (replaced.length === 0)
@@ -431,6 +463,8 @@ export async function hardEraseFiles(
     const location = metadata.location.replace(/\/+$/, "");
     const sequence = (metadata["last-sequence-number"] ?? 0) + 1;
     const sequenceBig = BigInt(sequence);
+    /** The manifests and added data files this attempt's list names. */
+    const ours: string[] = [];
     const writeManifestFile = async (
       content: "data" | "deletes",
       entries: readonly ManifestEntry[],
@@ -446,7 +480,9 @@ export async function hardEraseFiles(
         entries,
       });
       const path = `${location}/metadata/${objectNonce(now())}-m0.avro`;
+      await options.intent?.declare(location, { manifests: [path] });
       await io.write(path, bytes);
+      ours.push(path);
       return { path, length: BigInt(bytes.byteLength) };
     };
 
@@ -589,6 +625,13 @@ export async function hardEraseFiles(
       if (id !== null && id !== undefined) m.firstRowId = id;
     });
     const manifestListPath = `${location}/metadata/snap-${snapshotId}-${objectNonce(now())}.avro`;
+    await options.intent?.declare(location, {
+      list: {
+        path: manifestListPath,
+        manifests: ours,
+        data: added.map((a) => a.file.path),
+      },
+    });
     await io.write(
       manifestListPath,
       writeManifestList({
@@ -653,6 +696,7 @@ export async function hardEraseFiles(
           },
         ],
       });
+      await options.intent?.finish(manifestListPath, gone);
       return {
         snapshotId: String(snapshotId),
         replaced: replaced.map((t) => t.entry.dataFile.filePath).sort(),
@@ -683,7 +727,7 @@ async function rewriteFile(
   options: HardEraseOptions,
   layout: TableLayout,
   target: Target,
-  now: () => number,
+  path: string,
 ): Promise<Rewritten | null> {
   const planned: PlannedFile = {
     file: target.entry.dataFile,
@@ -705,7 +749,6 @@ async function rewriteFile(
     options.parquet,
     kept.lineage,
   );
-  const path = `${directoryOf(old.filePath)}/${objectNonce(now())}.parquet`;
   await options.blobs.put(options.locations.toKey(path), parquet.bytes, {
     contentType: "application/octet-stream",
     size: parquet.bytes.byteLength,

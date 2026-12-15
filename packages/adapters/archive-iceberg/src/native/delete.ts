@@ -45,6 +45,7 @@ import {
   readAllBytes,
 } from "./blob-io.js";
 import { CommitExhaustedError, type CommitRetryOptions } from "./commit.js";
+import type { IntentLog } from "./intents.js";
 import type { DataFile } from "./manifest.js";
 import {
   FILE_CONTENT,
@@ -99,6 +100,8 @@ export interface CommitDeletesOptions {
   erasureId?: string;
   retry?: CommitRetryOptions;
   now?: () => number;
+  /** Declares every object before it is uploaded and clears the intents on commit (`intents.ts`). */
+  intent?: IntentLog;
 }
 
 /** The snapshot tagged with an erasure id, if any. */
@@ -333,6 +336,7 @@ export async function commitDeletes(
         { "created-by": "errtraq" },
       );
       const path = `${dir("data")}/${objectNonce(now())}.puffin`;
+      await options.intent?.declare(location, { data: [path] });
       await io.write(path, puffin.bytes);
       written = {
         signature,
@@ -365,6 +369,8 @@ export async function commitDeletes(
         ),
       },
     }));
+    /** The manifests this attempt writes (the list names them). */
+    const ours: string[] = [];
     const writeDeleteManifest = async (
       entries: readonly ManifestEntry[],
     ): Promise<{ path: string; length: bigint }> => {
@@ -379,7 +385,9 @@ export async function commitDeletes(
         entries,
       });
       const path = `${dir("metadata")}/${objectNonce(now())}-m0.avro`;
+      await options.intent?.declare(location, { manifests: [path] });
       await io.write(path, bytes);
+      ours.push(path);
       return { path, length: BigInt(bytes.byteLength) };
     };
     const added = await writeDeleteManifest(addedEntries);
@@ -476,6 +484,9 @@ export async function commitDeletes(
 
     const firstRowId = BigInt(String(metadata["next-row-id"] ?? 0));
     const manifestListPath = `${dir("metadata")}/snap-${snapshotId}-${objectNonce(now())}.avro`;
+    await options.intent?.declare(location, {
+      list: { path: manifestListPath, manifests: ours, data: [puff.path] },
+    });
     await io.write(
       manifestListPath,
       writeManifestList({
@@ -532,6 +543,7 @@ export async function commitDeletes(
           },
         ],
       });
+      await options.intent?.finish(manifestListPath);
       return {
         snapshotId: String(snapshotId),
         rowsDeleted,

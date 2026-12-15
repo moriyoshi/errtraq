@@ -167,6 +167,16 @@ export class WorkersArchiveStore extends NativeArchiveStore {
       scanned: 0,
       candidates: 0,
       deleted: [],
+      fullSweep: false,
+      intents: {
+        resolved: 0,
+        committed: 0,
+        deleted: [],
+        expired: [],
+        undecided: [],
+        corrupt: [],
+        failed: [],
+      },
     });
   }
 }

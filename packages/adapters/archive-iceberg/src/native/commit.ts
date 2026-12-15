@@ -28,6 +28,7 @@ import {
   ROW_COUNT_PROPERTY,
   tableLayout,
 } from "./append.js";
+import type { IntentLog } from "./intents.js";
 
 export interface CommitRetryOptions {
   maxAttempts?: number;
@@ -57,6 +58,10 @@ export interface AppendBatchOptions {
   summary?: Record<string, string>;
   retry?: CommitRetryOptions;
   now?: () => number;
+  /** Intents of this write (`intents.ts`); the data files must already be declared. */
+  intent?: IntentLog;
+  /** The manifest name the caller declared with the data files (used by the first prepare). */
+  manifestPath?: string;
 }
 
 export class CommitExhaustedError extends Error {
@@ -101,6 +106,7 @@ export async function appendBatch(
   let lastError: CatalogError | undefined;
   let needsReload = true;
   let metadata: TableMetadata | undefined;
+  let declaredManifest = options.manifestPath;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (attempt > 1) {
       const ceiling = Math.min(cap, base * 2 ** (attempt - 2));
@@ -138,12 +144,18 @@ export async function appendBatch(
         ...(options.summary ? { summary: options.summary } : {}),
         ...(prepared ? { snapshotId: prepared.snapshotId } : {}),
         ...(options.now ? { now: options.now } : {}),
+        ...(options.intent ? { intent: options.intent } : {}),
+        ...(declaredManifest === undefined
+          ? {}
+          : { manifestPath: declaredManifest }),
       });
+    declaredManifest = undefined;
     const commit = await buildAppendCommit(
       prepared,
       metadata,
       options.io,
       options.now,
+      options.intent,
     );
     try {
       await options.catalog.commit(
@@ -151,6 +163,7 @@ export async function appendBatch(
         options.table,
         commit.request,
       );
+      await options.intent?.finish(commit.manifestListPath);
       return {
         snapshotId: String(prepared.snapshotId),
         rowCount: prepared.addedRows,
