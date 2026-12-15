@@ -5,6 +5,7 @@ import {
   isOutputRef,
   type OutputType,
   type ResolvedStack,
+  stackValue,
 } from "@moriyoshi/errtraq-core";
 import { describe, expect, it } from "vitest";
 import stack from "./cloudflare.ts";
@@ -132,6 +133,12 @@ describe.each(Object.keys(stacks))(
         expect(
           Object.keys(inputs).filter((input) => !variables.includes(input)),
         ).toEqual([]);
+        // A module that declares `protection` defaults it to "production", so a root that forgets
+        // to pass the stack's choice silently ignores `protection: "disposable"`.
+        if (variables.includes("protection"))
+          expect(inputs.protection, `${module.component}.protection`).toEqual(
+            stackValue("protection"),
+          );
         const variablesSource = readFileSync(
           resolve(directory, "variables.tf"),
           "utf8",
