@@ -1609,3 +1609,29 @@ Findings:
   (`aws configure export-credentials --format env`).
 - Process: every Terraform plan waited for its own approval. The waits ran the AWS leg past the 21:00 stop time before
   GCP started; the owner asked for one approval per phase (setup, deploy and tests, teardown) from now on.
+
+## 2026-12-15 — Real GCP archive run r1215g (Cloud Run, Firestore, lakekeeper-firestore)
+
+Second leg of the owner's full real-cloud run, with one approval per phase. Project errtraq-sandbox, asia-northeast1,
+stack `errtraq-r1215g` from `stack.mjs --archive` at ebc6aa3; catalog image lakekeeper-firestore e567dd6. All PASS,
+no product change:
+
+- Apply 200 resources in 53 min (Firestore index builds, as in run 1); the repeat plan was empty.
+- Bootstrap created, then "already existed" for everything. SDK end to end 3/1/1 in 13 s; 401 without a token.
+- Catalog: 403 with no identity, as the operator and as consumer; 200 for archive and api (with `?warehouse=`) once the
+  warehouse exists. Before the first archival both answer 400/404, as in run 1.
+- 1000 events seeded 32 days back (one 210 KB overflow) moved in one batch on a forced planner run (one append
+  snapshot, 1000 records); hot rows and the overflow blob gone; archived and overflow events read in about 0.8 s, the
+  issue list 0.24 s, the overflow payload whole.
+- Destroy 200 in 25 min; inventory empty (14 categories). Left: enabled APIs.
+
+Findings (operator procedure, not product):
+
+- Cloud Build now runs as the compute default account, which has no roles here, and refuses the legacy
+  `@cloudbuild.gserviceaccount.com` account by name. A run-scoped build account (`cloudbuild.builds.builder`,
+  `logging.logWriter`) worked; the catalog build took 23 min. Upload a `git archive` of the catalog commit: its
+  `target/` is 54 GB and it has no `.gcloudignore`.
+- The bootstrap service answered 403 ("lacks run.routes.invoke") for about 4 minutes after the apply although the
+  binding was in place: IAM propagation. Retry before suspecting the binding.
+- The owner's project-level `serviceAccountTokenCreator` predates the runs, so "grant temporarily, remove at teardown"
+  removed the owner's own binding; it was restored at once. Check for an existing binding before adding a temporary one.
