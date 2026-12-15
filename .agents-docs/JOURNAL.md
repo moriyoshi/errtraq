@@ -1568,3 +1568,11 @@ The owner chose option B. The implementation is 9b25dfe, by a Sonnet subagent, r
 * Corrupt intents are moved to `errtraq/intents-corrupt/`; left in place, 50 of them would have exhausted the per-tick bound forever.
 * The daily full sweep also clears the intents of operations it has resolved, including over-age and undecided ones, because it decides by manifest reachability. The marker of its last run is in `errtraq/intent-state/full-sweep.json`.
 * Not run yet: real R2 and the opt-in Lakekeeper and workerd matrix lanes. `pnpm test:workers-smoke` passes. The first call after deploy runs a full sweep, because no marker exists yet.
+
+## 2026-12-15 — GCP emulator archive lane: first run, and why the lane can skip silently
+
+* `pnpm test:gcp-emulated` with the new archive stage passed on its first run with no code change: 124 tests, the base end to end, project deletion, alerts, then the archive stage (12 events moved from Firestore to Iceberg in one catalog commit, 16 events paged gapless across the watermark).
+* The first attempt printed `SKIP GCP emulator tests` and exited 0. Two host problems stacked:
+  * The host Docker config routes `gcr.io` through the `gcloud` credential helper. With an expired `gcloud` login, the pull fails even though the image is public. Pulling with a temporary `DOCKER_CONFIG` holding `{}`, plus an explicit `DOCKER_HOST` for the Colima socket (a fresh config has no `colima` context), avoids the helper.
+  * The Colima VM resolved `gcr.io` to an address it could not reach (connect timeout), while the host's answer worked from inside the VM. A temporary `/etc/hosts` line in the VM for the pull got the image; the line was removed afterwards. Docker Hub was reachable throughout, so `fake-gcs-server` pulled normally.
+* Because a missing image is a skip, not a failure, a lane run that exits 0 must be checked for the `PASS archive` lines before it counts as run.

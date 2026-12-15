@@ -26,7 +26,12 @@ export async function startMetadata() {
       response.writeHead(403).end();
       return;
     }
-    if (request.url?.includes("/token"))
+    // The archive's catalog calls carry a Cloud Run ID token; only its `exp` is read.
+    if (request.url?.includes("/identity"))
+      response
+        .writeHead(200, { "content-type": "text/plain" })
+        .end(fakeIdToken());
+    else if (request.url?.includes("/token"))
       response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
           access_token: "owner",
@@ -45,6 +50,13 @@ export async function startMetadata() {
     host: `127.0.0.1:${server.address().port}`,
     close: () => server.close(),
   };
+}
+const base64url = (value) =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+/** An unsigned JWT-shaped string that expires in an hour (the emulators never verify it). */
+export function fakeIdToken() {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  return `${base64url({ alg: "none" })}.${base64url({ exp })}.c2ln`;
 }
 export async function admin(origin, method, path, body) {
   const response = await fetch(`${origin}${path}`, {
