@@ -1656,3 +1656,20 @@ Owner request after the AWS and GCP legs: address what the runs found. Implement
 - Gotcha: a `terraform init` inside `infra/modules/<provider>/<module>` leaves a lock file that `infra-mutate.mjs` copies,
   and the mutation init then fails on the version pin. Remove `.terraform/` and `.terraform.lock.hcl` after running module
   tests by hand.
+
+## 2026-12-16 — Real AWS teardown run r1216 (drop-tables and ECR force_delete)
+
+Checks the b6554715 teardown path on real AWS. Account errtraq-sandbox, us-east-1, a copy of
+`stacks/aws-dynamodb-archive.ts` named `errtraq-r1216` with `protection: "disposable"`, at b6554715. PASS, no product
+change:
+
+- Apply 121 + 11 resources in 71 s; the repository plan showed `force_delete = true`.
+- One `{"job":"archive-planner"}` invoke of the archive function created the `events` and `erasures` tables at init (the
+  ebc6aa3 fix), with no archival needed.
+- `errtraq archive drop-tables --table-bucket-arn <arn>`: the dry run listed both and changed nothing; `--execute`
+  dropped both (exit 0); a rerun found 0 tables (exit 0).
+- One destroy removed all 132 resources in 109 s, with an image still in the repository and the namespace in place.
+  Inventory empty (Lambda, DynamoDB, SQS, S3, S3 Tables, ECR, IAM, logs, EventBridge, secrets).
+
+Note: drop-tables does not derive the bucket ARN from the stack name; pass `--table-bucket-arn` (the docs show it) or
+set `ERRTRAQ_ARCHIVE_WAREHOUSE`.
