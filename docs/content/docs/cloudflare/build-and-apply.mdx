@@ -91,7 +91,8 @@ npx wrangler secret put <NAME> --name <script-name>
 | `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` (archive stacks) | the `archive` and `api` Workers | An R2 Data Catalog API token: one that can write the catalog on `archive` and a read-only one on `api`. |
 
 The module keeps secret bindings across later applies, so setting them once is enough. After setting them, `terraform plan`
-should show no change to bindings. A secret that is missing fails at the first request that needs it.
+should show no change to bindings. A Worker checks every secret in its `secret_names` when it starts, so while one is missing that Worker answers
+503 to every request, health checks included, and logs only "Initialization failed".
 
 A new secret does not reach every Worker instance at once. For about a minute after setting it, some requests may still
 behave as if it were missing (the bootstrap Worker answers 503); retry.

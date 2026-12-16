@@ -20,9 +20,12 @@ queue fix of 2026-12-01; on an older deployment, Cloudflare refuses to delete th
 
 After the apply, create two catalog API tokens (write for `archive`, read-only for `api`) and set
 `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` on each Worker, as in [build and apply](/docs/cloudflare/build-and-apply#set-the-secrets).
-Scope them to the `<stack>-archive` bucket: "Workers R2 Data Catalog Write" plus "Workers R2 Storage Bucket Item Write"
-for `archive`, the two "Read" groups for `api`. The catalog address and warehouse name derived from the account and
-bucket are the ones Cloudflare uses.
+Give the `archive` token "Workers R2 Data Catalog Write" and "Workers R2 Storage Bucket Item Write" on the
+`<stack>-archive` bucket, and "Workers R2 Data Catalog Write" on the account as well. Give the `api` token the two "Read"
+groups the same way. With the catalog group on the bucket only, the catalog's `config` call succeeds but every
+namespace and table call answers 403 "Insufficient permission for R2 Data Catalog Warehouse", and the first archival run
+fails with `CatalogAuthError ... loadTable failed (403)`. The catalog address and warehouse name derived from the account
+and bucket are the ones Cloudflare uses.
 
 ## Turn the catalog's compaction off
 

@@ -97,8 +97,9 @@ A new secret reaches the Worker's instances gradually: in run 1 one `migrate` pa
 503 "no token" for about a minute. Retry.
 
 Auth configuration (`ERRTRAQ_AUTH_CONFIG`, from the stack's `issuers` and `proxyAuth`) is a plain variable, not a secret: it
-carries public keys and rules only. Check that `secret_names` lists no binding you have not set: a missing secret fails at the
-first request that needs it. Re-run `terraform plan` after setting them: it must show no change to bindings.
+carries public keys and rules only. Check that `secret_names` lists no binding you have not set: while one is missing, that Worker
+answers 503 to every request and logs only "Initialization failed" (the deployed plan checks every `secret_names` entry at
+start; run r1216c, 2026-12-16). Re-run `terraform plan` after setting them: it must show no change to bindings.
 
 ## 6. Health
 
@@ -186,7 +187,9 @@ bucket and enables its R2 Data Catalog, and adds the `archive` Worker. Then:
 2. Create two catalog API tokens (write for `archive`, read-only for `api`) and set `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` on each
    Worker (section 5). Run 1 scoped them to `com.cloudflare.edge.r2.bucket.<account>_default_<stack>-archive` with "Workers
    R2 Data Catalog Write" plus "Workers R2 Storage Bucket Item Write" (archive) and the two "Read" groups (api), the catalog
-   group also on the account; the read token gets 403 on any create. An account token that may create tokens can mint them
+   group also on the account; the read token gets 403 on any create. The account grant is required: run r1216c's
+   bucket-only tokens passed `GET .../v1/config` but got 403 "Insufficient permission for R2 Data Catalog Warehouse" on
+   every namespace and table call, and the archival run failed (`loadTable failed (403)`). An account token that may create tokens can mint them
    with `POST /accounts/<id>/tokens`.
 2a. Turn the catalog's compaction off (`POST /accounts/<id>/r2-catalog/<stack>-archive/maintenance-configs` with
    `{"compaction":{"state":"disabled"}}`): a new catalog has it on, and R2 refuses the `write.metadata.metrics.*` properties
