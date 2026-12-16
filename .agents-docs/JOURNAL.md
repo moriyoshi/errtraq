@@ -1673,3 +1673,36 @@ change:
 
 Note: drop-tables does not derive the bucket ARN from the stack name; pass `--table-bucket-arn` (the docs show it) or
 set `ERRTRAQ_ARCHIVE_WAREHOUSE`.
+
+## 2026-12-16 — Real Cloudflare archive run r1216c (Workers, D1, R2 Data Catalog)
+
+Third leg of the full real-cloud run, one approval for all phases, stop 19:00. Owner's disposable account, `workers.dev`
+only, `stacks/cloudflare-archive.ts` as `errtraq-r1216c` with `protection: "disposable"`, the bootstrap role and an
+`errtraq` issuer, at b6554715. PASS after two operator-procedure fixes, no product change:
+
+- Apply 28 resources in 8 s; the repeat plan was empty. Migrate and bootstrap on the first try. SDK end to end 3/1/1
+  in 1 s; 401 without a token.
+- Archive: 60 events (their `received_at` moved 40 days back in D1) moved at the 18:00 tick in one batch (`rows` 60);
+  D1 `events` empty afterwards; the API read the issue list in 0.8 s, an issue's 25 archived events in 1.9 s and one
+  archived event in 2.1 s. The archive kept each event's original `dateReceived` (partition `2026-12-16`): moving the
+  column changes only what the planner selects.
+- Intent records (9b25dfe) on real R2: the append left nothing under `errtraq/intents/` and wrote
+  `intent-state/full-sweep.json`. A planted crashed operation (an intent and a junk `data/` object, both named 2 h in the
+  past) was deleted at the 18:15 housekeeping tick ("Archive orphan sweep" deleted 1, `orphansDeleted` 1); the daily
+  full sweep had already run at 18:00, so the intent sweep did it. Committed files untouched.
+- Teardown: dropped `events` and the `errtraq` namespace through the catalog (204), emptied both buckets, destroy 28 in
+  7 s, empty state. Account inventory: no Workers, D1, queues or buckets; the catalog reads `inactive` (as do older runs').
+
+Findings:
+
+- Catalog tokens scoped to the bucket only pass `GET .../v1/config` but get 403 "Insufficient permission for R2 Data
+  Catalog Warehouse" on every namespace and table call, and the 17:00 archival failed (`CatalogAuthError ... loadTable
+  failed (403)`). The account-level catalog grant is required; the user docs said "scope them to the bucket" only.
+  Fixed in ae6fe1ba (docs and runbook).
+- A Worker missing a declared secret answers 503 to every request, health included, and logs only "Initialization
+  failed" with the error class: the deployed plan checks every `secret_names` entry at start. The docs said it fails at
+  the first request that needs it; fixed in ae6fe1ba. To see the message, run the built bundle under Node with the
+  catch's `reason` patched to the stack and fake D1/R2 bindings (a two-minute check).
+- The owner's Terraform token stopped working mid-run (invalid everywhere) while the catalog tokens were being made;
+  a new one was minted. Keep the tokens in files beside the stack rather than in the shell environment.
+- `tail.mjs` (Workers tail over the API, `trace-v1`) needs an explicit `process.exit` after closing the socket.
