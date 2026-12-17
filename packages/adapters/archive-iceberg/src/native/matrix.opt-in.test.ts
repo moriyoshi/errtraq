@@ -55,6 +55,6 @@ describe.skipIf(!uri)("native crash and erasure matrix over Lakekeeper", () => {
     name: "Node, Lakekeeper, winterbaume",
     local: true,
     open,
-    minCells: { archival: 50, erasure: 100 },
+    minCells: { archival: 50, erasure: 100, intent: 50 },
   });
 });

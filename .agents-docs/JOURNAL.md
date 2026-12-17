@@ -1706,3 +1706,28 @@ Findings:
 - The owner's Terraform token stopped working mid-run (invalid everywhere) while the catalog tokens were being made;
   a new one was minted. Keep the tokens in files beside the stack rather than in the shell environment.
 - `tail.mjs` (Workers tail over the API, `trace-v1`) needs an explicit `process.exit` after closing the socket.
+
+## 2026-12-17 — Real AWS run r1217 (cron role: project-delete and bundle-cleanup) and intent cells in the matrix lanes
+
+Real run r1217: account errtraq-sandbox, us-east-1, a copy of `stacks/aws-dynamodb.ts` named `errtraq-r1217` with no
+archive, per-topic queues, `protection: "disposable"` and an `errtraq` JWT issuer. Zip Lambdas, so no ECR. PASS, no
+product change:
+
+- Apply 99 resources in 138 s. Bootstrap (direct) created org `r1217`, project `p1` (id 1).
+- Planted locally through the adapters: one pending bundle whose `pendingExpiresAt` was 2 h past, with its manifest and
+  bundle files and two debug-ID claims (as a `register` that crashed before activation), and three files under
+  `erasure/1/`.
+- `{"job":"bundle-cleanup"}` on the cron function: `cleaned: 1, failed: 0`. The row, both debug-ID markers and both
+  files were gone. The DynamoDB GSI `Query` that has no `LeadingKeys` condition works with the generated grant.
+- `DELETE /api/0/projects/r1217/p1/`: 401 without a token, 204 with `project:admin`, then 404. The first
+  `{"job":"project-delete"}` tick removed the three `erasure/1/` files (`blobs: 3`) with no `AccessDenied`. The cron role
+  hosts `project-delete` when there is no archive. The tombstone (after the one-hour settle) was not waited for.
+- Cron role inline policies: 6660 characters in 14 policies (limit 10240). r1215's 2932 was an archive stack, where the
+  archive role hosts `project-delete` and more grants sit there.
+- No error or `AccessDenied` in any function log. Destroy 99 in 121 s; bootstrap secret deleted; inventory clean.
+
+Matrix lanes: the intent-record crash cells (append, deletion-vector commit, physical erasure, each left or retried,
+then swept) and the committed-intent case moved from `intents.test.ts` into `test-support/matrix.ts` as layer 2d, with
+a `minCells.intent` guard. Lakekeeper with winterbaume: 148 tests passed in 263 s, 2d ran 62 cells. workerd: 133 passed,
+2d not registered, because its cleanliness check lists the warehouse and reads manifests, which Node cannot do against
+Miniflare R2. Implemented by a Sonnet subagent, reviewed by Claude.

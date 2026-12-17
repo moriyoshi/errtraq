@@ -1,4 +1,5 @@
-// Opt-in: the M6l3 crash and erasure matrix (`test-support/matrix.ts`, layers 1 and 2) with the
+// Opt-in: the M6l3 crash and erasure matrix (`test-support/matrix.ts`, layers 1 and 2; 2d to 5 need a
+// local rig and are not registered here) with the
 // native store inside workerd (Miniflare), writing its data, manifests and Puffin files to a
 // Miniflare R2 bucket through the real `blob-r2-binding` adapter, against Lakekeeper for the
 // catalog. The M4 workers, the fault injector at the port and the scenarios run in this process

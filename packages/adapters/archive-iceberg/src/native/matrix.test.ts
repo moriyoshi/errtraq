@@ -11,7 +11,7 @@ registerMatrix({
   name: "Node, fake catalog, memory objects",
   local: true,
   open: openFakeRig,
-  minCells: { archival: 50, erasure: 100, sweep: 14 },
+  minCells: { archival: 50, erasure: 100, sweep: 14, intent: 50 },
 });
 
 // Again with the read cache the Workers archive uses: what a lookup reads is shared across
@@ -20,5 +20,5 @@ registerMatrix({
   name: "Node, fake catalog, memory objects, read cache",
   local: true,
   open: (options) => openFakeRig({ ...options, readCache: WORKERS_READ_CACHE }),
-  minCells: { archival: 50, erasure: 100, sweep: 14 },
+  minCells: { archival: 50, erasure: 100, sweep: 14, intent: 50 },
 });

@@ -12,13 +12,20 @@
 //      erasure (DV commit, rewrite, expiry), each ending clean, physically erased and sound;
 //   2c. (M6k5) the housekeeping tick as the platform runs it, with the orphan sweep under the project
 //      lease, crashed at every native injection point the sweep reaches and finished by the next tick;
+//   2d. the intent records of `intents.ts`: a crash at every object put, object delete and catalog
+//      commit of an append, a deletion-vector commit and a physical erasure, left or retried, then
+//      swept after the grace, always ending with the warehouse holding exactly what the table
+//      reaches and no intent; and a committed operation whose intent outlived the grace, swept
+//      while another writer is between its uploads and its commit. The cleanliness check lists the
+//      warehouse, so this layer is local-only (the Worker lane cannot list R2); the cases that need
+//      a blob store of their own (write-ahead checks, the sweep's I/O) stay in `intents.test.ts`;
 //   3. the commit outcomes (409 under interleaving, exhausted retries, a lost response);
 //   4. Verification "Erasure (M4)" (a) to (e) read off the native table;
 //   5. maintenance interaction (erasure against an archival batch, a stale holder's late append,
 //      expiry while a rewrite is in flight, the orphan sweep against an upload).
 //
-// Layers 3 to 5 read the warehouse and steer the catalog, so they need a local rig (the store in
-// this process); the Worker lane runs layers 1 and 2.
+// Layers 2d to 5 read the warehouse and steer the catalog, so they need a local rig (the store in
+// this process); the Worker lane runs layers 1 and 2 (and 2c's sweep cells).
 import type {
   Day,
   ErasureId,
@@ -49,6 +56,7 @@ import { readAllBytes } from "../blob-io.js";
 import { CommitExhaustedError } from "../commit.js";
 import { ERASURE_ID_PROPERTY } from "../delete.js";
 import { readManifest, readManifestList } from "../manifest.js";
+import type { NativeArchiveStore } from "../store.js";
 import type { NativeRig, RigOptions } from "./rig.js";
 
 export interface MatrixLane {
@@ -58,7 +66,12 @@ export interface MatrixLane {
   /** The store runs in this process, so the warehouse and the catalog can be inspected and steered. */
   local: boolean;
   /** Expected least number of cells, so a vacuous matrix cannot pass. */
-  minCells?: { archival: number; erasure: number; sweep?: number };
+  minCells?: {
+    archival: number;
+    erasure: number;
+    sweep?: number;
+    intent?: number;
+  };
 }
 
 const projectId = "1" as ProjectId;
@@ -463,7 +476,264 @@ export function registerMatrix(lane: MatrixLane) {
     }, 1_800_000);
   });
 
+  // The Worker lane cannot list R2 from Node, and the cleanliness check below needs the listing:
+  // layers 2d to 5 run on local rigs only (no test-only listing endpoint was added on purpose).
   if (!lane.local) return;
+
+  // ---------------------------------------------------- 2d. intent records
+
+  describe(`intent records: crash cells and the committed-intent sweep (${lane.name})`, () => {
+    const HOUR = 3_600_000;
+    const DAY_RANGE: [Day, Day] = ["2024-03-01" as Day, "2024-03-01" as Day];
+    type Blobs = NonNullable<NativeRig["blobs"]>;
+    const intentEvent = (id: string, n: number): StoredEvent => ({
+      projectId,
+      eventId: id as EventId,
+      issueId: "i" as IssueId,
+      timestamp:
+        `2024-03-01T10:00:${String(n).padStart(2, "0")}.000Z` as Timestamp,
+      receivedAt:
+        `2024-03-01T10:00:${String(n).padStart(2, "0")}.000Z` as Timestamp,
+      level: "error",
+      tags: {},
+      payload: { id },
+      user: { email: "s@example.org" },
+    });
+    const intentRows = (prefix: string, count = 2) =>
+      Array.from({ length: count }, (_, i) => intentEvent(`${prefix}${i}`, i));
+
+    interface Harness {
+      rig: NativeRig;
+      clock: FakeClock;
+      store: NativeArchiveStore;
+    }
+    async function harness(): Promise<Harness> {
+      const clock = new FakeClock("2024-03-01T00:00:00.000Z");
+      const rig = await lane.open({ clock, fileRows: 2 });
+      rig.faults.reset();
+      return { rig, clock, store: rig.store as unknown as NativeArchiveStore };
+    }
+    const keys = (h: Harness, prefix: string) =>
+      (h.rig.keys as NonNullable<NativeRig["keys"]>)(prefix);
+    const metadata = (h: Harness) =>
+      (h.rig.metadata as NonNullable<NativeRig["metadata"]>)();
+    const keyOf = (h: Harness, location: string) =>
+      (h.rig.keyOf as NonNullable<NativeRig["keyOf"]>)(location);
+    /** The key prefix of the table's own location (the catalog chooses it). */
+    async function tablePrefix(h: Harness) {
+      const location = (await metadata(h)).location;
+      expect(location, "the table has a location").toBeTruthy();
+      return `${keyOf(h, location as string).replace(/\/$/, "")}/`;
+    }
+    /** Data and metadata objects, what the catalog and the sweeps see. */
+    async function objects(h: Harness) {
+      const prefix = await tablePrefix(h);
+      return [
+        ...(await keys(h, `${prefix}data/`)),
+        ...(await keys(h, `${prefix}metadata/`)),
+      ];
+    }
+    async function intentKeys(h: Harness) {
+      return keys(h, `${await tablePrefix(h)}errtraq/intents/`);
+    }
+    /** Everything the snapshots of the table reach: lists, manifests and the files they name. */
+    async function reachable(h: Harness): Promise<Set<string>> {
+      const blobs = h.rig.blobs as Blobs;
+      const out = new Set<string>();
+      for (const snapshot of (await metadata(h)).snapshots ?? []) {
+        const listKey = keyOf(h, snapshot["manifest-list"] as string);
+        out.add(listKey);
+        const list = await readManifestList(
+          await readAllBytes((await blobs.get(listKey)) as ReadableStream),
+        );
+        for (const manifest of list.manifests) {
+          const key = keyOf(h, manifest.manifestPath);
+          out.add(key);
+          for (const entry of (
+            await readManifest(
+              await readAllBytes((await blobs.get(key)) as ReadableStream),
+            )
+          ).entries)
+            out.add(keyOf(h, entry.dataFile.filePath));
+        }
+      }
+      return out;
+    }
+    /** The warehouse holds exactly what the table reaches, and no intent is left. */
+    async function expectClean(h: Harness, label: string) {
+      const reached = await reachable(h);
+      const strays = (await objects(h))
+        .filter((k) => !k.endsWith(".metadata.json"))
+        .filter((k) => !reached.has(k));
+      expect(strays, `${label}: stray objects`).toEqual([]);
+      for (const key of reached)
+        expect(
+          await (h.rig.blobs as Blobs).head(key),
+          `${label}: ${key}`,
+        ).not.toBeNull();
+      expect(await intentKeys(h), `${label}: intents`).toEqual([]);
+    }
+    const append = (h: Harness, id: string, count = 2) =>
+      h.store.append({
+        batchId: id,
+        dayRange: DAY_RANGE,
+        rows: intentRows(id, count),
+      });
+    const sweep = (h: Harness) =>
+      h.store.sweepOrphans({ graceMs: HOUR, fullSweep: "skip" });
+    async function crash(
+      h: Harness,
+      plan: Cell,
+      run: () => Promise<unknown>,
+    ): Promise<"returned" | "failed"> {
+      h.rig.faults.reset();
+      h.rig.faults.arm(plan);
+      try {
+        await run();
+        return "returned";
+      } catch {
+        return "failed";
+      } finally {
+        h.rig.faults.disarm();
+      }
+    }
+    const intentCells = (calls: Record<string, number>): Cell[] =>
+      cellsOf(
+        Object.fromEntries(
+          Object.entries(calls).filter(([op]) =>
+            /^(store\.blob\.(put|delete)|catalog\.commit)$/.test(op),
+          ),
+        ),
+      );
+    let totalCells = 0;
+
+    /**
+     * Runs `work` once to count its calls, then once per cell with a crash there; each run is
+     * finished by a retry (what the caller would do) or left, then swept after the grace.
+     */
+    async function intentMatrix(options: {
+      prepare(h: Harness): Promise<unknown>;
+      work(h: Harness, prepared: unknown): Promise<unknown>;
+      expectCommitted?(h: Harness): Promise<void>;
+    }) {
+      const dry = await harness();
+      const prepared = await options.prepare(dry);
+      dry.rig.faults.reset();
+      await options.work(dry, prepared);
+      const cells = intentCells(dry.rig.faults.calls());
+      expect(cells.length).toBeGreaterThan(8);
+      for (const cell of cells)
+        for (const retried of [false, true]) {
+          const label = `${cell.op}#${cell.nth} ${cell.when} ${retried ? "retried" : "left"}`;
+          const h = await harness();
+          const state = await options.prepare(h);
+          await crash(h, cell, () => options.work(h, state));
+          expect(h.rig.faults.fired.length, label).toBe(1);
+          if (retried) await options.work(h, state);
+          h.clock.advance(3 * HOUR);
+          await sweep(h);
+          await expectClean(h, label);
+          if (retried) await options.expectCommitted?.(h);
+        }
+      totalCells += cells.length;
+      return cells.length;
+    }
+    const erase = (h: Harness) =>
+      h.store.deleteWhere({
+        erasureId: "x1" as ErasureId,
+        projectId,
+        selector: {
+          kind: "reduced",
+          keys: [
+            { field: "email", version: "identity", digest: "s@example.org" },
+          ],
+        },
+        before: "2024-03-01T10:00:59.000Z" as Timestamp,
+      });
+
+    it("append", async () => {
+      const count = await intentMatrix({
+        prepare: async () => undefined,
+        work: (h) => append(h, "b1"),
+        expectCommitted: async (h) =>
+          expect(await h.store.hasBatch("b1", DAY_RANGE)).toBe(true),
+      });
+      // before the intent put, after some uploads, after the commit, after the intent delete
+      expect(count).toBeGreaterThanOrEqual(14);
+    });
+
+    it("deletion-vector commit", async () => {
+      await intentMatrix({
+        prepare: async (h) => append(h, "seed", 4),
+        work: (h) => erase(h),
+      });
+    });
+
+    it("physical erasure", async () => {
+      await intentMatrix({
+        prepare: async (h) => {
+          await append(h, "seed", 4);
+          return (await erase(h)).files;
+        },
+        work: (h, files) =>
+          h.store.hardErase({
+            erasureId: "x1" as ErasureId,
+            files: files as string[],
+          }),
+      });
+    });
+
+    it("keeps the files of a committed operation whose intent outlived the grace, while another writer appends", async () => {
+      const h = await harness();
+      // the commit lands; the intent deletes fail: the intents stay
+      const outcome = await crash(
+        h,
+        { op: "store.blob.delete", nth: 1, when: "before" },
+        () => append(h, "committed"),
+      );
+      expect(outcome).toBe("returned"); // a failed intent delete never fails the operation
+      expect(await intentKeys(h)).not.toEqual([]);
+      h.clock.advance(3 * HOUR);
+      // another writer is between its uploads and its commit while the sweep runs
+      const reached = latch();
+      const release = latch();
+      const other = (h.rig.peer as NonNullable<NativeRig["peer"]>)({
+        gate: async () => {
+          reached.open();
+          await release.promise;
+        },
+      });
+      const pending = other.append({
+        batchId: "other",
+        dayRange: DAY_RANGE,
+        rows: intentRows("o"),
+      });
+      await reached.promise;
+      const before = await objects(h);
+      const swept = (await sweep(h)) as unknown as {
+        deleted: string[];
+        intents: { committed: number };
+      };
+      expect(swept.deleted).toEqual([]);
+      expect(swept.intents.committed).toBe(1);
+      // the committed operation's objects are all still there, so is the in-flight upload
+      expect(await objects(h)).toEqual(before);
+      release.open();
+      await pending;
+      expect(await h.store.hasBatch("committed", DAY_RANGE)).toBe(true);
+      expect(await h.store.hasBatch("other", DAY_RANGE)).toBe(true);
+      h.clock.advance(3 * HOUR);
+      await sweep(h);
+      await expectClean(h, "end");
+    });
+
+    it("ran enough crash cells", () => {
+      console.log(
+        `native intent-record matrix (${lane.name}): ${totalCells} cells passed`,
+      );
+      expect(totalCells).toBeGreaterThanOrEqual(lane.minCells?.intent ?? 30);
+    });
+  });
 
   // -------------------------------------------------- 3. commit outcomes
 
