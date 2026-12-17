@@ -1731,3 +1731,25 @@ then swept) and the committed-intent case moved from `intents.test.ts` into `tes
 a `minCells.intent` guard. Lakekeeper with winterbaume: 148 tests passed in 263 s, 2d ran 62 cells. workerd: 133 passed,
 2d not registered, because its cleanliness check lists the warehouse and reads manifests, which Node cannot do against
 Miniflare R2. Implemented by a Sonnet subagent, reviewed by Claude.
+
+## 2026-12-18 — AWS real-run probe set (`scripts/aws-verify/run.mjs`)
+
+The AWS counterpart of `scripts/gcp-verify`, for AUTH-a. Not run against AWS yet. `--phase probes` runs auth, sdk, iam and
+logs; `--phase inventory` runs after the destroy. Decisions and limits:
+
+- No `@aws-sdk` clients exist at the repo root, so `aws.mjs` signs SigV4 over `fetch` (checked against AWS's get-vanilla
+  test vector). Credentials come from the environment, or from `aws configure export-credentials` when `--profile` is
+  given, so SSO profiles work.
+- Negative tokens (expired, another issuer, another key) are signed by hand in `lib.mjs`: `errtraq token mint` refuses
+  to mint them. Valid tokens come from the CLI.
+- The API has no project-create route, so the `project:admin` 204 delete is skipped. Scope checks use ids and slugs that
+  don't exist, so the probe set changes nothing.
+- The IAM matrix (`iam-matrix.mjs`) cites the HCL for each row. Whether `SimulatePrincipalPolicy` evaluates the
+  `dynamodb:LeadingKeys` `ForAllValues:StringLike` and `Null` conditions as the rows assume is unconfirmed. The
+  simulator does not see bucket policies or SCPs. The issuer rows and the cron subject-index and archive-overflow rows
+  are marked `inferred`.
+- `handler.ts` logs through `console.error`, so every `logger.error` is an `ERROR` line to the logs probe;
+  `--logs-ignore` allows known-benign ones.
+- It reuses `parseFlags`, the reporter, `poll`, `createHttp` and the Sentry helpers from `scripts/gcp-verify`.
+
+Implemented by a Sonnet subagent, reviewed by Claude. 96 offline tests pass (with the ALB tools' tests).

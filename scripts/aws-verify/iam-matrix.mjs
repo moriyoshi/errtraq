@@ -1,0 +1,651 @@
+/**
+ * The IAM effective-permission matrix of the Lambda roles: what each role must be allowed and
+ * must be denied on the stack's own resources. Data only; `iam.mjs` resolves the resources and
+ * asks `iam:SimulatePrincipalPolicy`. One row is `{ effect, action, resource, key?, prefix?, src,
+ * inferred? }`:
+ *
+ * - `resource` names a stack resource (see `resolveResource`): `store`, `store:index:<name>`,
+ *   `kv`, `bucket`, `object:<key>`, `queue:<topic>`, `secret:bootstrap`, `secret:other`,
+ *   `kms:signer`.
+ * - `key` is the `dynamodb:LeadingKeys` value of the request (the first partition-key value; the
+ *   policies condition on it with `ForAllValues:StringLike` and `Null: false`).
+ * - `prefix` is the `s3:prefix` value of a `ListBucket`.
+ * - `src` says where the expectation comes from. The module HCL is the grant list; the role to
+ *   policy-set mapping is the `functions.<id>.policies` list of the generated `main.tf.json`
+ *   (checked against infra/generated/errtraq-r1217, the default four-role stack plus `record`).
+ * - `inferred: true` marks a row that rests on documentation or on an optional feature rather
+ *   than on the generated policy list, so a mismatch there may be a stack variant, not a bug.
+ *
+ * Key shapes used below come from the policies themselves (`EV|*`, `KEY|*`, `PROJECT|*`, ...,
+ * infra/modules/aws/dynamodb/main.tf); the suffix after `|` is arbitrary.
+ */
+
+const A = (action, resource, extra = {}) => ({
+  effect: "allow",
+  action,
+  resource,
+  ...extra,
+});
+const D = (action, resource, extra = {}) => ({
+  effect: "deny",
+  action,
+  resource,
+  ...extra,
+});
+
+const TABLE = "infra/modules/aws/dynamodb/main.tf";
+const BLOB = "infra/modules/aws/s3/main.tf";
+const QUEUE = "infra/modules/aws/sqs/main.tf";
+const src = (file, what) => ({ src: `${file}: ${what}` });
+
+const PRIMARY = ["payloads/1/x", "envelopes/x", "artifacts/chunks/x"];
+const primaryObjects = (action, source) =>
+  PRIMARY.map((key) => A(action, `object:${key}`, source));
+
+/** Denied to every role unless that role's own rows allow the same request (the module policies grant none of these). */
+export const COMMON_DENY = [
+  D(
+    "dynamodb:Scan",
+    "store",
+    src(
+      TABLE,
+      "no policy grants Scan: no table scans (CLAUDE.md, no silent degradation)",
+    ),
+  ),
+  D(
+    "dynamodb:DeleteTable",
+    "store",
+    src(TABLE, "no policy grants table administration"),
+  ),
+  D(
+    "dynamodb:UpdateTable",
+    "store",
+    src(TABLE, "no policy grants table administration"),
+  ),
+  D(
+    "dynamodb:DeleteTable",
+    "kv",
+    src(TABLE, "no policy grants table administration"),
+  ),
+  D("s3:DeleteBucket", "bucket", src(BLOB, "object actions only")),
+  D("s3:PutBucketPolicy", "bucket", src(BLOB, "object actions only")),
+  D(
+    "sqs:DeleteQueue",
+    "queue:ingest",
+    src(QUEUE, "produce and consume policies only"),
+  ),
+  D(
+    "sqs:PurgeQueue",
+    "queue:ingest",
+    src(QUEUE, "produce and consume policies only"),
+  ),
+  D(
+    "secretsmanager:GetSecretValue",
+    "secret:bootstrap",
+    src(
+      "infra/modules/aws/lambda-app/main.tf",
+      "only the bootstrap role reads or writes the bootstrap secret",
+    ),
+  ),
+];
+
+const NOT_KV = D(
+  "dynamodb:GetItem",
+  "kv",
+  src(TABLE, "kv policies are attached to ingest only"),
+);
+
+export const MATRIX = {
+  ingest: [
+    A("dynamodb:GetItem", "store", {
+      key: "KEY|abc",
+      ...src(TABLE, "store policies.key-read: GetItem under KEY|*"),
+    }),
+    D("dynamodb:GetItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "key-read is confined to KEY|*"),
+    }),
+    D("dynamodb:GetItem", "store", {
+      key: "ORGSLUG|x",
+      ...src(TABLE, "key-read is confined to KEY|*"),
+    }),
+    D("dynamodb:PutItem", "store", {
+      key: "KEY|abc",
+      ...src(TABLE, "key-read grants GetItem only"),
+    }),
+    D("dynamodb:Query", "store", {
+      key: "KEY|abc",
+      ...src(TABLE, "key-read grants GetItem only"),
+    }),
+    A(
+      "dynamodb:GetItem",
+      "kv",
+      src(TABLE, "kv policies.read (GetItem, BatchGetItem, Query)"),
+    ),
+    A("dynamodb:Query", "kv", src(TABLE, "kv policies.read")),
+    A(
+      "dynamodb:PutItem",
+      "kv",
+      src(TABLE, "kv policies.write (PutItem, UpdateItem, GetItem)"),
+    ),
+    A("dynamodb:UpdateItem", "kv", src(TABLE, "kv policies.write")),
+    D(
+      "dynamodb:DeleteItem",
+      "kv",
+      src(TABLE, "ingest holds no kv delete policy"),
+    ),
+    ...primaryObjects(
+      "s3:PutObject",
+      src(BLOB, "policies.write.primary (envelopes/, payloads/, artifacts/)"),
+    ),
+    A(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.delete.primary"),
+    ),
+    A(
+      "s3:AbortMultipartUpload",
+      "object:payloads/1/x",
+      src(BLOB, "policies.write.primary"),
+    ),
+    D(
+      "s3:GetObject",
+      "object:payloads/1/x",
+      src(BLOB, "ingest holds write and delete, not read"),
+    ),
+    D(
+      "s3:PutObject",
+      "object:cron/state",
+      src(BLOB, "cron/ is the cron purpose, not primary"),
+    ),
+    D("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "ingest holds no list or read policy"),
+    }),
+    A("sqs:SendMessage", "queue:ingest", src(QUEUE, "policies.produce.ingest")),
+    D(
+      "sqs:SendMessage",
+      "queue:record",
+      src(QUEUE, "ingest produces to the ingest topic only"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "ingest holds no consume policy"),
+    ),
+  ],
+  api: [
+    A("dynamodb:GetItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "store policies.read (no key condition)"),
+    }),
+    A("dynamodb:BatchGetItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "policies.read"),
+    }),
+    A(
+      "dynamodb:Query",
+      "store:index:entity-list",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A(
+      "dynamodb:Query",
+      "store:index:event-project-time",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A("dynamodb:PutItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.write (PutItem, UpdateItem, GetItem)"),
+    }),
+    A("dynamodb:UpdateItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.write"),
+    }),
+    A("dynamodb:DeleteItem", "store", {
+      key: "TOKEN|x",
+      ...src(TABLE, "policies.metadata-delete: TOKEN|*"),
+    }),
+    A("dynamodb:DeleteItem", "store", {
+      key: "KEYID|x",
+      ...src(TABLE, "policies.metadata-delete: KEYID|*"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "metadata-delete excludes events"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "metadata-delete excludes issues"),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "api holds no store delete policy"),
+    }),
+    NOT_KV,
+    D(
+      "dynamodb:PutItem",
+      "kv",
+      src(TABLE, "kv policies are attached to ingest only"),
+    ),
+    ...primaryObjects("s3:GetObject", src(BLOB, "policies.read.primary")),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(
+        BLOB,
+        "policies.read.primary includes ListBucket under the primary prefixes",
+      ),
+    }),
+    D(
+      "s3:PutObject",
+      "object:payloads/1/x",
+      src(BLOB, "api holds no blob write (release role uploads)"),
+    ),
+    D(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "api holds no blob delete"),
+    ),
+    D("s3:GetObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    D(
+      "s3:GetObject",
+      "object:subject-index/x",
+      src(BLOB, "subject-index/ is its own purpose"),
+    ),
+    D(
+      "s3:GetObject",
+      "object:archive-overflow/x",
+      src(BLOB, "archive-overflow/ is its own purpose"),
+    ),
+    D("s3:ListBucket", "bucket", {
+      prefix: "cron/",
+      ...src(BLOB, "ListBucket is conditioned on s3:prefix"),
+    }),
+    D(
+      "sqs:SendMessage",
+      "queue:ingest",
+      src(QUEUE, "api holds no queue policy"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "api holds no queue policy"),
+    ),
+  ],
+  consumer: [
+    A("dynamodb:GetItem", "store", {
+      key: "DEBUG|x",
+      ...src(TABLE, "policies.release-read: DEBUG|*, BUNDLE|*"),
+    }),
+    A("dynamodb:GetItem", "store", {
+      key: "BUNDLE|x",
+      ...src(TABLE, "policies.release-read"),
+    }),
+    D("dynamodb:GetItem", "store", {
+      key: "KEY|x",
+      ...src(TABLE, "release-read is confined to DEBUG|* and BUNDLE|*"),
+    }),
+    D(
+      "dynamodb:Query",
+      "store:index:entity-list",
+      src(TABLE, "consumer holds no index read"),
+    ),
+    D("dynamodb:PutItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "writes belong to the record role"),
+    }),
+    D("dynamodb:UpdateItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "writes belong to the record role"),
+    }),
+    NOT_KV,
+    ...primaryObjects("s3:GetObject", src(BLOB, "policies.read.primary")),
+    A(
+      "s3:PutObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.write.primary"),
+    ),
+    A(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.delete.primary"),
+    ),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "policies.read.primary includes ListBucket"),
+    }),
+    D("s3:PutObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    ...[
+      "sqs:ReceiveMessage",
+      "sqs:DeleteMessage",
+      "sqs:ChangeMessageVisibility",
+      "sqs:GetQueueAttributes",
+    ].map((a) => A(a, "queue:ingest", src(QUEUE, "policies.consume.ingest"))),
+    A("sqs:SendMessage", "queue:record", src(QUEUE, "policies.produce.record")),
+    D(
+      "sqs:SendMessage",
+      "queue:ingest",
+      src(QUEUE, "consumer produces to record only"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:record",
+      src(QUEUE, "consumer consumes ingest only"),
+    ),
+  ],
+  record: [
+    A("dynamodb:GetItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.read"),
+    }),
+    A(
+      "dynamodb:Query",
+      "store:index:event-project-time",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A("dynamodb:PutItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "policies.write"),
+    }),
+    A("dynamodb:UpdateItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.write"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "record holds no delete policy"),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "record holds no delete policy"),
+    }),
+    NOT_KV,
+    A(
+      "s3:GetObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.read.primary"),
+    ),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "policies.list.primary"),
+    }),
+    D(
+      "s3:PutObject",
+      "object:payloads/1/x",
+      src(BLOB, "record holds no blob write"),
+    ),
+    D(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "record holds no blob delete"),
+    ),
+    A(
+      "sqs:ReceiveMessage",
+      "queue:record",
+      src(QUEUE, "policies.consume.record"),
+    ),
+    A(
+      "sqs:DeleteMessage",
+      "queue:record",
+      src(QUEUE, "policies.consume.record"),
+    ),
+    D("sqs:SendMessage", "queue:record", src(QUEUE, "record only consumes")),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "record consumes the record topic only"),
+    ),
+  ],
+  cron: [
+    A("dynamodb:GetItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "policies.read"),
+    }),
+    A(
+      "dynamodb:Query",
+      "store:index:issue-last",
+      src(
+        TABLE,
+        "policies.read covers every index ARN; project-purge repeats it",
+      ),
+    ),
+    A("dynamodb:BatchWriteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "policies.delete: BatchWriteItem under EV|*"),
+    }),
+    A("dynamodb:BatchWriteItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.project-purge: BatchWriteItem under IS|*"),
+    }),
+    A("dynamodb:PutItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "project-purge: PutItem under PROJECT|*"),
+    }),
+    A("dynamodb:PutItem", "store", {
+      key: "BUNDLE|x",
+      ...src(TABLE, "bundle-cleanup: PutItem under BUNDLE|*"),
+    }),
+    A("dynamodb:DeleteItem", "store", {
+      key: "DEBUG|x",
+      ...src(TABLE, "bundle-cleanup: DeleteItem under DEBUG|*"),
+    }),
+    D("dynamodb:PutItem", "store", {
+      key: "EV|1|x",
+      ...src(
+        TABLE,
+        "PutItem is confined to PROJECT|, PROJECTSLUG|, KEY|, KEYID|, BUNDLE|, DEBUG|",
+      ),
+    }),
+    D("dynamodb:PutItem", "store", {
+      key: "TOKEN|x",
+      ...src(TABLE, "no token namespace for cron"),
+    }),
+    D("dynamodb:UpdateItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "cron holds no UpdateItem (write policy is not attached)"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "TOKEN|x",
+      ...src(TABLE, "no token namespace for cron"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "events go through BatchWriteItem (delete policy)"),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "TOKEN|x",
+      ...src(
+        TABLE,
+        "project-purge and delete name their prefixes; TOKEN| is in neither",
+      ),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "ORGSLUG|x",
+      ...src(TABLE, "ORGSLUG| is in neither list"),
+    }),
+    NOT_KV,
+    A(
+      "s3:GetObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.read.primary"),
+    ),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "policies.list.primary"),
+    }),
+    A(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.delete.primary"),
+    ),
+    A("s3:GetObject", "object:cron/state", src(BLOB, "policies.read.cron")),
+    A("s3:PutObject", "object:cron/state", src(BLOB, "policies.write.cron")),
+    A(
+      "s3:DeleteObject",
+      "object:cron/state",
+      src(BLOB, "policies.delete.cron"),
+    ),
+    A("s3:DeleteObject", "object:subject-index/x", {
+      inferred: true,
+      ...src(BLOB, "policies.delete.subject-index (project purge host)"),
+    }),
+    A("s3:ListBucket", "bucket", {
+      prefix: "subject-index/",
+      inferred: true,
+      ...src(BLOB, "policies.list.subject-index (project purge host)"),
+    }),
+    D(
+      "s3:PutObject",
+      "object:payloads/1/x",
+      src(BLOB, "cron holds blob write on cron/ only"),
+    ),
+    D("s3:PutObject", "object:subject-index/x", {
+      inferred: true,
+      ...src(BLOB, "subject-index: list and delete only for cron"),
+    }),
+    D("s3:GetObject", "object:archive-overflow/x", {
+      inferred: true,
+      ...src(BLOB, "archive-overflow/ belongs to the archive role"),
+    }),
+    A("sqs:SendMessage", "queue:ingest", src(QUEUE, "policies.produce.ingest")),
+    D(
+      "sqs:SendMessage",
+      "queue:record",
+      src(QUEUE, "cron produces to ingest only"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "cron holds no consume policy"),
+    ),
+  ],
+  // Rests on docs/content/docs/aws/token-issuer.mdx ("What the issuer function can do"), not on a generated policy list.
+  issuer: [
+    A("kms:Sign", "kms:signer", {
+      inferred: true,
+      src: "token-issuer.mdx: kms:Sign and kms:GetPublicKey on that one key",
+    }),
+    A("kms:GetPublicKey", "kms:signer", {
+      inferred: true,
+      src: "token-issuer.mdx",
+    }),
+    D("dynamodb:GetItem", "store", {
+      key: "KEY|abc",
+      inferred: true,
+      src: "token-issuer.mdx: no DynamoDB access",
+    }),
+    D("s3:GetObject", "object:payloads/1/x", {
+      inferred: true,
+      src: "token-issuer.mdx: no S3 access",
+    }),
+    D("sqs:SendMessage", "queue:ingest", {
+      inferred: true,
+      src: "token-issuer.mdx: no SQS access",
+    }),
+  ],
+  // lambda-app main.tf `bootstrap_secret_policies`: the five actions on `secret:<name>-??????` only.
+  bootstrap: [
+    ...[
+      "secretsmanager:CreateSecret",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:UpdateSecretVersionStage",
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetSecretValue",
+    ].map((a) =>
+      A(
+        a,
+        "secret:bootstrap",
+        src(
+          "infra/modules/aws/lambda-app/main.tf",
+          "bootstrap_secret_policies",
+        ),
+      ),
+    ),
+    D(
+      "secretsmanager:DeleteSecret",
+      "secret:bootstrap",
+      src(
+        "infra/modules/aws/lambda-app/main.tf",
+        "bootstrap_secret_policies lists five actions",
+      ),
+    ),
+    D(
+      "secretsmanager:GetSecretValue",
+      "secret:other",
+      src(
+        "infra/modules/aws/lambda-app/main.tf",
+        "the grant is the one secret only",
+      ),
+    ),
+  ],
+};
+
+/** The identity of a request, so an allow row cancels a deny row for the same request. */
+export const rowKey = (row) =>
+  JSON.stringify([
+    row.action,
+    row.resource,
+    row.key ?? null,
+    row.prefix ?? null,
+  ]);
+
+/**
+ * Rows for a function hosting `roles`: the union of the roles' allows, and the denies (the roles'
+ * own plus `COMMON_DENY`) that no hosted role allows. `unknown` lists roles without a matrix.
+ */
+export function rowsFor(roles) {
+  const known = roles.filter((role) => MATRIX[role]);
+  const unknown = roles.filter((role) => !MATRIX[role]);
+  const all = known.flatMap((role) => MATRIX[role]);
+  const allowed = new Set(all.filter((r) => r.effect === "allow").map(rowKey));
+  const seen = new Set();
+  const rows = [];
+  for (const row of [...all, ...COMMON_DENY]) {
+    const key = `${row.effect}:${rowKey(row)}`;
+    if (seen.has(key)) continue;
+    if (row.effect === "deny" && allowed.has(rowKey(row))) continue;
+    seen.add(key);
+    rows.push(row);
+  }
+  return { rows, unknown };
+}
+
+/** The resource ARN of `spec`, or `undefined` when the stack has no such resource. */
+export function resolveResource(spec, facts) {
+  const { partition = "aws", region, account } = facts;
+  const [kind, ...rest] = spec.split(":");
+  switch (kind) {
+    case "store":
+      if (!facts.storeTable) return undefined;
+      return rest[0] === "index"
+        ? `arn:${partition}:dynamodb:${region}:${account}:table/${facts.storeTable}/index/${rest[1]}`
+        : `arn:${partition}:dynamodb:${region}:${account}:table/${facts.storeTable}`;
+    case "kv":
+      return facts.kvTable
+        ? `arn:${partition}:dynamodb:${region}:${account}:table/${facts.kvTable}`
+        : undefined;
+    case "bucket":
+      return facts.bucket ? `arn:${partition}:s3:::${facts.bucket}` : undefined;
+    case "object":
+      return facts.bucket
+        ? `arn:${partition}:s3:::${facts.bucket}/${rest.join(":")}`
+        : undefined;
+    case "queue": {
+      const name = facts.queues?.[rest[0]];
+      return name
+        ? `arn:${partition}:sqs:${region}:${account}:${name}`
+        : undefined;
+    }
+    case "secret": {
+      // Secrets Manager appends a hyphen and six characters to the name in the ARN.
+      const name =
+        rest[0] === "bootstrap" ? facts.secretName : "errtraq/verify-other";
+      return name
+        ? `arn:${partition}:secretsmanager:${region}:${account}:secret:${name}-AbCdEf`
+        : undefined;
+    }
+    case "kms":
+      return facts.signerKeyArn;
+    default:
+      return undefined;
+  }
+}
