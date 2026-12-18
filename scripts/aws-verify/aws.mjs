@@ -228,13 +228,31 @@ export function createAws({
   fetch: fetcher = fetch,
   now = () => new Date(),
   timeoutMs = 30_000,
+  retries = 0,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const endpoint = (service, overrideRegion) => {
     const r = overrideRegion ?? region;
     if (REGIONLESS.has(service)) return `https://${service}.amazonaws.com`;
     return `https://${service}.${r}.amazonaws.com`;
   };
-  async function send(
+  /** Throttling and 5xx are retried with exponential backoff (IAM's simulator throttles at once). */
+  async function send(service, operation, request) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await sendOnce(service, operation, request);
+      } catch (error) {
+        const retryable =
+          error instanceof AwsError &&
+          (/Throttl|TooManyRequests|RequestLimitExceeded/.test(error.code) ||
+            error.status === 429 ||
+            error.status >= 500);
+        if (!retryable || attempt >= retries) throw error;
+        await sleep(Math.min(20_000, 500 * 2 ** attempt));
+      }
+    }
+  }
+  async function sendOnce(
     service,
     operation,
     { method, url, headers, body, signRegion },

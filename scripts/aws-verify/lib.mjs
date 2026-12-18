@@ -251,7 +251,8 @@ export async function createContext(config, deps = {}) {
       return createAws({
         credentials,
         region: config.region,
-        ...(deps.awsFetch ? { fetch: deps.awsFetch } : {}),
+        // Live runs back off on throttling (the IAM simulator throttles a full matrix at once).
+        ...(deps.awsFetch ? { fetch: deps.awsFetch } : { retries: 6 }),
       });
     });
   ctx.stackName = async () => (await ctx.deployment()).name;

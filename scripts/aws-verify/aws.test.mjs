@@ -172,6 +172,38 @@ describe("createAws", () => {
     expect(error.code).toBe("AccessDeniedException");
     expect(error.message).not.toContain("secret-detail");
   });
+  it("retries throttling with backoff when asked to, and gives up after the limit", async () => {
+    let calls = 0;
+    const fetcher = awsRouter([
+      {
+        handle: () =>
+          ++calls < 3
+            ? { status: 400, body: { __type: "ThrottlingException" } }
+            : { ok: true },
+      },
+    ]);
+    const waits = [];
+    const aws = createAws({
+      credentials,
+      region: "eu-west-1",
+      fetch: fetcher,
+      retries: 6,
+      sleep: async (ms) => waits.push(ms),
+    });
+    await aws.json("logs", "x", {});
+    expect(calls).toBe(3);
+    expect(waits).toEqual([500, 1000]);
+    calls = -10;
+    const limited = createAws({
+      credentials,
+      region: "eu-west-1",
+      fetch: fetcher,
+      retries: 2,
+      sleep: async () => {},
+    });
+    const error = await limited.json("logs", "x", {}).catch((e) => e);
+    expect(error.code).toBe("ThrottlingException");
+  });
   it("reads the code of an XML error", async () => {
     const fetcher = awsRouter([
       {

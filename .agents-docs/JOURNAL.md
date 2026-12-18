@@ -1753,3 +1753,25 @@ logs; `--phase inventory` runs after the destroy. Decisions and limits:
 - It reuses `parseFlags`, the reporter, `poll`, `createHttp` and the Sentry helpers from `scripts/gcp-verify`.
 
 Implemented by a Sonnet subagent, reviewed by Claude. 96 offline tests pass (with the ALB tools' tests).
+
+## 2026-12-18 — Real AWS run r1218 (probe set live, symbolication)
+
+Account errtraq-sandbox, us-east-1. The r1217 stack again (`errtraq-r1218`: no archive, per-topic queues, disposable,
+`errtraq` issuer), then the `release` role added in a second apply. The run first stalled overnight: the 03:00 window
+passed with nothing applied (the SSO session had expired), and it ran 08:58–09:10 under a new approval.
+
+- Apply 99 in about 2 min, direct bootstrap. The probe set's first live run: auth 28 passed, 1 skipped (no
+  project-create route); sdk 8 (3/1/1 grouping, reopen at count 4, duplicate envelope counted once); logs 5. IAM aborted
+  on `SimulatePrincipalPolicy` throttling. Fixed in `aws.mjs` with an exponential backoff that only live runs enable
+  (`createAws({ retries })`, unit test added). The rerun passed 20 of 20, so the LeadingKeys rows hold under the
+  simulator.
+- Symbolication, first attempt with no `release` role: sentry-cli 2.41.1 fell back to a legacy release-file upload
+  (400). sentry-cli 3.8.4 then reached assemble and got a 500. The API function logged `S3 put failed (403,
+  AccessDenied)`, because the API holds blob read only on Lambda (owner decision 2026-12-09; the docs say Lambda needs
+  the role). The API should refuse with a 403 up front instead (TODO).
+- With `roles`, `split` and `http` including `release` (14 added, 5 updated in place, 60 s): the API answered uploads
+  403 "served by the stack's release endpoint". The upload through `release_url` with a `release:write` token
+  succeeded. A minified event with a `debug_meta` sourcemap image, sent through ingest with the DSN, read back
+  `symbolicated: true` with `src/app.ts` and the source line after 4 s. The consumer's `release-read` and bundle reads
+  work.
+- Destroy 113 in 115 s, bootstrap secret deleted, the inventory probe passed 9 of 9.
