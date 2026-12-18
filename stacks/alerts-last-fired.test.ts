@@ -15,6 +15,12 @@ import { dynamoStore } from "@moriyoshi/errtraq-store-dynamodb/stack";
 import { describe, expect, it } from "vitest";
 import { generate } from "../packages/infra-gen/src/index.js";
 
+/** Stack warnings other than the release-role one (every Lambda stack here lacks that role). */
+const otherWarnings = (stack: Parameters<typeof stackWarnings>[0]) =>
+  stackWarnings(stack).filter(
+    (issue) => issue.path !== "platform.config.roles",
+  );
+
 /**
  * The last-fired time of an alert rule (`alert:last:<ruleId>`) is in the durable KV group. A
  * durable KV that lives in a VPC (here MemoryDB, selected as `durableKv`) is the case
@@ -139,7 +145,7 @@ describe("alerts.lastTriggered over a durable KV that needs a VPC", () => {
       expect(
         notifier?.policies?.some((policy) => policy.includes("durable_kv")),
       ).toBe(false);
-      expect(stackWarnings(stack)).toEqual([]);
+      expect(otherWarnings(stack)).toEqual([]);
     }
   });
   it("always grants the durable KV and the notifier joins the VPC, with a warning about the NAT", () => {
@@ -152,7 +158,7 @@ describe("alerts.lastTriggered over a durable KV that needs a VPC", () => {
     expect(
       notifier?.policies?.some((policy) => policy.includes("durable_kv")),
     ).toBe(true);
-    const warnings = stackWarnings(stack).filter(
+    const warnings = otherWarnings(stack).filter(
       (warning) => warning.path === "alerts.lastTriggered",
     );
     expect(warnings).toHaveLength(1);
@@ -167,7 +173,7 @@ describe("alerts.lastTriggered over a durable KV that needs a VPC", () => {
           ?.policies.filter((grant) => grant.selection === "store")
           .map((grant) => grant.capability),
       ).toEqual(["read", "kv-write"]);
-      expect(stackWarnings(stack)).toEqual([]);
+      expect(otherWarnings(stack)).toEqual([]);
     }
   });
 });

@@ -100,6 +100,11 @@ export interface HandlerOptions {
    * even without `releaseUrl`, since it holds no blob write grant.
    */
   releaseElsewhere?: boolean;
+  /**
+   * The stack deploys no `release` role (`plan.release !== true`): the API answers release-surface
+   * writes with 503, since it holds no blob write grant.
+   */
+  releaseUnavailable?: boolean;
   /** Sign-in settings (OIDC Bearer JWT, signed proxy assertions). */
   auth?: AuthSettings;
   /** Exact origins allowed to call `/api/0/*` from a browser. Cloud Run has no URL-level CORS. */
@@ -237,6 +242,7 @@ export function createHandler(
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
         ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
+        ...(options.releaseUnavailable ? { releaseUnavailable: true } : {}),
         ...(options.cors ? { cors: options.cors } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
       }),

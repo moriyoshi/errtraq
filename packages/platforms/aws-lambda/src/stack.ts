@@ -746,6 +746,8 @@ export const manifest: PlatformManifest = {
   supportsIssuer: true,
   // R2b: the `release` role is a function of its own on its own function URL.
   supportsRelease: true,
+  // The API holds blob read only: uploads need the `release` role (owner decision 2026-12-09).
+  releaseNeedsRole: true,
   minQueueDlqAttempts: CONSUMER_MAX_MISSING_ATTEMPTS,
   infrastructureConfigReferences: {
     logLevel: "string",

@@ -56,5 +56,6 @@ it("builds the release role as its own service with the store and blob adapters 
   // Every function entry carries the flag; only the API acts on it.
   const api = await readFile(join(output, "api", "index.mjs"), "utf8");
   expect(api).toMatch(/releaseElsewhere:\s*\w+\.release\s*===\s*(?:true|!0)/);
+  expect(api).toMatch(/releaseUnavailable:\s*\w+\.release\s*!==\s*(?:true|!0)/);
   expect(api).toContain("ERRTRAQ_RELEASE_URL");
 }, 120000);

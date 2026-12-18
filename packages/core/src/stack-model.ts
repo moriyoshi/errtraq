@@ -302,6 +302,12 @@ export interface PlatformManifest<C = unknown> extends AdapterManifest<C> {
    * deploys the role is rejected on such a platform. Every function platform sets it (R2b).
    */
   supportsRelease?: boolean;
+  /**
+   * True when the API role of this platform holds no blob write grant, so release uploads (sentry-cli
+   * sourcemaps) work only through the `release` role. A stack without that role gets a warning
+   * (`stackWarnings`) and its API answers release-surface writes with 503.
+   */
+  releaseNeedsRole?: boolean;
 }
 export type FunctionSettings<S extends object = Record<string, unknown>> = {
   memoryMb?: number;

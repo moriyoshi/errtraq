@@ -406,6 +406,7 @@ describe("built stacks", () => {
     // The API function refuses release writes even before its release URL is configured.
     const api = await readFile(join(output, "api", "index.mjs"), "utf8");
     expect(api).toMatch(/releaseElsewhere:\w+\.release===!0/);
+    expect(api).toMatch(/releaseUnavailable:\w+\.release!==!0/);
   }, 60000);
   it("loads Postgres Lambda bundles whose CommonJS driver requires Node builtins", async () => {
     // pg is CommonJS and calls require("events"); without the createRequire banner every
@@ -481,9 +482,23 @@ describe("built stacks", () => {
     }
     expect(bundled).toBeGreaterThan(0);
   }, 60000);
+  it("makes the Lambda API answer release writes 503 exactly when the stack has no release role", async () => {
+    const output = join(temp, "aws-no-release");
+    await buildStack(
+      shared,
+      repo,
+      output,
+      resolve(repo, "stacks", "aws-dynamodb.ts"),
+    );
+    const api = await readFile(join(output, "api", "index.mjs"), "utf8");
+    expect(api).toMatch(
+      /releaseUnavailable:\s*\w+\.release\s*!==\s*(?:true|!0)/,
+    );
+  }, 120000);
   it("passes stackArchive from the deployed plan to every Lambda handler entry", async () => {
-    // The Lambda bundles are minified: match the expression, not its spacing.
-    const passes = /stackArchive:\s*(\w+)\.archive\s*===\s*(?:true|!0)/;
+    // The Lambda bundles are minified: match the expression, not its spacing. Minified names may
+    // contain `$` (esbuild picks `$t` and the like), which `\w` and `\b` do not cover.
+    const passes = /stackArchive:\s*([\w$]+)\.archive\s*===\s*(?:true|!0)/;
     const archiveLiteral = /\barchive:\s*(?:true|!0)\b/;
     for (const [name, stack, file, archive] of [
       ["aws-stack-archive-on", archiveStack, "aws-dynamodb-archive.ts", true],
@@ -502,7 +517,9 @@ describe("built stacks", () => {
         const match = passes.exec(bundle);
         expect(match, `${name}/${id} passes stackArchive`).not.toBeNull();
         // The expression reads the bundled plan, whose `archive` is true only for an archive stack.
-        const plan = new RegExp(`\\b${match?.[1]}=\\{`).exec(bundle);
+        const plan = new RegExp(
+          `(?<![\\w$])${(match?.[1] ?? "").replaceAll("$", "\\$")}=\\{`,
+        ).exec(bundle);
         expect(plan, `${name}/${id} defines the plan`).not.toBeNull();
         const planText = bundle.slice(
           plan?.index ?? 0,

@@ -17,12 +17,18 @@ import { generate } from "../packages/infra-gen/src/index.js";
 import single from "./aws-elasticache.js";
 import durable from "./aws-elasticache-durable.js";
 
+/** Stack warnings other than the release-role one (every Lambda stack here lacks that role). */
+const otherWarnings = (stack: Parameters<typeof stackWarnings>[0]) =>
+  stackWarnings(stack).filter(
+    (issue) => issue.path !== "platform.config.roles",
+  );
+
 const copy = (stack: object) =>
   Object.fromEntries(Object.entries(stack)) as StackConfig;
 const messages = (stack: StackConfig) =>
   validateStack(stack).map((issue) => `${issue.path}: ${issue.message}`);
 const warnings = (stack: StackConfig) =>
-  stackWarnings(stack).map((issue) => `${issue.path}: ${issue.message}`);
+  otherWarnings(stack).map((issue) => `${issue.path}: ${issue.message}`);
 const without = (stack: object, ...keys: string[]) => {
   const result = copy(stack) as unknown as Record<string, unknown>;
   for (const key of keys) delete result[key];
@@ -268,7 +274,7 @@ describe("the GCP example (Memorystore plus Firestore)", () => {
     expect(
       core.validateStack(stack).map((i) => `${i.path}: ${i.message}`),
     ).toEqual([]);
-    expect(core.stackWarnings(stack)).toEqual([]);
+    expect(otherWarnings(stack)).toEqual([]);
     const { generate: generateFresh } = await import(
       "../packages/infra-gen/src/index.js"
     );
@@ -319,7 +325,7 @@ describe("the GCP example (Memorystore plus Firestore)", () => {
     expect(
       core.validateStack(stack).map((i) => `${i.path}: ${i.message}`),
     ).toEqual([]);
-    expect(core.stackWarnings(stack)).toEqual([]);
+    expect(otherWarnings(stack)).toEqual([]);
     // Without persistence the same selection is a volatile durable KV, which warns.
     const volatile = {
       ...stack,
@@ -328,9 +334,7 @@ describe("the GCP example (Memorystore plus Firestore)", () => {
         createConnectionPolicy: false,
       }),
     } as StackConfig;
-    expect(core.stackWarnings(volatile).map((i) => i.path)).toEqual([
-      "durableKv",
-    ]);
+    expect(otherWarnings(volatile).map((i) => i.path)).toEqual(["durableKv"]);
     const { generate: generateFresh } = await import(
       "../packages/infra-gen/src/index.js"
     );

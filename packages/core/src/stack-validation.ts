@@ -3051,6 +3051,16 @@ export function stackWarnings(input: StackConfig): StackValidationIssue[] {
       message:
         "alerts.lastTriggered is always, so the notifier holds the durable KV and joins the VPC: its alert webhooks then need a NAT gateway (Cloud NAT on Cloud Run with vpcEgress all-traffic) to reach the channel hosts. Use when-reachable to keep the notifier outside the VPC (the rules API then shows lastTriggered as null).",
     });
+  if (
+    stack.platform.manifest.releaseNeedsRole === true &&
+    !(stack.platform.config as PlatformConfig | undefined)?.roles?.includes(
+      "release",
+    )
+  )
+    warnings.push({
+      path: "platform.config.roles",
+      message: `sourcemap uploads need the release role on platform ${stack.platform.manifest.id}: its API holds no blob write grant, so the API answers release uploads (sentry-cli sourcemaps upload) with 503 until release is added to the roles.`,
+    });
   if (!stack.durableKv) return warnings;
   const persistence = kvPersistenceOf(stack.durableKv);
   if (persistence === "persistent") return warnings;

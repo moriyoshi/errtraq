@@ -44,6 +44,10 @@ Whether you need the role depends on the platform:
 | Cloudflare Workers, Kubernetes | Yes. The role is optional: it moves uploads to a host of their own (and, on Kubernetes with SQL, to a database user of their own). |
 | standalone | Yes. Standalone has no `release` role. |
 
+Without the role on AWS Lambda or Cloud Run, the API answers every release write (the uploads of `sentry-cli sourcemaps
+upload`, release creation and changes) with a 503 whose detail says the `release` role is needed; reads keep working.
+`errtraq validate` and `errtraq build` warn about such a stack, so add the role before the first upload.
+
 See [AWS Lambda](/docs/stack-config/platforms#awslambda), [Cloud Run](/docs/stack-config/platforms#cloudrun),
 [Cloudflare](/docs/stack-config/platforms#cloudflare) and [Kubernetes](/docs/stack-config/platforms#kubernetes) for
 enabling it.

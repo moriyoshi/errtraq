@@ -21,6 +21,12 @@ import { describe, expect, it } from "vitest";
 import { generate } from "../packages/infra-gen/src/index.js";
 import durable from "./aws-elasticache-durable.js";
 
+/** Stack warnings other than the release-role one (every Lambda stack here lacks that role). */
+const otherWarnings = (stack: Parameters<typeof stackWarnings>[0]) =>
+  stackWarnings(stack).filter(
+    (issue) => issue.path !== "platform.config.roles",
+  );
+
 // Two kv-redis selections, one per KV slot: ElastiCache Serverless for the volatile group and
 // MemoryDB for the durable group. Their env bindings are named by the adapter, so the stack
 // delivers the durable slot's under scoped names (ERRTRAQ_DURABLE_KV_REDIS_*) and the adapter
@@ -87,7 +93,7 @@ describe("two kv-redis selections, one per KV slot", () => {
   const stack = both({});
   it("validates and does not warn: MemoryDB persists", () => {
     expect(messages(stack)).toEqual([]);
-    expect(stackWarnings(stack)).toEqual([]);
+    expect(otherWarnings(stack)).toEqual([]);
     expect(stack.kv.manifest.capabilities.kvPersistence).toBe("volatile");
     expect(stack.durableKv?.manifest.capabilities.kvPersistence).toBe(
       "persistent",

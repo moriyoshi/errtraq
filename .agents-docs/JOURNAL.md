@@ -1793,3 +1793,22 @@ answers `[]` behind the usual org/project guard. Legacy writes and single-file r
 `getsentry/sentry-cli:2` (2.41.1) and `:3` (3.8.4) in Docker, against an in-memory API on 0.0.0.0. Both report
 "Upload type: artifact bundle", and both repeat uploads succeed. The LTM note that "`accept` is not read by the CLI"
 holds for 3.x only.
+
+## 2026-12-18 — No `release` role on Lambda or Cloud Run: 503 and a stack warning
+
+Owner decision on the r1218 finding: a 503 is the right answer when the role is missing, and validate should warn (or
+reject; we warn, so stacks that never upload stay valid).
+
+- `createApiApp({ releaseUnavailable: true })` answers every release-surface write (not GET, HEAD or OPTIONS) with a
+  503 saying the stack needs the `release` role. The generated Lambda and Cloud Run entries set it when
+  `plan.release !== true`. `releaseUrl` and `releaseElsewhere` still win with their 403. Release creation is refused
+  too, the same as on the 403 path.
+- The platform manifest gains `releaseNeedsRole` (true for aws-lambda and cloud-run). `stackWarnings` warns at
+  `platform.config.roles` when such a stack lacks `release`, so `validate` and `build` print it. Every example
+  Lambda/Cloud Run stack without the role now warns. The durable-KV and alerts stack tests filter that warning out
+  (`otherWarnings`), since they assert their own warnings exactly.
+- Pre-existing flake fixed on the way: `build.test.ts` "passes stackArchive ..." matched the minified plan variable with
+  `\w+`, and esbuild named it `$t`. Its regex and the plan lookup now allow `$`.
+
+Implemented by a Sonnet subagent; review, the build-test regex and the stack-test filtering by Claude. Full `pnpm test`:
+6468 passed.

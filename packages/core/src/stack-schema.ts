@@ -153,6 +153,7 @@ export const platformSchema = manifestSchema.extend({
   supportsAlerts: z.boolean().optional(),
   supportsIssuer: z.boolean().optional(),
   supportsRelease: z.boolean().optional(),
+  releaseNeedsRole: z.boolean().optional(),
   archiveRoleSettings: z.record(z.string(), z.unknown()).optional(),
   notifierRoleSettings: z.record(z.string(), z.unknown()).optional(),
 });

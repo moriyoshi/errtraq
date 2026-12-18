@@ -15,6 +15,7 @@ import {
   deriveTriggers,
   env,
   escapeTerraformLiteral,
+  type FunctionRole,
   generationEnv,
   isArtifactRef,
   isEnvRef,
@@ -3146,6 +3147,27 @@ describe("alerts stack section (M7a)", () => {
     expect(grants(groupedStack, "consumer", "queue")).not.toContain(
       "produce:notifications",
     );
+  });
+  describe("the release role warning", () => {
+    const withRole = (needs: boolean, roles: FunctionRole[]) => {
+      const v = keyedQueue("per-topic", false, true);
+      kvAndStoreBindings(v);
+      v.platform.manifest.releaseNeedsRole = needs;
+      v.platform.config = { ...(v.platform.config as object), roles };
+      return v;
+    };
+    const releaseWarnings = (v: StackConfig) =>
+      stackWarnings(v).filter((w) => w.path === "platform.config.roles");
+    it("warns when a platform whose API cannot upload has no release role", () => {
+      const warnings = releaseWarnings(withRole(true, ["api", "ingest"]));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.message).toContain("release role");
+      expect(warnings[0]?.message).toContain("503");
+    });
+    it("is silent with the role, and on a platform whose API uploads itself", () => {
+      expect(releaseWarnings(withRole(true, ["api", "release"]))).toEqual([]);
+      expect(releaseWarnings(withRole(false, ["api", "ingest"]))).toEqual([]);
+    });
   });
   describe("the last-fired time of a rule (alerts-last-fired)", () => {
     /** A durable KV that needs the VPC, on a platform that attaches only the functions holding it. */

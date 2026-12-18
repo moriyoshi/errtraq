@@ -69,6 +69,11 @@ export interface HandlerOptions {
    * even without `releaseUrl`, since it holds no blob write grant.
    */
   releaseElsewhere?: boolean;
+  /**
+   * The stack deploys no `release` role (`plan.release !== true`): the API answers release-surface
+   * writes with 503, since it holds no blob write grant.
+   */
+  releaseUnavailable?: boolean;
   /** OIDC Bearer and proxy-assertion settings (`ERRTRAQ_AUTH_CONFIG`); absent means no JWT issuer is trusted (the API refuses every request). */
   auth?: AuthSettings;
   http: readonly FunctionRole[];
@@ -281,6 +286,7 @@ export function createHandler(
         ...(options.publicApiUrl ? { publicApiUrl: options.publicApiUrl } : {}),
         ...(options.releaseUrl ? { releaseUrl: options.releaseUrl } : {}),
         ...(options.releaseElsewhere ? { releaseElsewhere: true } : {}),
+        ...(options.releaseUnavailable ? { releaseUnavailable: true } : {}),
         ...(options.auth ? { auth: options.auth } : {}),
         // The `aws-alb` assertion is the load balancer's alone. A function URL (or any other path
         // to this function) carries no `requestContext.elb`, so a genuine assertion replayed there

@@ -12,7 +12,11 @@ beforeAll(async () => {
   ta = await createTestAuth({ now: Date.parse(clock.now()) / 1000 });
 });
 
-async function setup(releaseUrl?: string, releaseElsewhere?: boolean) {
+async function setup(
+  releaseUrl?: string,
+  releaseElsewhere?: boolean,
+  releaseUnavailable?: boolean,
+) {
   const store = new MemoryActiveStore();
   const ids = new DeterministicIdGen();
   await bootstrapProject({
@@ -29,6 +33,7 @@ async function setup(releaseUrl?: string, releaseElsewhere?: boolean) {
     auth: ta.settings,
     ...(releaseUrl ? { releaseUrl } : {}),
     ...(releaseElsewhere ? { releaseElsewhere } : {}),
+    ...(releaseUnavailable ? { releaseUnavailable } : {}),
   });
   const call = async (
     app: {
@@ -121,6 +126,72 @@ describe("createReleaseApp", () => {
         )
       ).status,
     ).toBe(403);
+  });
+});
+
+describe("createApiApp with releaseUnavailable", () => {
+  const scopes = ["event:read", "event:write", "release:write"];
+  it("answers release-surface writes 503 saying the release role is needed", async () => {
+    const { api, call } = await setup(undefined, false, true);
+    for (const [path, init] of [
+      ["/api/0/organizations/org/releases/", POST_RELEASE],
+      [
+        "/api/0/organizations/org/chunk-upload/",
+        { method: "POST", body: "{}" },
+      ],
+      [
+        "/api/0/organizations/org/artifactbundle/assemble/",
+        { method: "POST", body: "{}" },
+      ],
+      [
+        "/api/0/projects/org/project/artifact-bundles/?bundleId=x",
+        { method: "DELETE" },
+      ],
+    ] as const) {
+      const response = await call(api, path, scopes, init);
+      expect(response.status, path).toBe(503);
+      expect(((await response.json()) as { detail: string }).detail).toContain(
+        "release role",
+      );
+    }
+  });
+  it("keeps reads and whoami working", async () => {
+    const { api, call } = await setup(undefined, false, true);
+    expect(
+      (await call(api, "/api/0/organizations/org/releases/", ["event:read"]))
+        .status,
+    ).toBe(200);
+    expect((await call(api, "/api/0/", ["release:write"])).status).toBe(200);
+  });
+  it("is off by default: the API serves release writes itself", async () => {
+    const { api, call } = await setup();
+    expect(
+      (
+        await call(
+          api,
+          "/api/0/organizations/org/releases/",
+          ["release:write"],
+          POST_RELEASE,
+        )
+      ).status,
+    ).toBe(201);
+  });
+  it("leaves the 403 of a deployed release role unchanged", async () => {
+    const { api, call } = await setup(
+      "https://release.example.com",
+      true,
+      true,
+    );
+    const response = await call(
+      api,
+      "/api/0/organizations/org/releases/",
+      scopes,
+      POST_RELEASE,
+    );
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { detail: string }).detail).toContain(
+      "https://release.example.com",
+    );
   });
 });
 

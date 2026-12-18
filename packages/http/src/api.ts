@@ -217,7 +217,11 @@ function readScopesFor(path: string): readonly ApiScope[] {
 export function createReleaseApp(
   options: Omit<
     Parameters<typeof createApiApp>[0],
-    "releaseOnly" | "releaseUrl" | "releaseElsewhere" | "cors"
+    | "releaseOnly"
+    | "releaseUrl"
+    | "releaseElsewhere"
+    | "releaseUnavailable"
+    | "cors"
   >,
 ): Hono<Env> {
   return createApiApp({ ...options, releaseOnly: true });
@@ -297,6 +301,12 @@ export function createApiApp(options: {
    */
   releaseElsewhere?: boolean;
   /**
+   * The platform's API holds no blob write grant and the stack deploys no `release` role: writes
+   * to the release surface answer 503 saying the role is needed. Ignored when `releaseUrl` or
+   * `releaseElsewhere` is set (those answer 403 naming the role's endpoint).
+   */
+  releaseUnavailable?: boolean;
+  /**
    * Serve the release surface and whoami only, every other path 404 (`createReleaseApp`'s mode;
    * the authentication and the route handlers are this app's).
    */
@@ -330,7 +340,22 @@ export function createApiApp(options: {
         );
       await next();
     });
-  }
+  } else if (options.releaseUnavailable)
+    app.use("/api/0/*", async (c, next) => {
+      if (
+        !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
+        isReleaseSurface(c.req.path)
+      )
+        return c.json(
+          {
+            detail:
+              "Release uploads and changes need the stack's release role on this platform; add release to the stack's roles and deploy it",
+          },
+          // 503, not 404: see above (sentry-cli drops a 404's body and prints its own message).
+          503,
+        );
+      await next();
+    });
   const { store, clock } = options;
   const events = new EventQueryService({
     store,

@@ -623,6 +623,8 @@ export const manifest: PlatformManifest = {
   supportsIssuer: true,
   // R2b: the `release` role is a service of its own on its own public URL.
   supportsRelease: true,
+  // The API holds blob read only: uploads need the `release` role (owner decision 2026-12-09).
+  releaseNeedsRole: true,
   reservedBindings: [
     "PORT",
     "ERRTRAQ_HOST",
