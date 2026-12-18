@@ -159,7 +159,11 @@ async function run(ctx) {
     bucket: env.ERRTRAQ_BLOB_BUCKET,
     signerKeyArn: env.ERRTRAQ_SIGNER_KEY_ID,
     secretName: env.ERRTRAQ_BOOTSTRAP_SECRET_NAME ?? (await ctx.secretName()),
-    queues: { ingest: queueName("ingest"), record: queueName("record") },
+    queues: {
+      ingest: queueName("ingest"),
+      record: queueName("record"),
+      archive_project: queueName("archive_project"),
+    },
   };
   if (account) ctx.addSecret(account, "<account>");
   if (facts.bucket) ctx.addSecret(facts.bucket, "<bucket>");

@@ -605,6 +605,183 @@ export const MATRIX = {
       src(QUEUE, "release holds no queue policy"),
     ),
   ],
+  // Policy list (generated main.tf.json, r1216 stack, function `archive`): blob list/delete subject-index; store project-purge, read, write, delete; blob read, delete, list primary; blob read, write, delete, list archive-overflow; archive (S3 Tables) read, write, delete; queue produce and consume archive_project. The S3 Tables grants are not in the matrix (no resource kind for the table bucket yet).
+  archive: [
+    A("dynamodb:GetItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "policies.read (no key condition)"),
+    }),
+    A("dynamodb:BatchGetItem", "store", {
+      key: "ARCHIVE|1",
+      ...src(TABLE, "policies.read"),
+    }),
+    A(
+      "dynamodb:Query",
+      "store:index:erasure-project",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A(
+      "dynamodb:Query",
+      "store:index:issue-last",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A("dynamodb:PutItem", "store", {
+      key: "ARCHIVE|1",
+      ...src(
+        TABLE,
+        "policies.write (PutItem, UpdateItem, GetItem; no key condition)",
+      ),
+    }),
+    A("dynamodb:UpdateItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.write"),
+    }),
+    // read and write carry no key condition, so these hold on every namespace; the keys are the
+    // ones other roles' denies use, so a merged host does not report those denies as violated.
+    ...["EV|1|x", "KEY|x", "ORGSLUG|x"].map((key) =>
+      A("dynamodb:GetItem", "store", {
+        key,
+        ...src(TABLE, "policies.read has no key condition"),
+      }),
+    ),
+    ...["EV|1|x", "TOKEN|x", "KEY|abc", "IS|1"].map((key) =>
+      A("dynamodb:PutItem", "store", {
+        key,
+        ...src(TABLE, "policies.write has no key condition"),
+      }),
+    ),
+    A("dynamodb:UpdateItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "policies.write has no key condition"),
+    }),
+    A("dynamodb:BatchWriteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "policies.delete: BatchWriteItem under EV|*"),
+    }),
+    A("dynamodb:BatchWriteItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "policies.project-purge: BatchWriteItem under IS|*"),
+    }),
+    A("dynamodb:BatchWriteItem", "store", {
+      key: "SUBJECTMANIFEST|x",
+      ...src(
+        TABLE,
+        "policies.project-purge: BatchWriteItem under SUBJECTMANIFEST|*",
+      ),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "TOKEN|x",
+      ...src(TABLE, "archive holds no metadata-delete policy"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "events go through BatchWriteItem (delete policy)"),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "TOKEN|x",
+      ...src(
+        TABLE,
+        "delete names EV|*, project-purge its own prefixes; TOKEN| is in neither",
+      ),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "ORGSLUG|x",
+      ...src(TABLE, "ORGSLUG| is in neither list"),
+    }),
+    NOT_KV,
+    D(
+      "dynamodb:PutItem",
+      "kv",
+      src(TABLE, "kv policies are attached to ingest only"),
+    ),
+    A(
+      "s3:GetObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.read.primary"),
+    ),
+    A(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.delete.primary"),
+    ),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "policies.list.primary"),
+    }),
+    A("s3:DeleteObject", "object:subject-index/x", {
+      inferred: true,
+      ...src(BLOB, "policies.delete.subject-index (project purge host)"),
+    }),
+    A("s3:ListBucket", "bucket", {
+      prefix: "subject-index/",
+      inferred: true,
+      ...src(BLOB, "policies.list.subject-index (project purge host)"),
+    }),
+    ...["s3:GetObject", "s3:PutObject", "s3:DeleteObject"].map((action) =>
+      A(action, "object:archive-overflow/x", {
+        inferred: true,
+        ...src(BLOB, "policies.{read,write,delete}.archive-overflow"),
+      }),
+    ),
+    A("s3:AbortMultipartUpload", "object:archive-overflow/x", {
+      inferred: true,
+      ...src(BLOB, "policies.write.archive-overflow"),
+    }),
+    A("s3:ListBucket", "bucket", {
+      prefix: "archive-overflow/",
+      inferred: true,
+      ...src(BLOB, "policies.list.archive-overflow"),
+    }),
+    D(
+      "s3:PutObject",
+      "object:payloads/1/x",
+      src(BLOB, "archive holds no primary write"),
+    ),
+    D("s3:GetObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    D("s3:PutObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    D(
+      "s3:DeleteObject",
+      "object:cron/state",
+      src(BLOB, "cron/ is not primary"),
+    ),
+    D("s3:GetObject", "object:subject-index/x", {
+      inferred: true,
+      ...src(BLOB, "subject-index: list and delete only for archive"),
+    }),
+    D("s3:PutObject", "object:subject-index/x", {
+      inferred: true,
+      ...src(BLOB, "subject-index: list and delete only for archive"),
+    }),
+    D("s3:ListBucket", "bucket", {
+      prefix: "cron/",
+      ...src(BLOB, "ListBucket is conditioned on s3:prefix"),
+    }),
+    A("sqs:SendMessage", "queue:archive_project", {
+      inferred: true,
+      ...src(QUEUE, "policies.produce.archive_project"),
+    }),
+    ...[
+      "sqs:ReceiveMessage",
+      "sqs:DeleteMessage",
+      "sqs:ChangeMessageVisibility",
+      "sqs:GetQueueAttributes",
+    ].map((a) =>
+      A(a, "queue:archive_project", {
+        inferred: true,
+        ...src(QUEUE, "policies.consume.archive_project"),
+      }),
+    ),
+    D(
+      "sqs:SendMessage",
+      "queue:ingest",
+      src(QUEUE, "archive produces to archive_project only"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "archive consumes archive_project only"),
+    ),
+  ],
   // Rests on docs/content/docs/aws/token-issuer.mdx ("What the issuer function can do"), not on a generated policy list.
   issuer: [
     A("kms:Sign", "kms:signer", {

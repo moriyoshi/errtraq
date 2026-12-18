@@ -1812,3 +1812,10 @@ reject; we warn, so stacks that never upload stay valid).
 
 Implemented by a Sonnet subagent; review, the build-test regex and the stack-test filtering by Claude. Full `pnpm test`:
 6468 passed.
+
+## 2026-12-19 — aws-verify: IAM rows for the archive role
+
+- The archive role's `write` and `read` store policies carry no `LeadingKeys` condition, so it may `PutItem`, `UpdateItem` and `GetItem` on every namespace. `rowsFor` cancels a deny only on an exact `(action, resource, key, prefix)` match, so a host merging `archive` with `cron`, `consumer` or `api` would have reported their key-specific denies (`PutItem` on `EV|`, `TOKEN|`, `KEY|`, `IS|`; `GetItem` on `EV|`, `KEY|`, `ORGSLUG|`; `UpdateItem` on `PROJECT|`) as violated. The archive rows therefore allow those exact keys, citing the missing condition. Real stacks host `archive` alone, so this only guards merged variants.
+- The archive role holds no `metadata-delete` and no `kv` policy: `DeleteItem` is denied everywhere; events and project data go through `BatchWriteItem` (`delete` under `EV|*`, `project-purge` under its own prefixes).
+- `facts.queues` now carries `archive_project` (the physical queue key from the deployment, `<stack>-archive_project`); the rows are `inferred` and are skipped when the stack has no such queue.
+- Not covered: the `s3tables` grants of the archive role (table bucket and `table/*` ARNs); that needs a resource kind built from `ERRTRAQ_ARCHIVE_WAREHOUSE` (the function environment already holds the table bucket ARN).

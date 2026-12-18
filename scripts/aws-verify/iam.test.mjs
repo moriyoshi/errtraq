@@ -26,7 +26,11 @@ const FACTS = {
   kvTable: `${STACK}-kv`,
   bucket: BUCKET,
   secretName: "errtraq/bootstrap/x",
-  queues: { ingest: `${STACK}-ingest`, record: `${STACK}-record.fifo` },
+  queues: {
+    ingest: `${STACK}-ingest`,
+    record: `${STACK}-record.fifo`,
+    archive_project: `${STACK}-archive_project`,
+  },
 };
 const ENV = {
   ERRTRAQ_STORE_TABLE: FACTS.storeTable,
@@ -89,7 +93,7 @@ describe("matrix", () => {
       ),
     ).toBe(false);
     expect(merged.unknown).toEqual([]);
-    expect(rowsFor(["api", "archive"]).unknown).toEqual(["archive"]);
+    expect(rowsFor(["api", "nope"]).unknown).toEqual(["nope"]);
   });
   it("denies the bootstrap secret to every role but bootstrap", () => {
     const secretDeny = (roles) =>
@@ -298,10 +302,31 @@ describe("iam probe", () => {
     expect(ctx.report.summary().fail, output()).toBe(0);
     expect(ctx.report.summary().pass).toBeGreaterThanOrEqual(4);
   });
+  it("evaluates the archive role's rows, queue included, instead of skipping", async () => {
+    const deployment = {
+      name: STACK,
+      functions: [{ id: "archive", roles: ["archive"], http: [] }],
+      physicalQueues: {
+        ingest: FACTS.queues.ingest,
+        record: FACTS.queues.record,
+        archive_project: FACTS.queues.archive_project,
+      },
+      outputs: {},
+    };
+    const { ctx, output } = await testContext({
+      deps: { deployment: async () => deployment, awsFetch: account() },
+    });
+    await runProbe(probe, ctx);
+    expect(output()).not.toContain("SKIP");
+    expect(output()).not.toContain("FAIL");
+    expect(output()).not.toContain("rows skipped");
+    expect(ctx.report.summary().fail, output()).toBe(0);
+    expect(ctx.report.summary().pass).toBeGreaterThanOrEqual(4);
+  });
   it("skips roles without a matrix", async () => {
     const deployment = {
       name: STACK,
-      functions: [{ id: "x", roles: ["archive"], http: [] }],
+      functions: [{ id: "x", roles: ["nope"], http: [] }],
       physicalQueues: {},
       outputs: {},
     };
@@ -310,7 +335,7 @@ describe("iam probe", () => {
     });
     await runProbe(probe, ctx);
     expect(output()).toContain(
-      "SKIP iam x: role archive: no matrix for this role",
+      "SKIP iam x: role nope: no matrix for this role",
     );
   });
 });
