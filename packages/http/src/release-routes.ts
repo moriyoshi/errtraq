@@ -568,6 +568,16 @@ export function addReleaseRoutes(
     "/api/0/organizations/:org/releases/:version/previous-with-commits",
   ])
     app.get(path, (c) => bad(c, "Release commits are not supported", 404));
+  // sentry-cli 2.x lists a release's legacy files before every `sourcemaps upload`, even an
+  // artifact-bundle one, and aborts on an error. No legacy file is ever stored: the list is empty.
+  app.get(
+    "/api/0/organizations/:org/releases/:version/files",
+    org(async (c) => c.json([])),
+  );
+  app.get(
+    "/api/0/projects/:org/:project/releases/:version/files",
+    proj(async (c) => c.json([])),
+  );
   // Legacy release-file upload, release bundle assembly and DIF endpoints.
   for (const path of [
     "/api/0/organizations/:org/releases/:version/files",
@@ -599,7 +609,9 @@ export function addReleaseRoutes(
         concurrency: l.concurrency,
         hashAlgorithm: "sha1",
         compression: ["gzip"],
-        accept: ["artifact_bundles"],
+        // sentry-cli 2.x takes the chunked path only with `release_files` and otherwise POSTs legacy
+        // files; with `artifact_bundles` and a project it then assembles an artifact bundle.
+        accept: ["artifact_bundles", "release_files"],
       });
     }),
   );

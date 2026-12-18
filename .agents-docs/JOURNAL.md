@@ -1775,3 +1775,21 @@ passed with nothing applied (the SSO session had expired), and it ran 08:58–09
   `symbolicated: true` with `src/app.ts` and the source line after 4 s. The consumer's `release-read` and bundle reads
   work.
 - Destroy 113 in 115 s, bootstrap secret deleted, the inventory probe passed 9 of 9.
+
+## 2026-12-18 — sentry-cli 2.x uploads artifact bundles
+
+Real run r1218 showed sentry-cli 2.41.1 falling back to a legacy release-file upload. Errtraq rejects that upload, so 2.x
+could not upload at all. The 2.41.1 source (`FileUpload::upload` in `src/utils/file_upload.rs`) explains why:
+
+- 2.x takes the chunked path only when the chunk options' `accept` lists `release_files`. Otherwise it POSTs each file
+  to `releases/<v>/files/`. With `artifact_bundles` (or `artifact_bundles_v2`) and a project, the chunked path then
+  assembles an artifact bundle at `organizations/<org>/artifactbundle/assemble/`, so listing `release_files` does not
+  bring back legacy release files.
+- 2.x also GETs `projects/<org>/<project>/releases/<v>/files/` (with and without `checksum`) before uploading, even with
+  `--no-dedupe`, and aborts on an error.
+
+Fix: `accept` is now `["artifact_bundles", "release_files"]`. GET on the release-files list, at org and project level,
+answers `[]` behind the usual org/project guard. Legacy writes and single-file reads stay 400. Checked locally:
+`getsentry/sentry-cli:2` (2.41.1) and `:3` (3.8.4) in Docker, against an in-memory API on 0.0.0.0. Both report
+"Upload type: artifact bundle", and both repeat uploads succeed. The LTM note that "`accept` is not read by the CLI"
+holds for 3.x only.

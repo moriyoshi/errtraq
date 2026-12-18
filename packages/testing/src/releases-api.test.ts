@@ -174,7 +174,7 @@ describe("chunk upload and artifact bundle assembly", () => {
       chunksPerRequest: 3,
       hashAlgorithm: "sha1",
       compression: ["gzip"],
-      accept: ["artifact_bundles"],
+      accept: ["artifact_bundles", "release_files"],
     });
     expect((await call("/api/0/organizations/nope/chunk-upload/")).status).toBe(
       404,
@@ -911,7 +911,8 @@ describe("releases API", () => {
     });
     for (const [method, path] of [
       ["POST", "/api/0/organizations/org/releases/1/files/"],
-      ["GET", "/api/0/projects/org/project/releases/1/files/"],
+      ["POST", "/api/0/projects/org/project/releases/1/files/"],
+      ["GET", "/api/0/projects/org/project/releases/1/files/abc/"],
       ["POST", "/api/0/organizations/org/releases/1/assemble/"],
       ["POST", "/api/0/projects/org/project/files/difs/assemble/"],
     ] as const) {
@@ -919,6 +920,21 @@ describe("releases API", () => {
       expect({ path, status: res.status }).toEqual({ path, status: 400 });
       expect((await res.json()).detail).toContain("sentry-cli sourcemaps");
     }
+  });
+
+  it("lists no legacy release files (sentry-cli 2.x lists them before every upload)", async () => {
+    const t = await setup();
+    for (const path of [
+      "/api/0/organizations/org/releases/1/files/",
+      "/api/0/projects/org/project/releases/1/files/?checksum=4371a25356499ba27309bd64ac7331ed4ebb0bad",
+    ]) {
+      const res = await t.call(path);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      expect(await res.json()).toEqual([]);
+    }
+    expect(
+      (await t.call("/api/0/projects/org/nope/releases/1/files/")).status,
+    ).toBe(404);
   });
 
   it("answers the authentication probe", async () => {
