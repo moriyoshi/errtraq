@@ -279,6 +279,25 @@ describe("iam probe", () => {
     );
     expect(output()).toContain("FAIL iam cron: no managed policy attached");
   });
+  it("evaluates the release role's rows instead of skipping", async () => {
+    const deployment = {
+      name: STACK,
+      functions: [{ id: "release", roles: ["release"], http: [] }],
+      physicalQueues: {
+        ingest: FACTS.queues.ingest,
+        record: FACTS.queues.record,
+      },
+      outputs: {},
+    };
+    const { ctx, output } = await testContext({
+      deps: { deployment: async () => deployment, awsFetch: account() },
+    });
+    await runProbe(probe, ctx);
+    expect(output()).not.toContain("SKIP");
+    expect(output()).not.toContain("FAIL");
+    expect(ctx.report.summary().fail, output()).toBe(0);
+    expect(ctx.report.summary().pass).toBeGreaterThanOrEqual(4);
+  });
   it("skips roles without a matrix", async () => {
     const deployment = {
       name: STACK,

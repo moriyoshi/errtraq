@@ -518,6 +518,93 @@ export const MATRIX = {
       src(QUEUE, "cron holds no consume policy"),
     ),
   ],
+  // Policy list (generated main.tf.json, r1218 stack): store read, write, metadata-delete; blob read, write, delete (all primary). RELEASE_ROWS in packages/core/src/stack-requirements.ts.
+  release: [
+    A("dynamodb:GetItem", "store", {
+      key: "KEY|abc",
+      ...src(TABLE, "policies.read (no key condition): auth path lookups"),
+    }),
+    A("dynamodb:BatchGetItem", "store", {
+      key: "PROJECT|1",
+      ...src(TABLE, "policies.read"),
+    }),
+    A(
+      "dynamodb:Query",
+      "store:index:entity-list",
+      src(TABLE, "policies.read covers every index ARN"),
+    ),
+    A("dynamodb:PutItem", "store", {
+      key: "BUNDLE|x",
+      ...src(TABLE, "policies.write (PutItem, UpdateItem, GetItem)"),
+    }),
+    A("dynamodb:UpdateItem", "store", {
+      key: "REL|1",
+      ...src(TABLE, "policies.write"),
+    }),
+    A("dynamodb:DeleteItem", "store", {
+      key: "BUNDLE|x",
+      ...src(TABLE, "policies.metadata-delete: BUNDLE|*"),
+    }),
+    A("dynamodb:DeleteItem", "store", {
+      key: "TOKEN|x",
+      ...src(TABLE, "policies.metadata-delete: TOKEN|*"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "metadata-delete excludes events"),
+    }),
+    D("dynamodb:DeleteItem", "store", {
+      key: "IS|1",
+      ...src(TABLE, "metadata-delete excludes issues"),
+    }),
+    D("dynamodb:BatchWriteItem", "store", {
+      key: "EV|1|x",
+      ...src(TABLE, "release holds no store delete policy"),
+    }),
+    NOT_KV,
+    D(
+      "dynamodb:PutItem",
+      "kv",
+      src(TABLE, "kv policies are attached to ingest only"),
+    ),
+    ...primaryObjects("s3:GetObject", src(BLOB, "policies.read.primary")),
+    ...primaryObjects("s3:PutObject", src(BLOB, "policies.write.primary")),
+    A(
+      "s3:DeleteObject",
+      "object:payloads/1/x",
+      src(BLOB, "policies.delete.primary"),
+    ),
+    A("s3:ListBucket", "bucket", {
+      prefix: "payloads/",
+      ...src(BLOB, "policies.read.primary includes ListBucket"),
+    }),
+    D("s3:GetObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    D("s3:PutObject", "object:cron/state", src(BLOB, "cron/ is not primary")),
+    D(
+      "s3:GetObject",
+      "object:subject-index/x",
+      src(BLOB, "subject-index/ is its own purpose"),
+    ),
+    D(
+      "s3:DeleteObject",
+      "object:archive-overflow/x",
+      src(BLOB, "archive-overflow/ is its own purpose"),
+    ),
+    D("s3:ListBucket", "bucket", {
+      prefix: "cron/",
+      ...src(BLOB, "ListBucket is conditioned on s3:prefix"),
+    }),
+    D(
+      "sqs:SendMessage",
+      "queue:ingest",
+      src(QUEUE, "release holds no queue policy"),
+    ),
+    D(
+      "sqs:ReceiveMessage",
+      "queue:ingest",
+      src(QUEUE, "release holds no queue policy"),
+    ),
+  ],
   // Rests on docs/content/docs/aws/token-issuer.mdx ("What the issuer function can do"), not on a generated policy list.
   issuer: [
     A("kms:Sign", "kms:signer", {
