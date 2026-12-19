@@ -1819,3 +1819,29 @@ Implemented by a Sonnet subagent; review, the build-test regex and the stack-tes
 - The archive role holds no `metadata-delete` and no `kv` policy: `DeleteItem` is denied everywhere; events and project data go through `BatchWriteItem` (`delete` under `EV|*`, `project-purge` under its own prefixes).
 - `facts.queues` now carries `archive_project` (the physical queue key from the deployment, `<stack>-archive_project`); the rows are `inferred` and are skipped when the stack has no such queue.
 - Not covered: the `s3tables` grants of the archive role (table bucket and `table/*` ARNs); that needs a resource kind built from `ERRTRAQ_ARCHIVE_WAREHOUSE` (the function environment already holds the table bucket ARN).
+
+## 2026-12-19 — Real AWS run r1219 (guard migration of a 0.0.0 state, the 503 without the release role, archive IAM rows)
+
+Account errtraq-sandbox, us-east-1, profile `errtraq-sandbox`, 14:10–14:23 under a 17:00 stop. PASS after one probe
+fix (no product change).
+
+- Guard migration: a separate root applied the `v0.0.0` DynamoDB module (identical to `1d7886bf^`) as a `production`
+  store, 4 resources. Switched to the current module, the plan was one move (`store_production_metadata[0]` to
+  `store_metadata[0]`) and one add (`production_guard`), nothing changed or replaced; the repeat plan was empty. The
+  teardown page's retirement path then held on real AWS: a destroy plan fails with `Instance cannot be destroyed`,
+  `state rm` of the guard, `disposable` planned one in-place change (`deletion_protection_enabled` off), destroy 4.
+- Archive stack (`stacks/aws-dynamodb-archive.ts` plus the `errtraq` issuer, no `release` role): ECR target apply 11,
+  image push, full apply 121, bootstrap. `validate`, `build` and `bootstrap` printed the release-role warning.
+- Probes: auth, sdk and logs all passed (1 skip as in r1218). IAM: archive 43 allowed / 29 denied and the api's S3
+  Tables read rows passed. One failure was the matrix's, not the product's: the cron rows assumed a stack without an
+  archive, where cron hosts retention and project-delete. On an archive stack those jobs are on the archive role and
+  cron holds only bundle-cleanup, blob and its own prefixes. Matrix rows now take `stack: "archive" | "no-archive"`,
+  `rowsFor(roles, { archive })` filters them (the probe sets `archive` when a deployed function hosts the archive role),
+  and on an archive stack the six purge requests are expected-denied for cron. Rerun: 24 of 24.
+- 503: POST to releases, chunk-upload and artifactbundle/assemble answered 503 with the role message, with and without
+  a token (the check runs before authentication, so an unauthenticated write also gets 503, not 401); GETs with a token
+  200. `sentry-cli` 2.41.1 `sourcemaps upload` exits 1 and prints the message with "(http status: 503)".
+- Teardown: `archive drop-tables` (2 tables), destroy 132, bootstrap secret deleted, inventory 9 of 9.
+
+Notes: the table bucket is named `<stack>-archive`, not `<stack>`. In zsh, `"$REPO:run"` applies the `:r` modifier;
+write `"${REPO}:run"`.

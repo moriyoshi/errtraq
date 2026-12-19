@@ -14,6 +14,8 @@
  * - `src` says where the expectation comes from. The module HCL is the grant list; the role to
  *   policy-set mapping is the `functions.<id>.policies` list of the generated `main.tf.json`
  *   (checked against infra/generated/errtraq-r1217, the default four-role stack plus `record`).
+ * - `stack: "archive" | "no-archive"` limits a row to stacks with or without an archive role
+ *   (some jobs move to the archive role when there is one); rows without it apply to both.
  * - `inferred: true` marks a row that rests on documentation or on an optional feature rather
  *   than on the generated policy list, so a mismatch there may be a stack variant, not a bug.
  *
@@ -96,6 +98,39 @@ const NOT_KV = D(
   "kv",
   src(TABLE, "kv policies are attached to ingest only"),
 );
+
+/** The cron role's retention and project-purge rows (see `stack` on the cron rows). */
+const CRON_PURGE = [
+  A(
+    "dynamodb:Query",
+    "store:index:issue-last",
+    src(
+      TABLE,
+      "policies.read covers every index ARN; project-purge repeats it",
+    ),
+  ),
+  A("dynamodb:BatchWriteItem", "store", {
+    key: "EV|1|x",
+    ...src(TABLE, "policies.delete: BatchWriteItem under EV|*"),
+  }),
+  A("dynamodb:BatchWriteItem", "store", {
+    key: "IS|1",
+    ...src(TABLE, "policies.project-purge: BatchWriteItem under IS|*"),
+  }),
+  A("dynamodb:PutItem", "store", {
+    key: "PROJECT|1",
+    ...src(TABLE, "project-purge: PutItem under PROJECT|*"),
+  }),
+  A("s3:DeleteObject", "object:subject-index/x", {
+    inferred: true,
+    ...src(BLOB, "policies.delete.subject-index (project purge host)"),
+  }),
+  A("s3:ListBucket", "bucket", {
+    prefix: "subject-index/",
+    inferred: true,
+    ...src(BLOB, "policies.list.subject-index (project purge host)"),
+  }),
+];
 
 export const MATRIX = {
   ingest: [
@@ -419,26 +454,15 @@ export const MATRIX = {
       key: "PROJECT|1",
       ...src(TABLE, "policies.read"),
     }),
-    A(
-      "dynamodb:Query",
-      "store:index:issue-last",
-      src(
-        TABLE,
-        "policies.read covers every index ARN; project-purge repeats it",
-      ),
-    ),
-    A("dynamodb:BatchWriteItem", "store", {
-      key: "EV|1|x",
-      ...src(TABLE, "policies.delete: BatchWriteItem under EV|*"),
-    }),
-    A("dynamodb:BatchWriteItem", "store", {
-      key: "IS|1",
-      ...src(TABLE, "policies.project-purge: BatchWriteItem under IS|*"),
-    }),
-    A("dynamodb:PutItem", "store", {
-      key: "PROJECT|1",
-      ...src(TABLE, "project-purge: PutItem under PROJECT|*"),
-    }),
+    // The retention and project purge grants: the cron role's without an archive; with one they
+    // run on the archive role, so cron must not hold them (generated main.tf.json, r1219).
+    ...CRON_PURGE.map((row) => ({ ...row, stack: "no-archive" })),
+    ...CRON_PURGE.map((row) => ({
+      ...row,
+      effect: "deny",
+      stack: "archive",
+      src: `${row.src}; with an archive the archive role hosts retention and project-delete`,
+    })),
     A("dynamodb:PutItem", "store", {
       key: "BUNDLE|x",
       ...src(TABLE, "bundle-cleanup: PutItem under BUNDLE|*"),
@@ -503,15 +527,6 @@ export const MATRIX = {
       "object:cron/state",
       src(BLOB, "policies.delete.cron"),
     ),
-    A("s3:DeleteObject", "object:subject-index/x", {
-      inferred: true,
-      ...src(BLOB, "policies.delete.subject-index (project purge host)"),
-    }),
-    A("s3:ListBucket", "bucket", {
-      prefix: "subject-index/",
-      inferred: true,
-      ...src(BLOB, "policies.list.subject-index (project purge host)"),
-    }),
     D(
       "s3:PutObject",
       "object:payloads/1/x",
@@ -912,13 +927,16 @@ export const rowKey = (row) =>
   ]);
 
 /**
- * Rows for a function hosting `roles`: the union of the roles' allows, and the denies (the roles'
+ * Rows for a function hosting `roles` on a stack with or without an archive role: the union of the roles' allows, and the denies (the roles'
  * own plus `COMMON_DENY`) that no hosted role allows. `unknown` lists roles without a matrix.
  */
-export function rowsFor(roles) {
+export function rowsFor(roles, { archive = false } = {}) {
   const known = roles.filter((role) => MATRIX[role]);
   const unknown = roles.filter((role) => !MATRIX[role]);
-  const all = known.flatMap((role) => MATRIX[role]);
+  const variant = archive ? "archive" : "no-archive";
+  const all = known
+    .flatMap((role) => MATRIX[role])
+    .filter((row) => !row.stack || row.stack === variant);
   const allowed = new Set(all.filter((r) => r.effect === "allow").map(rowKey));
   const seen = new Set();
   const rows = [];

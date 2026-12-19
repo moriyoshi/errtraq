@@ -150,6 +150,10 @@ async function run(ctx) {
       ? `${stack}-${key}${keys[key].fifo ? ".fifo" : ""}`
       : undefined;
   };
+  // Some jobs move to the archive role when the stack has one (see `stack` in iam-matrix.mjs).
+  const archive = deployment.functions.some((fn) =>
+    fn.roles.includes("archive"),
+  );
   const facts = {
     partition,
     account,
@@ -176,7 +180,7 @@ async function run(ctx) {
 
   for (const fn of functions) {
     const { roleName } = arnParts(fn.roleArn);
-    const { rows, unknown } = rowsFor(fn.roles);
+    const { rows, unknown } = rowsFor(fn.roles, { archive });
     for (const role of unknown)
       report.skip(
         `iam ${fn.id}: role ${role}`,

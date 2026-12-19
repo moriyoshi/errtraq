@@ -42,16 +42,31 @@ const ENV = {
 
 describe("matrix", () => {
   it("never allows and denies the same request in one role", () => {
-    for (const [role, rows] of Object.entries(MATRIX)) {
-      const allowed = new Set(
-        rows.filter((r) => r.effect === "allow").map(rowKey),
-      );
-      for (const row of rows.filter((r) => r.effect === "deny"))
-        expect(
-          allowed.has(rowKey(row)),
-          `${role} ${row.action} ${row.resource}`,
-        ).toBe(false);
-    }
+    for (const [role, all] of Object.entries(MATRIX))
+      for (const variant of ["archive", "no-archive"]) {
+        const rows = all.filter((r) => !r.stack || r.stack === variant);
+        const allowed = new Set(
+          rows.filter((r) => r.effect === "allow").map(rowKey),
+        );
+        for (const row of rows.filter((r) => r.effect === "deny"))
+          expect(
+            allowed.has(rowKey(row)),
+            `${role} ${variant} ${row.action} ${row.resource}`,
+          ).toBe(false);
+      }
+  });
+  it("moves the cron role's purge grants to the archive role on an archive stack", () => {
+    const purge = (archive) =>
+      rowsFor(["cron"], { archive }).rows.find(
+        (r) => r.action === "dynamodb:BatchWriteItem" && r.key === "IS|1",
+      )?.effect;
+    expect(purge(false)).toBe("allow");
+    expect(purge(true)).toBe("deny");
+    expect(
+      rowsFor(["archive"], { archive: true }).rows.find(
+        (r) => r.action === "dynamodb:BatchWriteItem" && r.key === "IS|1",
+      )?.effect,
+    ).toBe("allow");
   });
   it("cites a source for every row and resolves every resource", () => {
     const facts = { ...FACTS, signerKeyArn: "arn:aws:kms:x:y:key/z" };
