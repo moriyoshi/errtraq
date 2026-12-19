@@ -10,11 +10,13 @@ const source = readFileSync(
   "infra/modules/aws/static-site/spa-rewrite.js",
   "utf8",
 );
-const handler = new Function(
-  "ROOT_FILES",
-  "PREFIXES",
-  `${source}\nreturn handler;`,
-)(["/favicon.svg", "/index.html"], ["/assets/"]);
+const load = (files, prefixes) =>
+  new Function("FILES", "PREFIXES", `${source}\nreturn handler;`)(
+    files,
+    prefixes,
+  );
+// The fallback form: root files plus top-level directories.
+const handler = load(["/favicon.svg", "/index.html"], ["/assets/"]);
 
 const html = "text/html,application/xhtml+xml,*/*;q=0.8";
 function run(uri, headers = {}) {
@@ -64,6 +66,20 @@ describe("static-site SPA rewrite (CloudFront Function)", () => {
       "/assets/missing.js",
     ])
       expect(run(uri, accept(html))).toEqual({ uri, same: true });
+  });
+
+  it("with the exact file list, a navigation to a missing build file gets index.html", () => {
+    const exact = load(
+      ["/assets/index-abc123.js", "/favicon.svg", "/index.html"],
+      [],
+    );
+    const go = (uri, value) => {
+      const request = { uri, method: "GET", headers: accept(value) };
+      return exact({ request }).uri;
+    };
+    expect(go("/assets/index-abc123.js", html)).toBe("/assets/index-abc123.js");
+    expect(go("/assets/gone.js", html)).toBe("/index.html");
+    expect(go("/assets/gone.js", "*/*")).toBe("/assets/gone.js");
   });
 
   it("matches a build directory with its trailing slash, so /assetsx is a route", () => {

@@ -14,22 +14,28 @@ export async function createEdgeRouter(build, apiOrigin, shell) {
   const assets = new Map(
     manifest.assets.map((asset) => [`/${asset.path}`, asset]),
   );
-  const rootFiles = manifest.assets
-    .filter((asset) => !asset.path.includes("/"))
-    .map((asset) => `/${asset.path}`);
-  const prefixes = [
-    ...new Set(
-      manifest.assets
-        .filter((asset) => asset.path.includes("/"))
-        .map((asset) => `/${asset.path.split("/")[0]}/`),
-    ),
-  ];
+  // As infra/modules/aws/static-site/main.tf: every file while the list fits 6144 characters,
+  // else the root files and the top-level directories.
+  const allFiles = manifest.assets.map((asset) => `/${asset.path}`).sort();
+  const exact = JSON.stringify(allFiles).length <= 6144;
+  const files = exact
+    ? allFiles
+    : allFiles.filter((path) => !path.slice(1).includes("/"));
+  const prefixes = exact
+    ? []
+    : [
+        ...new Set(
+          manifest.assets
+            .filter((asset) => asset.path.includes("/"))
+            .map((asset) => `/${asset.path.split("/")[0]}/`),
+        ),
+      ];
   const script = await readFile(
     "infra/modules/aws/static-site/spa-rewrite.js",
     "utf8",
   );
   const rewrite = runInNewContext(`${script}\nhandler`, {
-    ROOT_FILES: rootFiles,
+    FILES: files,
     PREFIXES: prefixes,
   });
   const target = new URL(apiOrigin);

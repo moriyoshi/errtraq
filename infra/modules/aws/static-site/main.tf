@@ -2,11 +2,20 @@ locals {
   manifest = jsondecode(file("${var.assets_directory}/manifest.json"))
   assets   = { for asset in local.manifest.assets : asset.path => asset }
   api_host = regex("^https://([^/]+)/?$", var.api_origin_url)[0]
-  # Paths the SPA rewrite leaves alone: files at the root and everything under a top-level
-  # directory of the build (hashed assets). Any other path is a client-side route when the
-  # viewer accepts text/html, and passes through (a 404) otherwise.
-  root_files = sort([for path in keys(local.assets) : "/${path}" if length(split("/", path)) == 1])
-  prefixes   = sort(distinct([for path in keys(local.assets) : "/${split("/", path)[0]}/" if length(split("/", path)) > 1]))
+  # Paths the SPA rewrite leaves alone: every file of the build, listed exactly while the list
+  # fits the function's budget (so a missing /assets/x.js navigation gets index.html, as on the
+  # standalone server); past it, the root files and everything under a top-level directory
+  # (hashed assets). Any other path is a client-side route when the viewer accepts text/html,
+  # and passes through (a 404) otherwise.
+  all_files    = sort([for path in keys(local.assets) : "/${path}"])
+  exact_files  = length(jsonencode(local.all_files)) <= 6144
+  spa_files    = local.exact_files ? local.all_files : sort([for path in keys(local.assets) : "/${path}" if length(split("/", path)) == 1])
+  spa_prefixes = local.exact_files ? [] : sort(distinct([for path in keys(local.assets) : "/${split("/", path)[0]}/" if length(split("/", path)) > 1]))
+  spa_code     = <<-EOT
+    var FILES = ${jsonencode(local.spa_files)};
+    var PREFIXES = ${jsonencode(local.spa_prefixes)};
+    ${file("${path.module}/spa-rewrite.js")}
+  EOT
 }
 data "aws_cloudfront_cache_policy" "caching_optimized" {
   name = "Managed-CachingOptimized"
@@ -118,11 +127,13 @@ resource "aws_cloudfront_function" "spa" {
   runtime = "cloudfront-js-2.0"
   comment = "Rewrites navigations to client-side routes to /index.html"
   publish = true
-  code    = <<-EOT
-    var ROOT_FILES = ${jsonencode(local.root_files)};
-    var PREFIXES = ${jsonencode(local.prefixes)};
-    ${file("${path.module}/spa-rewrite.js")}
-  EOT
+  code    = local.spa_code
+  lifecycle {
+    precondition {
+      condition     = length(local.spa_code) <= 10240
+      error_message = "The SPA rewrite function exceeds CloudFront's 10 KB function size limit."
+    }
+  }
 }
 resource "aws_cloudfront_response_headers_policy" "site" {
   name    = "${substr(var.name, 0, 40)}-ui-security"

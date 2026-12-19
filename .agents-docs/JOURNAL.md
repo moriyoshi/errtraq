@@ -1845,3 +1845,16 @@ fix (no product change).
 
 Notes: the table bucket is named `<stack>-archive`, not `<stack>`. In zsh, `"$REPO:run"` applies the `:r` modifier;
 write `"${REPO}:run"`.
+
+## 2026-12-20 — TODO sweep: almost nothing open is fixable offline
+
+A triage of the 111 open TODO.md items (table in `.agents-workspace/tmp/consolidated-todos.md`): 58 need a real cloud
+run, 23 are design, 21 wait on an owner decision, 7 need an emulator, one was offline-fixable and one was already done.
+The three `TODO(M5/M8)` code markers are later-slice design.
+
+- Fixed: the CloudFront SPA rewrite now gets every file of the build (`var FILES`), so a navigation to a missing
+  `/assets/x.js` gets `index.html` as on the standalone server. When the JSON list passes 6144 characters, `main.tf`
+  falls back to the root files plus top-level directories (`PREFIXES`), and a precondition keeps the function under
+  CloudFront's 10 KB. `scripts/aws-emulated/ui/edge.mjs` builds the same lists, so the emulated UI lane runs what the
+  module deploys.
+- Closed: the 4 KB Lambda environment note (enforced by `assertEnvironmentFits`).
