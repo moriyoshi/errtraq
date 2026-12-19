@@ -26,6 +26,7 @@ const FACTS = {
   kvTable: `${STACK}-kv`,
   bucket: BUCKET,
   secretName: "errtraq/bootstrap/x",
+  tableBucketArn: `arn:aws:s3tables:${REGION}:${ACCOUNT}:bucket/${STACK}`,
   queues: {
     ingest: `${STACK}-ingest`,
     record: `${STACK}-record.fifo`,
@@ -36,6 +37,7 @@ const ENV = {
   ERRTRAQ_STORE_TABLE: FACTS.storeTable,
   ERRTRAQ_KV_TABLE: FACTS.kvTable,
   ERRTRAQ_BLOB_BUCKET: BUCKET,
+  ERRTRAQ_ARCHIVE_WAREHOUSE: FACTS.tableBucketArn,
 };
 
 describe("matrix", () => {
@@ -75,6 +77,12 @@ describe("matrix", () => {
     expect(resolveResource("secret:bootstrap", FACTS)).toMatch(
       /:secret:errtraq\/bootstrap\/x-AbCdEf$/,
     );
+    expect(resolveResource("table", FACTS)).toBe(
+      `${FACTS.tableBucketArn}/table/verify`,
+    );
+    expect(
+      resolveResource("tablebucket", { ...FACTS, tableBucketArn: undefined }),
+    ).toBeUndefined();
     expect(resolveResource("kms:signer", FACTS)).toBeUndefined();
     expect(resolveResource("queue:nope", FACTS)).toBeUndefined();
   });

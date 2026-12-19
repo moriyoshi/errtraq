@@ -158,6 +158,12 @@ async function run(ctx) {
     kvTable: env.ERRTRAQ_KV_TABLE,
     bucket: env.ERRTRAQ_BLOB_BUCKET,
     signerKeyArn: env.ERRTRAQ_SIGNER_KEY_ID,
+    // The archive warehouse is the table bucket ARN on S3 Tables (r1216); other catalogs name no ARN.
+    tableBucketArn: /^arn:[^:]+:s3tables:/.test(
+      env.ERRTRAQ_ARCHIVE_WAREHOUSE ?? "",
+    )
+      ? env.ERRTRAQ_ARCHIVE_WAREHOUSE
+      : undefined,
     secretName: env.ERRTRAQ_BOOTSTRAP_SECRET_NAME ?? (await ctx.secretName()),
     queues: {
       ingest: queueName("ingest"),

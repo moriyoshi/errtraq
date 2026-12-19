@@ -6,7 +6,8 @@
  *
  * - `resource` names a stack resource (see `resolveResource`): `store`, `store:index:<name>`,
  *   `kv`, `bucket`, `object:<key>`, `queue:<topic>`, `secret:bootstrap`, `secret:other`,
- *   `kms:signer`.
+ *   `kms:signer`, `tablebucket` (the archive's S3 table bucket), `table` (any table in it; the
+ *   module grants on `<bucket>/table/*`).
  * - `key` is the `dynamodb:LeadingKeys` value of the request (the first partition-key value; the
  *   policies condition on it with `ForAllValues:StringLike` and `Null: false`).
  * - `prefix` is the `s3:prefix` value of a `ListBucket`.
@@ -36,6 +37,7 @@ const D = (action, resource, extra = {}) => ({
 const TABLE = "infra/modules/aws/dynamodb/main.tf";
 const BLOB = "infra/modules/aws/s3/main.tf";
 const QUEUE = "infra/modules/aws/sqs/main.tf";
+const TABLES = "infra/modules/aws/s3tables/main.tf";
 const src = (file, what) => ({ src: `${file}: ${what}` });
 
 const PRIMARY = ["payloads/1/x", "envelopes/x", "artifacts/chunks/x"];
@@ -269,6 +271,23 @@ export const MATRIX = {
       "sqs:ReceiveMessage",
       "queue:ingest",
       src(QUEUE, "api holds no queue policy"),
+    ),
+    // With an archive the api holds the archive's read policy (r1216); these rows resolve only
+    // when the stack has a table bucket.
+    ...["s3tables:GetTableBucket", "s3tables:ListNamespaces"].map((a) =>
+      A(a, "tablebucket", src(TABLES, "policies.read: bucket actions")),
+    ),
+    ...["s3tables:GetTableMetadataLocation", "s3tables:GetTableData"].map((a) =>
+      A(a, "table", src(TABLES, "policies.read: table actions")),
+    ),
+    ...["s3tables:PutTableData", "s3tables:UpdateTableMetadataLocation"].map(
+      (a) =>
+        D(a, "table", src(TABLES, "api holds the archive read policy only")),
+    ),
+    D(
+      "s3tables:CreateTable",
+      "tablebucket",
+      src(TABLES, "api holds the archive read policy only"),
     ),
   ],
   consumer: [
@@ -781,6 +800,46 @@ export const MATRIX = {
       "queue:ingest",
       src(QUEUE, "archive consumes archive_project only"),
     ),
+    // The S3 Tables grants: read, write and delete (the module's `actions`); drops, namespace
+    // changes and bucket policy are operator actions granted to no function role.
+    ...[
+      "s3tables:GetTableBucket",
+      "s3tables:ListNamespaces",
+      "s3tables:GetNamespace",
+      "s3tables:ListTables",
+    ].map((a) =>
+      A(a, "tablebucket", src(TABLES, "policies.read: bucket actions")),
+    ),
+    ...[
+      "s3tables:GetTable",
+      "s3tables:GetTableMetadataLocation",
+      "s3tables:GetTableData",
+    ].map((a) => A(a, "table", src(TABLES, "policies.read: table actions"))),
+    A(
+      "s3tables:CreateTable",
+      "tablebucket",
+      src(TABLES, "policies.write: CreateTable on the bucket"),
+    ),
+    ...[
+      "s3tables:CreateTable",
+      "s3tables:PutTableData",
+      "s3tables:UpdateTableMetadataLocation",
+    ].map((a) =>
+      A(a, "table", src(TABLES, "policies.write and delete: table actions")),
+    ),
+    D(
+      "s3tables:DeleteTable",
+      "table",
+      src(TABLES, "dropping is an operator action"),
+    ),
+    ...[
+      "s3tables:DeleteTableBucket",
+      "s3tables:DeleteNamespace",
+      "s3tables:CreateNamespace",
+      "s3tables:PutTableBucketPolicy",
+    ].map((a) =>
+      D(a, "tablebucket", src(TABLES, "granted to no function role")),
+    ),
   ],
   // Rests on docs/content/docs/aws/token-issuer.mdx ("What the issuer function can do"), not on a generated policy list.
   issuer: [
@@ -909,6 +968,12 @@ export function resolveResource(spec, facts) {
     }
     case "kms":
       return facts.signerKeyArn;
+    case "tablebucket":
+      return facts.tableBucketArn;
+    case "table":
+      return facts.tableBucketArn
+        ? `${facts.tableBucketArn}/table/verify`
+        : undefined;
     default:
       return undefined;
   }
