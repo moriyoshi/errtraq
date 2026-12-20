@@ -17,7 +17,7 @@ const secret = (name: string) => ({
 
 /**
  * Cloud Run with an existing MySQL reached through Secret Manager connection URIs
- * (`mysql://user:password@host/db`), one per role (`.agents-docs/PER_ROLE_DB_USERS.md`). Every
+ * (`mysql://user:password@host/db`), one per role (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). Every
  * service holds, and may access, only its own secret; the shared (schema owner) URI reaches the
  * private bootstrap service alone, which migrates and creates and grants the role users. The
  * instance must be reachable from Cloud Run (a public address, or Direct VPC egress set up outside

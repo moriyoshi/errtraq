@@ -5,7 +5,7 @@ to the Sentry-compatible `/api/0`, signed in with a Bearer token (pasted, or fro
 with PKCE) or through an identity-aware proxy. It is published prebuilt (the package holds only
 `dist/`) and is configured from the stack, not built per deployment. Which sign-in the stack gives
 it: [Signing in to the web UI](../../docs/content/docs/web-ui/signing-in.mdx).
-Design: `.agents-docs/WEB_UI_DESIGN.md`.
+Design: [WEB_UI_DESIGN](../../.agents-docs/LTM/web-ui.md#historical-sources).
 
 ## Run it
 
@@ -221,4 +221,4 @@ Developer notes: the identity element is `src/components/Identity.tsx` (it reads
 
 ## Emulate locally
 
-`pnpm emulate:aws-ui` runs a generated Lambda UI stack against winterbaume and executes five UI browser tests. Add `--cdn` to exercise the CloudFront rewrite stand-in or `--serve` to keep it running and print a JWT and DSN. It skips if the pinned winterbaume binary is absent; install it with `pnpm aws-emulator:install`. See `.agents-docs/WINTERBAUME_GAPS.md` for emulation limits. `pnpm emulate:gcp-ui` runs the generated Cloud Run services against pinned local Firestore, Pub/Sub and GCS containers; add `--iap` for a locally signed IAP stand-in or `--serve` to keep it running. It skips if Docker or a pinned emulator image is unavailable. See `.agents-docs/GCP_EMULATOR_GAPS.md` for the browser subset and limitations.
+`pnpm emulate:aws-ui` runs a generated Lambda UI stack against winterbaume and executes five UI browser tests. Add `--cdn` to exercise the CloudFront rewrite stand-in or `--serve` to keep it running and print a JWT and DSN. It skips if the pinned winterbaume binary is absent; install it with `pnpm aws-emulator:install`. See `.agents-docs/LTM/WINTERBAUME_GAPS.md` for emulation limits. `pnpm emulate:gcp-ui` runs the generated Cloud Run services against pinned local Firestore, Pub/Sub and GCS containers; add `--iap` for a locally signed IAP stand-in or `--serve` to keep it running. It skips if Docker or a pinned emulator image is unavailable. See `.agents-docs/LTM/GCP_EMULATOR_GAPS.md` for the browser subset and limitations.

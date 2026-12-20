@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The owner-run probe of M7g1. Read `.agents-docs/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md` first.
+// The owner-run probe of M7g1. Read `.agents-docs/LTM/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md` first.
 //
 //   ERRTRAQ_GCP_ARCHIVE_PROBE=1 node scripts/gcp-archive-probe/probe.mjs <run|cleanup> \
 //     --project <throwaway project id> --catalog errtraq-probe-<suffix> --bucket errtraq-probe-<suffix> \

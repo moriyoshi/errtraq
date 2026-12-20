@@ -1,6 +1,6 @@
 # RDS PostgreSQL test fixture
 
-A Terraform module for TESTS ONLY (the third real AWS run, see `.agents-docs/M3H_RUN3_PLAN.md`).
+A Terraform module for TESTS ONLY (the third real AWS run, see [M3H_RUN3_PLAN](../../../../.agents-docs/LTM/aws-real-run-lessons.md#historical-sources)).
 It is not a product module: the Postgres store takes an existing database, and no adapter may
 reference this directory. Nothing under `infra/fixtures` is generated into or imported by a stack.
 

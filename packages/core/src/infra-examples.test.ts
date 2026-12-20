@@ -231,7 +231,7 @@ function queue(mode: "shared" | "per-topic"): AdapterSelection {
   };
 }
 
-// These are the two worked stacks quoted by INFRA_MODEL.md.
+// These are the two worked stacks quoted by .agents-docs/LTM/INFRA_MODEL.md.
 function exampleStack(
   mode: "shared" | "per-topic",
   withArchive = mode === "per-topic",

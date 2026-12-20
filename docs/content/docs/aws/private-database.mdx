@@ -51,7 +51,7 @@ store: postgres({
 
 Each role's function connects as its own database user and its IAM policy allows `rds-db:connect` for **that user's ARN
 only**, so a compromised ingest function cannot log in as the owner or as the API user. The user is limited, by table
-privileges, to what that role's code uses (the matrix is in the repository's `PER_ROLE_DB_USERS.md`). `user` remains the
+privileges, to what that role's code uses (the matrix is in the repository's `.agents-docs/LTM/PER_ROLE_DB_USERS.md`). `user` remains the
 schema owner: only the bootstrap function connects as it. A function that hosts several roles keeps the owner. The
 administrator step creates each role user as a plain login without superuser, database, role or row-security-bypass
 attributes and grants it `rds_iam`; after the migrations the owner re-grants each user exactly its matrix (so a table a

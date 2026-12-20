@@ -13,10 +13,10 @@ import { parseFlags } from "../gcp-verify/lib.mjs";
 export { parseFlags };
 
 /**
- * The owner-run probe of M6k0 (`M6J_WORKERS_ARCHIVE.md` sections 1.5 and 7.5): what R2 Data Catalog
+ * The owner-run probe of M6k0 (`.agents-docs/LTM/M6J_WORKERS_ARCHIVE.md` sections 1.5 and 7.5): what R2 Data Catalog
  * (Basin Catalog) really accepts from the native Workers committer. It is meant to be run by the
  * owner, once, against a throwaway bucket of a real Cloudflare account, with a scoped API token;
- * see `.agents-docs/M6K0_PROBE_RUNBOOK.md`. Agents never run it against a real account: they test
+ * see `.agents-docs/LTM/M6K0_PROBE_RUNBOOK.md`. Agents never run it against a real account: they test
  * it against the in-memory fake catalog (`probe.test.mjs`) and the local Lakekeeper stack
  * (`standin.opt-in.test.mjs`), through `--stand-in`.
  *

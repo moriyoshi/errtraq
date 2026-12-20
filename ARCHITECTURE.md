@@ -159,7 +159,7 @@ interface ReleaseRepo {
   `IS|project|issueId` issue keys, an issue-ID pointer, and eleven sparse keys-only GSIs.
   A durable table metadata item records the immutable project-time shard count. The
   Terraform module and M3e stage 1 runtime are implemented. See
-  `.agents-docs/DYNAMODB_DESIGN.md`. Firestore: per-project subcollections + composite indexes.
+  [DYNAMODB_DESIGN](.agents-docs/LTM/dynamodb-store-design.md#historical-sources). Firestore: per-project subcollections + composite indexes.
 - Firestore stores per-issue hourly statistics, per-value facet counters and per-key totals in
   subcollections of the issue. New events update them atomically with the issue; duplicate IDs
   do not. A transactional read detects the first insertion of each facet value, keeping distinct
@@ -234,7 +234,7 @@ interface Queue { producer: QueueProducer; pull?: PullSource; push?: PushSource;
   operator-provisioned record queue (`provision: false`) and refuses to consume unless every partition consumer exists with
   its own filter subject and `max_ack_pending: 1`, and it refuses a `groupPartitions` that differs from the count recorded
   on the stream while messages are stored (drain, then change; no online re-partitioning). Design and trade-offs:
-  `.agents-docs/KUBERNETES_DESIGN.md` section 3.5.
+  `76eab221:.agents-docs/KUBERNETES_DESIGN.md` section 3.5.
 - Push sources are driven by the platform entrypoint; pull sources need a long-lived process
   (standalone / container). Stack validation rejects pull-only queue + function-only compute.
 - **Claim-check**: ingest writes the raw envelope to BlobStore and enqueues a small reference,
@@ -295,7 +295,7 @@ interface ArchiveStore {
 - Read/write *engine* is a sub-port because no mature pure-JS Iceberg writer exists:
   - `duckdb` engine (default for local + Lambda/Cloud Run): DuckDB iceberg extension attached to the REST catalog for both append and query.
   - No Athena engine: Athena cannot read format-v3 tables. On Cloudflare the catalog's SQL is read-only, so Workers stacks use the **native** engine instead (`archive-iceberg/src/native`, M6k and M6l: a pure-JS committer and reader over the REST catalog and a `BlobStore`; see "Cloudflare Workers platform (M6g)").
-  - **Spike results** (2026-11, see `.agents-docs/M4_ICEBERG_SPIKE_RESEARCH.md`, `DUCKDB_LAMBDA_SPIKE.md`, `S3TABLES_DV_SPIKE.md`): DuckDB 2.0 on S3 Tables creates v3 tables, appends, prunes the batch-id probe, and writes merged deletion vectors that other readers honor. It runs on Lambda (Node 22) best as a container image with the extensions baked in (cold start 1.2 to 2.3 s at 1024 MB; `home_directory` must point at `/tmp`). It cannot set snapshot summary properties, so append idempotency stays with the `archive_batch` column and pre-check. The adapter must set `iceberg_use_metadata_log = false` (a session otherwise does not see its own commits) and retry commit conflicts. Lakekeeper with winterbaume was tested locally in `.agents-docs/M4D_LOCAL_ARCHIVE_SPIKE.md`; the physical-erasure limitation is described below.
+  - **Spike results** (2026-11, see [M4_ICEBERG_SPIKE_RESEARCH](.agents-docs/LTM/iceberg-archive-and-erasure.md#historical-sources), [DUCKDB_LAMBDA_SPIKE](.agents-docs/LTM/lambda-packaging-and-config.md#historical-sources), [S3TABLES_DV_SPIKE](.agents-docs/LTM/iceberg-archive-and-erasure.md#historical-sources)): DuckDB 2.0 on S3 Tables creates v3 tables, appends, prunes the batch-id probe, and writes merged deletion vectors that other readers honor. It runs on Lambda (Node 22) best as a container image with the extensions baked in (cold start 1.2 to 2.3 s at 1024 MB; `home_directory` must point at `/tmp`). It cannot set snapshot summary properties, so append idempotency stays with the `archive_batch` column and pre-check. The adapter must set `iceberg_use_metadata_log = false` (a session otherwise does not see its own commits) and retry commit conflicts. Lakekeeper with winterbaume was tested locally in [M4D_LOCAL_ARCHIVE_SPIKE](.agents-docs/LTM/iceberg-archive-and-erasure.md#historical-sources); the physical-erasure limitation is described below.
 - **Federation** (core `EventQueryService`): issues never leave the active store (small, mutable);
   only events are archived. `meta` holds a per-project `archivedThrough` watermark. The active
   store is **always** queried; the archive is queried additionally iff the range starts before
@@ -334,7 +334,7 @@ interface ArchiveStore {
 `KV` (rate limits via atomic `increment`, erasure suppression list and drain markers, the project id counter, alert
 markers; `kv-memory`, `kv-dynamodb`, `kv-firestore`, `kv-d1`, `kv-redis`, `kv-nats`), `Clock`, `IdGen`, `Logger`.
 
-KV uses split into two groups (`kv-groups.ts` classifies every key family; see `.agents-docs/KV_MANAGED_PLAN.md`
+KV uses split into two groups (`kv-groups.ts` classifies every key family; see [KV_MANAGED_PLAN](.agents-docs/LTM/managed-kv-and-runs.md#historical-sources)
 section 16). The **durable** group holds data that must not reset: the erasure suppression list (`erasure-suppress/`)
 and drain markers (`erasure-drain/`), the project id counter and the bootstrap DSN vault. The **volatile** group holds
 throttles and caches (`ingest-rate:`, `rate:`, and the alert markers `alert:sent:` and `alert:freq:`), which a restart
@@ -488,12 +488,12 @@ CF Cron Triggers, Cloud Scheduler) or an in-process timer on the standalone plat
 3. **API app** — Sentry-compatible subset under `/api/0/`: what sentry-cli needs (auth token
    check, chunk-upload, artifact bundle assemble, releases CRUD/finalize/deploys) plus
    issue/event list/get/update for a later UI. It also answers Grafana's official Sentry data source
-   (GF-a to GF-d, `.agents-docs/GRAFANA_PLAN.md`): the organization issue list (Sentry's `limit=10000` served as
+   (GF-a to GF-d, [GRAFANA_PLAN](.agents-docs/LTM/grafana.md#historical-sources)): the organization issue list (Sentry's `limit=10000` served as
    100, zone-less times read as UTC), a Discover-style events table (`/organizations/{org}/events/`: one project,
    fixed columns and tags, the events filter grammar) and `events-stats` as `count()` per issue from the per-issue
    hourly counters. What it cannot answer exactly (a project-wide count, aggregates, other y-axes) is refused with a
    `detail` the panel shows. Errtraq's own Grafana data source (`packages/grafana-datasource`, plugin id
-   `moriyoshi-errtraq-datasource`, `.agents-docs/GRAFANA_PLUGIN_PLAN.md`) calls those same routes from a Go backend
+   `moriyoshi-errtraq-datasource`, [GRAFANA_PLUGIN_PLAN](.agents-docs/LTM/grafana.md#historical-sources)) calls those same routes from a Go backend
    (grafana-plugin-sdk-go) and can forward the signed-in Grafana user's token (`oauthPassThru`): a present user's
    token is used alone, the data source's API token only when no user is behind the request. The API needs nothing
    new for it: the user's provider is an ordinary `issuers` entry.
@@ -510,7 +510,7 @@ The API app serves what `sentry-cli releases new|finalize|list`, `deploys new` a
 middleware. These routes, with the artifact bundle listing, bundle deletion and `GET /api/0/`, form the release
 surface: a write there needs `release:write` (implied by `event:write`, so existing tokens keep uploading) and a read
 `event:read` or `release:write`, so a CI token carrying `release:write` alone reaches nothing else
-(`.agents-docs/RELEASE_UPLOAD_PLAN.md`):
+([RELEASE_UPLOAD_PLAN](.agents-docs/LTM/release-uploads.md#historical-sources)):
 
 - `DELETE /api/0/projects/{org}/{project}/files/artifact-bundles/?bundleId=<checksum>` (Sentry's route): removes an
   active bundle's row and debug-ID markers, then its bundle and manifest files; 204 also when no such bundle exists, 409
@@ -769,12 +769,12 @@ are at least once from the trigger the evaluating role observed and must not be 
 provides the method; adapters that declare it unsupported reject the method and grouped-stack
 validation rejects them. SQLite, Postgres, the memory fake and DynamoDB support the shared
 contract; the detailed transaction design is in
-[the DynamoDB design](.agents-docs/DYNAMODB_DESIGN.md).
+[the DynamoDB design](.agents-docs/LTM/dynamodb-store-design.md#historical-sources).
 
 This reduces contention in the ordinary lease-valid path, not as an absolute correctness guarantee.
 Switching modes or remapping queues requires pausing producers, draining both old queues and in-flight
 work, and resuming only one mode; mixed old and new consumers or an operator writing directly can
-otherwise contend. See [the implementation plan](.agents-docs/ISSUE_KEYED_QUEUE_PLAN.md) for the
+otherwise contend. See [the implementation plan](.agents-docs/LTM/issue-keyed-grouped-recording.md#historical-sources) for the
 staged rollout, cost assumptions and unconfirmed AWS/emulator behavior.
 
 ### Alerts (M7a)
@@ -1057,7 +1057,7 @@ request path.
 
 **Finding the subject's rows**: the independent `SubjectIndex` is written inline by the consumer,
 with Parquet files in blob storage. Archive queries use reduced subject-key columns. See
-`.agents-docs/SUBJECT_INDEX_DESIGN.md`; completion follows the queue drain rule below. Dropping a
+[SUBJECT_INDEX_DESIGN](.agents-docs/LTM/end-user-erasure.md#historical-sources); completion follows the queue drain rule below. Dropping a
 promoted field does not scrub a raw value from the nested payload.
 M4k1 ships the `SubjectReducer` (HMAC-SHA-256, normalization `n1`, `readKeys` for every pepper
 and `writeKey` for the current one) and the `SubjectIndex` contract with an in-memory implementation;
@@ -1200,7 +1200,7 @@ pending before the DELETE and done after it), so the same resume-from-state work
 
 `DELETE /api/0/projects/{org}/{project}/` (scope `project:admin`, implied by no scope and in no default token; the web UI
 shows a typed-slug Delete project button only to a token that carries it) is a mark followed by a background purge. The
-design record is `.agents-docs/PROJECT_DELETE_PLAN.md`.
+design record is [PROJECT_DELETE_PLAN](.agents-docs/LTM/project-deletion.md#historical-sources).
 
 **Request (`requestProjectDeletion`, core `project-deletion.ts`).** It fails with 501 before changing anything when
 `!store.capabilities.projectPurge` (no silent mark-and-never-purge). Otherwise it revokes every DSN key, then sets
@@ -1302,7 +1302,7 @@ runtime or generation-time environment values, and build artifacts. Existing res
 only reachable outputs. Validation checks supported capabilities, reference types, queue timing,
 provider metadata, binding scopes and separate module / runtime dependency graphs. Resolved
 stack data is frozen and factories are constructed in dependency order, then closed in reverse
-order. The local platform runs in one process. See [INFRA_MODEL.md](./.agents-docs/INFRA_MODEL.md)
+order. The local platform runs in one process. See [INFRA_MODEL.md](.agents-docs/LTM/INFRA_MODEL.md)
 for the exact types, resolution phases and validated shared and per-topic examples. The pure
 Terraform generator composes hand-written AWS modules and the CLI validates stacks, emits
 role-scoped Lambda ZIPs and generates roots using their verified artifact manifests. Lambda
@@ -1335,7 +1335,7 @@ which `errtraq build` copies into `<build>/ui`), `directory` names a UI built el
 and `oidc`, `proxyLogoutUrl` and `connectSrc` are the only browser settings the stack cannot say for
 itself.
 
-**One prebuilt UI, its shell rendered once (UI-r, `UI_BUILD_ERGONOMICS_PLAN.md` 4b).** The UI compiles
+**One prebuilt UI, its shell rendered once (UI-r, `76eab221:.agents-docs/UI_BUILD_ERGONOMICS_PLAN.md` 4b).** The UI compiles
 no settings in. Its `index.html` (the shell) carries a JSON data block
 (`<script type="application/json" id="errtraq-config">"__ERRTRAQ_CONFIG__"</script>`, which the app reads
 at start; a JSON data element is not script, so the policy stays `script-src 'self'` with no inline
@@ -1383,7 +1383,7 @@ domain is `ui: { aliases, certificateArn, wafAclArn? }` with an existing us-east
 (the stack validates the region); no certificate or DNS record is created.
 
 On Lambda the API (and the UI it serves) can instead sit behind an existing Application Load Balancer:
-`alb: { listenerArn, host, priority, auth? }` (ALB-a, `.agents-docs/ALB_EXPOSURE_DESIGN.md`). The module
+`alb: { listenerArn, host, priority, auth? }` (ALB-a, [ALB_EXPOSURE_DESIGN](.agents-docs/LTM/alb-exposure.md#historical-sources)). The module
 `alb-lambda-target`, nested in `lambda-app`, creates a Lambda target group (multi-value headers on), the
 `elasticloadbalancing.amazonaws.com` invoke permission scoped to that group, the function as its target and, with
 `auth` (`cognito` or `oidc`), one listener rule that signs the user in (`authenticate-*`, order 1) before it forwards
@@ -1416,7 +1416,7 @@ and a serverless NEG (a forwarding
 rule is billed all month, breaking "no cost while idle"), and Firebase Hosting with uploaded files
 (Terraform cannot upload Hosting files, so the Firebase CLI would be a deploy step outside the
 generated root; a rewrite-only Hosting site in front of Cloud Run was not added, see
-`WEB_UI_DESIGN.md`). The Cloud Run platform takes the AWS settings `publicIngestUrl`,
+[WEB_UI_DESIGN](.agents-docs/LTM/web-ui.md#historical-sources)). The Cloud Run platform takes the AWS settings `publicIngestUrl`,
 `publicApiUrl`, `apiCorsOrigins` (enforced by the application on `/api/0/*`, since Cloud Run has no
 URL-level CORS), `issuers` (and the deprecated `oidc`) and `proxyAuth` (signed assertions only; unsigned headers are refused because
 a service with `invoker_iam_disabled` is reachable without the proxy), delivered by the
@@ -1616,7 +1616,7 @@ until it is regenerated and applied.
 ### Token issuer (TI-a to TI-c)
 
 Machine clients (a backend, a release script, CI) get short-lived Errtraq JWTs from the **issuer**, a companion
-endpoint of the stack (`.agents-docs/TOKEN_ISSUER_DESIGN.md`; user docs: "Machine clients"). The API never calls it:
+endpoint of the stack ([TOKEN_ISSUER_DESIGN](.agents-docs/LTM/token-issuer.md#historical-sources); user docs: "Machine clients"). The API never calls it:
 it trusts the issuer only through the `errtraq:<stack>` preset and its inline `jwks`.
 
 * **Signer port.** `TokenSigner` (`kid`, `alg: "ES256"`, `sign(signingInput)` returning the raw 64-byte signature) in
@@ -1659,7 +1659,7 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
   `Upstream` seam: endpoints and keys from Google's discovery document, the user from its ID token verified by the
   API's own verifier (RS256, audience, `iss` with or without the scheme, the issuer's own nonce), and rules on
   `domain` (the `hd` claim, Workspace accounts only) or a verified `email`. Plan and remaining slices:
-  `.agents-docs/GITHUB_SIGNIN_PLAN.md`. With both providers `/signin/authorize` validates the request as always and
+  [GITHUB_SIGNIN_PLAN](.agents-docs/LTM/auth-jwt-and-grants.md#historical-sources). With both providers `/signin/authorize` validates the request as always and
   then serves an issuer-hosted chooser (no script, hashed style, `no-store`, `frame-ancestors 'none'`) whose links
   re-enter `/signin/authorize` with the validated request plus `provider=<configured provider>`, so nothing new is
   trusted; the choice is sealed into the state (`p`) and the callback completes with that upstream. A rule's optional
@@ -1667,7 +1667,7 @@ it trusts the issuer only through the `errtraq:<stack>` preset and its inline `j
 
 ### Release role (R2)
 
-Sourcemap uploads (`sentry-cli`, `.agents-docs/RELEASE_UPLOAD_PLAN.md`) can be served by an optional **`release` role**: a
+Sourcemap uploads (`sentry-cli`, [RELEASE_UPLOAD_PLAN](.agents-docs/LTM/release-uploads.md#historical-sources)) can be served by an optional **`release` role**: a
 function role in `FUNCTION_ROLES` and `ALWAYS_SPLIT_ROLES` (never grouped with `api`, or the point is lost), HTTP-exposed on
 its own origin like `issuer`, and enabled by the manifest flag `supportsRelease` (Lambda, Cloud Run, Workers, Kubernetes;
 standalone has no role). sentry-cli refuses a base URL with a path, so the origin is a host of its own, never a prefix.
@@ -1910,8 +1910,8 @@ and table are created by the archive service at first use (`ensureWarehouse`, id
 `projects/<p>/locations/<l>/services/<svc>` policy documents with `google_cloud_run_v2_service_iam_member`. Both Cloud Run and
 Lambda use `composeRoleWorkers` in `packages/http`. A real-project run on 2026-12-06 verified catalog access, archival,
 federated reads and subject erasure; its results and remaining limits are in `docs/content/docs/gcp/archive.mdx` and
-`.agents-docs/GCP_ARCHIVE_RUN_PLAN.md`. An archive stack in the GCP emulator lane remains open.
-The design record is `.agents-docs/GCP_PLAN.md`; the emulator gaps are `.agents-docs/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
+[GCP_ARCHIVE_RUN_PLAN](.agents-docs/LTM/gcp-archive-lakekeeper-firestore.md#historical-sources). An archive stack in the GCP emulator lane remains open.
+The design record is [GCP_PLAN](.agents-docs/LTM/gcp-platform-synthesis.md#historical-sources); the emulator gaps are `.agents-docs/LTM/GCP_EMULATOR_GAPS.md`. G8 (three real runs,
 2026-11) deployed Firestore and Cloud SQL stacks with six split roles and grouped recording to a real project: ingest through
 record, push token and ingress behaviour, Cloud SQL IAM and the per-instance CA, and the Firestore TTL lag (about 14 hours, so TTL
 is a backstop only) were observed; the runs are recorded in `.agents-docs/LTM/gcp-real-runs-g8.md`.
@@ -1973,7 +1973,7 @@ quote or backslash; error 1227 (the owner cannot `CREATE USER`) is tolerated for
 `GRANT` to a missing user reports `user-missing`. The notifier holds `FULL` on `kv_entries`, because it writes the
 last-fired time of a rule to the durable KV facet and a KV write also sweeps expired rows. Workers has no per-role users. Only the Kubernetes lane has run the forms against
 a live database; no cloud account has run the Lambda, Cloud Run, RDS or Cloud SQL forms. The matrix and the open items are in
-`.agents-docs/PER_ROLE_DB_USERS.md`.
+`.agents-docs/LTM/PER_ROLE_DB_USERS.md`.
 
 ## Milestones
 
@@ -1985,11 +1985,11 @@ a live database; no cloud account has run the Lambda, Cloud Run, RDS or Cloud SQ
 | **M3** | AWS runtime adapters, postgres dialect, deployed secrets and real deployment | First cloud target |
 | **M4** | Archive: REST catalog client, DuckDB engine, archival job, federated query, erasure requests with v3 deletion vectors; Lakekeeper+winterbaume in compose; engine spike | Hot/cold tiering |
 | **M5** | Releases, chunk upload, artifact bundles, JS symbolication. M5a (done): the sentry-cli upload path. M5b (done): JS symbolication, bundle-cleanup cron. Cloudflare moves to M6 | sentry-cli compatibility |
-| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/CLOUDFLARE_EMULATOR_GAPS.md`); the owner ran the M6k0 probe and `.agents-docs/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 in Cloudflare run 1 (2026-12-01 to 2026-12-04). Remaining real-account checks are recorded in the runbook and TODO. | Most constrained runtime |
+| **M6** | Cloudflare: Workers platform, d1 dialect, `queue-cf`, R2, R2 Data Catalog. Done locally (2026-11-28, M6a-M6l): every adapter passes its contracts on Miniflare, real SDKs end to end, Terraform validated offline (`pnpm test:cloudflare-emulated`, `.agents-docs/LTM/CLOUDFLARE_EMULATOR_GAPS.md`); the owner ran the M6k0 probe and `.agents-docs/LTM/CLOUDFLARE_DEPLOY_RUNBOOK.md` section 11 in Cloudflare run 1 (2026-12-01 to 2026-12-04). Remaining real-account checks are recorded in the runbook and TODO. | Most constrained runtime |
 | **G** | Done (2026-11, G0-G8): Google Cloud: Firestore store and KV, Cloud SQL for PostgreSQL, Pub/Sub, GCS, the Cloud Run platform, Terraform modules, three real runs, `pnpm test:gcp-emulated`; the archive tier came later (M7g2) | Second cloud |
 | **UI/AUTH** | Done: web UI (UI-a to UI-i), JWT-only API, issuers, proxy auth, development issuer, hosting on AWS, GCP, Cloudflare and standalone | Product surface |
 | **M7** | Done locally (2026-11-29): M7a-M7d alerts (rules on the project, stack-defined channels, `notifier` role: webhook, Slack, Discord, Teams; function platforms wired), M7e `kv-redis`, M7f the mysql dialect, M7h the Supabase recipe, M7i the libSQL store, M7j documentation. M7g2: the Cloud Run archive role on lakekeeper-firestore, D9 (native engine, GCS `BlobStore`, catalog module, `composeRoleWorkers`) was exercised on a real project on 2026-12-06; the BigLake probe M7g1 stays prepared and unrun. Open: the emulator archive lane and owner probes (real Slack or webhook delivery from Lambda, Cloud Run and Workers; Upstash `EVAL`; mysql on RDS and Cloud SQL; Supabase pooler and JWKS; Turso) | Breadth where it is used |
-| **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented, offline-verified (`pnpm helm:check`) and passing the local-cluster lane (K8s-d, `pnpm test:k8s-emulated`, run on a local k3s); K8s-e added per-role database users on every role, the `issuer` role (with opt-in mTLS) and the `archive` role under workload identity, and the platform is on `bindings` authorization with presence (K-D8). No real EKS or GKE cluster has run it, and the archive pods are only dry-run against a local API server. See "Kubernetes platform" and `.agents-docs/KUBERNETES_DESIGN.md` | Self-hosted clusters |
+| **K8s** | Kubernetes platform (`packages/platforms/kubernetes`, chart `infra/helm/errtraq`, `queue-nats`). Status: implemented, offline-verified (`pnpm helm:check`) and passing the local-cluster lane (K8s-d, `pnpm test:k8s-emulated`, run on a local k3s); K8s-e added per-role database users on every role, the `issuer` role (with opt-in mTLS) and the `archive` role under workload identity, and the platform is on `bindings` authorization with presence (K-D8). No real EKS or GKE cluster has run it, and the archive pods are only dry-run against a local API server. See "Kubernetes platform" and [KUBERNETES_DESIGN](.agents-docs/LTM/kubernetes-platform.md#historical-sources) | Self-hosted clusters |
 | **Post-M7** | Done (2026-11 to 12): the token issuer (TI-a to TI-g), managed KV stack forms (ElastiCache Serverless, MemoryDB, Memorystore) with the durable KV group and `kv-nats`, the ALB exposure of the Lambda platform, per-role database users, and the real-account runs KV A to D and ALB-b 1 to 3 | Machine clients, managed KV, existing load balancers, least privilege |
 | **M8** | On request only: Azure (blob-azure, Postgres with Entra, queue-servicebus, Container Apps, email channel), Vercel (after Vercel Queues leaves beta), the alert outbox | Remaining clouds |
 

@@ -17,7 +17,7 @@ const secret = (name: string) => ({
 
 /**
  * Cloud Run with an existing PostgreSQL reached through Secret Manager connection strings, one per
- * role (`.agents-docs/PER_ROLE_DB_USERS.md`). Every service holds, and may access, only its own
+ * role (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). Every service holds, and may access, only its own
  * secret; the shared (schema owner) connection string reaches the private bootstrap service alone,
  * which migrates and creates and grants the role users.
  */

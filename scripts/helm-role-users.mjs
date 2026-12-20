@@ -1,4 +1,4 @@
-// Per-role database users in the rendered chart (`.agents-docs/PER_ROLE_DB_USERS.md`). Split out of
+// Per-role database users in the rendered chart (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). Split out of
 // helm-check.mjs so that a test can drive it with hand-made pods (importing helm-check.mjs runs
 // the whole check).
 

@@ -56,7 +56,7 @@ store: mysql({
 ```
 
 Each role's function connects as its own database user, and its IAM policy allows `rds-db:connect` for that user's ARN
-only. The privilege matrix is the PostgreSQL one (`PER_ROLE_DB_USERS.md` in the repository), expressed as MySQL table
+only. The privilege matrix is the PostgreSQL one (`.agents-docs/LTM/PER_ROLE_DB_USERS.md` in the repository), expressed as MySQL table
 grants on the one database: a role user holds only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables its code
 uses, plus `SELECT` and `UPDATE` on the `errtraq_locks` table when it writes anything (the per-record row lock is a
 `SELECT ... FOR UPDATE`). `user` remains the schema owner: only the bootstrap function connects as it. A function that

@@ -385,7 +385,7 @@ export const fixtures = {
       },
     },
   }),
-  // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secrets Manager connection
+  // Per-role database users (.agents-docs/LTM/PER_ROLE_DB_USERS.md): a Secrets Manager connection
   // string per role, each function reading only its own; the owner's for bootstrap alone.
   "postgres-secret-roles": postgresRoles,
   // The same per-role secrets for MySQL: `mysql://` URIs in Secrets Manager, one per role.
@@ -766,7 +766,7 @@ run "generated_root" {
 
 /**
  * Roots whose store is a password-secret store with one connection secret per role
- * (`.agents-docs/PER_ROLE_DB_USERS.md`), with the prefix of the stack variables that hold the
+ * (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`), with the prefix of the stack variables that hold the
  * secret ARNs (`<PREFIX>_<ROLE>_SECRET_ARN`, the owner's being `<PREFIX>_OWNER_SECRET_ARN`).
  */
 const SECRET_ROLE_ROOTS = {

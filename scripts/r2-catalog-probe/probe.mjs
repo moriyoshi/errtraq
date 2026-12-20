@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The owner-run probe of M6k0. Read `.agents-docs/M6K0_PROBE_RUNBOOK.md` first.
+// The owner-run probe of M6k0. Read `.agents-docs/LTM/M6K0_PROBE_RUNBOOK.md` first.
 //
 //   node scripts/r2-catalog-probe/probe.mjs <run|observe|cleanup> \
 //     --account <32-hex account id> --bucket errtraq-probe-<suffix> --disposable \

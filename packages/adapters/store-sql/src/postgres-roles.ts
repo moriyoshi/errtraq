@@ -2,7 +2,7 @@ import type { FunctionRole } from "@moriyoshi/errtraq-core";
 
 /**
  * Per-role PostgreSQL users. The privilege matrix is derived from the store repositories and the
- * role compositions (see `.agents-docs/PER_ROLE_DB_USERS.md`, which carries the file references);
+ * role compositions (see `.agents-docs/LTM/PER_ROLE_DB_USERS.md`, which carries the file references);
  * this module is its executable form. It has no driver import so the stack side can use it.
  */
 export type SqlOperation = "select" | "insert" | "update" | "delete";

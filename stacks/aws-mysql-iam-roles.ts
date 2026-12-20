@@ -7,7 +7,7 @@ import { mysql } from "@moriyoshi/errtraq-store-sql/mysql/stack";
 
 /**
  * Lambda with an existing RDS or Aurora MySQL and IAM database authentication, one IAM database user
- * per role (`.agents-docs/PER_ROLE_DB_USERS.md`). Each function's policy allows `rds-db:connect`
+ * per role (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). Each function's policy allows `rds-db:connect`
  * for its own user alone; the bootstrap function connects as `app_owner` (which owns the schema),
  * reads the administrator secret, and creates and grants the role users (`AWSAuthenticationPlugin`).
  */

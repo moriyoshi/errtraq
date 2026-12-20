@@ -36,7 +36,7 @@ privileges an earlier version granted are revoked. With an archive in the stack 
 retention tables, which belong to the archive role. Only the bootstrap service receives the secret. Use
 [remote bootstrap](/docs/gcp/bootstrap#remote-bootstrap---remote): your machine usually has no route to the instance.
 The platform tells the bootstrap service which roles each function user hosts (`ERRTRAQ_POSTGRES_GRANT_ROLES`); the
-privilege matrix is `PER_ROLE_DB_USERS.md` in the repository. Not yet proven against a real Cloud SQL instance.
+privilege matrix is `.agents-docs/LTM/PER_ROLE_DB_USERS.md` in the repository. Not yet proven against a real Cloud SQL instance.
 
 Because the function users are separate database users, every one of them inherits what `PUBLIC` holds. On PostgreSQL 14
 and older that includes `CREATE` on schema `public`, so the bootstrap service revokes it, and if the schema belongs to

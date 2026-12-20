@@ -42,7 +42,7 @@ The store has thirteen sparse, `KEYS_ONLY` GSIs: `event-project-time`,
 `erasure-project-state`, `project-org`, and `facet-count` (per-issue tag-value counters ordered by
 count, UI-d). Their exact string attributes live in
 `dynamodb/indexes.json`.
-See `.agents-docs/DYNAMODB_DESIGN.md` for the key encodings, per-operation access
+See [DYNAMODB_DESIGN](../../../.agents-docs/LTM/dynamodb-store-design.md#historical-sources) for the key encodings, per-operation access
 patterns, eventually consistent hydration and the strong issue-ID pointer. No subject
 index is stored in DynamoDB. KV has no GSIs and keeps its numeric `expiresAt` TTL;
 the store uses numeric `ttlEpoch`, distinct from the domain's ISO `expiresAt`.

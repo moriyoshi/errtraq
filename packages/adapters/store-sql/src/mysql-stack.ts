@@ -70,7 +70,7 @@ const iamSchema = z.strictObject({
   adminSecret: z.custom<VariableRef>(isVariableRef).optional(),
   /**
    * One IAM database user per role, each limited by table privileges to what the role's code
-   * uses (see `PER_ROLE_DB_USERS.md`). The function that hosts exactly that role connects as it;
+   * uses (see `.agents-docs/LTM/PER_ROLE_DB_USERS.md`). The function that hosts exactly that role connects as it;
    * the bootstrap function connects as `user` and creates and grants the others. Names are
    * distinct from each other and from `user`.
    */

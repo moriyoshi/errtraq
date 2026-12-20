@@ -1,6 +1,6 @@
 # Provisional ALB scaffold for the ALB-b run
 
-A hand-written Terraform root that gives the ALB-b real-account run (`.agents-docs/ALB_B_RUN_PLAN.md`) its own
+A hand-written Terraform root that gives the ALB-b real-account run ([ALB_B_RUN_PLAN](../../../.agents-docs/LTM/alb-exposure.md#historical-sources)) its own
 disposable Application Load Balancer, HTTPS listener, certificate and Cognito user pool, so the run needs no existing
 load balancer and cannot touch anyone's listener. It is a test scaffold, not product: Errtraq itself still creates no
 load balancer and no VPC. The owner applies it first and destroys it last, from its own state.

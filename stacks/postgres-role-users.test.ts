@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import awsIam from "./aws-postgres-iam-roles.js";
 import awsSecret from "./aws-postgres-roles.js";
 
-// Per-role database users on the function platforms (`.agents-docs/PER_ROLE_DB_USERS.md`): each
+// Per-role database users on the function platforms (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`): each
 // function's environment, secret reads and IAM policies carry only its own credential.
 
 const SHARED = "ERRTRAQ_POSTGRES_SECRET";

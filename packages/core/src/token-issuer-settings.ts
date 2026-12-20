@@ -579,7 +579,7 @@ export function tokenIssuerProblem(
       signinSecretsAreReferences(config.tokenIssuer.signin);
     if (mtls && !options.mtls)
       fail(
-        `tokenIssuer client ${mtls.id}: ${mtls.auth.method} is not available on this platform (no verified client certificate source; a forwarded certificate header is never trusted). See TOKEN_ISSUER_DESIGN.md section 4.4.1`,
+        `tokenIssuer client ${mtls.id}: ${mtls.auth.method} is not available on this platform (no verified client certificate source; a forwarded certificate header is never trusted). See .agents-docs/LTM/token-issuer.md (Opt-in mTLS)`,
       );
     return undefined;
   } catch (error) {

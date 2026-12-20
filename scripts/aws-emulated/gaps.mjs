@@ -5,7 +5,10 @@ export function loadGaps() {
   const gaps = JSON.parse(
     readFileSync(new URL("./gaps.json", import.meta.url), "utf8"),
   );
-  const doc = readFileSync(resolve(".agents-docs/WINTERBAUME_GAPS.md"), "utf8");
+  const doc = readFileSync(
+    resolve(".agents-docs/LTM/WINTERBAUME_GAPS.md"),
+    "utf8",
+  );
   // Every exception was removed at v0.2.10; a new one must be added here and documented.
   const expected = [];
   if (

@@ -470,7 +470,7 @@ export function formatRetirement(result: RetirementResult): string {
 }
 
 /**
- * Retire a Cloud SQL IAM database user: the cleanup `CLOUDSQL_USER_REMOVAL.md` (option 1) asks
+ * Retire a Cloud SQL IAM database user: the cleanup `.agents-docs/LTM/CLOUDSQL_USER_REMOVAL.md` (option 1) asks
  * for before Terraform may delete it. Plans first (read-only) and refuses on anything it cannot
  * prove safe; with `execute`, per database in one transaction `REASSIGN OWNED BY user TO owner`,
  * a check that nothing is owned any more, then `DROP OWNED BY user` (which can therefore drop

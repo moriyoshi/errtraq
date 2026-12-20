@@ -1,7 +1,7 @@
 # alb-lambda-target
 
 Exposes the API function through an existing Application Load Balancer listener (slice ALB-a of
-`.agents-docs/ALB_EXPOSURE_DESIGN.md`). `lambda-app` instantiates it for its `alb` input; it is not used alone.
+[ALB_EXPOSURE_DESIGN](../../../../.agents-docs/LTM/alb-exposure.md#historical-sources)). `lambda-app` instantiates it for its `alb` input; it is not used alone.
 
 Created: a Lambda target group (`target_type = "lambda"`, multi-value headers on), the permission for
 `elasticloadbalancing.amazonaws.com` to invoke the function on behalf of that target group only, the

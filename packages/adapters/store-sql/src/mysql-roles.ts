@@ -9,7 +9,7 @@ import {
  * Per-role MySQL users for the IAM modes (RDS and Aurora `iam`, Cloud SQL `cloudsql-iam`) and for
  * `secret` mode (one connection URI per role, created by the bootstrap role). The
  * privilege matrix is the Postgres one (`postgres-roles.ts`, derived from the store repositories;
- * see `.agents-docs/PER_ROLE_DB_USERS.md`); this module is its MySQL form. It has no driver import
+ * see `.agents-docs/LTM/PER_ROLE_DB_USERS.md`); this module is its MySQL form. It has no driver import
  * so the stack side can use it.
  *
  * MySQL differs from Postgres in three ways that shape the statements: there is no schema inside

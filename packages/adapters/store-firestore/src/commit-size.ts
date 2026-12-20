@@ -3,7 +3,7 @@ import type { Transaction, Write } from "@moriyoshi/errtraq-firestore-rest";
 /**
  * The UTF-8 JSON request budget of one record commit. Firestore's request limit is 10 MiB; the
  * remaining 1 MiB is reserved for the service's undocumented index accounting (see
- * .agents-docs/FIRESTORE_TX_SIZE.md), a margin that cannot prove the transaction fits.
+ * .agents-docs/LTM/FIRESTORE_TX_SIZE.md), a margin that cannot prove the transaction fits.
  */
 export const COMMIT_BUDGET_BYTES = 9 * 1024 * 1024;
 

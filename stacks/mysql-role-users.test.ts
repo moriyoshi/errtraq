@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import awsSecret from "./aws-mysql-roles.js";
 
 // Per-role database users on the function platforms, MySQL `secret` mode
-// (`.agents-docs/PER_ROLE_DB_USERS.md`): each function's environment and secret reads carry only
+// (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`): each function's environment and secret reads carry only
 // its own credential, and the owner's reaches the bootstrap function alone.
 
 const SHARED = "ERRTRAQ_MYSQL_SECRET";

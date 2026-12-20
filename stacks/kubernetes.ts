@@ -50,7 +50,7 @@ export default defineStack({
     },
   }),
   // Every workload that touches the database has a user of its own, limited to what its code uses
-  // (`.agents-docs/PER_ROLE_DB_USERS.md`). The shared URL (the schema owner) goes to the bootstrap
+  // (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). The shared URL (the schema owner) goes to the bootstrap
   // Job alone, which migrates and creates and grants the role users.
   store: postgres({
     mode: "secret",

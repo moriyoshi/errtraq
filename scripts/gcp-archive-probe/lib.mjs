@@ -15,7 +15,7 @@ export { parseFlags };
 /**
  * The owner-run probe of M7g1 (`M7_PLAN.md` section 3.6): what the BigLake (Lakehouse for Apache
  * Iceberg) REST catalog really accepts from errtraq's native Iceberg engine, on a throwaway GCP
- * project. The owner runs it once, see `.agents-docs/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md`. Agents
+ * project. The owner runs it once, see `.agents-docs/LTM/M7G1_GCP_ARCHIVE_PROBE_RUNBOOK.md`. Agents
  * never run it against a real project: they test the guards, the location mapping and (against
  * the in-memory fake catalog) the step logic offline, through `--stand-in`.
  *

@@ -5,7 +5,7 @@ import { startEmulators, unavailable } from "./containers.mjs";
 import { runE2e } from "./e2e.mjs";
 
 // Opt-in: the Firestore, Pub/Sub and GCS emulators, the GCP contract suites, then the Cloud Run
-// handler end to end. What the emulators cannot check is listed in .agents-docs/GCP_EMULATOR_GAPS.md.
+// handler end to end. What the emulators cannot check is listed in .agents-docs/LTM/GCP_EMULATOR_GAPS.md.
 const reason = unavailable();
 if (reason) {
   console.log(`SKIP GCP emulator tests: ${reason}.`);

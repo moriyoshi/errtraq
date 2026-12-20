@@ -47,7 +47,7 @@ export const gcpFixtures = {
   "gcp-cloudsql": await load("gcp-cloudsql.ts"),
   // The same instance login for Cloud SQL for MySQL: users truncated at the @, the socket file itself.
   "gcp-cloudsql-mysql": await load("gcp-cloudsql-mysql.ts"),
-  // Per-role database users (.agents-docs/PER_ROLE_DB_USERS.md): a Secret Manager connection
+  // Per-role database users (.agents-docs/LTM/PER_ROLE_DB_USERS.md): a Secret Manager connection
   // string per role, each service reading only its own; the owner's for bootstrap alone.
   "gcp-postgres-roles": await load("gcp-postgres-roles.ts"),
   // The same for MySQL: `mysql://` URIs in Secret Manager, one per role.

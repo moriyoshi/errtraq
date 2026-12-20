@@ -89,7 +89,7 @@ credential.
   works as for `r2` (production and disposable variants of both resources, `prevent_destroy` on production). The provider
   exports neither the catalog URI nor the warehouse name and Cloudflare documents neither, so the outputs `catalog_uri`
   (`https://catalog.cloudflarestorage.com/<account>/<bucket>`) and `warehouse` (`<account>_<bucket>`) are the forms the
-  owner-run probe (`.agents-docs/M6K0_PROBE_RUNBOOK.md`) must confirm; `catalog_uri` and `warehouse` inputs override
+  owner-run probe (`.agents-docs/LTM/M6K0_PROBE_RUNBOOK.md`) must confirm; `catalog_uri` and `warehouse` inputs override
   them. Outputs: `bucket_name`, `catalog_uri`, `warehouse`. There is no `policies` output (whole-bucket binding access). The
   catalog's API token is set on the `archive` and `api` Workers as the `ERRTRAQ_ARCHIVE_CATALOG_TOKEN` secret outside
   Terraform. Catalog maintenance (compaction, snapshot expiration) stays at the service defaults, which the provider reports

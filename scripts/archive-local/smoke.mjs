@@ -155,7 +155,9 @@ try {
     console.log(
       `Q1 FAIL warehouse creation rejected: ${JSON.stringify(parsed.warehouse.body)}`,
     );
-    console.log("   D11 fallback: see .agents-docs/M4D_LOCAL_ARCHIVE_SPIKE.md");
+    console.log(
+      "   D11 fallback: see .agents-docs/LTM/iceberg-archive-and-erasure.md (D11 fallback)",
+    );
   }
 
   const authChecks =

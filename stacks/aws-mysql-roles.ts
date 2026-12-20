@@ -13,7 +13,7 @@ const secret = (name: string) => ({
 
 /**
  * Lambda with an existing MySQL reached through Secrets Manager connection URIs
- * (`mysql://user:password@host/db`), one per role (`.agents-docs/PER_ROLE_DB_USERS.md`). Every
+ * (`mysql://user:password@host/db`), one per role (`.agents-docs/LTM/PER_ROLE_DB_USERS.md`). Every
  * function holds, and may read, only its own secret; the shared (schema owner) URI reaches the
  * bootstrap function alone, which migrates and creates and grants the role users. The credentials
  * live in Secrets Manager, never in the function environment (only their ARNs do).
