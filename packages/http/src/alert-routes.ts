@@ -29,8 +29,8 @@ import type { ApiEnv } from "./api-env.js";
  * still send.
  *
  * Rules are `Project.alertRules`; `alertRulesVersion` is the optimistic-concurrency counter. The
- * client presents it as the `ETag` of every rules response and sends it back as `If-Match` on
- * every write: it is the standard HTTP mechanism, leaves Sentry's body shape untouched, and
+ * client presents it as the `ETag` of every rules response and may send it back as `If-Match` on
+ * a write (Sentry takes writes without it, so absent means last-write-wins): it is the standard HTTP mechanism, leaves Sentry's body shape untouched, and
  * covers the list and the item alike (the version belongs to the project's whole rule set, since
  * a write replaces the whole array). The write is `ProjectRepo.put(project, { expectedVersion })`,
  * a compare-and-set in the store: of two writers from the same version one gets the 409.
@@ -472,8 +472,7 @@ function ruleJson(
 
 /** The version a client presents: a strong entity tag of the project's whole rule set. */
 const etagOf = (project: Project) => `"${project.alertRulesVersion ?? 0}"`;
-function ifMatchOk(header: string | undefined, project: Project): boolean {
-  if (header === undefined) return false;
+function ifMatchOk(header: string, project: Project): boolean {
   const current = etagOf(project);
   return header
     .split(",")
@@ -570,21 +569,11 @@ export function addAlertRoutes(app: Hono<ApiEnv>, options: AlertRoutesOptions) {
     next: AlertRule[],
   ): Promise<{ project: Project } | { response: Response }> {
     const header = c.req.header("If-Match");
-    if (header === undefined)
-      return {
-        response: c.json(
-          {
-            detail:
-              "If-Match is required: send the ETag of your last read of the rules",
-          },
-          428,
-        ),
-      };
     // The early compare gives the common stale edit its 409 without a write; the conditional put
     // below is what closes the race between this read and the write.
     const fresh = await store.projects.get(project.id);
     if (!fresh) return { response: c.json({ detail: "Not found" }, 404) };
-    if (!ifMatchOk(header, fresh))
+    if (header !== undefined && !ifMatchOk(header, fresh))
       return {
         response: c.json(
           { detail: "The rules changed since you read them; reload and retry" },

@@ -436,7 +436,7 @@ describe("the alert rules API", () => {
   });
 
   describe("the version", () => {
-    it("answers 409 for a stale edit, 428 without If-Match, and accepts the current ETag", async () => {
+    it("answers 409 for a stale edit, accepts a write without If-Match, and accepts the current ETag", async () => {
       const c = await setup();
       const first = await c.create();
       const id = ((await first.json()) as { id: string }).id;
@@ -457,10 +457,11 @@ describe("the alert rules API", () => {
       expect(
         (await c.store.projects.get(c.boot.project.id))?.alertRulesVersion,
       ).toBe(2);
+      // Like Sentry, a write without If-Match is unconditional.
       expect(
         (await c.call("PUT", `${base}${id}/`, { body: rule() })).status,
-      ).toBe(428);
-      expect((await c.call("POST", base, { body: rule() })).status).toBe(428);
+      ).toBe(200);
+      expect((await c.call("POST", base, { body: rule() })).status).toBe(201);
       expect(
         (
           await c.call("PUT", `${base}${id}/`, {

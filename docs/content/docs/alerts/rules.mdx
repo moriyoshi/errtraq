@@ -46,12 +46,11 @@ Without an `alerts` stack section every route answers `501`.
 ### Versions: `ETag` and `If-Match`
 
 A write replaces the project's whole rule set, so the set has one version. Every rules response carries it as an `ETag`
-(for example `"3"`). **Every write must send it back as `If-Match`.**
+(for example `"3"`). A write may send it back as `If-Match`; without the header the write is unconditional (last write wins), as in Sentry.
 
 | Status | Meaning |
 | --- | --- |
-| `428` | `If-Match` is missing. |
-| `409` | The rules changed since you read them. Read again and retry. |
+| `409` | `If-Match` was sent and the rules changed since you read them. Read again and retry. |
 
 Two writers from the same version cannot both win: the loser gets the `409`.
 

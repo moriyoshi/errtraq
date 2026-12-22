@@ -864,8 +864,8 @@ Cloudflare Workers (M7d), set it.
   the defined ones; `configuration/` lists the supported ids and the channel names and types (never a reference).
   Rule ids are minted by the server. Every write runs `validateAlertRules` with the stack's channel names (limits: 20
   rules, 16 KiB, a 64 KiB request body). Without an `alerts` stack section the routes answer 501. **Version protocol:**
-  `alertRulesVersion` is the `ETag` of every rules response (`"3"`) and goes back as `If-Match` on every write: a missing
-  header is 428, a stale one 409, and a write bumps the version and returns the new tag. The standard validator keeps
+  `alertRulesVersion` is the `ETag` of every rules response (`"3"`) and may go back as `If-Match` on a write: a missing
+  header makes the write unconditional (as in Sentry), a stale one is 409, and a write bumps the version and returns the new tag. The standard validator keeps
   Sentry's body unmodified, covers the list and an item alike (a write replaces the whole array, so the version belongs
   to the set), and passes through CloudFront's all-viewer origin policy and CORS (`If-Match` allowed, `ETag` exposed).
   The API re-reads the project, compares the tag for the 409 detail, then writes with
