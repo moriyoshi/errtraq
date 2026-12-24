@@ -16,7 +16,7 @@ no Node.js imports and no cloud SDKs, so they bundle for edge runtimes such as C
 
 <ConceptDiagram name="layers" />
 
-Adapters depend on core and never on each other. Platforms compose adapters, and nothing imports from a platform.
+Adapters depend on core and never on each other. Platforms compose adapters, and nothing imports from a platform except the CLI, which composes them for `build`, `infra generate` and the deployed bootstrap.
 
 ## Semantics that matter to operators
 
