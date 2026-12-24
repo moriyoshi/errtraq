@@ -14,10 +14,11 @@ import {
   staticTokenSource,
 } from "@moriyoshi/errtraq-gcp-auth";
 import { blobStoreContract } from "@moriyoshi/errtraq-testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Crc32c } from "./crc32c.js";
 import { FakeGcs } from "./fake-gcs.test-support.js";
 import { create } from "./index.js";
+import { Md5 } from "./md5.js";
 import { GcsBlobStore } from "./runtime.js";
 import { configSchema, gcsBlob, infra, manifest } from "./stack.js";
 
@@ -248,6 +249,74 @@ describe("reads", () => {
     expect(
       await bytesOf(await store.get("c", { range: { offset: 1 } })),
     ).toEqual(new Uint8Array([2, 3]));
+  });
+  it("verifies MD5 when present: match passes, mismatch fails on the final read", async () => {
+    const { fake, store } = make();
+    await store.put("m", new Uint8Array([1, 2, 3]));
+    fake.md5 = "ok";
+    expect(await bytesOf(await store.get("m"))).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+    fake.md5 = "corrupt";
+    const stream = (await store.get("m")) as ReadableStream<Uint8Array>;
+    const reader = stream.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    await expect(reader.read()).rejects.toThrow("GCS MD5 mismatch");
+    await expect(bytesOf(await store.get("m"))).rejects.toBeInstanceOf(
+      BlobCorruptError,
+    );
+  });
+  it("passes with the MD5 header absent and skips the check on ranged reads", async () => {
+    const { fake, store } = make();
+    await store.put("m", new Uint8Array([1, 2, 3]));
+    expect(await bytesOf(await store.get("m"))).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+    fake.md5 = "corrupt";
+    expect(
+      await bytesOf(await store.get("m", { range: { offset: 1 } })),
+    ).toEqual(new Uint8Array([2, 3]));
+  });
+  it("checks both hashes when both are present", async () => {
+    const { fake, store } = make();
+    await store.put("m", new Uint8Array([1, 2, 3]));
+    fake.md5 = "ok";
+    fake.corruptCrc = true; // crc bad, md5 good
+    await expect(bytesOf(await store.get("m"))).rejects.toThrow("CRC32C");
+    fake.md5 = "corrupt"; // both bad
+    await expect(bytesOf(await store.get("m"))).rejects.toBeInstanceOf(
+      BlobCorruptError,
+    );
+    fake.corruptCrc = false; // crc good, md5 bad
+    await expect(bytesOf(await store.get("m"))).rejects.toThrow("MD5");
+  });
+  it("matches the RFC 1321 MD5 vectors, however the input is chunked", () => {
+    const vectors: [string, string][] = [
+      ["", "d41d8cd98f00b204e9800998ecf8427e"],
+      ["a", "0cc175b9c0f1b6a831c399e269772661"],
+      ["abc", "900150983cd24fb0d6963f7d28e17f72"],
+      ["message digest", "f96b697d7cb7938d525a2f31aaf161d0"],
+      ["abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"],
+      [
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        "d174ab98d277d9f5a5611c2c9f419d9f",
+      ],
+      [
+        "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+        "57edf4a22be3c955ac49da2e2107b67a",
+      ],
+    ];
+    for (const [text, hex] of vectors) {
+      const bytes = new TextEncoder().encode(text);
+      const whole = new Md5();
+      whole.update(bytes);
+      expect(whole.digestHex()).toBe(hex);
+      const split = new Md5();
+      for (let i = 0; i < bytes.length; i += 7)
+        split.update(bytes.subarray(i, i + 7));
+      expect(split.digestHex()).toBe(hex);
+    }
   });
   it("matches the CRC-32C check vector", () => {
     const crc = new Crc32c();
@@ -617,5 +686,90 @@ describe("stack and create", () => {
     await expect(
       store.put("cron-evil/x", new Uint8Array()),
     ).rejects.toBeInstanceOf(BlobAccessDeniedError);
+  });
+});
+
+describe("download body idle timeout", () => {
+  afterEach(() => vi.useRealTimers());
+  /** A fetch whose response body yields `chunks` at the given delays, then stays silent or ends. */
+  function slowFetch(delays: number[], thenStall: boolean) {
+    const aborted: unknown[] = [];
+    const fetcher = (async (_url: unknown, init?: RequestInit) => {
+      let i = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (i >= delays.length) {
+            if (!thenStall) return controller.close();
+            await new Promise<void>((_, reject) =>
+              init?.signal?.addEventListener("abort", () => {
+                aborted.push(init.signal?.reason);
+                reject(init.signal?.reason);
+              }),
+            );
+            return;
+          }
+          await new Promise((r) => setTimeout(r, delays[i]));
+          i++;
+          controller.enqueue(new Uint8Array([i]));
+        },
+      });
+      return new Response(body);
+    }) as typeof fetch;
+    return { fetcher, aborted };
+  }
+  it("errors a stalled body after the idle timeout and not before, aborting the fetch", async () => {
+    vi.useFakeTimers();
+    const { fetcher, aborted } = slowFetch([0], true);
+    const store = new GcsBlobStore({
+      bucket: "b",
+      endpoint: "https://gcs.example.test",
+      tokens: staticTokenSource("t"),
+      fetch: fetcher,
+      sleep: async () => {},
+      allowedPrefixes: [""],
+      bodyIdleTimeoutMs: 1000,
+    });
+    const stream = (await store.get("k")) as ReadableStream<Uint8Array>;
+    const reader = stream.getReader();
+    const firstRead = reader.read();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await firstRead).value).toEqual(new Uint8Array([1]));
+    let outcome: unknown = "pending";
+    const second = reader.read().then(
+      () => (outcome = "value"),
+      (e) => (outcome = e),
+    );
+    await vi.advanceTimersByTimeAsync(999);
+    expect(outcome).toBe("pending");
+    await vi.advanceTimersByTimeAsync(2);
+    await second;
+    expect(outcome).toBeInstanceOf(BlobUnavailableError);
+    expect(aborted).toHaveLength(1);
+    expect(aborted[0]).toBeInstanceOf(BlobUnavailableError);
+  });
+  it("tolerates a slow but steady body", async () => {
+    vi.useFakeTimers();
+    const { fetcher } = slowFetch([800, 800, 800], false);
+    const store = new GcsBlobStore({
+      bucket: "b",
+      endpoint: "https://gcs.example.test",
+      tokens: staticTokenSource("t"),
+      fetch: fetcher,
+      sleep: async () => {},
+      allowedPrefixes: [""],
+      bodyIdleTimeoutMs: 1000,
+    });
+    const result = bytesOf(await store.get("k"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await result).toEqual(new Uint8Array([1, 2, 3]));
+  });
+  it("accepts bodyIdleTimeoutMs in the stack config and rejects 0", () => {
+    expect(
+      configSchema.parse({ location: "eu", bodyIdleTimeoutMs: 5000 })
+        .bodyIdleTimeoutMs,
+    ).toBe(5000);
+    expect(() =>
+      configSchema.parse({ location: "eu", bodyIdleTimeoutMs: 0 }),
+    ).toThrow();
   });
 });

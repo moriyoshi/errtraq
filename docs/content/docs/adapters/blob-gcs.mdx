@@ -29,6 +29,7 @@ blob: gcsBlob({ location: "europe-west1" }),
 | `endpoint` | URL | none | Emulator or private endpoint (the JSON API root). |
 | `requestTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of one request. |
 | `overallTimeoutMs` | integer 1 to 300000 | adapter default | Time limit of a call including retries. |
+| `bodyIdleTimeoutMs` | integer 1 to 300000 | `30000` | Longest wait for the next chunk of a streaming download after the headers arrive. |
 
 `auth` is one of:
 
@@ -38,6 +39,18 @@ blob: gcsBlob({ location: "europe-west1" }),
 | `service-account` | `keySecretId` | A service account JSON key read through the secret source, for hosts outside Google Cloud and for CI. |
 | `static` | `tokenEnv` | A ready access token in the named environment variable. For tests. |
 | `none` | none | No `Authorization` header. Accepted only together with an `endpoint` override, for emulators. |
+
+## Download integrity
+
+Whole-object reads are verified at the end of the stream against the CRC32C and, when GCS reports one, the MD5 in
+`X-Goog-Hash` (both are checked when both are present). A mismatch fails the final read with `BlobCorruptError`; the
+consumer never gets a clean end after a bad body. Ranged reads skip the hash check, because the header covers the whole
+object, but they still check the length.
+
+If a download body sends nothing for `bodyIdleTimeoutMs`, the adapter aborts the fetch and the stream errors with
+`BlobUnavailableError` (code `body_idle_timeout`). Once bytes have reached the consumer the read cannot be retried
+transparently, so the caller sees the error and retries the `get` itself; the request timeout and retries cover only
+the time until the response headers.
 
 ## Capabilities and limits
 

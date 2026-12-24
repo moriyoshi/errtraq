@@ -1,4 +1,5 @@
 import { Crc32c } from "./crc32c.js";
+import { Md5 } from "./md5.js";
 
 export interface FakeObject {
   bytes: Uint8Array;
@@ -22,6 +23,8 @@ export class FakeGcs {
   intercept?: (request: FakeRequest) => Response | undefined;
   /** Corrupt the advertised CRC32C of downloads. */
   corruptCrc = false;
+  /** Advertise an MD5 in `x-goog-hash` (`corrupt` advertises a wrong one); also on ranged reads. */
+  md5: "off" | "ok" | "corrupt" = "off";
   private nextSession = 1;
   constructor(readonly bucket = "test-bucket") {}
   private error(status: number, message: string, reason: string) {
@@ -100,12 +103,19 @@ export class FakeGcs {
     const crc = new Crc32c();
     crc.update(object.bytes);
     const hash = this.corruptCrc ? "AAAAAA==" : crc.digestBase64();
+    const md5 = new Md5();
+    md5.update(object.bytes);
+    const googHash =
+      `crc32c=${hash}` +
+      (this.md5 === "off"
+        ? ""
+        : `,md5=${this.md5 === "corrupt" ? "AAAAAAAAAAAAAAAAAAAAAA==" : md5.digestBase64()}`);
     const range = request.headers.get("range")?.match(/^bytes=(\d+)-(\d*)$/);
     if (!range)
       return new Response(object.bytes as Uint8Array<ArrayBuffer>, {
         headers: {
           "content-length": String(object.bytes.length),
-          "x-goog-hash": `crc32c=${hash}`,
+          "x-goog-hash": googHash,
         },
       });
     const start = Number(range[1]);
@@ -125,6 +135,7 @@ export class FakeGcs {
       headers: {
         "content-range": `bytes ${start}-${end}/${object.bytes.length}`,
         "content-length": String(part.length),
+        ...(this.md5 === "off" ? {} : { "x-goog-hash": googHash }),
       },
     });
   }

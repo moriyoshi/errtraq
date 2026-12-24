@@ -32,6 +32,8 @@ export const configSchema = z.strictObject({
   endpoint: z.url().optional(),
   requestTimeoutMs: z.number().int().min(1).max(300000).optional(),
   overallTimeoutMs: z.number().int().min(1).max(300000).optional(),
+  /** Longest wait for the next chunk of a streaming download body (default 30000). */
+  bodyIdleTimeoutMs: z.number().int().min(1).max(300000).optional(),
 });
 export type Config = z.input<typeof configSchema>;
 export const manifest: AdapterManifest = {

@@ -27,6 +27,7 @@ import {
   type TokenSource,
 } from "@moriyoshi/errtraq-gcp-auth";
 import { Crc32c } from "./crc32c.js";
+import { Md5 } from "./md5.js";
 import type { Config } from "./stack.js";
 
 export const DEFAULT_ENDPOINT = "https://storage.googleapis.com";
@@ -52,6 +53,8 @@ export interface GcsOptions {
   random?: () => number;
   requestTimeoutMs?: number;
   overallTimeoutMs?: number;
+  /** Longest wait for the next body chunk of a download; default 30 s. */
+  bodyIdleTimeoutMs?: number;
   signal?: AbortSignal;
   allowedPrefixes?: readonly string[];
   chunkSize?: number;
@@ -83,35 +86,80 @@ function rfc3986(value: string): string {
 function objectPath(key: string): string {
   return key.split("/").map(rfc3986).join("/");
 }
-/** Verifies length and, for full reads, the CRC-32C GCS reports. */
+interface GoogHashes {
+  crc32c?: string;
+  md5?: string;
+}
+/** Parses `x-goog-hash: crc32c=...,md5=...` (values are base64 and may end in `=`). */
+function parseGoogHash(header: string | null): GoogHashes {
+  const hashes: GoogHashes = {};
+  for (const part of (header ?? "").split(",").map((p) => p.trim())) {
+    if (part.startsWith("crc32c=")) hashes.crc32c = part.slice(7);
+    else if (part.startsWith("md5=")) hashes.md5 = part.slice(4);
+  }
+  return hashes;
+}
+/**
+ * Verifies length and, for full reads, the CRC-32C and MD5 GCS reports (both when both are present).
+ * Verification happens at end of stream, so a mismatch surfaces as an error on the final read. A body
+ * that sends nothing for `idleMs` aborts the fetch and errors the stream with BlobUnavailableError; the
+ * consumer never sees a short body that ends cleanly.
+ */
 function checkedStream(
   body: ReadableStream<Uint8Array>,
   expected: number | undefined,
-  crc32c: string | undefined,
+  hashes: GoogHashes,
+  idleMs: number,
+  abortFetch: (reason: unknown) => void,
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
-  const crc = crc32c ? new Crc32c() : undefined;
+  const crc = hashes.crc32c ? new Crc32c() : undefined;
+  const md5 = hashes.md5 ? new Md5() : undefined;
   let count = 0;
+  const readWithIdle = () =>
+    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const error = new BlobUnavailableError(
+          `GCS download stalled for ${idleMs} ms`,
+          "body_idle_timeout",
+        );
+        abortFetch(error);
+        reject(error);
+      }, idleMs);
+      reader.read().then(
+        (item) => {
+          clearTimeout(timer);
+          resolve(item);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        const item = await reader.read();
+        const item = await readWithIdle();
         if (item.done) {
           reader.releaseLock();
           if (expected !== undefined && count !== expected)
             controller.error(
               new BlobCorruptError("GCS response length mismatch"),
             );
-          else if (crc && crc.digestBase64() !== crc32c)
+          else if (crc && crc.digestBase64() !== hashes.crc32c)
             controller.error(new BlobCorruptError("GCS CRC32C mismatch"));
+          else if (md5 && md5.digestBase64() !== hashes.md5)
+            controller.error(new BlobCorruptError("GCS MD5 mismatch"));
           else controller.close();
         } else {
           count += item.value.byteLength;
           crc?.update(item.value);
+          md5?.update(item.value);
           controller.enqueue(item.value);
         }
       } catch (error) {
-        reader.releaseLock();
+        reader.cancel(error).catch(() => {});
         controller.error(error);
       }
     },
@@ -132,6 +180,8 @@ interface Send {
   auth?: boolean;
   /** Statuses that are an expected outcome and not an error. */
   accept?: readonly number[];
+  /** Receives the attempt's AbortController so a streamed body can abort the fetch later. */
+  controllerRef?: { controller?: AbortController };
 }
 interface GcsFailure {
   status: number;
@@ -153,6 +203,7 @@ export class GcsBlobStore implements BlobStore {
   private readonly random: () => number;
   private readonly requestTimeoutMs: number;
   private readonly overallTimeoutMs: number;
+  private readonly bodyIdleTimeoutMs: number;
   private readonly allowedPrefixes: readonly string[];
   private readonly chunkSize: number;
   constructor(private readonly options: GcsOptions) {
@@ -175,8 +226,13 @@ export class GcsBlobStore implements BlobStore {
     this.random = options.random ?? Math.random;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.overallTimeoutMs = options.overallTimeoutMs ?? 120_000;
+    this.bodyIdleTimeoutMs = options.bodyIdleTimeoutMs ?? 30_000;
     if (
-      ![this.requestTimeoutMs, this.overallTimeoutMs].every(
+      ![
+        this.requestTimeoutMs,
+        this.overallTimeoutMs,
+        this.bodyIdleTimeoutMs,
+      ].every(
         (value) => Number.isInteger(value) && value > 0 && value <= 300_000,
       )
     )
@@ -248,6 +304,7 @@ export class GcsBlobStore implements BlobStore {
         if (token) headers.set("authorization", `Bearer ${token}`);
       }
       const controller = new AbortController();
+      if (init.controllerRef) init.controllerRef.controller = controller;
       const timer = setTimeout(
         () => controller.abort(new Error("timeout")),
         this.requestTimeoutMs,
@@ -572,10 +629,12 @@ export class GcsBlobStore implements BlobStore {
       range?.length === undefined
         ? ""
         : String(range.offset + range.length - 1);
+    const controllerRef: { controller?: AbortController } = {};
     const response = await this.send(
       "GET",
       this.metaUrl(key, { alt: "media" }),
       {
+        controllerRef,
         headers: {
           // Identity encoding keeps byte counts and checksums meaningful.
           "accept-encoding": "identity",
@@ -632,15 +691,16 @@ export class GcsBlobStore implements BlobStore {
       await response.body?.cancel();
       throw new BlobCorruptError("Invalid GCS content length");
     }
-    const crc32c = range
-      ? undefined
-      : response.headers
-          .get("x-goog-hash")
-          ?.split(",")
-          .map((part) => part.trim())
-          .find((part) => part.startsWith("crc32c="))
-          ?.slice("crc32c=".length);
-    return checkedStream(response.body ?? emptyStream(), expected, crc32c);
+    const hashes = range
+      ? {}
+      : parseGoogHash(response.headers.get("x-goog-hash"));
+    return checkedStream(
+      response.body ?? emptyStream(),
+      expected,
+      hashes,
+      this.bodyIdleTimeoutMs,
+      (reason) => controllerRef.controller?.abort(reason),
+    );
   }
   async head(key: string): Promise<BlobMetadata | null> {
     // Object metadata (not HTTP HEAD): its error body tells a missing object from a missing bucket.
@@ -850,6 +910,7 @@ export function create({
       : { signer: lazy.signer }),
     requestTimeoutMs: config.requestTimeoutMs,
     overallTimeoutMs: config.overallTimeoutMs,
+    bodyIdleTimeoutMs: config.bodyIdleTimeoutMs,
     // Same prefixes as blob-s3: `archive-overflow/` holds the archive worker's batch manifests
     // (the staging purpose was dropped in M4b); `cron/` holds the cron jobs' small state blobs
     // (the `bundle-cleanup` cursor); `subject-index/` and `erasure/` belong to the erasure design.
