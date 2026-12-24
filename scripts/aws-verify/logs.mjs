@@ -5,8 +5,9 @@ import { main } from "./lib.mjs";
  * Scans each function's CloudWatch log group over the run window for access-denied lines, ERROR
  * lines and unhandled failures, and reports counts only (a log line can carry request data, so no
  * message is ever printed; open the log group for the text). The window starts at `--since` (an
- * ISO time; default three hours ago). Lambda writes `ERROR` records for `console.error` (the
- * platform logger, `packages/platforms/aws-lambda/src/handler.ts`) and `Runtime.*` /
+ * ISO time; default three hours ago). The functions log in JSON format: the platform logger
+ * (`packages/platforms/aws-lambda/src/log.ts`) writes records with `"level":"ERROR"`, which the
+ * ERROR class matches as before; Lambda also writes `Runtime.*` /
  * `Task timed out` lines for failures outside the handler. `--logs-ignore <regex>` drops
  * known-benign lines from the three classes (they are counted as ignored). Needs
  * `logs:FilterLogEvents` on the groups.

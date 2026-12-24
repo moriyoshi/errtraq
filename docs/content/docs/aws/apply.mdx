@@ -49,3 +49,16 @@ message, the `notifications` queue included. Set `alarmTopicArn` on the `sqsQueu
 own. After fixing the cause, move the messages back with `errtraq queue replay-dlq --stack <file> --queue <name>
 --execute` (a dry run without `--execute`), using the same operator credentials as above. See
 [dead-letter queues](/docs/runbook/dead-letter-queues).
+
+## Logs
+
+Every function logs in Lambda's JSON format, so CloudWatch Logs shows each line as a structured record with
+`timestamp`, `level`, `requestId` and `message`, and the advanced log-level controls apply. The platform's `logLevel`
+(`debug`, `info`, `warn` or `error`; default `info`) sets the function's application log level (`DEBUG`, `INFO`,
+`WARN` or `ERROR`) as well as the `ERRTRAQ_LOG_LEVEL` threshold the application filters on. The system log level
+(the `START`, `END` and `REPORT` lines) is `DEBUG` when `logLevel` is `debug` and `INFO` otherwise.
+
+The application writes one JSON object per line with `level` and `message` plus its own fields (for example `eventId`
+or `reason`), which Lambda merges into the record. Logs from before this change are plain text lines; new lines are
+JSON records, so a saved Logs Insights query or metric filter that matches on the old text layout should match on the
+record's `message` and `level` fields instead.

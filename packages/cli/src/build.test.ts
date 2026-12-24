@@ -540,7 +540,7 @@ describe("built stacks", () => {
     const manifest = await buildStack(shared, repo, defaulted, stackFile);
     const bundle = await readFile(join(defaulted, "ingest/index.mjs"), "utf8");
     expect(bundle).toContain("ERRTRAQ_LOG_LEVEL");
-    expect(bundle).toContain("createLevelLogger");
+    expect(bundle).toContain("createLambdaLogger");
     for (const artifact of Object.values(manifest.artifacts))
       expect(artifact.runtime).toBe("nodejs26.x");
     const legacy = join(temp, "runtime-22");

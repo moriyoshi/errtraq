@@ -133,6 +133,34 @@
     "replace": "var.record_claim_retention_days >= 1"
   },
   {
+    "id": "lambda-log-format-text",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "log_format            = \"JSON\"",
+    "replace": "log_format            = \"Text\""
+  },
+  {
+    "id": "lambda-log-app-level-fixed",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "application_log_level = upper(var.log_level)",
+    "replace": "application_log_level = \"INFO\""
+  },
+  {
+    "id": "lambda-log-system-level-inverted",
+    "module": "lambda-app",
+    "file": "main.tf",
+    "find": "system_log_level      = var.log_level == \"debug\" ? \"DEBUG\" : \"INFO\"",
+    "replace": "system_log_level      = var.log_level == \"debug\" ? \"INFO\" : \"DEBUG\""
+  },
+  {
+    "id": "lambda-log-level-validation-widened",
+    "module": "lambda-app",
+    "file": "variables.tf",
+    "find": "contains([\"debug\", \"info\", \"warn\", \"error\"], var.log_level)",
+    "replace": "true"
+  },
+  {
     "id": "lambda-url-auth",
     "module": "lambda-app",
     "file": "main.tf",

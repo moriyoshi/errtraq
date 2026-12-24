@@ -240,6 +240,7 @@ exports[`aws-dynamodb-alb-ui > passes the listener rule to the module and surfac
       },
       "handler": "index.handler",
       "ingest_public_url": "\${var.ingest_public_url}",
+      "log_level": "info",
       "name": "aws-dynamodb-alb-ui",
       "protection": "production",
       "public_api_url": "https://errtraq.example.com",

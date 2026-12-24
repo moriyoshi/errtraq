@@ -1155,6 +1155,9 @@ export const infra: InfraDescriptor<Config, z.infer<typeof settings>> = {
       vpc_security_group_ids: config.vpcSecurityGroupIds ?? [],
       runtime: config.runtime ?? DEFAULT_LAMBDA_RUNTIME,
       handler: config.handler ?? "index.handler",
+      // The module logs every function in JSON format and derives Lambda's application and
+      // system log levels from this.
+      log_level: config.logLevel ?? "info",
       ...(images.length && config.imageUri !== undefined
         ? { image_uri: config.imageUri }
         : {}),

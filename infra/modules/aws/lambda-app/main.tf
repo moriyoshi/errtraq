@@ -124,6 +124,15 @@ resource "aws_lambda_function" "function" {
   ephemeral_storage {
     size = each.value.ephemeral_storage_mb
   }
+  # JSON log format is what enables the advanced controls: the application level filters the
+  # function's own records (the runtime logger writes single-line JSON with level and message) and
+  # the system level filters the platform's START/END/REPORT lines.
+  logging_config {
+    log_format            = "JSON"
+    log_group             = aws_cloudwatch_log_group.function[each.key].name
+    application_log_level = upper(var.log_level)
+    system_log_level      = var.log_level == "debug" ? "DEBUG" : "INFO"
+  }
   # One image carries every image function's bundle under <function id>/; the command selects it.
   dynamic "image_config" {
     for_each = each.value.package_type == "Image" ? [1] : []

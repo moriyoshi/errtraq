@@ -76,7 +76,7 @@ With RDS PostgreSQL IAM authentication and an `adminSecret` (see [private Postgr
 function also creates the database user.
 
 Failures print an error code and, for stack validation messages, their text. Provider messages are never printed; look
-at the function's CloudWatch log group for the error class.
+at the function's CloudWatch log group for the error class (the logs are JSON records, see [Logs](/docs/aws/apply#logs)).
 
 ## Flags
 

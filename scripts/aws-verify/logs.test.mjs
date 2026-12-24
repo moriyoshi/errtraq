@@ -27,6 +27,36 @@ describe("classification", () => {
       ignored: 1,
     });
   });
+  it("classifies Lambda JSON-format records the same way", () => {
+    const record = (level, message, extra = {}) =>
+      JSON.stringify({
+        timestamp: "2026-12-25T00:00:00.000Z",
+        level,
+        requestId: "req-1",
+        message,
+        ...extra,
+      });
+    const counts = classify(
+      [
+        record("INFO", "Request handled", { eventId: "e1" }),
+        record("WARN", "slow"),
+        record("ERROR", "Request failed", { reason: "AccessDeniedException" }),
+        record("ERROR", "known benign"),
+        JSON.stringify({
+          errorType: "Runtime.UnhandledPromiseRejection",
+          errorMessage: "x",
+        }),
+        JSON.stringify({ level: "error", message: "lower-case level" }),
+      ],
+      /benign/,
+    );
+    expect(counts).toEqual({
+      AccessDenied: 1,
+      ERROR: 2,
+      unhandled: 1,
+      ignored: 1,
+    });
+  });
   it("asks CloudWatch for every class in one pattern", () => {
     for (const term of [
       "AccessDenied",

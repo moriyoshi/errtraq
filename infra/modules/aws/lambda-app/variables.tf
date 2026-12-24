@@ -32,6 +32,15 @@ variable "log_retention_days" {
     error_message = "log_retention_days must be a CloudWatch-supported retention period."
   }
 }
+variable "log_level" {
+  type        = string
+  description = "The stack's log level (the platform's logLevel). Every function logs in JSON format, which makes Lambda's advanced controls available: the level becomes application_log_level (upper-cased) and system_log_level is DEBUG for debug and INFO otherwise."
+  default     = "info"
+  validation {
+    condition     = contains(["debug", "info", "warn", "error"], var.log_level)
+    error_message = "log_level must be debug, info, warn or error."
+  }
+}
 variable "artifact_bucket" {
   description = "Optional operator-owned S3 bucket in the Lambda region for ZIP deployments; null uses direct upload."
   type        = string

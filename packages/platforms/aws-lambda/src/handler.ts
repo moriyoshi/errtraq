@@ -9,6 +9,7 @@ export {
   createIssuerHandler,
   type IssuerHandlerOptions,
 } from "./issuer-handler.js";
+export { createLambdaLogger, jsonLogSink } from "./log.js";
 export { createSecretsManagerSource, SecretReadError } from "./secrets.js";
 export { createDirectoryUiHandler } from "./ui-files.js";
 
@@ -45,6 +46,7 @@ import { Hono } from "hono";
 import { handle, type LambdaEvent } from "hono/aws-lambda";
 import { finalizeHttpResult, type HttpResult, isAlbEvent } from "./alb.js";
 import { responseCompression } from "./compress.js";
+import { createLambdaLogger } from "./log.js";
 
 export interface HandlerOptions {
   ui?: UiHandler;
@@ -126,12 +128,8 @@ export interface HandlerOptions {
   logger?: Logger;
   cronHandler?: CronHandler;
 }
-const logger: Logger = {
-  debug: () => {},
-  info: (message, fields) => console.info(message, fields ?? ""),
-  warn: (message, fields) => console.warn(message, fields ?? ""),
-  error: (message, fields) => console.error(message, fields ?? ""),
-};
+// Info and above as JSON lines (the stack's functions run in Lambda's JSON log format).
+const logger: Logger = createLambdaLogger("info");
 /** Parse the platform-delivered limit; missing uses the IngestService default. */
 export function lambdaRateLimit(
   value: string | undefined,

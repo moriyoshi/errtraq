@@ -267,6 +267,25 @@ it("delivers the selected level to every function and counts it in each environm
   } as never);
   expect(() => platform.infra.inputs(platform.config, view)).toThrow(/4096/);
 });
+it("passes the stack log level to the module, which derives Lambda's log levels", () => {
+  const plain = awsLambda();
+  expect(plain.infra.inputs(plain.config, direct(plain))).toMatchObject({
+    log_level: "info",
+  });
+  const warn = awsLambda({ logLevel: "warn" });
+  expect(warn.infra.inputs(warn.config, direct(warn))).toMatchObject({
+    log_level: "warn",
+  });
+  const ref = awsLambda({ logLevel: variable("LOG_LEVEL") });
+  expect(
+    ref.infra.inputs(
+      ref.config,
+      direct(ref, {
+        LOG_LEVEL: { type: "string", sensitive: false, default: "warn" },
+      }),
+    ),
+  ).toMatchObject({ log_level: variable("LOG_LEVEL") });
+});
 it("delivers a string variable reference to every function", () => {
   const platform = awsLambda({ logLevel: variable("LOG_LEVEL") });
   const view = direct(platform, {

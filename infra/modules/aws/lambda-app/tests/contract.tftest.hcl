@@ -1300,3 +1300,59 @@ run "web_ui_refuses_a_template_with_a_placeholder_twice" {
   }
   expect_failures = [terraform_data.ui_shell]
 }
+run "json_logs_default_level" {
+  command = apply
+  variables {
+    name           = "example"
+    tags           = {}
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] }, worker = { roles = ["cron"], http = [], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = alltrue([for id in ["api", "worker"] : length(aws_lambda_function.function[id].logging_config) == 1 && aws_lambda_function.function[id].logging_config[0].log_format == "JSON" && aws_lambda_function.function[id].logging_config[0].application_log_level == "INFO" && aws_lambda_function.function[id].logging_config[0].system_log_level == "INFO" && aws_lambda_function.function[id].logging_config[0].log_group == "/aws/lambda/example-${id}"])
+    error_message = "Every function must log in JSON format at INFO by default, into its own log group."
+  }
+}
+run "json_logs_level_mapping" {
+  command = apply
+  variables {
+    name           = "example"
+    tags           = {}
+    log_level      = "warn"
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = aws_lambda_function.function["api"].logging_config[0].log_format == "JSON" && aws_lambda_function.function["api"].logging_config[0].application_log_level == "WARN" && aws_lambda_function.function["api"].logging_config[0].system_log_level == "INFO"
+    error_message = "warn must map to application WARN and system INFO."
+  }
+}
+run "json_logs_debug_level_mapping" {
+  command = apply
+  variables {
+    name           = "example"
+    tags           = {}
+    log_level      = "debug"
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  assert {
+    condition     = aws_lambda_function.function["api"].logging_config[0].application_log_level == "DEBUG" && aws_lambda_function.function["api"].logging_config[0].system_log_level == "DEBUG"
+    error_message = "debug must map to application DEBUG and system DEBUG."
+  }
+}
+run "json_logs_rejects_unknown_level" {
+  command = plan
+  variables {
+    name           = "example"
+    tags           = {}
+    log_level      = "trace"
+    functions      = { api = { roles = ["api"], http = ["api"], artifact = "tests/artifact.txt", memory_mb = 512, timeout_sec = 30, architecture = "arm64", environment = {}, secrets = {}, secret_reads = [], policies = [] } }
+    queue_triggers = {}
+    cron_triggers  = {}
+  }
+  expect_failures = [var.log_level]
+}
