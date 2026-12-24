@@ -162,6 +162,10 @@ holds images, like the other stores.
   `s3Tables.compaction`) are not applied by Terraform because the engine creates the table: run
   [`errtraq archive apply-table-maintenance`](/docs/cli/archive) after the first archive run. The operator needs
   `s3tables:GetTableMaintenanceConfiguration` and `s3tables:PutTableMaintenanceConfiguration`; the function roles do not.
+* The table bucket is named `<name>-archive` after the stack `name`. Table bucket names are unique per account and
+  region, so two stacks that share a `name` in one account and region collide: give each stack its own `name`.
+* The DynamoDB `ttlEpoch` attribute is not yet a backstop for archived events: rows leave the active store through the
+  archive sweep, and a TTL that expires them independently is deferred until the archive retention policy is settled.
 * An image function that joins your VPC (the `vpcAttach` setting) needs a route to S3 Tables and S3, through a NAT
   gateway or endpoints.
 * For the same feature on the other platforms see [archive on Google Cloud](/docs/gcp/archive) and
